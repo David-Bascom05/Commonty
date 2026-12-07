@@ -21,29 +21,128 @@ set_option maxRecDepth 2048
 
 namespace CICore
 
+/-- [commonty_ci_core::checks::{impl core::clone::Clone for commonty_ci_core::checks::CheckFacts}::clone]:
+    Source: 'core/ci/core/src/checks.rs', lines 10:9-10:14
+    Visibility: public -/
+def checks.CheckFacts.Insts.CoreCloneClone.clone
+  (self : checks.CheckFacts) : Result checks.CheckFacts := do
+  ok self
+
+/-- Trait implementation: [commonty_ci_core::checks::{impl core::clone::Clone for commonty_ci_core::checks::CheckFacts}]
+    Source: 'core/ci/core/src/checks.rs', lines 10:9-10:14 -/
+@[reducible]
+def checks.CheckFacts.Insts.CoreCloneClone : core.clone.Clone checks.CheckFacts
+  := {
+  clone := checks.CheckFacts.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_ci_core::checks::{impl core::marker::Copy for commonty_ci_core::checks::CheckFacts}]
+    Source: 'core/ci/core/src/checks.rs', lines 10:16-10:20 -/
+@[reducible]
+def checks.CheckFacts.Insts.CoreMarkerCopy : core.marker.Copy checks.CheckFacts
+  := {
+  cloneInst := checks.CheckFacts.Insts.CoreCloneClone
+}
+
+/-- [commonty_ci_core::checks::{impl core::cmp::PartialEq<commonty_ci_core::checks::CheckFacts> for commonty_ci_core::checks::CheckFacts}::eq]:
+    Source: 'core/ci/core/src/checks.rs', lines 10:22-10:31
+    Visibility: public -/
+def checks.CheckFacts.Insts.CoreCmpPartialEqCheckFacts.eq
+  (self : checks.CheckFacts) (other : checks.CheckFacts) : Result Bool := do
+  if self.signed_by_assigned_runner = other.signed_by_assigned_runner
+  then
+    if self.assignment_trusted = other.assignment_trusted
+    then
+      if self.matches_assignment = other.matches_assignment
+      then
+        if self.passed = other.passed
+        then
+          if self.authors_machine = other.authors_machine
+          then ok (self.elsewhere_required = other.elsewhere_required)
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_ci_core::checks::{impl core::cmp::PartialEq<commonty_ci_core::checks::CheckFacts> for commonty_ci_core::checks::CheckFacts}]
+    Source: 'core/ci/core/src/checks.rs', lines 10:22-10:31 -/
+@[reducible]
+impl_def checks.CheckFacts.Insts.CoreCmpPartialEqCheckFacts :
+  core.cmp.PartialEq checks.CheckFacts checks.CheckFacts := {
+  eq := checks.CheckFacts.Insts.CoreCmpPartialEqCheckFacts.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    checks.CheckFacts.Insts.CoreCmpPartialEqCheckFacts
+}
+
+/-- Trait implementation: [commonty_ci_core::checks::{impl core::marker::StructuralPartialEq for commonty_ci_core::checks::CheckFacts}]
+    Source: 'core/ci/core/src/checks.rs', lines 10:22-10:31 -/
+@[reducible]
+def checks.CheckFacts.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq checks.CheckFacts := {
+}
+
+/-- [commonty_ci_core::checks::{impl core::cmp::Eq for commonty_ci_core::checks::CheckFacts}::assert_fields_are_eq]:
+    Source: 'core/ci/core/src/checks.rs', lines 10:33-10:35
+    Visibility: public -/
+def checks.CheckFacts.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : checks.CheckFacts) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_ci_core::checks::{impl core::cmp::Eq for commonty_ci_core::checks::CheckFacts}]
+    Source: 'core/ci/core/src/checks.rs', lines 10:33-10:35 -/
+@[reducible]
+def checks.CheckFacts.Insts.CoreCmpEq : core.cmp.Eq checks.CheckFacts := {
+  partialEqInst := checks.CheckFacts.Insts.CoreCmpPartialEqCheckFacts
+  assert_fields_are_eq :=
+    checks.CheckFacts.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_ci_core::checks::check_counts]:
+    Source: 'core/ci/core/src/checks.rs', lines 22:0-28:1
+    Visibility: public -/
+def checks.check_counts (f : checks.CheckFacts) : Result Bool := do
+  if f.signed_by_assigned_runner
+  then
+    if f.assignment_trusted
+    then
+      if f.matches_assignment
+      then
+        if f.passed
+        then
+          let b ←
+            if f.elsewhere_required
+            then ok f.authors_machine
+            else ok false
+          ok (¬ b)
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Visibility}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 7:9-7:14
+    Source: 'core/ci/core/src/lib.rs', lines 8:9-8:14
     Visibility: public -/
 def Visibility.Insts.CoreCloneClone.clone
   (self : Visibility) : Result Visibility := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Visibility}]
-    Source: 'core/ci/core/src/lib.rs', lines 7:9-7:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 8:9-8:14 -/
 @[reducible]
 def Visibility.Insts.CoreCloneClone : core.clone.Clone Visibility := {
   clone := Visibility.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Visibility}]
-    Source: 'core/ci/core/src/lib.rs', lines 7:16-7:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 8:16-8:20 -/
 @[reducible]
 def Visibility.Insts.CoreMarkerCopy : core.marker.Copy Visibility := {
   cloneInst := Visibility.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Visibility> for commonty_ci_core::Visibility}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 7:22-7:31
+    Source: 'core/ci/core/src/lib.rs', lines 8:22-8:31
     Visibility: public -/
 def Visibility.Insts.CoreCmpPartialEqVisibility.eq
   (self : Visibility) (other : Visibility) : Result Bool := do
@@ -52,7 +151,7 @@ def Visibility.Insts.CoreCmpPartialEqVisibility.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Visibility> for commonty_ci_core::Visibility}]
-    Source: 'core/ci/core/src/lib.rs', lines 7:22-7:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 8:22-8:31 -/
 @[reducible]
 impl_def Visibility.Insts.CoreCmpPartialEqVisibility : core.cmp.PartialEq
   Visibility Visibility := {
@@ -62,14 +161,14 @@ impl_def Visibility.Insts.CoreCmpPartialEqVisibility : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Visibility}]
-    Source: 'core/ci/core/src/lib.rs', lines 7:22-7:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 8:22-8:31 -/
 @[reducible]
 def Visibility.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Visibility := {
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Visibility}]
-    Source: 'core/ci/core/src/lib.rs', lines 7:33-7:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 8:33-8:35 -/
 @[reducible]
 impl_def Visibility.Insts.CoreCmpEq : core.cmp.Eq Visibility := {
   partialEqInst := Visibility.Insts.CoreCmpPartialEqVisibility
@@ -78,28 +177,28 @@ impl_def Visibility.Insts.CoreCmpEq : core.cmp.Eq Visibility := {
 }
 
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Material}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 14:9-14:14
+    Source: 'core/ci/core/src/lib.rs', lines 15:9-15:14
     Visibility: public -/
 def Material.Insts.CoreCloneClone.clone
   (self : Material) : Result Material := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Material}]
-    Source: 'core/ci/core/src/lib.rs', lines 14:9-14:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 15:9-15:14 -/
 @[reducible]
 def Material.Insts.CoreCloneClone : core.clone.Clone Material := {
   clone := Material.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Material}]
-    Source: 'core/ci/core/src/lib.rs', lines 14:16-14:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 15:16-15:20 -/
 @[reducible]
 def Material.Insts.CoreMarkerCopy : core.marker.Copy Material := {
   cloneInst := Material.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Material> for commonty_ci_core::Material}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 14:22-14:31
+    Source: 'core/ci/core/src/lib.rs', lines 15:22-15:31
     Visibility: public -/
 def Material.Insts.CoreCmpPartialEqMaterial.eq
   (self : Material) (other : Material) : Result Bool := do
@@ -108,7 +207,7 @@ def Material.Insts.CoreCmpPartialEqMaterial.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Material> for commonty_ci_core::Material}]
-    Source: 'core/ci/core/src/lib.rs', lines 14:22-14:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 15:22-15:31 -/
 @[reducible]
 impl_def Material.Insts.CoreCmpPartialEqMaterial : core.cmp.PartialEq Material
   Material := {
@@ -118,14 +217,14 @@ impl_def Material.Insts.CoreCmpPartialEqMaterial : core.cmp.PartialEq Material
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Material}]
-    Source: 'core/ci/core/src/lib.rs', lines 14:22-14:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 15:22-15:31 -/
 @[reducible]
 def Material.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Material := {
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Material}]
-    Source: 'core/ci/core/src/lib.rs', lines 14:33-14:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 15:33-15:35 -/
 @[reducible]
 impl_def Material.Insts.CoreCmpEq : core.cmp.Eq Material := {
   partialEqInst := Material.Insts.CoreCmpPartialEqMaterial
@@ -134,28 +233,28 @@ impl_def Material.Insts.CoreCmpEq : core.cmp.Eq Material := {
 }
 
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Placement}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 23:9-23:14
+    Source: 'core/ci/core/src/lib.rs', lines 24:9-24:14
     Visibility: public -/
 def Placement.Insts.CoreCloneClone.clone
   (self : Placement) : Result Placement := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Placement}]
-    Source: 'core/ci/core/src/lib.rs', lines 23:9-23:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 24:9-24:14 -/
 @[reducible]
 def Placement.Insts.CoreCloneClone : core.clone.Clone Placement := {
   clone := Placement.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Placement}]
-    Source: 'core/ci/core/src/lib.rs', lines 23:16-23:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 24:16-24:20 -/
 @[reducible]
 def Placement.Insts.CoreMarkerCopy : core.marker.Copy Placement := {
   cloneInst := Placement.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Placement> for commonty_ci_core::Placement}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 23:22-23:31
+    Source: 'core/ci/core/src/lib.rs', lines 24:22-24:31
     Visibility: public -/
 def Placement.Insts.CoreCmpPartialEqPlacement.eq
   (self : Placement) (other : Placement) : Result Bool := do
@@ -181,7 +280,7 @@ def Placement.Insts.CoreCmpPartialEqPlacement.eq
   else ok false
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Placement> for commonty_ci_core::Placement}]
-    Source: 'core/ci/core/src/lib.rs', lines 23:22-23:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 24:22-24:31 -/
 @[reducible]
 impl_def Placement.Insts.CoreCmpPartialEqPlacement : core.cmp.PartialEq
   Placement Placement := {
@@ -191,21 +290,21 @@ impl_def Placement.Insts.CoreCmpPartialEqPlacement : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Placement}]
-    Source: 'core/ci/core/src/lib.rs', lines 23:22-23:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 24:22-24:31 -/
 @[reducible]
 def Placement.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Placement := {
 }
 
 /-- [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Placement}::assert_fields_are_eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 23:33-23:35
+    Source: 'core/ci/core/src/lib.rs', lines 24:33-24:35
     Visibility: public -/
 def Placement.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Placement) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Placement}]
-    Source: 'core/ci/core/src/lib.rs', lines 23:33-23:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 24:33-24:35 -/
 @[reducible]
 def Placement.Insts.CoreCmpEq : core.cmp.Eq Placement := {
   partialEqInst := Placement.Insts.CoreCmpPartialEqPlacement
@@ -213,7 +312,7 @@ def Placement.Insts.CoreCmpEq : core.cmp.Eq Placement := {
 }
 
 /-- [commonty_ci_core::allowed]:
-    Source: 'core/ci/core/src/lib.rs', lines 36:0-48:1
+    Source: 'core/ci/core/src/lib.rs', lines 37:0-49:1
     Visibility: public -/
 def allowed (p : Placement) : Result Bool := do
   let b ←
@@ -290,27 +389,27 @@ def allowed (p : Placement) : Result Bool := do
         | Material.Unrestricted => ok p.explicit_unrestricted
 
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Phase}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 50:9-50:14
+    Source: 'core/ci/core/src/lib.rs', lines 51:9-51:14
     Visibility: public -/
 def Phase.Insts.CoreCloneClone.clone (self : Phase) : Result Phase := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Phase}]
-    Source: 'core/ci/core/src/lib.rs', lines 50:9-50:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 51:9-51:14 -/
 @[reducible]
 def Phase.Insts.CoreCloneClone : core.clone.Clone Phase := {
   clone := Phase.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Phase}]
-    Source: 'core/ci/core/src/lib.rs', lines 50:16-50:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 51:16-51:20 -/
 @[reducible]
 def Phase.Insts.CoreMarkerCopy : core.marker.Copy Phase := {
   cloneInst := Phase.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Phase> for commonty_ci_core::Phase}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 50:22-50:31
+    Source: 'core/ci/core/src/lib.rs', lines 51:22-51:31
     Visibility: public -/
 def Phase.Insts.CoreCmpPartialEqPhase.eq
   (self : Phase) (other : Phase) : Result Bool := do
@@ -319,7 +418,7 @@ def Phase.Insts.CoreCmpPartialEqPhase.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Phase> for commonty_ci_core::Phase}]
-    Source: 'core/ci/core/src/lib.rs', lines 50:22-50:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 51:22-51:31 -/
 @[reducible]
 impl_def Phase.Insts.CoreCmpPartialEqPhase : core.cmp.PartialEq Phase Phase
   := {
@@ -328,14 +427,14 @@ impl_def Phase.Insts.CoreCmpPartialEqPhase : core.cmp.PartialEq Phase Phase
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Phase}]
-    Source: 'core/ci/core/src/lib.rs', lines 50:22-50:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 51:22-51:31 -/
 @[reducible]
 def Phase.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq
   Phase := {
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Phase}]
-    Source: 'core/ci/core/src/lib.rs', lines 50:33-50:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 51:33-51:35 -/
 @[reducible]
 impl_def Phase.Insts.CoreCmpEq : core.cmp.Eq Phase := {
   partialEqInst := Phase.Insts.CoreCmpPartialEqPhase
@@ -344,27 +443,27 @@ impl_def Phase.Insts.CoreCmpEq : core.cmp.Eq Phase := {
 }
 
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Event}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 61:9-61:14
+    Source: 'core/ci/core/src/lib.rs', lines 62:9-62:14
     Visibility: public -/
 def Event.Insts.CoreCloneClone.clone (self : Event) : Result Event := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Event}]
-    Source: 'core/ci/core/src/lib.rs', lines 61:9-61:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 62:9-62:14 -/
 @[reducible]
 def Event.Insts.CoreCloneClone : core.clone.Clone Event := {
   clone := Event.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Event}]
-    Source: 'core/ci/core/src/lib.rs', lines 61:16-61:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 62:16-62:20 -/
 @[reducible]
 def Event.Insts.CoreMarkerCopy : core.marker.Copy Event := {
   cloneInst := Event.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Event> for commonty_ci_core::Event}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 61:22-61:31
+    Source: 'core/ci/core/src/lib.rs', lines 62:22-62:31
     Visibility: public -/
 def Event.Insts.CoreCmpPartialEqEvent.eq
   (self : Event) (other : Event) : Result Bool := do
@@ -373,7 +472,7 @@ def Event.Insts.CoreCmpPartialEqEvent.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Event> for commonty_ci_core::Event}]
-    Source: 'core/ci/core/src/lib.rs', lines 61:22-61:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 62:22-62:31 -/
 @[reducible]
 impl_def Event.Insts.CoreCmpPartialEqEvent : core.cmp.PartialEq Event Event
   := {
@@ -382,14 +481,14 @@ impl_def Event.Insts.CoreCmpPartialEqEvent : core.cmp.PartialEq Event Event
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Event}]
-    Source: 'core/ci/core/src/lib.rs', lines 61:22-61:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 62:22-62:31 -/
 @[reducible]
 def Event.Insts.CoreMarkerStructuralPartialEq : core.marker.StructuralPartialEq
   Event := {
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Event}]
-    Source: 'core/ci/core/src/lib.rs', lines 61:33-61:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 62:33-62:35 -/
 @[reducible]
 impl_def Event.Insts.CoreCmpEq : core.cmp.Eq Event := {
   partialEqInst := Event.Insts.CoreCmpPartialEqEvent
@@ -398,7 +497,7 @@ impl_def Event.Insts.CoreCmpEq : core.cmp.Eq Event := {
 }
 
 /-- [commonty_ci_core::transition]:
-    Source: 'core/ci/core/src/lib.rs', lines 73:0-82:1
+    Source: 'core/ci/core/src/lib.rs', lines 74:0-83:1
     Visibility: public -/
 def transition (phase : Phase) (event : Event) : Result (Option Phase) := do
   match phase with
@@ -428,7 +527,7 @@ def transition (phase : Phase) (event : Event) : Result (Option Phase) := do
   | Phase.Cancelled => ok none
 
 /-- [commonty_ci_core::reserve_minutes]:
-    Source: 'core/ci/core/src/lib.rs', lines 86:0-92:1
+    Source: 'core/ci/core/src/lib.rs', lines 87:0-93:1
     Visibility: public -/
 def reserve_minutes
   (used : Std.U64) (reserved : Std.U64) (request : Std.U64) (limit : Std.U64) :
@@ -448,27 +547,27 @@ def reserve_minutes
            ok (some i2)
 
 /-- [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Attempt}::clone]:
-    Source: 'core/ci/core/src/lib.rs', lines 94:9-94:14
+    Source: 'core/ci/core/src/lib.rs', lines 95:9-95:14
     Visibility: public -/
 def Attempt.Insts.CoreCloneClone.clone (self : Attempt) : Result Attempt := do
   ok self
 
 /-- Trait implementation: [commonty_ci_core::{impl core::clone::Clone for commonty_ci_core::Attempt}]
-    Source: 'core/ci/core/src/lib.rs', lines 94:9-94:14 -/
+    Source: 'core/ci/core/src/lib.rs', lines 95:9-95:14 -/
 @[reducible]
 def Attempt.Insts.CoreCloneClone : core.clone.Clone Attempt := {
   clone := Attempt.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::Copy for commonty_ci_core::Attempt}]
-    Source: 'core/ci/core/src/lib.rs', lines 94:16-94:20 -/
+    Source: 'core/ci/core/src/lib.rs', lines 95:16-95:20 -/
 @[reducible]
 def Attempt.Insts.CoreMarkerCopy : core.marker.Copy Attempt := {
   cloneInst := Attempt.Insts.CoreCloneClone
 }
 
 /-- [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Attempt> for commonty_ci_core::Attempt}::eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 94:22-94:31
+    Source: 'core/ci/core/src/lib.rs', lines 95:22-95:31
     Visibility: public -/
 def Attempt.Insts.CoreCmpPartialEqAttempt.eq
   (self : Attempt) (other : Attempt) : Result Bool := do
@@ -488,7 +587,7 @@ def Attempt.Insts.CoreCmpPartialEqAttempt.eq
   else ok false
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::PartialEq<commonty_ci_core::Attempt> for commonty_ci_core::Attempt}]
-    Source: 'core/ci/core/src/lib.rs', lines 94:22-94:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 95:22-95:31 -/
 @[reducible]
 impl_def Attempt.Insts.CoreCmpPartialEqAttempt : core.cmp.PartialEq Attempt
   Attempt := {
@@ -498,21 +597,21 @@ impl_def Attempt.Insts.CoreCmpPartialEqAttempt : core.cmp.PartialEq Attempt
 }
 
 /-- Trait implementation: [commonty_ci_core::{impl core::marker::StructuralPartialEq for commonty_ci_core::Attempt}]
-    Source: 'core/ci/core/src/lib.rs', lines 94:22-94:31 -/
+    Source: 'core/ci/core/src/lib.rs', lines 95:22-95:31 -/
 @[reducible]
 def Attempt.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Attempt := {
 }
 
 /-- [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Attempt}::assert_fields_are_eq]:
-    Source: 'core/ci/core/src/lib.rs', lines 94:33-94:35
+    Source: 'core/ci/core/src/lib.rs', lines 95:33-95:35
     Visibility: public -/
 def Attempt.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Attempt) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_ci_core::{impl core::cmp::Eq for commonty_ci_core::Attempt}]
-    Source: 'core/ci/core/src/lib.rs', lines 94:33-94:35 -/
+    Source: 'core/ci/core/src/lib.rs', lines 95:33-95:35 -/
 @[reducible]
 def Attempt.Insts.CoreCmpEq : core.cmp.Eq Attempt := {
   partialEqInst := Attempt.Insts.CoreCmpPartialEqAttempt
@@ -520,7 +619,7 @@ def Attempt.Insts.CoreCmpEq : core.cmp.Eq Attempt := {
 }
 
 /-- [commonty_ci_core::same_attempt]:
-    Source: 'core/ci/core/src/lib.rs', lines 104:0-110:1
+    Source: 'core/ci/core/src/lib.rs', lines 105:0-111:1
     Visibility: public -/
 def same_attempt (a : Attempt) (b : Attempt) : Result Bool := do
   let b1 ←
@@ -539,7 +638,7 @@ def same_attempt (a : Attempt) (b : Attempt) : Result Bool := do
   else ok false
 
 /-- [commonty_ci_core::accept]:
-    Source: 'core/ci/core/src/lib.rs', lines 114:0-116:1
+    Source: 'core/ci/core/src/lib.rs', lines 115:0-117:1
     Visibility: public -/
 def accept
   (current : Attempt) (result : Attempt) (already : Bool) (verified : Bool) :
@@ -552,7 +651,7 @@ def accept
        else ok false
 
 /-- [commonty_ci_core::publish_protected_cache]:
-    Source: 'core/ci/core/src/lib.rs', lines 120:0-122:1
+    Source: 'core/ci/core/src/lib.rs', lines 121:0-123:1
     Visibility: public -/
 def publish_protected_cache
   (fork : Bool) (default_branch : Bool) (trusted_revision : Bool) :

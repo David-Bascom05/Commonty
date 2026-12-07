@@ -208,4 +208,15 @@ theorem pruned_mints_nothing (f : oidc.Facts) (hp : f.placed = true) (hk : f.sch
   cases gv <;> cases b <;> cases rm <;> cases u <;> cases e <;> cases se <;> cases a <;> cases l <;>
     simp [oidc.may_mint]
 
+/-! Checks (core/ci/core/src/checks.rs; ci.md, Required proofs 9): a
+required check counts only from a run assigned to the runner that signed it,
+by an assigner the reader trusts, for that repository and commit, passed, and
+off the author's machines when the rule asks. -/
+
+theorem check_needs_assignment (f : checks.CheckFacts) (h : checks.check_counts f = ok true) :
+    f.signed_by_assigned_runner = true ∧ f.assignment_trusted = true ∧ f.matches_assignment = true ∧
+    f.passed = true ∧ (f.elsewhere_required = true → f.authors_machine = false) := by
+  rcases f with ⟨s, t, m, p, a, e⟩
+  cases s <;> cases t <;> cases m <;> cases p <;> cases a <;> cases e <;> simp_all [checks.check_counts]
+
 end CICore
