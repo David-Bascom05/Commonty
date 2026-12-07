@@ -20,6 +20,7 @@ const allowed = new Set([
   "try_now",
   "change_pin",
   "add_box",
+  "control",
   "git",
   "scan_code",
   "org",
