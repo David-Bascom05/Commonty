@@ -6,6 +6,8 @@
   # the runner image the job runs in, and its disk size in MiB
   imageConfig ? ../../core/ci/guest.nix,
   diskSize ? 8192,
+  # more shell lines for the job's step: what the image must give the job
+  jobCheck ? "",
 }:
 { pkgs, lib, ... }:
 let
@@ -68,5 +70,5 @@ in {
       PY
     '';
   };
-  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; };
+  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; };
 }

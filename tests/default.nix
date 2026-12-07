@@ -501,6 +501,8 @@ in
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  # the same job in the Ubuntu image
+  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
   # the runner images, built
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/commonty.nix;

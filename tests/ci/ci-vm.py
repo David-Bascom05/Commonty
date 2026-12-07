@@ -17,7 +17,7 @@ jobs:
           test ! -e /etc/commonty-ci/config.json
           test \"$(ls /sys/class/net | wc -l)\" = 1
           printf 'actual isolated job\\n' > artifact.txt
-      - uses: actions/upload-artifact@0000000000000000000000000000000000000000
+""" + "".join("          " + l + "\n" for l in nix["jobCheck"].splitlines()) + """      - uses: actions/upload-artifact@0000000000000000000000000000000000000000
         with:
           name: proof
           path: artifact.txt
