@@ -435,6 +435,7 @@ in
       nixos ${toplevel ../core/ci/guest.nix}
       commonty ${toplevel ../core/ci/images/commonty.nix}
       android ${toplevel ../core/ci/images/android.nix}
+      ubuntu ${toplevel ../core/ci/images/ubuntu.nix}
     '';
   ci = pkgs.callPackage ../core/ci/package.nix { runTests = true; };
 
@@ -505,6 +506,11 @@ in
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
     name = "commonty-ci-commonty";
+  };
+  ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
+    configuration = ../core/ci/images/ubuntu.nix;
+    diskSize = 30720;
+    name = "commonty-ci-ubuntu-slim";
   };
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
