@@ -11,6 +11,7 @@ pub mod protocol;
 pub mod releases;
 pub mod scheduler;
 
+pub mod admin;
 pub mod authority;
 pub mod deployment;
 pub mod durable;

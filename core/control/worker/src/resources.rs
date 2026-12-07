@@ -13,7 +13,7 @@ use commonty_accounts_worker::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: String,
@@ -25,7 +25,7 @@ pub struct Grant {
     pub contract: String,
     pub expires: u64,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub enum Action {
     Resource(NamedResource),
@@ -67,6 +67,13 @@ impl Catalog {
             now,
             floor,
         )?;
+        self.apply(action, now)?;
+        self.admin_sequences.insert(admin, command.sequence);
+        Ok(())
+    }
+    /// The action itself, once its admin order has been checked (here, or
+    /// by admin.rs against the names log).
+    pub fn apply(&mut self, action: Action, now: u64) -> Result<(), String> {
         let mut next = self.clone();
         match action {
             Action::Resource(resource) => {
@@ -115,7 +122,6 @@ impl Catalog {
                 next.revoked.insert(grant);
             }
         }
-        next.admin_sequences.insert(admin, command.sequence);
         *self = next;
         Ok(())
     }

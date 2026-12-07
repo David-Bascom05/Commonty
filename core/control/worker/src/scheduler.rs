@@ -57,6 +57,32 @@ pub struct Service {
     pub window_count: u64,
     pub low_since: Option<u64>,
     pub paused: bool,
+    /// an admin's instance bounds, inside the contract's (admin.rs Scale)
+    #[serde(default)]
+    pub bounds: Option<(u64, u64)>,
+}
+impl Service {
+    /// The instance bounds in force: an admin's, else the contract's.
+    /// Kept inside the current contract's bounds, and only for a replicated
+    /// service: a later release that narrows them, or changes the mode,
+    /// wins over an admin's earlier order.
+    pub fn bounds(&self) -> (u64, u64) {
+        let (lo, hi) = (self.contract.scaling.minimum, self.contract.scaling.maximum);
+        match self.admin_bounds() {
+            Some((min, max)) => (min, max),
+            None => (lo, hi),
+        }
+    }
+    /// The admin's bounds, if they still fit the current contract.
+    pub fn admin_bounds(&self) -> Option<(u64, u64)> {
+        let (lo, hi) = (self.contract.scaling.minimum, self.contract.scaling.maximum);
+        self.bounds.filter(|&(min, max)| {
+            self.contract.mode == crate::contracts::Mode::Replicated
+                && lo <= min
+                && min <= max
+                && max <= hi
+        })
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ReservationState {
@@ -678,20 +704,26 @@ impl State {
             return Err("service has no demand adapter".into());
         }
         service.demand = demand;
-        let scale = &service.contract.scaling;
+        let (minimum, maximum) = service.bounds();
+        // bounds that narrowed (a new contract, an admin's order) apply at
+        // once, not after the low-demand window
+        service.desired = service.desired.clamp(minimum, maximum);
         // a service that runs more than once keeps two instances, on
         // different homes where it can, however quiet it is
-        // (control-plane.md, Agreed behavior); demand only adds to that
-        let floor = if service.contract.mode == crate::contracts::Mode::Replicated {
-            scale.minimum.max(2.min(scale.maximum))
+        // (control-plane.md, Agreed behavior); demand only adds to that.
+        // An admin's bounds narrow this.
+        let floor = if service.contract.mode == crate::contracts::Mode::Replicated
+            && service.admin_bounds().is_none()
+        {
+            minimum.max(2.min(maximum))
         } else {
-            scale.minimum
+            minimum
         };
         let target = core::desired_replicas(
             floor,
-            scale.maximum,
+            maximum,
             demand,
-            scale.demand_per_instance,
+            service.contract.scaling.demand_per_instance,
         );
         if target >= service.desired {
             service.desired = target;
@@ -895,7 +927,10 @@ impl State {
                 .collect();
             let wanted = match service.contract.mode {
                 Mode::PerBox => self.nodes.len() as u64,
-                _ => service.desired,
+                _ => {
+                    let (minimum, maximum) = service.bounds();
+                    service.desired.clamp(minimum, maximum)
+                }
             };
             if active.len() as u64 > wanted && service.contract.mode != Mode::PerBox {
                 for id in active.iter().rev().take(active.len() - wanted as usize) {
