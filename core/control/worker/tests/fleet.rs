@@ -415,3 +415,93 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
         }
     }
 }
+
+#[test]
+fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
+    use commonty_control_worker::jobs::{JobNotice, JobReport, NamedObject, ObjectRef};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 90, &signer);
+    join(&w, &mut engine.fleet, 91, &signer);
+    let obj = |n: u8| ObjectRef { oid: hex::encode([n; 32]), size: 100 };
+    let notice = |job: u8, to: u8| JobNotice {
+        job: hex::encode([job; 32]),
+        box_key: hexkey(to),
+        space: hex::encode([7u8; 32]),
+        delivery: obj(1),
+        source: obj(2),
+        sent: 0,
+    };
+    let send = |e: &mut Engine, by: u8, n: &JobNotice| ask(e, &signer, &key(by), "job-send", serde_json::to_string(n).unwrap(), None, &w.fleet);
+    // the box shows its CI key for its owner
+    ask(&mut engine, &signer, &key(90), "ci-transport", "{\"encryption_key\":\"k\"}".into(), None, &w.fleet).unwrap();
+    // box 90's owner key sends it a job; another box's owner key, or a
+    // member's device, cannot
+    send(&mut engine, 60 + 90, &notice(5, 90)).unwrap();
+    assert!(send(&mut engine, 60 + 91, &notice(6, 90)).is_err());
+    assert!(send(&mut engine, 4, &notice(6, 90)).is_err());
+    // the box takes what waits for it, and no other box sees it
+    let waiting: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].job, hex::encode([5u8; 32]));
+    let other: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(91), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert!(other.is_empty());
+    // it reports; the owner reads the report and the box's CI key
+    let report = JobReport { job: hex::encode([5u8; 32]), state: "candidate".into(), outputs: vec![NamedObject { name: "log".into(), object: obj(3) }], at: 0 };
+    ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&report).unwrap(), None, &w.fleet).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(status["reports"][0]["state"], "candidate");
+    assert_eq!(status["transport"], "{\"encryption_key\":\"k\"}");
+    assert!(ask(&mut engine, &signer, &key(60 + 91), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), None, &w.fleet).is_err());
+    // reported, it no longer waits
+    let waiting: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert!(waiting.is_empty());
+    // bounded: sixteen waiting at most
+    for j in 10..26u8 {
+        send(&mut engine, 60 + 90, &notice(j, 90)).unwrap();
+    }
+    assert!(send(&mut engine, 60 + 90, &notice(30, 90)).is_err());
+    // a box taken out takes no jobs
+    engine.fleet.boxes.get_mut(&hexkey(90)).unwrap().lifecycle = Lifecycle::Removed;
+    assert!(ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).is_err());
+    assert!(send(&mut engine, 60 + 90, &notice(31, 90)).is_err());
+    // the notices survive a durable round trip, and a controller saved
+    // before the jobs table existed still loads
+    let mut store = Mem::default();
+    commonty_control_worker::durable::save(&mut store, &engine).unwrap();
+    let back = commonty_control_worker::durable::load(&store).unwrap().unwrap();
+    assert_eq!(back.jobs.mail[&hexkey(90)].waiting.len(), 16);
+    let mut manifest: serde_json::Value = serde_json::from_str(store.root.as_ref().unwrap()).unwrap();
+    manifest["tables"].as_object_mut().unwrap().remove("jobs.mail");
+    store.root = Some(manifest.to_string());
+    let old = commonty_control_worker::durable::load(&store).unwrap().unwrap();
+    assert!(old.jobs.mail.is_empty());
+    assert_eq!(old.fleet.boxes.len(), 2);
+    // a table it does not know is still refused
+    manifest["tables"].as_object_mut().unwrap().insert("made.up".into(), serde_json::json!({}));
+    store.root = Some(manifest.to_string());
+    assert!(commonty_control_worker::durable::load(&store).is_err());
+}
+
+#[derive(Default)]
+struct Mem {
+    root: Option<String>,
+    records: std::collections::BTreeMap<String, String>,
+}
+impl commonty_control_worker::durable::Store for Mem {
+    fn root(&self) -> Result<Option<String>, String> {
+        Ok(self.root.clone())
+    }
+    fn read(&self, h: &str) -> Result<Option<String>, String> {
+        Ok(self.records.get(h).cloned())
+    }
+    fn stage(&mut self, h: &str, v: &str) -> Result<(), String> {
+        self.records.insert(h.into(), v.into());
+        Ok(())
+    }
+    fn publish(&mut self, m: &str) -> Result<(), String> {
+        self.root = Some(m.into());
+        Ok(())
+    }
+}

@@ -57,6 +57,9 @@ pub struct Engine {
     /// the keys the deployment pins now (Deployment::pin sets it each load)
     #[serde(default)]
     pub pinned: std::collections::BTreeSet<String>,
+    /// private jobs' notices, per box (jobs.rs)
+    #[serde(default)]
+    pub jobs: crate::jobs::JobsMail,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +127,7 @@ impl Engine {
             replies: 0,
             excluded: BTreeMap::new(),
             pinned: Default::default(),
+            jobs: Default::default(),
         })
     }
     pub fn transaction<T>(
@@ -252,6 +256,51 @@ impl Engine {
                             "lifecycle": joined.map(|j| j.lifecycle),
                             "joined_at": joined.map(|j| j.joined_at),
                         })).map_err(|e| e.to_string())?
+                    }
+                    // private jobs (docs/design/ci.md, Carrying a private job)
+                    "ci-transport" => {
+                        if !engine.fleet.participating(&req.subject) {
+                            return Err("not a box taking part".into());
+                        }
+                        if req.payload.len() > crate::jobs::MOST_TRANSPORT {
+                            return Err("transport record bounds".into());
+                        }
+                        engine.jobs.mail.entry(req.subject.clone()).or_default().transport = Some(req.payload.clone());
+                        "\"kept\"".into()
+                    }
+                    "job-send" => {
+                        let notice: crate::jobs::JobNotice = serde_json::from_str(&req.payload).map_err(|_| "notice encoding")?;
+                        let joined = engine.fleet.boxes.get(&notice.box_key).ok_or("no such box")?;
+                        if joined.owner_key != req.subject || !engine.fleet.participating(&notice.box_key) {
+                            return Err("only the box's owner sends it jobs, and only while it takes part".into());
+                        }
+                        engine.jobs.mail.entry(notice.box_key.clone()).or_default().send(notice, now)?;
+                        "\"sent\"".into()
+                    }
+                    "job-take" => {
+                        if !engine.fleet.participating(&req.subject) {
+                            return Err("not a box taking part".into());
+                        }
+                        let mail = engine.jobs.mail.entry(req.subject.clone()).or_default();
+                        mail.expire(now);
+                        serde_json::to_string(&mail.waiting).map_err(|e| e.to_string())?
+                    }
+                    "job-report" => {
+                        if !engine.fleet.boxes.contains_key(&req.subject) {
+                            return Err("not a box of this fleet".into());
+                        }
+                        let report: crate::jobs::JobReport = serde_json::from_str(&req.payload).map_err(|_| "report encoding")?;
+                        engine.jobs.mail.entry(req.subject.clone()).or_default().report(report, now)?;
+                        "\"kept\"".into()
+                    }
+                    "job-status" => {
+                        let box_key: String = serde_json::from_str(&req.payload).map_err(|_| "box encoding")?;
+                        if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
+                            return Err("no such box of yours".into());
+                        }
+                        let mail = engine.jobs.mail.get(&box_key).cloned().unwrap_or_default();
+                        serde_json::to_string(&serde_json::json!({ "transport": mail.transport, "reports": mail.reports }))
+                            .map_err(|e| e.to_string())?
                     }
                     // a member's app turns the code a box shows into its key
                     "pair-lookup" => {
