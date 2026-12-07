@@ -224,10 +224,15 @@ Decided 2026-12-07 (David):
   device signs a grant naming the job's claims (its `github` context) and
   how long it may be redeemed; the job presents it as GitHub's
   `ACTIONS_ID_TOKEN_REQUEST_TOKEN` at `ACTIONS_ID_TOKEN_REQUEST_URL` and gets
-  a ten-minute RS256 token for the audience it asks, with GitHub's claims
-  and subject (`repo:<owner>/<repo>:environment:<env>`, `:pull_request`,
+  a five-minute RS256 token, with GitHub's claims and subject
+  (`repo:<owner>/<repo>:environment:<env>`, `:pull_request`,
   `:ref:<ref>`). The controller checks the grant's device speaks for the
-  account whose username owns the repository. A grant is material like a
+  account whose username owns the repository. A grant is bound to its job:
+  it gives no token once the controller knows the job finished or was
+  cancelled, or once the owner's device says the job ended (`POST /end`,
+  sent when the run is stored); only for the audiences the workflow names
+  (`with: audience:`), or the default (`https://git.commonty.org/<owner>`);
+  at most 20 tokens, each with its own `jti`. A grant is material like a
   secret: it follows the mode.
 
 ## Logs

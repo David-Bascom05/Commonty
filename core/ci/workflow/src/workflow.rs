@@ -113,6 +113,9 @@ pub struct Job {
     /// reads `secrets.*` other than GITHUB_TOKEN, or inherits secrets
     pub secrets: bool,
     pub oidc: bool,
+    /// literal `with: audience:` values of its steps: the only audiences
+    /// its OIDC grant may name besides the default
+    pub audiences: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,6 +287,25 @@ fn mentions_secrets(v: &Value) -> bool {
     }
 }
 
+fn audiences(job: &serde_yaml::Mapping) -> Vec<String> {
+    let mut out: Vec<String> = get(job, "steps")
+        .and_then(Value::as_sequence)
+        .map(|steps| {
+            steps
+                .iter()
+                .filter_map(|s| s.as_mapping().and_then(|m| get(m, "with")).and_then(Value::as_mapping))
+                .filter_map(|w| get(w, "audience").and_then(Value::as_str))
+                .filter(|a| !a.contains("${{") && !a.is_empty() && a.len() <= 256)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out.dedup();
+    out.truncate(8);
+    out
+}
+
 fn oidc(map: &serde_yaml::Mapping) -> bool {
     match get(map, "permissions") {
         Some(Value::Mapping(p)) => get(p, "id-token").and_then(Value::as_str) == Some("write"),
@@ -345,6 +367,7 @@ pub fn parse(path: &str, bytes: &[u8]) -> Result<Workflow, String> {
             reusable: get(m, "uses").and_then(Value::as_str).map(str::to_string),
             secrets: mentions_secrets(v) || get(root, "env").is_some_and(mentions_secrets),
             oidc: workflow_oidc || oidc(m),
+            audiences: audiences(m),
             id,
         });
     }
@@ -443,6 +466,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: deploy --key ${{ secrets.KEY }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          audience: sts.amazonaws.com
 "#,
         )
         .unwrap();
@@ -452,6 +478,7 @@ jobs:
         assert!(!w.jobs[0].secrets);
         assert!(w.jobs[1].secrets);
         assert!(w.jobs[0].oidc);
+        assert_eq!(w.jobs[1].audiences, vec!["sts.amazonaws.com"]);
         assert_eq!(w.jobs[1].environment.as_deref(), Some("production"));
         let on = w.trigger("workflow_dispatch").unwrap();
         let got = dispatch_inputs(on, &BTreeMap::new()).unwrap();

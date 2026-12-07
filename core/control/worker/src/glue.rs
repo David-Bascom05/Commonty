@@ -57,11 +57,15 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                     .map_err(fault)?;
                 Ok(Response::from_json(&issuer.jwks())?.with_headers(headers))
             }
-            (Method::Get, "/token") => {
+            (Method::Get, "/token") | (Method::Post, "/end") => {
                 let mut url = req.url()?;
-                url.set_path("/v2/oidc/token");
+                let post = req.method() == Method::Post;
+                url.set_path(if post { "/v2/oidc/end" } else { "/v2/oidc/token" });
                 let mut init = RequestInit::new();
-                init.with_method(Method::Get).with_headers(req.headers().clone());
+                init.with_method(req.method()).with_headers(req.headers().clone());
+                if post {
+                    init.with_body(req.inner().body().map(Into::into));
+                }
                 let routed = Request::new_with_init(url.as_str(), &init)?;
                 env.durable_object("CONTROLLER")?
                     .get_by_name("fleet")?
@@ -71,7 +75,7 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             _ => Response::error("not found", 404),
         };
     }
-    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" || req.path() == "/v2/oidc/token" {
+    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" || req.path().starts_with("/v2/oidc/") {
         return Response::error("not found", 404);
     }
     env.durable_object("CONTROLLER")?
@@ -296,7 +300,25 @@ impl Controller {
     }
     /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
     /// the bearer token and `audience` in the query; GitHub's answer shape.
+    /// The grants' use: tokens given each, and grants whose job ended.
+    fn oidc_table(&self) -> Result<()> {
+        self.state.storage().sql().exec(
+            "CREATE TABLE IF NOT EXISTS oidc(nonce TEXT PRIMARY KEY, job TEXT NOT NULL, count INTEGER NOT NULL, expires INTEGER NOT NULL)",
+            None,
+        )?;
+        self.state.storage().sql().exec(
+            "CREATE TABLE IF NOT EXISTS oidc_ended(job TEXT PRIMARY KEY, expires INTEGER NOT NULL)",
+            None,
+        )?;
+        Ok(())
+    }
+    /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
+    /// the bearer token and `audience` in the query; GitHub's answer shape.
     async fn oidc_token(&self, req: &Request) -> Result<Response> {
+        #[derive(serde::Deserialize)]
+        struct Count {
+            count: f64,
+        }
         let bearer = req.headers().get("authorization")?.unwrap_or_default();
         let Some(text) = bearer.strip_prefix("Bearer ").or_else(|| bearer.strip_prefix("bearer ")) else {
             return Response::error("a grant is needed", 401);
@@ -315,11 +337,63 @@ impl Controller {
         if let Err(e) = crate::oidc::verify(&grant, &accounts, now) {
             return Response::error(e, 403);
         }
+        self.oidc_table()?;
+        let sql = self.state.storage().sql();
+        sql.exec("DELETE FROM oidc WHERE expires < ?", Some(vec![(now as f64).into()]))?;
+        sql.exec("DELETE FROM oidc_ended WHERE expires < ?", Some(vec![(now as f64).into()]))?;
+        let count = sql
+            .exec("SELECT count FROM oidc WHERE nonce=?", Some(vec![grant.nonce.clone().into()]))?
+            .to_array::<Count>()?
+            .first()
+            .map_or(0, |c| c.count as u64);
+        // ended: a job the controller placed that finished or was cancelled,
+        // or one its owner's device said ended
+        let config = self.config()?;
+        let engine = self.load(&config, now)?;
+        let placed_ended = engine.state.jobs.get(&grant.job).is_some_and(|j| {
+            matches!(j.status, crate::scheduler::JobStatus::Accepted | crate::scheduler::JobStatus::Canceled)
+        });
+        let revoked = !sql
+            .exec("SELECT expires AS count FROM oidc_ended WHERE job=?", Some(vec![grant.job.clone().into()]))?
+            .to_array::<Count>()?
+            .is_empty();
+        if let Err(e) = crate::oidc::redeemable(&grant, audience.as_deref(), placed_ended || revoked, count) {
+            return Response::error(e, 403);
+        }
+        sql.exec(
+            "INSERT INTO oidc(nonce, job, count, expires) VALUES(?, ?, 1, ?) ON CONFLICT(nonce) DO UPDATE SET count=count+1",
+            Some(vec![grant.nonce.clone().into(), grant.job.clone().into(), (grant.expires as f64).into()]),
+        )?;
         let issuer = crate::oidc::Issuer::from_secret(&self.env.secret("OIDC_KEY")?.to_string()).map_err(fault)?;
-        match issuer.token(&grant, audience.as_deref(), now) {
-            Ok(value) => Response::from_json(&serde_json::json!({ "count": 1, "value": value })),
+        match issuer.token(&grant, audience.as_deref(), count, now) {
+            Ok(value) => Response::from_json(&serde_json::json!({ "count": count + 1, "value": value })),
             Err(e) => Response::error(e, 400),
         }
+    }
+    /// The owner's device says a job ended: its grants give no more tokens.
+    /// A request signed as every client request is, payload the grant.
+    async fn oidc_end(&self, mut req: Request) -> Result<Response> {
+        let body = req.bytes().await?;
+        if body.len() > 32 * 1024 {
+            return Response::error("too large", 413);
+        }
+        let request: ClientRequest = serde_json::from_slice(&body).map_err(fault)?;
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        if request.operation != "oidc-end" {
+            return Response::error("wrong operation", 400);
+        }
+        let grant = crate::oidc::Grant::decode(&request.payload).map_err(fault)?;
+        let (accounts, _) = self.accounts().await?;
+        crate::authority::member(&accounts, &grant.account, &request.subject, commonty_accounts_core::policy::Purpose::JobSubmit, now)
+            .map_err(fault)?;
+        self.oidc_table()?;
+        self.state.storage().sql().exec(
+            "INSERT OR REPLACE INTO oidc_ended(job, expires) VALUES(?, ?)",
+            Some(vec![grant.job.clone().into(), (grant.expires.max(now) as f64).into()]),
+        )?;
+        Response::from_json(&"ended")
     }
     async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
         let config = self.config()?;
@@ -623,6 +697,9 @@ impl DurableObject for Controller {
         }
         if req.path() == "/v2/oidc/token" && req.method() == Method::Get {
             return self.oidc_token(&req).await;
+        }
+        if req.path() == "/v2/oidc/end" && req.method() == Method::Post {
+            return self.oidc_end(req).await;
         }
         if req.path() == "/v2/connect" && req.method() == Method::Get {
             let auth = req

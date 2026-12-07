@@ -26,8 +26,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const ISSUER: &str = "https://oidc.commonty.org";
-/// A token lasts as GitHub's do: long enough to swap at the cloud.
-pub const TOKEN_SECONDS: u64 = 600;
+/// Long enough to swap at the cloud, no longer.
+pub const TOKEN_SECONDS: u64 = 300;
+/// Tokens one grant may give: a job asks once or twice per cloud it deploys to.
+pub const MOST_REDEMPTIONS: u64 = 20;
+pub const MOST_AUDIENCES: usize = 8;
 /// A grant may be redeemed for as long as a job may run, and no longer.
 pub const LONGEST_GRANT: u64 = 24 * 3600 + 3600;
 const GRANT_DOMAIN: &[u8] = b"commonty-oidc/grant/v1\0";
@@ -63,6 +66,11 @@ pub struct Grant {
     pub account: String,
     pub device: String,
     pub claims: Claims,
+    /// the job it was made for (hex): its tokens stop when the job ends
+    pub job: String,
+    /// the audiences the workflow names (`with: audience:`); none: the
+    /// default (the owner's address) only
+    pub audiences: Vec<String>,
     pub issued: u64,
     pub expires: u64,
     /// hex of 16 random bytes: the token's jti
@@ -146,6 +154,9 @@ impl Grant {
     /// Signature, time and shape; the caller checks the account (verify).
     pub fn check(&self, now: u64) -> Result<(), String> {
         if !self.claims.valid()
+            || !crate::protocol::reference(&self.job)
+            || self.audiences.len() > MOST_AUDIENCES
+            || !self.audiences.iter().all(|a| audience_ok(a))
             || self.nonce.len() != 32
             || !self.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || self.issued > now + 60
@@ -179,6 +190,28 @@ pub fn verify(grant: &Grant, accounts: &Accounts, now: u64) -> Result<(), String
         return Err("the repository is not this account's".into());
     }
     Ok(())
+}
+
+/// Whether the job's grant may give another token: its job not ended nor
+/// the grant revoked, the audience one the workflow named, and under the
+/// count. `ended` is the controller's knowledge of the job (finished or
+/// cancelled) or its owner's revocation when the run was stored.
+pub fn redeemable(grant: &Grant, audience: Option<&str>, ended: bool, count: u64) -> Result<(), String> {
+    if ended {
+        return Err("the job has ended".into());
+    }
+    if count >= MOST_REDEMPTIONS {
+        return Err("this grant has given all its tokens".into());
+    }
+    match audience {
+        None => Ok(()),
+        Some(a) if a == default_audience(&grant.claims) || grant.audiences.iter().any(|x| x == a) => Ok(()),
+        Some(_) => Err("the workflow does not name that audience".into()),
+    }
+}
+
+pub fn default_audience(c: &Claims) -> String {
+    format!("https://git.commonty.org/{}", c.repository_owner)
 }
 
 pub struct Issuer {
@@ -218,9 +251,10 @@ impl Issuer {
 
     /// A token for `audience` (default: the owner's address, as GitHub's
     /// default is the owner's URL) from a grant `verify` accepted.
-    pub fn token(&self, grant: &Grant, audience: Option<&str>, now: u64) -> Result<String, String> {
+    /// The `count`th token of a grant `verify` and `redeemable` accepted.
+    pub fn token(&self, grant: &Grant, audience: Option<&str>, count: u64, now: u64) -> Result<String, String> {
         let c = &grant.claims;
-        let default = format!("https://git.commonty.org/{}", c.repository_owner);
+        let default = default_audience(c);
         let aud = audience.unwrap_or(&default);
         if !audience_ok(aud) {
             return Err("invalid audience".into());
@@ -234,7 +268,8 @@ impl Issuer {
         p.insert("iss".into(), json!(ISSUER));
         p.insert("aud".into(), json!(aud));
         p.insert("sub".into(), json!(c.subject()));
-        p.insert("jti".into(), json!(grant.nonce));
+        // every token its own id
+        p.insert("jti".into(), json!(format!("{}-{count}", grant.nonce)));
         p.insert("iat".into(), json!(now));
         p.insert("nbf".into(), json!(now.saturating_sub(5)));
         p.insert("exp".into(), json!(now + TOKEN_SECONDS));
@@ -297,6 +332,8 @@ mod tests {
             account: hex::encode([7; 32]),
             device: String::new(),
             claims: claims(),
+            job: "e".repeat(64),
+            audiences: vec!["sts.amazonaws.com".into()],
             issued: now,
             expires: now + 3600,
             nonce: "0".repeat(32),
@@ -325,6 +362,22 @@ mod tests {
     }
 
     #[test]
+    fn redemption_is_bounded() {
+        let g = grant(1000);
+        redeemable(&g, Some("sts.amazonaws.com"), false, 0).unwrap();
+        redeemable(&g, None, false, 0).unwrap();
+        redeemable(&g, Some("https://git.commonty.org/david"), false, 0).unwrap();
+        // an audience the workflow did not name
+        assert!(redeemable(&g, Some("api://AzureADTokenExchange"), false, 0).is_err());
+        // after the job ended
+        assert!(redeemable(&g, None, true, 0).is_err());
+        assert!(redeemable(&g, None, false, MOST_REDEMPTIONS).is_err());
+        let mut bad = g.clone();
+        bad.job = "nope".into();
+        assert!(bad.sign(&SigningKey::from_bytes(&[9; 32])).unwrap().check(1001).is_err());
+    }
+
+    #[test]
     fn subjects_as_github() {
         let mut c = claims();
         assert_eq!(c.subject(), "repo:david/tool:environment:production");
@@ -343,7 +396,7 @@ mod tests {
         let key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
         let secret = base64::engine::general_purpose::STANDARD.encode(key.to_pkcs8_der().unwrap().as_bytes());
         let issuer = Issuer::from_secret(&secret).unwrap();
-        let jwt = issuer.token(&grant(1000), Some("sts.amazonaws.com"), 1001).unwrap();
+        let jwt = issuer.token(&grant(1000), Some("sts.amazonaws.com"), 0, 1001).unwrap();
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3);
         let jwks = issuer.jwks();
@@ -361,7 +414,12 @@ mod tests {
         assert_eq!(payload["exp"], 1001 + TOKEN_SECONDS);
         let header: Value = serde_json::from_slice(&B64.decode(parts[0]).unwrap()).unwrap();
         assert_eq!(header["kid"], jwks["keys"][0]["kid"]);
-        assert!(issuer.token(&grant(1000), Some("bad aud"), 1001).is_err());
+        assert!(issuer.token(&grant(1000), Some("bad aud"), 0, 1001).is_err());
+        assert_eq!(payload["jti"], format!("{}-0", "0".repeat(32)));
+        let second = issuer.token(&grant(1000), None, 1, 1001).unwrap();
+        let p2: Value = serde_json::from_slice(&B64.decode(second.split('.').nth(1).unwrap()).unwrap()).unwrap();
+        assert_ne!(p2["jti"], payload["jti"]);
+        assert_eq!(p2["aud"], "https://git.commonty.org/david");
         assert_eq!(discovery()["jwks_uri"], "https://oidc.commonty.org/.well-known/jwks");
     }
 }

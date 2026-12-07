@@ -100,6 +100,7 @@ pub struct Planned {
     pub environment: Option<String>,
     pub reusable: Option<String>,
     pub oidc: bool,
+    pub audiences: Vec<String>,
     pub decision: TriggerDecision,
     pub context: Context,
 }
@@ -170,6 +171,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
                 environment: job.environment.clone(),
                 reusable: job.reusable.clone(),
                 oidc: job.oidc,
+                audiences: job.audiences.clone(),
                 decision: brokered_home(decide(request)),
                 context: context::context(facts.repo, &w, event, &run),
             });
