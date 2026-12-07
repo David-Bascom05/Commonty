@@ -738,20 +738,25 @@ impl DurableObject for Controller {
     }
 }
 
-/// Where a join code is asked from: an IPv4 /24 or an IPv6 /56, keyed so the
-/// stored value is no address. Empty when Cloudflare names none.
+/// Where a join code is asked from, as "address/network": an IPv4 address and
+/// its /24, or an IPv6 /64 and its /48, each keyed so no address is stored.
+/// Empty when Cloudflare names none.
 fn observed_source(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
     use ed25519_dalek::Signer;
     let ip = req
         .headers()
         .get("CF-Connecting-IP")?
         .and_then(|s| s.parse::<std::net::IpAddr>().ok());
-    let bytes = match ip {
-        Some(std::net::IpAddr::V4(ip)) => [vec![4], ip.octets()[..3].to_vec()].concat(),
-        Some(std::net::IpAddr::V6(ip)) => [vec![6], ip.octets()[..7].to_vec()].concat(),
+    let (fine, coarse) = match ip {
+        Some(std::net::IpAddr::V4(ip)) => ([vec![4], ip.octets().to_vec()].concat(), [vec![4], ip.octets()[..3].to_vec()].concat()),
+        Some(std::net::IpAddr::V6(ip)) => ([vec![6], ip.octets()[..8].to_vec()].concat(), [vec![6], ip.octets()[..6].to_vec()].concat()),
         None => return Ok(String::new()),
     };
-    let mut message = b"commonty observed network source v1\0".to_vec();
-    message.extend(bytes);
-    Ok(crate::wire::digest(&signer.sign(&message).to_bytes()))
+    let keyed = |what: &[u8], bytes: Vec<u8>| {
+        let mut message = b"commonty observed network source v1\0".to_vec();
+        message.extend_from_slice(what);
+        message.extend(bytes);
+        crate::wire::digest(&signer.sign(&message).to_bytes())
+    };
+    Ok(format!("{}/{}", keyed(b"fine", fine), keyed(b"coarse", coarse)))
 }

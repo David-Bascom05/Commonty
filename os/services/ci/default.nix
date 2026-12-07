@@ -21,7 +21,7 @@ in {
     package = lib.mkOption { type = lib.types.package; default = pkgs.callPackage ../../../core/ci/package.nix { }; };
     settings = lib.mkOption {
       type = lib.types.attrs; default = { };
-      description = "Installed fleet/controller/authority/box pins. No job secrets or workflow commands.";
+      description = "Installed fleet/controller/box pins. No job secrets or workflow commands.";
     };
     installed = lib.mkOption {
       type = lib.types.attrs; default = { };
@@ -49,7 +49,7 @@ in {
     ];
     systemd.services.commonty-ci-transport = {
       wantedBy = [ "multi-user.target" ];
-      before = [ "commonty-control.service" "commonty-control-pair.service" ];
+      before = [ "commonty-control.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

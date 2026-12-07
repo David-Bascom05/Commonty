@@ -59,7 +59,7 @@ fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
     if r.admin_keys.is_empty() {
         r.publish_admin_key(&ak, &st, &w.fleet).unwrap();
     }
-    let (code, _) = r.code_for(&hexkey(b), "home-r", now(), &[b; 8]).unwrap();
+    let (code, _) = r.code_for(&hexkey(b), &format!("src-{b}"), "net-r", now(), &[b; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(b)), &w.ravi, &key(4), count);
     let claim = Claim {
         code,
@@ -73,50 +73,39 @@ fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
 }
 
 #[test]
-fn codes_are_shared_out_by_source() {
+fn codes_are_capped_per_address_per_network_and_overall_and_never_taken() {
     let mut r = Registry::default();
     let t = now();
     let mut codes = Vec::new();
     for i in 0..CODES_PER_HOME as u8 {
-        codes.push(r.code_for(&hexkey(100 + i), "busy", t, &[i; 8]).unwrap().0);
+        codes.push(r.code_for(&hexkey(100 + i), "addr-a", "net-1", t, &[i; 8]).unwrap().0);
     }
-    // a source past its share is refused; nobody's code is taken for it
-    assert!(r.code_for(&hexkey(120), "busy", t, &[20; 8]).is_err());
+    // an address past its share is refused; nobody's code is taken for it
+    assert!(r.code_for(&hexkey(120), "addr-a", "net-1", t, &[20; 8]).is_err());
     assert!(codes.iter().all(|c| r.codes.contains_key(c)));
-    // another source is not held up by it
-    assert!(r.code_for(&hexkey(121), "quiet", t, &[21; 8]).is_ok());
-    // no source seen: no code
-    assert!(r.code_for(&hexkey(122), "", t, &[22; 8]).is_err());
-    // codes expire, and the source may ask again
-    assert!(r.code_for(&hexkey(120), "busy", t + fleet::CODE_SECONDS + 1, &[23; 8]).is_ok());
-}
-
-#[test]
-fn a_full_table_gives_way_only_from_a_source_holding_more() {
-    let mut r = Registry::default();
-    let t = now();
-    let mut n = 0u16;
-    let mut ask = |r: &mut Registry, home: &str| {
+    // other addresses of the network share the network's larger cap
+    let mut n = 0u8;
+    while r.codes.values().filter(|c| c.network == "net-1").count() < fleet::CODES_PER_NETWORK {
         n += 1;
-        let k = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [7u8; 32]; s[..2].copy_from_slice(&n.to_be_bytes()); s })));
-        r.code_for(&k, home, t, &n.to_be_bytes())
-    };
-    // fill the table with sources each at their share
-    while r.codes.len() < fleet::CODES_MAX {
-        let home = format!("h{}", r.codes.len() / CODES_PER_HOME);
-        ask(&mut r, &home).unwrap();
+        r.code_for(&hexkey(150 + n), &format!("addr-b{}", n / 4), "net-1", t, &[n; 8]).unwrap();
     }
-    // a new source holds fewer: the busiest source gives up its oldest code
-    assert!(ask(&mut r, "new").is_ok());
-    assert_eq!(r.codes.len(), fleet::CODES_MAX);
-    // a source holding as many as every other is refused, nobody evicted
-    let full = format!("h{}", 1);
-    while r.codes.values().filter(|c| c.home == full).count() < CODES_PER_HOME {
-        ask(&mut r, &full).unwrap();
+    assert!(r.code_for(&hexkey(200), "addr-z", "net-1", t, &[30; 8]).is_err());
+    // another network is not held up
+    assert!(r.code_for(&hexkey(201), "addr-y", "net-2", t, &[31; 8]).is_ok());
+    // no source seen: no code
+    assert!(r.code_for(&hexkey(202), "", "", t, &[32; 8]).is_err());
+    // a full table refuses everyone, and takes no code away
+    let mut i = 0u32;
+    while r.codes.len() < fleet::CODES_MAX {
+        i += 1;
+        let k = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [8u8; 32]; s[..4].copy_from_slice(&i.to_be_bytes()); s })));
+        r.code_for(&k, &format!("fill-{i}"), &format!("fillnet-{i}"), t, &i.to_be_bytes()).unwrap();
     }
     let before = r.codes.clone();
-    assert!(ask(&mut r, &full).is_err());
+    assert!(r.code_for(&hexkey(203), "addr-new", "net-new", t, &[33; 8]).is_err());
     assert_eq!(r.codes.len(), before.len());
+    // codes expire, and the box asks again
+    assert!(r.code_for(&hexkey(203), "addr-new", "net-new", t + fleet::CODE_SECONDS + 1, &[34; 8]).is_ok());
 }
 
 #[test]
@@ -134,7 +123,7 @@ fn the_record_digest_lets_an_admin_catch_a_sealed_copy_that_is_not_the_record() 
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
     let public = *w.admin_secret.public_key().as_bytes();
-    let (code, _) = r.code_for(&hexkey(51), "home-r", now(), &[51; 8]).unwrap();
+    let (code, _) = r.code_for(&hexkey(51), "src-51", "net-s", now(), &[51; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.ravi, &key(4), count);
     let decoy = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.david, &key(2), count);
     let bad = Claim { code, box_key: hexkey(51), owner_key: hexkey(111), sealed: ownership::seal(&decoy, &[public]).unwrap(), record };
@@ -168,12 +157,9 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
         assert_eq!(engine.fleet.boxes[&hexkey(b)].lifecycle, Lifecycle::Removed);
         assert!(!engine.fleet.participating(&hexkey(b)));
     }
-    // a ban is handled once: later log advances do not look at it again
-    assert!(engine.fleet.banned_seen.contains_key(&hex::encode(w.ravi)));
-    assert!(engine.fleet.drop_banned(&st, count, now(), &tagger(&signer)).is_empty());
     // and the banned member adds no box again
     let public = *w.admin_secret.public_key().as_bytes();
-    let (code, _) = engine.fleet.code_for(&hexkey(53), "home-r", now(), &[53; 8]).unwrap();
+    let (code, _) = engine.fleet.code_for(&hexkey(53), "src-53", "net-t", now(), &[53; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(53)), &w.ravi, &key(4), count);
     let claim = Claim { code, box_key: hexkey(53), owner_key: hexkey(113), sealed: ownership::seal(&record, &[public]).unwrap(), record };
     assert!(engine.fleet.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
@@ -204,8 +190,36 @@ fn one_account_joins_at_most_its_share_of_boxes() {
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
     let public = *w.admin_secret.public_key().as_bytes();
-    let (code, _) = r.code_for(&hexkey(140), "home-s", now(), &[140; 8]).unwrap();
+    let (code, _) = r.code_for(&hexkey(140), "src-140", "net-u", now(), &[140; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(140)), &w.ravi, &key(4), count);
     let claim = Claim { code, box_key: hexkey(140), owner_key: hexkey(141), sealed: ownership::seal(&record, &[public]).unwrap(), record };
     assert!(r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
+}
+
+// Every way out of the fleet takes the member's boxes with it; a demoted
+// admin stays a member and keeps them.
+fn boxes_after(change: impl Fn(&World)) -> Lifecycle {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 50, &signer);
+    change(&w);
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.fleet.boxes[&hexkey(50)].lifecycle
+}
+
+#[test]
+fn removal_and_a_ban_take_boxes_out_and_a_demotion_does_not() {
+    assert_eq!(boxes_after(|_| {}), Lifecycle::Active);
+    assert_eq!(boxes_after(|w| w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap()), Lifecycle::Removed);
+    assert_eq!(boxes_after(|w| w.u.remove_member(&w.david, &key(2), &w.ravi).unwrap()), Lifecycle::Removed);
+    assert_eq!(
+        boxes_after(|w| {
+            assert!(w.u.make_admin(&w.david, &key(2), &w.ravi).unwrap());
+            w.u.make_member(&w.david, &key(2), &w.ravi).unwrap();
+        }),
+        Lifecycle::Active
+    );
 }

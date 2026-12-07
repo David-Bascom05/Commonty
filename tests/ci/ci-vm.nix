@@ -13,13 +13,14 @@ let
     sha256sum "$(cat $out/path)" | cut -d' ' -f1 > $out/hash
   '';
   pins = {
-    authority = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
     controller = "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1";
     controller_epoch = 1;
     fleet = "0606060606060606060606060606060606060606060606060606060606060606";
-    minimum_policy_revision = 1;
     target = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
   };
+  # the box's owner (the fixture's key 4): the control agent writes this once
+  # the box has joined; private jobs need a permit signed with it
+  owner = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 in {
   nodes.box = { config, ... }: {
     imports = [ ../../os/services/ci ];
@@ -53,6 +54,8 @@ in {
       import os
       os.unlink(path)
       with open(path, 'w') as out: json.dump(config, out)
+      os.makedirs('/var/lib/commonty-ci-private', exist_ok=True)
+      with open('/var/lib/commonty-ci-private/owner-key', 'w') as out: out.write('${owner}')
       PY
     '';
   };

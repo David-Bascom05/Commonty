@@ -216,7 +216,8 @@ impl Engine {
                     // a box asks for the code it shows on its screen
                     "pair-code" => {
                         let entropy = signer.sign(&fingerprint.as_bytes()[..]).to_bytes();
-                        let (code, expires) = engine.fleet.code_for(&req.subject, home, now, &entropy)?;
+                        let (fine, network) = home.split_once('/').unwrap_or((home, home));
+                        let (code, expires) = engine.fleet.code_for(&req.subject, fine, network, now, &entropy)?;
                         serde_json::to_string(&serde_json::json!({ "code": code, "expires": expires })).map_err(|e| e.to_string())?
                     }
                     // a box asks whether it has joined, and the key its owner controls it with
@@ -514,7 +515,7 @@ impl Engine {
             e.accounts_count = e.accounts_count.max(count);
             // a banned or removed member's boxes count as leaving at once:
             // no new work, and what they ran is placed elsewhere
-            for b in e.fleet.drop_banned(accounts, count, now, &tagger(signer)) {
+            for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
                 e.apply_registry(&b)?;
             }
             e.state.authority_until = e.state.authority_until.max(until);
