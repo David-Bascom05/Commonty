@@ -74,7 +74,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let authorized =
         AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
     if let Some(sequence) = authorized.owner_sequence() {
-        crate::adapter::take_owner_sequence(&config, sequence, &crate::adapter::id(&assignment))?;
+        crate::adapter::take_owner_sequence(&config, assignment.box_epoch, sequence, &crate::adapter::id(&assignment))?;
     }
     let input = authorized.input();
     config.installed.image(input)?;
@@ -174,7 +174,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let authorized =
         AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
     if let Some(sequence) = authorized.owner_sequence() {
-        crate::adapter::take_owner_sequence(&config, sequence, &crate::adapter::id(&assignment))?;
+        crate::adapter::take_owner_sequence(&config, assignment.box_epoch, sequence, &crate::adapter::id(&assignment))?;
     }
     if cancelled.exists() {
         store.cancel_prepared()?;

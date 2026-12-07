@@ -181,6 +181,7 @@ fn connect(
             .parse()
             .map_err(|_| "handshake header")?,
     );
+    let mut owner_checked = super::now()?;
     let limits = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_WIRE))
         .max_frame_size(Some(MAX_WIRE));
@@ -217,6 +218,13 @@ fn connect(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
             Err(e) => return Err(e.to_string()),
+        }
+        // the owner's key for CI, from a fresh answer every few minutes
+        if super::now()? >= owner_checked.saturating_add(300) {
+            owner_checked = super::now()?;
+            if let Err(e) = super::enrollment::refresh_owner(config, key) {
+                eprintln!("owner refresh: {e}");
+            }
         }
         // Status/ensure is idempotent across controller outages and agent restarts.
         v2::apply(config, journal, &mut Installed)?;

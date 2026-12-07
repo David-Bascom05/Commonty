@@ -401,7 +401,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     delivery.stage.manifest[0] ^= 1;
     let sealed = wire::seal(&delivery, &key, &public, &pins, Some(&owner_hex()), 115).unwrap();
     std::fs::create_dir_all(&config.private_dir).unwrap();
-    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1 }).to_string()).unwrap();
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1, "at": commonty_ci_executor::host::now().unwrap() }).to_string()).unwrap();
     // A valid signed grant alone does not create an unplaced transfer inbox.
     assert!(transport::stage(&config, &sealed, 115).is_err());
     let req = adapter::Request {
@@ -574,16 +574,26 @@ fn an_owner_permit_is_taken_once_and_only_while_the_box_has_that_owner() {
     std::fs::create_dir_all(&config.private_dir).unwrap();
     // no owner: the box has not joined, or has left
     assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
-    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1 }).to_string()).unwrap();
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1, "at": commonty_ci_executor::host::now().unwrap() }).to_string()).unwrap();
     assert_eq!(commonty_ci_executor::adapter::owner_key(&config), Some(owner_hex()));
     use commonty_ci_executor::adapter::take_owner_sequence as take;
-    take(&config, 5, "attempt-a").unwrap();
+    take(&config, 2, 5, "attempt-a").unwrap();
     // the same permit again, for the same attempt: a retried delivery
-    take(&config, 5, "attempt-a").unwrap();
+    take(&config, 2, 5, "attempt-a").unwrap();
     // replayed for another attempt, or an older one: refused
-    assert!(take(&config, 5, "attempt-b").is_err());
-    assert!(take(&config, 4, "attempt-c").is_err());
-    take(&config, 6, "attempt-b").unwrap();
+    assert!(take(&config, 2, 5, "attempt-b").is_err());
+    assert!(take(&config, 2, 4, "attempt-c").is_err());
+    take(&config, 2, 6, "attempt-b").unwrap();
+    // the box joins again (a new epoch): numbers start afresh
+    take(&config, 3, 1, "attempt-d").unwrap();
+    // a new owner record: numbers start afresh for that owner
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": "cd".repeat(32), "version": 9, "at": commonty_ci_executor::host::now().unwrap() }).to_string()).unwrap();
+    take(&config, 3, 1, "attempt-e").unwrap();
+    assert!(take(&config, 3, 1, "attempt-f").is_err());
+    // a word on the owner the agent has not renewed in time admits nothing
+    let old = commonty_ci_executor::host::now().unwrap() - commonty_ci_executor::adapter::OWNER_FRESH - 1;
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1, "at": old }).to_string()).unwrap();
+    assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
     // the agent clears the key when the box leaves or its owner is banned
     std::fs::write(config.private_dir.join("owner-key"), "").unwrap();
     assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);

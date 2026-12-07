@@ -79,6 +79,40 @@ fn show(text: &str) {
         eprintln!("cannot show the code on the screen: {e}");
     }
 }
+/// What the CI executor reads: the owner's key while the box is an active
+/// joined box, with when the controller said so (adapter.rs, OWNER_FRESH).
+pub fn owner_record(status: &Status, now: u64) -> serde_json::Value {
+    match (&status.owner_key, status.lifecycle, status.joined_at) {
+        (Some(k), Some(commonty_control_worker::fleet::Lifecycle::Active), Some(version)) => {
+            serde_json::json!({ "key": k, "version": version, "at": now })
+        }
+        _ => serde_json::Value::Null,
+    }
+}
+fn write_owner(record: &serde_json::Value) -> Result<(), String> {
+    if Path::new(CI_OWNER).parent().is_some_and(|d| d.is_dir()) {
+        commonty_control_agent::save_value(Path::new(CI_OWNER), record)?;
+    }
+    Ok(())
+}
+/// Asks the controller about this box again and rewrites the owner's key
+/// for CI: every few minutes while connected, so leaving or a new owner
+/// reaches the executor without a reconnect.
+pub fn refresh_owner(config: &Config, key: &SigningKey) -> Result<(), String> {
+    write_owner(&serde_json::Value::Null)?;
+    let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
+    write_owner(&owner_record(&status, super::now()?))
+}
+#[derive(serde::Deserialize)]
+pub struct Status {
+    joined: bool,
+    #[serde(default)]
+    known: bool,
+    owner_key: Option<String>,
+    lifecycle: Option<commonty_control_worker::fleet::Lifecycle>,
+    joined_at: Option<u64>,
+}
+
 /// Join if not joined yet, then check the running system against its signed
 /// release and describe this box to the controller.
 pub fn refresh(
@@ -87,27 +121,11 @@ pub fn refresh(
     path: &Path,
     key: &SigningKey,
 ) -> Result<(), String> {
-    #[derive(serde::Deserialize)]
-    struct Status {
-        joined: bool,
-        #[serde(default)]
-        known: bool,
-        owner_key: Option<String>,
-        lifecycle: Option<commonty_control_worker::fleet::Lifecycle>,
-        joined_at: Option<u64>,
-    }
+    // the owner's key for CI is cleared first: it stands only on a fresh
+    // answer that the box is an active joined box
+    write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
-    // the box's owner, for CI: a private job's permit is signed with this
-    // key; cleared when the box is not an active joined box
-    let owner = match (&status.owner_key, status.lifecycle, status.joined_at) {
-        (Some(k), Some(commonty_control_worker::fleet::Lifecycle::Active), Some(at)) => {
-            serde_json::json!({ "key": k, "version": at }).to_string()
-        }
-        _ => String::new(),
-    };
-    if Path::new(CI_OWNER).parent().is_some_and(|d| d.is_dir()) {
-        commonty_control_agent::save_value(Path::new(CI_OWNER), &serde_json::from_str::<serde_json::Value>(&owner).unwrap_or(serde_json::Value::Null))?;
-    }
+    write_owner(&owner_record(&status, super::now()?))?;
     if !status.joined && !status.known {
         #[derive(serde::Deserialize)]
         struct Code {
@@ -208,4 +226,27 @@ pub fn refresh(
     }
     journal.registered = Some(descriptor);
     commonty_control_agent::v2::save(path, journal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn status(owner: Option<&str>, lifecycle: Option<commonty_control_worker::fleet::Lifecycle>) -> Status {
+        Status { joined: owner.is_some(), known: false, owner_key: owner.map(Into::into), lifecycle, joined_at: owner.map(|_| 7) }
+    }
+    #[test]
+    fn the_owner_key_stands_only_while_the_box_is_an_active_joined_box() {
+        use commonty_control_worker::fleet::Lifecycle;
+        let joined = owner_record(&status(Some("aa"), Some(Lifecycle::Active)), 100);
+        assert_eq!(joined["key"], "aa");
+        assert_eq!(joined["at"], 100);
+        // paused, retired, removed (a ban) or no longer joined: no owner
+        for l in [Lifecycle::Paused, Lifecycle::Retired, Lifecycle::Removed] {
+            assert!(owner_record(&status(Some("aa"), Some(l)), 100).is_null());
+        }
+        assert!(owner_record(&status(None, None), 100).is_null());
+        // a new owner: the new key, its own version
+        let next = owner_record(&Status { joined_at: Some(9), ..status(Some("bb"), Some(Lifecycle::Active)) }, 200);
+        assert_eq!((next["key"].as_str(), next["version"].as_u64()), (Some("bb"), Some(9)));
+    }
 }

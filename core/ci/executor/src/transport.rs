@@ -113,7 +113,7 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         now,
     )?;
     if let Some(sequence) = authorized.owner_sequence() {
-        adapter::take_owner_sequence(config, sequence, &adapter::id(&delivery.assignment))?;
+        adapter::take_owner_sequence(config, delivery.assignment.box_epoch, sequence, &adapter::id(&delivery.assignment))?;
     }
     config.installed.image(authorized.input())?;
     let input = authorized.input();

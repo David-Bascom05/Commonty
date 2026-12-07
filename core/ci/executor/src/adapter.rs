@@ -357,24 +357,45 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
 /// the control agent writes once the box has joined and clears when it
 /// leaves: a private job's permit must be signed with it.
 pub fn owner_key(config: &Config) -> Option<String> {
+    owner_record(config).map(|(key, _)| key)
+}
+
+/// How long the control agent's word on the owner lasts: it writes it again
+/// every few minutes from a fresh answer of the controller, and an older word
+/// admits no private job.
+pub const OWNER_FRESH: u64 = 30 * 60;
+
+/// The owner's key and the record's version (when the box joined), if the
+/// control agent wrote it recently.
+pub fn owner_record(config: &Config) -> Option<(String, u64)> {
     #[derive(serde::Deserialize)]
     struct Owner {
         key: String,
-        #[allow(dead_code)]
         version: u64,
+        at: u64,
     }
     let owner: Owner = serde_json::from_slice(&std::fs::read(config.private_dir.join("owner-key")).ok()?).ok()?;
-    commonty_control_worker::protocol::reference(&owner.key).then_some(owner.key)
+    let now = crate::host::now().ok()?;
+    if owner.at > now.saturating_add(60) || now.saturating_sub(owner.at) > OWNER_FRESH {
+        return None;
+    }
+    commonty_control_worker::protocol::reference(&owner.key).then_some((owner.key, owner.version))
 }
 
 /// An owner permit's number is taken once: a higher one, or the same one again
-/// for the same attempt (a retried delivery or the start after it).
-pub fn take_owner_sequence(config: &Config, sequence: u64, attempt: &str) -> Result<(), String> {
+/// for the same attempt (a retried delivery or the start after it). Numbers
+/// count per owner record and box epoch: a new owner, or the box joining again,
+/// starts them afresh.
+pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attempt: &str) -> Result<(), String> {
     #[derive(serde::Serialize, serde::Deserialize)]
     struct Seen {
+        owner: String,
+        version: u64,
+        box_epoch: u64,
         sequence: u64,
         attempt: String,
     }
+    let (owner, version) = owner_record(config).ok_or("this box has no owner")?;
     let path = config.private_dir.join("owner-sequence");
     let _lock = {
         let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock")).map_err(|e| e.to_string())?;
@@ -382,10 +403,12 @@ pub fn take_owner_sequence(config: &Config, sequence: u64, attempt: &str) -> Res
         f
     };
     if let Ok(bytes) = std::fs::read(&path) {
-        let seen: Seen = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        if sequence < seen.sequence || (sequence == seen.sequence && seen.attempt != attempt) {
-            return Err("owner permit was already used".into());
+        if let Ok(seen) = serde_json::from_slice::<Seen>(&bytes) {
+            let same = seen.owner == owner && seen.version == version && seen.box_epoch == box_epoch;
+            if same && (sequence < seen.sequence || (sequence == seen.sequence && seen.attempt != attempt)) {
+                return Err("owner permit was already used".into());
+            }
         }
     }
-    crate::atomic_write(&path, &serde_json::to_vec(&Seen { sequence, attempt: attempt.into() }).map_err(|e| e.to_string())?)
+    crate::atomic_write(&path, &serde_json::to_vec(&Seen { owner, version, box_epoch, sequence, attempt: attempt.into() }).map_err(|e| e.to_string())?)
 }
