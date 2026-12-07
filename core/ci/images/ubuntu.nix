@@ -57,14 +57,27 @@ let
     extraPackages = slim;
     size = 16384;
     memSize = 2048;
-    # noble's / is merged into /usr: the packages put their files under
-    # /usr only, and the installer looks for /sbin/start-stop-daemon
+    # noble's / is merged into /usr (/sbin is a link to usr/sbin, where the
+    # installer finds start-stop-daemon), but a few packages still carry
+    # ./sbin or ./bin as directories: unpack them through the links, as dpkg
+    # itself does, rather than over them
     createRootFS = vm.defaultCreateRootFS + ''
       mkdir -p /mnt/usr/bin /mnt/usr/sbin /mnt/usr/lib /mnt/usr/lib64
       ln -s usr/bin /mnt/bin
       ln -s usr/sbin /mnt/sbin
       ln -s usr/lib /mnt/lib
       ln -s usr/lib64 /mnt/lib64
+      mkdir -p /tmp/usrmerge
+      cat > /tmp/usrmerge/dpkg-deb <<'EOF'
+      #!${pkgs.bash}/bin/sh
+      if [ "$1" = --extract ]; then
+        ${pkgs.dpkg}/bin/dpkg-deb --fsys-tarfile "$2" | ${pkgs.gnutar}/bin/tar -x --keep-directory-symlink -C "$3"
+      else
+        exec ${pkgs.dpkg}/bin/dpkg-deb "$@"
+      fi
+      EOF
+      chmod +x /tmp/usrmerge/dpkg-deb
+      export PATH=/tmp/usrmerge:$PATH
     '';
   };
   root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation {
