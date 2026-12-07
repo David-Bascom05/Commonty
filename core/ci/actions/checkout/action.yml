@@ -1,0 +1,56 @@
+# commonty/checkout: actions/checkout for Commonty (docs/design/ci.md,
+# Actions). The job's VM already holds the job's commit (the guest checks it
+# out from the signed source), so for the job's own repository at its own
+# commit this does nothing; anything else is fetched from Commonty Git.
+# `actions/checkout` resolves to this (actions.rs, CORE). Inputs reach the
+# script only through the environment, never pasted into it.
+name: Checkout (Commonty)
+description: Check out a repository from Commonty Git
+inputs:
+  repository:
+    description: owner/name
+    default: ${{ github.repository }}
+  ref:
+    description: a branch, tag or commit; the job's commit by default
+    default: ''
+  path:
+    description: where, under the workspace
+    default: '.'
+  fetch-depth:
+    description: commits of history; 0 for all
+    default: '1'
+  token:
+    description: unused (public repositories need none; private ones are in the job already)
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WANT_REPOSITORY: ${{ inputs.repository }}
+        WANT_REF: ${{ inputs.ref }}
+        WANT_PATH: ${{ inputs.path }}
+        WANT_DEPTH: ${{ inputs.fetch-depth }}
+        JOB_REPOSITORY: ${{ github.repository }}
+        JOB_SHA: ${{ github.sha }}
+        SERVER: ${{ github.server_url }}
+      run: |
+        set -euo pipefail
+        case "$WANT_PATH" in /*|*..*) echo "path must stay in the workspace" >&2; exit 1 ;; esac
+        case "$WANT_REPOSITORY" in */*/*|*[!a-z0-9._/-]*) echo "bad repository: $WANT_REPOSITORY" >&2; exit 1 ;; esac
+        case "$WANT_DEPTH" in ''|*[!0-9]*) echo "bad fetch-depth" >&2; exit 1 ;; esac
+        want=${WANT_REF:-$JOB_SHA}
+        if [ "$WANT_REPOSITORY" = "$JOB_REPOSITORY" ] && [ "$want" = "$JOB_SHA" ] \
+          && [ "$(git -C "$WANT_PATH" rev-parse HEAD 2>/dev/null || true)" = "$JOB_SHA" ]; then
+          echo "the job's commit is already here"
+          exit 0
+        fi
+        # GitHub's server address in a job is the engine's; Commonty's is fixed
+        server=https://git.commonty.org
+        mkdir -p "$WANT_PATH"
+        git -C "$WANT_PATH" init -q
+        depth=()
+        [ "$WANT_DEPTH" = 0 ] || depth=(--depth "$WANT_DEPTH")
+        git -C "$WANT_PATH" fetch -q "${depth[@]}" -- "$server/$WANT_REPOSITORY.git" "$want"
+        git -C "$WANT_PATH" checkout -q --detach FETCH_HEAD
+        echo "checked out $WANT_REPOSITORY at $(git -C "$WANT_PATH" rev-parse HEAD)"
