@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod area;
+pub mod ci;
 pub mod device;
 pub mod gitcli;
 pub mod gixops;

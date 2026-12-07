@@ -101,6 +101,15 @@ pub enum Request {
     },
     #[serde(rename = "git.delete")]
     GitDelete { repo: String },
+    /// the repository's CI runs (docs/design/ci.md, Logs)
+    #[serde(rename = "git.runs")]
+    GitRuns { repo: String },
+    /// one output of a run; its bytes follow the answer
+    #[serde(rename = "git.runOutput")]
+    GitRunOutput { repo: String, run: String, name: String },
+    /// a run and its outputs, gone
+    #[serde(rename = "git.runDelete")]
+    GitRunDelete { repo: String, run: String },
     #[serde(rename = "files.list")]
     FilesList {
         #[serde(default)]
@@ -161,6 +170,8 @@ pub enum Risk {
     /// going private without the Git LFS objects no box gives back
     PrivateLosing { repo: String },
     DeleteRepo { repo: String },
+    /// a CI run with its log and artifacts
+    DeleteRun { repo: String, run: String },
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
@@ -170,7 +181,7 @@ impl Risk {
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
-            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } => *repo = format!("{owner}/{repo}"),
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. } => *repo = format!("{owner}/{repo}"),
             _ => {},
         }
         self
@@ -188,6 +199,7 @@ impl Risk {
             }
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
+            Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteFile { name } => format!("delete {name}"),
             Risk::SendMail { to, subject, reaching: None } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
             Risk::SendMail { to, subject, reaching: Some(who) } => {
@@ -224,6 +236,23 @@ fn repo(r: &str) -> Result<(), String> {
     }
 }
 
+// a CI run's id: 1 to 64 of a-z, 0-9 and '-' (core/git/remote, record.rs)
+fn run_id(s: &str) -> Result<(), String> {
+    if (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        Ok(())
+    } else {
+        Err(format!("{s:?}: a run id is 1 to 64 of a-z, 0-9 and '-'"))
+    }
+}
+
+// a run output's name: plain relative parts, as record.rs takes it
+fn output_name(s: &str) -> bool {
+    (1..=256).contains(&s.len())
+        && !s.starts_with('/')
+        && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+        && !s.chars().any(|c| c.is_control() || c == '\\')
+}
+
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -258,7 +287,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } => Service::Git,
+            | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
         }
@@ -279,6 +308,9 @@ impl Request {
             GitPrivate { .. } => "git.private",
             GitDescribe { .. } => "git.describe",
             GitDelete { .. } => "git.delete",
+            GitRuns { .. } => "git.runs",
+            GitRunOutput { .. } => "git.runOutput",
+            GitRunDelete { .. } => "git.runDelete",
             FilesList { .. } => "files.list",
             FilesGet { .. } => "files.get",
             FilesPut { .. } => "files.put",
@@ -307,6 +339,7 @@ impl Request {
             Request::GitAt { owner, request } => request.risk().map(|risk| risk.in_owner(owner)),
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
+            Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
             // an alias's member, as the program said it: the app sends only
@@ -330,7 +363,20 @@ impl Request {
                 request.check()
             }
             GitRepos => Ok(()),
-            GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. } => repo(r),
+            GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
+            | GitRuns { repo: r } => repo(r),
+            GitRunOutput { repo: r, run, name } => {
+                repo(r)?;
+                run_id(run)?;
+                if !output_name(name) {
+                    return Err(format!("{name:?}: not an output name"));
+                }
+                Ok(())
+            }
+            GitRunDelete { repo: r, run } => {
+                repo(r)?;
+                run_id(run)
+            }
             GitFetch { repo: r, have } => {
                 repo(r)?;
                 if have.len() > 100_000 || !have.iter().all(|p| hex(p, 64)) {
@@ -581,6 +627,9 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "x", "subject": "s", "body": "b" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "files.delete", "name": "a" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "git.delete", "repo": "a" })).unwrap().risk().is_some());
+        let r = p(json!({ "do": "git.runDelete", "repo": "a", "run": "r1" })).unwrap();
+        assert_eq!(r.risk().unwrap().words(), "delete the CI run r1 of a, with its log and artifacts");
+        assert!(p(json!({ "do": "git.runs", "repo": "a" })).unwrap().risk().is_none());
     }
 
     #[test]

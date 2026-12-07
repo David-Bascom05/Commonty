@@ -155,6 +155,8 @@ gollum, discussion, discussion_comment, merge_group, page_build
   can delete a run's log.
 - Private repositories' logs are encrypted like the repository.
 - Logs are stored in storage, and shown live while a job runs.
+- Nothing expires; logs and artifacts count against the repository owner's
+  storage.
 
 ## Artifacts and caches
 
@@ -306,6 +308,22 @@ Built (`core/ci`, `os/services/ci`):
 - Public minutes: a counter per account and month in the control Worker,
   reserved when a job is placed, charged wall time when its result is
   accepted.
+- Logs and artifacts in storage (`core/git/remote/src/ci.rs`): a run is a
+  signed run record (`ci/<id>` beside the repository's tip records) naming
+  each output by the SHA-256 of its bytes; the outputs are kept as the
+  repository's Git LFS objects are, in the clear on every box for a public
+  repository and encrypted in the owner's storage for a private one, so they
+  count against the owner's storage and never expire. Every log, public or
+  private, has the run's secrets masked on the device before anything leaves
+  it (values of 4 characters or more, as GitHub), so anyone with Read sees
+  logs, as on GitHub. Deleting a run writes a newer
+  record and takes away the outputs nothing else names. Going private, the
+  runs go with the repository; going public, they stay private where they
+  were (their artifacts were made for the repository's readers then);
+  renaming re-signs them. Boxes serve
+  a public repository's runs at `/api/v1/repos/<owner>/<repo>/runs`, each
+  output only once its bytes checked out. `commonty git runs`, `run-output`
+  and `run-delete` reach them through the app.
 
 Not yet:
 
@@ -313,7 +331,7 @@ Not yet:
   side and the control Worker passing the sealed job on are not built. The
   executor takes a sealed job from its local command (`secure-stage`); only
   the VM test's fixture uses it.
-- Logs and artifacts into storage: the executor keeps an attempt's sealed
-  outputs in its spool for a day; the submitter's app taking them into
-  storage is not built.
+- The app taking a finished attempt's sealed outputs from the executor's
+  spool (kept there a day) and storing them as above; with it, deleting a
+  run's log by anyone with Write, not just the owner's devices.
 - Triggers, secrets, actions, caches, releases and packages.

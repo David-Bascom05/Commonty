@@ -12,6 +12,9 @@ commonty git public <repo>
 commonty git private <repo> [--lose-missing]
 commonty git describe <repo> [--description <text>] [--topics a,b] [--default-branch <branch>]
 commonty git delete <repo>
+commonty git runs <repo>
+commonty git run-output <repo> <run> [<output>]   (the log, unless named; to standard output)
+commonty git run-delete <repo> <run>
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
 commonty files put <file> [<name>]
@@ -94,6 +97,28 @@ fn git(args: &[String]) -> Result<(), String> {
             default_branch: named.get("default-branch").cloned(),
         },
         "delete" => Request::GitDelete { repo: repo_arg(&plain)? },
+        "runs" => return runs(&repo_arg(&plain)?),
+        "run-output" => {
+            let (repo, run, name) = match plain.as_slice() {
+                [r, run] => (r, run.clone(), "log".to_string()),
+                [r, run, name] => (r, run.clone(), name.clone()),
+                _ => return Err("git run-output <repo> <run> [<output>]".into()),
+            };
+            let req = Request::GitRunOutput { repo: repo_arg(std::slice::from_ref(repo))?, run, name };
+            req.check()?;
+            let mut c = Client::connect(Service::Git)?;
+            let v = c.call(&req)?;
+            let size = v["size"].as_u64().unwrap_or(0);
+            let mut out = std::io::stdout().lock();
+            if c.take(&mut out, size)? != size {
+                return Err("the output ended early".into());
+            }
+            return out.flush().map_err(|e| e.to_string());
+        }
+        "run-delete" => match plain.as_slice() {
+            [r, run] => Request::GitRunDelete { repo: repo_arg(std::slice::from_ref(r))?, run: run.clone() },
+            _ => return Err("git run-delete <repo> <run>".into()),
+        },
         _ => return Err(USAGE.into()),
     };
     req.check()?;
@@ -103,6 +128,29 @@ fn git(args: &[String]) -> Result<(), String> {
         Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
+    }
+    Ok(())
+}
+
+// a repository's CI runs, newest first: id, conclusion, workflow and job,
+// then each output
+fn runs(repo: &str) -> Result<(), String> {
+    let req = Request::GitRuns { repo: repo.to_string() };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    let mut list: Vec<&Value> = v.as_array().into_iter().flatten().collect();
+    list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
+    for r in list {
+        println!(
+            "{}  {}  {}  {}",
+            r["run"].as_str().unwrap_or(""),
+            r["conclusion"].as_str().unwrap_or(""),
+            r["workflow"].as_str().unwrap_or(""),
+            r["job"].as_str().unwrap_or("")
+        );
+        for o in r["outputs"].as_array().into_iter().flatten() {
+            println!("    {:>12}  {}", o["size"].as_u64().unwrap_or(0), o["name"].as_str().unwrap_or(""));
+        }
     }
     Ok(())
 }

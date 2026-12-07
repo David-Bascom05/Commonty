@@ -7,7 +7,7 @@
 use crate::names::Names;
 use commonty_git::area::{Area, Public};
 use commonty_git::gitcli::Git;
-use commonty_git::record::{hex, Key};
+use commonty_git::record::{hex, Key, RunRecord};
 use commonty_git::repo::Loaded;
 use commonty_git_core::name::repo_ok;
 use commonty_git_view::search::{Card, Index, RepoIndex};
@@ -32,6 +32,9 @@ pub struct Entry {
     // the Git LFS objects served: each named by a pointer in a served
     // commit, its parts' bytes found to hash to its oid
     pub lfs: Arc<BTreeMap<String, LfsObject>>,
+    // the CI runs (docs/design/ci.md, Logs), newest record of each, deleted
+    // ones left out; their outputs are among `lfs` once checked
+    pub runs: Arc<Vec<RunRecord>>,
     // the owner's space in the store, where those parts are
     pub space: Space,
 }
@@ -431,7 +434,18 @@ impl Scanner {
         // a Git LFS failure serves no objects of the repository until a
         // pass works them out again (its refs may have moved off some), and
         // takes nothing else of it down
-        let lfs = match self.lfs(&dir, &git, &live, &want) {
+        // the CI runs, from those who may write: their logs and artifacts are
+        // served as the repository's Git LFS objects are
+        let run_signers = match &theirs {
+            Some((write, _)) => write,
+            None => signers,
+        };
+        let runs = ci_runs(&mut live, owner, repo, run_signers);
+        let outputs: BTreeMap<String, u64> = runs
+            .iter()
+            .flat_map(|r| r.outputs.iter().map(|o| (o.oid.clone(), o.size)))
+            .collect();
+        let lfs = match self.lfs(&dir, &git, &live, &want, &outputs) {
             Ok(m) => Arc::new(m),
             Err(e) => {
                 eprintln!("commonty-git-box: {repo}: Git LFS: {e}");
@@ -514,6 +528,7 @@ impl Scanner {
                 card,
                 conflicts,
                 lfs,
+                runs: Arc::new(runs),
                 space: Space(space.clone()),
             },
         );
@@ -531,6 +546,7 @@ impl Scanner {
         git: &Git,
         live: &Public,
         want: &BTreeMap<String, String>,
+        outputs: &BTreeMap<String, u64>,
     ) -> Result<BTreeMap<String, LfsObject>, String> {
         let file = dir.join("commonty-lfs.json");
         let mut st: LfsState = std::fs::read(&file)
@@ -548,14 +564,20 @@ impl Scanner {
         }
         let space = live.stores.first().cloned();
         let Some(space) = space else { return Ok(BTreeMap::new()) };
-        // an object no served pointer names, or whose parts went, is not served
+        // what may be served: objects a served pointer names, and the
+        // outputs of the repository's signed CI runs
+        let mut named = st.named.clone();
+        for (oid, size) in outputs {
+            named.entry(oid.clone()).or_insert(*size);
+        }
+        // an object nothing names, or whose parts went, is not served
         let before = st.served.len();
         st.served.retain(|oid, o| {
-            st.named.get(oid) == Some(&o.size) && o.parts.iter().all(|(n, _)| space.exists(n).unwrap_or(false))
+            named.get(oid) == Some(&o.size) && o.parts.iter().all(|(n, _)| space.exists(n).unwrap_or(false))
         });
         changed |= st.served.len() != before;
         let sets = live.parts("lfs");
-        for (oid, size) in &st.named {
+        for (oid, size) in &named {
             if st.served.contains_key(oid) {
                 continue;
             }
@@ -599,6 +621,33 @@ impl Scanner {
         Ok(st.served)
     }
 }
+
+// A repository's CI runs in the owner's space: valid records only, the
+// newest of each run, deleted ones left out, newest run first
+fn ci_runs(live: &mut Public, owner: &Key, repo: &str, signers: &commonty_storage::keys::Signers) -> Vec<RunRecord> {
+    let all: Vec<_> = live
+        .names("ci")
+        .into_iter()
+        .take(MOST_RUN_RECORDS)
+        .filter_map(|n| {
+            let b = live.get(&format!("ci/{n}")).ok()?;
+            let id = commonty_git::record::id_of(&b);
+            (hex(&id) == n).then_some(())?;
+            let r = RunRecord::decode(&b)?;
+            r.valid(owner, repo, signers).then_some((id, r))
+        })
+        .collect();
+    let mut runs: Vec<RunRecord> = commonty_git::record::newest_runs(all)
+        .into_values()
+        .map(|(_, r)| r)
+        .filter(|r| !r.deleted)
+        .collect();
+    runs.sort_by(|a, b| (b.started, &b.run).cmp(&(a.started, &a.run)));
+    runs
+}
+
+// records read for one repository's runs in a pass, at most
+const MOST_RUN_RECORDS: usize = 4096;
 
 // One set of an object's parts, read part by part: each part's bytes must
 // hash to the BLAKE3 its name carries, and the whole to the oid and the size.
