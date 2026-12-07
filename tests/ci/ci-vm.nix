@@ -1,11 +1,17 @@
 # The installed host adapter launches a real nested KVM guest with an encrypted
 # overlay. The owner fixture supplies real signatures and encrypted Git content.
-{ inputs, self }:
+{
+  inputs,
+  self,
+  # the runner image the job runs in, and its disk size in MiB
+  imageConfig ? ../../core/ci/guest.nix,
+  diskSize ? 8192,
+}:
 { pkgs, lib, ... }:
 let
   executor = pkgs.callPackage ../../core/ci/package.nix { };
   fixture = pkgs.callPackage ../../core/ci/package.nix { testing = true; };
-  image = pkgs.callPackage ../../core/ci/image.nix { };
+  image = pkgs.callPackage ../../core/ci/image.nix { configuration = imageConfig; inherit diskSize; };
   catalog = pkgs.runCommand "ci-test-image-catalog" { } ''
     mkdir $out
     find ${image} -name '*.qcow2' -print > $out/path
@@ -49,7 +55,7 @@ in {
       config = json.load(open(path))
       image = open('${catalog}/path').read().strip()
       digest = open('${catalog}/hash').read().strip()
-      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=8589934592)
+      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=${toString (diskSize * 1024 * 1024)})
       # /etc points into the immutable store. Replace only the test symlink.
       import os
       os.unlink(path)

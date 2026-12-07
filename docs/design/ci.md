@@ -527,8 +527,12 @@ Built (`core/ci`, `os/services/ci`):
   their fold per commit; GitHub's cache scopes and lookup; runner images by
   label (`images.rs`), with the Commonty image (`core/ci/images/commonty.nix`:
   Nix, Rust, Node, Python and the app's libraries) and the Android emulator
-  image (`android.nix`) defined and evaluated by the `ci-images` check, not
-  yet built or carried by a box. Proof 9 is proved (`check_needs_assignment`), and 10
+  image (`android.nix`), built by the `ci-image-commonty` and
+  `ci-image-android` checks; `ci-vm-commonty` runs the VM test's job in the
+  Commonty image. Neither is carried by a box yet. The VM tests' job (three
+  levels deep: runner, test box, job) runs out its five minutes on GitHub's
+  AMD EPYC runners and passes on their Intel ones, on main as on this
+  branch: the CPU model QEMU gives the job made no difference. Proof 9 is proved (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.

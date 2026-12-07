@@ -17,6 +17,8 @@ let
       timeout ? 600,
       # more values for the script's `nix`
       env ? { },
+      # the test script, when another test's
+      script ? name,
     }:
     pkgs.testers.runNixOSTest (
       { config, ... }:
@@ -28,7 +30,7 @@ let
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
-          + builtins.readFile ./${area}/${name}.py;
+          + builtins.readFile ./${area}/${script}.py;
         defaults.virtualisation.restrictNetwork = true;
       }
     );
@@ -496,6 +498,19 @@ in
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  # the same job in the Commonty image
+  ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  # the runner images, built
+  ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
+    configuration = ../core/ci/images/commonty.nix;
+    diskSize = 12288;
+    name = "commonty-ci-commonty";
+  };
+  ci-image-android = pkgs.callPackage ../core/ci/image.nix {
+    configuration = ../core/ci/images/android.nix;
+    diskSize = 40960;
+    name = "commonty-ci-android";
+  };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };

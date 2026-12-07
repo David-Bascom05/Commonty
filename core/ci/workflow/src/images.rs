@@ -49,7 +49,7 @@ pub fn builtin() -> Vec<Image> {
     };
     vec![
         i("nixos", Os::Linux, &["nixos", "nixos-latest", "self-hosted", "linux"], "core/ci/guest.nix", 8, false, false, true),
-        i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 24, false, false, false),
+        i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 12, false, false, false),
         i("ubuntu-slim", Os::Linux, &["ubuntu-slim", "ubuntu-latest", "ubuntu-24.04"], "core/ci/images/ubuntu.nix", 30, false, false, false),
         i("ubuntu-full", Os::Linux, &["ubuntu-full", "ubuntu-24.04-full"], "core/ci/images/ubuntu.nix", 90, false, false, false),
         i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 40, false, false, false),
