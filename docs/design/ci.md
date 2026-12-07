@@ -458,7 +458,7 @@ storage; the control Worker carries only small signed notices naming them.
 
 Bytes, in the owner's space on the owner's boxes, as public Git large files
 are kept (parts of 16 MB, each named by its BLAKE3, the whole by its
-SHA-256): `ci/objects/<sha256>.<parts>.<i>.<part blake3>`
+SHA-256): `ci/objects/<sha256>/<parts>.<i>.<part blake3>`
 (`commonty_ci_client::objects`). The app writes:
 
 - the delivery: `commonty_ci_client::private::Deliveries`, the assignment
