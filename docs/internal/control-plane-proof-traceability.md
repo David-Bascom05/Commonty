@@ -1,6 +1,6 @@
 # Control-plane proof and runtime correspondence
 
-The extraction at `2f079a6e` was produced by the pinned Charon/Aeneas toolchain
+The extraction at `988890e5` was produced by the pinned Charon/Aeneas toolchain
 on the serialized PC build lane. `SOURCE_REV` and `SOURCE_HASHES` record the
 actual Rust source; generated definitions have not been edited. The Worker
 and native scheduling engine invoke these same `commonty-control-core`
@@ -11,19 +11,18 @@ not a replacement of source verification by a similar model.
 | --- | --- | --- |
 | `resources_spec` | scheduler `remaining`/`fits`, agent local admission, enrollment headroom | CPU, memory and scratch are conserved together; insufficient admission fails; subtraction cannot panic |
 | `units_spec` | scheduler named-resource ledger | named units cannot underflow or be overcommitted |
-| `minutes_spec` | quota `reserve` | total spent plus held stays within the signed limit without overflow |
-| `bucket_once`, `expired_bucket` | quota new-hold admission | a blind-token bucket cannot finance another hold; expired-month buckets cannot be recreated after GC |
+| `minutes_spec` | quota `reserve` | an account's spent plus held public CI minutes stay within its monthly limit without overflow |
 | `replica_bounds` | scheduler demand scaling | the result stays within signed replica bounds; arithmetic is total |
 | `scale_down_spec` | scheduler low-demand cooldown | downscaling requires at least 300 monotonic seconds |
 | `routine_preserves_job`, `exhausted_before_interrupt` | scheduler pressure policy | routine pressure cannot interrupt CI; emergency interruption requires exhausted alternatives |
-| `exact_fence`, `fence_order` | fixed CF receiver and artifact-publisher destination | commits use exact epoch/generation; installed destination fences never regress |
+| `exact_fence`, `fence_order` | fixed CF receiver | commits use exact epoch/generation; installed destination fences never regress |
 | `live_grant` | named grant/lifecycle fresh-placement gates | expired, revoked or differently scoped authority cannot pass |
-| `physical_consent` | box pairing `cosign` | all independently checked secret/challenge/box/epoch/purpose/freshness/one-use conditions are required |
+| `pair_claim` | joining `Registry::claim` | a box joins only by its own unexpired, unclaimed code, claimed by a device of a member allowed to take part |
 | `charge_bounds` | quota `terminal_minutes` | clock rollback and zero reservations fail; successful terminal charge is between one minute and the admitted ceiling |
 
 The preexisting extracted reservation, generation, eligibility, retry,
 first-result acceptance, replay, incident and timeout theorems remain intact.
-The standalone extracted audit now contains 26 headline theorems. Every one
+The standalone extracted audit now contains 25 headline theorems. Every one
 was compiled against Lean 4.36.0; its exact `#print axioms` output contains
 only `propext`, `Classical.choice` and/or `Quot.sound`.
 

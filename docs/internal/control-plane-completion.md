@@ -11,7 +11,7 @@ paths and their verification are complete. No deployment is implied.
 | Automatic per-box/replicated/singleton/job placement, two-home preference, degraded one-box operation, stable assignments | control scheduler | deterministic integrated placement and home-loss recovery |
 | Demand scaling, five-minute downscale, no routine CI interruption | scheduler + trusted route metrics | sustained normal load, missing demand adapter, emergency-only interruption traces |
 | CPU/memory/scratch/headroom and atomic named device/entitlement/credential reservations | core resources + scheduler | capacity/contention/retry/crash tests and extracted conservation proofs |
-| Private CI only on verified owned hardware; no-target queue; no plaintext owner directory/secrets | fleet authority worker + scheduler + root CI executor | real grant verification, revoked/wrong-target refusal, disclosure audit |
+| Private CI only on the owner's own boxes (owner-signed permit, sent straight from the app); public CI per-account minutes; no plaintext owner directory/secrets | CI executor start permits + control quota | owner permit bound to box/epoch/number, controller permit public-only, sending from the app not built yet |
 | Signed bounded messages, session challenge, exact replay, scoped inspection and per-box rate limits | control Worker/session adapter | adversarial ingress, restart/replay and reconnect-storm tests |
 | Transactional normalized state/outbox, alarms/watchdog, migration and authenticated epoch recovery | control durable adapter | crash injection, repeated alarms, stale backup/fence refusal, source-current proofs |
 | Local supervision and actual installed storage/Git/mail/CI adapters | agent + OS integration; CI executor root | real multi-box VM, not a fixture-only executor |
@@ -27,6 +27,6 @@ paths and their verification are complete. No deployment is implied.
 Interface ownership: controller owns logical workload/attempt/assignment IDs,
 reservations, result acceptance and recipient authorization; CI owns execution,
 workflow interpretation, sandboxing, encrypted artifacts and durable local
-progress; fleet authority owns admission, ownership eligibility and current
-account-admin/lifecycle authorization. Shared types live in
+progress; the control Worker's registry owns joining by code, sealed ownership records
+and box lifecycle; admins and bans are read from the public names log. Shared types live in
 `core/control/worker/src/protocol.rs`. CI's repository-defined service ID is 4.

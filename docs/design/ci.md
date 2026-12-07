@@ -293,4 +293,27 @@ and integration obligations in control-plane-protocol.md:
 
 ## Built and not yet
 
-Nothing built.
+Built (`core/ci`, `os/services/ci`):
+
+- The executor: the pinned, unmodified wrkflw engine in a microVM per job,
+  its disk encrypted with a key made for the job, network outward only (an
+  nftables rule for the CI user), irreversible attempt states, and a drain
+  for updates. The `ci-vm` check runs a real job in a nested VM.
+- Start permits: a public job runs under the control Worker's permit, which
+  admits public code without secrets only; a private job, deploy or secret
+  needs a permit signed with the box owner's key, naming the box, its epoch
+  and a number the box takes once.
+- Public minutes: a counter per account and month in the control Worker,
+  reserved when a job is placed, charged wall time when its result is
+  accepted.
+
+Not yet:
+
+- Carrying a private job from the owner's app to the owner's box: the app
+  side and the control Worker passing the sealed job on are not built. The
+  executor takes a sealed job from its local command (`secure-stage`); only
+  the VM test's fixture uses it.
+- Logs and artifacts into storage: the executor keeps an attempt's sealed
+  outputs in its spool for a day; the submitter's app taking them into
+  storage is not built.
+- Triggers, secrets, actions, caches, releases and packages.

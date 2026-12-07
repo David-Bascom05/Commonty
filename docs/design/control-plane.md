@@ -181,6 +181,19 @@ moderation, decided with David 2026-12-06): private CI goes from the owner's
 app straight to the owner's own boxes, never through placement, and public
 CI is placed on any box, counted per account (ci.md).
 
+## Joining codes
+
+A box joins by a code it shows on its screen; the control Worker hands it out
+and a member's device claims it (os.md, Joining). Codes waiting to be claimed
+are capped at four per address (an IPv4 address or an IPv6 /64), sixteen per
+network (an IPv4 /24 or an IPv6 /48) and 1024 in all. Past any cap a request
+is refused, and nobody's code is ever taken away to make room.
+
+Accepted trade-off (2026-12-07): someone with many networks can fill the table
+for the ten minutes a code lasts, and a real box asking then is refused; it
+simply asks again later. Evicting other sources' codes was rejected, because
+it lets a busy attacker take away a box's code while its owner is typing it.
+
 ## Requirement model to implement
 
 Each repository-defined service declares requirements in a structured
