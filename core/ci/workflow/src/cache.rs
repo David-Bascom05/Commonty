@@ -51,16 +51,28 @@ pub fn read_scopes(event: &Event, default_branch: &str) -> Vec<String> {
     seen
 }
 
-/// Whether this run may save; into the default branch's scope only a
-/// trusted (not fork, not stranger) default-branch run.
+/// Whether this run may save. A pull request's run (`pull_request`, from a
+/// fork or not) saves only into its own `refs/pull/<n>/head`;
+/// `pull_request_target` and fork events save nowhere. Only a trusted run
+/// of any other event saves into a branch's or tag's scope, and into the
+/// default branch's only as `publish_protected_cache` allows.
 pub fn may_save(event: &Event, default_branch: &str, trusted: bool) -> bool {
-    let default = format!("refs/heads/{default_branch}");
-    if write_scope(event) == default {
-        commonty_ci_core::publish_protected_cache(event.fork, true, trusted && !event.name.starts_with("pull_request"))
-    } else {
-        // its own ref only: a pull request's scope is refs/pull/<n>/head
-        !write_scope(event).is_empty()
+    let scope = write_scope(event);
+    let pull = event.name.starts_with("pull_request");
+    if pull || event.fork {
+        return event.name == "pull_request"
+            && scope.starts_with("refs/pull/")
+            && scope.ends_with("/head")
+            && scope[10..scope.len() - 5].bytes().all(|b| b.is_ascii_digit())
+            && scope.len() > 15;
     }
+    if !trusted || !(scope.starts_with("refs/heads/") || scope.starts_with("refs/tags/")) {
+        return false;
+    }
+    if scope == format!("refs/heads/{default_branch}") {
+        return commonty_ci_core::publish_protected_cache(event.fork, true, trusted);
+    }
+    true
 }
 
 /// GitHub's lookup: exact key in each scope first, then each restore key as
@@ -128,6 +140,23 @@ mod tests {
         let push = Event::push(&r, "refs/heads/main", &"0".repeat(40), &"b".repeat(40), false, "david", None, vec![]);
         assert!(may_save(&push, "main", true));
         assert!(!may_save(&push, "main", false));
+        // a fork's pull request: its own scope only; never a branch's
+        let them = Repo { owner: "stranger".into(), ..r.clone() };
+        let fork = Event::pull_request(&r, false, "opened", 4, "t", "main", &"a".repeat(40), "x", &"b".repeat(40), Some(&them), false, "s", "s", None);
+        assert!(may_save(&fork, "main", false));
+        let mut forged = fork.clone();
+        forged.git_ref = "refs/heads/release".into();
+        assert!(!may_save(&forged, "main", true));
+        let mut forged_pr = pr.clone();
+        forged_pr.git_ref = "refs/heads/dev".into();
+        assert!(!may_save(&forged_pr, "main", true));
+        // other branches and tags: trusted runs only
+        let dev = Event::push(&r, "refs/heads/dev", &"0".repeat(40), &"b".repeat(40), false, "david", None, vec![]);
+        assert!(may_save(&dev, "main", true));
+        assert!(!may_save(&dev, "main", false));
+        let mut fork_push = dev.clone();
+        fork_push.fork = true;
+        assert!(!may_save(&fork_push, "main", true));
         let mut entries = vec![entry("refs/heads/main", "deps-1", 1), entry("refs/heads/main", "deps-2", 5)];
         let got = restore(&entries, &read_scopes(&pr, "main"), "deps-3", &["deps-".into()], "v").unwrap();
         assert_eq!(got.key, "deps-2");

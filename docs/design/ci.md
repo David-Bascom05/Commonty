@@ -307,13 +307,20 @@ Decided 2026-12-07 (David):
 - Every job's result is a check record, signed by the machine that ran it,
   naming the commit. Required checks (git.md, Branch protection) count only
   from these.
-- A check record names the repository, commit, workflow, job name, event,
-  conclusion, run and attempt, and the machine, which signs it. For a
-  commit, each (workflow, name) counts its newest run and attempt from a
-  machine the reader's fleet knows; success, skipped and neutral pass. The
-  fold gives branch protection's required checks what they read: name,
-  workflow, passed, and whether a machine of the pull request's author ran
-  it (git.md, Branch protection's `CheckRun`).
+- A run is assigned before it runs: the controller (for a placed job) or
+  the repository owner's device (for one sent to the owner's own box) signs
+  which runner runs which repository, commit, workflow, job, run and
+  attempt. The runner signs its check carrying that assignment; no other
+  machine can sign it, and re-runs are ranked by the assigner's numbers,
+  never the runner's. A check counts only by
+  `commonty_ci_core::checks::check_counts`, proved on that code
+  (`check_needs_assignment`): signed by the assigned runner, the assignment
+  from an assigner the reader trusts, the repository and commit its own,
+  passed (success, skipped or neutral), and, when the rule asks, not run on
+  a machine the pull request's author owns. Per commit and (workflow, name),
+  the newest assigned run that holds counts; the fold gives branch
+  protection's required checks what they read (git.md, Branch protection's
+  `CheckRun`: name, workflow, passed, authors_machine).
 - Required-check provenance: a per-rule setting, "checks must run on a
   machine the pull request's author doesn't own". Off by default: many
   setups have only the author's own machines.
@@ -469,9 +476,11 @@ Built (`core/ci`, `os/services/ci`):
   `checks.rs`, `cache.rs`): `uses:` parsed and resolved Commonty first, the
   signed action lock, the rewrite and git redirects the executor applies
   from the job's signed input, `commonty/checkout`; signed check records and
-  their fold per commit; GitHub's cache scopes and lookup. Tested; proofs 9
-  and 10 are tested rules, not yet proved in Lean (7 rests on the proved
-  `publish_protected_cache`).
+  their fold per commit; GitHub's cache scopes and lookup; runner images by
+  label (`images.rs`). Proof 9 is proved (`check_needs_assignment`); 10 is
+  a tested rule, not yet proved in Lean; 7 rests on the proved
+  `publish_protected_cache`, and only a pull request's own
+  `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
 
 Not yet:
 
