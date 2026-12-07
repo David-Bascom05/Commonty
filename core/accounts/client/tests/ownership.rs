@@ -1,7 +1,7 @@
 // Box ownership records: signed by a device at a names-log position, sealed
 // to each current admin, opened and judged by an admin against the log at
 // that position. A device removed since cannot sign a record that passes.
-use commonty_accounts::ownership::{self, AdminKey, Record};
+use commonty_accounts::ownership;
 use commonty_accounts::transport::Local;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};
@@ -40,16 +40,16 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     let secret = crypto_box::SecretKey::from([9; 32]);
     let public = *secret.public_key().as_bytes();
     let now = u.state().unwrap();
-    let published = AdminKey::sign(&fleet, &d, &david_dev, &public, 1);
+    let published = ownership::sign_admin_key(&fleet, &d, &david_dev, &public, 1);
     assert_eq!(ownership::current_admin_keys(&[published.clone()], &now, &fleet), vec![public]);
     // ravi is not an admin: his key is not taken
-    let other = AdminKey::sign(&fleet, &r, &ravi_dev, &[8; 32], 1);
+    let other = ownership::sign_admin_key(&fleet, &r, &ravi_dev, &[8; 32], 1);
     assert_eq!(ownership::current_admin_keys(&[published, other], &now, &fleet), vec![public]);
 
     // ravi's old device adds a box: the record names the current position
     let box_key = Speaker::public(&key(50));
     let count = { u.state().unwrap(); u.records().len() as u64 };
-    let honest = Record::sign(&fleet, &box_key, &r, &ravi_old, count);
+    let honest = ownership::sign_record(&fleet, &box_key, &r, &ravi_old, count);
     assert_eq!(honest.check_current(&now, count, &fleet, &box_key).unwrap(), r);
     let sealed = ownership::seal(&honest, &[public]).unwrap();
     assert!(sealed.iter().all(|c| c.ciphertext.len() == sealed[0].ciphertext.len()));
@@ -57,34 +57,40 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     assert_eq!(opened, honest);
     assert!(ownership::open(&sealed, &crypto_box::SecretKey::from([10; 32])).is_err(), "only an admin's key opens it");
 
-    // the old device is removed; the honest record still checks at its position
-    // asked by ravi's first device, it completes after its day
+    // the old device is removed; the honest record still checks at the
+    // position the controller took it at
     u.remove_way(&r, &ravi_dev, &Speaker::public(&ravi_old)).unwrap();
     *local.now.lock().unwrap() += 24 * 3600 + 1;
     u.remove_way(&r, &ravi_dev, &Speaker::public(&ravi_old)).unwrap();
     let now = u.state().unwrap();
     let records = u.records();
+    let current = records.len() as u64;
     assert!(!commonty_accounts_core::signin::speaker_ok(&now.signin, &now.names, &r, &Speaker::public(&ravi_old)), "removed");
-    let at = ownership::state_at(fleet, &admins, &records, honest.names_count).unwrap();
-    assert_eq!(opened.check(&at, &now, &fleet, &box_key).unwrap(), r);
+    let at = ownership::state_at(fleet, &admins, &records, count).unwrap();
+    assert_eq!(opened.check(&at, &now, &fleet, &box_key, count).unwrap(), r);
 
-    // the removed key signs a new record after its removal: it fails, at any
-    // position after the removal, and the controller never takes it
-    let late = Record::sign(&fleet, &box_key, &r, &ravi_old, records.len() as u64);
-    let at = ownership::state_at(fleet, &admins, &records, late.names_count).unwrap();
-    assert!(late.check(&at, &now, &fleet, &box_key).is_err());
-    assert!(late.check_current(&now, records.len() as u64, &fleet, &box_key).is_err());
-    // backdated to a position when it was in, it still cannot reach the
-    // controller, which takes records only from a device current now
-    let backdated = Record::sign(&fleet, &box_key, &r, &ravi_old, count);
-    assert!(backdated.check_current(&now, records.len() as u64, &fleet, &box_key).is_err());
+    // the removed key signs a new record now: the controller refuses it at
+    // the current position, and it fails there for admins too
+    let late = ownership::sign_record(&fleet, &box_key, &r, &ravi_old, current);
+    assert!(late.check_current(&now, current, &fleet, &box_key).is_err());
+    let at = ownership::state_at(fleet, &admins, &records, current).unwrap();
+    assert!(late.check(&at, &now, &fleet, &box_key, current).is_err());
+    // backdated to a position when it was still in: the controller takes a
+    // record only at its own current position, and admins judge a record
+    // only at the position the controller kept beside the box
+    let backdated = ownership::sign_record(&fleet, &box_key, &r, &ravi_old, count);
+    assert!(backdated.check_current(&now, current, &fleet, &box_key).is_err());
+    let at = ownership::state_at(fleet, &admins, &records, current).unwrap();
+    assert!(backdated.check(&at, &now, &fleet, &box_key, current).is_err(), "not at the kept position");
 
     // the recovery root is not a device: its record fails
-    let by_root = Record::sign(&fleet, &box_key, &r, &key(6), records.len() as u64);
-    assert!(by_root.check(&now, &now, &fleet, &box_key).is_err());
+    let by_root = ownership::sign_record(&fleet, &box_key, &r, &key(6), current);
+    assert!(by_root.check_current(&now, current, &fleet, &box_key).is_err());
     // another account's device cannot name ravi
-    let framed = Record::sign(&fleet, &box_key, &r, &david_dev, records.len() as u64);
-    assert!(framed.check_current(&now, records.len() as u64, &fleet, &box_key).is_err());
+    let framed = ownership::sign_record(&fleet, &box_key, &r, &david_dev, current);
+    assert!(framed.check_current(&now, current, &fleet, &box_key).is_err());
     // a record for one box does not pass for another
-    assert!(honest.check_current(&now, count, &fleet, &Speaker::public(&key(51))).is_err());
+    let fresh = ownership::sign_record(&fleet, &box_key, &r, &ravi_dev, current);
+    assert_eq!(fresh.check_current(&now, current, &fleet, &box_key).unwrap(), r);
+    assert!(fresh.check_current(&now, current, &fleet, &Speaker::public(&key(51))).is_err());
 }

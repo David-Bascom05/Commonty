@@ -1867,3 +1867,29 @@ test('an old policy table allows downloads only, and only for a day; uploads nee
   up = true;
   assert.equal(await relay(OP.put), true, 'a fresh table opens uploads again');
 });
+
+test('a policy table without its issue time is never used', async () => {
+  const names = key(seed(0x63)); const other = fixture.account.other_owner; const member = key(fixture.account.other_seed);
+  const { env } = await service({ OWNERS: other, NAMES_KEY: names.pub, POLICY_EVERY: '0' });
+  env.USERS = { fetch: async (req) => {
+    const path = new URL(req.url).pathname;
+    let table; let context;
+    if (path === '/v1/policies') { table = { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 }, [other]: { state: 'active', revision: 0, since: 0, deadline: 0 } }, count: 5 }; context = POLICY_CONTEXT; }
+    else if (path === '/v1/roots') { table = { roots: { [owner.pub]: owner.pub, [other]: other }, count: 5 }; context = ROOTS_CONTEXT; }
+    else { table = { removed: [], count: 5 }; context = REMOVED_CONTEXT; }
+    const text = JSON.stringify(table); return new Response(JSON.stringify({ table: text, signature: hex(await names.sign(new TextEncoder().encode(context + text))) }));
+  } };
+  serving(env);
+  assert.equal((await worker.fetch(new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: fixture.account.other }) }), env)).status, 200);
+  const { sending } = await import('./worker.js');
+  const relay = async (op) => {
+    const { frame } = await sealRequest({ op, name: `o/${other}/pieces/test`, to: unhex(boxA.pub) }, member.sign, unhex(member.pub));
+    return sending(boxA.pub, frame, env);
+  };
+  assert.equal(await relay(OP.put), false);
+  assert.equal(await relay(OP.get), false);
+  // nor one kept from before, once the users Worker is out of reach
+  env.STORAGE.get('fleet').kept.set('policy-table', { policies: { [other]: { state: 'active', revision: 0, since: 0, deadline: 0 } }, count: 5 });
+  env.USERS = { fetch: async () => { throw new Error('out of reach'); } };
+  assert.equal(await relay(OP.get), false);
+});

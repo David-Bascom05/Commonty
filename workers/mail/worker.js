@@ -100,8 +100,9 @@ const readU64 = (b, at) => {
 // REPUBLISH_SECS); a held table older than this allows reading only, so a ban
 // or a removed device cannot be outrun by keeping the users Worker away.
 export const TABLE_FRESH = 900;
-export function policyAllows(policy, purpose, time = now(), issued = time) {
-  if (purpose !== 'read' && !(time - issued <= TABLE_FRESH)) return false;
+export function policyAllows(policy, purpose, time, issued) {
+  // a table without its issue time counts as old
+  if (purpose !== 'read' && !(Number.isSafeInteger(issued) && Number.isSafeInteger(time) && time - issued <= TABLE_FRESH)) return false;
   const state = policy?.state ?? 'active';
   if (state === 'active') return true;
   if (state === 'export') return purpose === 'read' && Number.isSafeInteger(policy.deadline) && time < policy.deadline;
@@ -544,7 +545,7 @@ export class Directory {
       // an account's devices manage its aliases; any member's device may look an address up
       if (m.op === 'lookup') {
         const member = this.memberOf(t, key);
-        return member !== null && policyAllows(t.accounts[member].policy, 'read');
+        return member !== null && policyAllows(t.accounts[member].policy, 'read', now(), t.issued);
       }
       if (!HEX64.test(m.account ?? '') || !(t.accounts[m.account]?.devices ?? []).includes(key)) return false;
       return policyAllows(t.accounts[m.account].policy, m.op === 'aliases' ? 'read' : 'write', now(), t.issued);

@@ -1152,7 +1152,9 @@ export class Storage {
       await this.storage.put('policy-table', table);
       this.policyTaken = table;
     } catch (e) {
-      this.policyTaken = (await this.storage.get('policy-table')) ?? null;
+      const kept = (await this.storage.get('policy-table')) ?? null;
+      // a kept table from before issue times, or a bad one, is not used
+      this.policyTaken = kept !== null && Number.isSafeInteger(kept.issued) ? kept : null;
       if (this.policyTaken === null) throw e;
     }
     this.policyAt = t;
@@ -1164,8 +1166,9 @@ export class Storage {
       if (table === null) return [this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].includes(owner);
       // a table too old to know of a recent ban allows reading only, and
       // not for long: nothing is uploaded on an old word
-      const age = now() - table.issued;
-      if (age > (purpose === 'read' ? POLICY_STALE_READ : POLICY_FRESH)) return false;
+      // a table without its issue time counts as old
+      const limit = purpose === 'read' ? POLICY_STALE_READ : POLICY_FRESH;
+      if (!Number.isSafeInteger(table.issued) || !(now() - table.issued <= limit)) return false;
       return policyAllows(table.policies[owner], purpose, now());
     } catch { return false; }
   }

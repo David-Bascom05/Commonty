@@ -14,6 +14,7 @@ pub mod fleet;
 pub mod mailside;
 pub mod mls;
 pub mod orgs;
+pub mod ownership;
 pub mod password;
 pub mod removed;
 pub mod service;

@@ -1098,3 +1098,18 @@ test('a device removed mid-session is refused as soon as the next table lands', 
   assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'gone.device' }))[0], 403);
   assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 403);
 });
+
+test('a table without its issue time allows reading only', async () => {
+  const { env } = service();
+  const t = JSON.parse(ANN_AND_BOB());
+  // stored before tables carried issue times: as if left over from then
+  await publish(env, ANN_AND_BOB());
+  const directory = env.DIRECTORY.get('directory');
+  delete directory.kept.get('table').issued;
+  assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'no.issued' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('x'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  assert.ok(t.issued);
+});
