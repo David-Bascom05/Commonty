@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
   system.stateVersion = "26.05";
 
@@ -15,6 +15,13 @@
     setFlakeRegistry = false;
     setNixPath = false;
   };
+
+  # the drivers' firmware and the CPUs' microcode, as the old system's boxes
+  # had them: without it AMD's GPU driver fails its init, and USB Ethernet,
+  # Wi-Fi and Bluetooth run without their firmware
+  hardware.enableRedistributableFirmware = true;
+  hardware.cpu.amd.updateMicrocode = pkgs.stdenv.hostPlatform.isx86;
+  hardware.cpu.intel.updateMicrocode = pkgs.stdenv.hostPlatform.isx86;
 
   zramSwap.enable = true;
   swapDevices = lib.mkForce [ ];
