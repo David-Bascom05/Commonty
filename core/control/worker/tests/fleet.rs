@@ -471,7 +471,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     let mut store = Mem::default();
     commonty_control_worker::durable::save(&mut store, &engine).unwrap();
     let back = commonty_control_worker::durable::load(&store).unwrap().unwrap();
-    assert_eq!(back.jobs.mail[&hexkey(90)].waiting.len(), 16);
+    assert_eq!(back.jobs.mail[&engine.mailbox(&hexkey(90)).unwrap()].waiting.len(), 16);
     let mut manifest: serde_json::Value = serde_json::from_str(store.root.as_ref().unwrap()).unwrap();
     manifest["tables"].as_object_mut().unwrap().remove("jobs.mail");
     store.root = Some(manifest.to_string());
@@ -504,4 +504,37 @@ impl commonty_control_worker::durable::Store for Mem {
         self.root = Some(m.into());
         Ok(())
     }
+}
+
+#[test]
+fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
+    use commonty_control_worker::jobs::{JobNotice, ObjectRef};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 95, &signer);
+    let notice = JobNotice {
+        job: hex::encode([5u8; 32]),
+        box_key: hexkey(95),
+        space: hex::encode([7u8; 32]),
+        delivery: ObjectRef { oid: hex::encode([1u8; 32]), size: 1 },
+        source: ObjectRef { oid: hex::encode([2u8; 32]), size: 1 },
+        sent: 0,
+    };
+    ask(&mut engine, &signer, &key(60 + 95), "job-send", serde_json::to_string(&notice).unwrap(), None, &w.fleet).unwrap();
+    // the box leaves and is added again (another ownership): nothing of the
+    // old mail is there, whether or not the old one was forgotten yet
+    let first = engine.mailbox(&hexkey(95)).unwrap();
+    engine.fleet.boxes.get_mut(&hexkey(95)).unwrap().joined_at += 10;
+    let waiting: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(95), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert!(waiting.is_empty());
+    assert_ne!(engine.mailbox(&hexkey(95)).unwrap(), first);
+    // and the old ownership's mailbox goes at the next forgetting
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    let nonce_owner = key(60 + 95);
+    let _ = ask(&mut engine, &signer, &nonce_owner, "job-status", serde_json::to_string(&hexkey(95)).unwrap(), None, &w.fleet);
+    engine.reconcile(now()).unwrap();
+    assert!(!engine.jobs.mail.contains_key(&first));
 }

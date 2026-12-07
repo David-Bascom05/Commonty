@@ -265,7 +265,8 @@ impl Engine {
                         if req.payload.len() > crate::jobs::MOST_TRANSPORT {
                             return Err("transport record bounds".into());
                         }
-                        engine.jobs.mail.entry(req.subject.clone()).or_default().transport = Some(req.payload.clone());
+                        let mailbox = engine.mailbox(&req.subject)?;
+                        engine.jobs.mail.entry(mailbox).or_default().transport = Some(req.payload.clone());
                         "\"kept\"".into()
                     }
                     "job-send" => {
@@ -274,14 +275,16 @@ impl Engine {
                         if joined.owner_key != req.subject || !engine.fleet.participating(&notice.box_key) {
                             return Err("only the box's owner sends it jobs, and only while it takes part".into());
                         }
-                        engine.jobs.mail.entry(notice.box_key.clone()).or_default().send(notice, now)?;
+                        let mailbox = engine.mailbox(&notice.box_key)?;
+                        engine.jobs.mail.entry(mailbox).or_default().send(notice, now)?;
                         "\"sent\"".into()
                     }
                     "job-take" => {
                         if !engine.fleet.participating(&req.subject) {
                             return Err("not a box taking part".into());
                         }
-                        let mail = engine.jobs.mail.entry(req.subject.clone()).or_default();
+                        let mailbox = engine.mailbox(&req.subject)?;
+                        let mail = engine.jobs.mail.entry(mailbox).or_default();
                         mail.expire(now);
                         serde_json::to_string(&mail.waiting).map_err(|e| e.to_string())?
                     }
@@ -290,7 +293,8 @@ impl Engine {
                             return Err("not a box of this fleet".into());
                         }
                         let report: crate::jobs::JobReport = serde_json::from_str(&req.payload).map_err(|_| "report encoding")?;
-                        engine.jobs.mail.entry(req.subject.clone()).or_default().report(report, now)?;
+                        let mailbox = engine.mailbox(&req.subject)?;
+                        engine.jobs.mail.entry(mailbox).or_default().report(report, now)?;
                         "\"kept\"".into()
                     }
                     "job-status" => {
@@ -298,7 +302,8 @@ impl Engine {
                         if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
                             return Err("no such box of yours".into());
                         }
-                        let mail = engine.jobs.mail.get(&box_key).cloned().unwrap_or_default();
+                        let mailbox = engine.mailbox(&box_key)?;
+                        let mail = engine.jobs.mail.get(&mailbox).cloned().unwrap_or_default();
                         serde_json::to_string(&serde_json::json!({ "transport": mail.transport, "reports": mail.reports }))
                             .map_err(|e| e.to_string())?
                     }
@@ -615,6 +620,20 @@ impl Engine {
         self.tombstone();
         self.state.nodes.retain(|id, n| n.lifecycle == crate::scheduler::Lifecycle::Active || used.contains(id));
         self.fleet.forget(now);
+        // a box's jobs mail is its ownership's: gone when the box leaves or
+        // is added again (a new ownership has a new mailbox)
+        let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()
+            .filter(|(k, _)| self.fleet.participating(k))
+            .filter_map(|(k, _)| self.mailbox(k).ok())
+            .collect();
+        self.jobs.mail.retain(|k, _| live.contains(k));
+    }
+    /// A joined box's jobs mailbox: its key and this ownership (when it was
+    /// added, and by whom as the controller tags it), so mail under one
+    /// ownership is never read under the next
+    pub fn mailbox(&self, box_key: &str) -> Result<String, String> {
+        let j = self.fleet.boxes.get(box_key).ok_or("no such box")?;
+        Ok(format!("{box_key}/{}/{}", j.joined_at, j.owner_tag))
     }
     /// Remembers every box out of placement before it can be forgotten.
     pub fn tombstone(&mut self) {
