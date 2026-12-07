@@ -233,7 +233,7 @@ impl Controller {
         let mut current = self.load(&config, now)?;
         if count > current.accounts_count || current.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2) {
             current.accounts_head = cache.head();
-            current.accounts_changed(&state, count, now, now.saturating_add(ACCOUNTS_WINDOW)).map_err(fault)?;
+            current.accounts_changed(&state, count, now, now.saturating_add(ACCOUNTS_WINDOW), &self.signer()?).map_err(fault)?;
             self.save(&current)?;
         }
         *self.accounts.borrow_mut() = Some(cache);
@@ -628,10 +628,12 @@ impl DurableObject for Controller {
                 None
             };
             let signer = self.signer()?;
+            // a coarse network home: codes to add boxes are shared out by it
+            let home = observed_home(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
             let reply = engine
-                .client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), now, &signer)
+                .client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), &home, now, &signer)
                 .map_err(fault)?;
             self.save(&engine)?;
             reply

@@ -176,6 +176,7 @@ impl Engine {
         config: &Config,
         req: &ClientRequest,
         accounts: Option<(&Accounts, u64)>,
+        home: &str,
         now: u64,
         signer: &SigningKey,
     ) -> Result<Envelope, String> {
@@ -211,7 +212,7 @@ impl Engine {
                     // a box asks for the code it shows on its screen
                     "pair-code" => {
                         let entropy = signer.sign(&fingerprint.as_bytes()[..]).to_bytes();
-                        let (code, expires) = engine.fleet.code_for(&req.subject, now, &entropy)?;
+                        let (code, expires) = engine.fleet.code_for(&req.subject, home, now, &entropy)?;
                         serde_json::to_string(&serde_json::json!({ "code": code, "expires": expires })).map_err(|e| e.to_string())?
                     }
                     // a box asks whether it has joined, and the key its owner controls it with
@@ -229,7 +230,7 @@ impl Engine {
                     "pair-claim" => {
                         let (accounts, count) = accounts_now()?;
                         let claim: crate::fleet::Claim = serde_json::from_str(&req.payload).map_err(|_| "claim encoding")?;
-                        engine.fleet.claim(&claim, &authority::key(&req.subject)?, accounts, count, &fleet, now)?;
+                        engine.fleet.claim(&claim, &authority::key(&req.subject)?, accounts, count, &fleet, now, &|b, a| owner_tag(signer, b, a))?;
                         "\"joined\"".into()
                     }
                     // the owner's app pauses, resumes or retires its box
@@ -504,9 +505,14 @@ impl Engine {
     }
     /// After the names log moved: jobs of accounts that may no longer start
     /// jobs (banned) are canceled, and placement may go on until `until`.
-    pub fn accounts_changed(&mut self, accounts: &Accounts, count: u64, now: u64, until: u64) -> Result<(), String> {
+    pub fn accounts_changed(&mut self, accounts: &Accounts, count: u64, now: u64, until: u64, signer: &SigningKey) -> Result<(), String> {
         self.transaction(|e| {
             e.accounts_count = e.accounts_count.max(count);
+            // a banned or removed member's boxes count as leaving at once:
+            // no new work, and what they ran is placed elsewhere
+            for b in e.fleet.drop_banned(accounts, now, &|b, a| owner_tag(signer, b, a)) {
+                e.apply_registry(&b)?;
+            }
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))
@@ -820,4 +826,14 @@ impl Engine {
             && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
             && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
     }
+}
+
+/// A tag of (box, account) only this controller can make (its signature),
+/// kept beside a joined box: on a ban the controller finds the member's boxes
+/// by making the tag again, while stored data alone says nothing of owners.
+pub fn owner_tag(signer: &SigningKey, box_key: &str, account: &commonty_accounts_core::log::Key) -> String {
+    let mut b = b"commonty joined box owner tag v1\0".to_vec();
+    b.extend_from_slice(box_key.as_bytes());
+    b.extend_from_slice(account);
+    digest(&signer.sign(&b).to_bytes())
 }

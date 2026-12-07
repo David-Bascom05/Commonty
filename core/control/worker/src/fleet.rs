@@ -17,6 +17,9 @@ use std::collections::BTreeMap;
 /// How long a code shown on a box's screen can be claimed.
 pub const CODE_SECONDS: u64 = 10 * 60;
 pub const CODES_MAX: usize = 1024;
+/// Codes waiting at once from one observed home (a network prefix): a home
+/// asking for more drops its own oldest, so nobody can use up everyone's.
+pub const CODES_PER_HOME: usize = 4;
 pub const BOXES_MAX: usize = 4096;
 pub const SEALED_MAX: usize = 64;
 
@@ -50,6 +53,12 @@ impl Lifecycle {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Joined {
     pub owner_key: String,
+    /// sha256 of the ownership record as the device signed it: an admin who
+    /// opens a sealed copy that is not this record removes the box
+    pub record_digest: String,
+    /// a tag only this controller can make from (box, account), so it can
+    /// find a banned member's boxes without keeping who owns which
+    pub owner_tag: String,
     pub sealed: Vec<Sealed>,
     /// the admin keys the copies are sealed to, sorted (a re-seal is due
     /// when the current admins' keys differ)
@@ -64,6 +73,8 @@ pub struct Joined {
 pub struct Code {
     pub box_key: String,
     pub expires: u64,
+    #[serde(default)]
+    pub home: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -138,17 +149,31 @@ impl Registry {
     }
 
     /// A box asks for a code to show (its request is signed with its key).
-    pub fn code_for(&mut self, box_key: &str, now: u64, entropy: &[u8]) -> Result<(String, u64), String> {
+    pub fn code_for(&mut self, box_key: &str, home: &str, now: u64, entropy: &[u8]) -> Result<(String, u64), String> {
         key(box_key)?;
         if self.boxes.contains_key(box_key) { return Err("box already joined".into()); }
         self.codes.retain(|_, c| c.expires > now && c.box_key != box_key);
-        if self.codes.len() >= CODES_MAX { return Err("too many boxes waiting to join; try again later".into()); }
+        // one home's oldest goes when it asks past its share; when every
+        // share together fills the table, the busiest home's oldest goes
+        let oldest_of = |codes: &BTreeMap<String, Code>, h: &str| {
+            codes.iter().filter(|(_, c)| c.home == h).min_by_key(|(_, c)| c.expires).map(|(k, _)| k.clone())
+        };
+        while self.codes.values().filter(|c| c.home == home).count() >= CODES_PER_HOME {
+            let Some(k) = oldest_of(&self.codes, home) else { break };
+            self.codes.remove(&k);
+        }
+        if self.codes.len() >= CODES_MAX {
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for c in self.codes.values() { *counts.entry(c.home.as_str()).or_default() += 1; }
+            let busiest = counts.into_iter().max_by_key(|(_, n)| *n).map(|(h, _)| h.to_string()).unwrap_or_default();
+            if let Some(k) = oldest_of(&self.codes, &busiest) { self.codes.remove(&k); }
+        }
         // eight digits from the controller's own signature over the request
         let mut n = 0u64;
         for b in entropy.iter().take(8) { n = (n << 8) | u64::from(*b); }
         let mut code = format!("{:08}", n % 100_000_000);
         while self.codes.contains_key(&code) { code = format!("{:08}", (code.parse::<u64>().unwrap_or(0) + 1) % 100_000_000); }
-        let c = Code { box_key: box_key.into(), expires: now.saturating_add(CODE_SECONDS) };
+        let c = Code { box_key: box_key.into(), expires: now.saturating_add(CODE_SECONDS), home: home.into() };
         self.codes.insert(code.clone(), c.clone());
         Ok((code, c.expires))
     }
@@ -157,7 +182,7 @@ impl Registry {
     /// the account it names is checked against the replayed log (`state`,
     /// `count` entries) and then forgotten.
     #[allow(clippy::too_many_arguments)]
-    pub fn claim(&mut self, claim: &Claim, device: &Key, state: &State, count: u64, fleet: &Key, now: u64) -> Result<(), String> {
+    pub fn claim(&mut self, claim: &Claim, device: &Key, state: &State, count: u64, fleet: &Key, now: u64, tag: &dyn Fn(&str, &Key) -> String) -> Result<(), String> {
         let box_key = key(&claim.box_key)?;
         key(&claim.owner_key)?;
         let code = self.codes.get(&claim.code);
@@ -183,6 +208,8 @@ impl Registry {
         self.codes.remove(&claim.code);
         self.boxes.insert(claim.box_key.clone(), Joined {
             owner_key: claim.owner_key.clone(),
+            record_digest: record_digest(&claim.record)?,
+            owner_tag: tag(&claim.box_key, &account),
             sealed: claim.sealed.clone(),
             sealed_for,
             lifecycle: Lifecycle::Active,
@@ -252,12 +279,35 @@ impl Registry {
             "admins": current,
             "boxes": self.boxes.iter().map(|(k, j)| serde_json::json!({
                 "box": k, "lifecycle": j.lifecycle, "sealed": j.sealed, "names_count": j.names_count,
+                "record_digest": j.record_digest,
                 "reseal": j.sealed_for != current,
             })).collect::<Vec<_>>(),
         }))
     }
 
+    /// Boxes of accounts that may no longer take part (banned or removed),
+    /// marked removed at once; returns them.
+    pub fn drop_banned(&mut self, state: &State, now: u64, tag: &dyn Fn(&str, &Key) -> String) -> Vec<String> {
+        let gone: Vec<Key> = state.names.accounts.iter().map(|a| a.key)
+            .filter(|a| !state.access(a, Purpose::FleetParticipation, now)).collect();
+        let mut dropped = Vec::new();
+        for (b, j) in self.boxes.iter_mut() {
+            if !matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) { continue; }
+            if gone.iter().any(|a| tag(b, a) == j.owner_tag) {
+                j.lifecycle = Lifecycle::Removed;
+                dropped.push(b.clone());
+            }
+        }
+        dropped
+    }
+
     pub fn participating(&self, box_key: &str) -> bool {
         self.boxes.get(box_key).is_some_and(|j| admission::participating(j.lifecycle.core()))
     }
+}
+
+/// What an admin compares an opened sealed copy against.
+pub fn record_digest(record: &Record) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(record).map_err(|e| e.to_string())?)))
 }
