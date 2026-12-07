@@ -146,6 +146,7 @@ async fn talk_list(State(app): State<App>, Path((o, r)): Path<(String, String)>)
             json!({
                 "rid": e.rid.map(|x| commonty_git::record::hex(&x)),
                 "owner": commonty_git::record::hex(&e.owner),
+                "meta": commonty_git::record::hex(&e.meta),
                 "batches": *e.talk.batches,
                 "writers": e.talk.accounts.keys().collect::<Vec<_>>(),
             }),

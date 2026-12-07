@@ -312,6 +312,9 @@ pub struct Local {
     // signed with (fleet.json usersNamesKey): issues and pull requests
     pub counter: Option<std::sync::Arc<dyn crate::talk::Counter + Send + Sync>>,
     pub names_key: Option<crate::record::Key>,
+    // usernames and their keys as the names log has them: whose another
+    // member's repository is, and who wrote what
+    pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -352,6 +355,7 @@ impl Local {
             github_api: "https://api.github.com".into(),
             counter: None,
             names_key: None,
+            names: None,
         }
     }
 
@@ -364,6 +368,11 @@ impl Local {
     pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local {
         self.counter = Some(counter);
         self.names_key = names_key;
+        self
+    }
+
+    pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local {
+        self.names = Some(names);
         self
     }
 
@@ -640,25 +649,28 @@ impl Local {
             Action::Public { path, query } => self.public(&path, &query),
             Action::Issues { owner, repo, kind, state } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
-                let names = crate::collabapp::names(c, self);
                 match crate::collabapp::held(c, self, &owner, &repo, false)? {
-                    Some(h) => Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names)),
+                    Some(h) => {
+                        let names = crate::collabapp::names(c, self, Some(&h));
+                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names))
+                    }
                     None => Ok(json!({ "open": 0, "closed": 0, "items": [] })),
                 }
             }
             Action::Issue { owner, repo, number } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
-                let names = crate::collabapp::names(c, self);
                 let mut h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 // a pull request whose branch moved gets its new revision
                 if h.mine && !cfg!(target_os = "android") && crate::collabapp::revise(c, self, &h, &repo, number).unwrap_or(false) {
                     h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
                 }
+                let names = crate::collabapp::names(c, self, Some(&h));
                 crate::collabapp::thread(c, self, &h, &repo, number, &names)
             }
             Action::NewIssue { owner, repo, title, body } => {
                 let owner = owner.unwrap_or_else(|| self.username.clone());
                 let h = crate::collabapp::held(c, self, &owner, &repo, true)?.ok_or("this repository takes no issues yet")?;
+                h.writable()?;
                 let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
                 let me = c.owner();
                 let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Issue, title.trim(), &body, None)?;

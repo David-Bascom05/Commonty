@@ -26,6 +26,27 @@ pub struct Held {
     pub fold: Fold,
     pub acc: collab::Access,
     pub served: Vec<(Vec<u8>, Signers)>,
+    // whether the owner's key is the one the names log gives the owner's
+    // username, and the repository's signed record is theirs: when not, no
+    // key has the Owner rung here and nothing is written to it
+    pub verified: bool,
+}
+
+impl Held {
+    pub fn writable(&self) -> Result<(), String> {
+        if self.mine || self.verified {
+            Ok(())
+        } else {
+            Err("this repository's owner could not be checked, so nothing is written to it".into())
+        }
+    }
+}
+
+/// Usernames and the keys their repositories are owned by (the storage key
+/// the names log gives a member), as the app checks the names log
+pub trait Names {
+    fn key_of(&self, username: &str) -> Option<Key>;
+    fn name_of(&self, key: &Key) -> Option<String>;
 }
 
 fn site_get(site: &str, path: &str) -> Result<Value, String> {
@@ -58,29 +79,57 @@ pub fn held(c: &mut dyn Storage, local: &Local, owner: &str, repo: &str, create:
         let recs = talk::load(repo::area(c, repo, public).as_mut(), &me, &rid, &signers, &served, local.names_key.as_ref());
         let acc = talk::access(&me, public);
         let fold = collab::fold(&acc, &recs);
-        return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served }));
+        return Ok(Some(Held { mine, owner: me, rid, public, recs, fold, acc, served, verified: true }));
     }
-    // someone else's public repository: what the site serves, checked here
+    // someone else's public repository: what the site serves, checked here.
+    // The site's word for whose it is counts for nothing: the key comes
+    // from the names log, and the repository's signed record must be that
+    // key's, for this name and this id
     let site = local.site.as_ref().ok_or("this app knows no git site")?;
     let list = site_get(site, &format!("repos/{owner}/{repo}/talk"))?;
-    let Some(rid) = list["rid"].as_str().and_then(|r| {
-        let mut b = [0u8; 16];
-        (r.len() == 32).then_some(())?;
-        for i in 0..16 {
-            b[i] = u8::from_str_radix(&r[2 * i..2 * i + 2], 16).ok()?;
-        }
-        Some(b)
-    }) else {
+    let Some(rid) = list["rid"].as_str().and_then(unhex16) else {
         return Ok(None);
     };
-    let owner_key = list["owner"].as_str().and_then(unhex32).ok_or("the site named no owner")?;
+    let named = local.names.as_ref().and_then(|n| n.key_of(owner));
+    let verified = match named {
+        Some(k) => list["owner"].as_str().and_then(unhex32) == Some(k) && meta_ok(site, owner, repo, &k, &rid, list["meta"].as_str()),
+        None => false,
+    };
+    // the owner's own batches (which leave their writer out) are read as the
+    // named key's, so another key's never pass as theirs; with no name known,
+    // as no one's. The Owner rung only once the repository checked out
+    let owner_key = named.unwrap_or([0; 32]);
     let served = talk::fetch_with_owner(site, owner, repo, &owner_key)?;
     let none = Signers { owner: [0; 32], root: None, devices: vec![] };
     let mut empty = crate::area::Public::at(vec![], "none/");
     let recs = talk::load(&mut empty, &owner_key, &rid, &none, &served, local.names_key.as_ref());
-    let acc = talk::access(&owner_key, true);
+    let acc = if verified { talk::access(&owner_key, true) } else { collab::Access { public: true, ..Default::default() } };
     let fold = collab::fold(&acc, &recs);
-    Ok(Some(Held { mine, owner: owner_key, rid, public: true, recs, fold, acc, served }))
+    Ok(Some(Held { mine, owner: owner_key, rid, public: true, recs, fold, acc, served, verified }))
+}
+
+fn unhex16(r: &str) -> Option<[u8; 16]> {
+    (r.len() == 32).then_some(())?;
+    let v = (0..16).map(|i| u8::from_str_radix(r.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+    v.try_into().ok()
+}
+
+// The repository's record as the site serves it: signed by a device of
+// `owner`'s account (its chain from the site, checked whole), for this
+// username, repository and id, and public
+fn meta_ok(site: &str, username: &str, repo: &str, owner: &Key, rid: &[u8; 16], meta: Option<&str>) -> bool {
+    let Some(bytes) = meta.and_then(|m| (m.len() % 2 == 0).then(|| (0..m.len() / 2).map(|i| u8::from_str_radix(m.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).flatten()) else {
+        return false;
+    };
+    let Some(m) = crate::record::Meta::decode(&bytes) else { return false };
+    let Ok(raw) = site_bytes(site, &format!("repos/{username}/{repo}/account/{}", hex(owner))) else { return false };
+    let Some(a) = commonty_storage::account::Account::decode(&raw).ok().filter(|a| a.owner == *owner && a.valid()) else { return false };
+    m.valid(owner, repo, &a.signers()) && m.username == username && m.public && m.rid == Some(*rid)
+}
+
+fn site_bytes(site: &str, path: &str) -> Result<Vec<u8>, String> {
+    let mut r = ureq::get(&format!("{site}/api/v1/{path}")).call().map_err(|e| e.to_string())?;
+    r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())
 }
 
 fn text(b: &[u8]) -> String {
@@ -134,7 +183,7 @@ pub fn list(h: &Held, kind: &str, state: &str, names: &BTreeMap<Key, String>) ->
     let closed = ts.len() - open;
     ts.retain(|t| (state == "open") == (t.state == 0 && t.merged.is_none()));
     ts.sort_by_key(|t| std::cmp::Reverse(t.number));
-    json!({ "open": open, "closed": closed, "items": ts.iter().map(|t| summary(t, names)).collect::<Vec<_>>() })
+    json!({ "open": open, "closed": closed, "verified": h.verified, "items": ts.iter().map(|t| summary(t, names)).collect::<Vec<_>>() })
 }
 
 fn comment_json(c: &collab::Comment, names: &BTreeMap<Key, String>) -> Value {
@@ -171,6 +220,7 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     v["edited"] = json!(t.edited);
     v["mine"] = json!(t.author == me);
     v["canManage"] = json!(h.mine);
+    v["verified"] = json!(h.verified);
     v["assignees"] = json!(t.assignees.iter().map(|k| who(names, k)).collect::<Vec<_>>());
     v["milestone"] = json!(text(&t.milestone));
     v["comments"] = json!(t.comments.iter().map(|c| comment_json(c, names)).collect::<Vec<_>>());
@@ -374,6 +424,7 @@ fn oid_bytes(s: &str) -> Vec<u8> {
 
 // a batch of the member's records, sealed and stored where it belongs
 pub fn write(c: &mut dyn Storage, h: &Held, repo: &str, records: &[Body]) -> Result<(), String> {
+    h.writable()?;
     let me = c.owner();
     let key = c.device_key();
     let place = if h.mine { Place::Own { public: h.public } } else { Place::Theirs { owner: h.owner } };
@@ -475,8 +526,18 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
 
 // usernames for keys, as far as the repositories' owners and the names this
 // app knows say (the member's own)
-pub fn names(c: &dyn Storage, local: &Local) -> BTreeMap<Key, String> {
+pub fn names(c: &dyn Storage, local: &Local, h: Option<&Held>) -> BTreeMap<Key, String> {
     let mut m = BTreeMap::new();
+    if let (Some(n), Some(h)) = (&local.names, h) {
+        let mut keys: Vec<Key> = h.fold.threads.iter().flat_map(|t| std::iter::once(t.author).chain(t.comments.iter().map(|c| c.author)).chain(t.reviews.iter().map(|r| r.author))).collect();
+        keys.sort();
+        keys.dedup();
+        for k in keys {
+            if let Some(u) = n.name_of(&k) {
+                m.insert(k, u);
+            }
+        }
+    }
     m.insert(c.owner(), local.username.clone());
     m
 }

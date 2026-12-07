@@ -1168,6 +1168,10 @@ function stateIcon(t) {
   return el("span", { className: `st st-${t.state}` }, icon(t.kind === "pull" ? (t.state === "merged" ? "merge" : "pull") : "issue", 18));
 }
 
+// another member's repository whose owner this app could not check against
+// the names log: shown, never written to
+const unverified = () => el("c-badge", { className: "unverified", text: "Owner not verified", tone: "amber", icon: "warn" });
+
 function labelChips(labels, remove) {
   return labels.map((l) => el("span", { className: "glabel" }, el("span", { text: l }),
     remove ? el("button", { type: "button", className: "x", ariaLabel: `Remove label ${l}`, title: "Remove", onclick: () => remove(l) }, icon("x", 12)) : null));
@@ -1180,8 +1184,9 @@ function threads(p, host, root) {
     const [find, input] = findField(pull ? "Find a pull request" : "Find an issue", () => draw(), 260);
     const canNew = pull ? !host.readOnly && p.owner === host.me() : true;
     const states = el("nav", { className: "states" });
-    main.append(el("div", { className: "tools" }, states, el("span", { className: "grow" }), find,
-      canNew ? linkBtn(pull ? to.newPull(p.owner, p.repo) : to.newIssue(p.owner, p.repo), pull ? "New pull request" : "New issue", "plus", "primary") : null));
+    const newOne = canNew ? linkBtn(pull ? to.newPull(p.owner, p.repo) : to.newIssue(p.owner, p.repo), pull ? "New pull request" : "New issue", "plus", "primary") : null;
+    const tools = el("div", { className: "tools" }, states, el("span", { className: "grow" }), find, newOne);
+    main.append(tools);
     const list = el("div", { className: "card trows" }, loading());
     main.append(list);
     let got = { open: 0, closed: 0, items: [] };
@@ -1204,7 +1209,11 @@ function threads(p, host, root) {
         t.comments ? el("span", { className: "ncomments", title: plural(t.comments, "comment") }, icon("reply", 14), el("span", { text: String(t.comments) })) : el("span")))
         : [nothing(q ? "Nothing matches" : p.state === "open" ? (pull ? "No open pull requests" : "No open issues") : (pull ? "No closed pull requests" : "No closed issues"))]));
     };
-    host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => { got = r; draw(); }).catch((e) => list.replaceChildren(nothing(String(e))));
+    host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => {
+      got = r;
+      if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
+      draw();
+    }).catch((e) => list.replaceChildren(nothing(String(e))));
   });
 }
 
@@ -1288,7 +1297,7 @@ function thread(p, host, root) {
 
     const draw = (t) => {
       const me = host.me();
-      const canTalk = !t.locked || t.canManage;
+      const canTalk = t.verified !== false && (!t.locked || t.canManage);
       const canEdit = t.mine || t.canManage;
       const [word, tone] = STATE[t.state] ?? STATE.open;
 
@@ -1300,11 +1309,12 @@ function thread(p, host, root) {
             input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
           input.focus();
         }, "edit-title") : null,
-        pull ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
+        pull || t.verified === false ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
 
       const status = el("div", { className: "tstatus" },
         el("c-badge", { text: word, tone }), t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
         t.locked ? el("c-badge", { text: "Locked", tone: "amber", icon: "lock" }) : null,
+        t.verified === false ? unverified() : null,
         el("span", {}, el("b", { text: t.author }), ` opened this ${ago(t.created)}`),
         pull && t.head ? el("span", { className: "branches" }, "· ",
           link(to.tree(p.owner, p.repo, t.head, ""), { className: "mono", text: t.head }), " into ",
@@ -1402,7 +1412,7 @@ function thread(p, host, root) {
 
       // what can be said and done next
       const ends = [];
-      if (t.state !== "merged") {
+      if (t.state !== "merged" && t.verified !== false) {
         const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
         const said = el("span", { className: "said", role: "alert" });
         const buttons = el("div", { className: "buttons" });
@@ -1421,7 +1431,7 @@ function thread(p, host, root) {
           act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
         } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
       }
-      if (pull && t.state === "open" && !t.mine && (t.revisions ?? []).length) {
+      if (pull && t.state === "open" && !t.mine && t.verified !== false && (t.revisions ?? []).length) {
         const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
         let verdict = "comment";
         const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>

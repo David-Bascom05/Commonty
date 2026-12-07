@@ -116,6 +116,8 @@ impl Device {
         let users = self.users().ok();
         let account = self.account_key().ok();
         let names_key = crate::signin::Config::from_fleet().names_key;
+        // whose another member's repository is, from the names log checked whole
+        let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
         self.with_client_mut(|c| {
             if sync {
                 if let Err(e) = c.sync() {
@@ -134,6 +136,10 @@ impl Device {
                     l.names_key = names_key;
                     l
                 }
+            };
+            let local = match &names {
+                Some(n) => local.with_names(n.clone()),
+                None => local,
             };
             local.run(c, action)
         })
@@ -163,5 +169,44 @@ impl commonty_accounts::Speaker for Way<'_> {
 impl commonty_git::talk::Counter for Counter {
     fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
         self.users.git_number(&self.account, &Way(self.device.as_ref()), rid, subject)
+    }
+}
+
+/// Usernames and their storage keys as the names log has them, checked
+/// whole by the users client (a lying Worker cannot give a name to another
+/// key): members only, each name its own, as the box serves them
+/// (core/git/box/src/names.rs)
+struct NamesLog {
+    users: std::sync::Arc<commonty_accounts::Users>,
+    state: std::sync::OnceLock<Option<std::collections::BTreeMap<String, [u8; 32]>>>,
+}
+
+impl NamesLog {
+    fn roots(&self) -> Option<&std::collections::BTreeMap<String, [u8; 32]>> {
+        self.state
+            .get_or_init(|| {
+                let st = self.users.state().map_err(|e| eprintln!("git: the names log: {e}")).ok()?;
+                let mut roots = std::collections::BTreeMap::new();
+                for a in &st.names.accounts {
+                    let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
+                    if st.member_named(&name) != Some(a.key) {
+                        continue;
+                    }
+                    if let Some(i) = commonty_accounts_core::signin::find(&st.signin, &a.key) {
+                        roots.insert(name, st.signin.accounts[i].storage);
+                    }
+                }
+                Some(roots)
+            })
+            .as_ref()
+    }
+}
+
+impl commonty_git::collabapp::Names for NamesLog {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        self.roots()?.get(username).copied()
+    }
+    fn name_of(&self, key: &[u8; 32]) -> Option<String> {
+        self.roots()?.iter().find(|(_, k)| *k == key).map(|(n, _)| n.clone())
     }
 }
