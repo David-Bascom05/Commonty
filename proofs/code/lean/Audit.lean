@@ -293,6 +293,7 @@ open StorageCore
 #print axioms CICore.owner_mode_home
 #print axioms CICore.mint_only_live
 #print axioms CICore.pruned_mints_nothing
+#print axioms CICore.check_needs_assignment
 #print axioms ControlCore.resources_spec
 #print axioms ControlCore.units_spec
 #print axioms ControlCore.minutes_spec

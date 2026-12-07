@@ -1,6 +1,7 @@
 //! Pure CI authority, retry and result policy. Crypto and durable IO are checked
 //! by the adapters; these rules never interpret a runner's claims as authority.
 
+pub mod checks;
 pub mod oidc;
 pub mod trigger;
 

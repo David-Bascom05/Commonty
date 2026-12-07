@@ -260,6 +260,12 @@ Decided 2026-12-07 (David):
   member may turn on, nothing more.
 - One protection: a pull request's cache can never overwrite the default
   branch's cache, as on GitHub.
+- GitHub's lookup: the run's own ref's caches, then its base branch's, then
+  the default branch's; the exact key, then each restore key as a prefix,
+  newest first, same version. A run saves only into its own ref's; into the
+  default branch's only a trusted default-branch run, never a fork or a
+  pull request (`pull_request_target` included). Saved entries never
+  change.
 
 ## Runner images
 
@@ -284,12 +290,37 @@ Decided 2026-12-07 (David):
   Commonty and pinned to the exact commit, and later updates are shown,
   never taken silently.
 - `uses: github.com/owner/repo@ref` names GitHub explicitly.
+- Every pin is in the repository's action lock, a signed record: a pin moves
+  only by a newer lock naming the commit it replaces (proof 10's rule,
+  `visible_change`).
+- In the job's VM the engine clones `https://github.com/<owner>/<repo>.git`
+  itself; git's `url.<copy>.insteadOf` sends each pinned action to its
+  Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
+  unmodified engine runs exactly the locked code.
+- GitHub's own actions that talk to github.com are answered by Commonty's
+  core actions (`core/ci/actions`): `actions/checkout` is `commonty/checkout`,
+  which leaves the job's own commit as the guest checked it out and fetches
+  anything else from Commonty Git.
 
 ## Checks
 
 - Every job's result is a check record, signed by the machine that ran it,
   naming the commit. Required checks (git.md, Branch protection) count only
   from these.
+- A run is assigned before it runs: the controller (for a placed job) or
+  the repository owner's device (for one sent to the owner's own box) signs
+  which runner runs which repository, commit, workflow, job, run and
+  attempt. The runner signs its check carrying that assignment; no other
+  machine can sign it, and re-runs are ranked by the assigner's numbers,
+  never the runner's. A check counts only by
+  `commonty_ci_core::checks::check_counts`, proved on that code
+  (`check_needs_assignment`): signed by the assigned runner, the assignment
+  from an assigner the reader trusts, the repository and commit its own,
+  passed (success, skipped or neutral), and, when the rule asks, not run on
+  a machine the pull request's author owns. Per commit and (workflow, name),
+  the newest assigned run that holds counts; the fold gives branch
+  protection's required checks what they read (git.md, Branch protection's
+  `CheckRun`: name, workflow, passed, authors_machine).
 - Required-check provenance: a per-rule setting, "checks must run on a
   machine the pull request's author doesn't own". Off by default: many
   setups have only the author's own machines.
@@ -301,6 +332,11 @@ Decided 2026-12-07 (David):
   clear on every box for a public repository, encrypted for a private one.
 - A public release built on other people's boxes counts only when two or
   more unrelated boxes built identical files.
+- A release is a signed record (`core/ci/workflow/src/release.rs`): tag,
+  its commit, name, notes, draft and prerelease, and its files by SHA-256;
+  the newest record of a tag counts, deleting one is a record too.
+  Unrelated boxes are boxes of different owners in different homes; the
+  owner's own build counts by itself.
 
 ## Packages
 
@@ -436,6 +472,19 @@ Built (`core/ci`, `os/services/ci`):
   `id-token`: a wall, so they go in the job's own `env:` as an expression
   over the secret).
 
+- Actions, checks and caches (`core/ci/workflow/src/actions.rs`,
+  `checks.rs`, `cache.rs`): `uses:` parsed and resolved Commonty first, the
+  signed action lock, the rewrite and git redirects the executor applies
+  from the job's signed input, `commonty/checkout`; signed check records and
+  their fold per commit; GitHub's cache scopes and lookup; runner images by
+  label (`images.rs`), with the Commonty image (`core/ci/images/commonty.nix`:
+  Nix, Rust, Node, Python and the app's libraries) and the Android emulator
+  image (`android.nix`) defined and evaluated by the `ci-images` check, not
+  yet built or carried by a box. Proof 9 is proved (`check_needs_assignment`); 10 is
+  a tested rule, not yet proved in Lean; 7 rests on the proved
+  `publish_protected_cache`, and only a pull request's own
+  `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
+
 Not yet:
 
 - Carrying a private job from the owner's app to the owner's box: the app
@@ -445,8 +494,13 @@ Not yet:
 - The app taking a finished attempt's sealed outputs from the executor's
   spool (kept there a day) and storing them as above; with it, deleting a
   run's log by anyone with Write, not just the owner's devices.
-- Triggers wired to the records that raise them (the dispatcher), actions,
-  caches, releases and packages.
+- Triggers wired to the records that raise them (the dispatcher); copying a
+  GitHub action into Commonty (the app's side of `Resolver::import`) and
+  publishing the core actions under the `commonty` account; boxes signing
+  check records with their identity key and storing them beside the
+  repository's records; the cache service jobs talk to (save and restore
+  against storage); storing release records and files, and the Releases
+  page; packages (the registries' protocols); runner images.
 - The broker: handing a step that needs a secret to the owner's hardware in
   the middle of a job placed elsewhere. Until it exists a brokered job runs
   whole on the owner's hardware (`brokered_home`): the secret still never

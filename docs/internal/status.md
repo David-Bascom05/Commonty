@@ -50,6 +50,16 @@ by either admin key and refuses others.
 
 Deployed 2026-12-07:
 
+- From main at c619f8c (CI secrets and the OIDC issuer): the controller
+  Worker again (`core/control/worker/deploy.sh`, every binding and secret
+  kept), with the new secret `OIDC_KEY` (an RSA-2048 key, PKCS#8 DER in
+  base64, kept on the admin laptop in `~/.config/commonty-os/keys/oidc-key`,
+  mode 600) and the custom domain `oidc.commonty.org`: discovery at
+  `/.well-known/openid-configuration`, keys at `/.well-known/jwks`, tokens
+  at `/token` for grants begun at `/grants` (ci.md, Secrets). No member has
+  redeemed a grant yet: nothing sends jobs with `id-token: write` until the
+  dispatcher exists.
+
 - From main at 2193457 (ownership records, bans with a download window):
   the users Worker (signed ban table at `/v1/policies`, `issued` in the names
   table), the mail Worker (bans checked from that table, no live permission

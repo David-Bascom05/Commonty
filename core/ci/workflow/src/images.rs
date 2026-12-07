@@ -1,0 +1,119 @@
+// Runner images (docs/design/ci.md, Runner images): a job's `runs-on`
+// labels name an image. Images are first class: each is a repository with a
+// definition (`.commonty/image.yml`), so members edit and make their own;
+// the fleet's built-in ones are listed here. A box offers only images its
+// installed release carries (capability `ci-image:<hash>`), and some need
+// more than a box: Windows needs the box's own licence and a member licensed
+// for the same or a higher edition; a real phone is its owner's jobs only.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Os {
+    Linux,
+    Windows,
+    MacOs,
+    Android,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    pub name: String,
+    pub os: Os,
+    /// the labels it answers to (GitHub's and Commonty's)
+    pub labels: Vec<String>,
+    /// where its definition lives: a repository (owner/name), or `core/ci/...`
+    pub definition: String,
+    /// GiB of disk it needs on a box, so members opt in by space
+    pub disk_gib: u64,
+    /// needs a licence the box itself holds (Windows: its OEM key)
+    pub box_licence: bool,
+    /// only the owner's own jobs (a real phone)
+    pub owner_only: bool,
+    pub built: bool,
+}
+
+/// The built-in images. `built: false` are defined and placeable once a box
+/// carries them.
+pub fn builtin() -> Vec<Image> {
+    let i = |name: &str, os, labels: &[&str], definition: &str, disk_gib, box_licence, owner_only, built| Image {
+        name: name.into(),
+        os,
+        labels: labels.iter().map(|s| s.to_string()).collect(),
+        definition: definition.into(),
+        disk_gib,
+        box_licence,
+        owner_only,
+        built,
+    };
+    vec![
+        i("nixos", Os::Linux, &["nixos", "nixos-latest", "self-hosted", "linux"], "core/ci/guest.nix", 8, false, false, true),
+        i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 24, false, false, false),
+        i("ubuntu-slim", Os::Linux, &["ubuntu-slim", "ubuntu-latest", "ubuntu-24.04"], "core/ci/images/ubuntu.nix", 30, false, false, false),
+        i("ubuntu-full", Os::Linux, &["ubuntu-full", "ubuntu-24.04-full"], "core/ci/images/ubuntu.nix", 90, false, false, false),
+        i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 40, false, false, false),
+        i("android-device", Os::Android, &["android-device", "phone"], "", 0, false, true, false),
+        i("windows-latest", Os::Windows, &["windows-latest", "windows-2025", "windows"], "core/ci/images/windows.nix", 80, true, false, false),
+        i("macos", Os::MacOs, &["macos-latest", "macos"], "", 0, false, true, false),
+    ]
+}
+
+/// The image a job's `runs-on` asks for: the first image answering every
+/// label (GitHub's rule: all labels must match one runner). `self-hosted`
+/// and the architecture labels match any image of that kind.
+pub fn pick<'a>(images: &'a [Image], runs_on: &[String]) -> Option<&'a Image> {
+    let generic = ["self-hosted", "x64", "X64", "linux", "Linux"];
+    let wanted: Vec<&str> = runs_on.iter().map(String::as_str).filter(|l| !generic.contains(l)).collect();
+    if wanted.is_empty() {
+        return images.iter().find(|i| i.name == "nixos");
+    }
+    images.iter().find(|i| wanted.iter().all(|w| i.labels.iter().any(|l| l == w)))
+}
+
+/// Whether a job may use `image` on a box: a licensed Windows box offers it
+/// to its owner and to members who confirmed a licence of the same or a
+/// higher edition; owner-only images only to the owner; one Windows job at
+/// a time (`windows_busy`).
+pub fn allowed(image: &Image, job_owner_is_box_owner: bool, member_licensed: bool, box_licensed: bool, windows_busy: bool) -> bool {
+    if image.owner_only && !job_owner_is_box_owner {
+        return false;
+    }
+    if image.box_licence {
+        return box_licensed && !windows_busy && (job_owner_is_box_owner || member_licensed);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn labels_pick_images() {
+        let all = builtin();
+        assert_eq!(pick(&all, &labels(&["ubuntu-latest"])).unwrap().name, "ubuntu-slim");
+        assert_eq!(pick(&all, &labels(&["self-hosted", "linux"])).unwrap().name, "nixos");
+        assert_eq!(pick(&all, &labels(&["windows-latest"])).unwrap().name, "windows-latest");
+        assert_eq!(pick(&all, &labels(&["commonty"])).unwrap().name, "commonty");
+        assert!(pick(&all, &labels(&["no-such"])).is_none());
+    }
+
+    #[test]
+    fn windows_and_phones() {
+        let all = builtin();
+        let windows = all.iter().find(|i| i.os == Os::Windows).unwrap();
+        assert!(allowed(windows, true, false, true, false));
+        assert!(allowed(windows, false, true, true, false));
+        assert!(!allowed(windows, false, false, true, false));
+        assert!(!allowed(windows, true, false, false, false));
+        assert!(!allowed(windows, true, true, true, true));
+        let phone = all.iter().find(|i| i.name == "android-device").unwrap();
+        assert!(!allowed(phone, false, true, true, false));
+        assert!(allowed(phone, true, false, false, false));
+    }
+}

@@ -20,8 +20,19 @@ set_option maxRecDepth 2048
 
 namespace CICore
 
+/-- [commonty_ci_core::checks::CheckFacts]
+    Source: 'core/ci/core/src/checks.rs', lines 12:0-20:1
+    Visibility: public -/
+structure checks.CheckFacts where
+  signed_by_assigned_runner : Bool
+  assignment_trusted : Bool
+  matches_assignment : Bool
+  passed : Bool
+  authors_machine : Bool
+  elsewhere_required : Bool
+
 /-- [commonty_ci_core::Visibility]
-    Source: 'core/ci/core/src/lib.rs', lines 9:0-12:1
+    Source: 'core/ci/core/src/lib.rs', lines 10:0-13:1
     Visibility: public -/
 @[discriminant isize]
 inductive Visibility where
@@ -29,7 +40,7 @@ inductive Visibility where
 | Private : Visibility
 
 /-- [commonty_ci_core::Material]
-    Source: 'core/ci/core/src/lib.rs', lines 16:0-21:1
+    Source: 'core/ci/core/src/lib.rs', lines 17:0-22:1
     Visibility: public -/
 @[discriminant isize]
 inductive Material where
@@ -39,7 +50,7 @@ inductive Material where
 | Unrestricted : Material
 
 /-- [commonty_ci_core::Placement]
-    Source: 'core/ci/core/src/lib.rs', lines 25:0-32:1
+    Source: 'core/ci/core/src/lib.rs', lines 26:0-33:1
     Visibility: public -/
 structure Placement where
   visibility : Visibility
@@ -50,7 +61,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 52:0-59:1
+    Source: 'core/ci/core/src/lib.rs', lines 53:0-60:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -62,7 +73,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 63:0-69:1
+    Source: 'core/ci/core/src/lib.rs', lines 64:0-70:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -73,7 +84,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 96:0-102:1
+    Source: 'core/ci/core/src/lib.rs', lines 97:0-103:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize

@@ -19,3 +19,4 @@ import CIProofs
 #print axioms CICore.owner_mode_home
 #print axioms CICore.mint_only_live
 #print axioms CICore.pruned_mints_nothing
+#print axioms CICore.check_needs_assignment

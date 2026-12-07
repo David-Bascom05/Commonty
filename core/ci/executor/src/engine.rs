@@ -200,6 +200,26 @@ pub fn oidc_env(
     Ok(())
 }
 
+/// Git's config for the engine (its HOME is the job's .ci-home): one
+/// `url.<copy>.insteadOf <github>` per pinned action. Every value comes from
+/// the signed input's lock, made of checked names and commits.
+pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String> {
+    let home = workspace.join(".ci-home");
+    fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    for (key, value) in redirects {
+        let (url, _) = key
+            .strip_prefix("url.")
+            .and_then(|k| k.rsplit_once('.'))
+            .ok_or("bad redirect")?;
+        if [url, value.as_str()].iter().any(|s| s.contains(['"', '\\', '\n', '\r', ']'])) {
+            return Err("bad redirect".into());
+        }
+        text.push_str(&format!("[url \"{url}\"]\n\tinsteadOf = {value}\n"));
+    }
+    fs::write(home.join(".gitconfig"), text).map_err(|e| e.to_string())
+}
+
 /// An event value that cannot start or end an expression: only these go
 /// into the evaluated workflow `env:`. The engine evaluates `${{ }}` in a
 /// workflow's env values once, so a branch name or pull request title
@@ -286,7 +306,13 @@ pub fn run(
     if bytes.len() > MAX_MANIFEST || digest(&bytes) != input.workflow_digest {
         return Err("workflow differs from signed input".into());
     }
-    let document: serde_yaml::Value = serde_yaml::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mut document: serde_yaml::Value = serde_yaml::from_slice(&bytes).map_err(|e| e.to_string())?;
+    // the owner's action lock: each `uses:` to its pinned commit, and git
+    // sending GitHub's addresses to the Commonty copies (actions.rs)
+    if let Some(lock) = &input.actions {
+        let redirects = commonty_ci_workflow::actions::rewrite(&mut document, lock)?;
+        write_git_config(workspace, &redirects)?;
+    }
     check_actions(&document)?;
     let mut plan = base(tools, workspace, secrets, input);
     plan.args(["plan", "--runtime", "emulation", "--job", &input.job_name])
@@ -518,6 +544,23 @@ mod tests {
         let env = &doc["jobs"]["deploy"]["env"];
         assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], serde_yaml::Value::String(OIDC_URL.into()));
         assert_eq!(env[OIDC_TOKEN], serde_yaml::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
+    }
+
+    #[test]
+    fn pinned_actions_point_git_at_the_copies() {
+        let dir = std::env::temp_dir().join(format!("commonty-gitconfig-{}", std::process::id()));
+        let redirects = vec![(
+            "url.https://git.commonty.org/david/github--actions--checkout.git.insteadOf".to_string(),
+            "https://github.com/actions/checkout.git".to_string(),
+        )];
+        write_git_config(&dir, &redirects).unwrap();
+        let text = fs::read_to_string(dir.join(".ci-home/.gitconfig")).unwrap();
+        assert_eq!(
+            text,
+            "[url \"https://git.commonty.org/david/github--actions--checkout.git\"]\n\tinsteadOf = https://github.com/actions/checkout.git\n"
+        );
+        assert!(write_git_config(&dir, &[("url.a\"b.insteadOf".into(), "x".into())]).is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

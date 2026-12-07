@@ -79,6 +79,10 @@ pub struct Input {
     /// (commonty_ci_workflow::context). Absent in inputs made before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<commonty_ci_workflow::context::Context>,
+    /// The repository's action lock: every remote `uses:` pinned to an
+    /// exact commit of a Commonty repository or Commonty's copy of GitHub's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<commonty_ci_workflow::actions::Lock>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

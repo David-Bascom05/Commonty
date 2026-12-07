@@ -416,6 +416,24 @@ in
     )
   );
   ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
+  # the runner images' definitions evaluate (building them is each image's own job)
+  ci-images =
+    let
+      toplevel =
+        file:
+        builtins.unsafeDiscardStringContext
+          (import (pkgs.path + "/nixos") {
+            system = pkgs.stdenv.hostPlatform.system;
+            configuration = {
+              imports = [ file ];
+            };
+          }).config.system.build.toplevel.drvPath;
+    in
+    pkgs.writeText "ci-images" ''
+      nixos ${toplevel ../core/ci/guest.nix}
+      commonty ${toplevel ../core/ci/images/commonty.nix}
+      android ${toplevel ../core/ci/images/android.nix}
+    '';
   ci = pkgs.callPackage ../core/ci/package.nix { runTests = true; };
 
   proofs-current =

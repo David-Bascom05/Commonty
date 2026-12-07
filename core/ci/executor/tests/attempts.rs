@@ -54,6 +54,7 @@ fn fixture_data(
         branch: "main".into(),
         secrets: vec![],
         context: None,
+        actions: None,
     };
     let signed = sign_input(&input, &key).unwrap();
     let bytes = serde_json::to_vec(&signed).unwrap();
