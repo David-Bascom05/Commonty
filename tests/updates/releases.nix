@@ -104,6 +104,9 @@ in
         wantedBy = [ "multi-user.target" ];
         environment = {
           ADMIN_KEYS = keys.snakeOilEd25519PublicKey;
+          # fleet.json's releaseKeys (tests/lib/enrolled.nix): the spare signs
+          # releases too
+          RELEASE_KEYS = "${keys.snakeOilEd25519PublicKey}\n${keys.snakeOilPublicKey}";
           OWNERS = builtins.toJSON { admin = "me@example.org"; };
           FROM = "alerts@example.org";
           MAILBOX = "/tmp/mailbox";
