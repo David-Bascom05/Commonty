@@ -176,9 +176,10 @@ Required security boundaries, implemented through the protocol:
   may continue only within its stated limits; offline indefinite authority
   cannot also promise immediate global revocation.
 
-Placement privacy remains unresolved: owner-only eligibility and home/owner
-separation must not silently disclose the ownership directory to the backend.
-The prior art above does not supply that privacy protocol.
+Placement keeps no ownership directory (accounts.md, Ownership and
+moderation, decided with David 2026-12-06): private CI goes from the owner's
+app straight to the owner's own boxes, never through placement, and public
+CI is placed on any box, counted per account (ci.md).
 
 ## Requirement model to implement
 
