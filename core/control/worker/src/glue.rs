@@ -785,6 +785,12 @@ impl DurableObject for Controller {
             self.arm().await?;
             return Response::from_websocket(pair.client);
         }
+        if req.path() == "/v2/version" {
+            // the upload this Durable Object runs, as the deploy named it
+            // (deploy.sh waits until it answers the new one)
+            let version = self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default();
+            return Response::ok(version);
+        }
         if req.path() == "/v2/maintenance" {
             // Only the internal scheduled event reaches this path (outer fetch
             // rejects it); it repairs alarm exhaustion without host authority.
