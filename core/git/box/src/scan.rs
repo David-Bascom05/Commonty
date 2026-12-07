@@ -40,6 +40,10 @@ pub struct Entry {
     pub releases: Arc<Vec<commonty_git::releases::Release>>,
     // the owner's space in the store, where those parts are
     pub space: Space,
+    // issues, pull requests and comments taken in (talk.rs), kept in `kept`
+    pub rid: Option<[u8; 16]>,
+    pub talk: crate::talk::Talk,
+    pub kept: Space,
 }
 
 #[derive(Clone)]
@@ -163,6 +167,9 @@ pub struct Scanner {
     pub check_bytes: u64,
     // passes so far: owners are taken in turn from a different one each pass
     pass: usize,
+    // this pass's spaces, and other members' batches found in them (talk.rs)
+    spaces: BTreeMap<Key, Arc<dyn PieceStore>>,
+    found: BTreeMap<(Key, String), Vec<(Key, String)>>,
 }
 
 impl Scanner {
@@ -177,6 +184,8 @@ impl Scanner {
             budget: 0,
             check_bytes: MOST_CHECK_BYTES,
             pass: 0,
+            spaces: BTreeMap::new(),
+            found: BTreeMap::new(),
         })
     }
 
@@ -186,6 +195,8 @@ impl Scanner {
         self.bad.retain(|_, t| t.elapsed().as_secs() < BAD_FOR);
         let mut seen = BTreeSet::new();
         let mut all = spaces(&self.data);
+        self.spaces = all.iter().cloned().collect();
+        self.found = crate::talk::found(&all);
         if !all.is_empty() {
             let n = self.pass % all.len();
             all.rotate_left(n);
@@ -528,6 +539,14 @@ impl Scanner {
             }
             (None, None) => card,
         };
+        // issues, pull requests and comments: once the repository has an id
+        let talk = match meta.rid {
+            Some(rid) => {
+                let others = self.found.get(&(*owner, repo.to_string())).cloned().unwrap_or_default();
+                crate::talk::intake(owner, repo, &rid, space, &others, &self.spaces, kept)
+            }
+            None => crate::talk::Talk::default(),
+        };
         let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
         // one name, one owner: another owner's claim to it was refused above
         s.repos.insert(
@@ -541,6 +560,9 @@ impl Scanner {
                 runs: Arc::new(runs),
                 releases: Arc::new(releases),
                 space: Space(space.clone()),
+                rid: meta.rid,
+                talk,
+                kept: Space(kept.clone()),
             },
         );
         drop(s);

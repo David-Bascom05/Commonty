@@ -717,6 +717,26 @@ impl Users {
         Ok(true)
     }
 
+    // A Git issue or pull request number (docs/design/git.md, Numbers): the
+    // counter is asked with the repository's opaque id and the hash of the
+    // record, signed by a device of the account, at the Worker's own time
+    pub fn git_number(&self, account: &Key, by: &dyn Speaker, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let time = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
+        let sig = by.sign(&commonty_accounts_worker::numbers::request_bytes(rid, subject, account, time));
+        let v = self.call(
+            "POST",
+            "/v1/git/number",
+            json!({ "rid": hex::encode(rid), "subject": hex::encode(subject), "account": hex::encode(account),
+                    "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) })
+            .to_string()
+            .as_bytes(),
+        )?;
+        let n = v["number"].as_u64().ok_or("the counter gave no number")?;
+        let mut t = [0u8; 64];
+        hex::decode_to_slice(v["ticket"].as_str().unwrap_or(""), &mut t).map_err(|_| "the counter gave no ticket")?;
+        Ok((n, t))
+    }
+
     pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
         let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
         answer(r).map(|_| ())

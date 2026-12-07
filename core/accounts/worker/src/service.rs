@@ -483,6 +483,8 @@ pub struct Service {
     pub mls: crate::mls::Store,
     #[doc(hidden)]
     pub content: crate::content::Store,
+    // the Git number counter (numbers.rs)
+    pub(crate) numbers: crate::numbers::Numbers,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -534,6 +536,7 @@ impl Service {
             access: crate::orgs::Book::default(),
             mls: crate::mls::Store::default(),
             content: crate::content::Store::default(),
+            numbers: crate::numbers::Numbers::default(),
         }
     }
 
@@ -651,6 +654,7 @@ impl Service {
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
         self.content.supply(key, value.clone());
+        self.numbers.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -1777,6 +1781,7 @@ impl Service {
             "invites" if post => got(self.invites(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
+            "git/number" if post => self.git_number(body, now),
             "access" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
                     return r;
@@ -1808,6 +1813,12 @@ impl Service {
                     return self.mls.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, method, r, query, body, now);
                 }
 
+                if let Some(id) = rest.strip_prefix("git/number/") {
+                    if method != "GET" {
+                        return Reply::error(405, "method not allowed");
+                    }
+                    return self.git_last(id);
+                }
                 if let Some(account) = rest.strip_prefix("mail-key/") {
                     if method != "GET" {
                         return Reply::error(405, "method not allowed");

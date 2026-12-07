@@ -48,6 +48,9 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/paths", get(paths))
         .route("/api/v1/repos/{owner}/{repo}/runs", get(runs))
         .route("/api/v1/repos/{owner}/{repo}/releases", get(releases))
+        .route("/api/v1/repos/{owner}/{repo}/talk", get(talk_list))
+        .route("/api/v1/repos/{owner}/{repo}/talk/{id}", get(talk_batch))
+        .route("/api/v1/repos/{owner}/{repo}/account/{key}", get(talk_account))
         .route("/_/{*file}", get(site_file))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
         .route("/api/v1/search/repos", get(search_repos))
@@ -128,6 +131,60 @@ struct At {
     page: Option<usize>,
     owner: Option<String>,
     repo: Option<String>,
+}
+
+// Issues, pull requests and comments (git.md, Collaboration): the
+// repository's id, the batches taken in and their writers; readers fetch each
+// batch and check it all themselves (commonty_git::talk)
+async fn talk_list(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => json_out(
+            StatusCode::OK,
+            json!({
+                "rid": e.rid.map(|x| commonty_git::record::hex(&x)),
+                "owner": commonty_git::record::hex(&e.owner),
+                "batches": *e.talk.batches,
+                "writers": e.talk.accounts.keys().collect::<Vec<_>>(),
+            }),
+        ),
+        Err(x) => x,
+    }
+}
+
+fn bytes_out(b: Vec<u8>) -> Response {
+    let mut r = (StatusCode::OK, b).into_response();
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    r
+}
+
+async fn talk_batch(State(app): State<App>, Path((o, r, id)): Path<(String, String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    if !e.talk.batches.contains(&id) {
+        return err(StatusCode::NOT_FOUND, "no such batch");
+    }
+    let name = format!("git/pub/{}/talk/{id}", repo_name(&r));
+    match e.kept.0.get(&name) {
+        Ok(b) => bytes_out(b),
+        Err(_) => err(StatusCode::NOT_FOUND, "no such batch"),
+    }
+}
+
+async fn talk_account(State(app): State<App>, Path((o, r, k)): Path<(String, String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    match e.talk.accounts.get(&k) {
+        Some(b) => bytes_out(b.clone()),
+        None => err(StatusCode::NOT_FOUND, "no such writer here"),
+    }
 }
 
 async fn repo_card(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {

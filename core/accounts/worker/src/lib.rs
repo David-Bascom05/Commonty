@@ -13,6 +13,7 @@ pub mod content;
 pub mod fleet;
 pub mod mailside;
 pub mod mls;
+pub mod numbers;
 pub mod orgs;
 pub mod ownership;
 pub mod password;

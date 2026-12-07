@@ -3866,6 +3866,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-git-core";
+            packageId = "commonty-git-core";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
           }
@@ -4992,6 +4996,11 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
           }
         ];
         devDependencies = [
