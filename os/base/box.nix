@@ -48,6 +48,7 @@
         ./system/base.nix
         ./system/memory.nix
         ./system/watchdog.nix
+        ./system/tpm.nix
         ./access/access.nix
         ./disks
         ./system/boot.nix

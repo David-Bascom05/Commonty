@@ -86,6 +86,12 @@ key can open the disks without the Worker (see Recovery).
 The early boot gets its network address automatically, so a box that moves can
 still ask for approval.
 
+**The TPM.** Whatever talks to the TPM (the unlock, enrolling, the report, the
+rollout question, storage's vouching, systemd's own setup) does it from the first
+CPU, one at a time. home2's firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28,
+started through ACPI) corrupted the programs on its second core when a command
+was sent from that core, and never from the others.
+
 Between install and first boot the box opens with a one-time key held in its
 TPM's own storage under no condition, because the signed boot it will be tied to
 does not exist yet. It is never written to a disk. Until the box enrols, whoever

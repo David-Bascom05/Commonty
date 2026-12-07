@@ -65,7 +65,7 @@ in
         OOMScoreAdjust = -900;
         ManagedOOMPreference = "avoid";
         # one user of the TPM at a time
-        ExecStart = "${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe report}";
+        ExecStart = "${config.commonty.tpm.run} ${lib.getExe report}";
       };
     };
     systemd.timers.commonty-report = {

@@ -1,0 +1,19 @@
+{
+  "system": "x86_64-linux",
+  "hostId": "4b52e1f3",
+  "disks": {
+    "system": [
+      "/dev/disk/by-partuuid/59e29fd9-7826-4b01-8d56-eba494875e60"
+    ],
+    "data": []
+  },
+  "initrdModules": [
+    "nvme",
+    "r8152",
+    "sd_mod",
+    "usb_storage",
+    "xhci_pci"
+  ],
+  "pcrBank": "sha256",
+  "timeZone": "America/New_York"
+}
