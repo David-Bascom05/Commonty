@@ -234,7 +234,7 @@ impl Engine {
                 match req.operation.as_str() {
                     // a box asks for the code it shows on its screen
                     "pair-code" => {
-                        let entropy = signer.sign(&fingerprint.as_bytes()[..]).to_bytes();
+                        let entropy = signer.sign(fingerprint.as_bytes()).to_bytes();
                         let (fine, network) = home.split_once('/').unwrap_or((home, home));
                         let (code, expires) = engine.fleet.code_for(&req.subject, fine, network, now, &entropy)?;
                         serde_json::to_string(&serde_json::json!({ "code": code, "expires": expires })).map_err(|e| e.to_string())?
