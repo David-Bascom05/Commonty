@@ -1,8 +1,8 @@
-name = "commonty-control"
+name = "commonty-controller"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
-routes = [{ pattern = "control.commonty.org", custom_domain = true }]
+routes = [{ pattern = "controller.commonty.org", custom_domain = true }]
 
 [durable_objects]
 bindings = [{ name = "CONTROLLER", class_name = "Controller" }]
