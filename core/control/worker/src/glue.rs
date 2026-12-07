@@ -546,26 +546,12 @@ impl Controller {
         let (Some(tunnels), Some(domain)) = (config.tunnels.clone(), config.box_domain.clone()) else {
             return Ok(());
         };
-        let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
         let engine = self.load(&config, Date::now().as_millis() / 1000)?;
         let keep = crate::enrollment::tunnel_keep(&engine);
-        let account = format!("accounts/{}/cfd_tunnel", tunnels.account);
-        let listed = cf(&token, Method::Get, &format!("{account}?is_deleted=false&per_page=1000"), None).await?;
-        let pairs = |v: &serde_json::Value| -> Vec<(String, String)> {
-            v.as_array().into_iter().flatten()
-                .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["name"].as_str()?.to_string())))
-                .collect()
-        };
-        let records = cf(&token, Method::Get, &format!("zones/{}/dns_records?type=CNAME&per_page=5000", tunnels.zone), None).await?;
-        let (stale_tunnels, stale_records) =
-            crate::enrollment::stale_box_resources(&pairs(&listed), &pairs(&records), &keep, &domain);
-        for id in stale_records {
-            cf(&token, Method::Delete, &format!("zones/{}/dns_records/{id}", tunnels.zone), None).await?;
-        }
-        for id in stale_tunnels {
-            // its connections first: a tunnel still connected is not deleted
-            let _ = cf(&token, Method::Delete, &format!("{account}/{id}/connections"), None).await;
-            cf(&token, Method::Delete, &format!("{account}/{id}"), None).await?;
+        let mut api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels };
+        let done = crate::enrollment::sweep(&mut api, &keep, &domain).await;
+        for f in &done.failed {
+            console_log!("box tunnels: {f}");
         }
         Ok(())
     }
@@ -754,6 +740,10 @@ impl Controller {
 }
 /// One call to Cloudflare's API with the Worker's TUNNEL_TOKEN: its result
 async fn cf(token: &str, method: Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    Ok(cf_whole(token, method, path, body).await?["result"].clone())
+}
+/// The whole answer (result and result_info), refused unless it succeeded
+async fn cf_whole(token: &str, method: Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
     let headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"))?;
     headers.set("content-type", "application/json")?;
@@ -768,7 +758,41 @@ async fn cf(token: &str, method: Method, path: &str, body: Option<serde_json::Va
     if v["success"] != serde_json::Value::Bool(true) {
         return Err(fault(format!("Cloudflare refused {path}")));
     }
-    Ok(v["result"].clone())
+    Ok(v)
+}
+/// Cloudflare's lists a page at a time, and deletes, for the sweep
+struct CfApi {
+    token: String,
+    tunnels: crate::deployment::Tunnels,
+}
+impl crate::enrollment::Cloudflare for CfApi {
+    async fn page(&mut self, what: crate::enrollment::Listing, page: u64) -> std::result::Result<(Vec<(String, String)>, u64), String> {
+        let per = crate::enrollment::PER_PAGE;
+        let path = match what {
+            crate::enrollment::Listing::Tunnels => format!("accounts/{}/cfd_tunnel?is_deleted=false&per_page={per}&page={page}", self.tunnels.account),
+            crate::enrollment::Listing::Records => format!("zones/{}/dns_records?type=CNAME&per_page={per}&page={page}", self.tunnels.zone),
+        };
+        let v = cf_whole(&self.token, Method::Get, &path, None).await.map_err(|e| e.to_string())?;
+        let items = v["result"].as_array().into_iter().flatten()
+            .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["name"].as_str()?.to_string())))
+            .collect();
+        Ok((items, v["result_info"]["total_pages"].as_u64().unwrap_or(1)))
+    }
+    async fn delete(&mut self, what: crate::enrollment::Listing, id: &str) -> std::result::Result<(), String> {
+        match what {
+            crate::enrollment::Listing::Records => {
+                cf(&self.token, Method::Delete, &format!("zones/{}/dns_records/{id}", self.tunnels.zone), None).await
+            }
+            crate::enrollment::Listing::Tunnels => {
+                let account = format!("accounts/{}/cfd_tunnel", self.tunnels.account);
+                // its connections first: a tunnel still connected is not deleted
+                let _ = cf(&self.token, Method::Delete, &format!("{account}/{id}/connections"), None).await;
+                cf(&self.token, Method::Delete, &format!("{account}/{id}"), None).await
+            }
+        }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
 }
 async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
     let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {

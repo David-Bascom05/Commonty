@@ -255,3 +255,67 @@ pub fn tunnel_keep(engine: &Engine) -> std::collections::BTreeSet<String> {
         .map(|k| k[..20].to_string())
         .collect()
 }
+
+/// Which of Cloudflare's lists a sweep reads
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Tunnels,
+    Records,
+}
+
+/// What the sweep needs of Cloudflare's API: one page of a list (the
+/// (id, name) on it and how many pages there are), and deleting one
+pub trait Cloudflare {
+    fn page(&mut self, what: Listing, page: u64) -> impl std::future::Future<Output = Result<(Vec<(String, String)>, u64), String>>;
+    fn delete(&mut self, what: Listing, id: &str) -> impl std::future::Future<Output = Result<(), String>>;
+}
+
+/// What a sweep did: what it deleted, and what it could not (read or delete),
+/// each said and passed over so the rest still goes
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub deleted: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Pages read at most per list in one sweep (PER_PAGE each)
+pub const MOST_PAGES: u64 = 200;
+pub const PER_PAGE: u64 = 50;
+
+/// The sweep: every page of both lists read first, each page judged on its
+/// own (stale_box_resources), then the stale ones deleted, DNS names before
+/// tunnels; a failure is noted and the sweep goes on.
+pub async fn sweep(api: &mut impl Cloudflare, keep: &std::collections::BTreeSet<String>, domain: &str) -> Swept {
+    let mut out = Swept::default();
+    for what in [Listing::Records, Listing::Tunnels] {
+        let mut stale = Vec::new();
+        let mut page = 1;
+        loop {
+            match api.page(what, page).await {
+                Ok((items, total)) => {
+                    let (t, r) = match what {
+                        Listing::Tunnels => stale_box_resources(&items, &[], keep, domain),
+                        Listing::Records => stale_box_resources(&[], &items, keep, domain),
+                    };
+                    stale.extend(t);
+                    stale.extend(r);
+                    if page >= total || page >= MOST_PAGES {
+                        break;
+                    }
+                    page += 1;
+                }
+                Err(e) => {
+                    out.failed.push(format!("{what:?} page {page}: {e}"));
+                    break;
+                }
+            }
+        }
+        for id in stale {
+            match api.delete(what, &id).await {
+                Ok(()) => out.deleted.push(id),
+                Err(e) => out.failed.push(format!("{what:?} {id}: {e}")),
+            }
+        }
+    }
+    out
+}
