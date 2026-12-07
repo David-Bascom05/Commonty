@@ -734,6 +734,8 @@ impl Service {
                 s.dir_dirty = v == "1";
             } else if k == "s:dirseq" {
                 s.dir_seq = v.parse().map_err(|_| bad())?;
+            } else if k == "s:dirat" {
+                s.dir_published_at = v.parse().map_err(|_| bad())?;
             } else if let Some(key) = k.strip_prefix("v:") {
                 // a list with who set each, a list, or one address as rows
                 // were first written

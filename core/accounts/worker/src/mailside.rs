@@ -348,6 +348,9 @@ impl Service {
                     self.dir_published_at = now;
                     self.dir_refused = None;
                     w.put.insert("s:dir".into(), "0".into());
+                    // kept, or every wake of the Durable Object would sign
+                    // and send the table again
+                    w.put.insert("s:dirat".into(), now.to_string());
                 } else if status == 409 {
                     self.dir_seq = seq;
                 } else {

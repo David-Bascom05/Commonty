@@ -1050,6 +1050,27 @@ fn a_refused_table_is_never_skipped() {
     assert_eq!(again[0].target, Target::Publish(3));
 }
 
+#[test]
+fn a_published_table_is_not_sent_again_after_a_restart() {
+    use commonty_accounts_worker::mailside::{MailSide, Target, REPUBLISH_SECS};
+    let side = || MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() };
+    let mut w = World::new();
+    w.s.set_mail(Some(side()));
+    owner_in(&mut w);
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    assert_eq!(due[0].target, Target::Publish(1));
+    let writes = w.s.mail_answered(due[0].target, 200, w.now);
+    for (k, v) in writes.put {
+        w.store.0.insert(k, v);
+    }
+    // the Durable Object woken again: nothing to send until REPUBLISH_SECS
+    let mut back = w.restarted();
+    back.set_mail(Some(side()));
+    assert!(back.mail_due(w.now + 60, w.now + 60, &mut OsRng).is_empty(), "sent again on every wake");
+    let again = back.mail_due(w.now + REPUBLISH_SECS, w.now + REPUBLISH_SECS, &mut OsRng);
+    assert_eq!(again[0].target, Target::Publish(2));
+}
+
 proptest! {
     // the names log's username shape is the mail Worker's: every name the
     // table can carry is one the mail Worker takes, and nothing else is
