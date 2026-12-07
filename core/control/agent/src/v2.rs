@@ -28,6 +28,9 @@ pub struct Config {
     /// (https://<key half>.<key half>.<fleet box domain>)
     #[serde(default)]
     pub service_origin: String,
+    /// the fleet's domain: a joined box serves at box-<20 hex>.<this>
+    #[serde(default)]
+    pub service_domain: String,
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }

@@ -54,6 +54,9 @@ pub struct Engine {
     /// "id/key" and the epoch taken out. A pin never brings one back
     #[serde(default)]
     pub excluded: BTreeMap<String, u64>,
+    /// the keys the deployment pins now (Deployment::pin sets it each load)
+    #[serde(default)]
+    pub pinned: std::collections::BTreeSet<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,6 +123,7 @@ impl Engine {
             replay: BTreeMap::new(),
             replies: 0,
             excluded: BTreeMap::new(),
+            pinned: Default::default(),
         })
     }
     pub fn transaction<T>(
@@ -242,6 +246,8 @@ impl Engine {
                             "joined": joined.is_some(),
                             // a box in the controller's pinned inventory
                             "known": engine.state.nodes.values().any(|n| n.key == req.subject),
+                            // in the admin's pinned inventory: its own tunnel is the admin's
+                            "pinned": engine.pinned.contains(&req.subject),
                             "owner_key": joined.map(|j| j.owner_key.clone()),
                             "lifecycle": joined.map(|j| j.lifecycle),
                             "joined_at": joined.map(|j| j.joined_at),

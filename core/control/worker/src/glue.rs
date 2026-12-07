@@ -169,6 +169,8 @@ pub struct Controller {
     accounts: std::cell::RefCell<Option<commonty_accounts_worker::fleet::AuthorityCache>>,
     /// requests routed per service since the last alarm
     traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
+    /// when joined boxes' tunnels were last checked against the fleet
+    swept: std::cell::Cell<u64>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -475,6 +477,84 @@ impl Controller {
         self.save(&current)?;
         Ok(reply)
     }
+    /// A joined box's own tunnel, made here and not by hand: one tunnel per
+    /// box (`commonty-box-<20 hex>`), its one route `box-<20 hex>.<domain>`
+    /// to the box's public Git port, the name in DNS, and the tunnel's token
+    /// for the box alone (it runs cloudflared with it). Made again as it was
+    /// when asked twice. Pinned boxes have the admin's tunnels.
+    async fn box_tunnel(&self, request: &ClientRequest) -> Result<Response> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        if request.operation != "box-tunnel" {
+            return Response::error("wrong operation", 400);
+        }
+        let signer = self.signer()?;
+        let mut engine = self.load(&config, now)?;
+        if !engine.fleet.participating(&request.subject) || engine.pinned.contains(&request.subject) {
+            return Response::error("no tunnel for this box", 403);
+        }
+        engine
+            .transaction(|e| e.challenges.consume(&request.subject, &request.nonce, now))
+            .map_err(fault)?;
+        self.save(&engine)?;
+        let tunnels = config.tunnels.clone().ok_or_else(|| fault("box tunnels are not configured"))?;
+        let domain = config.box_domain.clone().ok_or_else(|| fault("no box domain"))?;
+        let host = crate::enrollment::box_host(&request.subject, &domain).map_err(fault)?;
+        let token = self.env.secret("TUNNEL_TOKEN")?.to_string();
+        let account = format!("accounts/{}/cfd_tunnel", tunnels.account);
+        let name = format!("commonty-box-{}", &request.subject[..20]);
+        let found = cf(&token, Method::Get, &format!("{account}?name={name}&is_deleted=false"), None).await?;
+        let id = match found.as_array().and_then(|a| a.first()).and_then(|t| t["id"].as_str()) {
+            Some(id) => id.to_string(),
+            None => cf(&token, Method::Post, &account, Some(serde_json::json!({ "name": name, "config_src": "cloudflare" })))
+                .await?["id"]
+                .as_str()
+                .ok_or_else(|| fault("a tunnel without an id"))?
+                .to_string(),
+        };
+        cf(&token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
+            { "hostname": host, "service": "http://127.0.0.1:7490" },
+            { "service": "http_status:404" },
+        ] } }))).await?;
+        let target = format!("{id}.cfargotunnel.com");
+        let records = cf(&token, Method::Get, &format!("zones/{}/dns_records?name={host}", tunnels.zone), None).await?;
+        match records.as_array().map(Vec::as_slice) {
+            Some([]) | None => {
+                cf(&token, Method::Post, &format!("zones/{}/dns_records", tunnels.zone),
+                    Some(serde_json::json!({ "type": "CNAME", "name": host, "content": target, "proxied": true }))).await?;
+            }
+            Some([one]) if one["type"] == "CNAME" && one["content"] == target.as_str() => {}
+            Some(_) => return Response::error("that name is in use for something else", 409),
+        }
+        let tunnel_token = cf(&token, Method::Get, &format!("{account}/{id}/token"), None).await?;
+        let tunnel_token = tunnel_token.as_str().ok_or_else(|| fault("no tunnel token"))?;
+        let mut engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let reply = engine
+            .reply(&config.control, request.subject.clone(), "client-v2".into(),
+                serde_json::json!({ "host": host, "token": tunnel_token }).to_string(), now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Response::from_json(&reply)
+    }
+    /// Deletes the tunnels and DNS names of joined boxes that no longer take
+    /// part (retired, removed, banned): their routes go with the tunnel, and
+    /// its token stops working. Declared state wins: anything of the
+    /// controller's making that no taking-part box has goes.
+    async fn sweep_tunnels(&self) -> Result<()> {
+        let config = self.config()?;
+        let (Some(tunnels), Some(domain)) = (config.tunnels.clone(), config.box_domain.clone()) else {
+            return Ok(());
+        };
+        let engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let keep = crate::enrollment::tunnel_keep(&engine);
+        let mut api = CfApi { token: self.env.secret("TUNNEL_TOKEN")?.to_string(), tunnels };
+        let done = crate::enrollment::sweep(&mut api, &keep, &domain).await;
+        for f in &done.failed {
+            console_log!("box tunnels: {f}");
+        }
+        Ok(())
+    }
     /// A box reads the signed release published for it, or one by digest:
     /// only boxes the controller knows ask, with a signed request.
     fn release_for(&self, request: &ClientRequest) -> Result<Response> {
@@ -658,6 +738,62 @@ impl Controller {
         Response::error("no ready service endpoint", 503)
     }
 }
+/// One call to Cloudflare's API with the Worker's TUNNEL_TOKEN: its result
+async fn cf(token: &str, method: Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    Ok(cf_whole(token, method, path, body).await?["result"].clone())
+}
+/// The whole answer (result and result_info), refused unless it succeeded
+async fn cf_whole(token: &str, method: Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value> {
+    let headers = Headers::new();
+    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("content-type", "application/json")?;
+    let mut init = RequestInit::new();
+    init.with_method(method).with_headers(headers);
+    if let Some(b) = body {
+        init.with_body(Some(worker::wasm_bindgen::JsValue::from_str(&b.to_string())));
+    }
+    let request = Request::new_with_init(&format!("https://api.cloudflare.com/client/v4/{path}"), &init)?;
+    let mut response = bounded_fetch(request, 20).await?;
+    let v: serde_json::Value = serde_json::from_slice(&bounded_body(&mut response, 256 * 1024).await?).map_err(fault)?;
+    if v["success"] != serde_json::Value::Bool(true) {
+        return Err(fault(format!("Cloudflare refused {path}")));
+    }
+    Ok(v)
+}
+/// Cloudflare's lists a page at a time, and deletes, for the sweep
+struct CfApi {
+    token: String,
+    tunnels: crate::deployment::Tunnels,
+}
+impl crate::enrollment::Cloudflare for CfApi {
+    async fn page(&mut self, what: crate::enrollment::Listing, page: u64) -> std::result::Result<(Vec<(String, String)>, u64), String> {
+        let per = crate::enrollment::PER_PAGE;
+        let path = match what {
+            crate::enrollment::Listing::Tunnels => format!("accounts/{}/cfd_tunnel?is_deleted=false&per_page={per}&page={page}", self.tunnels.account),
+            crate::enrollment::Listing::Records => format!("zones/{}/dns_records?type=CNAME&per_page={per}&page={page}", self.tunnels.zone),
+        };
+        let v = cf_whole(&self.token, Method::Get, &path, None).await.map_err(|e| e.to_string())?;
+        let items = v["result"].as_array().into_iter().flatten()
+            .filter_map(|t| Some((t["id"].as_str()?.to_string(), t["name"].as_str()?.to_string())))
+            .collect();
+        Ok((items, v["result_info"]["total_pages"].as_u64().unwrap_or(1)))
+    }
+    async fn delete(&mut self, what: crate::enrollment::Listing, id: &str) -> std::result::Result<(), String> {
+        match what {
+            crate::enrollment::Listing::Records => {
+                cf(&self.token, Method::Delete, &format!("zones/{}/dns_records/{id}", self.tunnels.zone), None).await
+            }
+            crate::enrollment::Listing::Tunnels => {
+                let account = format!("accounts/{}/cfd_tunnel", self.tunnels.account);
+                // its connections first: a tunnel still connected is not deleted
+                let _ = cf(&self.token, Method::Delete, &format!("{account}/{id}/connections"), None).await;
+                cf(&self.token, Method::Delete, &format!("{account}/{id}"), None).await
+            }
+        }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
 async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
     let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {
         return false;
@@ -745,6 +881,7 @@ impl DurableObject for Controller {
             env,
             accounts: std::cell::RefCell::new(None),
             traffic: std::cell::RefCell::new(Default::default()),
+            swept: std::cell::Cell::new(0),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -785,6 +922,12 @@ impl DurableObject for Controller {
             self.arm().await?;
             return Response::from_websocket(pair.client);
         }
+        if req.path() == "/v2/version" {
+            // the upload this Durable Object runs, as the deploy named it
+            // (deploy.sh waits until it answers the new one)
+            let version = self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default();
+            return Response::ok(version);
+        }
         if req.path() == "/v2/maintenance" {
             // Only the internal scheduled event reaches this path (outer fetch
             // rejects it); it repairs alarm exhaustion without host authority.
@@ -822,6 +965,9 @@ impl DurableObject for Controller {
                 let reply = self.register(&request, &home).await?;
                 self.arm().await?;
                 return Response::from_json(&reply);
+            }
+            if request.operation == "box-tunnel" {
+                return self.box_tunnel(&request).await;
             }
             if request.operation == "box-release" {
                 let config = self.config()?;
@@ -875,6 +1021,14 @@ impl DurableObject for Controller {
         // a users Worker outage never stops this: placement pauses at its window
         let _ = self.accounts().await;
         self.probe_ready().await?;
+        // every five minutes: a box that left loses its tunnel and its name
+        let now = Date::now().as_millis() / 1000;
+        if now >= self.swept.get().saturating_add(300) {
+            self.swept.set(now);
+            if let Err(e) = self.sweep_tunnels().await {
+                console_log!("box tunnels not swept: {e}");
+            }
+        }
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         let mut engine = self.load(&config, now)?;

@@ -318,3 +318,100 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
     assert!(ask(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).is_err());
     assert!(ask(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), None, &w.fleet).is_err());
 }
+
+#[test]
+fn a_box_that_leaves_loses_its_tunnel_and_its_name() {
+    use commonty_control_worker::enrollment::{stale_box_resources, tunnel_keep};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    for b in [80, 81, 82, 83] {
+        join(&w, &mut engine.fleet, b, &signer);
+    }
+    let p = |b: u8| hexkey(b)[..20].to_string();
+    let tunnels: Vec<(String, String)> = [80, 81, 82, 83]
+        .iter()
+        .map(|b| (format!("t{b}"), format!("commonty-box-{}", p(*b))))
+        .chain([("other".to_string(), "commonty-os-home1".to_string()), ("ghost".to_string(), format!("commonty-box-{}", "f".repeat(20)))])
+        .collect();
+    let records: Vec<(String, String)> = [80, 81, 82, 83]
+        .iter()
+        .map(|b| (format!("r{b}"), format!("box-{}.commonty.org", p(*b))))
+        .chain([("git".to_string(), "git.commonty.org".to_string())])
+        .collect();
+    let stale = |e: &Engine| stale_box_resources(&tunnels, &records, &tunnel_keep(e), "commonty.org");
+    // all four take part: only a tunnel no box has goes, nothing else is touched
+    assert_eq!(stale(&engine), (vec!["ghost".to_string()], vec![]));
+    // 81 retired by its owner, 82 removed by an admin, 83's owner banned
+    let order = fleet::OwnerOrder { box_key: hexkey(81), change: "retire".into() };
+    engine.fleet.owner(&order, &hexkey(60 + 81)).unwrap();
+    engine.fleet.boxes.get_mut(&hexkey(82)).unwrap().lifecycle = Lifecycle::Removed;
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    let (t, r) = stale(&engine);
+    // the ban took all of ravi's boxes (80 and 83 too)
+    assert_eq!(t, vec!["t80", "t81", "t82", "t83", "ghost"]);
+    assert_eq!(r, vec!["r80", "r81", "r82", "r83"]);
+    // a pinned box never had one of these, and keeps nothing of them
+    engine.pinned.insert(hexkey(80));
+    assert!(!tunnel_keep(&engine).contains(&p(80)));
+}
+
+#[test]
+fn the_sweep_reads_every_page_and_goes_on_past_a_failed_delete() {
+    use commonty_control_worker::enrollment::{sweep, Cloudflare, Listing, PER_PAGE};
+    use std::collections::BTreeSet;
+    struct Fake {
+        tunnels: Vec<(String, String)>,
+        records: Vec<(String, String)>,
+        refuse: String,
+        deleted: Vec<String>,
+    }
+    impl Cloudflare for Fake {
+        async fn page(&mut self, what: Listing, page: u64) -> Result<(Vec<(String, String)>, u64), String> {
+            let all = if what == Listing::Tunnels { &self.tunnels } else { &self.records };
+            let total = (all.len() as u64).div_ceil(PER_PAGE).max(1);
+            let from = ((page - 1) * PER_PAGE) as usize;
+            Ok((all.iter().skip(from).take(PER_PAGE as usize).cloned().collect(), total))
+        }
+        async fn delete(&mut self, _: Listing, id: &str) -> Result<(), String> {
+            if id == self.refuse {
+                return Err("refused".into());
+            }
+            self.deleted.push(id.into());
+            Ok(())
+        }
+    }
+    // 230 boxes' tunnels and names over five pages each; ten of them still take part
+    let prefix = |i: u32| format!("{:020x}", i);
+    let keep: BTreeSet<String> = (0..10).map(prefix).collect();
+    let mut api = Fake {
+        tunnels: (0..230).map(|i| (format!("t{i}"), format!("commonty-box-{}", prefix(i)))).collect(),
+        records: (0..230).map(|i| (format!("r{i}"), format!("box-{}.commonty.org", prefix(i)))).collect(),
+        refuse: "t100".into(),
+        deleted: vec![],
+    };
+    let done = block_on(sweep(&mut api, &keep, "commonty.org"));
+    // every stale one on every page, but the refused one, which is said
+    assert_eq!(done.deleted.len(), 2 * 220 - 1);
+    assert!(done.deleted.contains(&"t229".to_string()) && done.deleted.contains(&"r229".to_string()));
+    assert!(!done.deleted.iter().any(|d| d == "t5" || d == "r5"));
+    assert_eq!(done.failed.len(), 1);
+    assert!(done.failed[0].contains("t100"));
+    // names before tunnels
+    assert!(api.deleted.iter().position(|d| d.starts_with('r')).unwrap() < api.deleted.iter().position(|d| d.starts_with('t')).unwrap());
+}
+
+// the fakes are ready at once: no executor needed beyond polling once
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    let mut f = std::pin::pin!(f);
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}

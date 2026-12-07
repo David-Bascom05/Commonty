@@ -789,6 +789,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::new(),
+        tunnels: None,
         installed: BTreeMap::from([(
             "one".into(),
             InstalledRelease {
@@ -802,11 +803,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         key: public(11),
         epoch: 1,
         box_name: "one".into(),
-        endpoint: format!(
-            "https://{}.{}.boxes.example.test",
-            &public(11)[..32],
-            &public(11)[32..]
-        ),
+        endpoint: format!("https://box-{}.boxes.example.test", &public(11)[..20]),
         architecture: "x86_64".into(),
         capabilities: vec![],
         capacity: resources(1000),
@@ -992,6 +989,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::from([("git.example.test".into(), 1)]),
+        tunnels: None,
         installed: BTreeMap::new(),
     };
     // deployed first with no boxes, as the controller was
@@ -1113,6 +1111,7 @@ fn pinned_fleet() -> (
         pins: vec![pin(1, "one"), pin(2, "two")],
         resources: vec![],
         sites: BTreeMap::new(),
+        tunnels: None,
         installed: BTreeMap::new(),
     };
     let e = deployment.initialize(100).unwrap();
@@ -1214,4 +1213,74 @@ fn a_box_whose_clock_is_a_little_behind_still_takes_the_controllers_reply() {
     let mut long = reply.clone();
     long.expires = 1000 + 600;
     assert!(long.verify(&public(1), &c.fleet, &r.subject, 1000).is_err());
+}
+
+#[test]
+fn a_pinned_box_added_to_an_account_keeps_its_pinned_origins_and_others_get_one_label_names() {
+    use commonty_control_worker::{
+        deployment::InstalledRelease,
+        enrollment::{box_host, Metadata, Registration},
+    };
+    // one label under the domain, from the key: the domain's certificate covers it
+    assert_eq!(box_host(&public(11), "commonty.org").unwrap(), format!("box-{}.commonty.org", &public(11)[..20]));
+    assert!(box_host("not a key", "commonty.org").is_err());
+    assert!(box_host(&public(11), "x/y").is_err());
+    let (mut e, c, mut d, signer) = pinned_fleet();
+    d.pins[0].origins = BTreeMap::from([(1, "https://git-one.example.test".to_string())]);
+    d.box_domain = Some("example.test".into());
+    let mut fresh = d.initialize(100).unwrap();
+    std::mem::swap(&mut e, &mut fresh);
+    assert!(e.pinned.contains(&public(11)));
+    let contracts = serde_json::to_string(&vec![contract(1)]).unwrap();
+    let release = signed_release(&signer, 1, &["one", "two"], &contracts);
+    // the owner adds the pinned box by its code: it is joined now
+    e.fleet.boxes.insert(public(11), commonty_control_worker::fleet::Joined {
+        owner_key: public(60),
+        record_digest: hash(61),
+        owner_tag: hash(62),
+        sealed: vec![],
+        sealed_for: vec![],
+        lifecycle: commonty_control_worker::fleet::Lifecycle::Active,
+        joined_at: 100,
+        names_count: 1,
+        left_at: 0,
+    });
+    let register = |e: &mut Engine, d: &commonty_control_worker::deployment::Deployment, endpoint: String, now: u64| {
+        let m = Metadata {
+            id: 1,
+            key: public(11),
+            epoch: 1,
+            box_name: "one".into(),
+            endpoint,
+            architecture: "x86_64".into(),
+            capabilities: vec![],
+            capacity: resources(1000),
+            headroom: resources(100),
+            release_descriptor: digest(release.message.as_bytes()),
+        };
+        let nonce = e.challenges.issue(&public(11), &c.fleet, "net", now, &key(1)).unwrap().nonce;
+        let mut r = ClientRequest {
+            subject: public(11),
+            nonce,
+            expires: now + 30,
+            operation: "box-register".into(),
+            payload: serde_json::to_string(&Registration {
+                metadata: m,
+                release: Some(InstalledRelease { signed: release.clone(), contracts: contracts.clone() }),
+            })
+            .unwrap(),
+            signature: String::new(),
+        };
+        r.signature = hex::encode(key(11).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
+        e.register(d, &r, "house", now, &key(1))
+    };
+    register(&mut e, &d, String::new(), 101).unwrap();
+    assert_eq!(e.state.nodes[&1].origins[&1], "https://git-one.example.test");
+    // a joined box that is not pinned must use its own one-label name
+    d.pins.remove(0);
+    e.pinned.clear();
+    assert!(register(&mut e, &d, "https://elsewhere.example.test".into(), 102).is_err());
+    let own = format!("https://{}", box_host(&public(11), "example.test").unwrap());
+    register(&mut e, &d, own.clone(), 103).unwrap();
+    assert_eq!(e.state.nodes[&1].origins[&1], own);
 }

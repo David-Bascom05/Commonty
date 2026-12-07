@@ -47,6 +47,20 @@ ready, rotated; one not yet found ready is probed first. Each box's own origin
 is `git-<box>.<domain>`, an ingress of the box's own tunnel (`commonty tunnel
 add`), which also carries SSH behind Access.
 
+## Deploying
+
+`nix build .#control-worker`, then `core/control/worker/deploy.sh <account>
+<token file> <result>`, which keeps every binding (`DEPLOYMENT` included). It
+names the upload (`VERSION`) and waits until the
+Durable Object itself answers it at `/v2/version`. A Durable Object already
+running keeps the code it started with until it restarts, and an upload's
+restart can reach it a while later: a request sent at once could still meet
+the old code. The controller's object is never idle (an alarm every 30
+seconds, the boxes' sockets), and on 2026-12-07 it went on answering the old
+upload for over four minutes, through two uploads, and took the third; that
+is why a pin had seemed to need a second upload. The script uploads again if
+the new version is not seen within two minutes, three times at most.
+
 ## Proof/source/test traceability
 
 All listed code theorems are over generated Rust semantics, not a handwritten

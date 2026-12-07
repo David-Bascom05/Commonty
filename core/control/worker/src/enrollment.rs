@@ -76,18 +76,17 @@ impl Engine {
         {
             return Err("registration scope or bounds".into());
         }
-        let domain = deployment
-            .box_domain
-            .as_ref()
-            .ok_or("per-box transport domain is not configured")?;
-        if domain.len() > 192
-            || domain.is_empty()
-            || !domain
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-            || m.endpoint != format!("https://{}.{}.{}", &m.key[..32], &m.key[32..], domain)
-        {
-            return Err("box transport must use its dedicated fleet origin".into());
+        // a pinned box keeps the origins its pin names; any other box serves
+        // at its own one-label name under the fleet's domain (box_host)
+        let pin = deployment.pins.iter().find(|p| p.node.key == m.key);
+        if pin.is_none() {
+            let domain = deployment
+                .box_domain
+                .as_ref()
+                .ok_or("per-box transport domain is not configured")?;
+            if m.endpoint != format!("https://{}", box_host(&m.key, domain)?) {
+                return Err("box transport must use its dedicated fleet origin".into());
+            }
         }
         m.capacity.validate()?;
         m.headroom.validate()?;
@@ -172,7 +171,10 @@ impl Engine {
                         .into(),
                 );
             }
-            node.origins = node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect();
+            node.origins = match pin {
+                Some(p) => p.origins.clone(),
+                None => node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect(),
+            };
             e.reconcile(now)?;
             let reply = e.reply(
                 config,
@@ -193,4 +195,127 @@ fn scalar(r: &ResourceRequest) -> commonty_control_core::Resources {
         memory_bytes: r.memory_bytes,
         scratch_bytes: r.scratch_bytes,
     }
+}
+
+/// A joined box's own name for its services: one label under the fleet's
+/// domain (`box-<first 20 hex digits of its key>.<domain>`), which the
+/// domain's certificate covers, its tunnel made by the controller (box-tunnel)
+pub fn box_host(key: &str, domain: &str) -> Result<String, String> {
+    crate::authority::key(key)?;
+    if domain.len() > 192
+        || domain.is_empty()
+        || !domain.contains('.')
+        || !domain
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    {
+        return Err("per-box transport domain is not a domain".into());
+    }
+    Ok(format!("box-{}.{domain}", &key[..20]))
+}
+
+/// The joined boxes' tunnels and DNS names that no longer belong to a box in
+/// the fleet (retired, removed, banned, or never known): declared state
+/// wins. `tunnels` and `records` are (id, name) as Cloudflare lists them;
+/// `keep` the key prefixes (20 hex) of the boxes taking part now. Only names
+/// of the controller's own making are ever touched.
+pub fn stale_box_resources(
+    tunnels: &[(String, String)],
+    records: &[(String, String)],
+    keep: &std::collections::BTreeSet<String>,
+    domain: &str,
+) -> (Vec<String>, Vec<String>) {
+    let ours = |p: &str| p.len() == 20 && p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let suffix = format!(".{domain}");
+    let tunnels = tunnels
+        .iter()
+        .filter_map(|(id, name)| {
+            let p = name.strip_prefix("commonty-box-")?;
+            (ours(p) && !keep.contains(p)).then(|| id.clone())
+        })
+        .collect();
+    let records = records
+        .iter()
+        .filter_map(|(id, name)| {
+            let p = name.strip_prefix("box-")?.strip_suffix(&suffix)?;
+            (ours(p) && !keep.contains(p)).then(|| id.clone())
+        })
+        .collect();
+    (tunnels, records)
+}
+
+/// The key prefixes of the joined boxes taking part now, not pinned: those
+/// whose tunnels stay
+pub fn tunnel_keep(engine: &Engine) -> std::collections::BTreeSet<String> {
+    engine
+        .fleet
+        .boxes
+        .keys()
+        .filter(|k| engine.fleet.participating(k) && !engine.pinned.contains(*k) && k.len() == 64)
+        .map(|k| k[..20].to_string())
+        .collect()
+}
+
+/// Which of Cloudflare's lists a sweep reads
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Tunnels,
+    Records,
+}
+
+/// What the sweep needs of Cloudflare's API: one page of a list (the
+/// (id, name) on it and how many pages there are), and deleting one
+pub trait Cloudflare {
+    fn page(&mut self, what: Listing, page: u64) -> impl std::future::Future<Output = Result<(Vec<(String, String)>, u64), String>>;
+    fn delete(&mut self, what: Listing, id: &str) -> impl std::future::Future<Output = Result<(), String>>;
+}
+
+/// What a sweep did: what it deleted, and what it could not (read or delete),
+/// each said and passed over so the rest still goes
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub deleted: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Pages read at most per list in one sweep (PER_PAGE each)
+pub const MOST_PAGES: u64 = 200;
+pub const PER_PAGE: u64 = 50;
+
+/// The sweep: every page of both lists read first, each page judged on its
+/// own (stale_box_resources), then the stale ones deleted, DNS names before
+/// tunnels; a failure is noted and the sweep goes on.
+pub async fn sweep(api: &mut impl Cloudflare, keep: &std::collections::BTreeSet<String>, domain: &str) -> Swept {
+    let mut out = Swept::default();
+    for what in [Listing::Records, Listing::Tunnels] {
+        let mut stale = Vec::new();
+        let mut page = 1;
+        loop {
+            match api.page(what, page).await {
+                Ok((items, total)) => {
+                    let (t, r) = match what {
+                        Listing::Tunnels => stale_box_resources(&items, &[], keep, domain),
+                        Listing::Records => stale_box_resources(&[], &items, keep, domain),
+                    };
+                    stale.extend(t);
+                    stale.extend(r);
+                    if page >= total || page >= MOST_PAGES {
+                        break;
+                    }
+                    page += 1;
+                }
+                Err(e) => {
+                    out.failed.push(format!("{what:?} page {page}: {e}"));
+                    break;
+                }
+            }
+        }
+        for id in stale {
+            match api.delete(what, &id).await {
+                Ok(()) => out.deleted.push(id),
+                Err(e) => out.failed.push(format!("{what:?} {id}: {e}")),
+            }
+        }
+    }
+    out
 }
