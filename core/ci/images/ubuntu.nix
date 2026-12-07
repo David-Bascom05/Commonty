@@ -144,7 +144,8 @@ let
       r=/ubuntu
       b() { [ -e "$1" ] || return 0; mkdir -p "$r$1"; ${pkgs.util-linux}/bin/mount --rbind "$1" "$r$1"; }
       for d in /nix /proc /sys /dev /etc/commonty-ci /var/lib/commonty-ci; do b "$d"; done
-      ${pkgs.util-linux}/bin/mount -t tmpfs tmpfs "$r/tmp"
+      mkdir -p "$r/tmp" "$r/run"
+      ${pkgs.util-linux}/bin/mount -t tmpfs -o mode=1777 tmpfs "$r/tmp"
       ${pkgs.util-linux}/bin/mount -t tmpfs tmpfs "$r/run"
       cp -L /etc/resolv.conf "$r/etc/resolv.conf"
       dir=$1; shift
