@@ -81,10 +81,10 @@ fn show(text: &str) {
 }
 /// What the CI executor reads: the owner's key while the box is an active
 /// joined box, with when the controller said so (adapter.rs, OWNER_FRESH).
-pub fn owner_record(status: &Status, now: u64) -> serde_json::Value {
+pub fn owner_record(status: &Status, box_epoch: u64, now: u64) -> serde_json::Value {
     match (&status.owner_key, status.lifecycle, status.joined_at) {
         (Some(k), Some(commonty_control_worker::fleet::Lifecycle::Active), Some(version)) => {
-            serde_json::json!({ "key": k, "version": version, "at": now })
+            serde_json::json!({ "key": k, "version": version, "box_epoch": box_epoch, "at": now })
         }
         _ => serde_json::Value::Null,
     }
@@ -101,7 +101,7 @@ fn write_owner(record: &serde_json::Value) -> Result<(), String> {
 pub fn refresh_owner(config: &Config, key: &SigningKey) -> Result<(), String> {
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
-    write_owner(&owner_record(&status, super::now()?))
+    write_owner(&owner_record(&status, config.box_epoch, super::now()?))
 }
 #[derive(serde::Deserialize)]
 pub struct Status {
@@ -125,7 +125,7 @@ pub fn refresh(
     // answer that the box is an active joined box
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
-    write_owner(&owner_record(&status, super::now()?))?;
+    write_owner(&owner_record(&status, config.box_epoch, super::now()?))?;
     if !status.joined && !status.known {
         #[derive(serde::Deserialize)]
         struct Code {
@@ -237,16 +237,16 @@ mod tests {
     #[test]
     fn the_owner_key_stands_only_while_the_box_is_an_active_joined_box() {
         use commonty_control_worker::fleet::Lifecycle;
-        let joined = owner_record(&status(Some("aa"), Some(Lifecycle::Active)), 100);
+        let joined = owner_record(&status(Some("aa"), Some(Lifecycle::Active)), 1, 100);
         assert_eq!(joined["key"], "aa");
         assert_eq!(joined["at"], 100);
         // paused, retired, removed (a ban) or no longer joined: no owner
         for l in [Lifecycle::Paused, Lifecycle::Retired, Lifecycle::Removed] {
-            assert!(owner_record(&status(Some("aa"), Some(l)), 100).is_null());
+            assert!(owner_record(&status(Some("aa"), Some(l)), 1, 100).is_null());
         }
-        assert!(owner_record(&status(None, None), 100).is_null());
+        assert!(owner_record(&status(None, None), 1, 100).is_null());
         // a new owner: the new key, its own version
-        let next = owner_record(&Status { joined_at: Some(9), ..status(Some("bb"), Some(Lifecycle::Active)) }, 200);
+        let next = owner_record(&Status { joined_at: Some(9), ..status(Some("bb"), Some(Lifecycle::Active)) }, 1, 200);
         assert_eq!((next["key"].as_str(), next["version"].as_u64()), (Some("bb"), Some(9)));
     }
 }
