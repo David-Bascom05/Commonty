@@ -50,6 +50,23 @@ by either admin key and refuses others.
 
 Deployed 2026-12-07:
 
+- From main at 2193457 (ownership records, bans with a download window):
+  the users Worker (signed ban table at `/v1/policies`, `issued` in the names
+  table), the mail Worker (bans checked from that table, no live permission
+  call) and the storage Worker (reads `/v1/policies`). Every binding and
+  secret kept.
+- From main at b41d82b (one controller): the controller Worker,
+  `commonty-controller` at https://controller.commonty.org, new. Durable Object
+  `Controller` (migration v1), `DEPLOYMENT` naming the fleet (`usersOwner`),
+  the controller key below at epoch 1, fleet.json's release and admin keys and
+  no pinned boxes; the `USERS` service binding (one way); the cron every 5
+  minutes. Its seed `CONTROLLER_SEED` is a Worker secret, kept on the admin
+  laptop in `~/.config/commonty-os/keys/control-worker-seed` (mode 600):
+  ```
+  controller 8864742a8da5019f53c61a30573fb9c058a92247654b0a0d81ee9e06c69bb4e8
+  ```
+  It answers a signed challenge. No box runs the control agent yet: none has
+  `commonty.control` on, and fleet.json names no controller.
 - Box OS release 0.12 (`v0.12`), the newest in `os.json`: home1 runs it.
 - App 0.6 (`app-v0.6`), named by `app.json`: Linux (AppImage, deb), Windows
   (exe, msi), both Macs (Apple silicon and Intel) and Android (APK).
