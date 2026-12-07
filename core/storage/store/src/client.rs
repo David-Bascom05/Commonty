@@ -4983,14 +4983,48 @@ pub fn join_with_way(
     owner: Key,
     boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
 ) -> Result<Client, Error> {
+    let mut why = Vec::new();
+    if boxes.is_empty() {
+        why.push("this device knows no boxes".to_string());
+    }
     let account = boxes
         .iter()
-        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-        .filter(|a| a.owner == owner && a.valid() && a.member(&way.public()).is_some())
+        .filter_map(|(b, s)| {
+            let a = match s.get(ACCOUNT).map(|b| Account::decode(&b)) {
+                Ok(Ok(a)) => a,
+                Ok(Err(_)) => {
+                    why.push(format!("{}: holds no readable account", b.name));
+                    return None;
+                }
+                Err(e) => {
+                    why.push(format!("{}: {e}", b.name));
+                    return None;
+                }
+            };
+            let problem = if a.owner != owner {
+                Some("holds another owner's account")
+            } else if !a.valid() {
+                Some("holds an account that does not check")
+            } else if a.member(&way.public()).is_none() {
+                Some("its account does not list that way in")
+            } else {
+                None
+            };
+            match problem {
+                Some(p) => {
+                    why.push(format!("{}: {p}", b.name));
+                    None
+                }
+                None => Some(a),
+            }
+        })
         .max_by_key(|a| a.links.len())
-        .ok_or(Error::Refused(
-            "no box reached has this account listing that way in".into(),
-        ))?;
+        .ok_or_else(|| {
+            Error::Refused(format!(
+                "no box reached has this account listing that way in ({})",
+                why.join("; ")
+            ))
+        })?;
     let w = way.clone();
     let ring = account.ring(&w.seal_public(), &|b| w.unseal(b));
     let (g, keys) = ring.current();
