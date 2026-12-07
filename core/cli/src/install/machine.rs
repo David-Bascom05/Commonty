@@ -258,16 +258,20 @@ disk /dev/disk/by-id/usb-B 32000000000 1 Stick\n";
         let start = script.find("driver() {").unwrap();
         let end = start + script[start..].find("\n}\n").unwrap() + 3;
         let dir = std::env::temp_dir().join(format!("commonty-probe-{}", std::process::id()));
-        // one device with a built-in driver, one whose driver is a module
-        std::fs::create_dir_all(dir.join("built-in/driver")).unwrap();
-        std::fs::create_dir_all(dir.join("loaded/driver")).unwrap();
-        std::fs::create_dir_all(dir.join("r8152")).unwrap();
-        let link = dir.join("loaded/driver/module");
-        if !link.exists() {
-            std::os::unix::fs::symlink(dir.join("r8152"), link).unwrap();
+        // a built-in driver with no module link, one with a link (pcieportdrv)
+        // but no initstate, and one whose driver is a loaded module
+        for d in ["built-in/driver", "linked/driver", "loaded/driver", "pcieportdrv"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("r8152/initstate")).unwrap();
+        for (dev, module) in [("linked", "pcieportdrv"), ("loaded", "r8152")] {
+            let link = dir.join(dev).join("driver/module");
+            if !link.exists() {
+                std::os::unix::fs::symlink(dir.join(module), link).unwrap();
+            }
         }
         let ask = format!(
-            "set -eu\n{}driver \"$1/built-in\"\ndriver \"$1/loaded\"",
+            "set -eu\n{}driver \"$1/built-in\"\ndriver \"$1/linked\"\ndriver \"$1/loaded\"",
             &script[start..end]
         );
         let out = std::process::Command::new("sh")
