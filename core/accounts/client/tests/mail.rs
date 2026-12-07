@@ -267,9 +267,10 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     pumped(now() + 20 * 60);
     assert_eq!(notices(&notices_file).len(), 3);
 
-    // No mail-directory pump after the ban: the fresh Users decision must
-    // independently stop new uploads while preserving existing downloads.
+    // the ban reaches the mail Worker in the next signed names table: new
+    // uploads stop, existing downloads stay
     u.ban_member(&david, &laptop, &ann).unwrap();
+    pumped(now() + 40 * 60);
     assert!(hold.call("list", json!({"account":hex::encode(ann)}), 1 << 20).is_ok());
     assert!(hold.call("get", json!({"account":hex::encode(ann),"id":id,"part":-1}), 1 << 20).is_ok());
     assert!(hold.call("alias-make", json!({"account":hex::encode(ann),"name":"new.address"}), 1 << 20).is_err());

@@ -206,11 +206,18 @@ impl Service {
                     .filter(|_| member)
                     .map(|m| json!({ "gen": m.gen, "key": m.key }))
                     .unwrap_or(Value::Null);
-                json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail })
+                // the account's ban state, checked by the mail Worker itself:
+                // banned, nothing new goes in or out; reading lasts until the
+                // deadline (docs/design/accounts.md, Bans and download access)
+                let policy = match commonty_accounts_core::policy::current(&st.policies, &a.key).status {
+                    commonty_accounts_core::policy::Status::Active => json!({ "state": "active" }),
+                    commonty_accounts_core::policy::Status::Export { deadline, .. } => json!({ "state": "export", "deadline": deadline }),
+                    commonty_accounts_core::policy::Status::Purged { .. } => json!({ "state": "purged" }),
+                };
+                json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail, "policy": policy })
             })
             .collect();
-        // A durable housekeeping hint only. Each hold independently asks for
-        // fresh policy before deleting; a deadline/legacy removal is not purge.
+        // purged accounts: the mail Worker drops what it holds for them
         let purged: Vec<String> = st.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }))
             .map(|p| hex::encode(p.account)).collect();
         json!({ "seq": seq, "accounts": accounts, "purged": purged }).to_string()

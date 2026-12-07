@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod blob;
-#[cfg(feature = "owner")]
-pub mod owner;
 pub mod start;
 pub mod transport;
 

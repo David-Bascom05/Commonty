@@ -12,10 +12,6 @@ import { local } from './local.mjs';
 import worker from './worker.js';
 
 const { env } = local(process.env);
-if (process.env.TEST_POLICY_SEED && process.env.TEST_EMAIL === '1') {
-  const { policyFixture } = await import('./policy-fixture.mjs');
-  env.USERS = policyFixture(env, process.env.TEST_POLICY_SEED);
-}
 
 // FAKE_CF=1: Cloudflare's Email Routing addresses API kept in memory, for
 // tests; POST /test/confirm?email= marks an address confirmed, as its owner

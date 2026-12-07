@@ -29,7 +29,6 @@ pub type Signature = [u8; 64];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Privacy,
     Ban,
     ExtendExport,
     Purge,
@@ -56,7 +55,6 @@ pub enum Kind {
 }
 
 pub const KINDS: &[Kind] = &[
-    Kind::Privacy,
     Kind::Ban, Kind::ExtendExport, Kind::Purge,
     Kind::Claim,
     Kind::Rename,
@@ -86,7 +84,6 @@ impl Kind {
 
     pub fn path(self) -> &'static str {
         match self {
-            Kind::Privacy => "privacy",
             Kind::Ban => "ban",
             Kind::ExtendExport => "extend-export",
             Kind::Purge => "purge",
@@ -114,7 +111,6 @@ impl Kind {
 
     fn tag(self) -> u8 {
         match self {
-            Kind::Privacy => 43,
             Kind::Ban => 40,
             Kind::ExtendExport => 41,
             Kind::Purge => 42,
@@ -143,7 +139,6 @@ impl Kind {
 
     pub fn of(a: &Act) -> Kind {
         match a {
-            Act::Privacy(_) => Kind::Privacy,
             Act::Policy(e) => match e.change {
                 policy::Change::Ban { .. } => Kind::Ban,
                 policy::Change::Extend { .. } => Kind::ExtendExport,
@@ -179,7 +174,6 @@ impl Kind {
 // one record's content: a names-log entry or a sign-in step
 #[derive(Clone, Debug)]
 pub enum Act {
-    Privacy(crate::privacy::Entry),
     Policy(policy::Entry),
     Names(Entry),
     SignIn(Step),
@@ -189,7 +183,6 @@ impl Act {
     // the names-log key the record is about
     pub fn signer(&self) -> Key {
         match self {
-            Act::Privacy(e) => e.signer,
             Act::Policy(e) => e.signer,
             Act::Names(e) => e.signer,
             Act::SignIn(s) => s.account,
@@ -198,7 +191,6 @@ impl Act {
 
     pub fn seq(&self) -> u64 {
         match self {
-            Act::Privacy(e) => e.seq,
             Act::Policy(e) => e.seq,
             Act::Names(e) => e.seq,
             Act::SignIn(s) => s.seq,
@@ -209,8 +201,6 @@ impl Act {
 // a request body, and a log record (with `index` and `hash` filled in)
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Signed {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipient: Option<String>,
     // Signed policy timestamp/deadline; never the Worker-stamped log time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_time: Option<u64>,
@@ -338,15 +328,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     let mut proofs = Vec::new();
     let mut proven = true;
     if !matches!(kind, Kind::Ban | Kind::ExtendExport | Kind::Purge) { none(&s.policy_time)?; }
-    if kind != Kind::Privacy { none(&s.recipient)?; }
     let act = match kind {
-        Kind::Privacy => {
-            none(&s.name)?;
-            let p = way_proof.ok_or(Malformed::Signature)?;
-            let mut challenge = [0; 32]; challenge.copy_from_slice(&p[..32]);
-            let mut response = [0; 32]; response.copy_from_slice(&p[32..]);
-            Act::Privacy(crate::privacy::Entry { signer, seq: s.seq, key: key(&s.key)?, recipient: key(&s.recipient)?, proof: crate::ownership::Knowledge { challenge, response } })
-        }
         Kind::Ban | Kind::ExtendExport | Kind::Purge => {
             none(&s.name)?;
             let time = s.policy_time.ok_or(Malformed::Action)?;
@@ -553,7 +535,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         none(&s.root)?;
         none(&s.root_proof)?;
     }
-    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot | Kind::Privacy) {
+    if !matches!(kind, Kind::Register | Kind::AddWay | Kind::RotateRoot) {
         none(&s.proof)?;
     }
     Ok(Parsed {
@@ -575,10 +557,6 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
     b.extend_from_slice(&act.seq().to_be_bytes());
     b.push(Kind::of(act).tag());
     match act {
-        Act::Privacy(e) => {
-            b.extend_from_slice(&e.key); b.extend_from_slice(&e.recipient);
-            b.extend_from_slice(&e.proof.challenge); b.extend_from_slice(&e.proof.response);
-        }
         Act::Policy(e) => {
             b.extend_from_slice(&e.target);
             let time = match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline };
@@ -731,10 +709,6 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
         ..Signed::default()
     };
     match act {
-        Act::Privacy(e) => {
-            s.key = Some(hex::encode(e.key)); s.recipient = Some(hex::encode(e.recipient));
-            s.proof = Some(hex::encode([e.proof.challenge.as_slice(), e.proof.response.as_slice()].concat()));
-        }
         Act::Policy(e) => {
             s.key = Some(hex::encode(e.target));
             s.policy_time = Some(match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline });
@@ -832,9 +806,6 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
             return false;
         }
     }
-    if let Act::Privacy(e) = &p.act {
-        if !crate::privacy::verify(owner, e, &p.by) { return false; }
-    }
     let msg = signed_bytes(owner, &p.act, &p.by);
     match &p.sig {
         Sig::Ed(signature) => ed_ok(&p.by, &msg, signature),
@@ -846,7 +817,6 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
 // invited: it signs invites, by an admin key, and nothing else.
 fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
     let named: Vec<Key> = match &p.act {
-        Act::Privacy(_) => vec![],
         Act::Policy(e) => vec![e.target],
         Act::Names(e) => match &e.action {
             Action::Invite(k)

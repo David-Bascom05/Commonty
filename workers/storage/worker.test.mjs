@@ -60,9 +60,8 @@ async function anchored(env, roots) {
   env.NAMES_KEY = names.pub;
   env.USERS = {
     fetch: async (req) => {
-      if (new URL(req.url).pathname === '/v1/storage-policy') {
-        const { nonce } = await req.json();
-        const table = JSON.stringify({ policies: Object.fromEntries(Object.keys(roots).map((key) => [key, { state: 'active', revision: 0, since: 0, deadline: 0 }])), count: 3, nonce, issued: now(), expires: now() + 30 });
+      if (new URL(req.url).pathname === '/v1/policies') {
+        const table = JSON.stringify({ policies: Object.fromEntries(Object.keys(roots).map((key) => [key, { state: 'active', revision: 0, since: 0, deadline: 0 }])), count: 3 });
         return new Response(JSON.stringify({ table, signature: hex(await names.sign(new TextEncoder().encode(POLICY_CONTEXT + table))) }));
       }
       const text = JSON.stringify({ roots: { ...roots }, count: 3 });
@@ -1391,10 +1390,9 @@ test('legacy removal refuses access but a local grace timer cannot authorize del
         const signature = hex(await names.sign(new TextEncoder().encode(ROOTS_CONTEXT + text)));
         return new Response(JSON.stringify({ table: text, signature }));
       }
-      if (String(req.url ?? req).endsWith('/v1/storage-policy')) {
-        const { nonce } = await req.json();
+      if (String(req.url ?? req).endsWith('/v1/policies')) {
         const policies = Object.fromEntries([owner.pub, other].map((k) => [k, { state: 'active', revision: 0, since: 0, deadline: 0 }]));
-        const text = JSON.stringify({ policies, count: 9, nonce, issued: now(), expires: now() + 30 });
+        const text = JSON.stringify({ policies, count: 9 });
         return new Response(JSON.stringify({ table: text, signature: hex(await names.sign(new TextEncoder().encode(POLICY_CONTEXT + text))) }));
       }
       asks += 1;
@@ -1467,16 +1465,14 @@ test('with no names key or users Worker, nobody is removed and nothing is asked'
 
 test('export keeps downloads and repair, blocks uploads, extends safely and purges only by terminal order', async () => {
   const names = key(seed(0x61)); const other = fixture.account.other_owner; const member = key(fixture.account.other_seed);
-  const { env } = await service({ OWNERS: other, NAMES_KEY: names.pub });
-  let policy = { state: 'active', revision: 0, since: 0, deadline: 0 }; let count = 20; let staleNonce = false; let up = true;
+  const { env } = await service({ OWNERS: other, NAMES_KEY: names.pub, POLICY_EVERY: '0' });
+  let policy = { state: 'active', revision: 0, since: 0, deadline: 0 }; let count = 20; let up = true;
   env.USERS = { fetch: async (req) => {
     if (!up) throw new Error('authority unavailable');
     const path = new URL(req.url).pathname;
     let table; let context;
-    if (path === '/v1/storage-policy') {
-      const ask = await req.json();
-      table = { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 }, [other]: policy }, count,
-        nonce: staleNonce ? '00'.repeat(32) : ask.nonce, issued: now(), expires: now() + 30 }; context = POLICY_CONTEXT;
+    if (path === '/v1/policies') {
+      table = { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 }, [other]: policy }, count }; context = POLICY_CONTEXT;
     } else if (path === '/v1/roots') { table = { roots: { [owner.pub]: owner.pub, [other]: other }, count }; context = ROOTS_CONTEXT; }
     else { table = { removed: [], count }; context = REMOVED_CONTEXT; }
     const text = JSON.stringify(table); return new Response(JSON.stringify({ table: text, signature: hex(await names.sign(new TextEncoder().encode(context + text))) }));
@@ -1503,12 +1499,11 @@ test('export keeps downloads and repair, blocks uploads, extends safely and purg
   policy = { ...policy, revision: 2, deadline: now() + 100 }; count += 1;
   assert.equal(await relay(OP.get), true, 'accepted extension restores the export window only');
   assert.equal(await relay(OP.put), false);
-  staleNonce = true;
-  assert.equal(await relay(OP.get), false, 'signed stale challenge is not current policy');
-  staleNonce = false;
   await assert.rejects(usersPolicy(env, count + 1), /stale/);
   up = false;
-  assert.equal(await relay(OP.get), false, 'no stale-positive fallback');
+  // the users Worker out of reach: the last signed table taken still holds
+  assert.equal(await relay(OP.get), true, 'the last signed table still applies');
+  assert.equal(await relay(OP.put), false, 'and still refuses uploads');
   assert.equal(await relay(OP.put, 'account'), true, 'safe credential maintenance does not depend on policy availability');
   await env.STORAGE.get('fleet').ring();
   assert.ok(env.STORAGE.get('fleet').kept.has(`account:${other}`));

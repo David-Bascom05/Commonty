@@ -10,14 +10,8 @@
 pub mod local;
 pub mod held;
 pub mod content;
-pub mod admission;
-pub mod authorization;
 pub mod fleet;
-pub mod ownership;
-pub mod privacy;
-pub mod quota;
 pub mod mailside;
-pub mod mailpolicy;
 pub mod mls;
 pub mod orgs;
 pub mod password;
@@ -35,4 +29,3 @@ mod glue;
 pub use ssh_key;
 
 pub mod blobs;
-pub mod pairing;

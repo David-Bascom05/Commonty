@@ -92,34 +92,15 @@ const readU64 = (b, at) => {
   return Number(v);
 };
 
-// Each decision uses a new unpredictable challenge and a live users Worker
-// response. A cached names table or a previous positive receipt cannot admit
-// work after a ban/device removal. The receipt is not a transferable mail token.
-export const POLICY_CONTEXT = 'commonty mail policy v1\n';
-export async function mailPolicy(env, purpose, account = null, way = null, includeDenied = false) {
-  const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const request = new Request(`${env.USERS_ORIGIN ?? 'https://users.commonty.org'}/v1/mail-policy`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ account, way, nonce: challenge, purpose }),
-    signal: AbortSignal.timeout(10000),
-  });
-  const response = await (env.USERS ? env.USERS.fetch(request) : fetch(request));
-  if (response.status === 403) return null;
-  if (!response.ok) throw new Error('mail policy unavailable');
-  const envelope = JSON.parse(decoder.decode(await readAtMost(response.body, 64 * 1024)));
-  if (typeof envelope.table !== 'string'
-      || !await verify(unhex(env.NAMES_KEY), encoder.encode(POLICY_CONTEXT + envelope.table), unhex(envelope.sig))) {
-    throw new Error('mail policy signature');
-  }
-  const p = JSON.parse(envelope.table);
-  if (p.nonce !== challenge || p.purpose !== purpose || p.way !== way
-      || !HEX64.test(p.account ?? '') || (account !== null && p.account !== account)
-      || !Number.isSafeInteger(p.issued) || !Number.isSafeInteger(p.expires)
-      || p.issued > now() + 5 || p.expires < now() || p.expires - p.issued !== 30
-      || !Array.isArray(p.devices) || !p.devices.every((k) => HEX64.test(k))
-      || !['active', 'export', 'purged'].includes(p.status)
-      || typeof p.allowed !== 'boolean') throw new Error('mail policy binding');
-  return p.allowed || includeDenied ? p : null;
+// An account's ban state, from the signed names table the users Worker
+// publishes (docs/design/accounts.md, Bans and download access): banned,
+// nothing new goes in or out and reading lasts until the deadline. Checked
+// here against the table held, never asked of the users Worker per message.
+export function policyAllows(policy, purpose, time = now()) {
+  const state = policy?.state ?? 'active';
+  if (state === 'active') return true;
+  if (state === 'export') return purpose === 'read' && Number.isSafeInteger(policy.deadline) && time < policy.deadline;
+  return false;
 }
 
 // ---- the address rules (core/mail/core/src/address.rs, directory.rs)
@@ -515,7 +496,10 @@ export function parseTable(textValue) {
     if (!a.devices.every((d) => HEX64.test(d))) throw new Error('device');
     const mail = a.mail ?? null;
     if (mail !== null && !(Number.isSafeInteger(mail.gen) && mail.gen >= 0 && HEX64.test(mail.key))) throw new Error('mail key');
-    accounts[a.account] = { names: a.names, devices: a.devices, mail };
+    const policy = a.policy ?? { state: 'active' };
+    if (!['active', 'export', 'purged'].includes(policy.state)
+      || (policy.state === 'export' && !Number.isSafeInteger(policy.deadline))) throw new Error('policy');
+    accounts[a.account] = { names: a.names, devices: a.devices, mail, policy };
     for (const n of a.names) names.push({ name: n, account: a.account });
   }
   return { seq: t.seq, accounts, names };
@@ -545,19 +529,21 @@ export class Directory {
     }
     if (path === '/directory/publish') return this.publish(body);
     if (path === '/notice') return this.notice(body);
+    const t = await this.table();
     const [msg, refused] = await checkSigned(this.storage, body, async (key, m) => {
-      if (m.op === 'lookup') return !!await mailPolicy(this.env, 'read', null, key);
-      if (!HEX64.test(m.account ?? '')) return false;
-      const purpose = m.op === 'aliases' ? 'read' : 'write';
-      return !!await mailPolicy(this.env, purpose, m.account, key);
+      // an account's devices manage its aliases; any member's device may look an address up
+      if (m.op === 'lookup') {
+        const member = this.memberOf(t, key);
+        return member !== null && policyAllows(t.accounts[member].policy, 'read');
+      }
+      if (!HEX64.test(m.account ?? '') || !(t.accounts[m.account]?.devices ?? []).includes(key)) return false;
+      return policyAllows(t.accounts[m.account].policy, m.op === 'aliases' ? 'read' : 'write');
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
     if (msg.op === 'lookup') {
       const found = await this.lookup(lower(String(msg.address ?? '')), true);
-      if (!found) return json(null);
-      const current = await mailPolicy(this.env, 'write', found.account);
-      return json(current ? { account: found.account, mail: current.mail } : null);
+      return json(found && policyAllows(t.accounts[found.account]?.policy, 'write') ? found : null);
     }
     if (msg.op === 'aliases') return json(await this.aliasesOf(msg.account));
     if (msg.op === 'alias-make') return this.make(msg);
@@ -597,7 +583,7 @@ export class Directory {
     const account = deliver(d, s);
     if (!account) return null;
     const a = t.accounts[account];
-    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [] }) };
+    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [], policy: a?.policy ?? null }) };
   }
 
   async publish({ table: tableText, sig }) {
@@ -621,9 +607,8 @@ export class Directory {
     // this Worker will not take is 422, which the users Worker never skips
     const refused = checkNames(old.names, next.names);
     if (refused) return text(422, refused);
-    // Persist notifications before acknowledging this publication. A failed
-    // per-hold check is retried by the directory alarm even if the publisher
-    // never sends another table. Hints never substitute for fresh authority.
+    // A purge in the signed table: the account's hold drops what it keeps.
+    // Persisted before acknowledging, so the alarm retries a failed drop.
     const purged = JSON.parse(tableText).purged ?? [];
     if (!Array.isArray(purged) || !purged.every((a) => HEX64.test(a))) return text(422, 'purge hints');
     for (const account of purged) await this.storage.put(`purge:${account}`, true);
@@ -854,18 +839,11 @@ export class Hold {
     const account = JSON.parse(request.headers.get('x-account') ?? 'null');
     if (path === '/internal/policy') {
       if (!HEX64.test(account?.id ?? '')) return text(400, 'account');
-      const terminal = await this.storage.get('terminal-purge');
-      if (terminal) { await this.purge(terminal); return json({ purged: true }); }
-      const p = await mailPolicy(this.env, 'read', account.id, null, true);
-      if (p?.status !== 'purged') return text(409, 'no terminal purge');
-      await this.purge({ revision: p.revision, count: p.count });
+      // only the directory asks, from a purge in the signed names table
+      await this.purge((await this.storage.get('terminal-purge')) ?? { at: now() });
       return json({ purged: true });
     }
     if (this.purged) return text(403, 'mail was purged');
-    if (HEX64.test(account?.id ?? '')) {
-      await this.keep('account', account.id);
-      await this.sweepSoon();
-    }
     if (path === '/internal/receive') return this.receive(request);
     if (!account) return text(404, 'no such account');
     if (path === '/mail/deliver') return this.deliverSealed(request, account);
@@ -1130,21 +1108,10 @@ export class Hold {
   async alarm() {
     const terminal = await this.storage.get('terminal-purge');
     if (terminal) { await this.purge(terminal); return; }
-    const account = await this.storage.get('account');
-    if (account) {
-      let p;
-      try { p = await mailPolicy(this.env, 'read', account, null, true); } catch {
-        // Unavailable authority is never permission to delete retained mail.
-      }
-      if (p?.status === 'purged') {
-        await this.purge({ revision: p.revision, count: p.count });
-        return;
-      }
-    }
     for (const m of (await this.storage.list({ prefix: 'm:' })).values()) {
       if (!m.complete && now() - m.at > SWEEP) await this.drop(m.id);
     }
-    if (account || (await this.storage.list({ prefix: 'm:' })).size) await this.sweepSoon();
+    if ([...(await this.storage.list({ prefix: 'm:' })).values()].some((m) => !m.complete)) await this.sweepSoon();
   }
 }
 
@@ -1173,12 +1140,12 @@ export async function receive(message, env) {
     message.setReject('No such address here');
     return;
   }
-  const admission = await mailPolicy(env, 'write', found.account);
-  if (admission && !admission.mail) {
+  if (!found.mail) {
     message.setReject('No such address here');
     return;
   }
-  if (!admission) {
+  // banned: no new mail goes in (accounts.md, Bans and download access)
+  if (!policyAllows(found.policy, 'write')) {
     message.setReject('This account is not accepting new mail');
     return;
   }
@@ -1196,9 +1163,9 @@ export async function receive(message, env) {
     body: message.raw,
     duplex: 'half',
     headers: {
-      'x-mail': JSON.stringify({ gen: admission.mail.gen, key: admission.mail.key, summary }),
+      'x-mail': JSON.stringify({ gen: found.mail.gen, key: found.mail.key, summary }),
       // the devices a wake may go to
-      'x-account': JSON.stringify({ id: found.account, devices: admission.devices }),
+      'x-account': JSON.stringify({ id: found.account, devices: found.devices }),
     },
   });
   if (answer.status === 413) {
@@ -1238,12 +1205,13 @@ export default {
       const to = await (await d.fetch(`https://mail/internal/deliver?address=${encodeURIComponent(String(msg.to ?? ''))}`)).json();
       if (!to) return text(404, 'no such address');
       const senderKey = JSON.parse(request.headers.get('x-commonty-signed')).key;
-      const sender = await mailPolicy(env, 'write', null, senderKey);
-      if (!sender) return text(403, 'mail upload refused');
-      const recipient = await mailPolicy(env, 'write', to.account);
-      if (!recipient) return text(403, 'account not accepting new mail');
+      const member = await (await d.fetch(`https://mail/internal/member?key=${encodeURIComponent(senderKey ?? '')}`)).json();
+      if (!member) return text(403, 'only members deliver');
+      const sender = await (await d.fetch(`https://mail/internal/account?account=${member}`)).json();
+      if (!policyAllows(sender?.policy, 'write')) return text(403, 'mail upload refused');
+      if (!policyAllows(to.policy, 'write')) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
-      headers.set('x-account', JSON.stringify({ id: to.account, devices: recipient.devices, sender: senderKey }));
+      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
       return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
     }
     if (HOLD_OPS.includes(op)) {
@@ -1255,11 +1223,11 @@ export default {
         return text(400, 'not a signed message');
       }
       if (!HEX64.test(String(account))) return text(400, 'account: hex');
-      // Existing downloads and their narrowly scoped fetcher/push setup stay
-      // available during export. Acknowledgement can erase retained mail and
-      // therefore needs ManageContent, not merely read or key maintenance.
-      const a = await mailPolicy(env, op === 'ack' ? 'manage' : 'read', account);
-      if (!a) return text(403, 'mail operation refused');
+      const a = await (await directory(env).fetch(`https://mail/internal/account?account=${account}`)).json();
+      if (!a) return text(404, 'no such account');
+      // Existing downloads and their fetcher/push setup stay available during
+      // export. Acknowledgement can erase retained mail, so it needs write.
+      if (!policyAllows(a.policy, op === 'ack' ? 'write' : 'read')) return text(403, 'mail operation refused');
       return hold(env, account).fetch(new Request(request.url, {
         method: 'POST',
         body,
@@ -1268,7 +1236,7 @@ export default {
     }
     return text(404, 'no such path');
     } catch {
-      return text(503, 'mail policy unavailable');
+      return text(503, 'mail unavailable');
     }
   },
 };

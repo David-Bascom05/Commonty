@@ -17,10 +17,6 @@ pub fn transition(old: Lifecycle, change: Change, owner: bool) -> Option<Lifecyc
 
 pub fn participating(state: Lifecycle) -> bool { matches!(state, Lifecycle::Active) }
 
-pub fn partition_current(current: u64, offered: u64, subjects: usize, proofs: usize, all_match: bool) -> bool {
-    current == offered && subjects == proofs && all_match
-}
-
 pub fn ban(old: Lifecycle, target: bool) -> Lifecycle {
     if target {
         match old { Lifecycle::Active | Lifecycle::Paused => Lifecycle::Revoked, _ => old }

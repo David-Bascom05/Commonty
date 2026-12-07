@@ -8,7 +8,6 @@ let
   service = pkgs.runCommand "mail-service" { } ''
     mkdir -p $out
     cp ${../../workers/mail/worker.js} $out/worker.js
-    cp ${../../workers/mail/policy-fixture.mjs} $out/policy-fixture.mjs
     cp ${../../workers/mail/push.js} $out/push.js
     cp ${../../workers/mail/arc.js} $out/arc.js
     cp ${../../workers/mail/local.mjs} $out/local.mjs
@@ -43,7 +42,6 @@ in
           WORKER_KEY = "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1";
           PORT = "8790";
           TEST_EMAIL = "1";
-          TEST_POLICY_SEED = rep 32 "01";
           # no DNS here: sender checks stay unverified, as they must without Cloudflare's key
           DOH = "http://127.0.0.1:9";
         };

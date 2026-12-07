@@ -11,16 +11,6 @@ pub struct Answer {
 
 pub trait Transport: Send + Sync {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String>;
-    /// Anonymous CI calls are deliberately unavailable on named/direct HTTP.
-    /// Callers independently authenticate controller/target origins.
-    fn ci_request(&self, _origin: &str, _method: &str, _path: &str, _body: &[u8]) -> Result<Answer, String> {
-        Err("this transport does not provide anonymous CI requests".into())
-    }
-    /// Physical-box pairing must retain the anonymous network boundary. A
-    /// named/direct transport deliberately has no implementation or fallback.
-    fn pairing(&self, _endpoint: &str, _body: &[u8]) -> Result<Answer, String> {
-        Err("this transport does not provide anonymous box pairing".into())
-    }
 }
 
 // https, or plain http to this machine only (tests, a local service)
@@ -140,10 +130,6 @@ impl Transport for Local {
 impl<T: Transport + ?Sized> Transport for Arc<T> {
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
         (**self).call(method, path, body)
-    }
-    fn pairing(&self, endpoint: &str, body: &[u8]) -> Result<Answer, String> { (**self).pairing(endpoint, body) }
-    fn ci_request(&self, origin: &str, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
-        (**self).ci_request(origin, method, path, body)
     }
 }
 

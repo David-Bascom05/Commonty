@@ -29,7 +29,7 @@
 // (seconds a slot written once, and one written since, is kept unwritten),
 // USERS (the users Worker, a service binding; USERS_URL on an ordinary
 // machine), NAMES_KEY (hex: the users Worker's names key), REMOVED_EVERY and
-// REMOVED_GRACE (seconds, for tests).
+// REMOVED_GRACE and POLICY_EVERY (seconds, for tests).
 //
 // Members an admin removed (docs/design/storage.md, Removing a member): the
 // users Worker's table of their storage keys, signed with its names key as
@@ -77,6 +77,8 @@ export const POLICY_CONTEXT = 'commonty users storage policy v1\n';
 // mismatch asks again after ROOTS_RETRY (storage/net/src/removed.rs, RootGate)
 const ROOTS_EVERY = 10;
 const ROOTS_RETRY = 2;
+// how often the users Worker's signed ban table is read again
+const POLICY_EVERY = 30;
 const REMOVED_EVERY = 5 * 60;
 // a removed account's root in the roots table: no key at all
 const NO_ROOT = '0'.repeat(64);
@@ -887,18 +889,18 @@ export async function usersRoots(env) {
   return { roots: t.roots, count: t.count };
 }
 
+// Each account's ban state by storage name, as the users Worker signs it with
+// the names key (accounts worker removed.rs, policies_table): read like the
+// roots table and checked here, not asked for each request
 export async function usersPolicy(env, floor = 0) {
-  const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const origin = env.USERS ? 'https://users' : String(env.USERS_URL).replace(/\/+$/, '');
-  const request = new Request(`${origin}/v1/storage-policy`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nonce }) });
-  const answer = env.USERS ? await env.USERS.fetch(request) : await fetch(request);
-  if (answer.status !== 200) throw new Error('current storage policy unavailable');
+  const answer = env.USERS ? await env.USERS.fetch(new Request('https://users/v1/policies'))
+    : await fetch(`${String(env.USERS_URL).replace(/\/+$/, '')}/v1/policies`);
+  if (answer.status !== 200) throw new Error('storage policy unavailable');
   const { table, signature } = await answer.json();
   if (typeof table !== 'string' || table.length > 4_000_000 || !/^[0-9a-f]{128}$/.test(signature ?? '')
     || !(await verify(unhex(env.NAMES_KEY), encoder.encode(POLICY_CONTEXT + table), unhex(signature)))) throw new Error('invalid storage policy signature');
   const t = JSON.parse(table);
-  if (t.nonce !== nonce || !Number.isSafeInteger(t.count) || t.count < floor || !Number.isSafeInteger(t.issued) || !Number.isSafeInteger(t.expires)
-    || t.issued > now() || now() >= t.expires || t.expires - t.issued > 30 || t.expires <= t.issued
+  if (!Number.isSafeInteger(t.count) || t.count < floor
     || typeof t.policies !== 'object' || t.policies === null || Array.isArray(t.policies)) throw new Error('stale or malformed storage policy');
   for (const [owner, p] of Object.entries(t.policies)) {
     if (!HEX64.test(owner) || !['active', 'export', 'purged', 'legacy-removed'].includes(p.state)
@@ -1136,10 +1138,22 @@ export class Storage {
     // an unavailable/malformed policy; there is no stale-positive fallback.
     if (!this.env.USERS && !this.env.USERS_URL && !this.env.NAMES_KEY) return null;
     if (!HEX64.test(this.env.NAMES_KEY ?? '') || (!this.env.USERS && !this.env.USERS_URL)) throw new Error('storage policy authority is incomplete');
+    // the signed table, read again at most every POLICY_EVERY seconds; with
+    // the users Worker out of reach, the last one taken (never an older one)
+    const t = now();
+    if (this.policyTaken !== undefined && t < this.policyAt + Number(this.env.POLICY_EVERY ?? POLICY_EVERY)) return this.policyTaken;
     const floor = (await this.storage.get('policy-count')) ?? 0;
-    const table = await usersPolicy(this.env, floor);
-    await this.storage.put('policy-count', Math.max(floor, table.count));
-    return table;
+    try {
+      const table = await usersPolicy(this.env, floor);
+      await this.storage.put('policy-count', table.count);
+      await this.storage.put('policy-table', table);
+      this.policyTaken = table;
+    } catch (e) {
+      this.policyTaken = (await this.storage.get('policy-table')) ?? null;
+      if (this.policyTaken === null) throw e;
+    }
+    this.policyAt = t;
+    return this.policyTaken;
   }
   async policy(owner, purpose) {
     try {
