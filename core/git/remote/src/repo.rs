@@ -677,7 +677,7 @@ pub fn move_to_with(
             // a public copy a box kept while it was away goes now
             let b = m.encode();
             let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips"]
+            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci"]
                 .iter()
                 .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
                 .collect();
@@ -703,9 +703,21 @@ pub fn move_to_with(
             tips.push((format!("tips/{}", hex(id)), t.encode()));
         }
     }
+    // going private, CI runs go with it, their logs and artifacts encrypted
+    // like the rest; going public they stay private where they are (a
+    // private log was never masked)
+    let (runs, run_objects) = if was_public && !public {
+        crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
+    } else {
+        (Vec::new(), BTreeMap::new())
+    };
+    tips.extend(runs);
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
-    let named = named_lfs(c, &packs, &targets(&l))?;
+    let mut named = named_lfs(c, &packs, &targets(&l))?;
+    for (oid, size) in run_objects {
+        named.entry(oid).or_insert(size);
+    }
     let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, m, lose_missing);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
@@ -800,6 +812,21 @@ fn named_lfs(c: &dyn Storage, packs: &[(String, Vec<u8>)], tips: &[String]) -> R
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
+}
+
+// The Git LFS objects a repository's commits name, wherever it is kept
+pub fn named_objects(c: &mut dyn Storage, repo: &str) -> Result<BTreeSet<String>, String> {
+    let owner = c.owner();
+    let signers = c.signers();
+    let (_, public) = locate(c, repo);
+    let mut a = area(c, repo, public);
+    let l = Loaded::load(a.as_mut(), &owner, repo, &signers);
+    let mut packs = Vec::new();
+    for p in a.packs() {
+        packs.push((p.clone(), a.get_pack(&p)?));
+    }
+    drop(a);
+    Ok(named_lfs(c, &packs, &targets(&l))?.into_keys().collect())
 }
 
 // every commit any of the records points at
@@ -983,7 +1010,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1017,7 +1044,17 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     for p in from.packs() {
         packs.push((p.clone(), from.get_pack(&p)?));
     }
-    drop(from);
+    // CI runs where the repository is, signed again for the new name
+    let (runs, mut run_objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+    // and those left private when it went public, which stay private
+    let (old_private, private_objects) = if public {
+        drop(from);
+        let mut p = area(c, repo, false);
+        crate::ci::for_move(p.as_mut(), &owner, repo, &signers)
+    } else {
+        drop(from);
+        (Vec::new(), BTreeMap::new())
+    };
     let mut all: Vec<(Id, TipRecord)> = l.refs.values().flatten().cloned().collect();
     all.sort_by_key(|(_, t)| t.seq);
     let mut moved: BTreeMap<Id, Id> = BTreeMap::new();
@@ -1037,14 +1074,36 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     m.time = now();
     let mb = m.clone().sign(signer.as_ref()).encode();
     out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
-    let named = named_lfs(c, &packs, &targets(&l))?;
+    let resign = |files: Vec<(String, Vec<u8>)>| -> Vec<(String, Vec<u8>)> {
+        files
+            .into_iter()
+            .filter_map(|(_, b)| crate::record::RunRecord::decode(&b))
+            .map(|mut r| {
+                r.repo = to.to_string();
+                let b = r.sign(signer.as_ref()).encode();
+                (format!("ci/{}", hex(&id_of(&b))), b)
+            })
+            .collect()
+    };
+    out.extend(resign(runs));
+    let private_runs = resign(old_private);
+    let mut named = named_lfs(c, &packs, &targets(&l))?;
+    for (oid, size) in std::mem::take(&mut run_objects) {
+        named.entry(oid).or_insert(size);
+    }
     transfer_lfs(c, &named, (repo, public), (to, public), false)?;
+    transfer_lfs(c, &private_objects, (repo, false), (to, false), false)?;
     {
         let mut a = area(c, to, public);
         for (id, bytes) in &packs {
             a.put_all(Some((id, bytes)), &[])?;
         }
         a.put_all(None, &out)?;
+        a.done()?;
+    }
+    if !private_runs.is_empty() {
+        let mut a = area(c, to, false);
+        a.put_all(None, &private_runs)?;
         a.done()?;
     }
     delete(c, repo)?;

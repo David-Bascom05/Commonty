@@ -10,6 +10,7 @@ use commonty_git_core::tips::{Id, Tip};
 use commonty_storage::codec::{Reader, Writer};
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type Key = [u8; 32];
 
@@ -304,6 +305,202 @@ impl Meta {
             && signers.accepts(&self.signer)
             && verify(&self.signer, &m, &self.sig)
     }
+}
+
+const RUN_MAGIC: &[u8; 4] = b"CGR1";
+const RUN_CONTEXT: &[u8] = b"commonty git ci run v1\0";
+pub const MOST_OUTPUTS: usize = 256;
+const MOST_RUN_TEXT: usize = 256;
+
+// What one output of a CI run is (docs/design/ci.md, Logs; Artifacts)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputKind {
+    Log,
+    Artifact,
+}
+
+// One output of a run: stored beside the repository's Git LFS objects,
+// named by the SHA-256 of its bytes, checked on the way in and out
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    pub kind: OutputKind,
+    pub oid: String,
+    pub size: u64,
+}
+
+// A CI run of a repository, signed by a device of the owner's account and
+// named by the hash of its bytes like every record. A later record of the
+// same run (a higher seq) replaces it; one with `deleted` takes its outputs
+// away. Kept in the repository's own place: in the clear on every box for a
+// public repository, encrypted in storage for a private one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRecord {
+    pub owner: Key,
+    pub repo: String,
+    // the run's own id, chosen where it was started: [a-z0-9-], 1 to 64
+    pub run: String,
+    pub seq: u64,
+    pub commit: String,
+    pub workflow: String,
+    pub job: String,
+    // "success", "failure", "cancelled" or "unknown"
+    pub conclusion: String,
+    pub started: u64,
+    pub finished: u64,
+    pub deleted: bool,
+    pub outputs: Vec<Output>,
+    pub signer: Key,
+    pub sig: [u8; 64],
+}
+
+pub fn run_id_ok(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+// an output's name: a relative path of plain parts, as an artifact is named
+pub fn output_name_ok(s: &str) -> bool {
+    (1..=MOST_RUN_TEXT).contains(&s.len())
+        && !s.starts_with('/')
+        && s.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+        && !s.chars().any(|c| c.is_control() || c == '\\')
+}
+
+impl RunRecord {
+    fn body(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(RUN_MAGIC);
+        w.raw(&self.owner);
+        w.str(&self.repo);
+        w.str(&self.run);
+        w.u64(self.seq);
+        w.str(&self.commit);
+        w.str(&self.workflow);
+        w.str(&self.job);
+        w.str(&self.conclusion);
+        w.u64(self.started);
+        w.u64(self.finished);
+        w.bool(self.deleted);
+        w.u64(self.outputs.len() as u64);
+        for o in &self.outputs {
+            w.str(&o.name);
+            w.u8(match o.kind {
+                OutputKind::Log => 0,
+                OutputKind::Artifact => 1,
+            });
+            w.str(&o.oid);
+            w.u64(o.size);
+        }
+        w.raw(&self.signer);
+        w.buf
+    }
+
+    pub fn sign(mut self, key: &dyn KeySigner) -> RunRecord {
+        self.signer = key.public();
+        let mut m = RUN_CONTEXT.to_vec();
+        m.extend_from_slice(&self.body());
+        self.sig = key.sign(&m);
+        self
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut b = self.body();
+        b.extend_from_slice(&self.sig);
+        b
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<RunRecord> {
+        let mut r = Reader::new(bytes);
+        if r.raw(4).ok()? != RUN_MAGIC {
+            return None;
+        }
+        let owner = r.hash().ok()?;
+        let repo = r.string().ok()?;
+        let run = r.string().ok()?;
+        let seq = r.u64().ok()?;
+        let commit = r.string().ok()?;
+        let workflow = r.string().ok()?;
+        let job = r.string().ok()?;
+        let conclusion = r.string().ok()?;
+        let started = r.u64().ok()?;
+        let finished = r.u64().ok()?;
+        let deleted = r.bool().ok()?;
+        let n = r.count(16).ok()?;
+        if n > MOST_OUTPUTS {
+            return None;
+        }
+        let mut outputs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let name = r.string().ok()?;
+            let kind = match r.u8().ok()? {
+                0 => OutputKind::Log,
+                1 => OutputKind::Artifact,
+                _ => return None,
+            };
+            let oid = r.string().ok()?;
+            let size = r.u64().ok()?;
+            outputs.push(Output { name, kind, oid, size });
+        }
+        let signer = r.hash().ok()?;
+        let sig: [u8; 64] = r.raw(64).ok()?.try_into().ok()?;
+        if !r.done() {
+            return None;
+        }
+        let rec = RunRecord {
+            owner,
+            repo,
+            run,
+            seq,
+            commit,
+            workflow,
+            job,
+            conclusion,
+            started,
+            finished,
+            deleted,
+            outputs,
+            signer,
+            sig,
+        };
+        (rec.encode() == bytes).then_some(rec)
+    }
+
+    pub fn valid(&self, owner: &Key, repo: &str, signers: &Signers) -> bool {
+        let mut m = RUN_CONTEXT.to_vec();
+        m.extend_from_slice(&self.body());
+        let text = |s: &str| s.len() <= MOST_RUN_TEXT && !s.chars().any(|c| c.is_control());
+        let mut names = BTreeSet::new();
+        self.owner == *owner
+            && self.repo == repo
+            && repo_ok(repo.as_bytes())
+            && run_id_ok(&self.run)
+            && self.seq > 0
+            && (self.commit.is_empty() || oid_ok(&self.commit))
+            && text(&self.workflow)
+            && text(&self.job)
+            && matches!(self.conclusion.as_str(), "success" | "failure" | "cancelled" | "unknown")
+            && (!self.deleted || self.outputs.is_empty())
+            && self.outputs.iter().all(|o| {
+                output_name_ok(&o.name)
+                    && names.insert(o.name.as_str())
+                    && commonty_git_core::lfs::oid_ok(o.oid.as_bytes())
+            })
+            && signers.accepts(&self.signer)
+            && verify(&self.signer, &m, &self.sig)
+    }
+}
+
+// The runs a set of records says, by run id: for each, the record with the
+// highest seq (then id) that is valid
+pub fn newest_runs(all: Vec<(Id, RunRecord)>) -> BTreeMap<String, (Id, RunRecord)> {
+    let mut out: BTreeMap<String, (Id, RunRecord)> = BTreeMap::new();
+    for (id, r) in all {
+        let newer = out.get(&r.run).is_none_or(|(oid, o)| (r.seq, id) > (o.seq, *oid));
+        if newer {
+            out.insert(r.run.clone(), (id, r));
+        }
+    }
+    out
 }
 
 // the shape of a username (accounts.md): 2 to 39 of a-z, 0-9 and '-'. Who

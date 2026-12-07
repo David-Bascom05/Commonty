@@ -135,8 +135,54 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
             Ok(Reply::Json(Value::Null))
         }),
+        Request::GitRuns { repo } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            let runs = crate::ci::runs(c, &repo)?;
+            Ok(Reply::Json(Value::Array(
+                runs.values().filter(|r| !r.deleted).map(run_card).collect(),
+            )))
+        }),
+        Request::GitRunOutput { repo, run: id, name } => {
+            let dest = scratch(local, "ci")?;
+            let r = run(with, |c| crate::ci::read(c, &repo, &id, &name, &dest));
+            let size = match r {
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e);
+                }
+            };
+            Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
+        }
+        Request::GitRunDelete { repo, run: id } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            crate::ci::delete(c, &repo, &id, &fresh)?;
+            Ok(Reply::Json(Value::Null))
+        }),
         _ => Err("not a git request".into()),
     }
+}
+
+fn run_card(r: &crate::record::RunRecord) -> Value {
+    json!({
+        "run": r.run,
+        "commit": r.commit,
+        "workflow": r.workflow,
+        "job": r.job,
+        "conclusion": r.conclusion,
+        "started": r.started,
+        "finished": r.finished,
+        "outputs": r.outputs.iter().map(|o| json!({
+            "name": o.name,
+            "kind": match o.kind {
+                crate::record::OutputKind::Log => "log",
+                crate::record::OutputKind::Artifact => "artifact",
+            },
+            "size": o.size,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -> Result<Reply, String> {

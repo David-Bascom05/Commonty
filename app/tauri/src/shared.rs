@@ -321,13 +321,14 @@ impl Device {
             Request::GitRepos => return self.shared_git_route(&hex::encode(record), commonty_git::app::Action::Repos).map(Reply::Json),
             Request::GitList { repo } | Request::GitFetch { repo, .. } | Request::GitPush { repo, .. }
             | Request::GitLfsUpload { repo, .. } | Request::GitLfsDownload { repo, .. } | Request::GitPublic { repo }
-            | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo } => repo,
+            | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo }
+            | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. } => repo,
             _ => return Err("not a shared Git request".into()),
         };
         let need = match &request {
             Request::GitDelete { .. } => Rung::Owner,
             Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } => Rung::Manage,
-            Request::GitPush { .. } | Request::GitLfsUpload { .. } => Rung::Write,
+            Request::GitPush { .. } | Request::GitLfsUpload { .. } | Request::GitRunDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(&request, Request::GitPublic { .. } | Request::GitPrivate { .. }) {

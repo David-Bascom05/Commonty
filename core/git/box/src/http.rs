@@ -46,6 +46,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/commit/{id}", get(commit))
         .route("/api/v1/repos/{owner}/{repo}/last", get(last))
         .route("/api/v1/repos/{owner}/{repo}/paths", get(paths))
+        .route("/api/v1/repos/{owner}/{repo}/runs", get(runs))
         .route("/_/{*file}", get(site_file))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
         .route("/api/v1/search/repos", get(search_repos))
@@ -133,6 +134,43 @@ async fn repo_card(State(app): State<App>, Path((o, r)): Path<(String, String)>)
         Ok(e) => json_out(StatusCode::OK, serde_json::to_value(&e.card).unwrap_or(Value::Null)),
         Err(x) => x,
     }
+}
+
+// The repository's CI runs, newest first (docs/design/ci.md, Logs): each
+// output with where it is read, once this box has checked its bytes
+async fn runs(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let base = format!("{}/{}/{}.git/info/lfs/objects", app.public_url, e.card.owner, e.card.name);
+    let out: Vec<Value> = e
+        .runs
+        .iter()
+        .map(|run| {
+            json!({
+                "run": run.run,
+                "commit": run.commit,
+                "workflow": run.workflow,
+                "job": run.job,
+                "conclusion": run.conclusion,
+                "started": run.started,
+                "finished": run.finished,
+                "outputs": run.outputs.iter().map(|x| json!({
+                    "name": x.name,
+                    "kind": match x.kind {
+                        commonty_git::record::OutputKind::Log => "log",
+                        commonty_git::record::OutputKind::Artifact => "artifact",
+                    },
+                    "oid": x.oid,
+                    "size": x.size,
+                    // only what this box found whole is offered
+                    "url": e.lfs.contains_key(&x.oid).then(|| format!("{base}/{}", x.oid)),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json_out(StatusCode::OK, json!({ "schema": 1, "runs": out }))
 }
 
 fn ref_infos(repo: &Repo, e: &Entry, prefix: &str) -> Result<Vec<RefInfo>, Error> {
