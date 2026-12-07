@@ -189,7 +189,10 @@ pub struct Dispatch<'a> {
 
 /// The jobs `event` makes, from the workflow files at its commit; queued.
 /// Invalid workflows come back with why, as GitHub lists them.
-pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue: &Queue) -> Result<(Vec<JobSpec>, Vec<(String, String)>), String> {
+/// The jobs queued, and the workflows that could not be read with why
+pub type Dispatched = (Vec<JobSpec>, Vec<(String, String)>);
+
+pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue: &Queue) -> Result<Dispatched, String> {
     let run_id = d.now * 1000 + (u64::from(event.sha.as_bytes()[0]) % 1000);
     let facts = Facts {
         repo: d.repo,
