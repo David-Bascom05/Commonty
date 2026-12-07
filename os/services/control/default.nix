@@ -1,5 +1,7 @@
 # Cooperative placement agent. Repository-defined contracts are installed in
 # the signed OS closure. Control messages never supply commands or credentials.
+# The box joins by a code it shows on its screen (docs/design/os.md, Joining);
+# nothing reaches it from outside.
 {
   config,
   lib,
@@ -15,8 +17,6 @@ let
     contracts = cfg.contracts;
     capabilities = lib.sort builtins.lessThan (lib.unique cfg.capabilities);
     architecture = pkgs.stdenv.hostPlatform.parsed.cpu.name;
-    authority_key = config.commonty.fleet.usersNamesKey;
-    pair_endpoint = cfg.pairEndpoint;
   };
   settings = pkgs.writeText "commonty-control.json" (builtins.toJSON installed);
   contracts = pkgs.writeText "commonty-control-contracts.json" (builtins.toJSON cfg.contracts);
@@ -53,11 +53,6 @@ in
       default = [ ];
       description = "Installed image/device capability catalog, authenticated by the signed OS release.";
     };
-    pairEndpoint = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Dedicated HTTPS per-box /v1/enroll endpoint routed to loopback port 9142; app uses isolated Tor transport.";
-    };
     tunnelTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -74,10 +69,6 @@ in
   };
   config = lib.mkIf cfg.enable {
     assertions = [
-      {
-        assertion = config.commonty.fleet.usersNamesKey != null;
-        message = "Control and physical pairing require the pinned users authority key.";
-      }
       {
         assertion = cfg.contracts != [ ];
         message = "Control requires at least one repository-defined installed service contract.";
@@ -101,15 +92,28 @@ in
     ];
     environment.etc."commonty-control/config.json".source = settings;
     environment.etc."commonty-control/contracts.json".source = contracts;
+    # the code to add this box, on the console's login screen
+    environment.etc."issue.d/commonty-pair.issue".source = "/run/commonty-control/pair.issue";
+    systemd.paths.commonty-control-screen = {
+      wantedBy = [ "multi-user.target" ];
+      pathConfig.PathChanged = "/run/commonty-control/pair.issue";
+    };
+    systemd.services.commonty-control-screen = {
+      description = "Show the code to add this box";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.util-linux}/bin/agetty --reload";
+      };
+    };
     systemd.tmpfiles.rules = [ "d ${cfg.stateDir} 0700 root root -" ];
     systemd.services = lib.mkMerge [
       (builtins.listToAttrs (
         map (c: {
           name = unit c.adapter;
           value = {
-            # Storage stays boot-enabled for owner downloads and repair. Other
-            # services recover their durable placement when the agent starts.
-            wantedBy = lib.mkIf (c.adapter != "Storage") (lib.mkForce [ ]);
+            # Storage and mail are essential: they start at boot whatever the
+            # agent does. Git waits for its placement.
+            wantedBy = lib.mkIf (c.adapter == "PublicGit") (lib.mkForce [ ]);
             serviceConfig = {
               MemoryMax = c.resources.memory_bytes;
               CPUQuota = "${toString ((c.resources.cpu_millis + 9) / 10)}%";
@@ -132,6 +136,8 @@ in
           unitConfig.RequiresMountsFor = [ cfg.stateDir ];
           path = [ pkgs.systemd ];
           serviceConfig = {
+            RuntimeDirectory = "commonty-control";
+            RuntimeDirectoryPreserve = true;
             # Journal initialization is an explicit authenticated provisioning step.
             # Losing it must not silently reset replay protection on service restart.
             ExecStart = "${lib.getExe cfg.package} run ${settings} ${cfg.stateDir}/journal.json %d/box-key";
@@ -164,50 +170,6 @@ in
             LockPersonality = true;
             MemoryDenyWriteExecute = true;
             CapabilityBoundingSet = "";
-          };
-        };
-        commonty-control-pair = lib.mkIf (cfg.pairEndpoint != null || has "Ci") {
-          description = "Box enrollment and encrypted job gateway";
-          wantedBy = [ "multi-user.target" ];
-          after = [
-            "systemd-tmpfiles-setup.service"
-          ]
-          ++ lib.optional (has "Ci") "commonty-ci-transport.service";
-          requires = lib.optional (has "Ci") "commonty-ci-transport.service";
-          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
-          serviceConfig = {
-            ExecStart = "${lib.getExe cfg.package} pair-serve ${settings} ${cfg.stateDir}/pairing.json %d/box-key";
-            LoadCredential = [ "box-key:${cfg.keyFile}" ];
-            Restart = "on-failure";
-            UMask = "0077";
-            MemoryMax = "512M";
-            CPUQuota = "100%";
-            ProtectSystem = "strict";
-            ProtectHome = true;
-            ReadWritePaths = [
-              cfg.stateDir
-            ]
-            ++ lib.optionals (has "Ci") [
-              (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/data/ci" config)
-              (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
-              "/run/commonty-ci"
-            ];
-            PrivateDevices = true;
-            PrivateTmp = true;
-            NoNewPrivileges = true;
-            CapabilityBoundingSet = "";
-          };
-        };
-        commonty-control-pair-console = lib.mkIf (cfg.pairEndpoint != null) {
-          description = "Show physical pairing secret on this box's console";
-          path = [ pkgs.qrencode ];
-          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
-          serviceConfig = {
-            Type = "oneshot";
-            ExecStart = "${lib.getExe cfg.package} pair-console ${settings} ${cfg.stateDir}/pairing.json %d/box-key";
-            LoadCredential = [ "box-key:${cfg.keyFile}" ];
-            UMask = "0077";
-            StandardOutput = "null";
           };
         };
         commonty-control-tunnel = lib.mkIf (cfg.tunnelTokenFile != null) {

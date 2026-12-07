@@ -232,6 +232,7 @@ impl Engine {
                             "known": engine.state.nodes.values().any(|n| n.key == req.subject),
                             "owner_key": joined.map(|j| j.owner_key.clone()),
                             "lifecycle": joined.map(|j| j.lifecycle),
+                            "joined_at": joined.map(|j| j.joined_at),
                         })).map_err(|e| e.to_string())?
                     }
                     // a member's device claims the code a box shows

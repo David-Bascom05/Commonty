@@ -72,6 +72,8 @@ fn call(config: &Config, operation: &str, payload: String, key: &SigningKey) -> 
 /// Where the code to add this box is shown: the console's login screen
 /// (os/services/control, issue.d) reads it.
 pub const SCREEN: &str = "/run/commonty-control/pair.issue";
+/// Where the CI executor reads this box's owner key (core/ci/executor, adapter.rs).
+pub const CI_OWNER: &str = "/var/lib/commonty-ci-private/owner-key";
 fn show(text: &str) {
     if let Err(e) = fs::write(SCREEN, text) {
         eprintln!("cannot show the code on the screen: {e}");
@@ -90,8 +92,22 @@ pub fn refresh(
         joined: bool,
         #[serde(default)]
         known: bool,
+        owner_key: Option<String>,
+        lifecycle: Option<commonty_control_worker::fleet::Lifecycle>,
+        joined_at: Option<u64>,
     }
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
+    // the box's owner, for CI: a private job's permit is signed with this
+    // key; cleared when the box is not an active joined box
+    let owner = match (&status.owner_key, status.lifecycle, status.joined_at) {
+        (Some(k), Some(commonty_control_worker::fleet::Lifecycle::Active), Some(at)) => {
+            serde_json::json!({ "key": k, "version": at }).to_string()
+        }
+        _ => String::new(),
+    };
+    if Path::new(CI_OWNER).parent().is_some_and(|d| d.is_dir()) {
+        commonty_control_agent::save_value(Path::new(CI_OWNER), &serde_json::from_str::<serde_json::Value>(&owner).unwrap_or(serde_json::Value::Null))?;
+    }
     if !status.joined && !status.known {
         #[derive(serde::Deserialize)]
         struct Code {
