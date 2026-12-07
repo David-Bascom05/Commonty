@@ -129,6 +129,7 @@ let
       find / -xdev -path /nix -prune -o -name __pycache__ -type d -prune -exec find {} -delete \;
       find /var/lib/systemd/random-seed /var/cache/ldconfig/aux-cache -delete 2>/dev/null || true
       : > /etc/machine-id
+      ln -sf /etc/machine-id /var/lib/dbus/machine-id
       # the root as a read-only squashfs with every time zeroed
       mkdir -p $out
       env -u SOURCE_DATE_EPOCH ${pkgs.squashfsTools}/bin/mksquashfs / $out/root.sqfs -one-file-system -no-progress -comp zstd \
