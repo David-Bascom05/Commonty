@@ -54,6 +54,9 @@ in {
       import os
       os.unlink(path)
       with open(path, 'w') as out: json.dump(config, out)
+      # the unit preStart runs under UMask 0077: the attempt unit (the CI
+      # user) reads this config, as it reads the store's copy on a real box
+      os.chmod(path, 0o644)
       os.makedirs('/var/lib/commonty-ci-private', exist_ok=True)
       with open('/var/lib/commonty-ci-private/owner-key', 'w') as out: json.dump(dict(key='${owner}', version=1, box_epoch=2, at=int(__import__('time').time())), out)
       PY
