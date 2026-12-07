@@ -105,6 +105,10 @@ impl Installed {
             "-monitor",
             "none",
             "-no-reboot",
+            // the guest's boot messages (kernel and systemd, no job output)
+            // into this unit's journal, to tell a slow boot from a stuck one
+            "-serial",
+            "stdio",
         ]);
         let accelerator = match self.host_os {
             Os::Linux => "kvm",

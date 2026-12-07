@@ -12,6 +12,8 @@ in {
   boot.loader.grub.device = "/dev/vda";
   boot.initrd.availableKernelModules = [ "virtio_pci" "virtio_blk" "virtio_console" ];
   boot.kernelModules = [ "qemu_fw_cfg" ];
+  # boot messages on the serial line the executor passes to its journal
+  boot.kernelParams = [ "console=ttyS0" ];
   boot.growPartition = true;
   fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "ext4"; autoResize = true; };
   swapDevices = [ ];
