@@ -213,7 +213,7 @@ impl Device {
     fn joined_box(&self, control: &Control, a: &Added) -> Result<JoinedBox, String> {
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
         let (k, public) = seed_signer(&seed);
-        let sign = |m: &[u8]| k.sign(m).to_bytes();
+        let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
         let v: serde_json::Value = serde_json::from_str(&control.call(&sign, &public, "box-status",
             serde_json::to_string(&a.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
         Ok(JoinedBox {
@@ -243,7 +243,7 @@ impl Device {
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
         let (k, public) = seed_signer(&seed);
-        let sign = |m: &[u8]| k.sign(m).to_bytes();
+        let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
         control.call(&sign, &public, "box-owner",
             serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
         self.joined_box(&control, &a)
