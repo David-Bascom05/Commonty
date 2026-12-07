@@ -501,6 +501,8 @@ in
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  # the Ubuntu image's root and engine wrapper, on a plain machine
+  ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
   # the same job in the Ubuntu image
   ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
   # the runner images, built
