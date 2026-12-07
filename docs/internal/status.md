@@ -7,7 +7,10 @@ The design is in [../design/os.md](../design/os.md).
 One box, `home1` (an Acer laptop with a USB network adapter, SHA-1 boot
 measurements only): installed from the installer, Secure Boot with its own keys,
 enrolled with the live unlock service by signatures from the offline spare key,
-and restarted unattended from both halves.
+and restarted unattended from both halves. It runs box OS release 0.12
+(`v0.12`, 2026-12-07).
+
+Passkeys, end to end on a real Android phone with app 0.6 (2026-12-07).
 
 ## Proven in virtual machines
 
@@ -44,6 +47,14 @@ on an ordinary machine:
 
 The unlock service is live at `fleet.json`'s `unlockUrl`. It accepts orders signed
 by either admin key and refuses others.
+
+Deployed 2026-12-07:
+
+- Box OS release 0.12 (`v0.12`), the newest in `os.json`: home1 runs it.
+- App 0.6 (`app-v0.6`), named by `app.json`: Linux (AppImage, deb), Windows
+  (exe, msi), both Macs (Apple silicon and Intel) and Android (APK).
+- Storage, users and alerts Workers redeployed with storage for every member
+  and box discovery. Organisations and MLS are compiled out.
 
 Deployed 2026-12-04 (from ed3f4ad):
 

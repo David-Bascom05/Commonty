@@ -262,7 +262,7 @@ in
         ExecStartPre = [
           # the key is made by the server's own user, then vouched for by the TPM
           "${cfg.package}/bin/commonty-storage-box key"
-          "+${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe bind}"
+          "+${config.commonty.tpm.run} ${lib.getExe bind}"
         ];
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
         User = "commonty-storage";

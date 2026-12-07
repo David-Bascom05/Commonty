@@ -20,7 +20,11 @@ awk '/^MemTotal:/ {print "memory " $2 * 1024}' /proc/meminfo
 # the module a device's driver is in; a driver built into the kernel has none
 driver() {
   [ -e "$1/driver/module" ] || return 0
-  basename "$(readlink -f "$1/driver/module")"
+  m=$(readlink -f "$1/driver/module")
+  # a built-in driver (pcieportdrv) can have /sys/module/<name> too; only a
+  # loadable one has initstate
+  [ -e "$m/initstate" ] || return 0
+  basename "$m"
 }
 for n in /sys/class/net/*; do
   [ -e "$n/device" ] || continue
