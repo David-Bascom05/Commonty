@@ -32,8 +32,8 @@ fn field(text: &str, lo: u32, hi: u32, names: &[&str], offset: u32) -> Result<(u
         let (range, step) = match part.split_once('/') {
             Some((r, s)) => {
                 let s: u32 = s.parse().map_err(|_| format!("bad step: {part}"))?;
-                if s == 0 {
-                    return Err("a step of 0".into());
+                if s == 0 || s > hi {
+                    return Err(format!("bad step: {part}"));
                 }
                 (r, s)
             }
@@ -49,15 +49,18 @@ fn field(text: &str, lo: u32, hi: u32, names: &[&str], offset: u32) -> Result<(u
             (a, if step > 1 { hi } else { a })
         };
         // 7 is Sunday too
-        let (a, b) = if hi == 6 { (a.min(7), b.min(7)) } else { (a, b) };
-        if a < lo || b > hi.max(if hi == 6 { 7 } else { hi }) || a > b {
+        let top = if hi == 6 { 7 } else { hi };
+        if a < lo || b > top || a > b {
             return Err(format!("out of range: {part}"));
         }
         let mut v = a;
         while v <= b {
             let bit = if hi == 6 && v == 7 { 0 } else { v };
             bits |= 1 << bit;
-            v += step;
+            match v.checked_add(step) {
+                Some(n) => v = n,
+                None => break,
+            }
         }
     }
     Ok((bits, star))
@@ -172,11 +175,43 @@ mod tests {
         assert!(Cron::parse("0 0 30 2 *").unwrap().next(MONDAY).is_none());
     }
 
+    // no input panics or hangs: random lines over cron's own alphabet
+    #[test]
+    fn any_line_is_parsed_or_refused() {
+        let alphabet: Vec<char> = "0123456789*/-, abcdefghijklmnopqrstuvwxyzJANMONSUN".chars().collect();
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..20_000 {
+            let len = (next() % 40) as usize;
+            let line: String = (0..len).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect();
+            if let Ok(c) = Cron::parse(&line) {
+                let _ = c.fires(next() % 4_000_000_000);
+            }
+            let numbers: Vec<String> = (0..5)
+                .map(|_| match next() % 4 {
+                    0 => "*".into(),
+                    1 => format!("{}", next() % 100),
+                    2 => format!("{}-{}/{}", next() % 70, next() % 70, next()),
+                    _ => format!("*/{}", next() as u32),
+                })
+                .collect();
+            let _ = Cron::parse(&numbers.join(" "));
+        }
+    }
+
     #[test]
     fn refused() {
         for bad in ["* * * *", "60 * * * *", "* * * * *", "*/2 * * * *", "0 24 * * *", "0 0 0 * *", "a b c d e", "0 0 * 13 *", "5-1 * * * *"] {
             assert!(Cron::parse(bad).is_err(), "{bad}");
         }
+        assert!(Cron::parse("0-59/4294967295 * * * *").is_err());
+        assert!(Cron::parse("0-59/60 * * * *").is_err());
+        assert!(Cron::parse("0 0 * * 9").is_err());
         assert!(Cron::parse("*/5 * * * *").is_ok());
         assert!(Cron::parse("0,30 * * * *").is_ok());
     }
