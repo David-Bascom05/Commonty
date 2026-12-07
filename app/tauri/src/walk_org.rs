@@ -220,7 +220,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=document.querySelector('.frow .fname')?.textContent === 'Design' && document.querySelectorAll('.frow').length === 1"),
     ("SpaceFolder", "__w.click('.frow', 'Design')", "=document.querySelector('.frow .fname')?.textContent === 'overview.txt'"),
     ("SpaceFile", "__w.click('.frow', 'overview.txt')", "=document.querySelector('.viewer .page')?.textContent === \"Acme's private design\""),
-    ("SpaceFileBack", "__w.click('c-header .home')", ".files-page"),
+    ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
      "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && Boolean(document.querySelector('.git-home .head a.gbtn'))"),
     ("SpaceSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)",
