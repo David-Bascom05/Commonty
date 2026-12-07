@@ -55,6 +55,9 @@ pub struct StartPermit {
     pub assignment: u64,
     pub execute: bool,
     pub input: String,
+    /// filled by the controller: start_scope(assignment, input)
+    #[serde(default)]
+    pub scope: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -350,6 +353,7 @@ impl Engine {
                         authority::member(accounts, &account, &req.subject, Purpose::JobSubmit, now)?;
                         engine.eligible(job, now)?;
                         permit.execute = req.operation == "start";
+                        permit.scope = crate::protocol::start_scope(job, &permit.input)?;
                         if permit.execute
                             && engine.quota.start(&quota::hold_id(&job.job, job.attempt), now)? != job.budget_minutes
                         {

@@ -206,6 +206,7 @@ fn permit(
         assignment: a.id,
         execute: operation != "start",
         input,
+        scope: String::new(),
     };
     let r = request(
         c,
@@ -442,6 +443,7 @@ fn a_box_taken_out_cannot_start_its_job() {
         assignment: assignment.id,
         execute: true,
         input: hash(99),
+        scope: String::new(),
     };
     let req = request(&c, &nonce, "start", serde_json::to_string(&permit).unwrap(), 101);
     assert!(e.client(&c, &req, accounts(), "home", 101, &key(1)).is_err());

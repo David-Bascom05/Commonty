@@ -80,7 +80,9 @@ fn fixture_data(
     // box learned when it joined
     let owner = SigningKey::from_bytes(&[4; 32]);
     let controller = SigningKey::from_bytes(&[5; 32]);
-    let permit_with = |signer: &SigningKey, operation: &str| {
+    let scope = commonty_control_worker::protocol::start_scope(&assignment, &digest(&bytes)).unwrap();
+    let box9 = hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes());
+    let permit_for = |signer: &SigningKey, operation: &str, target: &str, sequence: u64| {
         Envelope {
             fleet: hex::encode([6; 32]),
             audience: assignment.subject.clone(),
@@ -93,6 +95,10 @@ fn fixture_data(
                 execute: true,
                 assignment: assignment.id,
                 input: digest(&bytes),
+                scope: scope.clone(),
+                target: Some(target.into()),
+                box_epoch: Some(assignment.box_epoch),
+                sequence: Some(sequence),
             })
             .unwrap(),
             signature: String::new(),
@@ -100,6 +106,7 @@ fn fixture_data(
         .sign(signer)
         .unwrap()
     };
+    let permit_with = |signer: &SigningKey, operation: &str| permit_for(signer, operation, &box9, 7);
     let permit = permit_with(&owner, "owner-direct");
     let grant = sign_grant(
         &Grant {
@@ -134,8 +141,11 @@ fn fixture_data(
     assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, Some("cd".repeat(32)), 115).is_err());
     assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, None, 115).is_err());
     // the controller places public jobs only: its permit cannot run private code
-    let placed = Evidence { permit: permit_with(&controller, "client-v2"), input: signed, grant };
-    assert!(AuthorizedInput::verify(&placed, &assignment, &pins, owner_key, 115).is_err());
+    let placed = Evidence { permit: permit_with(&controller, "client-v2"), input: signed.clone(), grant: grant.clone() };
+    assert!(AuthorizedInput::verify(&placed, &assignment, &pins, owner_key.clone(), 115).is_err());
+    // an owner permit for another box does not run here
+    let elsewhere = Evidence { permit: permit_for(&owner, "owner-direct", &"ab".repeat(32), 7), input: signed, grant };
+    assert!(AuthorizedInput::verify(&elsewhere, &assignment, &pins, owner_key, 115).is_err());
     (authorized, key, evidence, assignment, pins, manifest)
 }
 
@@ -391,7 +401,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     delivery.stage.manifest[0] ^= 1;
     let sealed = wire::seal(&delivery, &key, &public, &pins, Some(&owner_hex()), 115).unwrap();
     std::fs::create_dir_all(&config.private_dir).unwrap();
-    std::fs::write(config.private_dir.join("owner-key"), owner_hex()).unwrap();
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1 }).to_string()).unwrap();
     // A valid signed grant alone does not create an unplaced transfer inbox.
     assert!(transport::stage(&config, &sealed, 115).is_err());
     let req = adapter::Request {
@@ -529,4 +539,52 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
 // the box's owner in these tests (key 4), whose key the box keeps once joined
 fn owner_hex() -> String {
     hex::encode(SigningKey::from_bytes(&[4; 32]).verifying_key().as_bytes())
+}
+
+#[test]
+fn an_owner_permit_is_taken_once_and_only_while_the_box_has_that_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = commonty_ci_executor::adapter::Config {
+        spool: dir.path().join("spool"),
+        private_dir: dir.path().join("private"),
+        runtime: dir.path().join("runtime"),
+        target_key: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
+        start_pins: Pins {
+            fleet: "66".repeat(32),
+            controller: "77".repeat(32),
+            controller_epoch: 1,
+            target: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
+        },
+        installed: commonty_ci_executor::vm::Installed {
+            qemu: "/nonexistent".into(),
+            qemu_img: "/nonexistent".into(),
+            images: std::collections::BTreeMap::new(),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        },
+        systemd_run: "/nonexistent".into(),
+        systemctl: "/nonexistent".into(),
+        executable: "/nonexistent".into(),
+        user: "ci".into(),
+    };
+    std::fs::create_dir_all(&config.private_dir).unwrap();
+    // no owner: the box has not joined, or has left
+    assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
+    std::fs::write(config.private_dir.join("owner-key"), serde_json::json!({ "key": owner_hex(), "version": 1 }).to_string()).unwrap();
+    assert_eq!(commonty_ci_executor::adapter::owner_key(&config), Some(owner_hex()));
+    use commonty_ci_executor::adapter::take_owner_sequence as take;
+    take(&config, 5, "attempt-a").unwrap();
+    // the same permit again, for the same attempt: a retried delivery
+    take(&config, 5, "attempt-a").unwrap();
+    // replayed for another attempt, or an older one: refused
+    assert!(take(&config, 5, "attempt-b").is_err());
+    assert!(take(&config, 4, "attempt-c").is_err());
+    take(&config, 6, "attempt-b").unwrap();
+    // the agent clears the key when the box leaves or its owner is banned
+    std::fs::write(config.private_dir.join("owner-key"), "").unwrap();
+    assert_eq!(commonty_ci_executor::adapter::owner_key(&config), None);
 }

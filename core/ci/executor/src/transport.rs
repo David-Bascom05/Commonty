@@ -112,6 +112,9 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         adapter::owner_key(config).as_deref(),
         now,
     )?;
+    if let Some(sequence) = authorized.owner_sequence() {
+        adapter::take_owner_sequence(config, sequence, &adapter::id(&delivery.assignment))?;
+    }
     config.installed.image(authorized.input())?;
     let input = authorized.input();
     let id = adapter::id(a);

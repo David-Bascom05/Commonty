@@ -34,6 +34,17 @@ pub struct Permit {
     pub assignment: u64,
     pub execute: bool,
     pub input: String,
+    /// start_scope(assignment, input): the whole assignment (box, epoch,
+    /// grants, budget) under the permit's signature
+    pub scope: String,
+    /// owner permits only: the box it is for, its epoch, and a number the
+    /// box never takes twice (replay)
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub box_epoch: Option<u64>,
+    #[serde(default)]
+    pub sequence: Option<u64>,
 }
 
 fn key(text: &str) -> Result<[u8; 32], String> {
@@ -51,8 +62,14 @@ pub struct Checked {
     pub(crate) input_digest: String,
     pub(crate) grant_digest: String,
     expires: u64,
+    owner_sequence: Option<u64>,
 }
 impl Checked {
+    /// An owner permit's number: the executor refuses one it has taken
+    /// before for another attempt.
+    pub fn owner_sequence(&self) -> Option<u64> {
+        self.owner_sequence
+    }
     pub fn input(&self) -> &Input {
         &self.input
     }
@@ -129,7 +146,24 @@ pub fn verify_preparation(
     {
         return Err("CI start permit input or assignment mismatch".into());
     }
-    start_scope(assignment, &input_digest)?;
+    if permit.scope != start_scope(assignment, &input_digest)? {
+        return Err("CI start permit names another assignment".into());
+    }
+    let owner_sequence = if by_owner {
+        if permit.target.as_deref() != Some(pins.target.as_str())
+            || permit.box_epoch != Some(assignment.box_epoch)
+            || permit.sequence.is_none()
+        {
+            return Err("owner permit is for another box or epoch".into());
+        }
+        permit.sequence
+    } else {
+        // the controller places public jobs on any box: its grant, nothing else
+        if assignment.grants != [commonty_control_worker::authority::public_grant()] {
+            return Err("controller permit carries a grant other than public CI".into());
+        }
+        None
+    };
     // Private code, deploys and secrets run only on the owner's hardware:
     // only a permit the box's owner signed says this box is theirs.
     let placement = commonty_ci_core::Placement {
@@ -170,5 +204,6 @@ pub fn verify_preparation(
         grant,
         input_digest,
         grant_digest: digest(&serde_json::to_vec(&evidence.grant).map_err(|e| e.to_string())?),
+        owner_sequence,
     })
 }

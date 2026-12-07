@@ -55,7 +55,7 @@ in {
       os.unlink(path)
       with open(path, 'w') as out: json.dump(config, out)
       os.makedirs('/var/lib/commonty-ci-private', exist_ok=True)
-      with open('/var/lib/commonty-ci-private/owner-key', 'w') as out: out.write('${owner}')
+      with open('/var/lib/commonty-ci-private/owner-key', 'w') as out: json.dump(dict(key='${owner}', version=1), out)
       PY
     '';
   };

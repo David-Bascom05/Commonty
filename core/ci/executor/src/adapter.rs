@@ -353,10 +353,39 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
     })
 }
 
-/// The key of this box's owner, which the control agent writes once the box
-/// has joined: a private job's permit must be signed with it.
+/// The key of this box's owner and its version (when the box joined), which
+/// the control agent writes once the box has joined and clears when it
+/// leaves: a private job's permit must be signed with it.
 pub fn owner_key(config: &Config) -> Option<String> {
-    let text = std::fs::read_to_string(config.private_dir.join("owner-key")).ok()?;
-    let key = text.trim().to_string();
-    commonty_control_worker::protocol::reference(&key).then_some(key)
+    #[derive(serde::Deserialize)]
+    struct Owner {
+        key: String,
+        #[allow(dead_code)]
+        version: u64,
+    }
+    let owner: Owner = serde_json::from_slice(&std::fs::read(config.private_dir.join("owner-key")).ok()?).ok()?;
+    commonty_control_worker::protocol::reference(&owner.key).then_some(owner.key)
+}
+
+/// An owner permit's number is taken once: a higher one, or the same one again
+/// for the same attempt (a retried delivery or the start after it).
+pub fn take_owner_sequence(config: &Config, sequence: u64, attempt: &str) -> Result<(), String> {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Seen {
+        sequence: u64,
+        attempt: String,
+    }
+    let path = config.private_dir.join("owner-sequence");
+    let _lock = {
+        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock")).map_err(|e| e.to_string())?;
+        fs2::FileExt::lock_exclusive(&f).map_err(|e| e.to_string())?;
+        f
+    };
+    if let Ok(bytes) = std::fs::read(&path) {
+        let seen: Seen = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if sequence < seen.sequence || (sequence == seen.sequence && seen.attempt != attempt) {
+            return Err("owner permit was already used".into());
+        }
+    }
+    crate::atomic_write(&path, &serde_json::to_vec(&Seen { sequence, attempt: attempt.into() }).map_err(|e| e.to_string())?)
 }

@@ -77,6 +77,7 @@ pub struct AuthorizedInput {
     grant: Grant,
     input_digest: String,
     grant_digest: String,
+    owner_sequence: Option<u64>,
 }
 
 impl AuthorizedInput {
@@ -113,10 +114,15 @@ impl AuthorizedInput {
             grant: checked.grant().clone(),
             input_digest: checked.input_digest().into(),
             grant_digest: checked.grant_digest().into(),
+            owner_sequence: checked.owner_sequence(),
         })
     }
     pub fn input(&self) -> &Input {
         &self.input
+    }
+    /// An owner permit's number, taken once by the executor (adapter.rs).
+    pub fn owner_sequence(&self) -> Option<u64> {
+        self.owner_sequence
     }
 }
 

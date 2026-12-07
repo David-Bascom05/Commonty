@@ -513,24 +513,6 @@ inductive policy.Refused where
 | Deadline : policy.Refused
 | Purged : policy.Refused
 
-/-- [commonty_accounts_core::quota::Mint]
-    Source: 'core/accounts/core/src/quota.rs', lines 6:0-6:54
-    Visibility: public -/
-structure quota.Mint where
-  sequence : Std.U64
-  issued : Std.U64
-
-/-- [commonty_accounts_core::quota::Refused]
-    Source: 'core/accounts/core/src/quota.rs', lines 8:0-8:71
-    Visibility: public -/
-@[discriminant isize]
-inductive quota.Refused where
-| Sequence : quota.Refused
-| Capacity : quota.Refused
-| Overflow : quota.Refused
-| Amount : quota.Refused
-| AlreadyFinal : quota.Refused
-
 /-- [commonty_accounts_core::signin::AskCount]
     Source: 'core/accounts/core/src/signin.rs', lines 69:0-72:1
     Visibility: public -/

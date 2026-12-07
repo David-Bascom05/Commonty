@@ -28,6 +28,8 @@ pub const CODES_PER_NETWORK: usize = 16;
 pub const BOXES_PER_ACCOUNT: usize = 16;
 pub const BOXES_MAX: usize = 4096;
 pub const SEALED_MAX: usize = 64;
+/// How often every failing account is checked against every box again.
+pub const SWEEP_SECONDS: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lifecycle {
@@ -94,6 +96,14 @@ pub struct Registry {
     pub admin_keys: BTreeMap<String, AdminKey>,
     /// each admin's last accepted command sequence
     pub admin_sequences: BTreeMap<String, u64>,
+    /// accounts already found unable to take part, with when: a names-log
+    /// advance hashes only for accounts not in here (at most every account
+    /// of the log, so bounded by it)
+    #[serde(default)]
+    pub failing: BTreeMap<String, u64>,
+    /// when every failing account was last checked against every box
+    #[serde(default)]
+    pub swept: u64,
 }
 
 /// Makes the tag kept beside a joined box: a hash of (box, account) keyed
@@ -318,15 +328,25 @@ impl Registry {
         }))
     }
 
-    /// Boxes of every account that may no longer take part (banned, purged
-    /// or removed from the names log), marked removed at once; returns them.
-    /// Checked whole on each names-log advance, so no path that takes an
-    /// account out is missed: one keyed hash per active box and such account.
-    /// An account that may not take part cannot add a box (`claim`).
+    /// Boxes of accounts that may no longer take part (banned, purged or
+    /// removed from the names log), marked removed at once; returns them.
+    /// Each names-log advance hashes only for accounts newly found failing;
+    /// once a day every failing account is checked against every box again,
+    /// so nothing is missed. An account that may not take part cannot add a
+    /// box (`claim`).
     pub fn drop_banned(&mut self, state: &State, now: u64, tag: &Tagger) -> Vec<String> {
-        let gone: Vec<Key> = state.names.accounts.iter().map(|a| a.key)
+        let failing: Vec<Key> = state.names.accounts.iter().map(|a| a.key)
             .filter(|a| !state.access(a, Purpose::FleetParticipation, now))
             .collect();
+        let sweep = now >= self.swept.saturating_add(SWEEP_SECONDS);
+        let gone: Vec<Key> = if sweep {
+            self.swept = now;
+            failing.clone()
+        } else {
+            failing.iter().filter(|a| !self.failing.contains_key(&hex::encode(a))).copied().collect()
+        };
+        // standing can come back (a reinstated member): keep only those failing now
+        self.failing = failing.iter().map(|a| (hex::encode(a), self.failing.get(&hex::encode(a)).copied().unwrap_or(now))).collect();
         let mut dropped = Vec::new();
         if gone.is_empty() { return dropped; }
         for (b, j) in self.boxes.iter_mut() {

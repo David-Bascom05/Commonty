@@ -70,6 +70,11 @@ fn evidence(saved: &Saved, execute: bool) -> Evidence {
             assignment: a.id,
             execute,
             input: hash.clone(),
+            scope: commonty_control_worker::protocol::start_scope(a, &hash).unwrap(),
+            target: Some(public(9)),
+            box_epoch: Some(a.box_epoch),
+            // a new number for each permit: the box takes each once
+            sequence: Some(now * 2 + u64::from(execute)),
         })
         .unwrap(),
         signature: String::new(),

@@ -223,3 +223,33 @@ fn removal_and_a_ban_take_boxes_out_and_a_demotion_does_not() {
         Lifecycle::Active
     );
 }
+
+// A large fleet: thousands of boxes and accounts, a few new bans per log
+// advance, well within a Worker request's CPU.
+#[test]
+fn a_ban_in_a_large_fleet_costs_little() {
+    let w = world();
+    let signer = key(250);
+    let tag = tagger(&signer);
+    let mut r = Registry::default();
+    for i in 0..fleet::BOXES_MAX as u32 {
+        let b = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [9u8; 32]; s[..4].copy_from_slice(&i.to_be_bytes()); s })));
+        let owner = { let mut a = [3u8; 32]; a[..4].copy_from_slice(&(i % 2000).to_be_bytes()); a };
+        r.boxes.insert(b.clone(), fleet::Joined {
+            owner_key: hexkey(60), record_digest: String::new(), owner_tag: tag.tag(&b, &owner),
+            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1,
+        });
+    }
+    let st = w.u.state().unwrap();
+    // nothing failing: no hashing at all
+    let started = std::time::Instant::now();
+    assert!(r.drop_banned(&st, now(), &tag).is_empty());
+    // a ban: one pass over the boxes for the newly banned account
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    r.drop_banned(&st, now(), &tag);
+    assert!(r.failing.contains_key(&hex::encode(w.ravi)));
+    // the next advance looks at nobody new
+    r.drop_banned(&st, now(), &tag);
+    assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+}
