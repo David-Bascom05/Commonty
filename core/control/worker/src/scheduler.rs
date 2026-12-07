@@ -97,6 +97,9 @@ pub struct JobScope {
     pub grants: Vec<String>,
     pub effect: EffectClass,
     pub result_key: String,
+    /// the submitting account, for its minutes and for its ban
+    #[serde(default)]
+    pub account: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
@@ -874,7 +877,6 @@ impl State {
                 .collect();
             let wanted = match service.contract.mode {
                 Mode::PerBox => self.nodes.len() as u64,
-                Mode::Singleton => 1,
                 _ => service.desired,
             };
             if active.len() as u64 > wanted && service.contract.mode != Mode::PerBox {

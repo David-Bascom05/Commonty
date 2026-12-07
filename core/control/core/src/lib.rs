@@ -270,18 +270,12 @@ pub fn reserve_minutes(spent: u64, reserved: u64, requested: u64, limit: u64) ->
     }
 }
 
-/// The physical pairing adapter verifies both independent signatures and binds
-/// exact box/epoch/purpose before committing its one-time-consent journal.
-pub fn pairing_allowed(
-    secret: bool,
-    challenge: bool,
-    same_box: bool,
-    same_epoch: bool,
-    purpose: bool,
-    fresh: bool,
-    unused_or_same: bool,
-) -> bool {
-    secret && challenge && same_box && same_epoch && purpose && fresh && unused_or_same
+/// A box joins when a member's device claims the code the box shows on its
+/// screen: the code matches the one the controller issued to that box, it has
+/// not expired or been claimed, and the claiming device speaks for a current
+/// member allowed to add hardware.
+pub fn pair_claim_allowed(code_matches: bool, unexpired: bool, unclaimed: bool, member: bool) -> bool {
+    code_matches && unexpired && unclaimed && member
 }
 
 /// Wall-clock billing begins at the first controller-accepted execution grant,
@@ -302,10 +296,4 @@ pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
         };
         Some(rounded.max(1).min(reserved))
     }
-}
-
-/// Blind-token buckets buy exactly one immutable hold. Refunding unused
-/// minutes must never revive the same bucket for a second attempt.
-pub fn quota_bucket_allowed(already_bound: bool, current_period: bool) -> bool {
-    !already_bound && current_period
 }

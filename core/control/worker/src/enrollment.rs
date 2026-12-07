@@ -1,16 +1,12 @@
 //! Box enrollment authenticates an opaque key and current incarnation. Resource
 //! estimates are scheduling hints, never a claim that the physical host is safe.
 use crate::{
-    authority::{self, ClientRequest},
+    authority::ClientRequest,
     deployment::Deployment,
     engine::Engine,
     protocol::ResourceRequest,
     scheduler::{Lifecycle, Node, Service},
     wire::{Envelope, digest},
-};
-use commonty_accounts_worker::{
-    authorization::BoxRequest,
-    fleet::{Authorization, verify_authorization},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,14 +35,12 @@ impl Metadata {
 #[serde(deny_unknown_fields)]
 pub struct Registration {
     pub metadata: Metadata,
-    pub authority: BoxRequest,
 }
 impl Engine {
     pub fn register(
         &mut self,
         deployment: &Deployment,
         request: &ClientRequest,
-        receipt: &Authorization,
         home: &str,
         now: u64,
         signer: &ed25519_dalek::SigningKey,
@@ -98,22 +92,9 @@ impl Engine {
         {
             return Err("box headroom exceeds capacity".into());
         }
-        let targets = verify_authorization(
-            receipt,
-            &authority::key(&config.authority)?,
-            &authority::key(&config.fleet)?,
-            &authority::key(&m.key)?,
-            &authority::key(&m.scope()?)?,
-            &authority::key(&request.nonce)?,
-            now,
-            self.state.authority_revision,
-        )?;
-        if receipt.quota.is_some()
-            || targets.len() != 1
-            || targets[0].box_key != authority::key(&m.key)?
-            || targets[0].epoch != m.epoch
-        {
-            return Err("not exact current box authority".into());
+        // a member's box joins by its code (fleet.rs); it then describes itself
+        if !self.fleet.participating(&m.key) {
+            return Err("this box has not joined, or is paused, retired or removed".into());
         }
         self.transaction(|e| {
             e.challenges
@@ -136,7 +117,7 @@ impl Engine {
                     e.state.exclude(
                         old.id,
                         old.epoch,
-                        receipt.policy_revision,
+                        e.state.authority_revision.saturating_add(1),
                         Lifecycle::Revoked,
                     )?;
                 }
@@ -238,7 +219,6 @@ impl Engine {
                     admission_backoff: 0,
                 },
             );
-            e.state.authority_revision = e.state.authority_revision.max(receipt.policy_revision);
             e.reconcile(now)?;
             let reply = e.reply(
                 config,

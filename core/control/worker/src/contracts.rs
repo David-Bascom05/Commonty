@@ -14,7 +14,6 @@ pub enum Adapter {
 pub enum Mode {
     PerBox,
     Replicated,
-    Singleton,
     Job,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -144,10 +143,10 @@ impl ServiceContract {
                 .checkpoint_format
                 .as_ref()
                 .is_some_and(|f| !reference(f))
-            || (self.mode == Mode::Singleton
-                && (self.effect != EffectClass::Fenced || self.safe_overlap))
+            // the controller places public CI only: private CI goes from the
+            // owner's app to the owner's own boxes (docs/design/ci.md)
             || (self.adapter == Adapter::Ci
-                && (self.mode != Mode::Job || self.data != DataClass::OwnerHardware))
+                && (self.mode != Mode::Job || self.data != DataClass::PublicVerified))
             || (self.adapter == Adapter::Storage && self.mode != Mode::PerBox)
             || (self.adapter == Adapter::SealedMail && self.data != DataClass::Sealed)
             || (self.adapter == Adapter::PublicGit

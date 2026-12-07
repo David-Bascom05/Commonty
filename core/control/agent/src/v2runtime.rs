@@ -21,9 +21,10 @@ impl Driver for Installed {
             Adapter::SealedMail => "commonty-mail.service",
             Adapter::Ci => return Err("CI must use exact attempt adapter".into()),
         };
-        // Storage owns data retention/repair/download availability. Scheduling
-        // never stops that daemon or deletes owner-signed pieces/keeps.
-        if !running && adapter == Adapter::Storage {
+        // Storage and mail are essential: they start at boot and scheduling
+        // never stops them (storage owns retention, repair and downloads;
+        // mail holds what the Worker hands over). Placement only adds copies.
+        if !running && matches!(adapter, Adapter::Storage | Adapter::SealedMail) {
             return Ok(());
         }
         let status = Command::new("systemctl")
@@ -235,9 +236,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let config: Config = serde_json::from_slice(&fs::read(&args[2]).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     config.validate()?;
-    if matches!(args[1].as_str(), "pair-console" | "pair-serve") {
-        return super::pair_server::run(args, &config);
-    }
     let path = Path::new(&args[3]);
     if args[1] == "init" {
         if path.exists() {

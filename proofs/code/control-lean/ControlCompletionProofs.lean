@@ -88,16 +88,10 @@ theorem exhausted_before_interrupt :
   cases revoked <;> cases job <;> cases recipient <;> simp_all [WP.spec_ok]
   split <;> simp_all [WP.spec_ok]
 
-theorem physical_consent (secret challenge box epoch purpose fresh unused : Bool) :
-    pairing_allowed secret challenge box epoch purpose fresh unused =
-      ok (secret && challenge && box && epoch && purpose && fresh && unused) := by
-  cases secret <;> cases challenge <;> cases box <;> cases epoch <;>
-    cases purpose <;> cases fresh <;> cases unused <;> rfl
-
-theorem bucket_once (current : Bool) : quota_bucket_allowed true current = ok false := rfl
-
-theorem expired_bucket (bound : Bool) : quota_bucket_allowed bound false = ok false := by
-  cases bound <;> rfl
+theorem pair_claim (code unexpired unclaimed member : Bool) :
+    pair_claim_allowed code unexpired unclaimed member =
+      ok (code && unexpired && unclaimed && member) := by
+  cases code <;> cases unexpired <;> cases unclaimed <;> cases member <;> rfl
 
 /-- Demand clamping is total and cannot escape the signed replica limits. -/
 @[step] theorem replica_bounds (minimum maximum demand per : U64)

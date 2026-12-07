@@ -2,25 +2,26 @@ name = "commonty-control"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
-# Add an authenticated fleet hostname at deployment; nothing is deployed here.
+routes = [{ pattern = "control.commonty.org", custom_domain = true }]
+
 [durable_objects]
-bindings = [{ name = "CONTROL", class_name = "Control" }, { name = "CONTROL_V2", class_name = "ControllerV2" }]
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["Control"]
-[vars]
-# Public pinned inventory and repo-installed contracts only. Capacity excludes
-# OS headroom. Home observations are metadata, never owner identity or trust.
-# Empty refuses requests. CONTROLLER_SEED is a Worker secret, never box config.
-PINNED_CONFIG = ""
-DEPLOYMENT_V2 = ""
+bindings = [{ name = "CONTROLLER", class_name = "Controller" }]
 
 [[migrations]]
-tag = "v2"
-new_sqlite_classes = ["ControllerV2"]
+tag = "v1"
+new_sqlite_classes = ["Controller"]
+
+[vars]
+# Public pinned inventory, installed releases and repository contracts only.
+# Home observations are metadata, never owner identity or trust. Empty
+# refuses requests. CONTROLLER_SEED is a Worker secret, never box config.
+DEPLOYMENT = ""
+
+# re-runs the Durable Object's alarm in case its own retries ran out
 [triggers]
 crons = ["*/5 * * * *"]
 
+# one way only: the controller reads the users Worker's public signed log
 [[services]]
 binding = "USERS"
 service = "commonty-users"

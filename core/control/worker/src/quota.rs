@@ -1,42 +1,69 @@
-//! Durable, one-time runner-minute holds. Lost/unverified attempts are charged
-//! the full bounded grant; a box cannot refund its own work or extend its grant.
-use commonty_accounts_worker::fleet::Quota;
+//! Public CI minutes on other people's boxes (docs/design/ci.md, Where jobs
+//! run): a plain counter per account and UTC month. Public repositories are
+//! named, so nothing here is anonymous. A job holds its reserved minutes while
+//! it runs; it is charged controller wall time from its start to its accepted
+//! end, capped at the reservation. Lost or unverified attempts pay in full.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Minutes a month on other people's boxes, per account.
+pub const MONTHLY_MINUTES: u64 = 1000;
+/// The longest one job may reserve.
+pub const MAX_RUNTIME: u64 = 7 * 24 * 60;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ledger {
+    /// by "account/month"
     pub buckets: BTreeMap<String, Bucket>,
     pub holds: BTreeMap<String, Hold>,
-    pub revision: u64,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Bucket {
-    pub hold: Option<String>,
     pub spent: u64,
     pub reserved: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hold {
-    pub bucket: Option<String>,
+    pub bucket: String,
     pub minutes: u64,
     pub started: bool,
     pub settled: bool,
     pub started_at: Option<u64>,
     pub charged_minutes: Option<u64>,
-    pub final_revision: Option<u64>,
 }
 pub fn hold_id(job: &str, attempt: u64) -> String {
     format!("{job}/{attempt}")
 }
+
+/// UTC Gregorian calendar month, encoded as year*12+(month-1).
+pub fn month(seconds: u64) -> u64 {
+    let days = seconds / 86400 + 719468;
+    let era = days / 146097;
+    let day = days - era * 146097;
+    let year_of_era = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    year * 12 + month - 1
+}
+
 impl Ledger {
-    pub fn reserve(&mut self, id: &str, quota: &Quota, now: u64) -> Result<(), String> {
-        if quota.reserved_minutes == 0 || quota.reserved_minutes > 10080 {
+    /// What `account` has left this month.
+    pub fn left(&self, account: &str, now: u64) -> u64 {
+        let b = self.buckets.get(&format!("{account}/{}", month(now)));
+        MONTHLY_MINUTES.saturating_sub(b.map_or(0, |b| b.spent.saturating_add(b.reserved)))
+    }
+    pub fn reserve(&mut self, id: &str, account: &str, minutes: u64, now: u64) -> Result<(), String> {
+        if minutes == 0 || minutes > MAX_RUNTIME {
             return Err("invalid execution budget".into());
         }
-        let key =
-            (!quota.owner_only).then(|| format!("{}/{}", hex::encode(quota.bucket), quota.period));
+        let key = format!("{account}/{}", month(now));
         if let Some(old) = self.holds.get(id) {
-            return if !old.settled && old.bucket == key && old.minutes == quota.reserved_minutes {
+            return if !old.settled && old.bucket == key && old.minutes == minutes {
                 Ok(())
             } else {
                 Err("conflicting or settled quota hold".into())
@@ -45,42 +72,17 @@ impl Ledger {
         if self.holds.len() >= 8192 || self.buckets.len() >= 4096 {
             return Err("quota ledger capacity".into());
         }
-        if let Some(key) = &key {
-            let bucket = self.buckets.entry(key.clone()).or_default();
-            if !commonty_control_core::quota_bucket_allowed(
-                bucket.hold.is_some(),
-                Some(quota.period) == commonty_accounts_core::quota::month(now),
-            ) {
-                return Err("quota bucket already bound or expired month".into());
-            }
-            bucket.reserved = commonty_control_core::reserve_minutes(
-                bucket.spent,
-                bucket.reserved,
-                quota.reserved_minutes,
-                quota.limit_minutes,
-            )
-            .ok_or("runner-minute quota exhausted")?;
-            bucket.hold = Some(id.into());
-        }
+        let bucket = self.buckets.entry(key.clone()).or_default();
+        bucket.reserved = commonty_control_core::reserve_minutes(bucket.spent, bucket.reserved, minutes, MONTHLY_MINUTES)
+            .ok_or("this month's public CI minutes on other people's boxes are used; run it on your own hardware")?;
         self.holds.insert(
             id.into(),
-            Hold {
-                bucket: key,
-                minutes: quota.reserved_minutes,
-                started: false,
-                settled: false,
-                started_at: None,
-                charged_minutes: None,
-                final_revision: None,
-            },
+            Hold { bucket: key, minutes, started: false, settled: false, started_at: None, charged_minutes: None },
         );
         Ok(())
     }
     pub fn start(&mut self, id: &str, now: u64) -> Result<u64, String> {
-        let hold = self
-            .holds
-            .get_mut(id)
-            .ok_or("execution has no quota hold")?;
+        let hold = self.holds.get_mut(id).ok_or("execution has no quota hold")?;
         if hold.settled {
             return Err("quota hold already used".into());
         }
@@ -88,140 +90,73 @@ impl Ledger {
         hold.started_at.get_or_insert(now);
         Ok(hold.minutes)
     }
-    /// Only independent verifier-approved usage may refund a started attempt.
-    /// Abandoned/canceled started attempts pass None and pay the full bound.
+    /// Only an accepted result settles below the full hold. Abandoned or
+    /// canceled started attempts pass None and pay the full bound; attempts
+    /// never started pay nothing.
     pub fn settle(&mut self, id: &str, verified_minutes: Option<u64>) -> Result<(), String> {
         let hold = self.holds.get_mut(id).ok_or("quota hold missing")?;
         if hold.settled {
             return Ok(());
         }
-        let spent = if hold.started {
-            verified_minutes.unwrap_or(hold.minutes)
-        } else {
-            0
-        };
+        let spent = if hold.started { verified_minutes.unwrap_or(hold.minutes) } else { 0 };
         if spent > hold.minutes {
             return Err("usage exceeds grant".into());
         }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or("quota revision exhausted")?;
-        if let Some(key) = &hold.bucket {
-            let bucket = self.buckets.get_mut(key).ok_or("quota bucket missing")?;
-            let reserved = bucket
-                .reserved
-                .checked_sub(hold.minutes)
-                .ok_or("quota ledger underflow")?;
-            let used = bucket
-                .spent
-                .checked_add(spent)
-                .ok_or("quota ledger overflow")?;
-            bucket.reserved = reserved;
-            bucket.spent = used;
-        }
+        let bucket = self.buckets.get_mut(&hold.bucket).ok_or("quota bucket missing")?;
+        bucket.reserved = bucket.reserved.checked_sub(hold.minutes).ok_or("quota ledger underflow")?;
+        bucket.spent = bucket.spent.checked_add(spent).ok_or("quota ledger overflow")?;
         hold.settled = true;
         hold.charged_minutes = Some(spent);
-        hold.final_revision = Some(revision);
-        self.revision = revision;
         Ok(())
+    }
+    /// Settled holds and buckets of months gone are dropped.
+    pub fn prune(&mut self, now: u64, referenced: &std::collections::BTreeSet<String>) {
+        let current = month(now);
+        let old = |bucket: &str| bucket.rsplit_once('/').and_then(|(_, m)| m.parse::<u64>().ok()).is_some_and(|m| m < current);
+        self.holds.retain(|id, h| !(h.settled && !referenced.contains(id) && old(&h.bucket)));
+        let live: std::collections::BTreeSet<String> = self.holds.values().map(|h| h.bucket.clone()).collect();
+        self.buckets.retain(|b, _| !old(b) || live.contains(b));
     }
 }
 
-/// Authenticated controller wall time, never host-reported runtime. Only call
-/// after owner-verifier acceptance; loss and ambiguous outcomes settle full.
+/// Controller wall time, never host-reported runtime. Only after an accepted
+/// result; loss and ambiguous outcomes settle in full.
 pub fn terminal_minutes(hold: &Hold, now: u64) -> Result<u64, String> {
-    let start = hold
-        .started_at
-        .ok_or("attempt has no accepted execution start")?;
+    let start = hold.started_at.ok_or("attempt has no accepted execution start")?;
     commonty_control_core::wall_minutes(start, now, hold.minutes)
         .ok_or_else(|| "invalid reservation or controller clock moved backwards".into())
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Finalized {
-    pub fleet: String,
-    pub hold: String,
-    pub subject: String,
-    pub bucket: String,
-    pub period: u64,
-    pub reserved_minutes: u64,
-    pub charged_minutes: u64,
-    pub revision: u64,
-    pub signature: String,
-}
-impl Finalized {
-    pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        let mut record = self.clone();
-        record.signature.clear();
-        let mut bytes = b"commonty controller finalized quota hold v1\0".to_vec();
-        bytes.extend(serde_json::to_vec(&record).map_err(|e| e.to_string())?);
-        Ok(bytes)
-    }
-}
-impl Ledger {
-    pub fn finalized(
-        &self,
-        fleet: &str,
-        id: &str,
-        subject: &str,
-        signer: &ed25519_dalek::SigningKey,
-    ) -> Result<Finalized, String> {
-        use ed25519_dalek::Signer;
-        let hold = self.holds.get(id).ok_or("quota hold absent")?;
-        if !hold.settled {
-            return Err("quota hold is not final".into());
-        }
-        let (bucket, period) = hold
-            .bucket
-            .as_ref()
-            .ok_or("own-hardware quota does not mint refunds")?
-            .split_once('/')
-            .ok_or("quota bucket encoding")?;
-        let mut record = Finalized {
-            fleet: fleet.into(),
-            hold: id.into(),
-            subject: subject.into(),
-            bucket: bucket.into(),
-            period: period.parse().map_err(|_| "quota period")?,
-            reserved_minutes: hold.minutes,
-            charged_minutes: hold.charged_minutes.ok_or("quota settlement absent")?,
-            revision: hold.final_revision.ok_or("quota revision absent")?,
-            signature: String::new(),
-        };
-        record.signature = hex::encode(signer.sign(&record.bytes()?).to_bytes());
-        Ok(record)
-    }
-}
 
-impl Ledger {
-    /// Foreign credits expire at the UTC month boundary. Keep live and still
-    /// referenced attempts; old finalized tombstones can disappear only after
-    /// every old-period receipt has expired and new admission rejects that period.
-    pub fn prune(&mut self, now: u64, referenced: &std::collections::BTreeSet<String>) {
-        let Some(period) = commonty_accounts_core::quota::month(now.saturating_sub(31)) else {
-            return;
-        };
-        let old: Vec<_> = self
-            .holds
-            .iter()
-            .filter(|(id, h)| {
-                h.settled
-                    && !referenced.contains(*id)
-                    && h.bucket
-                        .as_ref()
-                        .and_then(|s| s.split_once('/'))
-                        .and_then(|(_, p)| p.parse::<u64>().ok())
-                        .is_some_and(|p| p < period)
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in old {
-            if let Some(h) = self.holds.remove(&id) {
-                if let Some(bucket) = h.bucket {
-                    self.buckets.remove(&bucket);
-                }
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn calendar_month_is_utc_and_handles_leap_days() {
+        assert_eq!(month(0), 1970 * 12);
+        assert_eq!(month(1709251199), 2024 * 12 + 1);
+        assert_eq!(month(1709251200), 2024 * 12 + 2);
+        assert_eq!(month(1735689600), 2025 * 12);
+    }
+    #[test]
+    fn a_month_holds_a_thousand_minutes_per_account() {
+        let mut l = Ledger::default();
+        let now = 1_800_000_000;
+        l.reserve("a/1", "ann", 600, now).unwrap();
+        assert!(l.reserve("a/2", "ann", 600, now).is_err(), "past the month's thousand");
+        l.reserve("b/1", "bob", 600, now).unwrap();
+        l.start("a/1", now).unwrap();
+        l.settle("a/1", Some(10)).unwrap();
+        assert_eq!(l.left("ann", now), 990);
+        l.reserve("a/2", "ann", 600, now).unwrap();
+        // never started: nothing charged
+        l.settle("a/2", None).unwrap();
+        assert_eq!(l.left("ann", now), 990);
+        // started and lost: the whole hold
+        l.reserve("a/3", "ann", 100, now).unwrap();
+        l.start("a/3", now).unwrap();
+        l.settle("a/3", None).unwrap();
+        assert_eq!(l.left("ann", now), 890);
+        // a new month starts again
+        assert_eq!(l.left("ann", now + 31 * 86400), MONTHLY_MINUTES);
     }
 }

@@ -1,10 +1,10 @@
 //! Fresh, purpose-bound admission. No host report is an ownership proof.
 use crate::{
-    protocol::{AttemptResult, JobSubmission},
+    protocol::AttemptResult,
     scheduler::{JobScope, State},
     wire::digest,
 };
-use commonty_accounts_worker::fleet::{Authorization, verify_authorization};
+use commonty_accounts_worker::service::State as Accounts;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -116,62 +116,69 @@ impl Challenges {
     }
 }
 
-/// Caller commits challenge consumption, revision, quota and job together.
-#[allow(clippy::too_many_arguments)]
+/// The grant every public job's targets carry: any box may run a public job
+/// that holds no secret (docs/design/ci.md, Where jobs run).
+pub fn public_grant() -> String {
+    digest(b"commonty public CI on any box v1")
+}
+
+/// How long a submission's check against the names log stays good for
+/// placement; a retry after that needs the client to renew it.
+pub const SCOPE_SECONDS: u64 = 15 * 60;
+
+/// A public job's scope: the device that signed the request speaks for
+/// `account` in the replayed names log and the account may start jobs (a
+/// banned account may not); every active box is a target.
 pub fn scope(
     state: &State,
-    proof: &Authorization,
-    authority: &str,
-    fleet: &str,
-    subject: &str,
-    nonce: &str,
+    accounts: &Accounts,
+    account: &str,
+    device: &str,
     digest: &str,
+    budget: u64,
     now: u64,
 ) -> Result<JobScope, String> {
-    let targets = verify_authorization(
-        proof,
-        &key(authority)?,
-        &key(fleet)?,
-        &key(subject)?,
-        &key(digest)?,
-        &key(nonce)?,
-        now,
-        state.authority_revision,
-    )?;
-    let mut boxes = BTreeMap::new();
-    let mut grants = Vec::new();
+    member(accounts, account, device, commonty_accounts_core::policy::Purpose::JobSubmit, now)?;
+    let grant = public_grant();
+    let mut targets = BTreeMap::new();
     let mut target_grants = BTreeMap::new();
-    for target in targets {
-        let target_key = hex::encode(target.box_key);
-        // Unknown admitted identity is not silently converted to an eligible
-        // target. Queueing an empty eligible set is allowed by the engine.
-        if let Some(node) = state.nodes.values().find(|n| {
-            n.key == target_key
-                && n.epoch == target.epoch
-                && n.lifecycle == crate::scheduler::Lifecycle::Active
-        }) {
-            boxes.insert(node.id, node.epoch);
-            target_grants.insert(node.id, hex::encode(target.grant_digest));
-        }
-        grants.push(hex::encode(target.grant_digest));
+    for node in state.nodes.values().filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active) {
+        targets.insert(node.id, node.epoch);
+        target_grants.insert(node.id, grant.clone());
     }
     Ok(JobScope {
         submission: digest.into(),
-        targets: boxes,
+        targets,
         target_grants,
-        expires: proof.expires_at,
+        expires: now.saturating_add(SCOPE_SECONDS),
         resource_targets: Default::default(),
-        budget_minutes: proof.quota.as_ref().map_or(0, |q| q.reserved_minutes),
-        grants,
+        budget_minutes: budget,
+        grants: vec![grant],
         effect: crate::protocol::EffectClass::Unknown,
-        result_key: subject.into(),
+        result_key: device.into(),
+        account: account.into(),
     })
 }
 
-pub fn submission_proof(submission: &JobSubmission) -> Result<Authorization, String> {
-    serde_json::from_slice(&submission.authorization)
-        .map_err(|_| "invalid authorization envelope".into())
+/// `device` speaks for `account` in the replayed log, and the account's
+/// policy allows `purpose` (the request itself was signed by `device`).
+pub fn member(
+    accounts: &Accounts,
+    account: &str,
+    device: &str,
+    purpose: commonty_accounts_core::policy::Purpose,
+    now: u64,
+) -> Result<(), String> {
+    let (account, device) = (key(account)?, key(device)?);
+    if !accounts.access(&account, purpose, now) {
+        return Err("this account may not do that".into());
+    }
+    if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device) {
+        return Err("signing device does not speak for this account".into());
+    }
+    Ok(())
 }
+
 pub fn approval_scope(result: &AttemptResult) -> Result<String, String> {
     Ok(digest(&result.verification_bytes()?))
 }

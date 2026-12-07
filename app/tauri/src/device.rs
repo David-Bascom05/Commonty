@@ -48,7 +48,6 @@ pub struct Device {
     inner: Mutex<Inner>,
     pub(crate) cfg: Config,
     pub(crate) users: Mutex<Option<Arc<Users>>>,
-    pub(crate) ownership_route: Mutex<Option<Arc<dyn commonty_accounts::transport::Transport>>>,
     pub(crate) pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -137,7 +136,6 @@ impl Device {
             }),
             cfg,
             users: Mutex::new(None),
-            ownership_route: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             seen: Mutex::new(None),
@@ -262,7 +260,6 @@ impl Device {
         self.sync_client(&mut client)?;
         self.check_standing(client.device_key().as_ref())?;
         self.publish_mail_key(&client);
-        self.publish_privacy(&client);
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here

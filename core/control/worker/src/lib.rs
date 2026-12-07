@@ -1,6 +1,9 @@
+//! The control Worker (docs/design/control-plane.md): one Durable Object per
+//! fleet that places services and public CI jobs on boxes, and keeps the
+//! registry of members' boxes. `glue` is the Cloudflare part, built only for
+//! wasm32; everything else is tested natively.
 #[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
-pub mod service;
 pub mod wire;
 
 pub mod contracts;
@@ -12,13 +15,8 @@ pub mod authority;
 pub mod deployment;
 pub mod durable;
 pub mod engine;
+pub mod enrollment;
+pub mod fleet;
 pub mod quota;
 pub mod receiver;
 pub mod resources;
-#[cfg(all(target_arch = "wasm32", not(feature = "library")))]
-mod v2glue;
-pub mod pairing;
-
-pub mod lifecycle;
-
-pub mod enrollment;

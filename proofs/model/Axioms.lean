@@ -407,11 +407,6 @@ import Fleet
 #print axioms Accounts.Export.retire_immediately_unavailable
 #print axioms Accounts.Export.retired_never_resumes
 #print axioms Accounts.Export.revoked_never_resumes
-#print axioms Accounts.Export.changed_registry_refused
-#print axioms Accounts.Export.omitted_subject_refused
-#print axioms Accounts.Export.target_blinds_to_zero
-#print axioms Accounts.Export.nonzero_cannot_classify_target_as_other
-#print axioms Accounts.Export.complete_partition_marks_every_target
 
 #print axioms CI.step_valid
 

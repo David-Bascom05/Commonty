@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 [dependencies]
-commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 commonty-control-core = { path = "../core" }
 commonty-control-worker = { path = "../worker", features = ["library"] }
 ed25519-dalek = "2"
@@ -13,5 +12,3 @@ serde_json = "1"
 hex = "0.4"
 ureq = { version = "3", default-features = true }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "process", "io-util"] }

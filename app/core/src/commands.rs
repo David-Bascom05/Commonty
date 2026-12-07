@@ -406,8 +406,6 @@ pub enum Admin {
     /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
     ExtendExport { key: String, deadline: u64 },
-    /// Explicit local moderation disclosure; no ownership map is uploaded.
-    Owners,
 }
 
 /// An open invite, for admins

@@ -26,6 +26,9 @@ pub struct Deployment {
     #[serde(default)]
     pub box_domain: Option<String>,
     pub release_keys: Vec<String>,
+    /// fleet.json's adminKeys: they sign the names log's first invites
+    #[serde(default)]
+    pub admin_keys: Vec<String>,
     pub pins: Vec<Pin>,
     pub installed: BTreeMap<String, InstalledRelease>,
     pub resources: Vec<NamedResource>,

@@ -18,14 +18,16 @@ pub struct Config {
     pub box_epoch: u64,
     pub controller_epoch: u64,
     pub controller_key: String,
-    pub authority_key: String,
-    pub pair_endpoint: Option<String>,
     pub endpoint: String,
     pub box_name: String,
     pub release_keys: Vec<String>,
     pub contracts: Vec<ServiceContract>,
     pub capabilities: Vec<String>,
     pub architecture: String,
+    /// this box's own tunnel origin for the services it runs
+    /// (https://<key half>.<key half>.<fleet box domain>)
+    #[serde(default)]
+    pub service_origin: String,
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }
@@ -90,7 +92,6 @@ pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String> {
         || old.box_epoch != config.box_epoch
         || old.controller_key != config.controller_key
         || old.controller_epoch != config.controller_epoch
-        || old.authority_key != config.authority_key
         || old.release_keys != config.release_keys
     {
         return Err(

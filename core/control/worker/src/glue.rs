@@ -1,8 +1,12 @@
-//! SQLite DO serialization: there is no await between reading the snapshot and
-//! committing it. One SQL write commits reservations, sequence journal and
-//! signed replies together; output gates prevent replies before durable commit.
+//! The control Worker's Cloudflare part: one SQLite Durable Object per fleet.
+//! No external IO occurs between reading normalized state and publishing its
+//! new manifest. The names log is read from the users Worker's public, signed
+//! log (GET /v1/log) and checked here; the users Worker has no way in.
 use crate::{
-    service::{self, Config, State as Snapshot},
+    authority::ClientRequest,
+    deployment::Deployment,
+    durable::{self, Store},
+    engine::Engine,
     wire::{Envelope, MAX_WIRE},
 };
 use futures_util::StreamExt;
@@ -10,81 +14,579 @@ use worker::*;
 fn fault(e: impl ToString) -> Error {
     Error::RustError(e.to_string())
 }
+/// How long placement goes on after the names log was last read: an outage
+/// of the users Worker stops new placements, never running work.
+const ACCOUNTS_WINDOW: u64 = 10 * 60;
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    if req.path().starts_with("/v2/")
-        && !matches!(
-            req.path().as_str(),
-            "/v2/maintenance" | "/v2/authority-changed"
-        )
-    {
-        return env
-            .durable_object("CONTROL_V2")?
-            .get_by_name("fleet")?
-            .fetch_with_request(req)
-            .await;
-    }
-    if req.path() != "/exchange" || req.method() != Method::Post {
+    // the watchdog's path is internal: only the scheduled event reaches it
+    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" {
         return Response::error("not found", 404);
     }
-    env.durable_object("CONTROL")?
+    env.durable_object("CONTROLLER")?
         .get_by_name("fleet")?
         .fetch_with_request(req)
         .await
 }
-#[durable_object]
-pub struct Control {
-    state: State,
-    env: Env,
+/// Belt and braces: re-runs the Durable Object's alarm every five minutes in
+/// case its own alarm retries ran out.
+#[event(scheduled)]
+async fn watchdog(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    if let Ok(namespace) = env.durable_object("CONTROLLER") {
+        if let Ok(stub) = namespace.get_by_name("fleet") {
+            let _ = stub.fetch_with_str("https://internal/v2/maintenance").await;
+        }
+    }
 }
+struct SqlStore<'a>(&'a State);
 #[derive(serde::Deserialize)]
-struct Row {
-    snapshot: String,
+struct TextRow {
+    value: String,
 }
-impl Control {
-    fn config(&self) -> Result<Config> {
-        let config: Config =
-            serde_json::from_str(&self.env.var("PINNED_CONFIG")?.to_string()).map_err(fault)?;
-        config.validate().map_err(fault)?;
-        Ok(config)
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Connection {
+    box_id: u64,
+    epoch: u64,
+    sequence: u64,
+    seen: u64,
+}
+impl SqlStore<'_> {
+    fn initialize(&self) -> Result<()> {
+        let sql = self.0.storage().sql();
+        sql.exec(
+            "CREATE TABLE IF NOT EXISTS objects(hash TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            None,
+        )?;
+        sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        Ok(())
     }
-    fn load(&self, config: &Config, now: u64) -> Result<Snapshot> {
-        let sql = self.state.storage().sql();
-        sql.exec("CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK(id=1), snapshot TEXT NOT NULL)",None)?;
-        let rows = sql
-            .exec("SELECT snapshot FROM control_state WHERE id=1", None)?
-            .to_array::<Row>()?;
-        match rows.first() {
-            Some(row) => serde_json::from_str(&row.snapshot).map_err(fault),
-            None => Snapshot::new(config, now).map_err(fault),
-        }
-    }
-    fn save(&self, snapshot: &Snapshot) -> Result<()> {
-        let data = serde_json::to_string(snapshot).map_err(fault)?;
-        // Bound the initial snapshot adapter below SQLite's 2 MB row limit.
-        // Exhaustion fails before emitting a new plan. Normalize tables before
-        // raising this cap; never drop replay/fencing state to make room.
-        if data.len() > 1024 * 1024 {
-            return Err(fault("durable state budget exhausted"));
-        }
-        self.state.storage().sql().exec("INSERT INTO control_state(id,snapshot) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",Some(vec![data.into()]))?;
+    fn gc(&self) -> Result<()> {
+        // Only after publication. All reachable records are explicit hashes in
+        // the manifest, including metadata and outbox rows.
+        self.0.storage().sql().exec("DELETE FROM objects WHERE hash NOT IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)?;
         Ok(())
     }
 }
-impl DurableObject for Control {
+impl Store for SqlStore<'_> {
+    fn root(&self) -> std::result::Result<Option<String>, String> {
+        self.0
+            .storage()
+            .sql()
+            .exec("SELECT value FROM manifest WHERE id=1", None)
+            .map_err(|e| e.to_string())?
+            .to_array::<TextRow>()
+            .map(|r| r.first().map(|r| r.value.clone()))
+            .map_err(|e| e.to_string())
+    }
+    fn read(&self, hash: &str) -> std::result::Result<Option<String>, String> {
+        self.0
+            .storage()
+            .sql()
+            .exec(
+                "SELECT value FROM objects WHERE hash=?",
+                Some(vec![hash.into()]),
+            )
+            .map_err(|e| e.to_string())?
+            .to_array::<TextRow>()
+            .map(|r| r.first().map(|r| r.value.clone()))
+            .map_err(|e| e.to_string())
+    }
+    fn stage(&mut self, hash: &str, value: &str) -> std::result::Result<(), String> {
+        self.0
+            .storage()
+            .sql()
+            .exec(
+                "INSERT OR IGNORE INTO objects(hash,value) VALUES(?,?)",
+                Some(vec![hash.into(), value.into()]),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn publish(&mut self, manifest: &str) -> std::result::Result<(), String> {
+        self.0.storage().sql().exec("INSERT INTO manifest(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", Some(vec![manifest.into()])).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+#[durable_object]
+pub struct Controller {
+    state: State,
+    env: Env,
+    accounts: std::cell::RefCell<Option<commonty_accounts_worker::fleet::AuthorityCache>>,
+}
+impl Controller {
+    fn config(&self) -> Result<Deployment> {
+        serde_json::from_str(&self.env.var("DEPLOYMENT")?.to_string()).map_err(fault)
+    }
+    fn signer(&self) -> Result<ed25519_dalek::SigningKey> {
+        let seed = crate::authority::key(&self.env.secret("CONTROLLER_SEED")?.to_string())
+            .map_err(fault)?;
+        Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
+    }
+    fn load(&self, config: &Deployment, now: u64) -> Result<Engine> {
+        let store = SqlStore(&self.state);
+        store.initialize()?;
+        let mut engine = match durable::load(&store).map_err(fault)? {
+            Some(engine) => {
+                if engine.state.epoch != config.control.epoch {
+                    return Err(fault("explicit authenticated epoch recovery required"));
+                }
+                engine
+            }
+            None => config.initialize(now).map_err(fault)?,
+        };
+        for socket in self.state.get_websockets() {
+            if let Some(connection) = socket.deserialize_attachment::<Connection>()? {
+                if let Some(node) = engine.state.nodes.get_mut(&connection.box_id) {
+                    if node.epoch == connection.epoch {
+                        node.seen = node.seen.max(connection.seen);
+                        node.sequence = node.sequence.max(connection.sequence);
+                    }
+                }
+            }
+        }
+        Ok(engine)
+    }
+    fn save(&self, engine: &Engine) -> Result<()> {
+        let mut store = SqlStore(&self.state);
+        durable::save(&mut store, engine).map_err(fault)?;
+        store.gc()
+    }
+    async fn report(&self, bytes: &[u8], attached: Option<(u64, u64)>) -> Result<Envelope> {
+        if bytes.len() > MAX_WIRE {
+            return Err(fault("report bounds"));
+        }
+        let req: Envelope = serde_json::from_slice(bytes).map_err(fault)?;
+        if attached.is_some_and(|identity| identity != (req.sender, req.epoch)) {
+            return Err(fault("socket identity changed"));
+        }
+        let config = self.config()?;
+        let signer = self.signer()?;
+        let now = Date::now().as_millis() / 1000;
+        let before = self.load(&config, now)?;
+        let node = before
+            .state
+            .nodes
+            .get(&req.sender)
+            .ok_or_else(|| fault("unknown box identity"))?;
+        req.verify(&node.key, &config.control.fleet, "control-v2", now)
+            .map_err(fault)?;
+        if req.epoch != node.epoch {
+            return Err(fault("box epoch changed"));
+        }
+        let now = Date::now().as_millis() / 1000;
+        let mut engine = self.load(&config, now)?;
+        let reply = engine
+            .report(&config.control, &req, now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Ok(reply)
+    }
+    async fn arm(&self) -> Result<()> {
+        self.state
+            .storage()
+            .set_alarm(std::time::Duration::from_secs(30))
+            .await
+    }
+    /// Reads the names log past what was checked before, checks it, and
+    /// records the new position (it never goes back). Returns the replayed
+    /// state and its entry count.
+    async fn accounts(&self) -> Result<(commonty_accounts_worker::service::State, u64)> {
+        use commonty_accounts_worker::{fleet::AuthorityCache, wire::Record};
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        let engine = self.load(&config, now)?;
+        let mut cache = match self.accounts.borrow_mut().take() {
+            Some(cache) if cache.count() >= engine.accounts_count => cache,
+            _ => {
+                let mut cache = AuthorityCache::new(
+                    crate::authority::key(&config.control.fleet).map_err(fault)?,
+                    config.admin_keys.clone(),
+                );
+                cache.pin(engine.accounts_count, engine.accounts_head).map_err(fault)?;
+                cache
+            }
+        };
+        #[derive(serde::Deserialize)]
+        struct Page {
+            entries: Vec<Record>,
+        }
+        let users = self.env.service("USERS")?;
+        for _ in 0..64 {
+            let mut response = users
+                .fetch(format!("https://users/v1/log?from={}&limit=128", cache.count()), None)
+                .await?;
+            if response.status_code() != 200 {
+                return Err(fault("the names log is unavailable"));
+            }
+            let page: Page = serde_json::from_slice(&bounded_body(&mut response, 2 * 1024 * 1024).await?).map_err(fault)?;
+            if page.entries.is_empty() {
+                break;
+            }
+            if page.entries.len() > 128 {
+                return Err(fault("names log page bounds"));
+            }
+            cache.append(&page.entries).map_err(fault)?;
+        }
+        let state = cache.current().map_err(fault)?.clone();
+        let count = cache.count();
+        let now = Date::now().as_millis() / 1000;
+        let mut current = self.load(&config, now)?;
+        if count > current.accounts_count || current.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2) {
+            current.accounts_head = cache.head();
+            current.accounts_changed(&state, count, now, now.saturating_add(ACCOUNTS_WINDOW)).map_err(fault)?;
+            self.save(&current)?;
+        }
+        *self.accounts.borrow_mut() = Some(cache);
+        Ok((state, count))
+    }
+    async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        let signer = self.signer()?;
+        let mut engine = self.load(&config, now)?;
+        let reply = engine
+            .register(&config, request, home, now, &signer)
+            .map_err(fault)?;
+        self.save(&engine)?;
+        Ok(reply)
+    }
+    async fn resource_admin(&self, request: &ClientRequest) -> Result<Envelope> {
+        let config = self.config()?;
+        let (accounts, count) = self.accounts().await?;
+        let signer = self.signer()?;
+        let now = Date::now().as_millis() / 1000;
+        let mut current = self.load(&config, now)?;
+        let reply = current
+            .resource_admin(&config.control, request, &accounts, count, now, &signer)
+            .map_err(fault)?;
+        self.save(&current)?;
+        Ok(reply)
+    }
+    /// A box reads the signed release published for it, or one by digest:
+    /// only boxes the controller knows ask, with a signed request.
+    fn release_for(&self, request: &ClientRequest) -> Result<Response> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        request.verify(&config.control.fleet, now).map_err(fault)?;
+        let engine = self.load(&config, now)?;
+        if !engine.state.nodes.values().any(|n| n.key == request.subject)
+            && !engine.fleet.boxes.contains_key(&request.subject)
+        {
+            return Response::error("not a box of this fleet", 403);
+        }
+        let ask: String = serde_json::from_str(&request.payload).map_err(fault)?;
+        if request.operation == "installed" {
+            return match config.installed.get(&ask) {
+                Some(installed) => Response::from_json(&installed.signed),
+                None => Response::error("box release not published", 404),
+            };
+        }
+        match engine.releases.history.values().find(|r| crate::wire::digest(r.signed.message.as_bytes()) == ask) {
+            Some(release) => Response::from_json(&release.signed),
+            None => Response::error("unknown admitted release", 404),
+        }
+    }
+    async fn probe_ready(&self) -> Result<()> {
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        let engine = self.load(&config, now)?;
+        let mut candidates: Vec<_> = engine
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.desired && a.applied && a.job.is_none())
+            .filter_map(|a| {
+                let origin = engine
+                    .state
+                    .nodes
+                    .get(&a.box_id)?
+                    .origins
+                    .get(&a.service)?
+                    .clone();
+                let readiness = engine
+                    .state
+                    .services
+                    .get(&a.service)?
+                    .contract
+                    .readiness
+                    .clone();
+                Some((a.id, a.generation, origin, readiness))
+            })
+            .collect();
+        candidates.sort_by_key(|a| (a.0 <= engine.probe_cursor, a.0));
+        candidates.truncate(8);
+        // Concurrent bounded probes do not serialize untrusted response delays.
+        let results = futures_util::future::join_all(candidates.iter().map(
+            |(id, generation, origin, readiness)| async move {
+                (*id, *generation, probe(origin, readiness).await)
+            },
+        ))
+        .await;
+        let mut current = self.load(&config, Date::now().as_millis() / 1000)?;
+        for (id, generation, ready) in results {
+            current.probe_cursor = id;
+            if let Some(a) = current.state.assignments.get_mut(&id) {
+                if a.desired && a.generation == generation {
+                    a.ready = ready;
+                }
+            }
+        }
+        current
+            .reconcile(Date::now().as_millis() / 1000)
+            .map_err(fault)?;
+        self.save(&current)
+    }
+    async fn route(&self, mut incoming: Request) -> Result<Response> {
+        let path = incoming.path();
+        let tail = path
+            .strip_prefix("/v2/route/")
+            .ok_or_else(|| fault("route prefix"))?;
+        let (service, suffix) = tail
+            .split_once('/')
+            .ok_or_else(|| fault("service route path"))?;
+        let service: u64 = service.parse().map_err(fault)?;
+        let config = self.config()?;
+        let now = Date::now().as_millis() / 1000;
+        let mut engine = self.load(&config, now)?;
+        let contract = match engine.state.services.get(&service) {
+            Some(s) => s.contract.clone(),
+            None => return Response::error("unknown service", 404),
+        };
+        if contract.mode == crate::contracts::Mode::Job
+            || contract.data == crate::contracts::DataClass::OwnerHardware
+        {
+            return Response::error("no public route", 404);
+        }
+        let candidates: Vec<_> = engine
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.service == service && a.desired && a.applied)
+            .filter_map(|a| {
+                engine
+                    .state
+                    .nodes
+                    .get(&a.box_id)
+                    .and_then(|node| node.origins.get(&service))
+                    .map(|origin| (a.id, a.generation, origin.clone()))
+            })
+            .collect();
+        // Only Cloudflare ingress measures demand. A host's claimed load never
+        // asks the fleet to run unbounded replicas.
+        if contract.scaling.trusted_ingress {
+            engine.state.traffic(service, now).map_err(fault)?;
+        }
+        self.save(&engine)?;
+        let method = incoming.method();
+        let safe_retry = matches!(method, Method::Get | Method::Head);
+        let body = if safe_retry {
+            None
+        } else {
+            let mut stream = incoming.stream()?;
+            let mut bytes = Vec::new();
+            while let Some(part) = stream.next().await {
+                let part = part?;
+                if part.len() > (1024 * 1024_usize).saturating_sub(bytes.len()) {
+                    return Response::error("route body too large", 413);
+                }
+                bytes.extend_from_slice(&part);
+            }
+            Some(worker::js_sys::Uint8Array::from(bytes.as_slice()).into())
+        };
+        let query = incoming
+            .url()?
+            .query()
+            .map(|q| format!("?{q}"))
+            .unwrap_or_default();
+        for (id, generation, origin) in candidates {
+            let ready = probe(&origin, &contract.readiness).await;
+            // Network await may have admitted a newer plan. Never overwrite it
+            // with the pre-probe snapshot or mark a replacement ready.
+            let time = Date::now().as_millis() / 1000;
+            let mut current = self.load(&config, time)?;
+            let Some(a) = current.state.assignments.get_mut(&id) else {
+                continue;
+            };
+            if !a.desired || a.generation != generation {
+                continue;
+            }
+            a.ready = ready;
+            self.save(&current)?;
+            if !ready {
+                continue;
+            }
+            let headers = Headers::new();
+            for (name, value) in incoming.headers().entries() {
+                if !matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "host"
+                        | "connection"
+                        | "upgrade"
+                        | "cf-access-client-id"
+                        | "cf-access-client-secret"
+                        | "x-commonty-auth"
+                ) {
+                    headers.set(&name, &value)?;
+                }
+            }
+            let mut init = RequestInit::new();
+            init.with_method(method.clone())
+                .with_headers(headers)
+                .with_body(body.clone())
+                .with_redirect(RequestRedirect::Manual);
+            let request = Request::new_with_init(&format!("{origin}/{suffix}{query}"), &init)?;
+            match bounded_fetch(request, 15).await {
+                Ok(response) if response.status_code() < 500 || !safe_retry => return Ok(response),
+                Ok(_) | Err(_) if safe_retry => {}
+                Err(_) => {
+                    return Response::error("origin outcome unknown; request was not retried", 502);
+                }
+                Ok(response) => return Ok(response),
+            }
+        }
+        Response::error("no ready service endpoint", 503)
+    }
+}
+async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
+    let Ok(request) = Request::new(&format!("{origin}{}", readiness.path), Method::Get) else {
+        return false;
+    };
+    let Ok(mut response) = bounded_fetch(request, 5).await else {
+        return false;
+    };
+    if response.status_code() != 200 {
+        return false;
+    }
+    let Ok(bytes) = bounded_body(&mut response, 65536).await else {
+        return false;
+    };
+    match &readiness.digest {
+        Some(d) => crate::wire::digest(&bytes) == *d,
+        None => !readiness.needs_data,
+    }
+}
+fn observed_home(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
+    use ed25519_dalek::Signer;
+    let ip = req
+        .headers()
+        .get("CF-Connecting-IP")?
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok());
+    let prefix = match ip {
+        Some(std::net::IpAddr::V4(ip)) => {
+            let a = ip.octets();
+            vec![4, a[0], a[1], a[2]]
+        }
+        Some(std::net::IpAddr::V6(ip)) => {
+            let a = ip.octets();
+            let mut b = vec![6];
+            b.extend_from_slice(&a[..6]);
+            b
+        }
+        None => return Ok("unknown-observed-home".into()),
+    };
+    let mut bytes = b"commonty observed coarse network home v1\0".to_vec();
+    bytes.extend(prefix);
+    Ok(crate::wire::digest(&signer.sign(&bytes).to_bytes()))
+}
+async fn bounded_fetch(request: Request, seconds: u64) -> Result<Response> {
+    let controller = AbortController::default();
+    let signal = controller.signal();
+    let fetch = Fetch::Request(request);
+    let work = Box::pin(fetch.send_with_signal(&signal));
+    let timeout = Box::pin(Delay::from(std::time::Duration::from_secs(seconds)));
+    let outcome = match futures_util::future::select(work, timeout).await {
+        futures_util::future::Either::Left((result, _)) => result,
+        futures_util::future::Either::Right((_, _)) => {
+            controller.abort();
+            Err(fault("origin timed out"))
+        }
+    };
+    outcome
+}
+async fn bounded_body(response: &mut Response, limit: usize) -> Result<Vec<u8>> {
+    let work = async {
+        let mut stream = response.stream()?;
+        let mut bytes = Vec::new();
+        while let Some(part) = stream.next().await {
+            let part = part?;
+            if part.len() > limit.saturating_sub(bytes.len()) {
+                return Err(fault("response body bounds"));
+            }
+            bytes.extend_from_slice(&part);
+        }
+        Ok(bytes)
+    };
+    let outcome = match futures_util::future::select(
+        Box::pin(work),
+        Box::pin(Delay::from(std::time::Duration::from_secs(5))),
+    )
+    .await
+    {
+        futures_util::future::Either::Left((result, _)) => result,
+        futures_util::future::Either::Right((_, _)) => Err(fault("response body timed out")),
+    };
+    outcome
+}
+impl DurableObject for Controller {
     fn new(state: State, env: Env) -> Self {
-        Self { state, env }
+        Self {
+            state,
+            env,
+            accounts: std::cell::RefCell::new(None),
+        }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
+        if req.path().starts_with("/v2/route/") {
+            return self.route(req).await;
+        }
+        if req.path() == "/v2/connect" && req.method() == Method::Get {
+            let auth = req
+                .headers()
+                .get("x-commonty-auth")?
+                .ok_or_else(|| fault("authenticated handshake required"))?;
+            if auth.len() > 8192 {
+                return Response::error("handshake bounds", 413);
+            }
+            let envelope: Envelope = serde_json::from_str(&auth).map_err(fault)?;
+            let reply = self.report(auth.as_bytes(), None).await?;
+            let tag = format!("box/{}", envelope.sender);
+            // One hibernatable socket per enrolled identity, not per attacker
+            // supplied session ID. No unauthenticated connection is accepted.
+            for socket in self.state.get_websockets_with_tag(&tag) {
+                socket.close(Some(1000), Some("superseded by authenticated reconnect"))?;
+            }
+            let pair = WebSocketPair::new()?;
+            pair.server.serialize_attachment(Connection {
+                box_id: envelope.sender,
+                epoch: envelope.epoch,
+                sequence: envelope.sequence,
+                seen: Date::now().as_millis() / 1000,
+            })?;
+            self.state.accept_websocket_with_tags(&pair.server, &[&tag]);
+            pair.server.send(&reply)?;
+            self.arm().await?;
+            return Response::from_websocket(pair.client);
+        }
+        if req.path() == "/v2/maintenance" {
+            // Only the internal scheduled event reaches this path (outer fetch
+            // rejects it); it repairs alarm exhaustion without host authority.
+            return <Self as DurableObject>::alarm(self).await;
+        }
+        if req.method() != Method::Post
+            || !matches!(req.path().as_str(), "/v2/report" | "/v2/client")
+        {
+            return Response::error("not found", 404);
+        }
         let length = req
             .headers()
             .get("content-length")?
             .and_then(|s| s.parse::<usize>().ok());
-        if !matches!(length,Some(n) if n<=MAX_WIRE) {
+        if !matches!(length, Some(n) if n <= MAX_WIRE) {
             return Response::error("bounded content-length required", 413);
         }
-        let mut stream = req.stream()?;
         let mut bytes = Vec::new();
+        let mut stream = req.stream()?;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             if chunk.len() > MAX_WIRE.saturating_sub(bytes.len()) {
@@ -92,50 +594,143 @@ impl DurableObject for Control {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let request: Envelope = match serde_json::from_slice(&bytes) {
-            Ok(x) => x,
-            Err(_) => return Response::error("invalid envelope", 400),
+        let reply = if req.path() == "/v2/report" {
+            self.report(&bytes, None).await?
+        } else {
+            let request: ClientRequest = serde_json::from_slice(&bytes).map_err(fault)?;
+            if request.operation == "box-register" {
+                // Coarse observed network home is only a diversity hint, never
+                // owner identity. No client-chosen home earns independence.
+                let home = observed_home(&req, &self.signer()?)?;
+                let reply = self.register(&request, &home).await?;
+                self.arm().await?;
+                return Response::from_json(&reply);
+            }
+            if matches!(request.operation.as_str(), "installed" | "release") {
+                return self.release_for(&request);
+            }
+            if request.operation == "resource-admin" {
+                let reply = self.resource_admin(&request).await?;
+                self.arm().await?;
+                return Response::from_json(&reply);
+            }
+            let config = self.config()?;
+            request
+                .verify(&config.control.fleet, Date::now().as_millis() / 1000)
+                .map_err(fault)?;
+            // members' and admins' requests are checked against the names log
+            let accounts = if matches!(
+                request.operation.as_str(),
+                "submit" | "renew" | "prepare" | "start" | "commit" | "pair-claim" | "admin-key" | "admin-boxes" | "allowance"
+            ) {
+                Some(self.accounts().await?)
+            } else {
+                None
+            };
+            let signer = self.signer()?;
+            let now = Date::now().as_millis() / 1000;
+            let mut engine = self.load(&config, now)?;
+            let reply = engine
+                .client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), now, &signer)
+                .map_err(fault)?;
+            self.save(&engine)?;
+            reply
         };
-        let config = self.config()?;
-        let now = Date::now().as_millis() / 1000;
-        let mut snapshot = self.load(&config, now)?;
-        let seed: [u8; 32] = hex::decode(self.env.secret("CONTROLLER_SEED")?.to_string())
-            .map_err(fault)?
-            .try_into()
-            .map_err(|_| fault("controller key length"))?;
-        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
-        let reply = match service::exchange(&config, &mut snapshot, &request, now, &key) {
-            Ok(r) => r,
-            Err(_) => return Response::error("request refused", 403),
-        };
-        self.save(&snapshot)?;
-        // Every successful request rearms maintenance. Alarm retry exhaustion is
-        // also repaired by this path, without using a box as authority.
-        self.state
-            .storage()
-            .set_alarm(std::time::Duration::from_secs(30))
-            .await?;
+        self.arm().await?;
         Response::from_json(&reply)
     }
     async fn alarm(&self) -> Result<Response> {
+        // a users Worker outage never stops this: placement pauses at its window
+        let _ = self.accounts().await;
+        self.probe_ready().await?;
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
-        let mut snapshot = self.load(&config, now)?;
-        service::reconcile(&config, &mut snapshot, now).map_err(fault)?;
-        self.save(&snapshot)?;
-        self.state
-            .storage()
-            .set_alarm(std::time::Duration::from_secs(30))
-            .await?;
+        let mut engine = self.load(&config, now)?;
+        // Verified idle heartbeats live in hibernatable socket attachments and
+        // are checkpointed together, rather than rewriting SQLite per box.
+        for socket in self.state.get_websockets() {
+            if let Some(connection) = socket.deserialize_attachment::<Connection>()? {
+                if let Some(node) = engine.state.nodes.get_mut(&connection.box_id) {
+                    if node.epoch == connection.epoch {
+                        node.seen = node.seen.max(connection.seen);
+                        node.sequence = node.sequence.max(connection.sequence);
+                    }
+                }
+            }
+        }
+        engine.reconcile(now).map_err(fault)?;
+        self.save(&engine)?;
+        // A wakeup is only a hint. The box sends a fresh signed report before
+        // receiving a plan; hibernation attachments carry no authority.
+        for socket in self.state.get_websockets() {
+            let _ = socket.send_with_str("report-v2");
+        }
+        self.arm().await?;
         Response::ok("ok")
     }
-}
-
-#[event(scheduled)]
-async fn watchdog(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    if let Ok(namespace) = env.durable_object("CONTROL_V2") {
-        if let Ok(stub) = namespace.get_by_name("fleet") {
-            let _ = stub.fetch_with_str("https://internal/v2/maintenance").await;
+    async fn websocket_message(
+        &self,
+        socket: WebSocket,
+        message: WebSocketIncomingMessage,
+    ) -> Result<()> {
+        let mut connection = socket
+            .deserialize_attachment::<Connection>()?
+            .ok_or_else(|| fault("socket admission absent"))?;
+        let bytes = match message {
+            WebSocketIncomingMessage::String(s) => s.into_bytes(),
+            WebSocketIncomingMessage::Binary(b) => b,
+        };
+        // This path acknowledges only an unchanged applied set. Stops, results,
+        // authority, resource pressure and new plans always use durable engine
+        // transactions. An `alive` response carries no command authority.
+        if bytes.len() <= MAX_WIRE {
+            if let Ok(req) = serde_json::from_slice::<Envelope>(&bytes) {
+                let config = self.config()?;
+                let now = Date::now().as_millis() / 1000;
+                let engine = self.load(&config, now)?;
+                if let Some(node) = engine.state.nodes.get(&connection.box_id) {
+                    if req.sender == connection.box_id
+                        && req.epoch == connection.epoch
+                        && req.sequence >= connection.sequence
+                        && req.operation == "report-v2"
+                        && req
+                            .verify(&node.key, &config.control.fleet, "control-v2", now)
+                            .is_ok()
+                        && engine.heartbeat_only(connection.box_id, &req.payload)
+                    {
+                        connection.sequence = req.sequence;
+                        connection.seen = now;
+                        socket.serialize_attachment(connection)?;
+                        return socket.send_with_str("alive-v2");
+                    }
+                }
+            }
         }
+        match self
+            .report(&bytes, Some((connection.box_id, connection.epoch)))
+            .await
+        {
+            Ok(reply) => {
+                let req: Envelope = serde_json::from_slice(&bytes).map_err(fault)?;
+                connection.sequence = req.sequence;
+                connection.seen = Date::now().as_millis() / 1000;
+                socket.serialize_attachment(connection)?;
+                socket.send(&reply)?;
+                self.arm().await
+            }
+            Err(_) => socket.close(Some(1008), Some("report refused")),
+        }
+    }
+    async fn websocket_close(
+        &self,
+        socket: WebSocket,
+        code: usize,
+        _reason: String,
+        _clean: bool,
+    ) -> Result<()> {
+        socket.close(Some(if code == 1000 { 1000 } else { 1001 }), Some("closed"))
+    }
+    async fn websocket_error(&self, socket: WebSocket, _error: Error) -> Result<()> {
+        socket.close(Some(1011), Some("connection error"))
     }
 }

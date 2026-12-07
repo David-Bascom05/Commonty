@@ -1,16 +1,12 @@
 import Mathlib
 
 /-!
-Operation-aware sanctions and opaque lifecycle ordering. Runtime mapping:
-`accounts-core/src/policy.rs`, `accounts-core/src/admission.rs`; the Worker
-orders these transitions with client signatures and complete ownership proofs.
-Natural-number arithmetic here is bounded explicitly to Rust's u64 domain;
-the extracted-Rust correspondence is a separate code proof.
-
-These theorems do not assume a trusted host or prove cryptographic anonymity.
-The complete-partition theorem takes proof classification soundness as an
-explicit premise. The field lemma proves the non-equality relation's algebra,
-not Fiat–Shamir soundness, discrete-log hardness or the dalek implementation.
+Operation-aware sanctions and box lifecycle. Runtime mapping:
+`accounts-core/src/policy.rs`, `accounts-core/src/admission.rs`; the users
+Worker orders the policy transitions with client signatures, and the control
+Worker the box lifecycle. Natural-number arithmetic here is bounded explicitly
+to Rust's u64 domain; the extracted-Rust correspondence is a separate code proof.
+These theorems do not assume a trusted host.
 -/
 namespace Accounts.Export
 
@@ -123,46 +119,5 @@ theorem retired_never_resumes (change : OwnerChange) (owner : Bool) :
     transition .retired change owner = none := by cases change <;> simp [transition]
 theorem revoked_never_resumes (change : OwnerChange) (owner : Bool) :
     transition .revoked change owner = none := by cases change <;> simp [transition]
-
-def partitionCurrent (current offered subjects proofs : Nat) (allMatch : Bool) : Bool :=
-  current == offered && subjects == proofs && allMatch
-theorem changed_registry_refused (current offered subjects proofs : Nat) (allMatch : Bool)
-    (h : current ≠ offered) : partitionCurrent current offered subjects proofs allMatch = false := by simp [partitionCurrent, h]
-theorem omitted_subject_refused (revision subjects proofs : Nat) (allMatch : Bool)
-    (h : subjects ≠ proofs) : partitionCurrent revision revision subjects proofs allMatch = false := by simp [partitionCurrent, h]
-
-section Algebra
-variable {F : Type*} [Field F]
-theorem target_blinds_to_zero (y t z c1 c2 q : F)
-    (binding : t * y - z = 0) (target : c2 - q = y * c1) :
-    t * (c2 - q) - z * c1 = 0 := by
-  rw [target, ← sub_eq_zero.mp binding]
-  ring
-theorem nonzero_cannot_classify_target_as_other (y t z c1 c2 q : F)
-    (binding : t * y - z = 0) (target : c2 - q = y * c1)
-    (nonzero : t * (c2 - q) - z * c1 ≠ 0) : False :=
-  nonzero (target_blinds_to_zero y t z c1 c2 q binding target)
-end Algebra
-
-section Complete
-variable {B A : Type*} [DecidableEq A]
-/-- Classification soundness is supplied by the checked encryption proofs;
-    no theorem assumes a server-reported owner label is true. -/
-def Complete (owner : B → A) (target : A) (registry : List B) (partition : List (B × Bool)) : Prop :=
-  partition.map Prod.fst = registry ∧ ∀ b marked, (b, marked) ∈ partition → marked = decide (owner b = target)
-
-theorem complete_partition_marks_every_target (owner : B → A) (target : A)
-    (registry : List B) (partition : List (B × Bool)) (b : B)
-    (complete : Complete owner target registry partition) (present : b ∈ registry)
-    (owned : owner b = target) : (b, true) ∈ partition := by
-  rw [← complete.1] at present
-  obtain ⟨⟨key, marked⟩, member, same⟩ := List.mem_map.mp present
-  change key = b at same
-  subst key
-  have mark := complete.2 b marked member
-  simp [owned] at mark
-  subst marked
-  exact member
-end Complete
 
 end Accounts.Export

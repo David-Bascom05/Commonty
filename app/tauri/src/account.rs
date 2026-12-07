@@ -320,7 +320,6 @@ impl Device {
                 self.with_client(|c| users.extend_export(&account, &Speak(c.device_key().as_ref()), &hex_key(key)?, *deadline))?;
                 let _ = self.fresh_state(); Ok(serde_json::json!({ "ok": true }))
             }
-            Admin::Owners => self.moderation_owners(),
             Admin::MakeAdmin { key } => {
                 let target = hex_key(key)?;
                 let now_admin = users.make_admin(&account, &Speak(me.as_ref()), &target)?;
@@ -617,7 +616,6 @@ impl Device {
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.publish_mail_key(&client);
-        self.publish_privacy(&client);
         let ticket = self.inner().lock.begin_unlock();
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {

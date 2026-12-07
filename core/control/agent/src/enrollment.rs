@@ -1,5 +1,7 @@
-//! Cooperative enrollment over the controller relay. No account identity or
-//! ownership claim is sent: the users authority checks the enrolled box key.
+//! Joining the fleet and describing this box, over the box's own outward
+//! connection to the control Worker (docs/design/os.md, Joining). A box that
+//! has not joined asks for a code and shows it on its screen; a member adds it
+//! from the app with the same code. No account is sent from here.
 use commonty_control_agent::v2::{Config, Journal};
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
@@ -54,24 +56,73 @@ fn client(
     }
     Ok(reply)
 }
-/// Verify the actual running closure against a repository-signed descriptor
-/// before announcing new installed capabilities or migrating a local journal.
+fn random() -> Result<String, String> {
+    let mut seed = [0; 32];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut seed))
+        .map_err(|e| e.to_string())?;
+    Ok(hex::encode(seed))
+}
+/// A challenge, then the operation under it.
+fn call(config: &Config, operation: &str, payload: String, key: &SigningKey) -> Result<String, String> {
+    let challenge: Challenge = serde_json::from_str(&client(config, "challenge", random()?, "null".into(), key)?.payload)
+        .map_err(|e| e.to_string())?;
+    Ok(client(config, operation, challenge.nonce, payload, key)?.payload)
+}
+/// Where the code to add this box is shown: the console's login screen
+/// (os/services/control, issue.d) reads it.
+pub const SCREEN: &str = "/run/commonty-control/pair.issue";
+fn show(text: &str) {
+    if let Err(e) = fs::write(SCREEN, text) {
+        eprintln!("cannot show the code on the screen: {e}");
+    }
+}
+/// Join if not joined yet, then check the running system against its signed
+/// release and describe this box to the controller.
 pub fn refresh(
     config: &Config,
     journal: &mut Journal,
     path: &Path,
     key: &SigningKey,
 ) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Status {
+        joined: bool,
+        #[serde(default)]
+        known: bool,
+    }
+    let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
+    if !status.joined && !status.known {
+        #[derive(serde::Deserialize)]
+        struct Code {
+            code: String,
+        }
+        let code: Code = serde_json::from_str(&call(config, "pair-code", "null".into(), key)?).map_err(|e| e.to_string())?;
+        show(&format!(
+            "To add this box, open the Commonty app: Settings, Add a box.\nThe code: {} {}\n\n",
+            &code.code[..4.min(code.code.len())],
+            &code.code[4.min(code.code.len())..]
+        ));
+        return Err("waiting to be added with the code on the screen".into());
+    }
+    show(if status.joined { "This box is in the fleet.\n\n" } else { "" });
+    let mut request = ClientRequest {
+        subject: hex::encode(key.verifying_key().to_bytes()),
+        nonce: random()?,
+        expires: super::now()?.saturating_add(30),
+        operation: "installed".into(),
+        payload: serde_json::to_string(&config.box_name).map_err(|e| e.to_string())?,
+        signature: String::new(),
+    };
+    request.signature = hex::encode(key.sign(&request.bytes(&config.fleet)?).to_bytes());
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .build()
         .new_agent();
     let mut response = agent
-        .get(format!(
-            "{}/v2/installed/{}",
-            config.endpoint, config.box_name
-        ))
-        .call()
+        .post(format!("{}/v2/client", config.endpoint))
+        .header("content-type", "application/json")
+        .send(serde_json::to_vec(&request).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let signed: commonty_control_worker::releases::SignedRelease = serde_json::from_slice(
         &response
@@ -108,84 +159,34 @@ pub fn refresh(
     }
     journal.releases = releases;
     commonty_control_agent::v2::save(path, journal)?;
-    if journal.registered.as_ref() == Some(&descriptor) {
+    // a pinned box is in the controller's own inventory: nothing to register
+    if !status.joined || journal.registered.as_ref() == Some(&descriptor) {
         return Ok(());
     }
-    let endpoint = config
-        .pair_endpoint
-        .as_ref()
-        .and_then(|s| s.strip_suffix("/v1/enroll"))
-        .ok_or("dedicated per-box gateway is not installed")?
-        .to_string();
-    let capabilities = config.capabilities.clone();
     let metadata = Metadata {
         id: config.box_id,
         key: hex::encode(key.verifying_key().to_bytes()),
         epoch: config.box_epoch,
         box_name: config.box_name.clone(),
-        endpoint,
+        endpoint: config.service_origin.clone(),
         architecture: std::env::consts::ARCH.into(),
-        capabilities,
+        capabilities: config.capabilities.clone(),
         capacity: config.capacity.clone(),
         headroom: config.headroom.clone(),
         release_descriptor: descriptor.clone(),
     };
-    let mut seed = [0; 32];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut seed))
-        .map_err(|e| e.to_string())?;
-    #[derive(serde::Deserialize)]
-    struct Fresh {
-        challenge: Challenge,
-        names_count: u64,
-        registry_revision: u64,
-    }
-    let fresh: Fresh = serde_json::from_str(
-        &client(
-            config,
-            "box-challenge",
-            hex::encode(seed),
-            "null".into(),
-            key,
-        )?
-        .payload,
-    )
-    .map_err(|e| e.to_string())?;
-    let now = super::now()?;
-    let mut authority = commonty_accounts_worker::authorization::BoxRequest {
-        subject: key.verifying_key().to_bytes(),
-        scope: commonty_control_worker::authority::key(&metadata.scope()?)?,
-        names_count: fresh.names_count,
-        registry_revision: fresh.registry_revision,
-        nonce: commonty_control_worker::authority::key(&fresh.challenge.nonce)?,
-        issued_at: now,
-        expires_at: fresh.challenge.expires.min(now.saturating_add(30)),
-        signature: String::new(),
-    };
-    authority.signature = hex::encode(
-        key.sign(&commonty_accounts_worker::authorization::box_request_bytes(
-            &commonty_control_worker::authority::key(&config.fleet)?,
-            &authority,
-        ))
-        .to_bytes(),
-    );
-    let reply = client(
-        config,
-        "box-register",
-        fresh.challenge.nonce,
-        serde_json::to_string(&Registration {
-            metadata,
-            authority,
-        })
-        .map_err(|e| e.to_string())?,
-        key,
-    )?;
     #[derive(serde::Deserialize)]
     struct Registered {
         box_id: u64,
         box_epoch: u64,
     }
-    let result: Registered = serde_json::from_str(&reply.payload).map_err(|e| e.to_string())?;
+    let result: Registered = serde_json::from_str(&call(
+        config,
+        "box-register",
+        serde_json::to_string(&Registration { metadata }).map_err(|e| e.to_string())?,
+        key,
+    )?)
+    .map_err(|e| e.to_string())?;
     if result.box_id != config.box_id || result.box_epoch != config.box_epoch {
         return Err("registration scope mismatch".into());
     }

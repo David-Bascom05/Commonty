@@ -295,8 +295,6 @@ open StorageCore
 #print axioms ControlCore.exact_fence
 #print axioms ControlCore.fence_order
 #print axioms ControlCore.live_grant
-#print axioms ControlCore.physical_consent
-#print axioms ControlCore.bucket_once
-#print axioms ControlCore.expired_bucket
+#print axioms ControlCore.pair_claim
 #print axioms ControlCore.replica_bounds
 #print axioms ControlCore.charge_bounds
