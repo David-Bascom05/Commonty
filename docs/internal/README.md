@@ -72,6 +72,11 @@ Code, tests and OS use the same areas.
 Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 `nix flake check -L`.
 
+VM tests gate on pcbuild (`pcbuild <worktree> <check>`): a VM check counts as
+passed when it passes there at the same commit. On GitHub's AMD runners a VM
+test is advisory only, and its job says so (CI, [VM tests of this
+repository](../design/ci.md#vm-tests-of-this-repository)).
+
 | Name               | Shows                                         |
 |--------------------|-----------------------------------------------|
 | `access`           | Who can log in, and what the firewall lets by |

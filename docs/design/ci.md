@@ -396,6 +396,28 @@ Decided 2026-12-07 (David):
 - Caches written on other people's boxes: whether jobs on the owner's
   hardware, with secrets, use them.
 
+## VM tests of this repository
+
+Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in
+the CI tests a job VM inside it) gate on pcbuild: a VM check passes when it
+passes on pcbuild at the same commit. On GitHub's runners they run as before,
+but on an AMD runner the result is advisory only: the job says so in a
+warning titled `advisory` and in its summary, with the reason, and the job
+itself succeeds; `ghbuild` reports it as `ADVISORY` and names the pcbuild
+command to run.
+
+The reason, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
+9V74) are Hyper-V guests, so the job VM is three levels of virtualization
+deep. The test box sees SVM with nested paging, TSC scaling and VMCB clean
+bits, `kvm_amd` loads with nested virtualization on, and the box's clock is
+stable, yet the job VM runs at a crawl: its QEMU used 4 minutes 40 seconds
+of CPU in its 5-minute limit and its kernel was still in early boot after
+two minutes. The same test passes in about a minute on GitHub's Intel
+runners (Xeon 6975P-C), on pcbuild (Intel) and on the AMD laptop (bare
+metal, two levels). The slowdown is in the runner's hypervisor, outside
+anything the test or the executor sets; the CPU model QEMU gives the job
+made no difference.
+
 ## Required proofs
 
 Targets to prove in Lean, like storage's and git's rules; not yet implemented
@@ -529,10 +551,7 @@ Built (`core/ci`, `os/services/ci`):
   Nix, Rust, Node, Python and the app's libraries) and the Android emulator
   image (`android.nix`), built by the `ci-image-commonty` and
   `ci-image-android` checks; `ci-vm-commonty` runs the VM test's job in the
-  Commonty image. Neither is carried by a box yet. The VM tests' job (three
-  levels deep: runner, test box, job) runs out its five minutes on GitHub's
-  AMD EPYC runners and passes on their Intel ones, on main as on this
-  branch: the CPU model QEMU gives the job made no difference. Proof 9 is proved (`check_needs_assignment`), and 10
+  Commonty image. Neither is carried by a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.

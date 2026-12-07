@@ -43,6 +43,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # VM tests on GitHub's AMD runners are advisory (docs/design/ci.md,
+          # Checks of this repository): three levels of nested KVM under
+          # Hyper-V on AMD EPYC do not finish in time. pcbuild is their gate.
+          if grep -q AuthenticAMD /proc/cpuinfo &&
+            [[ "$(nix eval --raw ".#checks.x86_64-linux.$CHECK.name")" == vm-test-run-* ]]; then
+            reason="VM test on an AMD EPYC runner (nested KVM under Hyper-V); the gate is pcbuild on the same commit"
+            if timeout 3600 nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback; then
+              result=passed
+            else
+              result=failed
+            fi
+            echo "::warning title=advisory::$CHECK $result here, advisory only: $reason"
+            echo "ADVISORY $CHECK $result: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           log=$(mktemp)
           trap 'rm -f "$log"' EXIT
           if nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback 2>&1 | tee "$log"; then
