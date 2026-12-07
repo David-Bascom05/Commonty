@@ -359,7 +359,7 @@ Picked while building (2026-12-07), for David to review.
   approvals stick to.
 - Numbers: the opening record carries 16 random bytes and the counter's
   signature over (repository id, number, BLAKE3 of the author and the record
-  without its signature), so the counter sees a hash it can learn nothing
+  without its number and signature), so the counter sees a hash it can learn nothing
   from, and one ticket fits one record. Two different records with one
   number (a counter that signed twice) show as that, never as a thread.
 

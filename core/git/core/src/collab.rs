@@ -458,7 +458,9 @@ fn number(i: &mut In) -> Option<u64> {
 }
 
 fn write_open(op: &Open, o: &mut Out, ticket: bool) {
-    o.var(op.number);
+    if ticket {
+        o.var(op.number);
+    }
     // kind, whether it has a fork and whether it is a draft, in one byte
     let mut flags = op.kind as u8;
     if let Some(h) = &op.head {
@@ -518,8 +520,9 @@ fn read_open(i: &mut In) -> Option<Open> {
 }
 
 // What the counter's ticket covers, hashed by the caller: the author and the
-// record without its ticket. The salt makes the hash say nothing of the
-// title or text, and one ticket fits one record only.
+// record without its number and ticket (the counter gives the number to
+// this hash). The salt makes the hash say nothing of the title or text, and
+// one ticket fits one record only.
 pub fn ticket_subject(author: &Key, op: &Open) -> Vec<u8> {
     let mut o = Out::default();
     o.raw(b"commonty git open v1\0");
@@ -716,7 +719,7 @@ pub fn stamp_message(record: &Key, index: u64, records_hash: &[u8; 32]) -> Vec<u
 }
 
 // What the counter signs: the repository's opaque id, the number, and the
-// hash of the record it goes to (ticket_subject). Nothing of its content.
+// hash of the record it goes to (ticket_subject, without the number). Nothing of its content.
 pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8> {
     let mut m = NUMBER_CONTEXT.to_vec();
     m.extend_from_slice(rid);

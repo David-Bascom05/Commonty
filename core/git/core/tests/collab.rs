@@ -388,3 +388,15 @@ proptest! {
         let _ = split_batch(&bytes);
     }
 }
+
+#[test]
+fn a_ticket_covers_the_record_but_not_its_number() {
+    let Body::Open(mut o) = open(7, "Crash") else { unreachable!() };
+    let before = ticket_subject(&key(1), &o);
+    o.number = 8;
+    o.ticket = [9; 64];
+    assert_eq!(ticket_subject(&key(1), &o), before);
+    o.title = b"Crash!".to_vec();
+    assert_ne!(ticket_subject(&key(1), &o), before);
+    assert_ne!(ticket_subject(&key(2), &o), ticket_subject(&key(1), &o));
+}
