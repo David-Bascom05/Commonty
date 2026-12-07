@@ -27,6 +27,7 @@ let
       roots=${img.rootsDir}
       mkdir -p "$out" "$roots/hashes"
       catalog=$out/images.json
+      keep="${lib.concatStringsSep " " img.build}"
       [ -s "$catalog" ] || echo '{}' > "$catalog"
       for entry in ${wanted}; do
         IFS=: read -r name attribute disk <<< "$entry"
@@ -69,7 +70,7 @@ let
       for link in "$roots"/*; do
         name=$(basename "$link")
         [ "$name" = hashes ] && continue
-        case " ${lib.concatStringsSep " " img.build} " in *" $name "*) continue ;; esac
+        [[ " $keep " == *" $name "* ]] && continue
         target=$(readlink -f "$link")
         jq --arg n "$name" 'with_entries(select(.value.name != $n))' "$catalog" > "$catalog.new"
         chmod 0644 "$catalog.new"; mv "$catalog.new" "$catalog"
