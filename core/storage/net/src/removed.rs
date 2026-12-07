@@ -200,6 +200,8 @@ pub struct UsersLog {
     admins: Vec<String>,
     // the log checked so far: its state, its head and how many records
     known: Mutex<(State, [u8; 32], u64)>,
+    // when the log was last read to its end
+    read_at: Mutex<Option<u64>>,
     agent: ureq::Agent,
 }
 
@@ -219,6 +221,7 @@ impl UsersLog {
             owner,
             admins,
             known: Mutex::new((State::new(owner), [0; 32], 0)),
+            read_at: Mutex::new(None),
             agent,
         }
     }
@@ -269,8 +272,28 @@ impl UsersLog {
         }).collect())
     }
 
+    /// A ban, from the signed log this box checks itself. With the users
+    /// Worker out of reach the log last read holds: for an upload or a change
+    /// if it was read in the last five minutes, for reading if in the last
+    /// day. Keeping and repairing an account's own chain is always open.
     pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
-        let st = self.checked_state()?;
+        if purpose == Purpose::CredentialMaintenance {
+            return Ok(true);
+        }
+        let st = match self.checked_state() {
+            Ok(st) => {
+                *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+                st
+            }
+            Err(e) => {
+                let at = (*self.read_at.lock().unwrap_or_else(|e| e.into_inner())).ok_or(e.clone())?;
+                let limit = if purpose == Purpose::ReadExisting { 86400 } else { 300 };
+                if now.saturating_sub(at) > limit {
+                    return Err(e);
+                }
+                self.known.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+            }
+        };
         // The caller's existing membership gate separately handles legacy
         // sealed owners absent from the users log; no new membership here.
         Ok(st.signin.accounts.iter().find(|w| &w.storage == storage)
@@ -382,7 +405,9 @@ impl RootGate {
     // unreadable policy fails closed; credential and export privileges are
     // decided by the same checked account state as writes.
     pub fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> bool {
-        self.source.allows(storage, purpose, now).unwrap_or(false)
+        // keeping an account's own chain is open in every standing, and
+        // needs no policy (the chain is checked at its root as ever)
+        purpose == Purpose::CredentialMaintenance || self.source.allows(storage, purpose, now).unwrap_or(false)
     }
     pub fn new(source: Box<dyn RootSource>, every: u64) -> RootGate {
         RootGate {

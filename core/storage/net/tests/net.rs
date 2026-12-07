@@ -1956,6 +1956,9 @@ fn export_policy_denies_new_content_even_via_peer_but_keeps_existing_repairs() {
     *policy.lock().unwrap() = Some(PolicyStatus::Export { since: 1, deadline: now() });
     assert!(owner.get(&stripe_path).is_err());
     assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
+    // no policy to be had: content is refused, the account's own chain is
+    // still kept (sign-in and recovery go on whatever the users Worker does)
     *policy.lock().unwrap() = None;
-    assert!(owner.get(commonty_storage::account::ACCOUNT).is_err());
+    assert!(owner.get(&stripe_path).is_err());
+    assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
 }
