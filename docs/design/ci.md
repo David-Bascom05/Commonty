@@ -232,8 +232,12 @@ Decided 2026-12-07 (David):
   it (`POST /grants`, `oidc-begin`), and none once that device ends it
   (`oidc-end`, sent when the run is stored) or the controller sees its
   placed job finish or cancelled, or no longer knows the job. Both are
-  signed client requests whose nonce is taken once; the record is kept by
-  the grant's nonce until the grant expires. Tokens only for the audiences
+  signed client requests whose nonce is taken once per signer; the record
+  is kept by the grant's own id (the hash of its signed bytes) until the
+  grant expires. Whether the job goes through the controller is signed in
+  the grant, so begin and placement may come in any order. The rule is
+  `commonty_ci_core::oidc::may_mint`, proved on that code
+  (`mint_only_live`, `pruned_mints_nothing`). Tokens only for the audiences
   the workflow names
   (`with: audience:`), or the default (`https://git.commonty.org/<owner>`);
   at most 20 tokens, each with its own `jti`. A grant is material like a
