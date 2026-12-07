@@ -191,6 +191,12 @@ pub fn admit(
                     return Err("signed release requires an explicit drained state migration".into());
                 }
                 service.contract = contract;
+                // an admin's bounds stand only while the new contract allows them
+                if service.admin_bounds().is_none() {
+                    service.bounds = None;
+                }
+                let (minimum, maximum) = service.bounds();
+                service.desired = service.desired.clamp(minimum, maximum);
                 service.digest = hash;
                 service.release = admitted.release.clone();
                 service.release_counter = admitted.counter;
@@ -214,6 +220,7 @@ pub fn admit(
                     window_count: 0,
                     low_since: None,
                     paused: false,
+                    bounds: None,
                 },
             );
         }

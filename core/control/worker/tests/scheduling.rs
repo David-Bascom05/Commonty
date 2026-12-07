@@ -85,6 +85,7 @@ fn setup() -> (Engine, Config) {
                 window_count: 0,
                 low_since: None,
                 paused: false,
+                bounds: None,
             },
         );
     }

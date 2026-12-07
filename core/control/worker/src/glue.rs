@@ -996,7 +996,7 @@ impl DurableObject for Controller {
             // members' and admins' requests are checked against the names log
             let accounts = if matches!(
                 request.operation.as_str(),
-                "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "allowance"
+                "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
             ) {
                 Some(self.accounts().await?)
             } else {

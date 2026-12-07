@@ -47,6 +47,21 @@ ready, rotated; one not yet found ready is probed first. Each box's own origin
 is `git-<box>.<domain>`, an ingress of the box's own tunnel (`commonty tunnel
 add`), which also carries SSH behind Access.
 
+## Admin orders
+
+A current account admin orders the controller with the client operation
+`admin` (`admin.rs`): an `AdminCommand` signed by one of the admin's devices,
+its `scope` the digest of the exact action (`admin::scope`), checked against
+the names log the Worker replays just before (`verify_admin`): a current
+admin, a device that still speaks for that account with grant power, fresh
+(30 seconds), naming no more of the log than was read, and a sequence above
+that admin's last. With the names log away the order is refused. Actions:
+pause or resume a release's rollout (no new placement of its contracts),
+withdraw a release (never undone), exclude a box for good (pinned or joined),
+narrow a replicated service's instance bounds inside its contract (a later
+contract that narrows them, or changes the mode, wins at once), named
+resources and their grants, and reading back the last 128 orders.
+
 ## Deploying
 
 `nix build .#control-worker`, then `core/control/worker/deploy.sh <account>
@@ -105,7 +120,6 @@ Still required before full protocol completion:
 - Readiness is "the service answers its health path", not "it has the newest
   signed data": git's `/api/v1/health` is 200 once it has looked through its
   store. A box that missed a push can serve an older tip.
-- Current-account-admin authority for policy, release withdrawal from the
-  controller, demand-based scaling beyond the route counter, typed named
-  devices and entitlements in practice.
+- Demand-based scaling beyond the route counter, typed named devices and
+  entitlements in practice. Admin orders have no app screen yet.
 - Authenticated key/epoch rotation and a database restore protocol.
