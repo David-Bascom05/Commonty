@@ -694,6 +694,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
         }
+        if let Some(repo) = value["gitBranch"].as_str() {
+            walk_git()?.push_branch(repo, "beans")?;
+        }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
             // as the app tells it when a service stops answering
@@ -796,6 +799,21 @@ fn desktop() -> Vec<Step> {
         s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
         s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
         s("GitTabFast", "__w.world({ gitSlow: 0 })", ".git"),
+        s("GitIssues", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && document.querySelector('.states .state[aria-current=page]')?.textContent === '0 Open'"),
+        s("GitNewIssue", "__w.click('.tools a.gbtn', 'New issue')", "#issue-title"),
+        s("GitIssueOpened", "__w.type('#issue-title', 'Frost dates are wrong'); __w.type('#issue-body', '**Tomatoes** go out too early.'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #1' && document.querySelector('.tcomment.first .cbody strong')?.textContent === 'Tomatoes' && document.querySelector('.tstatus c-badge')?.textContent === 'Open'"),
+        s("GitIssueComment", "__w.type('#comment-text', 'Moved to *May*.'); __w.click('.talk-box button[type=submit]')", "=document.querySelectorAll('.tcomment').length === 2 && document.querySelector('.tcomment:not(.first) .cbody em')?.textContent === 'May'"),
+        s("GitIssueLabel", "__w.type('.add-label', 'bug'); document.querySelector('.label-form').requestSubmit()", "=[...document.querySelectorAll('.tlabels .glabel')].map((l) => l.textContent).join() === 'bug'"),
+        s("GitIssueClosed", "__w.click('.talk-box .gbtn', 'Close as done')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Closed' && [...document.querySelectorAll('.talk-box .gbtn')].some((b) => b.textContent === 'Reopen')"),
+        s("GitIssuesOpenNone", "__w.click('c-repohead .tabs a', 'Issues')", "=document.querySelector('.trows .empty')?.textContent === 'No open issues' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
+        s("GitIssuesClosed", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Frost dates are wrong' && document.querySelector('.trow .glabel')?.textContent === 'bug'"),
+        s("GitPulls", "__w.world({ gitBranch: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Pull requests'))", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests'"),
+        s("GitNewPull", "__w.click('.tools a.gbtn', 'New pull request')", "=document.querySelector('#pull-head')?.value === 'beans' && document.querySelector('#pull-base')?.value === 'main' && document.querySelector('#pull-title')?.value === 'Beans'"),
+        s("GitPullOpened", "__w.type('#pull-title', 'Where the beans go'); __w.click('.talk-form button[type=submit]')", "=document.querySelector('.thead .num')?.textContent === ' #2' && document.querySelector('.tstatus .branches')?.textContent === '· beans into main' && document.querySelector('.tside.merge h2')?.textContent === 'Ready to merge' && document.querySelector('.tside.checks .note')?.textContent === 'No checks on this revision' && [...document.querySelectorAll('.tevent')].some((e) => e.textContent.includes('opened revision 1'))"),
+        s("GitPullMerged", "document.querySelector('.tside.merge select').value = 'squash'; __w.click('.tside.merge .gbtn', 'Merge')", "=document.querySelector('.tstatus c-badge')?.textContent === 'Merged' && document.querySelector('.tevent.merged')?.textContent.includes('merged') && !document.querySelector('.tside.merge')"),
+        s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
+        s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
+        s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden'"),
         s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),

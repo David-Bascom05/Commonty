@@ -45,7 +45,18 @@ pub fn changes(a: &Action) -> bool {
         | Action::CacheDelete { .. }
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
-        | Action::PackageDelete { .. } => true,
+        | Action::PackageDelete { .. }
+        // merging and opening a pull request need git beside the app
+        | Action::NewPull { .. }
+        | Action::Merge { .. }
+        | Action::Revise { .. } => true,
+        // talking needs no git: a phone opens issues, comments and reviews
+        Action::Issues { .. }
+        | Action::Issue { .. }
+        | Action::NewIssue { .. }
+        | Action::Comment { .. }
+        | Action::SetIssue { .. }
+        | Action::Review { .. } => false,
         Action::Repos
         | Action::Repo { .. }
         | Action::Refresh { .. }
@@ -100,14 +111,57 @@ impl Device {
             return local.public(path, query);
         }
         let sync = wants_sync(&action);
+        // the number counter, for a new issue or pull request: the users
+        // Worker, asked by this device for its account
+        let users = self.users().ok();
+        let account = self.account_key().ok();
+        let names_key = crate::signin::Config::from_fleet().names_key;
         self.with_client_mut(|c| {
             if sync {
                 if let Err(e) = c.sync() {
                     eprintln!("git: not synced first: {e}");
                 }
             }
+            let local = match (&users, account) {
+                (Some(u), Some(a)) => {
+                    let counter = Counter { users: u.clone(), account: a, device: c.device_key() };
+                    crate::git::local(&self.dir.join("git"), &me).with_counter(std::sync::Arc::new(counter), names_key)
+                }
+                // no counter: nothing new is opened, but what others opened
+                // still reads, checked against the counter's key
+                _ => {
+                    let mut l = crate::git::local(&self.dir.join("git"), &me);
+                    l.names_key = names_key;
+                    l
+                }
+            };
             local.run(c, action)
         })
     }
 }
 
+
+/// Issue and pull request numbers from the users Worker (docs/design/git.md,
+/// Numbers), asked with this device's key for its account
+struct Counter {
+    users: std::sync::Arc<commonty_accounts::Users>,
+    account: [u8; 32],
+    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+}
+
+struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);
+
+impl commonty_accounts::Speaker for Way<'_> {
+    fn public(&self) -> [u8; 32] {
+        self.0.public()
+    }
+    fn sign(&self, bytes: &[u8]) -> [u8; 64] {
+        self.0.sign(bytes)
+    }
+}
+
+impl commonty_git::talk::Counter for Counter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        self.users.git_number(&self.account, &Way(self.device.as_ref()), rid, subject)
+    }
+}

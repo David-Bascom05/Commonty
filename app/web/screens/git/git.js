@@ -40,7 +40,16 @@ export const to = {
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
+  issues: (o, r, state) => `/${enc(o)}/${enc(r)}/issues${qs({ state: state === "closed" ? "closed" : "" })}`,
+  pulls: (o, r, state) => `/${enc(o)}/${enc(r)}/pulls${qs({ state: state === "closed" ? "closed" : "" })}`,
+  issue: (o, r, n) => `/${enc(o)}/${enc(r)}/issues/${n}`,
+  pull: (o, r, n) => `/${enc(o)}/${enc(r)}/pull/${n}`,
+  newIssue: (o, r) => `/${enc(o)}/${enc(r)}/issues/new`,
+  newPull: (o, r, head) => `/${enc(o)}/${enc(r)}/pulls/new${qs({ head })}`,
 };
+
+// an issue's or pull request's number, as an address has it
+const NUMBER = /^[1-9][0-9]{0,12}$/;
 
 // an address as the screen it names
 export function parse(href) {
@@ -71,6 +80,14 @@ export function parse(href) {
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
+    case "issues": case "pulls": {
+      const kind = segs[2] === "pulls" ? "pull" : "issue";
+      if (segs.length === 3) return { view: "threads", ...base, kind, state: q.get("state") === "closed" ? "closed" : "open" };
+      if (segs.length === 4 && segs[3] === "new") return kind === "pull" ? { view: "newPull", ...base, head: q.get("head") ?? "" } : { view: "newIssue", ...base };
+      if (segs.length === 4 && kind === "issue" && NUMBER.test(segs[3])) return { view: "thread", ...base, kind, number: Number(segs[3]) };
+      return { view: "missing" };
+    }
+    case "pull": return segs.length === 4 && NUMBER.test(segs[3]) ? { view: "thread", ...base, kind: "pull", number: Number(segs[3]) } : { view: "missing" };
     default: return { view: "missing" };
   }
 }
@@ -91,6 +108,7 @@ export function up(href) {
       return to.tree(p.owner, p.repo, p.ref, cut > 0 ? p.path.slice(0, cut) : "");
     }
     case "commit": return to.commits(p.owner, p.repo);
+    case "thread": case "newIssue": case "newPull": return p.kind === "pull" || p.view === "newPull" ? to.pulls(p.owner, p.repo) : to.issues(p.owner, p.repo);
     default: return to.repo(p.owner, p.repo);
   }
 }
@@ -104,6 +122,10 @@ export function title(href) {
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
+    case "thread": return `#${p.number} in ${p.owner}/${p.repo}`;
+    case "threads": return `${p.kind === "pull" ? "Pull requests" : "Issues"} in ${p.owner}/${p.repo}`;
+    case "newIssue": return "New issue";
+    case "newPull": return "New pull request";
     default: return `${p.owner}/${p.repo}`;
   }
 }
@@ -211,9 +233,11 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, threads, thread, newIssue, newPull };
   const view = views[p.view];
-  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings"))) {
+  // issues and pull requests are the app's: the site has no reader of their records
+  const appOnly = ["threads", "thread", "newIssue", "newPull"].includes(p.view);
+  if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "newPull")) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
   }
@@ -452,6 +476,7 @@ function repoPage(p, host, root, active, fill) {
     links: { owner: to.profile(p.owner), repo: to.repo(p.owner, p.repo) },
     tabs: [
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
+      ...(host.web ? [] : [{ key: "issues", label: "Issues", href: to.issues(p.owner, p.repo) }, { key: "pulls", label: "Pull requests", href: to.pulls(p.owner, p.repo) }]),
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
@@ -854,7 +879,7 @@ function askDelete(label, what, act) {
   return end;
 }
 
-const CONCLUSION = { success: ["Passed", "green"], failure: ["Failed", "red"], cancelled: ["Cancelled", "grey"], skipped: ["Skipped", "grey"], timed_out: ["Timed out", "red"] };
+const CONCLUSION = { success: ["Passed", "green"], failure: ["Failed", "red"], cancelled: ["Cancelled", "grey"], skipped: ["Skipped", "grey"], neutral: ["Neutral", "grey"], timed_out: ["Timed out", "red"] };
 
 // CI runs, newest first, each output read or saved; the member's own
 // repository also lists its caches
@@ -1134,6 +1159,289 @@ function settings(p, host, root) {
   });
 }
 
+// ---- issues and pull requests (docs/design/git.md, Collaboration)
+
+const STATE = { open: ["Open", "green"], closed: ["Closed", "grey"], merged: ["Merged", "blue"] };
+const VERDICT = { approve: ["Approved", "green"], changes: ["Changes requested", "red"], comment: ["Commented", "grey"] };
+
+function stateIcon(t) {
+  return el("span", { className: `st st-${t.state}` }, icon(t.kind === "pull" ? (t.state === "merged" ? "merge" : "pull") : "issue", 18));
+}
+
+function labelChips(labels, remove) {
+  return labels.map((l) => el("span", { className: "glabel" }, el("span", { text: l }),
+    remove ? el("button", { type: "button", className: "x", ariaLabel: `Remove label ${l}`, title: "Remove", onclick: () => remove(l) }, icon("x", 12)) : null));
+}
+
+// a repository's issues or pull requests, open or closed, newest first
+function threads(p, host, root) {
+  const pull = p.kind === "pull";
+  repoPage(p, host, root, pull ? "pulls" : "issues", (main) => {
+    const [find, input] = findField(pull ? "Find a pull request" : "Find an issue", () => draw(), 260);
+    const canNew = pull ? !host.readOnly && p.owner === host.me() : true;
+    const states = el("nav", { className: "states" });
+    main.append(el("div", { className: "tools" }, states, el("span", { className: "grow" }), find,
+      canNew ? linkBtn(pull ? to.newPull(p.owner, p.repo) : to.newIssue(p.owner, p.repo), pull ? "New pull request" : "New issue", "plus", "primary") : null));
+    const list = el("div", { className: "card trows" }, loading());
+    main.append(list);
+    let got = { open: 0, closed: 0, items: [] };
+    const draw = () => {
+      const at = (state) => (pull ? to.pulls : to.issues)(p.owner, p.repo, state);
+      states.replaceChildren(
+        link(at("open"), { className: "state", ariaCurrent: p.state === "open" ? "page" : null }, icon(pull ? "pull" : "issue", 16), el("span", { text: `${got.open.toLocaleString("en-US")} Open` })),
+        link(at("closed"), { className: "state", ariaCurrent: p.state === "closed" ? "page" : null }, icon("check", 16), el("span", { text: `${got.closed.toLocaleString("en-US")} Closed` })));
+      const q = input.value.trim().toLowerCase();
+      const shown = got.items.filter((t) => !q || `#${t.number} ${t.title} ${t.author} ${t.labels.join(" ")}`.toLowerCase().includes(q));
+      list.replaceChildren(...(shown.length ? shown.map((t) => el("div", { className: "trow" },
+        stateIcon(t),
+        el("div", { className: "what" },
+          el("span", { className: "head" },
+            link((pull ? to.pull : to.issue)(p.owner, p.repo, t.number), { className: "ttitle", text: t.title }),
+            t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
+            ...labelChips(t.labels)),
+          el("span", { className: "by" }, el("span", { text: `#${t.number} opened ${ago(t.created)} by ${t.author}` }),
+            pull && t.head ? el("span", { className: "mono", text: `${t.head} → ${t.base}` }) : null)),
+        t.comments ? el("span", { className: "ncomments", title: plural(t.comments, "comment") }, icon("reply", 14), el("span", { text: String(t.comments) })) : el("span")))
+        : [nothing(q ? "Nothing matches" : p.state === "open" ? (pull ? "No open pull requests" : "No open issues") : (pull ? "No closed pull requests" : "No closed issues"))]));
+    };
+    host.data.issues(p.owner, p.repo, p.kind, p.state).then((r) => { got = r; draw(); }).catch((e) => list.replaceChildren(nothing(String(e))));
+  });
+}
+
+function newIssue(p, host, root) {
+  repoPage(p, host, root, "issues", (main) => {
+    const title = el("input", { id: "issue-title", ariaLabel: "Title", placeholder: "Title", autocomplete: "off", maxLength: 256 });
+    const body = el("textarea", { id: "issue-body", ariaLabel: "Description", placeholder: "Description (Markdown)", rows: 10 });
+    const said = el("span", { className: "said", role: "alert" });
+    const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open issue" });
+    main.append(el("form", { className: "card talk-form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (!title.value.trim()) { said.textContent = "Give it a title"; title.focus(); return; }
+      go.disabled = true;
+      try {
+        const r = await host.data.newIssue(p.owner, p.repo, title.value.trim(), body.value);
+        host.go(to.issue(p.owner, p.repo, r.number));
+      } catch (err) { said.textContent = String(err); go.disabled = false; }
+    } }, el("h1", { text: "New issue" }), title, body, said,
+      el("div", { className: "buttons" }, go, linkBtn(to.issues(p.owner, p.repo), "Cancel", "", "big"))));
+    title.focus();
+  });
+}
+
+function newPull(p, host, root) {
+  if (p.owner !== host.me()) { problem("Not found", root); return; }
+  repoPage(p, host, root, "pulls", (main, repo) => {
+    const base = el("select", { id: "pull-base", ariaLabel: "Into" });
+    const head = el("select", { id: "pull-head", ariaLabel: "From" });
+    const title = el("input", { id: "pull-title", ariaLabel: "Title", placeholder: "Title", autocomplete: "off", maxLength: 256 });
+    const body = el("textarea", { id: "pull-body", ariaLabel: "Description", placeholder: "Description (Markdown)", rows: 10 });
+    const draft = el("input", { type: "checkbox" });
+    const said = el("span", { className: "said", role: "alert" });
+    const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open pull request" });
+    let named = false;
+    title.addEventListener("input", () => { named = true; });
+    const fill = () => { if (!named && head.value) title.value = head.value.replace(/[-_/]+/g, " ").replace(/^./, (c) => c.toUpperCase()); };
+    head.addEventListener("change", fill);
+    main.append(el("form", { className: "card talk-form", onsubmit: async (e) => {
+      e.preventDefault();
+      if (base.value === head.value) { said.textContent = "Pick two different branches"; return; }
+      if (!title.value.trim()) { said.textContent = "Give it a title"; title.focus(); return; }
+      go.disabled = true;
+      try {
+        const r = await host.data.newPull(p.repo, title.value.trim(), body.value, base.value, head.value, draft.checked);
+        host.go(to.pull(p.owner, p.repo, r.number));
+      } catch (err) { said.textContent = String(err); go.disabled = false; }
+    } }, el("h1", { text: "New pull request" }),
+      el("div", { className: "compare" }, icon("pull", 16), el("label", {}, el("span", { className: "label", text: "Into" }), base),
+        el("span", { className: "arrow", text: "←" }), el("label", {}, el("span", { className: "label", text: "From" }), head)),
+      title, body,
+      el("label", { className: "check" }, draft, el("span", { text: "Draft" })),
+      said,
+      el("div", { className: "buttons" }, go, linkBtn(to.pulls(p.owner, p.repo), "Cancel", "", "big"))));
+    host.data.branches(p.owner, p.repo).then((bs) => {
+      const names = bs.map((b) => b.name);
+      const into = repo.defaultBranch;
+      const from = p.head && names.includes(p.head) ? p.head : names.find((n) => n !== into) ?? into;
+      base.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === into })));
+      head.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === from })));
+      fill();
+    }).catch((e) => { said.textContent = String(e); });
+  });
+}
+
+// One issue or pull request: its conversation in order, and for a pull
+// request its revisions, reviews, checks, stack and what merging needs
+function thread(p, host, root) {
+  const pull = p.kind === "pull";
+  repoPage(p, host, root, pull ? "pulls" : "issues", (main) => {
+    main.classList.add("thread-main");
+    main.append(el("div", { className: "card" }, loading()));
+    const load = () => host.data.issue(p.owner, p.repo, p.number).then((t) => {
+      if ((t.kind === "pull") !== pull) { host.go((t.kind === "pull" ? to.pull : to.issue)(p.owner, p.repo, p.number)); return; }
+      draw(t);
+    }).catch((e) => problem(e, root));
+    const act = async (what, done) => {
+      try { await what(); if (done) host.toast(done); await load(); }
+      catch (e) { host.fail(e); }
+    };
+    const set = (field, value, key, done) => act(() => host.data.setIssue(p.owner, p.repo, p.number, field, value, key), done);
+
+    const draw = (t) => {
+      const me = host.me();
+      const canTalk = !t.locked || t.canManage;
+      const canEdit = t.mine || t.canManage;
+      const [word, tone] = STATE[t.state] ?? STATE.open;
+
+      const heading = el("h1", {}, el("span", { className: "ttl", text: t.title }), el("span", { className: "num", text: ` #${t.number}` }));
+      const head = el("div", { className: "thead" }, heading, el("span", { className: "grow" }),
+        canEdit ? btn("Edit", "", () => {
+          const input = el("input", { className: "retitle", value: t.title, ariaLabel: "Title", maxLength: 256 });
+          heading.replaceWith(el("form", { className: "retitle-form", onsubmit: (e) => { e.preventDefault(); if (input.value.trim() && input.value.trim() !== t.title) set("title", input.value.trim()); else draw(t); } },
+            input, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) })));
+          input.focus();
+        }, "edit-title") : null,
+        pull ? null : linkBtn(to.newIssue(p.owner, p.repo), "New issue", "", ""));
+
+      const status = el("div", { className: "tstatus" },
+        el("c-badge", { text: word, tone }), t.draft ? el("c-badge", { text: "Draft", tone: "grey" }) : null,
+        t.locked ? el("c-badge", { text: "Locked", tone: "amber", icon: "lock" }) : null,
+        el("span", {}, el("b", { text: t.author }), ` opened this ${ago(t.created)}`),
+        pull && t.head ? el("span", { className: "branches" }, "· ",
+          link(to.tree(p.owner, p.repo, t.head, ""), { className: "mono", text: t.head }), " into ",
+          link(to.tree(p.owner, p.repo, t.base, ""), { className: "mono", text: t.base })) : null);
+
+      const labels = el("div", { className: "tlabels" }, ...labelChips(t.labels, t.canManage ? (l) => set("label", "off", l, `Removed ${l}`) : null));
+      if (t.canManage) {
+        const name = el("input", { className: "add-label", ariaLabel: "Add a label", placeholder: "Add a label", autocomplete: "off", maxLength: 50 });
+        labels.append(el("form", { className: "label-form", onsubmit: (e) => { e.preventDefault(); const l = name.value.trim(); if (l && !t.labels.includes(l)) set("label", "on", l, `Added ${l}`); } }, name));
+      }
+
+      // the conversation: the description, comments, reviews, revisions and the merge, in time order
+      const events = [{ time: t.created, card: comment({ id: null, author: t.author, time: t.created, text: t.body, edited: t.edited, hidden: 0 }, true) }];
+      for (const c of t.comments ?? []) events.push({ time: c.time, card: comment(c, false) });
+      for (const r of t.reviews ?? []) events.push({ time: r.time, card: review(r) });
+      for (const r of t.revisions ?? []) {
+        events.push({ time: r.time, card: el("div", { className: "tevent" }, icon("commit", 16),
+          el("span", {}, el("b", { text: r.by }), r.n === 1 ? " opened revision 1 at " : ` pushed revision ${r.n}: `,
+            link(to.commit(p.owner, p.repo, r.head), { className: "mono id", text: short(r.head) })), el("span", { className: "when", text: ago(r.time) })) });
+      }
+      if (t.merged) {
+        events.push({ time: t.merged.time, card: el("div", { className: "tevent merged" }, icon("merge", 16),
+          el("span", {}, el("b", { text: t.merged.by }), " merged ", link(to.commit(p.owner, p.repo, t.merged.commit), { className: "mono id", text: short(t.merged.commit) }), ` into ${t.base}`),
+          el("span", { className: "when", text: ago(t.merged.time) })) });
+      }
+      events.sort((a, b) => a.time - b.time);
+
+      function comment(c, first) {
+        const card = el("div", { className: `tcomment${first ? " first" : ""}` });
+        const mine = first ? t.mine : c.author === me;
+        const top = el("div", { className: "chead" }, avatar(c.author, 22), el("b", { text: c.author }),
+          el("span", { className: "when", text: `${first ? "opened" : "commented"} ${ago(c.time)}` }),
+          c.edited ? el("span", { className: "when", text: "· edited" }) : null,
+          c.line?.path ? el("span", { className: "mono where", text: `${c.line.path}:${c.line.line} · revision ${c.line.rev}` }) : null,
+          el("span", { className: "grow" }));
+        if (c.hidden === 2) return el("div", { className: "tcomment gone" }, el("span", { text: `${c.author}'s comment was deleted` }));
+        const text = el("div", { className: "cbody" }, c.text.trim() ? markdown(c.text) : el("span", { className: "none", text: "No description" }));
+        if (c.hidden === 1) text.replaceChildren(el("span", { className: "none", text: "Hidden by the owner" }));
+        if (mine && c.hidden !== 1) top.append(btn("Edit", "", () => {
+          const area = el("textarea", { ariaLabel: "Edit", rows: 6, value: c.text });
+          text.replaceChildren(el("form", { className: "edit-form", onsubmit: (e) => { e.preventDefault(); if (first) set("body", area.value); else set("edit", area.value, c.id); } },
+            area, el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Save" }), el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => draw(t) }))));
+          area.focus();
+        }, "small"));
+        if (!first && t.canManage && c.hidden === 0) {
+          top.append(btn("Hide", "", () => set("hide", "", c.id, "Hidden"), "small"),
+            askDelete("Delete", "comment", () => set("delete", "", c.id, "Comment deleted")));
+        }
+        card.append(top, text);
+        return card;
+      }
+
+      function review(r) {
+        const [vw, vt] = VERDICT[r.verdict] ?? VERDICT.comment;
+        return el("div", { className: "tcomment review" },
+          el("div", { className: "chead" }, avatar(r.author, 22), el("b", { text: r.author }), el("c-badge", { text: vw, tone: vt }),
+            el("span", { className: "when", text: `on revision ${r.rev} · ${ago(r.time)}` }),
+            r.current ? null : el("c-badge", { text: "Outdated", tone: "grey" }),
+            r.dismissed ? el("c-badge", { text: "Dismissed", tone: "grey" }) : null),
+          r.text.trim() ? el("div", { className: "cbody" }, markdown(r.text)) : null);
+      }
+
+      const side = [];
+      if (pull) {
+        if ((t.stack ?? []).length > 1) {
+          side.push(el("section", { className: "card tside stack" }, el("h2", { text: "Stack" }),
+            ...t.stack.slice().reverse().map((n) => n === t.number
+              ? el("span", { className: "here", text: `#${n}` })
+              : link(to.pull(p.owner, p.repo, n), { text: `#${n}` })),
+            t.below ? el("span", { className: "note", text: `Merges after #${t.below}` }) : null));
+        }
+        const checks = t.checks ?? [];
+        side.push(el("section", { className: "card tside checks" }, el("h2", { text: "Checks" }),
+          ...(checks.length ? checks.map((k) => {
+            const [cw, ct] = CONCLUSION[k.conclusion] ?? [k.conclusion ? String(k.conclusion) : "Running", "blue"];
+            return el("div", { className: "check-row" }, el("c-badge", { text: cw, tone: ct }), el("b", { text: k.name }), el("span", { className: "mono wf", text: k.workflow }));
+          }) : [el("span", { className: "note", text: "No checks on this revision" })])));
+        if (t.merge && !host.readOnly) {
+          const method = el("select", { ariaLabel: "How to merge" },
+            el("option", { value: "merge", text: "Merge commit" }), el("option", { value: "squash", text: "Squash and merge" }), el("option", { value: "rebase", text: "Rebase and merge" }));
+          const said = el("span", { className: "said", role: "alert" });
+          const go = el("button", { type: "button", className: "gbtn primary", text: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
+            go.disabled = true;
+            try { await host.data.merge(p.repo, p.number, method.value); host.toast(`Merged #${p.number}`); await load(); }
+            catch (e) { said.textContent = String(e); go.disabled = false; }
+          } });
+          side.push(el("section", { className: `card tside merge ${t.merge.ready ? "ready" : "blocked"}` },
+            el("h2", { text: t.merge.ready ? "Ready to merge" : "Not ready to merge" }),
+            ...(t.merge.why ?? []).map((w) => el("span", { className: "why", text: w })),
+            t.below ? el("span", { className: "why", text: `#${t.below} below it merges first` }) : null,
+            t.draft ? el("span", { className: "why", text: "A draft does not merge" }) : null,
+            el("div", { className: "row" }, method, go), said));
+        }
+      }
+
+      // what can be said and done next
+      const ends = [];
+      if (t.state !== "merged") {
+        const area = el("textarea", { id: "comment-text", ariaLabel: "Comment", placeholder: canTalk ? "Leave a comment (Markdown)" : "This conversation is locked", rows: 5, disabled: !canTalk });
+        const said = el("span", { className: "said", role: "alert" });
+        const buttons = el("div", { className: "buttons" });
+        if (canTalk) buttons.append(el("button", { type: "submit", className: "gbtn primary", text: "Comment" }));
+        if (canEdit) {
+          if (t.state === "open") {
+            if (pull) buttons.append(btn("Close", "", () => set("state", "done", "", "Closed")));
+            else buttons.append(btn("Close as done", "check", () => set("state", "done", "", "Closed")), btn("Close as not planned", "", () => set("state", "notPlanned", "", "Closed")));
+          } else buttons.append(btn("Reopen", "", () => set("state", "open", "", "Reopened")));
+          if (pull && t.state === "open" && t.mine) buttons.append(btn(t.draft ? "Ready for review" : "Mark as draft", "", () => set("draft", t.draft ? "off" : "on")));
+        }
+        if (t.canManage) buttons.append(btn(t.locked ? "Unlock" : "Lock", "lock", () => set("lock", t.locked ? "off" : "on", "", t.locked ? "Unlocked" : "Locked")));
+        ends.push(el("form", { className: "card talk-box", onsubmit: (e) => {
+          e.preventDefault();
+          if (!area.value.trim()) { said.textContent = "Say something first"; return; }
+          act(() => host.data.comment(p.owner, p.repo, p.number, area.value), "Commented");
+        } }, avatar(me, 28), el("div", { className: "talk-col" }, area, said, buttons)));
+      }
+      if (pull && t.state === "open" && !t.mine && (t.revisions ?? []).length) {
+        const text = el("textarea", { ariaLabel: "Review", placeholder: "What you think (Markdown)", rows: 4 });
+        let verdict = "comment";
+        const choices = el("div", { className: "verdicts" }, ...[["approve", "Approve"], ["changes", "Request changes"], ["comment", "Comment"]].map(([v, label]) =>
+          el("label", { className: "check" }, el("input", { type: "radio", name: "verdict", value: v, checked: v === verdict, onchange: () => { verdict = v; } }), el("span", { text: label }))));
+        ends.push(el("form", { className: "card review-box", onsubmit: (e) => {
+          e.preventDefault();
+          act(() => host.data.review(p.owner, p.repo, p.number, verdict, text.value), "Review sent");
+        } }, el("h2", { text: `Review revision ${t.revisions.length}` }), text, choices,
+          el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Send review" }))));
+      }
+
+      main.replaceChildren(head, status, labels,
+        el("div", { className: `tbody${side.length ? " with-side" : ""}` },
+          el("div", { className: "timeline" }, ...events.map((e) => e.card), ...ends),
+          side.length ? el("div", { className: "tsides" }, ...side) : null));
+    };
+    load();
+  });
+}
+
 // ---- where the data comes from
 
 // a repository's card, kept a few seconds so moving between its tabs is
@@ -1281,6 +1589,7 @@ export function appData(call, me, onChange) {
   const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
   const own = (o) => o === me();
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
+  const whose = (o) => (own(o) ? null : o);
   const merge = (a, b) => {
     const seen = new Set();
     const hits = [];
@@ -1356,7 +1665,7 @@ export function appData(call, me, onChange) {
     // moving to them is instant
     prefetch(o, r, ref) {
       const quiet = (p) => p.catch(() => {});
-      for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r),
+      for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
     },
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
@@ -1369,5 +1678,14 @@ export function appData(call, me, onChange) {
     actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
     updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
     addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
+    // issues and pull requests: on someone else's repository the owner is named
+    issues: (o, r, kind, state) => k.read(at(o, r, "issues", kind, state), () => call({ do: "issues", owner: whose(o), repo: r, kind, state })),
+    issue: (o, r, number) => k.read(at(o, r, "issue", number), () => call({ do: "issue", owner: whose(o), repo: r, number })),
+    newIssue: (o, r, title, body) => wrote(call({ do: "newIssue", owner: whose(o), repo: r, title, body })),
+    newPull: (r, title, body, base, head, draft) => wrote(call({ do: "newPull", repo: r, title, body, base, head, draft })),
+    comment: (o, r, number, text) => wrote(call({ do: "comment", owner: whose(o), repo: r, number, text })),
+    setIssue: (o, r, number, field, value, key) => wrote(call({ do: "setIssue", owner: whose(o), repo: r, number, field, key: key ?? "", value })),
+    review: (o, r, number, verdict, text) => wrote(call({ do: "review", owner: whose(o), repo: r, number, verdict, text })),
+    merge: (r, number, method) => wrote(call({ do: "merge", repo: r, number, method })),
   };
 }

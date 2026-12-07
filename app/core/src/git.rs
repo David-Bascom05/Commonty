@@ -129,6 +129,69 @@ pub enum Git {
     ActionUpdates { repo: String },
     ActionUpdate { repo: String, uses: String, to: String },
     ActionAdd { repo: String, uses: String },
+    /// issues and pull requests (git.md, Collaboration); `owner` is whose
+    /// repository, the member's own when left out
+    Issues {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        state: Option<String>,
+    },
+    Issue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+    },
+    NewIssue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    NewPull {
+        repo: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        base: String,
+        head: String,
+        #[serde(default)]
+        draft: bool,
+    },
+    Comment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        text: String,
+    },
+    SetIssue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        field: String,
+        #[serde(default)]
+        key: String,
+        value: String,
+    },
+    Review {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        verdict: String,
+        #[serde(default)]
+        text: String,
+    },
+    Merge { repo: String, number: u64, method: String },
+    Revise { repo: String, number: u64 },
     /// a GET of the site's API (`/api/v1/<path>`), for other members' public
     /// repositories: the window talks only to the app
     Public {
@@ -140,6 +203,26 @@ pub enum Git {
 
 /// Most a description may be, in bytes
 pub const MOST_DESCRIPTION: usize = 350;
+/// Most a title (one line) and a text may be, in bytes (git.md, Collaboration)
+pub const MOST_TITLE: usize = 256;
+pub const MOST_TEXT: usize = 65_536;
+
+fn title_ok(t: &str) -> Result<(), String> {
+    let t = t.trim();
+    if t.is_empty() || t.len() > MOST_TITLE || t.chars().any(char::is_control) {
+        Err("a title is one line of at most 256 bytes".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn text_ok(t: &str) -> Result<(), String> {
+    if t.len() > MOST_TEXT || t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        Err("a text is at most 65,536 bytes".into())
+    } else {
+        Ok(())
+    }
+}
 
 /// A repository: 1 to 100 of A-Z, a-z, 0-9, '.', '_' and '-', starting
 /// with a letter or digit, no "..", not ending in ".git" in any case
@@ -281,6 +364,25 @@ impl Git {
                 _ => Ok(()),
             }),
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
+            Git::Issues { owner, repo: r, kind, state } => owner_opt(owner).and(repo(r)).and(match (kind.as_deref(), state.as_deref()) {
+                (None | Some("issue" | "pull"), None | Some("open" | "closed")) => Ok(()),
+                _ => Err("issues or pull requests, open or closed".into()),
+            }),
+            Git::Issue { owner, repo: r, number } => owner_opt(owner).and(repo(r)).and(number_ok(*number)),
+            Git::NewIssue { owner, repo: r, title, body } => owner_opt(owner).and(repo(r)).and(title_ok(title)).and(text_ok(body)),
+            Git::NewPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),
+            Git::Comment { owner, repo: r, number, text } => owner_opt(owner).and(repo(r)).and(number_ok(*number)).and(text_ok(text)).and(if text.trim().is_empty() { Err("say something".into()) } else { Ok(()) }),
+            Git::SetIssue { owner, repo: r, number, field, key, value } => owner_opt(owner)
+                .and(repo(r))
+                .and(if matches!(field.as_str(), "state" | "title" | "body" | "label" | "lock" | "draft" | "labelDef" | "edit" | "hide" | "delete" | "resolve") { Ok(()) } else { Err("not something this changes".into()) })
+                .and(if key.len() <= 255 && !key.chars().any(char::is_control) { Ok(()) } else { Err("not a name".into()) })
+                .and(if field == "title" { title_ok(value) } else { text_ok(value) })
+                .and(if *number == 0 && field != "labelDef" { Err("which issue?".into()) } else { Ok(()) }),
+            Git::Review { owner, repo: r, number, verdict, text } => owner_opt(owner).and(repo(r)).and(number_ok(*number)).and(text_ok(text)).and(
+                if matches!(verdict.as_str(), "approve" | "changes" | "comment") { Ok(()) } else { Err("a review approves, asks for changes or comments".into()) },
+            ),
+            Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
+            Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
         }
     }
 }
@@ -303,6 +405,21 @@ fn package(kind: &str, name: &str, version: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("not a package version".into())
+    }
+}
+
+fn owner_opt(o: &Option<String>) -> Result<(), String> {
+    match o.as_deref() {
+        Some(o) if !owner_ok(o) => Err(format!("{o} is not a username")),
+        _ => Ok(()),
+    }
+}
+
+fn number_ok(n: u64) -> Result<(), String> {
+    if n == 0 || n > 1 << 40 {
+        Err("not an issue's number".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -369,6 +486,26 @@ mod tests {
         assert!(check(r#"{"do":"rename","repo":"garden","to":"Gar den"}"#).is_err());
         assert!(check(r#"{"do":"public","path":"repos/ann/x/raw","query":{}}"#).is_err());
         assert!(check(r#"{"do":"create","repo":"garden","description":"Where and when to plant."}"#).is_ok());
+    }
+
+    #[test]
+    fn issues_and_pull_requests_at_the_edge() {
+        let check = |j: &str| serde_json::from_str::<Git>(j).unwrap().check();
+        assert!(check(r#"{"do":"issues","repo":"garden","kind":"pull","state":"open"}"#).is_ok());
+        assert!(check(r#"{"do":"issues","owner":"ann","repo":"garden"}"#).is_ok());
+        assert!(check(r#"{"do":"issues","owner":"../x","repo":"garden"}"#).is_err());
+        assert!(check(r#"{"do":"newIssue","repo":"garden","title":"Crash on start","body":"It crashes."}"#).is_ok());
+        assert!(check(r#"{"do":"newIssue","repo":"garden","title":"two\nlines"}"#).is_err());
+        assert!(check(r#"{"do":"newIssue","repo":"garden","title":""}"#).is_err());
+        assert!(check(r#"{"do":"newPull","repo":"garden","title":"Fix","base":"main","head":"--upload-pack"}"#).is_err());
+        assert!(check(r#"{"do":"comment","repo":"garden","number":0,"text":"x"}"#).is_err());
+        assert!(check(r#"{"do":"comment","repo":"garden","number":3,"text":"  "}"#).is_err());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":3,"field":"state","value":"done"}"#).is_ok());
+        assert!(check(r#"{"do":"setIssue","repo":"garden","number":3,"field":"owner","value":"x"}"#).is_err());
+        assert!(check(r#"{"do":"review","repo":"garden","number":3,"verdict":"approve"}"#).is_ok());
+        assert!(check(r#"{"do":"review","repo":"garden","number":3,"verdict":"lgtm"}"#).is_err());
+        assert!(check(r#"{"do":"merge","repo":"garden","number":3,"method":"squash"}"#).is_ok());
+        assert!(check(r#"{"do":"merge","repo":"garden","number":3,"method":"octopus"}"#).is_err());
     }
 
     #[test]
