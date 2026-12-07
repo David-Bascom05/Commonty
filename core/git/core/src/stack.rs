@@ -24,18 +24,28 @@ pub fn head_ok(head: &[u8], base: &[u8], default_branch: &[u8], exists: bool, pr
     exists && !protected && author_may_write_tip && head != default_branch && head != base
 }
 
-// the open pull request whose branch `pr` is based on: the one below it
-pub fn below(prs: &[Pr], pr: &Pr) -> Option<u64> {
-    let mut best: Option<u64> = None;
-    for p in prs {
-        if p.number != pr.number && p.head_ok && p.head.as_deref() == Some(pr.base.as_slice()) {
-            // two open pull requests from one branch: the older (lower number)
-            if best.is_none_or(|b| p.number < b) {
-                best = Some(p.number);
+// each branch others may stack on, and the open pull request from it (the
+// older, lower number, when two are)
+fn heads(prs: &[Pr]) -> std::collections::BTreeMap<&[u8], u64> {
+    let mut m: std::collections::BTreeMap<&[u8], u64> = std::collections::BTreeMap::new();
+    for p in prs.iter().filter(|p| p.head_ok) {
+        if let Some(h) = &p.head {
+            let e = m.entry(h.as_slice()).or_insert(p.number);
+            if p.number < *e {
+                *e = p.number;
             }
         }
     }
-    best
+    m
+}
+
+fn below_in(heads: &std::collections::BTreeMap<&[u8], u64>, pr: &Pr) -> Option<u64> {
+    heads.get(pr.base.as_slice()).copied().filter(|n| *n != pr.number)
+}
+
+// the open pull request whose branch `pr` is based on: the one below it
+pub fn below(prs: &[Pr], pr: &Pr) -> Option<u64> {
+    below_in(&heads(prs), pr)
 }
 
 // whether `pr` must wait for the one below it to merge
@@ -43,33 +53,44 @@ pub fn stacked(prs: &[Pr], pr: &Pr) -> bool {
     below(prs, pr).is_some()
 }
 
-fn find(prs: &[Pr], n: u64) -> Option<&Pr> {
-    prs.iter().find(|p| p.number == n)
+// each pull request's number, and those directly above it
+fn above(prs: &[Pr]) -> std::collections::BTreeMap<u64, Vec<u64>> {
+    let h = heads(prs);
+    let mut m: std::collections::BTreeMap<u64, Vec<u64>> = std::collections::BTreeMap::new();
+    for p in prs {
+        if let Some(b) = below_in(&h, p) {
+            m.entry(b).or_default().push(p.number);
+        }
+    }
+    for v in m.values_mut() {
+        v.sort();
+    }
+    m
 }
 
 // The stack `n` is in, bottom first, then up through those based on each.
 // A cycle (branches based on each other) is cut where it closes.
 pub fn stack(prs: &[Pr], n: u64) -> Vec<u64> {
+    let h = heads(prs);
+    let by: std::collections::BTreeMap<u64, &Pr> = prs.iter().map(|p| (p.number, p)).collect();
     let mut bottom = n;
-    let mut seen = vec![n];
-    while let Some(b) = find(prs, bottom).and_then(|p| below(prs, p)) {
-        if seen.contains(&b) {
+    let mut seen = std::collections::BTreeSet::from([n]);
+    while let Some(b) = by.get(&bottom).and_then(|p| below_in(&h, p)) {
+        if !seen.insert(b) {
             break;
         }
-        seen.push(b);
         bottom = b;
     }
+    let ups = above(prs);
     let mut out = vec![bottom];
+    let mut placed = std::collections::BTreeSet::from([bottom]);
     let mut i = 0;
     while i < out.len() {
-        let cur = out[i];
-        let mut ups: Vec<u64> = prs
-            .iter()
-            .filter(|p| !out.contains(&p.number) && below(prs, p) == Some(cur))
-            .map(|p| p.number)
-            .collect();
-        ups.sort();
-        out.extend(ups);
+        for u in ups.get(&out[i]).into_iter().flatten() {
+            if placed.insert(*u) {
+                out.push(*u);
+            }
+        }
         i += 1;
     }
     out
@@ -78,19 +99,16 @@ pub fn stack(prs: &[Pr], n: u64) -> Vec<u64> {
 // Those to rebase, in order, after `changed` got a new revision: everything
 // above it, each after the one it is based on.
 pub fn to_rebase(prs: &[Pr], changed: u64) -> Vec<u64> {
+    let ups = above(prs);
     let mut out: Vec<u64> = Vec::new();
-    let mut frontier = vec![changed];
-    while let Some(cur) = frontier.first().copied() {
-        frontier.remove(0);
-        let mut ups: Vec<u64> = prs
-            .iter()
-            .filter(|p| p.number != changed && !out.contains(&p.number) && below(prs, p) == Some(cur))
-            .map(|p| p.number)
-            .collect();
-        ups.sort();
-        for u in ups {
-            out.push(u);
-            frontier.push(u);
+    let mut placed = std::collections::BTreeSet::from([changed]);
+    let mut frontier = std::collections::VecDeque::from([changed]);
+    while let Some(cur) = frontier.pop_front() {
+        for u in ups.get(&cur).into_iter().flatten() {
+            if placed.insert(*u) {
+                out.push(*u);
+                frontier.push_back(*u);
+            }
         }
     }
     out
@@ -99,14 +117,8 @@ pub fn to_rebase(prs: &[Pr], changed: u64) -> Vec<u64> {
 // After `merged` merged: those based on it move to its base, as GitHub
 // retargets them when the branch goes.
 pub fn retarget(prs: &[Pr], merged: u64) -> Vec<(u64, Vec<u8>)> {
-    let Some(m) = find(prs, merged) else { return vec![] };
-    let mut out = Vec::new();
-    for p in prs {
-        if p.number != merged && below(prs, p) == Some(merged) {
-            out.push((p.number, m.base.clone()));
-        }
-    }
-    out
+    let Some(m) = prs.iter().find(|p| p.number == merged) else { return vec![] };
+    above(prs).get(&merged).into_iter().flatten().map(|n| (*n, m.base.clone())).collect()
 }
 
 // whether an approval of the change as it was at one revision still counts

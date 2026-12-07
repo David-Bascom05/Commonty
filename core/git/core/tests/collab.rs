@@ -400,3 +400,45 @@ fn a_ticket_covers_the_record_but_not_its_number() {
     assert_ne!(ticket_subject(&key(1), &o), before);
     assert_ne!(ticket_subject(&key(2), &o), ticket_subject(&key(1), &o));
 }
+
+#[test]
+fn a_stamp_fits_one_batch() {
+    let h = Header { compressed: false, author: None, device: [1, 2, 3, 4], time: 50, stamp: Some((3, [7; 64])) };
+    let base = stamp_subject(&[1; 16], &key(1), &h, b"records");
+    // the stamp itself is not in what it covers
+    let mut other = h.clone();
+    other.stamp = Some((9, [8; 64]));
+    assert_eq!(stamp_subject(&[1; 16], &key(1), &other, b"records"), base);
+    // anything else is
+    let mut moved = h.clone();
+    moved.time = 51;
+    let mut device = h.clone();
+    device.device = [9, 2, 3, 4];
+    for s in [
+        stamp_subject(&[2; 16], &key(1), &h, b"records"),
+        stamp_subject(&[1; 16], &key(2), &h, b"records"),
+        stamp_subject(&[1; 16], &key(1), &moved, b"records"),
+        stamp_subject(&[1; 16], &key(1), &device, b"records"),
+        stamp_subject(&[1; 16], &key(1), &h, b"recordz"),
+    ] {
+        assert_ne!(s, base);
+    }
+}
+
+#[test]
+fn a_hundred_thousand_writes_fold_fast() {
+    let start = std::time::Instant::now();
+    let mut recs = vec![rec(5, at(1, 0), 10, open(1, "x"))];
+    // one stranger and one commenter writing one register over and over
+    for i in 0..100_000u32 {
+        let b = (i / 1000) as u8;
+        let who = if i % 2 == 0 { 6 } else { 3 };
+        recs.push(Rec { at: Ref { batch: [b.wrapping_add(10); 16], index: (i % 1000) as u16 }, author: key(who), time: 11, stamp: None, body: set(1, Field::State, b"", (i / 2 + 1) as u64, &[1]) });
+    }
+    let f = fold(&public(), &recs);
+    assert_eq!(f.threads[0].state, 1);
+    // the commenter's writes past MOST_WRITES are passed over
+    let reg = Reg { thread: 1, field: Field::State as u8, key: vec![], scope: None };
+    assert_eq!(next_seq(&f, &reg), Some(MOST_WRITES as u64 + 1));
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}

@@ -708,13 +708,29 @@ pub fn signed_message(rid: &[u8; 16], author: &Key, signed: &[u8]) -> Vec<u8> {
     m
 }
 
+// What a stamp is for, hashed by the caller: the whole batch but its stamp
+// and signature (version, author, device, time, the records as stored), with
+// the repository id and the author, so a stamp fits that batch alone and no
+// other author, device, time, repository or records.
+pub fn stamp_subject(rid: &[u8; 16], author: &Key, h: &Header, stored: &[u8]) -> Vec<u8> {
+    let mut o = Out::default();
+    o.raw(b"commonty git stamped v1\0");
+    o.raw(rid);
+    o.raw(author);
+    let mut bare = h.clone();
+    bare.stamp = None;
+    write_header(&bare, &mut o);
+    o.raw(stored);
+    o.buf
+}
+
 // What the users Worker signs to stamp a batch: the access record, its length
-// when it signed, and the hash of the batch's records as stored.
-pub fn stamp_message(record: &Key, index: u64, records_hash: &[u8; 32]) -> Vec<u8> {
+// when it signed, and the hash of stamp_subject.
+pub fn stamp_message(record: &Key, index: u64, subject_hash: &[u8; 32]) -> Vec<u8> {
     let mut m = STAMP_CONTEXT.to_vec();
     m.extend_from_slice(record);
     m.extend_from_slice(&index.to_be_bytes());
-    m.extend_from_slice(records_hash);
+    m.extend_from_slice(subject_hash);
     m
 }
 
@@ -829,37 +845,28 @@ pub fn reg_of(r: &Rec, s: &Set) -> Reg {
 // A register's value among its writes, each with whether it is allowed: the
 // counted writes are the allowed ones at number 1, then at each number while
 // a counted one holds the number before; the value is the highest (number,
-// record) of those. Numbers past the writes held are never reached.
+// record) of those. The allowed writes are put in that order once and walked
+// to the first gap: n log n for n writes, however many anyone sends.
 pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
-    let mut best: Option<usize> = None;
-    let mut level = 1u64;
-    while level as usize <= writes.len() {
-        let mut any = false;
-        let mut i = 0;
-        while i < writes.len() {
-            let (seq, at, ok) = writes[i];
-            if ok && seq == level {
-                any = true;
-                let better = match best {
-                    None => true,
-                    Some(b) => {
-                        let (bs, ba, _) = writes[b];
-                        seq > bs || (seq == bs && at > ba)
-                    }
-                };
-                if better {
-                    best = Some(i);
-                }
-            }
-            i += 1;
-        }
-        if !any {
+    let mut order: Vec<usize> = (0..writes.len()).filter(|&i| writes[i].2).collect();
+    order.sort_by_key(|&i| (writes[i].0, writes[i].1));
+    let mut reached = 0u64;
+    let mut best = None;
+    for i in order {
+        let seq = writes[i].0;
+        if seq == 0 || seq > reached.saturating_add(1) {
             break;
         }
-        level += 1;
+        reached = reached.max(seq);
+        best = Some(i);
     }
     best
 }
+
+// the most writes one author's are taken of in one register; the rest of
+// theirs (past their lowest numbers) are passed over, so nobody makes a
+// register slow for everyone
+pub const MOST_WRITES: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comment {
@@ -1002,21 +1009,9 @@ fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_auth
     }
 }
 
+// the threads are sorted by number once made
 fn find_thread(ts: &[Thread], n: u64) -> Option<usize> {
-    let mut i = 0;
-    while i < ts.len() {
-        if ts[i].number == n {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn push_unique<T: PartialEq>(v: &mut Vec<T>, x: T) {
-    if !v.contains(&x) {
-        v.push(x);
-    }
+    ts.binary_search_by_key(&n, |t| t.number).ok()
 }
 
 // The fold of every record held. A function of the set alone: the records
@@ -1027,6 +1022,7 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
     recs.sort_by_key(|a| a.at);
     recs.dedup_by(|a, b| a.at == b.at);
     let mut out = Fold::default();
+    let mut made: std::collections::BTreeMap<u64, usize> = std::collections::BTreeMap::new();
 
     // the threads: each number's opening record, given once
     for r in &recs {
@@ -1037,8 +1033,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             if !acc.posts(&r.author) {
                 continue;
             }
-            match find_thread(&out.threads, o.number) {
-                None => out.threads.push(Thread {
+            match made.get(&o.number).copied() {
+                None => {
+                    made.insert(o.number, out.threads.len());
+                    out.threads.push(Thread {
                     number: o.number,
                     kind: o.kind,
                     author: r.author,
@@ -1065,7 +1063,8 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                     reviews: vec![],
                     merged: None,
                     updated: r.time,
-                }),
+                    })
+                }
                 Some(t) => {
                     // the same record written twice is one thread; another
                     // record with the number means the counter gave it twice
@@ -1075,13 +1074,15 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                         && out.threads[t].kind == o.kind
                         && out.threads[t].head == o.head;
                     if !same {
-                        push_unique(&mut out.disputed, o.number);
+                        out.disputed.push(o.number);
                     }
                 }
             }
         }
     }
-    out.threads.retain(|t| !out.disputed.contains(&t.number));
+    out.disputed.sort();
+    out.disputed.dedup();
+    out.threads.retain(|t| out.disputed.binary_search(&t.number).is_err());
     out.threads.sort_by_key(|t| t.number);
     for r in &recs {
         let n = r.body.thread();
@@ -1095,30 +1096,39 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         recs.binary_search_by(|x| x.at.cmp(at)).ok().map(|i| recs[i].author)
     };
 
-    // a pull request's revisions: n counts while n - 1 does
-    for t in 0..out.threads.len() {
-        let th = out.threads[t].clone();
-        if th.kind != Kind::Pull {
-            continue;
+    // a pull request's revisions: n counts while n - 1 does, the higher
+    // record at each n; sorted once and walked, as registers are
+    let mut revs: Vec<(usize, u64, Ref, &Rec)> = Vec::new();
+    for r in &recs {
+        if let Body::Revision { thread, n, .. } = &r.body {
+            let Some(t) = find_thread(&out.threads, *thread) else { continue };
+            let th = &out.threads[t];
+            if th.kind == Kind::Pull && (r.author == th.author || acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)) >= Rung::Write) {
+                revs.push((t, *n, r.at, r));
+            }
         }
+    }
+    revs.sort_by_key(|x| (x.0, x.1, x.2));
+    let mut k = 0;
+    while k < revs.len() {
+        let t = revs[k].0;
         let mut level = 1u64;
-        loop {
-            let mut best: Option<Revision> = None;
-            for r in &recs {
-                if let Body::Revision { thread, n, head, base, patch } = &r.body {
-                    let ok = *thread == th.number && *n == level && (r.author == th.author || acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest)) >= Rung::Write);
-                    if ok && best.as_ref().is_none_or(|b| r.at > b.at) {
-                        best = Some(Revision { n: *n, at: r.at, author: r.author, time: r.time, head: head.clone(), base: base.clone(), patch: patch.clone() });
-                    }
-                }
+        while k < revs.len() && revs[k].0 == t {
+            // the last of this thread's revisions at `level`
+            let mut last = None;
+            while k < revs.len() && revs[k].0 == t && revs[k].1 == level {
+                last = Some(revs[k].3);
+                k += 1;
             }
-            match best {
-                Some(b) => {
-                    out.threads[t].revisions.push(b);
-                    level += 1;
-                }
-                None => break,
+            let Some(r) = last else { break };
+            if let Body::Revision { n, head, base, patch, .. } = &r.body {
+                out.threads[t].revisions.push(Revision { n: *n, at: r.at, author: r.author, time: r.time, head: head.clone(), base: base.clone(), patch: patch.clone() });
             }
+            level += 1;
+        }
+        // past a gap: the rest of this thread's
+        while k < revs.len() && revs[k].0 == t {
+            k += 1;
         }
     }
 
@@ -1160,6 +1170,11 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         }
     }
 
+    for t in out.threads.iter_mut() {
+        t.comments.sort_by_key(|c| c.at);
+        t.reviews.sort_by_key(|v| v.at);
+    }
+
     // registers: grouped, each folded by itself
     let mut regs: Vec<(Reg, &Rec, &Set)> = Vec::new();
     for r in &recs {
@@ -1192,15 +1207,27 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             }
             _ => None,
         };
-        let writes: Vec<(u64, Ref, bool)> = group
+        let allowed: Vec<bool> = group
             .iter()
             .map(|(_, r, s)| {
                 let rung = acc.rung_at(&r.author, r.stamp.unwrap_or(acc.newest));
-                let ok = in_thread
-                    && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind);
-                (s.seq, r.at, ok)
+                in_thread && may_set(acc, rung, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind)
             })
             .collect();
+        // each author's lowest MOST_WRITES allowed writes only (by number,
+        // then record): counted among allowed writes alone, so writes that
+        // are not allowed never push anyone's past it
+        let mut mine: Vec<(Key, u64, Ref)> = group.iter().zip(&allowed).filter(|(_, ok)| **ok).map(|((_, r, s), _)| (r.author, s.seq, r.at)).collect();
+        mine.sort();
+        let mut over: std::collections::BTreeSet<Ref> = std::collections::BTreeSet::new();
+        let mut run = 0;
+        for x in 0..mine.len() {
+            run = if x > 0 && mine[x].0 == mine[x - 1].0 { run + 1 } else { 1 };
+            if run > MOST_WRITES {
+                over.insert(mine[x].2);
+            }
+        }
+        let writes: Vec<(u64, Ref, bool)> = group.iter().zip(&allowed).map(|((_, r, s), ok)| (s.seq, r.at, *ok && !over.contains(&r.at))).collect();
         if let Some(w) = register(&writes) {
             let (_, r, s) = group[w];
             out.regs.push((reg.clone(), s.seq, r.at));
@@ -1214,8 +1241,18 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
         t.comments.sort_by_key(|a| (a.time, a.at));
         t.reviews.sort_by_key(|a| (a.time, a.at));
         t.labels.sort();
+        t.labels.dedup();
         t.assignees.sort();
+        t.assignees.dedup();
         t.reviewers.sort();
+        t.reviewers.dedup();
+        for c in t.comments.iter_mut() {
+            c.reactions.sort();
+            for (_, who) in c.reactions.iter_mut() {
+                who.sort();
+                who.dedup();
+            }
+        }
         if t.merged.is_some() {
             t.state = 1;
         }
@@ -1272,7 +1309,7 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
             Field::AutoMerge => th.auto_merge = value[0],
             Field::Label => {
                 if on(value) {
-                    push_unique(&mut th.labels, key.to_vec());
+                    th.labels.push(key.to_vec());
                 }
             }
             Field::Assignee | Field::Reviewer => {
@@ -1280,9 +1317,9 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
                     let mut k = [0u8; 32];
                     k.copy_from_slice(key);
                     if field == Field::Assignee {
-                        push_unique(&mut th.assignees, k);
+                        th.assignees.push(k);
                     } else {
-                        push_unique(&mut th.reviewers, k);
+                        th.reviewers.push(k);
                     }
                 }
             }
@@ -1301,7 +1338,9 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
                     return;
                 }
                 let Some(target) = target else { return };
-                for c in th.comments.iter_mut().filter(|c| c.at == target) {
+                // comments and reviews are in record order while registers apply
+                if let Ok(ci) = th.comments.binary_search_by_key(&target, |c| c.at) {
+                    let c = &mut th.comments[ci];
                     match field {
                         Field::Edit => {
                             c.text = value.to_vec();
@@ -1317,18 +1356,15 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
                         Field::Reaction if on(value) => {
                             let e = key[key.len() - 1];
                             match c.reactions.iter_mut().find(|(x, _)| *x == e) {
-                                Some((_, who)) => push_unique(who, r.author),
+                                Some((_, who)) => who.push(r.author),
                                 None => c.reactions.push((e, vec![r.author])),
-                            }
-                            c.reactions.sort();
-                            for (_, who) in c.reactions.iter_mut() {
-                                who.sort();
                             }
                         }
                         _ => {}
                     }
                 }
-                for v in th.reviews.iter_mut().filter(|v| v.at == target) {
+                if let Ok(vi) = th.reviews.binary_search_by_key(&target, |v| v.at) {
+                    let v = &mut th.reviews[vi];
                     match field {
                         Field::Edit => {
                             v.text = value.to_vec();

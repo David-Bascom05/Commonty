@@ -783,7 +783,10 @@ write's `ok` is "its signature checks out and its writer's rung allows it", deci
 - `Git.Collab.merge_bottom_first`, `strangers_hold_nobody`, `retarget_unstacks`, `approval_sticks`, `approval_stale`: stacks
   merge bottom first, those above move to the merged one's base, and approvals stick to the change.
 
-Not modelled: that the Rust loops compute these definitions, the byte encodings, and the rules'
+Not modelled: that the Rust loops compute these definitions (registers and revisions are sorted
+once and walked to the first gap), the cap of 1000 allowed writes per author per register (the
+rest of that author's are passed over; writes that are not allowed never count towards it), the
+byte encodings, and the rules'
 own facts (which commits a push brings, who approved): `check` takes the broken rules as given.
 
 Not modelled: that the Rust computes these definitions (pointer parsing is property-tested in

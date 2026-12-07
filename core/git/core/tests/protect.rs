@@ -362,3 +362,13 @@ fn names_spelled_otherwise_are_caught() {
     assert!(!pat.ok(b"by BOT") && !pat.ok("by bоt".as_bytes()) && pat.ok(b"by me"));
 }
 
+
+#[test]
+fn a_tall_stack_is_quick() {
+    let start = std::time::Instant::now();
+    let prs: Vec<Pr> = (1..=20_000u64).map(|n| Pr { number: n, base: if n == 1 { b"main".to_vec() } else { format!("b{}", n - 1).into_bytes() }, head: Some(format!("b{n}").into_bytes()), head_ok: true }).collect();
+    assert_eq!(stack(&prs, 20_000).len(), 20_000);
+    assert_eq!(to_rebase(&prs, 1).len(), 19_999);
+    assert_eq!(retarget(&prs, 1), vec![(2, b"main".to_vec())]);
+    assert!(start.elapsed().as_secs() < 5);
+}
