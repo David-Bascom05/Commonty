@@ -83,13 +83,18 @@ impl Assignment {
         signed(ASSIGNMENT_DOMAIN, &unsigned)
     }
 
-    pub fn sign(mut self, assigner: &SigningKey) -> Result<Assignment, String> {
-        self.assigner = hex::encode(assigner.verifying_key().as_bytes());
+    pub fn sign(self, assigner: &SigningKey) -> Result<Assignment, String> {
+        self.sign_with(assigner.verifying_key().to_bytes(), &|m| assigner.sign(m).to_bytes())
+    }
+
+    /// Signed by a key held elsewhere (a device's, in its key store)
+    pub fn sign_with(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Assignment, String> {
+        self.assigner = hex::encode(public);
         self.sig.clear();
         if !self.shape() {
             return Err("invalid check assignment".into());
         }
-        self.sig = hex::encode(assigner.sign(&self.message()).to_bytes());
+        self.sig = hex::encode(sign(&self.message()));
         Ok(self)
     }
 
@@ -116,16 +121,27 @@ impl Check {
     }
 
     /// Signed by the runner the assignment names, and only that one.
-    pub fn sign(mut self, runner: &SigningKey) -> Result<Check, String> {
-        if hex::encode(runner.verifying_key().as_bytes()) != self.assignment.runner {
+    pub fn sign(self, runner: &SigningKey) -> Result<Check, String> {
+        self.sign_with(runner.verifying_key().to_bytes(), &|m| runner.sign(m).to_bytes())
+    }
+
+    /// Signed by the runner's key held elsewhere (a box's TPM)
+    pub fn sign_with(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Check, String> {
+        if hex::encode(public) != self.assignment.runner {
             return Err("only the assigned runner signs its check".into());
         }
         if !plain(&self.event) || self.finished < self.started {
             return Err("invalid check".into());
         }
         self.sig.clear();
-        self.sig = hex::encode(runner.sign(&self.message()).to_bytes());
+        self.sig = hex::encode(sign(&self.message()));
         Ok(self)
+    }
+
+    /// The check's own signature and its assignment's, and nothing else:
+    /// whether the assigner and runner count is the reader's (for_commit)
+    pub fn signatures_hold(&self) -> bool {
+        self.assignment.valid() && plain(&self.event) && self.finished >= self.started && verify_hex(&self.assignment.runner, &self.message(), &self.sig)
     }
 
     fn facts(&self, repository: &str, commit: &str, assigners: &BTreeSet<String>, authors_machine: bool, elsewhere: bool) -> CheckFacts {

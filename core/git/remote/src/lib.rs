@@ -8,8 +8,10 @@
 pub mod app;
 pub mod area;
 pub mod caches;
+pub mod checks;
 pub mod ci;
 pub mod device;
+pub mod dispatch;
 pub mod gitcli;
 pub mod gixops;
 pub mod helper;

@@ -274,6 +274,49 @@ fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String>
     Ok(json!({ "refs": refs, "head": l.default_branch() }))
 }
 
+// The jobs a push's refs raise, into the device's CI queue
+fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    use commonty_ci_workflow::event::{Repo, ZERO};
+    if done.is_empty() {
+        return Ok(());
+    }
+    let bare = local.bare(repo);
+    let meta = run(with, |c| Ok(crate::repo::locate(c, repo).0.map(|(_, m)| m)))?.ok_or("no such repository")?;
+    let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public: meta.public };
+    let git = Git::at(&bare);
+    let mut updated = Vec::new();
+    for dst in done {
+        let after = git
+            .cmd()
+            .args(["rev-parse", "--verify", "-q", &format!("{dst}^{{commit}}")])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|| ZERO.to_string());
+        let before = listed.get(dst).cloned().unwrap_or_else(|| ZERO.to_string());
+        updated.push((dst.clone(), before, after));
+    }
+    let settings = commonty_ci_workflow::Settings::default();
+    let d = crate::dispatch::Dispatch {
+        repo: &r,
+        settings: &settings,
+        account_mode: commonty_ci_core::trigger::SecretMode::Broker,
+        who: commonty_ci_workflow::Who { writer: true, approved: false },
+        allowance_left: false,
+        now: crate::repo::now(),
+    };
+    let queue = crate::dispatch::Queue::at(&local.dir);
+    for event in crate::dispatch::push_events(&r, &updated, &bare, &local.username) {
+        let files = crate::dispatch::workflow_files(&bare, &event.sha, &settings.folder)?;
+        let (_, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
+        for (path, why) in invalid {
+            eprintln!("git: {repo}: {path}: {why}");
+        }
+    }
+    Ok(())
+}
+
 // A push: the command's pack taken into the app's copy, the forced updates
 // and deleted refs asked about with the person (the device not held meanwhile), then the
 // records written as the person allowed
@@ -327,6 +370,12 @@ fn push(
         let _ = local.fill(c, repo);
         Ok(answers)
     })?;
+    // the pushed refs that went through raise their workflows' jobs
+    // (dispatch.rs); a workflow that fails to read never fails the push
+    let done: Vec<String> = answers.iter().filter(|(_, r)| r.is_ok()).map(|(d, _)| d.clone()).collect();
+    if let Err(e) = queue_pushed(with, local, repo, &done, listed) {
+        eprintln!("git: CI for this push: {e}");
+    }
     let a: Vec<Value> = answers.into_iter().map(|(dst, r)| json!([dst, r.err()])).collect();
     Ok(Reply::Json(json!({ "answers": a })))
 }

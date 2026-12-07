@@ -4931,6 +4931,10 @@ rec {
             packageId = "commonty-agent";
           }
           {
+            name = "commonty-ci-core";
+            packageId = "commonty-ci-core";
+          }
+          {
             name = "commonty-ci-workflow";
             packageId = "commonty-ci-workflow";
           }
@@ -5103,6 +5107,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
           {
             name = "commonty-git-testing";
             packageId = "commonty-git-testing";

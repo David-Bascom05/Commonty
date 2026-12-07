@@ -547,6 +547,19 @@ Built (`core/ci`, `os/services/ci`):
   on a pushed tag, delete) and Actions (runs with their outputs, the
   owner's caches, delete); `commonty git releases`, `release`,
   `release-download`, `release-delete`, `caches` and `cache-delete`.
+- The dispatcher (`core/git/remote/src/dispatch.rs`): after a push the
+  device reads the workflows at each pushed ref's commit from its mirror,
+  plans the jobs (who may trigger, filters, the context) and writes each as
+  a JobSpec to its CI queue (`<app dir>/ci/queue/<job>.json`), for the app's
+  job sender (Carrying a private job) to take. Cron lines come due by
+  `due_schedules`. Until public placement takes these jobs, they run on the
+  owner's own boxes. The run's assignment to the box the sender picks is
+  made by `dispatch::assignment` and signed by the device.
+- Check records (`core/git/remote/src/checks.rs`): the box signs its check
+  (`Check::sign_with`, with its key) carrying the signed assignment; the
+  device keeps it beside the repository only when the assignment is its
+  account's and both signatures hold, and `checks::required` gives branch
+  protection's required checks what they read.
 
 Not yet:
 
