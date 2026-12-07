@@ -253,9 +253,12 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
     a.done()
 }
 
+// record files (name, bytes) and the objects they name, oid -> size
+pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>);
+
 // The newest run records of a repository's place, for moving it (going
 // private): the record files and the objects they name, oid -> size
-pub fn for_move(a: &mut dyn Area, owner: &crate::record::Key, repo: &str, signers: &commonty_storage::keys::Signers) -> (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>) {
+pub fn for_move(a: &mut dyn Area, owner: &crate::record::Key, repo: &str, signers: &commonty_storage::keys::Signers) -> Moved {
     let all: Vec<_> = records(a).into_iter().filter(|(_, r)| r.valid(owner, repo, signers)).collect();
     let mut files = Vec::new();
     let mut named = BTreeMap::new();
