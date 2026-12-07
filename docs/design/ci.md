@@ -565,8 +565,10 @@ Built (`core/ci`, `os/services/ci`):
   PowerShell, AzCopy, Bicep and the AWS, Azure and Google Cloud CLIs from
   pinned downloads, a `runner` user with sudo, packed as a squashfs with
   every time zeroed. The NixOS guest mounts it under an overlay and runs the
-  engine inside it, so steps see Ubuntu; `ci-image-ubuntu-slim` builds it and
-  `ci-vm-ubuntu` runs the VM test's job in it, checking those tools. Left
+  engine inside it, so steps see Ubuntu; `ci-image-ubuntu-slim` builds it,
+  `ci-ubuntu-root` runs a job in its root that runs each tool, and
+  `ci-vm-ubuntu` runs the VM test's job in it, checking the tools are there
+  (that job has 1.25 GiB, too little for the cloud CLIs). Left
   out: `p7zip-rar` (multiverse, non-free). None of the three is carried by
   a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
