@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub const MONTHLY_MINUTES: u64 = 1000;
 /// The longest one job may reserve.
 pub const MAX_RUNTIME: u64 = 7 * 24 * 60;
+/// Jobs of one account holding minutes at once.
+pub const OPEN_HOLDS: usize = 16;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ledger {
@@ -72,6 +74,10 @@ impl Ledger {
         if self.holds.len() >= 8192 || self.buckets.len() >= 4096 {
             return Err("quota ledger capacity".into());
         }
+        let open = self.holds.values().filter(|h| !h.settled && h.bucket == key).count();
+        if open >= OPEN_HOLDS {
+            return Err("too many jobs of this account waiting or running on other people's boxes".into());
+        }
         let bucket = self.buckets.entry(key.clone()).or_default();
         bucket.reserved = commonty_control_core::reserve_minutes(bucket.spent, bucket.reserved, minutes, MONTHLY_MINUTES)
             .ok_or("this month's public CI minutes on other people's boxes are used; run it on your own hardware")?;
@@ -109,11 +115,12 @@ impl Ledger {
         hold.charged_minutes = Some(spent);
         Ok(())
     }
-    /// Settled holds and buckets of months gone are dropped.
+    /// Settled holds no assignment names go (their minutes are in the
+    /// bucket), and buckets of months gone.
     pub fn prune(&mut self, now: u64, referenced: &std::collections::BTreeSet<String>) {
         let current = month(now);
         let old = |bucket: &str| bucket.rsplit_once('/').and_then(|(_, m)| m.parse::<u64>().ok()).is_some_and(|m| m < current);
-        self.holds.retain(|id, h| !(h.settled && !referenced.contains(id) && old(&h.bucket)));
+        self.holds.retain(|id, h| !(h.settled && !referenced.contains(id)));
         let live: std::collections::BTreeSet<String> = self.holds.values().map(|h| h.bucket.clone()).collect();
         self.buckets.retain(|b, _| !old(b) || live.contains(b));
     }

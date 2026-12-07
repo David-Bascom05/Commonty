@@ -65,7 +65,14 @@ pub struct Challenge {
     pub subject: String,
     pub nonce: String,
     pub expires: u64,
+    /// the network the request came from (glue.rs, observed_source)
+    #[serde(default)]
+    pub source: String,
 }
+/// Challenges waiting at once, from one network source and in all: they are
+/// free to ask for, so they are capped before they can crowd the state.
+pub const CHALLENGES_PER_SOURCE: usize = 8;
+pub const CHALLENGES_MAX: usize = 1024;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Challenges {
     pub counter: u64,
@@ -78,12 +85,16 @@ impl Challenges {
         &mut self,
         subject: &str,
         fleet: &str,
+        source: &str,
         now: u64,
         signer: &SigningKey,
     ) -> Result<Challenge, String> {
         key(subject)?;
         self.pending.retain(|_, c| c.expires > now);
-        if self.pending.len() >= 4096 {
+        if source.is_empty()
+            || self.pending.values().filter(|c| c.source == source).count() >= CHALLENGES_PER_SOURCE
+            || self.pending.len() >= CHALLENGES_MAX
+        {
             return Err("challenge capacity; retry later".into());
         }
         self.counter = self
@@ -99,6 +110,7 @@ impl Challenges {
             subject: subject.into(),
             nonce: nonce.clone(),
             expires: now.saturating_add(30),
+            source: source.into(),
         };
         self.pending.insert(nonce, challenge.clone());
         Ok(challenge)

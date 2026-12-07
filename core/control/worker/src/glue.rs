@@ -112,6 +112,8 @@ pub struct Controller {
     state: State,
     env: Env,
     accounts: std::cell::RefCell<Option<commonty_accounts_worker::fleet::AuthorityCache>>,
+    /// requests routed per service since the last alarm
+    traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -348,7 +350,7 @@ impl Controller {
         let service: u64 = service.parse().map_err(fault)?;
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
-        let mut engine = self.load(&config, now)?;
+        let engine = self.load(&config, now)?;
         let contract = match engine.state.services.get(&service) {
             Some(s) => s.contract.clone(),
             None => return Response::error("unknown service", 404),
@@ -373,11 +375,13 @@ impl Controller {
             })
             .collect();
         // Only Cloudflare ingress measures demand. A host's claimed load never
-        // asks the fleet to run unbounded replicas.
+        // asks the fleet to run unbounded replicas. Counted in memory and
+        // written by the alarm: a visitor never costs a state save.
         if contract.scaling.trusted_ingress {
-            engine.state.traffic(service, now).map_err(fault)?;
+            let mut traffic = self.traffic.borrow_mut();
+            let n = traffic.entry(service).or_insert(0);
+            *n = n.saturating_add(1).min(100_000);
         }
-        self.save(&engine)?;
         let method = incoming.method();
         let safe_retry = matches!(method, Method::Get | Method::Head);
         let body = if safe_retry {
@@ -400,20 +404,10 @@ impl Controller {
             .map(|q| format!("?{q}"))
             .unwrap_or_default();
         for (id, generation, origin) in candidates {
-            let ready = probe(&origin, &contract.readiness).await;
-            // Network await may have admitted a newer plan. Never overwrite it
-            // with the pre-probe snapshot or mark a replacement ready.
-            let time = Date::now().as_millis() / 1000;
-            let mut current = self.load(&config, time)?;
-            let Some(a) = current.state.assignments.get_mut(&id) else {
-                continue;
-            };
-            if !a.desired || a.generation != generation {
-                continue;
-            }
-            a.ready = ready;
-            self.save(&current)?;
-            if !ready {
+            // readiness is recorded by the alarm's probes; here it only picks
+            // an endpoint that answers
+            let _ = (id, generation);
+            if !probe(&origin, &contract.readiness).await {
                 continue;
             }
             let headers = Headers::new();
@@ -534,6 +528,7 @@ impl DurableObject for Controller {
             state,
             env,
             accounts: std::cell::RefCell::new(None),
+            traffic: std::cell::RefCell::new(Default::default()),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -621,15 +616,15 @@ impl DurableObject for Controller {
             // members' and admins' requests are checked against the names log
             let accounts = if matches!(
                 request.operation.as_str(),
-                "submit" | "renew" | "prepare" | "start" | "commit" | "pair-claim" | "admin-key" | "admin-boxes" | "allowance"
+                "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "allowance"
             ) {
                 Some(self.accounts().await?)
             } else {
                 None
             };
             let signer = self.signer()?;
-            // the network source a code is asked from (an IPv4 /24 or an
-            // IPv6 /56): codes to add boxes are shared out by it
+            // the network a request comes from (address and network, keyed):
+            // join codes and challenges are shared out by it
             let home = observed_source(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
@@ -658,6 +653,13 @@ impl DurableObject for Controller {
                         node.seen = node.seen.max(connection.seen);
                         node.sequence = node.sequence.max(connection.sequence);
                     }
+                }
+            }
+        }
+        for (service, n) in std::mem::take(&mut *self.traffic.borrow_mut()) {
+            if engine.state.services.contains_key(&service) {
+                for _ in 0..n.min(10_000) {
+                    engine.state.traffic(service, now).map_err(fault)?;
                 }
             }
         }

@@ -28,8 +28,11 @@ pub const CODES_PER_NETWORK: usize = 16;
 pub const BOXES_PER_ACCOUNT: usize = 16;
 pub const BOXES_MAX: usize = 4096;
 pub const SEALED_MAX: usize = 64;
-/// How often every failing account is checked against every box again.
+/// How often every failing account is checked against every box again,
+/// and how many accounts each names-log advance takes of that sweep.
 pub const SWEEP_SECONDS: u64 = 24 * 60 * 60;
+pub const SWEEP_STEP: usize = 8;
+pub const GUESSES_PER_HOUR: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lifecycle {
@@ -75,6 +78,9 @@ pub struct Joined {
     pub joined_at: u64,
     /// the names-log position the record was taken at: admins judge it there
     pub names_count: u64,
+    /// when the box was retired or removed; a month later it is forgotten
+    #[serde(default)]
+    pub left_at: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,14 +102,20 @@ pub struct Registry {
     pub admin_keys: BTreeMap<String, AdminKey>,
     /// each admin's last accepted command sequence
     pub admin_sequences: BTreeMap<String, u64>,
-    /// accounts already found unable to take part, with when: a names-log
-    /// advance hashes only for accounts not in here (at most every account
-    /// of the log, so bounded by it)
+    /// accounts already found unable to take part, by the first 8 bytes of
+    /// their key: a names-log advance hashes only for accounts not in here.
+    /// Two accounts sharing a prefix only delay the second to the sweep.
     #[serde(default)]
-    pub failing: BTreeMap<String, u64>,
-    /// when every failing account was last checked against every box
+    pub failing: std::collections::BTreeSet<String>,
+    /// the sweep goes through failing accounts a few per advance, starting
+    /// again from the first once a day
     #[serde(default)]
     pub swept: u64,
+    #[serde(default)]
+    pub sweep_cursor: usize,
+    /// wrong codes asked about per account in the current hour (lookup)
+    #[serde(default)]
+    pub guesses: BTreeMap<String, (u64, u32)>,
 }
 
 /// Makes the tag kept beside a joined box: a hash of (box, account) keyed
@@ -244,8 +256,11 @@ impl Registry {
             return Err("sealed ownership record bounds".into());
         }
         if self.boxes.len() >= BOXES_MAX { return Err("fleet box capacity".into()); }
+        // boxes it has, and boxes it added in the last day whatever became of
+        // them: joining and retiring in a loop cannot fill the fleet
         let theirs = self.boxes.iter()
-            .filter(|(b, j)| matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) && tag.tag(b, &account) == j.owner_tag)
+            .filter(|(_, j)| matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) || j.joined_at.saturating_add(86400) > now)
+            .filter(|(b, j)| tag.tag(b, &account) == j.owner_tag)
             .count();
         if theirs >= BOXES_PER_ACCOUNT { return Err("this account has as many boxes as one may".into()); }
         self.codes.remove(&claim.code);
@@ -258,6 +273,7 @@ impl Registry {
             lifecycle: Lifecycle::Active,
             joined_at: now,
             names_count: count,
+            left_at: 0,
         });
         Ok(())
     }
@@ -297,6 +313,7 @@ impl Registry {
         let last = self.admin_sequences.get(&who).copied().unwrap_or(0);
         verify_admin(state, &order.command, fleet, count, &scope, now, last)?;
         self.admin_sequences.insert(who, order.command.sequence);
+        self.admin_keys.retain(|_, k| k.check(state, fleet).is_ok());
         let current = self.current_admins(state, fleet);
         match order.action.as_str() {
             "boxes" => {}
@@ -312,6 +329,9 @@ impl Registry {
                     let joined = self.boxes.get_mut(b).ok_or("no such box")?;
                     let sealed_for = sorted_keys(sealed)?;
                     if sealed_for != current || sealed.len() > SEALED_MAX { return Err("re-seal to every current admin".into()); }
+                    if sealed.iter().any(|c| c.ciphertext.len() > 2 * commonty_accounts_worker::ownership::SEALED_MAX) {
+                        return Err("sealed ownership record bounds".into());
+                    }
                     joined.sealed = sealed.clone();
                     joined.sealed_for = sealed_for;
                 }
@@ -338,25 +358,58 @@ impl Registry {
         let failing: Vec<Key> = state.names.accounts.iter().map(|a| a.key)
             .filter(|a| !state.access(a, Purpose::FleetParticipation, now))
             .collect();
-        let sweep = now >= self.swept.saturating_add(SWEEP_SECONDS);
-        let gone: Vec<Key> = if sweep {
+        let prefix = |a: &Key| hex::encode(&a[..8]);
+        let mut look: Vec<Key> = failing.iter().filter(|a| !self.failing.contains(&prefix(a))).copied().collect();
+        // the sweep: SWEEP_STEP accounts per advance, from the start once a day
+        if now >= self.swept.saturating_add(SWEEP_SECONDS) {
             self.swept = now;
-            failing.clone()
-        } else {
-            failing.iter().filter(|a| !self.failing.contains_key(&hex::encode(a))).copied().collect()
-        };
+            self.sweep_cursor = 0;
+        }
+        if self.sweep_cursor < failing.len() {
+            let end = (self.sweep_cursor + SWEEP_STEP).min(failing.len());
+            look.extend_from_slice(&failing[self.sweep_cursor..end]);
+            self.sweep_cursor = end;
+        }
         // standing can come back (a reinstated member): keep only those failing now
-        self.failing = failing.iter().map(|a| (hex::encode(a), self.failing.get(&hex::encode(a)).copied().unwrap_or(now))).collect();
+        self.failing = failing.iter().map(prefix).collect();
         let mut dropped = Vec::new();
-        if gone.is_empty() { return dropped; }
+        if look.is_empty() { return dropped; }
         for (b, j) in self.boxes.iter_mut() {
             if !matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) { continue; }
-            if gone.iter().any(|a| tag.tag(b, a) == j.owner_tag) {
+            if look.iter().any(|a| tag.tag(b, a) == j.owner_tag) {
                 j.lifecycle = Lifecycle::Removed;
                 dropped.push(b.clone());
             }
         }
         dropped
+    }
+
+    /// A member's app turns the code it was shown into the box's key. Wrong
+    /// codes count against the account: ten an hour.
+    pub fn lookup(&mut self, code: &str, account: &str, now: u64) -> Result<String, String> {
+        let hour = now / 3600;
+        let entry = self.guesses.entry(account.into()).or_insert((hour, 0));
+        if entry.0 != hour { *entry = (hour, 0); }
+        if entry.1 >= GUESSES_PER_HOUR { return Err("too many wrong codes; try again in an hour".into()); }
+        match self.codes.get(code).filter(|c| c.expires > now) {
+            Some(c) => Ok(c.box_key.clone()),
+            None => {
+                entry.1 += 1;
+                Err("no box is showing that code".into())
+            }
+        }
+    }
+
+    /// Boxes retired or removed are forgotten a month after they left.
+    pub fn forget(&mut self, now: u64) {
+        for j in self.boxes.values_mut() {
+            if matches!(j.lifecycle, Lifecycle::Retired | Lifecycle::Removed) && j.left_at == 0 {
+                j.left_at = now;
+            }
+        }
+        self.boxes.retain(|_, j| j.left_at == 0 || j.left_at.saturating_add(30 * 86400) > now);
+        let hour = now / 3600;
+        self.guesses.retain(|_, (h, _)| *h == hour);
     }
 
     pub fn participating(&self, box_key: &str) -> bool {

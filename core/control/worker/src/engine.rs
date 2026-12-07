@@ -204,8 +204,11 @@ impl Engine {
                 if !crate::protocol::reference(&req.nonce) {
                     return Err("challenge request nonce required".into());
                 }
-                let challenge = engine.challenges.issue(&req.subject, &config.fleet, now, signer)?;
-                serde_json::to_string(&challenge).map_err(|e| e.to_string())?
+                let challenge = engine.challenges.issue(&req.subject, &config.fleet, home, now, signer)?;
+                // a challenge is not journaled: asking twice only gives two
+                let reply = engine.reply(config, req.subject.clone(), "client-v2".into(),
+                    serde_json::to_string(&challenge).map_err(|e| e.to_string())?, now, signer)?;
+                return Ok(reply);
             } else {
                 engine.challenges.consume(&req.subject, &req.nonce, now)?;
                 if let Some((_, count)) = accounts {
@@ -235,6 +238,15 @@ impl Engine {
                             "joined_at": joined.map(|j| j.joined_at),
                         })).map_err(|e| e.to_string())?
                     }
+                    // a member's app turns the code a box shows into its key
+                    "pair-lookup" => {
+                        let (accounts, _) = accounts_now()?;
+                        #[derive(serde::Deserialize)]
+                        struct Ask { account: String, code: String }
+                        let ask: Ask = serde_json::from_str(&req.payload).map_err(|_| "lookup encoding")?;
+                        authority::member(accounts, &ask.account, &req.subject, Purpose::FleetParticipation, now)?;
+                        serde_json::to_string(&engine.fleet.lookup(&ask.code, &ask.account, now)?).map_err(|e| e.to_string())?
+                    }
                     // a member's device claims the code a box shows
                     "pair-claim" => {
                         let (accounts, count) = accounts_now()?;
@@ -247,6 +259,13 @@ impl Engine {
                         let order: crate::fleet::OwnerOrder = serde_json::from_str(&req.payload).map_err(|_| "order encoding")?;
                         let lifecycle = engine.fleet.owner(&order, &req.subject)?;
                         engine.apply_registry(&order.box_key)?;
+                        // resumed: the box takes work again at once
+                        if engine.fleet.participating(&order.box_key) {
+                            for n in engine.state.nodes.values_mut().filter(|n| n.key == order.box_key) {
+                                n.lifecycle = crate::scheduler::Lifecycle::Active;
+                            }
+                            engine.reconcile(now)?;
+                        }
                         serde_json::to_string(&lifecycle).map_err(|e| e.to_string())?
                     }
                     // an admin publishes the key ownership records are sealed to
@@ -406,6 +425,7 @@ impl Engine {
                         serde_json::to_string(commit).map_err(|e| e.to_string())?
                     }
                     "approve" => {
+                        let (accounts, _) = accounts_now()?;
                         let approval: Approval =
                             serde_json::from_str(&req.payload).map_err(|_| "approval encoding")?;
                         let job = engine
@@ -416,6 +436,7 @@ impl Engine {
                         if job.scope.result_key != req.subject {
                             return Err("not this job's verifier".into());
                         }
+                        authority::member(accounts, &job.scope.account, &req.subject, Purpose::JobSubmit, now)?;
                         let assigned = engine
                             .state
                             .assignments
@@ -488,6 +509,21 @@ impl Engine {
             )?;
             engine.record(journal, fingerprint, reply, now)
         })
+    }
+    /// What is done goes: jobs a day after they were accepted or canceled,
+    /// boxes out of placement once nothing refers to them, joined boxes a
+    /// month after they left. Nothing here is needed for a decision.
+    fn forget(&mut self, now: u64) {
+        let referenced: std::collections::BTreeSet<String> = self.state.assignments.values()
+            .filter_map(|a| a.job.as_ref().map(|j| j.job.clone())).collect();
+        self.state.jobs.retain(|id, j| {
+            !(matches!(j.status, JobStatus::Accepted | JobStatus::Canceled)
+                && j.finished_at.saturating_add(86400) <= now
+                && !referenced.contains(id))
+        });
+        let used: std::collections::BTreeSet<u64> = self.state.assignments.values().map(|a| a.box_id).collect();
+        self.state.nodes.retain(|id, n| n.lifecycle == crate::scheduler::Lifecycle::Active || used.contains(id));
+        self.fleet.forget(now);
     }
     /// A job assignment may still run: its box is active, it is still the
     /// job's assignment, and its named resources are still granted.
@@ -631,6 +667,7 @@ impl Engine {
                     .scope
                     .resource_targets = targets;
             }
+            engine.forget(now);
             let generation = engine.state.generation;
             engine.state.reconcile(now)?;
             let replacements: Vec<_> = engine

@@ -9,7 +9,7 @@ fn main() {
     let result = if args.len() == 5 {
         v2runtime::run(&args)
     } else {
-        Err("usage: commonty-control-agent run|init|pair-console CONFIG JOURNAL KEY_FILE".into())
+        Err("usage: commonty-control-agent run|init CONFIG JOURNAL KEY_FILE".into())
     };
     if let Err(error) = result {
         eprintln!("{error}");

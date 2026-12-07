@@ -72,10 +72,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
     stage.verify_manifest(&assignment)?;
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
-    if let Some(sequence) = authorized.owner_sequence() {
-        crate::adapter::take_owner_sequence(&config, assignment.box_epoch, sequence, &crate::adapter::id(&assignment))?;
-    }
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::transport::staged_owner(&config, &crate::adapter::id(&assignment)), now()?)?;
     let input = authorized.input();
     config.installed.image(input)?;
     let mut secrets = BTreeMap::new();
@@ -172,10 +169,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
-    if let Some(sequence) = authorized.owner_sequence() {
-        crate::adapter::take_owner_sequence(&config, assignment.box_epoch, sequence, &crate::adapter::id(&assignment))?;
-    }
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::transport::staged_owner(&config, &crate::adapter::id(&assignment)), now()?)?;
     if cancelled.exists() {
         store.cancel_prepared()?;
         return Ok(());

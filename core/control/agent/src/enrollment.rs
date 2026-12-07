@@ -98,10 +98,31 @@ fn write_owner(record: &serde_json::Value) -> Result<(), String> {
 /// Asks the controller about this box again and rewrites the owner's key
 /// for CI: every few minutes while connected, so leaving or a new owner
 /// reaches the executor without a reconnect.
-pub fn refresh_owner(config: &Config, key: &SigningKey) -> Result<(), String> {
+pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<(), String> {
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
-    write_owner(&owner_record(&status, config.box_epoch, super::now()?))
+    write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))
+}
+
+/// The owner record, if the owner is the one this box was added by: a new
+/// owner key is taken only after the box has been seen not joined (it left
+/// and was added again), never swapped under a joined box.
+pub fn pinned(journal: &mut Journal, status: &Status, box_epoch: u64, now: u64) -> serde_json::Value {
+    if !status.joined {
+        journal.left = true;
+        return serde_json::Value::Null;
+    }
+    let record = owner_record(status, box_epoch, now);
+    let seen = (|| Some((record["key"].as_str()?.to_string(), record["version"].as_u64()?)))();
+    let Some(seen) = seen else { return serde_json::Value::Null };
+    if journal.owner.is_none() || journal.left || journal.owner.as_ref() == Some(&seen) {
+        journal.owner = Some(seen);
+        journal.left = false;
+        record
+    } else {
+        eprintln!("the controller names another owner for this box; refusing it");
+        serde_json::Value::Null
+    }
 }
 #[derive(serde::Deserialize)]
 pub struct Status {
@@ -125,7 +146,7 @@ pub fn refresh(
     // answer that the box is an active joined box
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
-    write_owner(&owner_record(&status, config.box_epoch, super::now()?))?;
+    write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))?;
     if !status.joined && !status.known {
         #[derive(serde::Deserialize)]
         struct Code {
@@ -248,5 +269,19 @@ mod tests {
         // a new owner: the new key, its own version
         let next = owner_record(&Status { joined_at: Some(9), ..status(Some("bb"), Some(Lifecycle::Active)) }, 1, 200);
         assert_eq!((next["key"].as_str(), next["version"].as_u64()), (Some("bb"), Some(9)));
+    }
+    #[test]
+    fn a_joined_box_keeps_the_owner_it_was_added_by() {
+        use commonty_control_worker::fleet::Lifecycle;
+        let mut journal = Journal::default();
+        let first = status(Some("aa"), Some(Lifecycle::Active));
+        assert_eq!(pinned(&mut journal, &first, 1, 100)["key"], "aa");
+        // the controller names another owner while the box stays joined: refused
+        let other = Status { joined_at: Some(8), ..status(Some("bb"), Some(Lifecycle::Active)) };
+        assert!(pinned(&mut journal, &other, 1, 101).is_null());
+        assert_eq!(pinned(&mut journal, &first, 1, 102)["key"], "aa");
+        // the box leaves and is added again: the new owner is taken
+        assert!(pinned(&mut journal, &status(None, None), 1, 103).is_null());
+        assert_eq!(pinned(&mut journal, &other, 1, 104)["key"], "bb");
     }
 }

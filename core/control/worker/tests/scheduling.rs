@@ -689,6 +689,7 @@ fn a_box_its_owner_retires_loses_its_job_at_once() {
         lifecycle: commonty_control_worker::fleet::Lifecycle::Active,
         joined_at: 100,
         names_count: 1,
+        left_at: 0,
     });
     // only the owner's key for that box retires it
     let order = commonty_control_worker::fleet::OwnerOrder { box_key: box_key.clone(), change: "retire".into() };
@@ -807,7 +808,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
     };
     let challenge = e
         .challenges
-        .issue(&public(11), &c.fleet, 100, &key(1))
+        .issue(&public(11), &c.fleet, "net", 100, &key(1))
         .unwrap();
     let mut request = ClientRequest {
         subject: public(11),
@@ -829,6 +830,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         lifecycle: commonty_control_worker::fleet::Lifecycle::Active,
         joined_at: 100,
         names_count: 1,
+        left_at: 0,
     });
     let reply = e.register(&deployment, &request, "observed", 100, &key(1)).unwrap();
     assert_eq!(e.state.nodes[&1].home, "observed");

@@ -222,7 +222,7 @@ fn connect(
         // the owner's key for CI, from a fresh answer every few minutes
         if super::now()? >= owner_checked.saturating_add(300) {
             owner_checked = super::now()?;
-            if let Err(e) = super::enrollment::refresh_owner(config, key) {
+            if let Err(e) = super::enrollment::refresh_owner(config, journal, key) {
                 eprintln!("owner refresh: {e}");
             }
         }

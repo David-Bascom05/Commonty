@@ -35,6 +35,12 @@ pub struct Config {
 pub struct Journal {
     pub installed: Option<Config>,
     pub registered: Option<String>,
+    /// the owner key and version this box first saw when it joined: a
+    /// different key is taken only after the box has been seen not joined
+    #[serde(default)]
+    pub owner: Option<(String, u64)>,
+    #[serde(default)]
+    pub left: bool,
     pub releases: commonty_control_worker::releases::ReleaseState,
     pub schema: u32,
     pub config_digest: String,
@@ -336,6 +342,16 @@ pub fn apply(
         journal.applied.insert(assignment.id, assignment.clone());
     }
     journal.events = plan.events;
+    // a controller that refuses plans for a while must not make the reports
+    // grow past what it takes (64 of each): the oldest go
+    for list in [&mut journal.stopped, &mut journal.events] {
+        let extra = list.len().saturating_sub(64);
+        list.drain(..extra);
+    }
+    let extra = journal.failed.len().saturating_sub(64);
+    journal.failed.drain(..extra);
+    let extra = journal.candidates.len().saturating_sub(64);
+    journal.candidates.drain(..extra);
     Ok(())
 }
 pub fn report(

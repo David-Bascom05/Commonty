@@ -27,6 +27,11 @@ struct Record {
     source: String,
     length: u64,
     upload_until: u64,
+    /// the owner key a private job's permit was checked against at staging
+    /// (run as root, which alone reads the owner record); the attempt unit,
+    /// which runs as the CI user, checks the permit against this
+    #[serde(default)]
+    owner_key: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Info {
@@ -151,6 +156,7 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         source: input.source.clone(),
         length: delivery.stage.source_length,
         upload_until: now.saturating_add(24 * 3600),
+        owner_key: authorized.owner_sequence().and(adapter::owner_key(config)),
     };
     if record_path.exists() {
         let old: Record = adapter::read_json(&record_path)?;
@@ -322,4 +328,10 @@ pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String> {
         eof: request.offset + bytes.len() as u64 == size,
         bytes: STANDARD.encode(bytes),
     })
+}
+
+/// The owner key a private job was staged under (None for public jobs).
+pub fn staged_owner(config: &Config, id: &str) -> Option<String> {
+    let (record, _) = paths(config, id).ok()?;
+    adapter::read_json::<Record>(&record).ok()?.owner_key
 }

@@ -237,7 +237,7 @@ fn a_ban_in_a_large_fleet_costs_little() {
         let owner = { let mut a = [3u8; 32]; a[..4].copy_from_slice(&(i % 2000).to_be_bytes()); a };
         r.boxes.insert(b.clone(), fleet::Joined {
             owner_key: hexkey(60), record_digest: String::new(), owner_tag: tag.tag(&b, &owner),
-            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1,
+            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1, left_at: 0,
         });
     }
     let st = w.u.state().unwrap();
@@ -248,8 +248,25 @@ fn a_ban_in_a_large_fleet_costs_little() {
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
     let st = w.u.state().unwrap();
     r.drop_banned(&st, now(), &tag);
-    assert!(r.failing.contains_key(&hex::encode(w.ravi)));
+    assert!(r.failing.contains(&hex::encode(&w.ravi[..8])));
     // the next advance looks at nobody new
     r.drop_banned(&st, now(), &tag);
     assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_member_turns_a_code_into_a_box_key_with_few_wrong_guesses() {
+    let mut r = Registry::default();
+    let t = now();
+    let (code, _) = r.code_for(&hexkey(90), "a", "n", t, &[90; 8]).unwrap();
+    assert_eq!(r.lookup(&code, "acct", t).unwrap(), hexkey(90));
+    for _ in 0..fleet::GUESSES_PER_HOUR {
+        assert!(r.lookup("00000000", "acct", t).is_err());
+    }
+    // past the hour's wrong guesses even a right code is refused for the hour
+    assert!(r.lookup(&code, "acct", t).unwrap_err().contains("too many"));
+    assert!(r.lookup(&code, "other", t).is_ok());
+    // the next hour it may look again
+    let (later, _) = r.code_for(&hexkey(91), "a", "n", t + 3600, &[91; 8]).unwrap();
+    assert!(r.lookup(&later, "acct", t + 3600).is_ok());
 }

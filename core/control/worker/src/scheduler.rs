@@ -113,6 +113,9 @@ pub struct Job {
     pub outcome: EffectOutcome,
     pub queued_reason: String,
     pub queue_ticket: u64,
+    /// when the job was accepted or canceled; a day later it goes
+    #[serde(default)]
+    pub finished_at: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum EventKind {
@@ -441,7 +444,7 @@ impl State {
         if hash != scope.submission
             || scope.expires < now
             || scope.effect != submission.effect
-            || scope.targets.len() > 32
+            || scope.targets.len() > 256
             || scope.grants.len() > 64
         {
             return Err("job differs from verified authority receipt".into());
@@ -504,6 +507,7 @@ impl State {
                 outcome: EffectOutcome::NotStarted,
                 queued_reason: "awaiting placement".into(),
                 queue_ticket: self.queue_ticket,
+                finished_at: 0,
             },
         );
         Ok(())
@@ -1091,6 +1095,7 @@ impl State {
             let job = state.jobs.get_mut(&job_id).ok_or("job missing")?;
             job.accepted = Some(result);
             job.status = JobStatus::Accepted;
+            job.finished_at = state.last_clock;
             state.retire(assignment_id, "logical result accepted")?;
             state.emit(EventKind::Result {
                 job: job_id,
@@ -1106,6 +1111,7 @@ impl State {
                 return Err("result already accepted".into());
             }
             job.status = JobStatus::Canceled;
+            job.finished_at = state.last_clock;
             let assignment = job.assignment;
             if let Some(id) = assignment {
                 state.retire(id, "explicit job cancellation")?;

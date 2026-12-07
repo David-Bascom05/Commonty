@@ -11,7 +11,7 @@ const TABLES: &[&str] = &[
     "fleet.codes",
     "fleet.admin_keys",
     "fleet.admin_sequences",
-    "fleet.failing",
+    "fleet.guesses",
     "state.services",
     "state.resources",
     "state.assignments",
