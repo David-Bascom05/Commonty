@@ -41,7 +41,7 @@ pub struct Request {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
-pub enum Where {
+pub enum RunsOn {
     AnyBox,
     OwnerHardware,
 }
@@ -57,10 +57,10 @@ pub enum Secrets {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
-pub enum Decision {
+pub enum TriggerDecision {
     /// a pull request from someone without Write, not yet approved
     Wait,
-    Run(Where, Secrets),
+    Run(RunsOn, Secrets),
 }
 
 /// Someone without Write raised it through a pull request: a stranger's
@@ -76,30 +76,30 @@ pub fn home(r: Request) -> bool {
 }
 
 /// Decided from three facts and the mode, so it is proved case by case.
-pub fn decide_from(stranger: bool, approved: bool, home: bool, uses_secrets: bool, mode: SecretMode) -> Decision {
+pub fn decide_from(stranger: bool, approved: bool, home: bool, uses_secrets: bool, mode: SecretMode) -> TriggerDecision {
     if stranger && !approved {
-        return Decision::Wait;
+        return TriggerDecision::Wait;
     }
-    let place = if home { Where::OwnerHardware } else { Where::AnyBox };
+    let place = if home { RunsOn::OwnerHardware } else { RunsOn::AnyBox };
     if !uses_secrets || stranger {
-        return Decision::Run(place, Secrets::None);
+        return TriggerDecision::Run(place, Secrets::None);
     }
     match mode {
-        SecretMode::Broker => Decision::Run(place, Secrets::Broker),
-        SecretMode::OwnerHardware => Decision::Run(Where::OwnerHardware, Secrets::OwnerHardware),
-        SecretMode::Unrestricted => Decision::Run(place, Secrets::Unrestricted),
+        SecretMode::Broker => TriggerDecision::Run(place, Secrets::Broker),
+        SecretMode::OwnerHardware => TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::OwnerHardware),
+        SecretMode::Unrestricted => TriggerDecision::Run(place, Secrets::Unrestricted),
     }
 }
 
-pub fn decide(r: Request) -> Decision {
+pub fn decide(r: Request) -> TriggerDecision {
     decide_from(outsider(r), r.approved, home(r), r.uses_secrets, r.mode)
 }
 
 /// The executor's placement check for a decision taken on `r`.
-pub fn placement(r: Request, place: Where, secrets: Secrets) -> Placement {
+pub fn placement(r: Request, place: RunsOn, secrets: Secrets) -> Placement {
     Placement {
         visibility: r.visibility,
-        owner_hardware: place == Where::OwnerHardware,
+        owner_hardware: place == RunsOn::OwnerHardware,
         deployment: r.deployment,
         fork: outsider(r),
         material: match secrets {
@@ -115,8 +115,8 @@ pub fn placement(r: Request, place: Where, secrets: Secrets) -> Placement {
 /// Every run `decide` allows passes the executor's own check.
 pub fn consistent(r: Request) -> bool {
     match decide(r) {
-        Decision::Wait => true,
-        Decision::Run(place, secrets) => crate::allowed(placement(r, place, secrets)),
+        TriggerDecision::Wait => true,
+        TriggerDecision::Run(place, secrets) => crate::allowed(placement(r, place, secrets)),
     }
 }
 
@@ -157,8 +157,8 @@ mod tests {
     fn strangers_wait_and_never_get_secrets() {
         for r in every().into_iter().filter(|r| outsider(*r)) {
             match decide(r) {
-                Decision::Wait => assert!(!r.approved),
-                Decision::Run(_, s) => assert_eq!(s, Secrets::None),
+                TriggerDecision::Wait => assert!(!r.approved),
+                TriggerDecision::Run(_, s) => assert_eq!(s, Secrets::None),
             }
         }
     }
@@ -166,13 +166,13 @@ mod tests {
     #[test]
     fn own_hardware_when_private_deploying_kept_home_or_out_of_minutes() {
         for r in every() {
-            if let Decision::Run(place, _) = decide(r) {
+            if let TriggerDecision::Run(place, _) = decide(r) {
                 if r.visibility == Visibility::Private
                     || r.deployment
                     || r.own_devices_only
                     || !r.allowance_left
                 {
-                    assert_eq!(place, Where::OwnerHardware, "{r:?}");
+                    assert_eq!(place, RunsOn::OwnerHardware, "{r:?}");
                 }
             }
         }
@@ -181,8 +181,8 @@ mod tests {
     #[test]
     fn owner_hardware_mode_keeps_secret_jobs_home() {
         for r in every() {
-            if let Decision::Run(place, Secrets::OwnerHardware) = decide(r) {
-                assert_eq!(place, Where::OwnerHardware);
+            if let TriggerDecision::Run(place, Secrets::OwnerHardware) = decide(r) {
+                assert_eq!(place, RunsOn::OwnerHardware);
             }
         }
     }

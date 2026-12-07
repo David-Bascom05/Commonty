@@ -9,7 +9,7 @@ pub mod event;
 pub mod glob;
 pub mod workflow;
 
-use commonty_ci_core::trigger::{decide, Decision, Request, SecretMode};
+use commonty_ci_core::trigger::{decide, TriggerDecision, Request, SecretMode};
 use commonty_ci_core::Visibility;
 use context::{Context, Run};
 use event::{Event, Repo};
@@ -89,7 +89,7 @@ pub struct Planned {
     pub environment: Option<String>,
     pub reusable: Option<String>,
     pub oidc: bool,
-    pub decision: Decision,
+    pub decision: TriggerDecision,
     pub context: Context,
 }
 
@@ -170,7 +170,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_ci_core::trigger::{Secrets, Where};
+    use commonty_ci_core::trigger::{RunsOn, Secrets};
 
     fn repo(public: bool) -> Repo {
         Repo { owner: "david".into(), name: "tool".into(), default_branch: "main".into(), public }
@@ -206,14 +206,14 @@ mod tests {
         let p = plan(&facts(&r, &s, Who { writer: true, approved: false }, true), &[(".commonty/workflows/ci.yml".into(), CI.to_vec())], &e);
         assert!(p.invalid.is_empty());
         assert_eq!(p.jobs.len(), 2);
-        assert!(p.jobs[0].decision == Decision::Run(Where::AnyBox, Secrets::None));
+        assert!(p.jobs[0].decision == TriggerDecision::Run(RunsOn::AnyBox, Secrets::None));
         // the deploy job: an environment, so the owner's hardware, secrets brokered
-        assert!(p.jobs[1].decision == Decision::Run(Where::OwnerHardware, Secrets::Broker));
+        assert!(p.jobs[1].decision == TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::Broker));
         assert_eq!(p.jobs[1].needs, vec!["test"]);
         assert_eq!(p.jobs[0].workflow_digest, digest(CI));
         // out of minutes: home
         let p = plan(&facts(&r, &s, Who { writer: true, approved: false }, false), &[(".commonty/workflows/ci.yml".into(), CI.to_vec())], &e);
-        assert!(p.jobs[0].decision == Decision::Run(Where::OwnerHardware, Secrets::None));
+        assert!(p.jobs[0].decision == TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::None));
     }
 
     #[test]
@@ -224,10 +224,10 @@ mod tests {
         let e = Event::pull_request(&r, false, "opened", 4, "t", "main", &"a".repeat(40), "x", &"b".repeat(40), Some(&them), false, "stranger", "stranger", None);
         let files = [(".commonty/workflows/ci.yml".to_string(), CI.to_vec())];
         let p = plan(&facts(&r, &s, Who { writer: false, approved: false }, true), &files, &e);
-        assert!(p.jobs.iter().all(|j| j.decision == Decision::Wait));
+        assert!(p.jobs.iter().all(|j| j.decision == TriggerDecision::Wait));
         let p = plan(&facts(&r, &s, Who { writer: false, approved: true }, true), &files, &e);
-        assert!(p.jobs[0].decision == Decision::Run(Where::AnyBox, Secrets::None));
-        assert!(p.jobs[1].decision == Decision::Run(Where::OwnerHardware, Secrets::None));
+        assert!(p.jobs[0].decision == TriggerDecision::Run(RunsOn::AnyBox, Secrets::None));
+        assert!(p.jobs[1].decision == TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::None));
     }
 
     #[test]
@@ -241,6 +241,6 @@ mod tests {
             &e,
         );
         assert_eq!(p.invalid.len(), 1);
-        assert!(p.jobs[0].decision == Decision::Run(Where::OwnerHardware, Secrets::None));
+        assert!(p.jobs[0].decision == TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::None));
     }
 }
