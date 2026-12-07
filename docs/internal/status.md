@@ -54,7 +54,8 @@ Deployed 2026-12-07:
   the users Worker (signed ban table at `/v1/policies`, `issued` in the names
   table), the mail Worker (bans checked from that table, no live permission
   call) and the storage Worker (reads `/v1/policies`). Every binding and
-  secret kept.
+  secret kept. The users Worker again from 2845d03, which keeps when it
+  last published the names table (it had sent it on every wake).
 - From main at b41d82b (one controller): the controller Worker,
   `commonty-controller` at https://controller.commonty.org, new. Durable Object
   `Controller` (migration v1), `DEPLOYMENT` naming the fleet (`usersOwner`),
@@ -67,7 +68,10 @@ Deployed 2026-12-07:
   ```
   It answers a signed challenge. No box runs the control agent yet: none has
   `commonty.control` on, and fleet.json names no controller.
-- Box OS release 0.12 (`v0.12`), the newest in `os.json`: home1 runs it.
+- Box OS release 0.13 (`v0.13`, from main at 92c47dd), the newest in
+  `os.json`, signed with the offline spare key: home1 runs it (updated over
+  the house network with `commonty update`, kept, no failed units, its piece
+  server connected to the storage Worker).
 - App 0.6 (`app-v0.6`), named by `app.json`: Linux (AppImage, deb), Windows
   (exe, msi), both Macs (Apple silicon and Intel) and Android (APK).
 - Storage, users and alerts Workers redeployed with storage for every member
