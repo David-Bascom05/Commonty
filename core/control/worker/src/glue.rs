@@ -628,8 +628,9 @@ impl DurableObject for Controller {
                 None
             };
             let signer = self.signer()?;
-            // a coarse network home: codes to add boxes are shared out by it
-            let home = observed_home(&req, &signer)?;
+            // the network source a code is asked from (an IPv4 address or an
+            // IPv6 /64): codes to add boxes are shared out by it
+            let home = observed_source(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
             let reply = engine
@@ -735,4 +736,22 @@ impl DurableObject for Controller {
     async fn websocket_error(&self, socket: WebSocket, _error: Error) -> Result<()> {
         socket.close(Some(1011), Some("connection error"))
     }
+}
+
+/// Finer than the home: one IPv4 address or one IPv6 /64, keyed so the
+/// stored value is no address. Empty when Cloudflare names none.
+fn observed_source(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
+    use ed25519_dalek::Signer;
+    let ip = req
+        .headers()
+        .get("CF-Connecting-IP")?
+        .and_then(|s| s.parse::<std::net::IpAddr>().ok());
+    let bytes = match ip {
+        Some(std::net::IpAddr::V4(ip)) => [vec![4], ip.octets().to_vec()].concat(),
+        Some(std::net::IpAddr::V6(ip)) => [vec![6], ip.octets()[..8].to_vec()].concat(),
+        None => return Ok(String::new()),
+    };
+    let mut message = b"commonty observed network source v1\0".to_vec();
+    message.extend(bytes);
+    Ok(crate::wire::digest(&signer.sign(&message).to_bytes()))
 }

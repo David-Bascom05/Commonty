@@ -6,7 +6,7 @@ use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service as Worker;
 use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
 use commonty_control_worker::{
-    engine::{owner_tag, Engine},
+    engine::{tagger, Engine},
     fleet::{self, Claim, Lifecycle, Registry, CODES_PER_HOME},
 };
 use ed25519_dalek::SigningKey;
@@ -68,32 +68,31 @@ fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
         sealed: ownership::seal(&record, &[public]).unwrap(),
         record,
     };
-    r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &|bk, a| owner_tag(signer, bk, a)).unwrap();
+    r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(signer)).unwrap();
     claim
 }
 
 #[test]
-fn codes_are_shared_out_by_home() {
+fn codes_are_shared_out_by_source_and_nobody_takes_anothers() {
     let mut r = Registry::default();
     let t = now();
-    let mut first = Vec::new();
-    for i in 0..CODES_PER_HOME as u8 + 2 {
-        first.push(r.code_for(&hexkey(100 + i), "busy-home", t, &[i; 8]).unwrap().0);
+    let mut codes = Vec::new();
+    for i in 0..CODES_PER_HOME as u8 {
+        codes.push(r.code_for(&hexkey(100 + i), "busy", t, &[i; 8]).unwrap().0);
     }
-    // the busy home only ever holds its share, dropping its own oldest
-    assert_eq!(r.codes.values().filter(|c| c.home == "busy-home").count(), CODES_PER_HOME);
-    assert!(!r.codes.contains_key(&first[0]));
-    // another home is never blocked by it
-    let other = r.code_for(&hexkey(150), "quiet-home", t, &[77; 8]).unwrap().0;
-    assert!(r.codes.contains_key(&other));
-    // with the table full, a new home still gets a code: the busiest gives way
-    for i in 0..fleet::CODES_MAX as u16 {
-        let home = format!("h{}", i / CODES_PER_HOME as u16);
-        let k = hex::encode(Speaker::public(&SigningKey::from_bytes(&{ let mut s = [7u8; 32]; s[..2].copy_from_slice(&i.to_be_bytes()); s })));
-        r.code_for(&k, &home, t, &i.to_be_bytes()).unwrap();
-    }
-    assert!(r.codes.len() <= fleet::CODES_MAX);
-    assert!(r.code_for(&hexkey(151), "new-home", t, &[78; 8]).is_ok());
+    // a source past its share is refused; nobody's code is taken for it
+    assert!(r.code_for(&hexkey(120), "busy", t, &[20; 8]).is_err());
+    assert!(codes.iter().all(|c| r.codes.contains_key(c)));
+    // another source is not held up by it
+    assert!(r.code_for(&hexkey(121), "quiet", t, &[21; 8]).is_ok());
+    // a box asking again replaces only its own code
+    let again = r.code_for(&hexkey(100), "busy", t, &[30; 8]).unwrap().0;
+    assert!(!r.codes.contains_key(&codes[0]) || codes[0] == again);
+    assert!(codes[1..].iter().all(|c| r.codes.contains_key(c)));
+    // no source seen: no code
+    assert!(r.code_for(&hexkey(122), "", t, &[22; 8]).is_err());
+    // codes expire, and the source may ask again
+    assert!(r.code_for(&hexkey(120), "busy", t + fleet::CODE_SECONDS + 1, &[23; 8]).is_ok());
 }
 
 #[test]
@@ -115,7 +114,7 @@ fn the_record_digest_lets_an_admin_catch_a_sealed_copy_that_is_not_the_record() 
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.ravi, &key(4), count);
     let decoy = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.david, &key(2), count);
     let bad = Claim { code, box_key: hexkey(51), owner_key: hexkey(111), sealed: ownership::seal(&decoy, &[public]).unwrap(), record };
-    r.claim(&bad, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &|bk, a| owner_tag(&signer, bk, a)).unwrap();
+    r.claim(&bad, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).unwrap();
     let joined = &r.boxes[&hexkey(51)];
     let opened = ownership::open(&joined.sealed, &w.admin_secret).unwrap();
     assert_ne!(fleet::record_digest(&opened).unwrap(), joined.record_digest, "the admin removes this box");
@@ -132,9 +131,11 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
     let count = w.u.records().len() as u64;
     engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
     assert_eq!(engine.fleet.boxes[&hexkey(50)].lifecycle, Lifecycle::Active, "not banned yet");
-    // the stored tag alone says nothing: only the controller's key makes it
+    // the stored tag alone says nothing: only the controller's key makes it,
+    // and one owner's two boxes carry unrelated tags
     let other = key(251);
-    assert_ne!(owner_tag(&other, &hexkey(50), &w.ravi), engine.fleet.boxes[&hexkey(50)].owner_tag);
+    assert_ne!(tagger(&other).tag(&hexkey(50), &w.ravi), engine.fleet.boxes[&hexkey(50)].owner_tag);
+    assert_ne!(engine.fleet.boxes[&hexkey(50)].owner_tag, engine.fleet.boxes[&hexkey(52)].owner_tag);
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
@@ -143,4 +144,24 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
         assert_eq!(engine.fleet.boxes[&hexkey(b)].lifecycle, Lifecycle::Removed);
         assert!(!engine.fleet.participating(&hexkey(b)));
     }
+    // a ban is handled once: later log advances do not look at it again
+    assert!(engine.fleet.banned_seen.contains(&hex::encode(w.ravi)));
+    assert!(engine.fleet.drop_banned(&st, now(), &tagger(&signer)).is_empty());
+}
+
+#[test]
+fn one_account_joins_at_most_its_share_of_boxes() {
+    let w = world();
+    let signer = key(250);
+    let mut r = Registry::default();
+    for b in 0..fleet::BOXES_PER_ACCOUNT as u8 {
+        join(&w, &mut r, 100 + b, &signer);
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let public = *w.admin_secret.public_key().as_bytes();
+    let (code, _) = r.code_for(&hexkey(140), "home-s", now(), &[140; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(140)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(140), owner_key: hexkey(141), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    assert!(r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
 }

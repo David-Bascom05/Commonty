@@ -7,7 +7,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 const TABLES: &[&str] = &[
     "state.nodes",
-    "lifecycle.subjects",
+    "fleet.boxes",
+    "fleet.codes",
+    "fleet.admin_keys",
+    "fleet.admin_sequences",
     "state.services",
     "state.resources",
     "state.assignments",

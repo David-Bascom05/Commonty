@@ -1,4 +1,3 @@
-use commonty_accounts_worker::fleet::{Authorization, Quota, Target, authorization_bytes};
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
     contracts::*,
@@ -41,11 +40,7 @@ fn contract(id: u64) -> ServiceContract {
         architectures: vec!["x86_64".into()],
         capabilities: vec![],
         dependencies: vec![],
-        data: if id == 1 {
-            DataClass::PublicVerified
-        } else {
-            DataClass::OwnerHardware
-        },
+        data: DataClass::PublicVerified,
         verifier: if id == 1 {
             OutputVerifier::ContentDigest
         } else {
@@ -121,7 +116,6 @@ fn setup() -> (Engine, Config) {
         e,
         Config {
             fleet: hash(55),
-            authority: public(2),
             controller: public(1),
             epoch: 1,
         },
@@ -139,6 +133,32 @@ fn request(config: &Config, nonce: &str, op: &str, payload: String, now: u64) ->
     r.signature = hex::encode(key(3).sign(&r.bytes(&config.fleet).unwrap()).to_bytes());
     r
 }
+// A names log in which key(3) is a device of the account "david": every
+// member request in these tests is his.
+fn acc() -> &'static (commonty_accounts_worker::service::State, u64, String) {
+    static ACC: std::sync::OnceLock<(commonty_accounts_worker::service::State, u64, String)> = std::sync::OnceLock::new();
+    ACC.get_or_init(|| {
+        use commonty_accounts::{transport::Local, Speaker, Users};
+        use commonty_accounts_core::log::{Action, Entry};
+        use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+        let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+        let fleet = [55u8; 32];
+        let admins = vec![admin.public_key().to_openssh().unwrap()];
+        let local = Local::new(commonty_accounts_worker::service::Service::new(fleet, admins.clone()));
+        *local.now.lock().unwrap() = 100;
+        let u = Users::new(Box::new(local), fleet, admins);
+        let st = u.state().unwrap();
+        let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&key(200))), at: 0 });
+        let sig = ssh_key::SshSig::sign(&admin, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+        u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
+        let david = u.sign_up(&key(200), "david", &key(201), &key(3), None).unwrap();
+        let st = u.state().unwrap();
+        (st, u.records().len() as u64, hex::encode(david))
+    })
+}
+fn accounts() -> Option<(&'static commonty_accounts_worker::service::State, u64)> {
+    Some((&acc().0, acc().1))
+}
 fn challenge(e: &mut Engine, c: &Config, now: u64) -> String {
     let r = request(
         c,
@@ -147,50 +167,14 @@ fn challenge(e: &mut Engine, c: &Config, now: u64) -> String {
         "null".into(),
         now,
     );
-    let reply = e.client(c, &r, now, &key(1)).unwrap();
+    let reply = e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
     serde_json::from_str::<Challenge>(&reply.payload)
         .unwrap()
         .nonce
 }
-fn proof(e: &Engine, c: &Config, nonce: &str, scope: &str, now: u64) -> Authorization {
-    let mut targets: Vec<_> = e
-        .state
-        .nodes
-        .values()
-        .map(|n| Target {
-            box_key: hex::decode(&n.key).unwrap().try_into().unwrap(),
-            epoch: n.epoch,
-            grant_digest: [7; 32],
-        })
-        .collect();
-    targets.sort_by_key(|t| t.box_key);
-    let mut p = Authorization {
-        fleet: hex::decode(&c.fleet).unwrap().try_into().unwrap(),
-        subject: key(3).verifying_key().to_bytes(),
-        scope: hex::decode(scope).unwrap().try_into().unwrap(),
-        targets,
-        policy_revision: 1,
-        issued_at: now,
-        expires_at: now + 30,
-        nonce: hex::decode(nonce).unwrap().try_into().unwrap(),
-        quota: Some(Quota {
-            bucket: hex::decode(digest(format!("{scope}{nonce}").as_bytes()))
-                .unwrap()
-                .try_into()
-                .unwrap(),
-            period: commonty_accounts_core::quota::month(now).unwrap(),
-            limit_minutes: 1000,
-            reserved_minutes: 10,
-            owner_only: false,
-        }),
-        signature: String::new(),
-    };
-    p.signature = hex::encode(key(2).sign(&authorization_bytes(&p)).to_bytes());
-    p
-}
 fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
     let nonce = challenge(e, c, now);
-    let mut s = JobSubmission {
+    let s = JobSubmission {
         id: hash(id),
         service: 4,
         manifest: hash(20),
@@ -198,12 +182,11 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
         capabilities: vec![],
         requirements: resources(100),
         effect: EffectClass::Pure,
-        authorization: vec![],
+        account: acc().2.clone(),
+        minutes: 10,
     };
-    let p = proof(e, c, &nonce, &s.scope_digest().unwrap(), now);
-    s.authorization = serde_json::to_vec(&p).unwrap();
     let r = request(c, &nonce, "submit", serde_json::to_string(&s).unwrap(), now);
-    e.client(c, &r, now, &key(1)).unwrap();
+    e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
     s
 }
 fn permit(
@@ -219,12 +202,10 @@ fn permit(
         .unwrap();
     let nonce = challenge(e, c, now);
     let input = hash(99);
-    let authorization = proof(e, c, &nonce, &start_scope(&a, &input).unwrap(), now);
     let permit = commonty_control_worker::engine::StartPermit {
         assignment: a.id,
         execute: operation != "start",
         input,
-        authorization,
     };
     let r = request(
         c,
@@ -233,7 +214,7 @@ fn permit(
         serde_json::to_string(&permit).unwrap(),
         now,
     );
-    serde_json::from_str(&e.client(c, &r, now, &key(1)).unwrap().payload).unwrap()
+    serde_json::from_str(&e.client(c, &r, accounts(), "home", now, &key(1)).unwrap().payload).unwrap()
 }
 #[test]
 fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
@@ -269,7 +250,7 @@ fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
 #[test]
 fn lost_attempt_requires_fresh_scope_and_charges_once() {
     let (mut e, c) = setup();
-    let mut submission = submit(&mut e, &c, 31, 100);
+    let submission = submit(&mut e, &c, 31, 100);
     permit(&mut e, &c, &hash(31), "start", 100);
     let a = e.state.jobs[&hash(31)].assignment.unwrap();
     let box_id = e.state.assignments[&a].box_id;
@@ -284,8 +265,6 @@ fn lost_attempt_requires_fresh_scope_and_charges_once() {
     assert_eq!(e.state.jobs[&hash(31)].attempt, 1);
     assert_eq!(e.quota.buckets.values().next().unwrap().spent, 10);
     let nonce = challenge(&mut e, &c, 231);
-    let p = proof(&e, &c, &nonce, &submission.scope_digest().unwrap(), 231);
-    submission.authorization = serde_json::to_vec(&p).unwrap();
     let r = request(
         &c,
         &nonce,
@@ -293,12 +272,12 @@ fn lost_attempt_requires_fresh_scope_and_charges_once() {
         serde_json::to_string(&submission).unwrap(),
         231,
     );
-    e.client(&c, &r, 231, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap();
     assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
     let new = e.state.jobs[&hash(31)].assignment.unwrap();
     assert_ne!(e.state.assignments[&new].box_id, box_id);
-    let replay = e.client(&c, &r, 231, &key(1)).unwrap();
-    assert_eq!(replay, e.client(&c, &r, 231, &key(1)).unwrap());
+    let replay = e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap();
+    assert_eq!(replay, e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap());
     assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
 }
 #[test]
@@ -327,16 +306,8 @@ fn result_is_candidate_until_subject_approves_exact_bytes() {
         .to_bytes()
         .to_vec();
     let nonce = challenge(&mut e, &c, 101);
-    let p = proof(
-        &e,
-        &c,
-        &nonce,
-        &commonty_control_worker::authority::approval_scope(&result).unwrap(),
-        101,
-    );
     let approval = commonty_control_worker::engine::Approval {
         result: result.clone(),
-        authorization: p,
     };
     let r = request(
         &c,
@@ -345,7 +316,7 @@ fn result_is_candidate_until_subject_approves_exact_bytes() {
         serde_json::to_string(&approval).unwrap(),
         101,
     );
-    e.client(&c, &r, 101, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 101, &key(1)).unwrap();
     assert_eq!(e.state.jobs[&hash(32)].status, JobStatus::Accepted);
     assert_eq!(e.state.accept_result(result).unwrap(), hash(40));
 }
@@ -423,7 +394,7 @@ fn named_uncertainty_blocks_reuse_without_recipient_release() {
             receiver: Some("license-authority".into()),
         },
     );
-    let mut s = submit(&mut e, &c, 34, 100); // Reserve using the exact production ledger after the ordinary job exists.
+    let s = submit(&mut e, &c, 34, 100); // Reserve using the exact production ledger after the ordinary job exists.
     let id = e.state.jobs[&s.id].assignment.unwrap();
     e.state
         .assignments
@@ -452,11 +423,11 @@ fn named_uncertainty_blocks_reuse_without_recipient_release() {
         .resource_released(id, &resource, "license-authority")
         .unwrap();
     assert!(!e.state.assignments.contains_key(&id));
-    s.authorization.clear(); // No ownership inference from shared entitlement identity.
+    let _ = s;
 }
 
 #[test]
-fn fresh_start_receipt_cannot_substitute_another_owned_target() {
+fn a_box_taken_out_cannot_start_its_job() {
     let (mut e, c) = setup();
     submit(&mut e, &c, 35, 100);
     let assignment = e.state.assignments[&e.state.jobs[&hash(35)].assignment.unwrap()]
@@ -464,45 +435,23 @@ fn fresh_start_receipt_cannot_substitute_another_owned_target() {
         .clone()
         .unwrap();
     let nonce = challenge(&mut e, &c, 101);
-    let input = hash(99);
-    let mut authorization = proof(
-        &e,
-        &c,
-        &nonce,
-        &start_scope(&assignment, &input).unwrap(),
-        101,
-    );
-    let assigned_key = hex::decode(&e.state.nodes[&assignment.box_id].key).unwrap();
-    authorization
-        .targets
-        .retain(|target| target.box_key.as_slice() != assigned_key.as_slice());
-    authorization.signature =
-        hex::encode(key(2).sign(&authorization_bytes(&authorization)).to_bytes());
+    e.state
+        .exclude(assignment.box_id, assignment.box_epoch, 2, Lifecycle::Revoked)
+        .unwrap();
     let permit = commonty_control_worker::engine::StartPermit {
         assignment: assignment.id,
         execute: true,
-        input,
-        authorization,
+        input: hash(99),
     };
-    let req = request(
-        &c,
-        &nonce,
-        "start",
-        serde_json::to_string(&permit).unwrap(),
-        101,
-    );
-    assert!(
-        e.client(&c, &req, 101, &key(1))
-            .unwrap_err()
-            .contains("no longer eligible")
-    );
-    assert!(e.challenges.pending.contains_key(&nonce));
+    let req = request(&c, &nonce, "start", serde_json::to_string(&permit).unwrap(), 101);
+    assert!(e.client(&c, &req, accounts(), "home", 101, &key(1)).is_err());
 }
+
 #[test]
 fn lost_unknown_effect_is_held_even_with_an_available_box() {
     let (mut e, c) = setup();
     let nonce = challenge(&mut e, &c, 100);
-    let mut submission = JobSubmission {
+    let submission = JobSubmission {
         id: hash(36),
         service: 4,
         manifest: hash(20),
@@ -510,16 +459,9 @@ fn lost_unknown_effect_is_held_even_with_an_available_box() {
         capabilities: vec![],
         requirements: resources(100),
         effect: EffectClass::Unknown,
-        authorization: vec![],
+        account: acc().2.clone(),
+        minutes: 10,
     };
-    submission.authorization = serde_json::to_vec(&proof(
-        &e,
-        &c,
-        &nonce,
-        &submission.scope_digest().unwrap(),
-        100,
-    ))
-    .unwrap();
     let req = request(
         &c,
         &nonce,
@@ -527,7 +469,7 @@ fn lost_unknown_effect_is_held_even_with_an_available_box() {
         serde_json::to_string(&submission).unwrap(),
         100,
     );
-    e.client(&c, &req, 100, &key(1)).unwrap();
+    e.client(&c, &req, accounts(), "home", 100, &key(1)).unwrap();
     let assignment = e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].clone();
     for node in e.state.nodes.values_mut() {
         if node.id != assignment.box_id {
@@ -585,7 +527,7 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
         .required_features
         .push("artifact-receiver-v1".into());
     let nonce = challenge(&mut e, &c, 100);
-    let mut submission = JobSubmission {
+    let submission = JobSubmission {
         id: hash(37),
         service: 4,
         manifest: hash(20),
@@ -593,16 +535,9 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
         capabilities: vec![],
         requirements: resources(100),
         effect: EffectClass::Fenced,
-        authorization: vec![],
+        account: acc().2.clone(),
+        minutes: 10,
     };
-    submission.authorization = serde_json::to_vec(&proof(
-        &e,
-        &c,
-        &nonce,
-        &submission.scope_digest().unwrap(),
-        100,
-    ))
-    .unwrap();
     e.client(
         &c,
         &request(
@@ -612,6 +547,8 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
             serde_json::to_string(&submission).unwrap(),
             100,
         ),
+        accounts(),
+        "home",
         100,
         &key(1),
     )
@@ -661,14 +598,6 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
     e.reconcile(230).unwrap();
     assert_eq!(e.state.jobs[&submission.id].status, JobStatus::Queued);
     let nonce = challenge(&mut e, &c, 231);
-    submission.authorization = serde_json::to_vec(&proof(
-        &e,
-        &c,
-        &nonce,
-        &submission.scope_digest().unwrap(),
-        231,
-    ))
-    .unwrap();
     e.client(
         &c,
         &request(
@@ -678,6 +607,8 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
             serde_json::to_string(&submission).unwrap(),
             231,
         ),
+        accounts(),
+        "home",
         231,
         &key(1),
     )
@@ -702,7 +633,7 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
 }
 
 #[test]
-fn prepare_does_not_bill_start_refresh_never_resets_and_refund_is_immutable() {
+fn prepare_does_not_bill_start_refresh_never_resets_and_the_charge_is_final() {
     let (mut e, c) = setup();
     let submission = submit(&mut e, &c, 39, 100);
     let hold = commonty_control_worker::quota::hold_id(&submission.id, 1);
@@ -715,23 +646,10 @@ fn prepare_does_not_bill_start_refresh_never_resets_and_refund_is_immutable() {
         commonty_control_worker::quota::terminal_minutes(&e.quota.holds[&hold], 163).unwrap();
     assert_eq!(charge, 2);
     e.quota.settle(&hold, Some(charge)).unwrap();
-    let a = e
-        .quota
-        .finalized(&c.fleet, &hold, &public(3), &key(1))
-        .unwrap();
+    // a second settlement changes nothing: the charge is final
     e.quota.settle(&hold, Some(0)).unwrap();
-    let b = e
-        .quota
-        .finalized(&c.fleet, &hold, &public(3), &key(1))
-        .unwrap();
-    assert_eq!(a.bytes().unwrap(), b.bytes().unwrap());
-    assert_eq!(a.signature, b.signature);
-    assert_eq!(a.charged_minutes, 2);
-    let sig = ed25519_dalek::Signature::from_slice(&hex::decode(a.signature).unwrap()).unwrap();
-    key(1)
-        .verifying_key()
-        .verify_strict(&b.bytes().unwrap(), &sig)
-        .unwrap();
+    assert_eq!(e.quota.holds[&hold].charged_minutes, Some(2));
+    assert_eq!(e.quota.left(&acc().2, 163), commonty_control_worker::quota::MONTHLY_MINUTES - 2);
 }
 #[test]
 fn cancelled_without_execution_refunds_all_reserved_minutes() {
@@ -746,95 +664,44 @@ fn cancelled_without_execution_refunds_all_reserved_minutes() {
         serde_json::to_string(&s.id).unwrap(),
         102,
     );
-    e.client(&c, &r, 102, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 102, &key(1)).unwrap();
     let h = &e.quota.holds[&commonty_control_worker::quota::hold_id(&s.id, 1)];
     assert!(h.settled);
     assert_eq!(h.charged_minutes, Some(0));
 }
 
-fn lifecycle_snapshot(
-    e: &mut Engine,
-    c: &Config,
-    now: u64,
-) -> commonty_accounts_worker::authorization::LifecycleSnapshot {
-    use commonty_accounts_worker::{
-        admission::{Kind, Lifecycle},
-        authorization::{LifecycleSnapshot, Subject},
-    };
-    let challenge = e
-        .challenges
-        .issue(&c.controller, &c.fleet, now, &key(1))
-        .unwrap();
-    let mut subjects: Vec<_> = e
-        .state
-        .nodes
-        .values()
-        .map(|n| Subject {
-            key: hex::decode(&n.key).unwrap().try_into().unwrap(),
-            kind: Kind::Box,
-            lifecycle: Lifecycle::Active,
-            revision: n.epoch,
-            grant_digest: [7; 32],
-        })
-        .collect();
-    for job in e.state.jobs.values() {
-        let subject = hex::decode(&job.scope.result_key)
-            .unwrap()
-            .try_into()
-            .unwrap();
-        if !subjects.iter().any(|s| s.key == subject) {
-            subjects.push(Subject {
-                key: subject,
-                kind: Kind::Job,
-                lifecycle: Lifecycle::Active,
-                revision: 1,
-                grant_digest: [8; 32],
-            });
-        }
-    }
-    subjects.sort_by_key(|s| s.key);
-    LifecycleSnapshot {
-        fleet: hex::decode(&c.fleet).unwrap().try_into().unwrap(),
-        revision: 2,
-        names_count: 3,
-        issued_at: now,
-        expires_at: now + 30,
-        nonce: hex::decode(&challenge.nonce).unwrap().try_into().unwrap(),
-        subjects,
-        signature: String::new(),
-    }
-}
 #[test]
-fn complete_lifecycle_revokes_offline_box_without_ack_and_cannot_replay() {
-    use commonty_accounts_worker::{admission::Lifecycle, authorization::lifecycle_bytes};
+fn a_box_its_owner_retires_loses_its_job_at_once() {
     let (mut e, c) = setup();
     submit(&mut e, &c, 41, 100);
     permit(&mut e, &c, &hash(41), "start", 100);
     let id = e.state.jobs[&hash(41)].assignment.unwrap();
     let box_id = e.state.assignments[&id].box_id;
-    let mut feed = lifecycle_snapshot(&mut e, &c, 101);
-    let target = hex::decode(&e.state.nodes[&box_id].key).unwrap();
-    let s = feed
-        .subjects
-        .iter_mut()
-        .find(|s| s.key.as_slice() == target.as_slice())
-        .unwrap();
-    s.lifecycle = Lifecycle::Revoked;
-    s.revision = 2;
-    feed.signature = hex::encode(key(2).sign(&lifecycle_bytes(&feed)).to_bytes());
-    let nonce = hex::encode(feed.nonce);
-    e.lifecycle(&c, &feed, &nonce, 101).unwrap();
+    let box_key = e.state.nodes[&box_id].key.clone();
+    e.fleet.boxes.insert(box_key.clone(), commonty_control_worker::fleet::Joined {
+        owner_key: public(60),
+        record_digest: hash(61),
+        owner_tag: hash(62),
+        sealed: vec![],
+        sealed_for: vec![],
+        lifecycle: commonty_control_worker::fleet::Lifecycle::Active,
+        joined_at: 100,
+        names_count: 1,
+    });
+    // only the owner's key for that box retires it
+    let order = commonty_control_worker::fleet::OwnerOrder { box_key: box_key.clone(), change: "retire".into() };
+    assert!(e.fleet.owner(&order, &public(3)).is_err());
+    e.fleet.owner(&order, &public(60)).unwrap();
+    e.apply_registry(&box_key).unwrap();
     assert!(!e.state.assignments[&id].desired);
     assert_eq!(e.state.jobs[&hash(41)].status, JobStatus::Queued);
-    assert_eq!(
-        e.quota.holds[&commonty_control_worker::quota::hold_id(&hash(41), 1)].charged_minutes,
-        Some(10)
-    );
-    assert!(e.lifecycle(&c, &feed, &nonce, 101).is_err());
+    // retired is for good
+    let resume = commonty_control_worker::fleet::OwnerOrder { box_key, change: "resume".into() };
+    assert!(e.fleet.owner(&resume, &public(60)).is_err());
     let mut store = Memory::default();
     durable::save(&mut store, &e).unwrap();
     let recovered = durable::load(&store).unwrap().unwrap();
-    assert_eq!(recovered.lifecycle.subjects.len(), feed.subjects.len());
+    assert_eq!(recovered.fleet.boxes.len(), 1);
 }
 #[test]
 fn lifecycle_expiry_preserves_existing_work_but_blocks_fresh_placement() {
@@ -885,8 +752,7 @@ fn every_box_can_adopt_same_new_signed_release_and_old_descriptor_remains_availa
 }
 
 #[test]
-fn enrolled_box_registration_needs_exact_receipt_and_signed_repository_release() {
-    use commonty_accounts_worker::authorization::{BoxRequest, box_request_bytes};
+fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
     use commonty_control_worker::{
         deployment::{Deployment, InstalledRelease},
         enrollment::{Metadata, Registration},
@@ -910,6 +776,7 @@ fn enrolled_box_registration_needs_exact_receipt_and_signed_repository_release()
         control: c.clone(),
         box_domain: Some("boxes.example.test".into()),
         release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        admin_keys: vec![],
         pins: vec![],
         resources: vec![],
         installed: BTreeMap::from([(
@@ -940,77 +807,47 @@ fn enrolled_box_registration_needs_exact_receipt_and_signed_repository_release()
         .challenges
         .issue(&public(11), &c.fleet, 100, &key(1))
         .unwrap();
-    let mut authority = BoxRequest {
-        subject: key(11).verifying_key().to_bytes(),
-        scope: hex::decode(m.scope().unwrap()).unwrap().try_into().unwrap(),
-        names_count: 1,
-        registry_revision: 1,
-        nonce: hex::decode(&challenge.nonce).unwrap().try_into().unwrap(),
-        issued_at: 100,
-        expires_at: 130,
-        signature: String::new(),
-    };
-    authority.signature = hex::encode(
-        key(11)
-            .sign(&box_request_bytes(
-                &hex::decode(&c.fleet).unwrap().try_into().unwrap(),
-                &authority,
-            ))
-            .to_bytes(),
-    );
-    let mut receipt = proof(&e, &c, &challenge.nonce, &m.scope().unwrap(), 100);
-    receipt.subject = authority.subject;
-    receipt.quota = None;
-    receipt.targets.retain(|t| t.box_key == authority.subject);
-    receipt.signature = hex::encode(key(2).sign(&authorization_bytes(&receipt)).to_bytes());
     let mut request = ClientRequest {
         subject: public(11),
         nonce: challenge.nonce,
         expires: 130,
         operation: "box-register".into(),
-        payload: serde_json::to_string(&Registration {
-            metadata: m,
-            authority,
-        })
-        .unwrap(),
+        payload: serde_json::to_string(&Registration { metadata: m }).unwrap(),
         signature: String::new(),
     };
     request.signature = hex::encode(key(11).sign(&request.bytes(&c.fleet).unwrap()).to_bytes());
-    let mut forged = receipt.clone();
-    forged.targets[0].epoch = 2;
-    assert!(
-        e.register(&deployment, &request, &forged, "observed", 100, &key(1))
-            .is_err()
-    );
-    let reply = e
-        .register(&deployment, &request, &receipt, "observed", 100, &key(1))
-        .unwrap();
+    // a box that has not joined by its code is refused
+    assert!(e.register(&deployment, &request, "observed", 100, &key(1)).is_err());
+    e.fleet.boxes.insert(public(11), commonty_control_worker::fleet::Joined {
+        owner_key: public(60),
+        record_digest: hash(61),
+        owner_tag: hash(62),
+        sealed: vec![],
+        sealed_for: vec![],
+        lifecycle: commonty_control_worker::fleet::Lifecycle::Active,
+        joined_at: 100,
+        names_count: 1,
+    });
+    let reply = e.register(&deployment, &request, "observed", 100, &key(1)).unwrap();
     assert_eq!(e.state.nodes[&1].home, "observed");
     assert_eq!(e.state.nodes[&1].origins.len(), 2);
-    assert_eq!(
-        reply,
-        e.register(&deployment, &request, &receipt, "observed", 100, &key(1))
-            .unwrap()
-    );
+    assert_eq!(reply, e.register(&deployment, &request, "observed", 100, &key(1)).unwrap());
 }
 
 #[test]
-fn refunded_bucket_cannot_buy_another_attempt_even_after_period_gc() {
+fn public_minutes_are_a_monthly_count_per_account() {
     let mut ledger = commonty_control_worker::quota::Ledger::default();
-    let q = Quota {
-        bucket: [8; 32],
-        period: commonty_accounts_core::quota::month(100).unwrap(),
-        limit_minutes: 10,
-        reserved_minutes: 10,
-        owner_only: false,
-    };
-    ledger.reserve("first/1", &q, 100).unwrap();
+    ledger.reserve("first/1", "ann", 600, 100).unwrap();
     ledger.start("first/1", 100).unwrap();
     ledger.settle("first/1", Some(1)).unwrap();
-    assert!(ledger.reserve("second/1", &q, 200).is_err());
+    ledger.reserve("second/1", "ann", 999, 200).unwrap();
+    assert!(ledger.reserve("third/1", "ann", 1, 200).is_err());
+    ledger.reserve("third/1", "bob", 1, 200).unwrap();
+    // next month: settled holds go and the count starts again
+    ledger.settle("second/1", None).unwrap();
     ledger.prune(35 * 86400, &Default::default());
-    assert!(ledger.holds.is_empty());
-    assert!(ledger.reserve("second/1", &q, 35 * 86400).is_err());
+    assert!(ledger.holds.get("first/1").is_none());
+    ledger.reserve("fourth/1", "ann", 1000, 35 * 86400).unwrap();
 }
 
 #[test]
@@ -1032,10 +869,9 @@ fn job_image_and_architecture_narrow_placement_without_becoming_exclusive_resour
         capabilities: vec![image],
         requirements: resources(100),
         effect: EffectClass::Pure,
-        authorization: vec![],
+        account: acc().2.clone(),
+        minutes: 10,
     };
-    s.authorization =
-        serde_json::to_vec(&proof(&e, &c, &nonce, &s.scope_digest().unwrap(), 100)).unwrap();
     let r = request(
         &c,
         &nonce,
@@ -1043,7 +879,7 @@ fn job_image_and_architecture_narrow_placement_without_becoming_exclusive_resour
         serde_json::to_string(&s).unwrap(),
         100,
     );
-    e.client(&c, &r, 100, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 100, &key(1)).unwrap();
     let a = e.state.assignments[&e.state.jobs[&s.id].assignment.unwrap()]
         .job
         .as_ref()
@@ -1055,8 +891,6 @@ fn job_image_and_architecture_narrow_placement_without_becoming_exclusive_resour
     s.id = hash(48);
     s.architecture = Some("aarch64".into());
     let nonce = challenge(&mut e, &c, 101);
-    s.authorization =
-        serde_json::to_vec(&proof(&e, &c, &nonce, &s.scope_digest().unwrap(), 101)).unwrap();
     let r = request(
         &c,
         &nonce,
@@ -1064,7 +898,7 @@ fn job_image_and_architecture_narrow_placement_without_becoming_exclusive_resour
         serde_json::to_string(&s).unwrap(),
         101,
     );
-    e.client(&c, &r, 101, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 101, &key(1)).unwrap();
     assert_eq!(e.state.jobs[&s.id].status, JobStatus::Queued);
 }
 #[test]

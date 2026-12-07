@@ -230,7 +230,7 @@ impl Engine {
                     "pair-claim" => {
                         let (accounts, count) = accounts_now()?;
                         let claim: crate::fleet::Claim = serde_json::from_str(&req.payload).map_err(|_| "claim encoding")?;
-                        engine.fleet.claim(&claim, &authority::key(&req.subject)?, accounts, count, &fleet, now, &|b, a| owner_tag(signer, b, a))?;
+                        engine.fleet.claim(&claim, &authority::key(&req.subject)?, accounts, count, &fleet, now, &tagger(signer))?;
                         "\"joined\"".into()
                     }
                     // the owner's app pauses, resumes or retires its box
@@ -510,7 +510,7 @@ impl Engine {
             e.accounts_count = e.accounts_count.max(count);
             // a banned or removed member's boxes count as leaving at once:
             // no new work, and what they ran is placed elsewhere
-            for b in e.fleet.drop_banned(accounts, now, &|b, a| owner_tag(signer, b, a)) {
+            for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
                 e.apply_registry(&b)?;
             }
             e.state.authority_until = e.state.authority_until.max(until);
@@ -828,12 +828,7 @@ impl Engine {
     }
 }
 
-/// A tag of (box, account) only this controller can make (its signature),
-/// kept beside a joined box: on a ban the controller finds the member's boxes
-/// by making the tag again, while stored data alone says nothing of owners.
-pub fn owner_tag(signer: &SigningKey, box_key: &str, account: &commonty_accounts_core::log::Key) -> String {
-    let mut b = b"commonty joined box owner tag v1\0".to_vec();
-    b.extend_from_slice(box_key.as_bytes());
-    b.extend_from_slice(account);
-    digest(&signer.sign(&b).to_bytes())
+/// The owner tagger, keyed from this controller's signing seed.
+pub fn tagger(signer: &SigningKey) -> crate::fleet::Tagger {
+    crate::fleet::Tagger::new(&signer.to_bytes())
 }

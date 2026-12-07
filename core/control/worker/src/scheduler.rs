@@ -1,7 +1,7 @@
 //! Deterministic fleet scheduling. Every operation is applied to a transaction
 //! copy; durable IO commits the resulting state and outbox together.
 use crate::{
-    contracts::{Adapter, DataClass, Mode, NamedResource, ServiceContract},
+    contracts::{Adapter, Mode, NamedResource, ServiceContract},
     protocol::{
         AttemptResult, EffectClass, EffectOutcome, JobAssignment, JobSubmission, ResourceRequest,
     },
@@ -340,11 +340,13 @@ impl State {
         {
             return Err("installed contract, architecture or capability mismatch".into());
         }
-        if service.contract.data == DataClass::OwnerHardware
+        // a job runs only under a current scope naming this box: each attempt
+        // needs the submitter checked again (renew) and its own minutes held
+        if scope.is_some()
             && !scope
                 .is_some_and(|s| s.expires >= now && s.targets.get(&node.id) == Some(&node.epoch))
         {
-            return Err("no current owner-scoped hardware authorization".into());
+            return Err("no current job scope for this box".into());
         }
         for dependency in &service.contract.dependencies {
             if !self
