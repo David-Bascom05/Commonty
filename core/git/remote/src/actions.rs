@@ -101,6 +101,50 @@ pub fn signed_for_job(c: &dyn Storage, lock: &Lock) -> Lock {
     lock.clone().sign_by(key.public(), &|m| key.sign(m))
 }
 
+/// git talking to another site with nothing of the member's: no credential
+/// helper, no asking anyone, no system or personal config (whose insteadOf
+/// or helpers could hand it the member's GitHub login)
+fn anonymous(mut c: std::process::Command) -> std::process::Command {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    c.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "true")
+        .env("SSH_ASKPASS", "true")
+        .env_remove("GIT_SSH_COMMAND")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_CONFIG_COUNT")
+        .args(["-c", "credential.helper=", "-c", "core.askPass=true"]);
+    c
+}
+
+/// Whether GitHub says owner/repo is public, asked without signing in (a
+/// private repository is "not found" to anyone signed out). Anything but a
+/// clear yes is no: a copy is public, so only public code goes into one
+pub fn github_public(api: &str, owner: &str, repo: &str) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut r = agent
+        .get(&format!("{api}/repos/{owner}/{repo}"))
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "commonty")
+        .call()
+        .map_err(|e| format!("GitHub cannot say whether {owner}/{repo} is public: {e}"))?;
+    let status = r.status().as_u16();
+    let body = r.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    if status == 200 && v["private"] == false && v["visibility"].as_str().is_none_or(|w| w == "public") {
+        Ok(())
+    } else if status == 404 {
+        Err(format!("{owner}/{repo} is not a public GitHub repository"))
+    } else {
+        Err(format!("GitHub cannot say whether {owner}/{repo} is public (it answered {status}); not copied"))
+    }
+}
+
 fn hex40(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -113,15 +157,14 @@ pub fn ls_remote(url: &str, reference: &str) -> Result<Option<String>, String> {
     } else {
         vec![format!("refs/tags/{reference}"), format!("refs/tags/{reference}^{{}}"), format!("refs/heads/{reference}")]
     };
-    let o = Git::default()
-        .cmd()
+    let o = anonymous(Git::default().cmd())
         .args(["ls-remote", "--", url])
         .args(&wanted)
         .output()
         .map_err(|e| format!("git: {e}"))?;
     if !o.status.success() {
         let why = String::from_utf8_lossy(&o.stderr).to_lowercase();
-        if why.contains("not found") || why.contains("404") || why.contains("does not exist") {
+        if why.contains("not found") || why.contains("404") || why.contains("does not exist") || why.contains("does not appear to be a git repository") {
             return Ok(None);
         }
         return Err(format!("{url}: {}", why.trim()));
@@ -162,6 +205,8 @@ impl Device<'_> {
     pub fn copy(&mut self, owner: &str, name: &str, reference: &str) -> Result<(String, String), String> {
         let copy = rules::copy_name(owner, name).ok_or_else(|| format!("{owner}/{name}: no Commonty name fits a copy of it"))?;
         let url = format!("{}/{owner}/{name}.git", self.local.github);
+        // the copy is public: only what GitHub shows anyone goes into it
+        github_public(&self.local.github_api, owner, name)?;
         let fresh = Fresh::sync(self.c, Settings::seen(&self.local.dir, &copy));
         match locate(self.c, &copy).0 {
             Some((_, m)) if !m.description.starts_with(COPY) => {
@@ -176,8 +221,7 @@ impl Device<'_> {
         self.local.fill(self.c, &copy)?;
         let bare = self.local.bare(&copy);
         let git = Git::at(&bare);
-        let fetched = git
-            .cmd()
+        let fetched = anonymous(git.cmd())
             .args(["fetch", "--quiet", "--no-tags", "--", &url, "+refs/heads/*:refs/import/heads/*", "+refs/tags/*:refs/import/tags/*"])
             .output()
             .map_err(|e| format!("git: {e}"))?;
@@ -186,12 +230,17 @@ impl Device<'_> {
                 return Err(format!("{url}: {}", String::from_utf8_lossy(&fetched.stderr).trim()));
             }
             let commit = if hex40(reference) {
-                let have = |g: &Git| g.cmd().args(["cat-file", "-e", &format!("{reference}^{{commit}}")]).status().is_ok_and(|s| s.success());
-                if !have(&git) {
-                    git.cmd().args(["fetch", "--quiet", "--no-tags", "--", &url, reference]).status().map_err(|e| e.to_string())?;
-                }
-                if !have(&git) {
-                    return Err(format!("{owner}/{name} has no commit {reference}"));
+                // only a commit the repository's own branches or tags reach:
+                // GitHub serves a fork's commits by id under the upstream's
+                // name too (an impostor commit)
+                let have = git.cmd().args(["cat-file", "-e", &format!("{reference}^{{commit}}")]).status().is_ok_and(|s| s.success());
+                let reached = git
+                    .cmd()
+                    .args(["for-each-ref", "--count=1", "--format=%(refname)", "--contains", reference, "refs/import/"])
+                    .output()
+                    .is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+                if !have || !reached {
+                    return Err(format!("{owner}/{name}: no branch or tag of it holds commit {reference}"));
                 }
                 reference.to_string()
             } else {
@@ -428,6 +477,23 @@ mod tests {
         let p = bad_key.lock.pins.remove("a/b@v1").unwrap();
         bad_key.lock.pins.insert("x/y@v1".into(), p);
         assert!(!bad_key.shape_ok());
+    }
+
+    #[test]
+    fn talks_to_github_signed_out() {
+        let c = anonymous(Git::default().cmd());
+        let envs: BTreeMap<String, Option<String>> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into(), v.map(|v| v.to_string_lossy().into())))
+            .collect();
+        assert_eq!(envs["GIT_CONFIG_NOSYSTEM"].as_deref(), Some("1"));
+        assert!(envs["GIT_CONFIG_GLOBAL"].is_some());
+        assert_eq!(envs["GIT_TERMINAL_PROMPT"].as_deref(), Some("0"));
+        assert_eq!(envs["GIT_CONFIG_PARAMETERS"], None);
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into()).collect();
+        assert!(args.windows(2).any(|w| w == ["-c", "credential.helper="]));
+        // nobody answers: not confirmed public, so no
+        assert!(github_public("http://127.0.0.1:9", "a", "b").is_err());
     }
 
     #[test]

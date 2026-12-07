@@ -291,7 +291,11 @@ Decided 2026-12-07 (David):
   never taken silently. The copy is a public repository of the member who
   first used it, `github--<owner>--<repo>` (lowercase), with every branch and
   tag that only moved forward and a tag `commonty-pin/<commit>` for each
-  commit a lock pins, so a pinned commit stays whatever GitHub does.
+  commit a lock pins, so a pinned commit stays whatever GitHub does. Only a
+  repository GitHub's API calls public to someone signed out is copied (a
+  copy is public), fetched with none of the member's git credentials or
+  config; a pin by commit id only to a commit the repository's own branches
+  or tags reach, never a fork's commit GitHub serves under its name.
 - `uses: github.com/owner/repo@ref` names GitHub explicitly.
 - Every pin is in the repository's action lock, a signed record: a pin moves
   only by a newer lock naming the commit it replaces (proof 10's rule,
@@ -595,8 +599,8 @@ Built (`core/ci`, `os/services/ci`):
   pinned is listed with why and queues nothing. Each JobSpec carries the lock
   signed by the device. Updates are looked for (the ref names another commit
   now) and taken one at a time, only to the commit the person was shown,
-  by a newer lock naming the commit it replaces; the command asks in the app
-  first. The app's Actions tab lists the pins (Look for updates, Update,
+  by a newer lock naming the commit it replaces; the commands for taking one and for
+  pinning by hand ask in the app first, pinning saying a public copy is made. The app's Actions tab lists the pins (Look for updates, Update,
   Pin an action); `commonty git actions`, `action-updates`, `action-update`
   and `action-add`. A shared repository's actions are pinned by its pushes
   only.

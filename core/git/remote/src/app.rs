@@ -199,6 +199,8 @@ pub struct Local {
     // where GitHub's actions are copied from (https://github.com; a test's
     // own folder)
     pub github: String,
+    // GitHub's API, asked (signed out) whether a repository is public
+    pub github_api: String,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -236,11 +238,13 @@ impl Local {
             username: username.to_string(),
             site: None,
             github: "https://github.com".into(),
+            github_api: "https://api.github.com".into(),
         }
     }
 
-    pub fn with_github(mut self, url: &str) -> Local {
+    pub fn with_github(mut self, url: &str, api: &str) -> Local {
         self.github = url.trim_end_matches('/').to_string();
+        self.github_api = api.trim_end_matches('/').to_string();
         self
     }
 

@@ -232,6 +232,8 @@ pub enum Risk {
     DeleteCaches { repo: String, key: Option<String> },
     /// an action's pin moved to another commit: other code runs in the jobs
     UpdateAction { repo: String, uses: String, to: String },
+    /// an action pinned; GitHub's copied into a new public repository first
+    AddAction { repo: String, uses: String },
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
@@ -242,7 +244,8 @@ impl Risk {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
-            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. } => {
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. }
+            | Self::AddAction { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
             _ => {},
@@ -269,6 +272,10 @@ impl Risk {
             Risk::UpdateAction { repo, uses, to } => {
                 format!("run {uses} at commit {} in {repo}'s workflows from now on", to.get(..12).unwrap_or(to))
             }
+            Risk::AddAction { repo, uses } => format!(
+                "pin {uses} for {repo}'s workflows; a GitHub action is copied first into a public repository of yours, github--{}",
+                uses.trim_start_matches("github.com/").split('@').next().unwrap_or("").split('/').take(2).collect::<Vec<_>>().join("--").to_lowercase()
+            ),
             Risk::DeleteFile { name } => format!("delete {name}"),
             Risk::SendMail { to, subject, reaching: None } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
             Risk::SendMail { to, subject, reaching: Some(who) } => {
@@ -453,6 +460,7 @@ impl Request {
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
             Request::GitCacheDelete { repo, key } => Some(Risk::DeleteCaches { repo: repo.clone(), key: key.clone() }),
+            Request::GitActionAdd { repo, uses } => Some(Risk::AddAction { repo: repo.clone(), uses: uses.clone() }),
             Request::GitActionUpdate { repo, uses, to } => {
                 Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
             }
@@ -790,6 +798,14 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "x", "subject": "s", "body": "b" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "files.delete", "name": "a" })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "git.delete", "repo": "a" })).unwrap().risk().is_some());
+        let add = p(json!({ "do": "git.actionAdd", "repo": "tool", "uses": "Actions/Setup-Node@v4" })).unwrap();
+        assert_eq!(
+            add.risk().unwrap().words(),
+            "pin Actions/Setup-Node@v4 for tool's workflows; a GitHub action is copied first into a public repository of yours, github--actions--setup-node"
+        );
+        assert!(p(json!({ "do": "git.actionUpdate", "repo": "tool", "uses": "a/b@v1", "to": "a".repeat(40) })).unwrap().risk().is_some());
+        assert!(p(json!({ "do": "git.actionUpdate", "repo": "tool", "uses": "a/b@v1", "to": "x" })).is_err());
+        assert!(p(json!({ "do": "git.actions", "repo": "tool" })).unwrap().risk().is_none());
         let r = p(json!({ "do": "git.runDelete", "repo": "a", "run": "r1" })).unwrap();
         assert_eq!(r.risk().unwrap().words(), "delete the CI run r1 of a, with its log and artifacts");
         assert!(p(json!({ "do": "git.runs", "repo": "a" })).unwrap().risk().is_none());

@@ -310,7 +310,12 @@ fn actions_imported_and_pinned() {
     }
     let act = w.ok("laptop", &w.p("act"), &["git", "rev-parse", "main"]).lines().next().unwrap().to_string();
 
-    let local = commonty_git::app::Local::new(&w.p("laptop-git"), "ann").with_github(&format!("file://{}", w.p("gh").display()));
+    // GitHub's API, signed out: setup-thing public, secret private (not found
+    // to anyone signed out), anything else a refusal to say
+    let api = github_api(&[("/repos/actions/setup-thing", 200, r#"{"private":false,"visibility":"public"}"#), ("/repos/actions/secret", 404, "{}")]);
+    let local = commonty_git::app::Local::new(&w.p("laptop-git"), "ann").with_github(&format!("file://{}", w.p("gh").display()), &api)
+        // no Commonty repository of anyone else's here
+        .with_site(&format!("file://{}", w.p("site").display()));
     let mut c = Client::open(&w.p("laptop")).unwrap();
     let flow = b"on: push\njobs:\n  a:\n    steps:\n      - uses: actions/setup-thing@v1\n      - uses: ann/act@main\n".to_vec();
     let broken = b"on: push\njobs:\n  b:\n    steps:\n      - uses: nobody/nothing@v1\n".to_vec();
@@ -370,4 +375,48 @@ fn actions_imported_and_pinned() {
     let added = actions::add(&mut c, &local, "tool", "github.com/actions/setup-thing@main").unwrap();
     assert_eq!(added.commit, two);
     assert!(actions::add(&mut c, &local, "tool", "./local").is_err());
+
+    // a private GitHub repository is never copied into a public one, even
+    // when git could read it; nor one GitHub will not say of
+    w.ok("laptop", w.tmp.path(), &["git", "clone", "-q", "--bare", "up", "gh/actions/secret.git"]);
+    w.ok("laptop", w.tmp.path(), &["git", "clone", "-q", "--bare", "up", "gh/actions/unsure.git"]);
+    for name in ["secret", "unsure"] {
+        let e = actions::add(&mut c, &local, "tool", &format!("actions/{name}@v1")).unwrap_err();
+        assert!(e.contains("public"), "{e}");
+        assert!(commonty_git::repo::locate(&mut c, &format!("github--actions--{name}")).0.is_none());
+    }
+    // by commit: only one the repository's own branches or tags reach, not a
+    // fork's commit GitHub serves under its name
+    std::fs::write(up.join("index.js"), "steal()\n").unwrap();
+    w.ok("laptop", &up, &["git", "commit", "-q", "-am", "fork"]);
+    let impostor = w.ok("laptop", &up, &["git", "rev-parse", "HEAD"]).lines().next().unwrap().to_string();
+    w.ok("laptop", &up, &["git", "push", "-q", &w.p("gh/actions/setup-thing.git").to_string_lossy(), "HEAD:refs/pull/9/head"]);
+    let e = actions::add(&mut c, &local, "tool", &format!("actions/setup-thing@{impostor}")).unwrap_err();
+    assert!(e.contains("no branch or tag"), "{e}");
+    let by_id = actions::add(&mut c, &local, "tool", &format!("actions/setup-thing@{one}")).unwrap();
+    assert_eq!(by_id.commit, one);
+}
+
+// a stand-in for GitHub's API: (path, status, body) answers, 500 otherwise
+fn github_api(answers: &[(&'static str, u16, &'static str)]) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let answers = answers.to_vec();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut r = BufReader::new(s);
+            let mut first = String::new();
+            let _ = r.read_line(&mut first);
+            let mut line = String::new();
+            while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let path = first.split(' ').nth(1).unwrap_or("").to_string();
+            let (status, body) = answers.iter().find(|(p, _, _)| *p == path).map(|(_, s, b)| (*s, *b)).unwrap_or((500, "{}"));
+            let mut s = r.into_inner();
+            let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    format!("http://{addr}")
 }
