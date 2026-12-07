@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace CICore
 
 /-- [commonty_ci_core::Visibility]
-    Source: 'core/ci/core/src/lib.rs', lines 6:0-9:1
+    Source: 'core/ci/core/src/lib.rs', lines 8:0-11:1
     Visibility: public -/
 @[discriminant isize]
 inductive Visibility where
@@ -29,7 +29,7 @@ inductive Visibility where
 | Private : Visibility
 
 /-- [commonty_ci_core::Material]
-    Source: 'core/ci/core/src/lib.rs', lines 13:0-18:1
+    Source: 'core/ci/core/src/lib.rs', lines 15:0-20:1
     Visibility: public -/
 @[discriminant isize]
 inductive Material where
@@ -39,7 +39,7 @@ inductive Material where
 | Unrestricted : Material
 
 /-- [commonty_ci_core::Placement]
-    Source: 'core/ci/core/src/lib.rs', lines 22:0-29:1
+    Source: 'core/ci/core/src/lib.rs', lines 24:0-31:1
     Visibility: public -/
 structure Placement where
   visibility : Visibility
@@ -50,7 +50,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 49:0-56:1
+    Source: 'core/ci/core/src/lib.rs', lines 51:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -62,7 +62,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 60:0-66:1
+    Source: 'core/ci/core/src/lib.rs', lines 62:0-68:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -73,7 +73,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 93:0-99:1
+    Source: 'core/ci/core/src/lib.rs', lines 95:0-101:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize
@@ -81,5 +81,55 @@ structure Attempt where
   attempt : Std.U64
   generation : Std.U64
   box_epoch : Std.U64
+
+/-- [commonty_ci_core::trigger::SecretMode]
+    Source: 'core/ci/core/src/trigger.rs', lines 10:0-18:1
+    Visibility: public -/
+@[discriminant isize]
+inductive trigger.SecretMode where
+| Broker : trigger.SecretMode
+| OwnerHardware : trigger.SecretMode
+| Unrestricted : trigger.SecretMode
+
+/-- [commonty_ci_core::trigger::Request]
+    Source: 'core/ci/core/src/trigger.rs', lines 22:0-40:1
+    Visibility: public -/
+structure trigger.Request where
+  visibility : Visibility
+  pull_request : Bool
+  fork : Bool
+  writer : Bool
+  approved : Bool
+  uses_secrets : Bool
+  deployment : Bool
+  mode : trigger.SecretMode
+  own_devices_only : Bool
+  allowance_left : Bool
+
+/-- [commonty_ci_core::trigger::RunsOn]
+    Source: 'core/ci/core/src/trigger.rs', lines 44:0-47:1
+    Visibility: public -/
+@[discriminant isize]
+inductive trigger.RunsOn where
+| AnyBox : trigger.RunsOn
+| OwnerHardware : trigger.RunsOn
+
+/-- [commonty_ci_core::trigger::Secrets]
+    Source: 'core/ci/core/src/trigger.rs', lines 51:0-56:1
+    Visibility: public -/
+@[discriminant isize]
+inductive trigger.Secrets where
+| None : trigger.Secrets
+| Broker : trigger.Secrets
+| OwnerHardware : trigger.Secrets
+| Unrestricted : trigger.Secrets
+
+/-- [commonty_ci_core::trigger::TriggerDecision]
+    Source: 'core/ci/core/src/trigger.rs', lines 60:0-64:1
+    Visibility: public -/
+@[discriminant isize]
+inductive trigger.TriggerDecision where
+| Wait : trigger.TriggerDecision
+| Run : trigger.RunsOn → trigger.Secrets → trigger.TriggerDecision
 
 end CICore

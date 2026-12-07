@@ -12,3 +12,8 @@ import CIProofs
 #print axioms CICore.job_equal_spec
 #print axioms CICore.same_attempt_spec
 #print axioms CICore.fork_cannot_publish_cache
+#print axioms CICore.unrestricted_only_by_mode
+#print axioms CICore.outsider_no_secrets
+#print axioms CICore.outsider_waits
+#print axioms CICore.kept_home
+#print axioms CICore.owner_mode_home

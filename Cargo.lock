@@ -1277,6 +1277,7 @@ dependencies = [
  "chacha20poly1305",
  "commonty-accounts-worker",
  "commonty-ci-core",
+ "commonty-ci-workflow",
  "commonty-control-worker",
  "crypto_box",
  "ed25519-dalek",
@@ -1301,6 +1302,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-ci-client",
  "commonty-ci-core",
+ "commonty-ci-workflow",
  "commonty-control-worker",
  "crypto_box",
  "ed25519-dalek",
@@ -1330,6 +1332,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tar",
+]
+
+[[package]]
+name = "commonty-ci-workflow"
+version = "0.1.0"
+dependencies = [
+ "commonty-ci-core",
+ "hex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
 ]
 
 [[package]]

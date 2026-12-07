@@ -1,6 +1,8 @@
 //! Pure CI authority, retry and result policy. Crypto and durable IO are checked
 //! by the adapters; these rules never interpret a runner's claims as authority.
 
+pub mod trigger;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum Visibility {
