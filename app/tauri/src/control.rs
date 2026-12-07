@@ -481,7 +481,7 @@ impl Device {
         let at = now();
         let prepared = private::prepare(input, &bundle?, &subject, &owner, &info, &pins, at, at)?;
         let (delivery, source, space) = self.with_client(|c| {
-            let stores: Vec<_> = c.boxes().iter().filter_map(|b| c.store(b.place).cloned()).collect();
+            let stores: Vec<_> = c.places().iter().filter_map(|p| c.store(p.id).cloned()).collect();
             let refs: Vec<&dyn commonty_storage::boxes::PieceStore> = stores.iter().map(|s| s.as_ref()).collect();
             Ok((
                 commonty_ci_client::objects::put(&refs, &prepared.deliveries)?,
@@ -538,8 +538,8 @@ impl Device {
             let o = report.outputs.iter().find(|o| o.name == name).ok_or("an output is missing")?;
             self.with_client(|c| {
                 let mut last = "no box gives it back".to_string();
-                for b in c.boxes() {
-                    if let Some(s) = c.store(b.place) {
+                for p in c.places() {
+                    if let Some(s) = c.store(p.id) {
                         match commonty_ci_client::objects::get(s.as_ref(), &o.object) {
                             Ok(bytes) => return Ok(bytes),
                             Err(e) => last = e,
