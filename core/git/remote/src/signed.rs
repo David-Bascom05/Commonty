@@ -109,6 +109,9 @@ pub fn put<R: Record>(a: &mut dyn Area, r: &R, key: &dyn KeySigner) -> Result<()
     a.done()
 }
 
+/// Record files (name, bytes) and the objects they name, oid -> size
+pub type Moved = (Vec<(String, Vec<u8>)>, BTreeMap<String, u64>);
+
 /// The newest records of a place, for moving the repository (going private,
 /// renaming): their files signed again for `to` (the same name when only
 /// moving), and the objects they name, oid -> size.
@@ -119,7 +122,7 @@ pub fn for_move<R: Record>(
     signers: &Signers,
     to: &str,
     key: &dyn KeySigner,
-) -> Result<(Vec<(String, Vec<u8>)>, BTreeMap<String, u64>), String> {
+) -> Result<Moved, String> {
     let mut files = Vec::new();
     let mut objects = BTreeMap::new();
     for r in newest::<R>(a, owner, repo, signers).into_values() {
