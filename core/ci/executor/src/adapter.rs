@@ -285,7 +285,18 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
             let _ = Command::new(&config.systemctl)
                 .args(["reset-failed", &unit])
                 .status();
-            let status = Command::new(&config.systemd_run)
+            // the owner key the job was staged under, handed to the unit (which
+            // runs as the CI user and cannot read the owner record) as a credential
+            let owner_file = config.runtime.join(format!("owner-{id}"));
+            let owner = crate::transport::staged_owner(config, &id);
+            if let Some(key) = &owner {
+                crate::atomic_write(&owner_file, key.as_bytes())?;
+            }
+            let mut run = Command::new(&config.systemd_run);
+            if owner.is_some() {
+                run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
+            }
+            let status = run
                 .args(["--quiet", "--collect", "--unit", &unit])
                 .arg(format!("--property=User={}", config.user))
                 .arg(format!("--property=RuntimeDirectory=commonty-ci-{id}"))

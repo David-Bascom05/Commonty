@@ -72,7 +72,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
     stage.verify_manifest(&assignment)?;
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::transport::staged_owner(&config, &crate::adapter::id(&assignment)), now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
     let input = authorized.input();
     config.installed.image(input)?;
     let mut secrets = BTreeMap::new();
@@ -169,7 +169,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::transport::staged_owner(&config, &crate::adapter::id(&assignment)), now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
     if cancelled.exists() {
         store.cancel_prepared()?;
         return Ok(());
