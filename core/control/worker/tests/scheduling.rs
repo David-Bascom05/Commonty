@@ -95,6 +95,7 @@ fn setup() -> (Engine, Config) {
                 id,
                 epoch: 1,
                 key: public(id as u8 + 10),
+                name: format!("box{id}"),
                 endpoint: Some(format!("https://box{id}.example.test")),
                 origins: BTreeMap::new(),
                 home: format!("home{id}"),
@@ -782,6 +783,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         admin_keys: vec![],
         pins: vec![],
         resources: vec![],
+        sites: BTreeMap::new(),
         installed: BTreeMap::from([(
             "one".into(),
             InstalledRelease {
@@ -815,7 +817,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         nonce: challenge.nonce,
         expires: 130,
         operation: "box-register".into(),
-        payload: serde_json::to_string(&Registration { metadata: m }).unwrap(),
+        payload: serde_json::to_string(&Registration { metadata: m, release: None }).unwrap(),
         signature: String::new(),
     };
     request.signature = hex::encode(key(11).sign(&request.bytes(&c.fleet).unwrap()).to_bytes());
@@ -925,4 +927,271 @@ fn emergency_pressure_sheds_background_before_interrupting_ci() {
     assert!(!e.state.assignments[&id].desired);
     assert_eq!(e.state.interruptions[&node], 1);
     assert!(e.state.outbox.iter().any(|event|matches!(&event.kind,commonty_control_worker::scheduler::EventKind::Alert{box_id,cause} if *box_id==node && cause.contains("lost progress 3"))));
+}
+
+fn signed_release(
+    signer: &ssh_key::PrivateKey,
+    counter: u64,
+    names: &[&str],
+    contracts: &str,
+) -> commonty_control_worker::releases::SignedRelease {
+    let system = serde_json::json!({"system":"/nix/store/test-system","closure":hash(counter as u8 + 9),"service_contracts":digest(contracts.as_bytes()),"update_state_protocol":2,"release_signers":hash(70),"control_capabilities":[],"control_architecture":"x86_64"});
+    let boxes: serde_json::Map<String, serde_json::Value> =
+        names.iter().map(|n| (n.to_string(), system.clone())).collect();
+    let message = serde_json::to_string(
+        &serde_json::json!({"counter":counter,"created":90,"boxes":boxes}),
+    )
+    .unwrap();
+    let signature = ssh_key::SshSig::sign(signer, "commonty-release", ssh_key::HashAlg::Sha512, message.as_bytes())
+        .unwrap()
+        .to_pem(ssh_key::LineEnding::LF)
+        .unwrap();
+    commonty_control_worker::releases::SignedRelease { message, signature }
+}
+
+#[test]
+fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
+    use commonty_control_worker::deployment::{Deployment, InstalledRelease, Pin};
+    let (_, c) = setup();
+    let signer = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+    let contracts = serde_json::to_string(&vec![contract(1)]).unwrap();
+    let pin = |id: u64, name: &str| Pin {
+        node: Node {
+            id,
+            epoch: 1,
+            key: public(id as u8 + 10),
+            name: name.into(),
+            endpoint: None,
+            origins: BTreeMap::new(),
+            home: "house".into(),
+            architecture: "x86_64".into(),
+            capabilities: vec![],
+            capacity: resources(1000),
+            headroom: resources(100),
+            installed: BTreeMap::new(),
+            release: String::new(),
+            release_counter: 0,
+            lifecycle: Lifecycle::Active,
+            sequence: 0,
+            seen: 0,
+            admission_backoff: 0,
+        },
+        origins: BTreeMap::from([(1, format!("https://git-{name}.example.test"))]),
+        release_box: String::new(),
+    };
+    let mut deployment = Deployment {
+        control: c.clone(),
+        box_domain: None,
+        release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        admin_keys: vec![],
+        pins: vec![],
+        resources: vec![],
+        sites: BTreeMap::from([("git.example.test".into(), 1)]),
+        installed: BTreeMap::new(),
+    };
+    // deployed first with no boxes, as the controller was
+    let mut e = deployment.initialize(100).unwrap();
+    assert!(e.state.nodes.is_empty());
+    // an admin pins two boxes later, and one that does not read
+    let mut bad = pin(3, "three");
+    bad.node.key = "not a key".into();
+    deployment.pins = vec![pin(1, "one"), pin(2, "two"), bad];
+    assert!(deployment.pin(&mut e, 100).unwrap());
+    assert_eq!(e.state.nodes.len(), 2);
+    assert!(e.state.nodes[&1].installed.is_empty());
+    // the same pins again change nothing
+    assert!(!deployment.pin(&mut e, 101).unwrap());
+    // a pin never moves an id to another key
+    let mut moved = pin(1, "one");
+    moved.node.key = public(40);
+    moved.node.epoch = 2;
+    deployment.pins = vec![moved];
+    assert!(!deployment.pin(&mut e, 101).unwrap());
+    assert_eq!(e.state.nodes[&1].key, public(11));
+    // each box says which signed release it runs; one is on a newer one
+    let send = |e: &mut Engine, id: u64, release: &commonty_control_worker::releases::SignedRelease, now: u64| {
+        let nonce = e.challenges.issue(&public(id as u8 + 10), &c.fleet, "net", now, &key(1)).unwrap().nonce;
+        let mut r = ClientRequest {
+            subject: public(id as u8 + 10),
+            nonce,
+            expires: now + 30,
+            operation: "box-release".into(),
+            payload: serde_json::to_string(&InstalledRelease { signed: release.clone(), contracts: contracts.clone() }).unwrap(),
+            signature: String::new(),
+        };
+        r.signature = hex::encode(key(id as u8 + 10).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
+        e.box_release(&deployment, &r, now, &key(1))
+    };
+    let old = signed_release(&signer, 1, &["one", "two"], &contracts);
+    let new = signed_release(&signer, 2, &["one", "two"], &contracts);
+    send(&mut e, 1, &new, 102).unwrap();
+    // the other box's older release is still its own current one
+    send(&mut e, 2, &old, 102).unwrap();
+    assert_eq!(e.state.nodes[&1].release_counter, 2);
+    assert_eq!(e.state.nodes[&2].release_counter, 1);
+    assert_eq!(e.state.nodes[&2].installed.len(), 1);
+    // but never back below what it already ran
+    assert!(send(&mut e, 1, &old, 103).is_err());
+    // a release that does not name the box is refused
+    assert!(send(&mut e, 2, &signed_release(&signer, 3, &["one"], &contracts), 103).is_err());
+    // a stranger's key is not a box of this fleet
+    let nonce = e.challenges.issue(&public(50), &c.fleet, "net", 104, &key(1)).unwrap().nonce;
+    let mut r = ClientRequest {
+        subject: public(50),
+        nonce,
+        expires: 130,
+        operation: "box-release".into(),
+        payload: serde_json::to_string(&InstalledRelease { signed: old.clone(), contracts: contracts.clone() }).unwrap(),
+        signature: String::new(),
+    };
+    r.signature = hex::encode(key(50).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
+    assert!(e.box_release(&deployment, &r, 104, &key(1)).is_err());
+    // both boxes report: public git goes on them, once the names log is fresh
+    e.state.authority_until = 10_000;
+    for id in [1, 2] {
+        e.state.nodes.get_mut(&id).unwrap().seen = 105;
+    }
+    e.reconcile(105).unwrap();
+    let placed: Vec<_> = e
+        .state
+        .assignments
+        .values()
+        .filter(|a| a.service == GIT_SERVICE && a.desired)
+        .map(|a| a.box_id)
+        .collect();
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    // the durable form keeps the names and the boxes' own releases
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    let back = durable::load(&store).unwrap().unwrap();
+    assert_eq!(back.state.nodes[&2].name, "two");
+}
+
+fn pinned_fleet() -> (
+    Engine,
+    Config,
+    commonty_control_worker::deployment::Deployment,
+    ssh_key::PrivateKey,
+) {
+    use commonty_control_worker::deployment::{Deployment, Pin};
+    let (_, c) = setup();
+    let signer = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+    let pin = |id: u64, name: &str| Pin {
+        node: Node {
+            id,
+            epoch: 1,
+            key: public(id as u8 + 10),
+            name: name.into(),
+            endpoint: None,
+            origins: BTreeMap::new(),
+            home: "house".into(),
+            architecture: "x86_64".into(),
+            capabilities: vec![],
+            capacity: resources(1000),
+            headroom: resources(100),
+            installed: BTreeMap::new(),
+            release: String::new(),
+            release_counter: 0,
+            lifecycle: Lifecycle::Active,
+            sequence: 0,
+            seen: 0,
+            admission_backoff: 0,
+        },
+        origins: BTreeMap::new(),
+        release_box: String::new(),
+    };
+    let deployment = Deployment {
+        control: c.clone(),
+        box_domain: None,
+        release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        admin_keys: vec![],
+        pins: vec![pin(1, "one"), pin(2, "two")],
+        resources: vec![],
+        sites: BTreeMap::new(),
+        installed: BTreeMap::new(),
+    };
+    let e = deployment.initialize(100).unwrap();
+    (e, c, deployment, signer)
+}
+fn send_release(
+    e: &mut Engine,
+    c: &Config,
+    deployment: &commonty_control_worker::deployment::Deployment,
+    id: u64,
+    release: &commonty_control_worker::releases::SignedRelease,
+    contracts: &str,
+    now: u64,
+) -> Result<commonty_control_worker::wire::Envelope, String> {
+    let subject = public(id as u8 + 10);
+    let nonce = e.challenges.issue(&subject, &c.fleet, "net", now, &key(1)).unwrap().nonce;
+    let mut r = ClientRequest {
+        subject,
+        nonce,
+        expires: now + 30,
+        operation: "box-release".into(),
+        payload: serde_json::to_string(&commonty_control_worker::deployment::InstalledRelease {
+            signed: release.clone(),
+            contracts: contracts.into(),
+        })
+        .unwrap(),
+        signature: String::new(),
+    };
+    r.signature = hex::encode(key(id as u8 + 10).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
+    e.box_release(deployment, &r, now, &key(1))
+}
+
+#[test]
+fn a_box_on_an_older_release_never_moves_the_fleets_contract_back() {
+    let (mut e, c, d, signer) = pinned_fleet();
+    let old_contracts = serde_json::to_string(&vec![contract(1)]).unwrap();
+    let mut newer = contract(1);
+    newer.scaling.maximum = 5;
+    let new_contracts = serde_json::to_string(&vec![newer]).unwrap();
+    let new = signed_release(&signer, 2, &["one", "two"], &new_contracts);
+    let old = signed_release(&signer, 1, &["one", "two"], &old_contracts);
+    send_release(&mut e, &c, &d, 1, &new, &new_contracts, 101).unwrap();
+    let current = e.state.services[&GIT_SERVICE].digest.clone();
+    // box two still runs the older release: recorded as its own, nothing more
+    send_release(&mut e, &c, &d, 2, &old, &old_contracts, 102).unwrap();
+    assert_eq!(e.state.services[&GIT_SERVICE].digest, current);
+    assert_eq!(e.state.services[&GIT_SERVICE].release_counter, 2);
+    assert_eq!(e.state.services[&GIT_SERVICE].contract.scaling.maximum, 5);
+    assert_ne!(e.state.nodes[&2].installed[&GIT_SERVICE], current);
+    // so it gets no git until it takes the current release
+    e.state.authority_until = 10_000;
+    for id in [1, 2] {
+        e.state.nodes.get_mut(&id).unwrap().seen = 103;
+    }
+    e.reconcile(103).unwrap();
+    assert!(e.state.assignments.values().filter(|a| a.desired).all(|a| a.box_id == 1));
+    send_release(&mut e, &c, &d, 2, &new, &new_contracts, 104).unwrap();
+    assert_eq!(e.state.nodes[&2].installed[&GIT_SERVICE], current);
+}
+
+#[test]
+fn a_box_taken_out_is_never_pinned_back_and_cannot_send_a_release() {
+    let (mut e, c, mut d, signer) = pinned_fleet();
+    let contracts = serde_json::to_string(&vec![contract(1)]).unwrap();
+    let release = signed_release(&signer, 1, &["one", "two"], &contracts);
+    send_release(&mut e, &c, &d, 2, &release, &contracts, 101).unwrap();
+    // box two is revoked: no release is taken from it
+    let revision = e.state.authority_revision + 1;
+    e.state.exclude(2, 1, revision, Lifecycle::Revoked).unwrap();
+    assert!(send_release(&mut e, &c, &d, 2, &release, &contracts, 102).is_err());
+    // the same pin, and one at a higher epoch, never bring it back
+    assert!(!d.pin(&mut e, 103).unwrap());
+    d.pins[1].node.epoch = 2;
+    assert!(!d.pin(&mut e, 104).unwrap());
+    assert_ne!(e.state.nodes[&2].lifecycle, Lifecycle::Active);
+    // not even once it has been forgotten, after a durable round trip
+    e.tombstone();
+    e.state.nodes.remove(&2);
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    let mut back = durable::load(&store).unwrap().unwrap();
+    assert!(!d.pin(&mut back, 105).unwrap());
+    assert!(!back.state.nodes.contains_key(&2));
+    assert!(send_release(&mut back, &c, &d, 2, &release, &contracts, 106).is_err());
+    // the other box is untouched
+    send_release(&mut back, &c, &d, 1, &release, &contracts, 106).unwrap();
 }

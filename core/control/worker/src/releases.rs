@@ -85,7 +85,10 @@ impl ReleaseState {
             return Err("not signed by pinned release authority".into());
         }
         let release: Release = serde_json::from_str(&signed.message).map_err(|e| e.to_string())?;
-        if release.counter < self.high_water
+        // each box's own floor: boxes take a release at their own pace, so
+        // one box on a newer release never makes another's current one stale
+        let floor = self.admitted.get(installed_box).map_or(0, |old| old.counter);
+        if release.counter < floor
             || self.withdrawn.contains(&release.counter)
             || release.created > now
         {
@@ -140,8 +143,7 @@ impl ReleaseState {
             digest,
             contracts,
         };
-        if release.counter == self.high_water
-            && self.admitted.get(installed_box).is_some_and(|old| {
+        if self.admitted.get(installed_box).is_some_and(|old| {
                 old.counter == release.counter
                     && (old.digest != admitted.digest || old.release != admitted.release)
             })
@@ -151,7 +153,7 @@ impl ReleaseState {
         if let Some(rollback) = release.rollback {
             self.withdrawn.insert(rollback.withdrawn);
         }
-        self.high_water = release.counter;
+        self.high_water = self.high_water.max(release.counter);
         self.history.insert(
             format!(
                 "{}/{}",

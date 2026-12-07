@@ -1,6 +1,8 @@
 # The way in from outside the house (docs/design/os.md, Access): a Cloudflare
-# tunnel of this box's own, dialled out from here, that carries SSH and nothing
-# else. Its token is in this box's secrets file; `commonty tunnel add` makes it
+# tunnel of this box's own, dialled out from here, that carries SSH behind an
+# Access login, and the box's own origin for the services the control Worker
+# places on it (git-<box>.<domain>, public git). Its token is in this box's
+# secrets file; `commonty tunnel add` makes it
 {
   config,
   lib,

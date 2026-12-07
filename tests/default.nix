@@ -386,6 +386,16 @@ in
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
+  # the control Worker as Cloudflare runs it: the wasm builds
+  control-worker = pkgs.callPackage ../core/control/worker.nix { };
+  # every installed box's system evaluates, its assertions holding (nothing built)
+  boxes = pkgs.writeText "boxes" (
+    builtins.concatStringsSep "\n" (
+      map (c: builtins.unsafeDiscardStringContext c.config.system.build.toplevel.drvPath) (
+        builtins.attrValues self.nixosConfigurations
+      )
+    )
+  );
   ci-engine = pkgs.callPackage ../core/ci/engine.nix { };
   ci = pkgs.callPackage ../core/ci/package.nix { runTests = true; };
 

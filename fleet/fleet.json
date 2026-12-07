@@ -24,6 +24,9 @@
   "mailPushVapid": "BG6GnjVq7CqeF3-VxvDv1t1kZUJQgLaZPJDEF4qo6VCMsg0KditsasGjPD579MHq07IuDxdCxkHK7kDa52dwg_Q",
   "usersUrl": "https://users.commonty.org",
   "gitUrl": "https://git.commonty.org",
+  "controlUrl": "https://controller.commonty.org",
+  "controlKey": "8864742a8da5019f53c61a30573fb9c058a92247654b0a0d81ee9e06c69bb4e8",
+  "controlEpoch": 1,
   "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
   "usersNamesKey": "4cbba08c382f8ba21e1abda660e0035635393c71c6db4b436e52d2252924de56"
 }

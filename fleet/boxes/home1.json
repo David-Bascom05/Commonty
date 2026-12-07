@@ -18,5 +18,7 @@
   "timeZone": "America/New_York",
   "storage": {
     "repairRate": 5000000
-  }
+  },
+  "cpus": 4,
+  "memory": 8191537152
 }

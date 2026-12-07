@@ -22,6 +22,10 @@ pub struct Node {
     pub id: u64,
     pub epoch: u64,
     pub key: String,
+    /// the box's name in its signed OS release: which system of a release is
+    /// this box's
+    #[serde(default)]
+    pub name: String,
     /// Routing hint only; clients independently verify box-signed encryption metadata.
     #[serde(default)]
     pub endpoint: Option<String>,

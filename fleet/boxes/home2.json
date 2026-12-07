@@ -15,5 +15,10 @@
     "xhci_pci"
   ],
   "pcrBank": "sha256",
-  "timeZone": "America/New_York"
+  "timeZone": "America/New_York",
+  "cpus": 8,
+  "memory": 15962390528,
+  "storage": {
+    "repairRate": 5000000
+  }
 }

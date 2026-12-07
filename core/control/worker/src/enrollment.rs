@@ -5,7 +5,7 @@ use crate::{
     deployment::Deployment,
     engine::Engine,
     protocol::ResourceRequest,
-    scheduler::{Lifecycle, Node, Service},
+    scheduler::{Lifecycle, Node},
     wire::{Envelope, digest},
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,10 @@ impl Metadata {
 #[serde(deny_unknown_fields)]
 pub struct Registration {
     pub metadata: Metadata,
+    /// the box's own signed release and the contracts it binds; without it
+    /// the release published in the deployment for the box's name counts
+    #[serde(default)]
+    pub release: Option<crate::deployment::InstalledRelease>,
 }
 impl Engine {
     pub fn register(
@@ -59,7 +63,7 @@ impl Engine {
         }
         let registration: Registration =
             serde_json::from_str(&request.payload).map_err(|_| "registration encoding")?;
-        let m = registration.metadata;
+        let m = registration.metadata.clone();
         if request.operation != "box-register"
             || m.key != request.subject
             || m.id == 0
@@ -122,74 +126,13 @@ impl Engine {
                     )?;
                 }
             }
-            let installed = deployment
-                .installed
-                .get(&m.box_name)
+            let installed = registration
+                .release
+                .as_ref()
+                .or_else(|| deployment.installed.get(&m.box_name))
                 .ok_or("box has no published signed OS release")?;
             if digest(installed.signed.message.as_bytes()) != m.release_descriptor {
                 return Err("box descriptor differs from published release".into());
-            }
-            let admitted = e.releases.admit(
-                &deployment.release_keys,
-                &installed.signed,
-                &m.box_name,
-                installed.contracts.as_bytes(),
-                now,
-            )?;
-            if admitted.capabilities.as_ref() != Some(&m.capabilities)
-                || admitted.architecture.as_ref() != Some(&m.architecture)
-            {
-                return Err(
-                    "box capability/architecture claim differs from signed installed metadata"
-                        .into(),
-                );
-            }
-            let mut installed = BTreeMap::new();
-            let mut origins = BTreeMap::new();
-            for contract in admitted.contracts {
-                let hash = digest(&serde_json::to_vec(&contract).map_err(|e| e.to_string())?);
-                installed.insert(contract.id, hash.clone());
-                origins.insert(contract.id, m.endpoint.clone());
-                if let Some(service) = e.state.services.get_mut(&contract.id) {
-                    if service.digest != hash {
-                        if service.contract.adapter != contract.adapter
-                            || (!contract
-                                .compatible_state
-                                .contains(&service.contract.state_format)
-                                && contract.state_format != service.contract.state_format)
-                        {
-                            return Err(
-                                "signed release requires an explicit drained state migration"
-                                    .into(),
-                            );
-                        }
-                        service.contract = contract;
-                        service.digest = hash;
-                        service.release = admitted.release.clone();
-                        service.release_counter = admitted.counter;
-                    }
-                } else {
-                    let desired = if contract.mode == crate::contracts::Mode::Replicated {
-                        2u64.clamp(contract.scaling.minimum, contract.scaling.maximum)
-                    } else {
-                        contract.scaling.minimum
-                    };
-                    e.state.services.insert(
-                        contract.id,
-                        Service {
-                            contract,
-                            digest: hash,
-                            release: admitted.release.clone(),
-                            release_counter: admitted.counter,
-                            desired,
-                            demand: 0,
-                            window_start: now,
-                            window_count: 0,
-                            low_since: None,
-                            paused: false,
-                        },
-                    );
-                }
             }
             let sequence = e
                 .state
@@ -197,28 +140,39 @@ impl Engine {
                 .get(&m.id)
                 .filter(|n| n.epoch == m.epoch)
                 .map_or(0, |n| n.sequence);
+            let previous = e.state.nodes.get(&m.id).filter(|n| n.epoch == m.epoch).cloned();
             e.state.nodes.insert(
                 m.id,
                 Node {
                     id: m.id,
                     epoch: m.epoch,
                     key: m.key.clone(),
-                    endpoint: Some(m.endpoint),
-                    origins,
+                    name: m.box_name.clone(),
+                    endpoint: Some(m.endpoint.clone()),
+                    origins: BTreeMap::new(),
                     home: home.into(),
-                    architecture: m.architecture,
-                    capabilities: m.capabilities,
+                    architecture: m.architecture.clone(),
+                    capabilities: m.capabilities.clone(),
                     capacity: m.capacity,
                     headroom: m.headroom,
-                    installed,
-                    release: admitted.release,
-                    release_counter: admitted.counter,
+                    installed: BTreeMap::new(),
+                    release: previous.as_ref().map(|n| n.release.clone()).unwrap_or_default(),
+                    release_counter: previous.as_ref().map_or(0, |n| n.release_counter),
                     lifecycle: Lifecycle::Active,
                     sequence,
                     seen: now,
                     admission_backoff: 0,
                 },
             );
+            crate::deployment::admit(e, &deployment.release_keys, installed, m.id, now)?;
+            let node = e.state.nodes.get_mut(&m.id).ok_or("box missing")?;
+            if node.capabilities != m.capabilities || node.architecture != m.architecture {
+                return Err(
+                    "box capability/architecture claim differs from signed installed metadata"
+                        .into(),
+                );
+            }
+            node.origins = node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect();
             e.reconcile(now)?;
             let reply = e.reply(
                 config,

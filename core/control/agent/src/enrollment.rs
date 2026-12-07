@@ -5,6 +5,7 @@
 use commonty_control_agent::v2::{Config, Journal};
 use commonty_control_worker::{
     authority::{Challenge, ClientRequest},
+    deployment::InstalledRelease,
     enrollment::{Metadata, Registration},
     wire::{Envelope, digest},
 };
@@ -161,92 +162,103 @@ pub fn refresh(
         return Err("waiting to be added with the code on the screen".into());
     }
     show(if status.joined { "This box is in the fleet.\n\n" } else { "" });
-    let mut request = ClientRequest {
-        subject: hex::encode(key.verifying_key().to_bytes()),
-        nonce: random()?,
-        expires: super::now()?.saturating_add(30),
-        operation: "installed".into(),
-        payload: serde_json::to_string(&config.box_name).map_err(|e| e.to_string())?,
-        signature: String::new(),
-    };
-    request.signature = hex::encode(key.sign(&request.bytes(&config.fleet)?).to_bytes());
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .new_agent();
-    let mut response = agent
-        .post(format!("{}/v2/client", config.endpoint))
-        .header("content-type", "application/json")
-        .send(serde_json::to_vec(&request).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    let signed: commonty_control_worker::releases::SignedRelease = serde_json::from_slice(
-        &response
-            .body_mut()
-            .with_config()
-            .limit(1100000)
-            .read_to_vec()
-            .map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let contracts = fs::read("/etc/commonty-control/contracts.json").map_err(|e| e.to_string())?;
+    let installed = local_release()?;
+    let contracts = installed.contracts.as_bytes();
     let mut releases = journal.releases.clone();
     let admitted = releases.admit(
         &config.release_keys,
-        &signed,
+        &installed.signed,
         &config.box_name,
-        &contracts,
+        contracts,
         super::now()?,
     )?;
     if fs::canonicalize("/run/current-system").map_err(|e| e.to_string())?
         != Path::new(&admitted.system)
     {
-        return Err("published descriptor is not running system".into());
+        return Err("the newest release this box took is not the system it runs yet".into());
     }
     if admitted.capabilities.as_ref() != Some(&config.capabilities)
         || admitted.architecture.as_ref() != Some(&config.architecture)
     {
         return Err("signed installed metadata differs from OS configuration".into());
     }
-    let descriptor = digest(signed.message.as_bytes());
+    let descriptor = digest(installed.signed.message.as_bytes());
     let next_digest = digest(&serde_json::to_vec(config).map_err(|e| e.to_string())?);
     if journal.config_digest != next_digest {
         commonty_control_agent::v2::migrate(config, journal)?;
     }
     journal.releases = releases;
     commonty_control_agent::v2::save(path, journal)?;
-    // a pinned box is in the controller's own inventory: nothing to register
-    if !status.joined || journal.registered.as_ref() == Some(&descriptor) {
+    if journal.registered.as_ref() == Some(&descriptor) {
         return Ok(());
     }
-    let metadata = Metadata {
-        id: config.box_id,
-        key: hex::encode(key.verifying_key().to_bytes()),
-        epoch: config.box_epoch,
-        box_name: config.box_name.clone(),
-        endpoint: config.service_origin.clone(),
-        architecture: std::env::consts::ARCH.into(),
-        capabilities: config.capabilities.clone(),
-        capacity: config.capacity.clone(),
-        headroom: config.headroom.clone(),
-        release_descriptor: descriptor.clone(),
-    };
-    #[derive(serde::Deserialize)]
-    struct Registered {
-        box_id: u64,
-        box_epoch: u64,
-    }
-    let result: Registered = serde_json::from_str(&call(
-        config,
-        "box-register",
-        serde_json::to_string(&Registration { metadata }).map_err(|e| e.to_string())?,
-        key,
-    )?)
-    .map_err(|e| e.to_string())?;
-    if result.box_id != config.box_id || result.box_epoch != config.box_epoch {
-        return Err("registration scope mismatch".into());
+    if status.joined {
+        let metadata = Metadata {
+            id: config.box_id,
+            key: hex::encode(key.verifying_key().to_bytes()),
+            epoch: config.box_epoch,
+            box_name: config.box_name.clone(),
+            endpoint: config.service_origin.clone(),
+            architecture: std::env::consts::ARCH.into(),
+            capabilities: config.capabilities.clone(),
+            capacity: config.capacity.clone(),
+            headroom: config.headroom.clone(),
+            release_descriptor: descriptor.clone(),
+        };
+        #[derive(serde::Deserialize)]
+        struct Registered {
+            box_id: u64,
+            box_epoch: u64,
+        }
+        let result: Registered = serde_json::from_str(&call(
+            config,
+            "box-register",
+            serde_json::to_string(&Registration { metadata, release: Some(installed) })
+                .map_err(|e| e.to_string())?,
+            key,
+        )?)
+        .map_err(|e| e.to_string())?;
+        if result.box_id != config.box_id || result.box_epoch != config.box_epoch {
+            return Err("registration scope mismatch".into());
+        }
+    } else {
+        // a box in the controller's pinned inventory: it says which signed
+        // release it runs
+        #[derive(serde::Deserialize)]
+        struct Taken {
+            box_id: u64,
+            release_descriptor: String,
+        }
+        let taken: Taken = serde_json::from_str(&call(
+            config,
+            "box-release",
+            serde_json::to_string(&installed).map_err(|e| e.to_string())?,
+            key,
+        )?)
+        .map_err(|e| e.to_string())?;
+        if taken.box_id != config.box_id || taken.release_descriptor != descriptor {
+            return Err("release scope mismatch".into());
+        }
     }
     journal.registered = Some(descriptor);
     commonty_control_agent::v2::save(path, journal)
+}
+
+/// Where the updater keeps the newest release this box took, as it came: the
+/// file and its signature (core/cli/src/bin/commonty-agent.rs, newest)
+pub const NEWEST: &str = "/var/lib/commonty/update/newest.json";
+
+/// The signed release the box took, with the contracts its running system
+/// carries; checked against the running system by the caller
+pub fn local_release() -> Result<InstalledRelease, String> {
+    let message = fs::read_to_string(NEWEST).map_err(|e| format!("{NEWEST}: {e}"))?;
+    let signature =
+        fs::read_to_string(format!("{NEWEST}.sig")).map_err(|e| format!("{NEWEST}.sig: {e}"))?;
+    let contracts = fs::read_to_string("/etc/commonty-control/contracts.json").map_err(|e| e.to_string())?;
+    Ok(InstalledRelease {
+        signed: commonty_control_worker::releases::SignedRelease { message, signature },
+        contracts,
+    })
 }
 
 #[cfg(test)]

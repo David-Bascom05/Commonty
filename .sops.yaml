@@ -2,3 +2,5 @@
 creation_rules:
   - path_regex: fleet/secrets/home1\.yaml$
     age: age1tag1qd2jx6mkezh8qsg8627a4428e79wm0nhvslfkzm5z4d7ex0zvn6wzvjnpzn,age1tag1qvukmg8yjfl9anffekuj9aa6q8790zrsuellwyl524vmq8cwma2sx9x2kyj,age1qupzk43vcpxdqrpu8r97pcwxaepfnlehrl0eufslsh7ujq7dy3cs65m2sk
+  - path_regex: fleet/secrets/home2\.yaml$
+    age: age1tag1q286pcyqyga2kt7u7e93k8fqftvxw4pk2vl4gguuh7lw6sdxvwleysa7z28,age1tag1qvukmg8yjfl9anffekuj9aa6q8790zrsuellwyl524vmq8cwma2sx9x2kyj,age1qupzk43vcpxdqrpu8r97pcwxaepfnlehrl0eufslsh7ujq7dy3cs65m2sk

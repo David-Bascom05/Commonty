@@ -1,10 +1,9 @@
 # A box's part in git (docs/design/git.md): it serves the public repositories
 # owners' devices put in their spaces of its store, read-only, to anyone:
 # cloning over smart HTTP, the pages' API and search, on 127.0.0.1 only. The
-# way in from outside is the fleet's one git tunnel, which every serving box
-# connects to with the same token (git-tunnel-token in its secrets), so the
-# site stays up while any box is. Off until the box stores and the fleet
-# names the git site.
+# way in from outside is the control Worker, which sends git.<domain> to the
+# boxes it placed git on, each through its own tunnel (docs/design/git.md,
+# The way in). Off until the box stores and the fleet names the git site.
 {
   config,
   lib,

@@ -2,7 +2,12 @@ name = "commonty-controller"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
-routes = [{ pattern = "controller.commonty.org", custom_domain = true }]
+# git.<domain> is served through the controller: its requests go to the
+# ready instances of public Git (DEPLOYMENT's "sites")
+routes = [
+  { pattern = "controller.commonty.org", custom_domain = true },
+  { pattern = "git.commonty.org", custom_domain = true },
+]
 
 [durable_objects]
 bindings = [{ name = "CONTROLLER", class_name = "Controller" }]
@@ -12,7 +17,7 @@ tag = "v1"
 new_sqlite_classes = ["Controller"]
 
 [vars]
-# Public pinned inventory, installed releases and repository contracts only.
+# Public pinned inventory, sites, and optionally published releases only.
 # Home observations are metadata, never owner identity or trust. Empty
 # refuses requests. CONTROLLER_SEED is a Worker secret, never box config.
 DEPLOYMENT = ""
