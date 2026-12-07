@@ -20,9 +20,9 @@ jobs:
           gcloud --version
           sudo -u runner sudo -n true
 """
-guest.succeed("mkdir -p /work/w/.github/workflows && cd /work/w && git init -q -b main")
-guest.succeed("printf %s " + shlex.quote(workflow) + " > /work/w/.github/workflows/ci.yml")
+guest.succeed("mkdir -p /var/lib/commonty-ci/workspace/.github/workflows && cd /var/lib/commonty-ci/workspace && git init -q -b main")
+guest.succeed("printf %s " + shlex.quote(workflow) + " > /var/lib/commonty-ci/workspace/.github/workflows/ci.yml")
 engine = tools["engine"]
-env = "env -i PATH=" + shlex.quote(tools["path"]) + " HOME=/work/home CI=true WRKFLW_FRESH_WORKSPACE=1"
-print(guest.succeed("cd /work/w && " + env + " " + engine + " --format json plan --runtime emulation --job test --event push --branch main .github/workflows/ci.yml 2>&1"))
-print(guest.succeed("cd /work/w && " + env + " " + engine + " --format json run --runtime emulation --fresh-workspace --job test --no-record --event push --branch main .github/workflows/ci.yml 2>&1 | tail -c 6000"))
+env = "env -i PATH=" + shlex.quote(tools["path"]) + " HOME=/var/lib/commonty-ci/workspace/.ci-home CI=true WRKFLW_FRESH_WORKSPACE=1"
+print(guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json plan --runtime emulation --job test --event push --branch main .github/workflows/ci.yml 2>&1"))
+print(guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json run --runtime emulation --fresh-workspace --job test --no-record --event push --branch main .github/workflows/ci.yml 2>&1 | tail -c 6000"))
