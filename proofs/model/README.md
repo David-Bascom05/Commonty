@@ -758,6 +758,33 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
   after any run a private repository's objects are in the clear on no box except one going private
   did not reach (cleaned when a later run reaches it).
 
+`Git/Collab.lean` models issues and pull requests (docs/design/git.md, Collaboration; Rust
+`commonty-git-core` `collab.rs`, `protect.rs`, `stack.rs`). Record ids are any linear order; a
+write's `ok` is "its signature checks out and its writer's rung allows it", decided by the caller.
+
+- `Git.Collab.counted_mono`, `counted_set`, `counted_ok`, `counted_chain`: a register write counts
+  only if allowed and number 1 or a counted write holds the number before it; holding more records
+  never stops one counting, the counted writes depend only on the set held, and a counted write at
+  `n` has counted writes at every number below (nobody jumps ahead).
+- `Git.Collab.winner_set`, `winner_unique`, `winner_exists`: a register's value is a function of the
+  set of records held.
+- `Git.Collab.reg_no_rollback`, `box_cannot_forge`: more records never give an older value, and
+  whatever a box answers only signed, allowed writes count: a lying box can only withhold.
+- `Git.Collab.next_write_counts`, `next_write_wins`: a write one past the value its writer saw counts.
+- `Git.Collab.counter_distinct`: the counter never gives a number twice in a repository, nor 0.
+- `Git.Collab.honest_never_disputed`, `thread_unique`: with unforgeable tickets and an honest
+  counter no number is claimed twice; whatever the counter does, a reader shows one thread a number.
+- `Git.Collab.bypass_only_listed`, `allowed_iff`: a broken rule is passed over only for whom the
+  bypass list names, for that rule; a push goes ahead exactly when each broken rule is.
+- `Git.Collab.protected_no_rollback`, `protected_served`: tips counted only when they pass the rules
+  they name and the reader holds those rules: the served tip passes, and more records never give
+  an older tip.
+- `Git.Collab.merge_bottom_first`, `retarget_unstacks`, `approval_sticks`, `approval_stale`: stacks
+  merge bottom first, those above move to the merged one's base, and approvals stick to the change.
+
+Not modelled: that the Rust loops compute these definitions, the byte encodings, and the rules'
+own facts (which commits a push brings, who approved): `check` takes the broken rules as given.
+
 Not modelled: that the Rust computes these definitions (pointer parsing is property-tested in
 `core/git/core/tests/lfs.rs`); new records being the newest (`hnew`) is the device numbering from
 the newest it read.

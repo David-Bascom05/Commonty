@@ -299,6 +299,53 @@ almost nothing:
 - Email optional for each kind, off by default.
 - Made on the device from the signed records it syncs.
 
+### How the records are built
+
+Picked while building (2026-12-07), for David to review.
+
+- A batch is: a version byte, a flags byte, the author's account key only when
+  the batch is not in the author's own space, the first 4 bytes of the
+  signing device's key, the author's clock (a varint), the records, and one
+  Ed25519 signature. The signature covers the repository's opaque id and the
+  author too, so a batch counts in one repository only. Its id is the BLAKE3
+  of its bytes; a record is named by the first 16 bytes of that and its place
+  in the batch.
+- Records: opening an issue or pull request, a comment, a line comment (or a
+  reply in its conversation), a register write, a pull request's revision, a
+  review, a merge. Numbers are varints and texts are a varint length and the
+  bytes, so a comment on #4242 is 4 bytes and its text; the records of a batch
+  are compressed together with zstd and a dictionary shared by all batches
+  when that is smaller. A comment alone in a batch costs its text and 79
+  bytes (`core/git/core/tests/collab.rs`).
+- Everything that changes is a register: title, text, state, draft, lock, base
+  branch, milestone, each label, assignee and requested reviewer, pinning,
+  edits of a comment, hiding and deleting, resolving a conversation, each
+  person's reactions, dismissing a review, auto-merge; and on the repository,
+  label and milestone definitions, who may post, blocks and rulesets. A write
+  names a number and counts only if a counted write holds the number before
+  it, so nobody jumps ahead of a value they never saw; the value is the
+  counted write with the highest number, then the higher record. A record
+  counts only while its author's account lists the device and its rung
+  allows it, in the newest access record the reader holds:
+  - anyone who may post: open, comment, review, react, and edit, close or
+    reopen their own issue or pull request;
+  - Comment: titles, state, labels, assignees, milestones, review requests,
+    locking, label and milestone definitions;
+  - Write: revisions of someone else's pull request, merging, pinning,
+    hiding, dismissing reviews, editing others' comments;
+  - Manage: deleting others' things, who may post, blocks, rulesets.
+- Who may post, locks, blocks and rates are checked when a record is taken
+  in (box and app), not in the fold: what was taken stays, as on GitHub.
+- A pull request's revisions are numbered as registers are (n counts while
+  n - 1 does), by its author or someone with Write. Each carries the head
+  and base commits and the change's patch id (`git patch-id --stable`), which
+  approvals stick to.
+- Numbers: the opening record carries 16 random bytes and the counter's
+  signature over (repository id, number, BLAKE3 of the author and the record
+  without its signature), so the counter sees a hash it can learn nothing
+  from, and one ticket fits one record. Two different records with one
+  number (a counter that signed twice) show as that, never as a thread.
+
 ### Storing pushes
 
 The intended approach, an engineering choice for the build (as OpenAI's
@@ -575,7 +622,10 @@ Built (`core/git/`):
 
 - `commonty-git-core`: the pure rules (repository, ref and topic names; the
   fold of tip records, conflicts, the next number, never going back),
-  property-tested and modelled in Lean (`proofs/model/Git`).
+  property-tested and modelled in Lean (`proofs/model/Git`). Collaboration's
+  too: the records' bytes and their fold (`collab.rs`), every ruleset rule and
+  the check of a push against them with bypasses (`protect.rs`), and stacks
+  (`stack.rs`), modelled in `proofs/model/Git/Collab.lean`.
 - `commonty-git` (`core/git/remote`): `git-remote-commonty` and
   `git-lfs-commonty` (git-lfs's transfer agent, Large files) as the app's
   clients, and the app's side (`serve.rs`): the signed tip and repository

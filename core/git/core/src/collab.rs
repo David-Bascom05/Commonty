@@ -1,0 +1,1307 @@
+// Issues, pull requests, comments and reviews (git.md, Collaboration): small
+// records, written in batches with one signature each, beside a repository's
+// tip records. Each issue or pull request is the fold of its records, and the
+// fold has the property the tip fold has: it depends only on the set of
+// records held, whatever order they came in, and holding more never moves a
+// value backwards (proofs/model/Git/Collab.lean).
+//
+// Here are the records' bytes and the fold. Signatures, compression and the
+// counter's tickets are checked by the caller (`commonty-git`, the box)
+// before a record reaches the fold: a `Rec` is the fact "this account's
+// device signed it, in this repository".
+//
+// Changing values are registers: a write names its register (thread, field,
+// key) and a number one past a write it saw. A write counts only when one at
+// the number before it counts (or it is the first), so nobody can jump ahead
+// of a value they never saw, and the register's value is its counted write
+// with the highest (number, record). Ties are concurrent writes; the higher
+// record wins, as for tips.
+
+use crate::wire::{line_ok, text_ok, In, Out};
+
+pub type Key = [u8; 32];
+
+pub const VERSION: u8 = 1;
+pub const MOST_TITLE: usize = 256;
+pub const MOST_TEXT: usize = 65536;
+pub const MOST_PATH: usize = 4096;
+pub const MOST_NAME: usize = 255;
+pub const MOST_OID: usize = 32;
+// a batch's records, decompressed
+pub const MOST_PAYLOAD: usize = 1 << 20;
+pub const MOST_RECORDS: usize = 1000;
+
+// A record: its batch (the first 16 bytes of the batch's id, the hash of its
+// bytes) and its place in the batch. 16 bytes keep two batches from sharing
+// a prefix even when someone tries (2^64 work).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Ref {
+    pub batch: [u8; 16],
+    pub index: u16,
+}
+
+impl Ref {
+    pub fn write(&self, o: &mut Out) {
+        o.raw(&self.batch);
+        o.var(self.index as u64);
+    }
+
+    pub fn read(i: &mut In) -> Option<Ref> {
+        let batch = i.arr::<16>()?;
+        let index = i.small(MOST_RECORDS as u64)? as u16;
+        Some(Ref { batch, index })
+    }
+}
+
+// the access ladder (accounts.md, Access)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rung {
+    None = 0,
+    Read = 1,
+    Comment = 2,
+    Write = 3,
+    Manage = 4,
+    Owner = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Issue = 0,
+    Pull = 1,
+}
+
+// where a pull request's commits come from: a branch here, or one of a fork
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub base: Vec<u8>,
+    pub branch: Vec<u8>,
+    // the fork's owner and repository; none for this repository
+    pub fork: Option<(Key, Vec<u8>)>,
+    pub draft: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub number: u64,
+    pub kind: Kind,
+    // random: the counter sees only a hash of the record (git.md, Numbers)
+    pub salt: [u8; 16],
+    // the counter's signature giving `number` to this very record
+    pub ticket: [u8; 64],
+    pub title: Vec<u8>,
+    pub body: Vec<u8>,
+    pub head: Option<Head>,
+}
+
+// what a register holds; meaning by field (Field)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Title = 0,
+    Body = 1,
+    // 0 open, 1 closed as done, 2 closed as not planned, 3 closed as a duplicate
+    State = 2,
+    Draft = 3,
+    // 0 unlocked, else locked (1 off topic, 2 too heated, 3 resolved, 4 spam)
+    Locked = 4,
+    // a pull request's base branch (retargeting; stacks)
+    Base = 5,
+    Milestone = 6,
+    // key: a label's name; 1 on, 0 off
+    Label = 7,
+    // key: an account; 1 on, 0 off
+    Assignee = 8,
+    // key: an account asked to review; 1 on, 0 off
+    Reviewer = 9,
+    Pinned = 10,
+    // key: a comment or review; its new text (the record itself is number 0)
+    Edit = 11,
+    // key: a record, or empty for the thread; 0 shown, 1 hidden, 2 deleted
+    Hidden = 12,
+    // key: the first line comment of a conversation; 1 resolved
+    Resolved = 13,
+    // key: a record then a reaction (0..8); 1 on. One register per author.
+    Reaction = 14,
+    // key: a review; its dismissal message
+    Dismissed = 15,
+    // 0 off, else the merge method (Method) to use once the rules allow
+    AutoMerge = 16,
+    // repository-wide (thread 0)
+    // key: a label's name; 3 colour bytes then its description, empty deletes it
+    LabelDef = 32,
+    // key: a milestone's title; open or closed byte, due date varint, description
+    MilestoneDef = 33,
+    // who may open and comment (Posting), then whether guests may (later)
+    Posting = 34,
+    // key: an account; 1 blocked
+    Block = 35,
+    // key: a ruleset's name; its encoded rules (protect.rs), empty deletes it
+    Ruleset = 36,
+}
+
+impl Field {
+    pub fn from(b: u8) -> Option<Field> {
+        Some(match b {
+            0 => Field::Title,
+            1 => Field::Body,
+            2 => Field::State,
+            3 => Field::Draft,
+            4 => Field::Locked,
+            5 => Field::Base,
+            6 => Field::Milestone,
+            7 => Field::Label,
+            8 => Field::Assignee,
+            9 => Field::Reviewer,
+            10 => Field::Pinned,
+            11 => Field::Edit,
+            12 => Field::Hidden,
+            13 => Field::Resolved,
+            14 => Field::Reaction,
+            15 => Field::Dismissed,
+            16 => Field::AutoMerge,
+            32 => Field::LabelDef,
+            33 => Field::MilestoneDef,
+            34 => Field::Posting,
+            35 => Field::Block,
+            36 => Field::Ruleset,
+            _ => return None,
+        })
+    }
+
+    // set on the repository (thread 0), not on an issue or pull request
+    pub fn repo_wide(self) -> bool {
+        (self as u8) >= 32
+    }
+
+    // one register per author (reactions), not one shared
+    pub fn per_author(self) -> bool {
+        self == Field::Reaction
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Set {
+    pub thread: u64,
+    pub field: Field,
+    pub key: Vec<u8>,
+    pub seq: u64,
+    pub value: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Comment = 0,
+    Approve = 1,
+    Changes = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Merge = 1,
+    Squash = 2,
+    Rebase = 3,
+}
+
+impl Method {
+    pub fn from(b: u64) -> Option<Method> {
+        match b {
+            1 => Some(Method::Merge),
+            2 => Some(Method::Squash),
+            3 => Some(Method::Rebase),
+            _ => None,
+        }
+    }
+}
+
+// a line comment's place in a revision's diff
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub path: Vec<u8>,
+    pub line: u32,
+    // lines from `start` to `line`; 0 for one line
+    pub start: u32,
+    // false: the old side of the diff
+    pub new_side: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    Open(Open),
+    Comment { thread: u64, text: Vec<u8> },
+    // on a pull request's revision; a reply names the conversation's first
+    // comment and has no place of its own
+    Line { thread: u64, rev: u64, at: Option<Place>, reply: Option<Ref>, text: Vec<u8> },
+    Set(Set),
+    // a pull request's commits: number n follows n - 1. `patch` is the
+    // change's own id (git patch-id): a rebase that changes nothing keeps it
+    Revision { thread: u64, n: u64, head: Vec<u8>, base: Vec<u8>, patch: Vec<u8> },
+    Review { thread: u64, rev: u64, verdict: Verdict, text: Vec<u8> },
+    Merged { thread: u64, rev: u64, method: Method, commit: Vec<u8> },
+}
+
+const K_OPEN: u8 = 0;
+const K_COMMENT: u8 = 1;
+const K_LINE: u8 = 2;
+const K_SET: u8 = 3;
+const K_REVISION: u8 = 4;
+const K_REVIEW: u8 = 5;
+const K_MERGED: u8 = 6;
+
+fn oid_ok(b: &[u8]) -> bool {
+    b.len() == 20 || b.len() == 32
+}
+
+impl Body {
+    pub fn thread(&self) -> u64 {
+        match self {
+            Body::Open(o) => o.number,
+            Body::Comment { thread, .. }
+            | Body::Line { thread, .. }
+            | Body::Revision { thread, .. }
+            | Body::Review { thread, .. }
+            | Body::Merged { thread, .. } => *thread,
+            Body::Set(s) => s.thread,
+        }
+    }
+
+    pub fn write(&self, o: &mut Out) {
+        match self {
+            Body::Open(op) => {
+                o.u8(K_OPEN);
+                write_open(op, o, true);
+            }
+            Body::Comment { thread, text } => {
+                o.u8(K_COMMENT);
+                o.var(*thread);
+                o.bytes(text);
+            }
+            Body::Line { thread, rev, at, reply, text } => {
+                o.u8(K_LINE);
+                o.var(*thread);
+                o.var(*rev);
+                match (at, reply) {
+                    (_, Some(r)) => {
+                        o.u8(1);
+                        r.write(o);
+                    }
+                    (Some(p), None) => {
+                        o.u8(if p.new_side { 2 } else { 3 });
+                        o.bytes(&p.path);
+                        o.var(p.line as u64);
+                        o.var(p.start as u64);
+                    }
+                    (None, None) => o.u8(0),
+                }
+                o.bytes(text);
+            }
+            Body::Set(s) => {
+                o.u8(K_SET);
+                o.var(s.thread);
+                o.u8(s.field as u8);
+                o.bytes(&s.key);
+                o.var(s.seq);
+                o.bytes(&s.value);
+            }
+            Body::Revision { thread, n, head, base, patch } => {
+                o.u8(K_REVISION);
+                o.var(*thread);
+                o.var(*n);
+                o.bytes(head);
+                o.bytes(base);
+                o.bytes(patch);
+            }
+            Body::Review { thread, rev, verdict, text } => {
+                o.u8(K_REVIEW);
+                o.var(*thread);
+                o.var(*rev);
+                o.u8(*verdict as u8);
+                o.bytes(text);
+            }
+            Body::Merged { thread, rev, method, commit } => {
+                o.u8(K_MERGED);
+                o.var(*thread);
+                o.var(*rev);
+                o.u8(*method as u8);
+                o.bytes(commit);
+            }
+        }
+    }
+
+    pub fn read(i: &mut In) -> Option<Body> {
+        let b = match i.u8()? {
+            K_OPEN => Body::Open(read_open(i)?),
+            K_COMMENT => {
+                let thread = number(i)?;
+                let text = i.bytes(MOST_TEXT)?.to_vec();
+                Body::Comment { thread, text }
+            }
+            K_LINE => {
+                let thread = number(i)?;
+                let rev = i.var()?;
+                let (at, reply) = match i.u8()? {
+                    0 => (None, None),
+                    1 => (None, Some(Ref::read(i)?)),
+                    s @ (2 | 3) => {
+                        let path = i.bytes(MOST_PATH)?.to_vec();
+                        let line = i.small(u32::MAX as u64)? as u32;
+                        let start = i.small(u32::MAX as u64)? as u32;
+                        (Some(Place { path, line, start, new_side: s == 2 }), None)
+                    }
+                    _ => return None,
+                };
+                let text = i.bytes(MOST_TEXT)?.to_vec();
+                Body::Line { thread, rev, at, reply, text }
+            }
+            K_SET => {
+                let thread = i.var()?;
+                let field = Field::from(i.u8()?)?;
+                let key = i.bytes(MOST_NAME)?.to_vec();
+                let seq = i.var()?;
+                let value = i.bytes(MOST_TEXT)?.to_vec();
+                Body::Set(Set { thread, field, key, seq, value })
+            }
+            K_REVISION => {
+                let thread = number(i)?;
+                let n = i.var()?;
+                let head = i.bytes(MOST_OID)?.to_vec();
+                let base = i.bytes(MOST_OID)?.to_vec();
+                let patch = i.bytes(MOST_OID)?.to_vec();
+                Body::Revision { thread, n, head, base, patch }
+            }
+            K_REVIEW => {
+                let thread = number(i)?;
+                let rev = i.var()?;
+                let verdict = match i.u8()? {
+                    0 => Verdict::Comment,
+                    1 => Verdict::Approve,
+                    2 => Verdict::Changes,
+                    _ => return None,
+                };
+                let text = i.bytes(MOST_TEXT)?.to_vec();
+                Body::Review { thread, rev, verdict, text }
+            }
+            K_MERGED => {
+                let thread = number(i)?;
+                let rev = i.var()?;
+                let method = Method::from(i.u8()? as u64)?;
+                let commit = i.bytes(MOST_OID)?.to_vec();
+                Body::Merged { thread, rev, method, commit }
+            }
+            _ => return None,
+        };
+        Some(b)
+    }
+
+    // Well formed on its own: text is text, ids are ids, numbers start at 1.
+    // What a register's value means is checked by the fold.
+    pub fn shape_ok(&self) -> bool {
+        match self {
+            Body::Open(o) => {
+                o.number > 0
+                    && !o.title.is_empty()
+                    && o.title.len() <= MOST_TITLE
+                    && line_ok(&o.title)
+                    && text_ok(&o.body)
+                    && match (&o.head, o.kind) {
+                        (None, Kind::Issue) => true,
+                        (Some(h), Kind::Pull) => {
+                            crate::name::branch_ok(&h.base)
+                                && crate::name::branch_ok(&h.branch)
+                                && h.fork.as_ref().is_none_or(|(_, r)| crate::name::repo_ok(r))
+                        }
+                        _ => false,
+                    }
+            }
+            Body::Comment { thread, text } => *thread > 0 && !text.is_empty() && text_ok(text),
+            Body::Line { thread, rev, at, reply, text } => {
+                *thread > 0
+                    && *rev > 0
+                    && !text.is_empty()
+                    && text_ok(text)
+                    && (reply.is_some() || at.as_ref().is_some_and(|p| {
+                        !p.path.is_empty() && line_ok(&p.path) && p.line > 0 && p.start <= p.line
+                    }))
+            }
+            Body::Set(s) => {
+                s.seq > 0 && (s.field.repo_wide() == (s.thread == 0)) && value_ok(s)
+            }
+            Body::Revision { thread, n, head, base, patch } => {
+                *thread > 0 && *n > 0 && oid_ok(head) && oid_ok(base) && oid_ok(patch)
+            }
+            Body::Review { thread, rev, text, .. } => *thread > 0 && *rev > 0 && text_ok(text),
+            Body::Merged { thread, rev, commit, .. } => *thread > 0 && *rev > 0 && oid_ok(commit),
+        }
+    }
+}
+
+fn number(i: &mut In) -> Option<u64> {
+    let n = i.var()?;
+    if n == 0 {
+        return None;
+    }
+    Some(n)
+}
+
+fn write_open(op: &Open, o: &mut Out, ticket: bool) {
+    o.var(op.number);
+    // kind, whether it has a fork and whether it is a draft, in one byte
+    let mut flags = op.kind as u8;
+    if let Some(h) = &op.head {
+        if h.fork.is_some() {
+            flags |= 2;
+        }
+        if h.draft {
+            flags |= 4;
+        }
+    }
+    o.u8(flags);
+    o.raw(&op.salt);
+    if ticket {
+        o.raw(&op.ticket);
+    }
+    o.bytes(&op.title);
+    o.bytes(&op.body);
+    if let Some(h) = &op.head {
+        o.bytes(&h.base);
+        o.bytes(&h.branch);
+        if let Some((owner, repo)) = &h.fork {
+            o.raw(owner);
+            o.bytes(repo);
+        }
+    }
+}
+
+fn read_open(i: &mut In) -> Option<Open> {
+    let number = number(i)?;
+    let flags = i.u8()?;
+    if flags & !7 != 0 {
+        return None;
+    }
+    let kind = if flags & 1 == 1 { Kind::Pull } else { Kind::Issue };
+    let salt = i.arr::<16>()?;
+    let ticket = i.arr::<64>()?;
+    let title = i.bytes(MOST_TITLE)?.to_vec();
+    let body = i.bytes(MOST_TEXT)?.to_vec();
+    let head = if kind == Kind::Pull {
+        let base = i.bytes(MOST_NAME)?.to_vec();
+        let branch = i.bytes(MOST_NAME)?.to_vec();
+        let fork = if flags & 2 == 2 {
+            let owner = i.arr::<32>()?;
+            let repo = i.bytes(crate::name::MOST_REPO)?.to_vec();
+            Some((owner, repo))
+        } else {
+            None
+        };
+        Some(Head { base, branch, fork, draft: flags & 4 == 4 })
+    } else {
+        if flags & 6 != 0 {
+            return None;
+        }
+        None
+    };
+    Some(Open { number, kind, salt, ticket, title, body, head })
+}
+
+// What the counter's ticket covers, hashed by the caller: the author and the
+// record without its ticket. The salt makes the hash say nothing of the
+// title or text, and one ticket fits one record only.
+pub fn ticket_subject(author: &Key, op: &Open) -> Vec<u8> {
+    let mut o = Out::default();
+    o.raw(b"commonty git open v1\0");
+    o.raw(author);
+    write_open(op, &mut o, false);
+    o.buf
+}
+
+fn one_byte(v: &[u8], most: u8) -> bool {
+    v.len() == 1 && v[0] <= most
+}
+
+fn value_ok(s: &Set) -> bool {
+    let (k, v) = (&s.key, &s.value);
+    match s.field {
+        Field::Title => k.is_empty() && !v.is_empty() && v.len() <= MOST_TITLE && line_ok(v),
+        Field::Body => k.is_empty() && text_ok(v),
+        Field::State => k.is_empty() && one_byte(v, 3),
+        Field::Draft | Field::Pinned => k.is_empty() && one_byte(v, 1),
+        Field::Locked => k.is_empty() && one_byte(v, 4),
+        Field::Base => k.is_empty() && crate::name::branch_ok(v),
+        Field::Milestone => k.is_empty() && v.len() <= MOST_TITLE && line_ok(v),
+        Field::Label => !k.is_empty() && k.len() <= 50 && line_ok(k) && one_byte(v, 1),
+        Field::Assignee | Field::Reviewer | Field::Block => k.len() == 32 && one_byte(v, 1),
+        Field::Edit => ref_key(k).is_some() && text_ok(v),
+        Field::Hidden => (k.is_empty() || ref_key(k).is_some()) && one_byte(v, 2),
+        Field::Resolved => ref_key(k).is_some() && one_byte(v, 1),
+        Field::Reaction => {
+            k.len() >= 18 && ref_key(&k[..k.len() - 1]).is_some() && k[k.len() - 1] < 8 && one_byte(v, 1)
+        }
+        Field::Dismissed => ref_key(k).is_some() && text_ok(v),
+        Field::AutoMerge => k.is_empty() && one_byte(v, 3),
+        Field::LabelDef => {
+            !k.is_empty() && k.len() <= 50 && line_ok(k) && (v.is_empty() || (v.len() >= 3 && line_ok(&v[3..]) && v.len() <= 3 + 100))
+        }
+        Field::MilestoneDef => {
+            !k.is_empty() && k.len() <= MOST_TITLE && line_ok(k) && (v.is_empty() || milestone(v).is_some())
+        }
+        Field::Posting => v.len() == 2 && v[0] <= 3 && v[1] <= 1 && k.is_empty(),
+        Field::Ruleset => !k.is_empty() && k.len() <= 100 && line_ok(k) && (v.is_empty() || crate::protect::Ruleset::decode(v).is_some()),
+    }
+}
+
+// a Ref written as a register's key
+pub fn ref_key(k: &[u8]) -> Option<Ref> {
+    let mut i = In::new(k);
+    let r = Ref::read(&mut i)?;
+    i.done().then_some(r)
+}
+
+pub fn key_of(r: &Ref) -> Vec<u8> {
+    let mut o = Out::default();
+    r.write(&mut o);
+    o.buf
+}
+
+pub fn milestone(v: &[u8]) -> Option<(bool, u64, Vec<u8>)> {
+    let mut i = In::new(v);
+    let open = match i.u8()? {
+        0 => true,
+        1 => false,
+        _ => return None,
+    };
+    let due = i.var()?;
+    let text = i.bytes(1000)?.to_vec();
+    (i.done() && text_ok(&text)).then_some((open, due, text))
+}
+
+// A batch's records, as written inside it (before compression)
+pub fn encode_records(records: &[Body]) -> Vec<u8> {
+    let mut o = Out::default();
+    for r in records {
+        r.write(&mut o);
+    }
+    o.buf
+}
+
+// Only the one encoding of each record, each well formed; none for anything else.
+pub fn decode_records(bytes: &[u8]) -> Option<Vec<Body>> {
+    if bytes.len() > MOST_PAYLOAD {
+        return None;
+    }
+    let mut i = In::new(bytes);
+    let mut out = Vec::new();
+    while !i.done() {
+        if out.len() == MOST_RECORDS {
+            return None;
+        }
+        let b = Body::read(&mut i)?;
+        if !b.shape_ok() {
+            return None;
+        }
+        out.push(b);
+    }
+    if out.is_empty() || encode_records(&out) != bytes {
+        return None;
+    }
+    Some(out)
+}
+
+// A batch as stored (git.md, Size): its header, its records (compressed or
+// not, as `compressed` says) and one signature over all of it, made by a
+// device of the author's account. The author is left out when it is the
+// owner of the space the batch is stored in, and the device is named by the
+// first four bytes of its key; both are in what is signed all the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub compressed: bool,
+    pub author: Option<Key>,
+    pub device: [u8; 4],
+    pub time: u64,
+}
+
+pub const SIG: usize = 64;
+pub const BATCH_CONTEXT: &[u8] = b"commonty git talk v1\0";
+pub const NUMBER_CONTEXT: &[u8] = b"commonty git number v1\0";
+
+pub fn write_header(h: &Header, o: &mut Out) {
+    o.u8(VERSION);
+    let mut flags = 0u8;
+    if h.compressed {
+        flags |= 1;
+    }
+    if h.author.is_some() {
+        flags |= 2;
+    }
+    o.u8(flags);
+    if let Some(a) = &h.author {
+        o.raw(a);
+    }
+    o.raw(&h.device);
+    o.var(h.time);
+}
+
+// header, the stored records, and the signature, of a batch's bytes
+pub fn split_batch(bytes: &[u8]) -> Option<(Header, &[u8], [u8; 64])> {
+    if bytes.len() < SIG + 7 {
+        return None;
+    }
+    let (signed, sig) = bytes.split_at(bytes.len() - SIG);
+    let mut i = In::new(signed);
+    if i.u8()? != VERSION {
+        return None;
+    }
+    let flags = i.u8()?;
+    if flags & !3 != 0 {
+        return None;
+    }
+    let author = if flags & 2 == 2 { Some(i.arr::<32>()?) } else { None };
+    let device = i.arr::<4>()?;
+    let time = i.var()?;
+    let n = i.left();
+    let payload = i.raw(n)?;
+    if payload.is_empty() {
+        return None;
+    }
+    let mut s = [0u8; 64];
+    s.copy_from_slice(sig);
+    Some((Header { compressed: flags & 1 == 1, author, device, time }, payload, s))
+}
+
+// What the device signs: the context, the repository's opaque id (so a
+// batch counts in one repository only), the author, and the batch's bytes
+// up to the signature.
+pub fn signed_message(rid: &[u8; 16], author: &Key, signed: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(BATCH_CONTEXT.len() + 48 + signed.len());
+    m.extend_from_slice(BATCH_CONTEXT);
+    m.extend_from_slice(rid);
+    m.extend_from_slice(author);
+    m.extend_from_slice(signed);
+    m
+}
+
+// What the counter signs: the repository's opaque id, the number, and the
+// hash of the record it goes to (ticket_subject). Nothing of its content.
+pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8> {
+    let mut m = NUMBER_CONTEXT.to_vec();
+    m.extend_from_slice(rid);
+    m.extend_from_slice(&number.to_be_bytes());
+    m.extend_from_slice(subject_hash);
+    m
+}
+
+// A record that checked out: who wrote it, when they said, where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rec {
+    pub at: Ref,
+    pub author: Key,
+    // the author's clock: for people to read and to order comments, nothing else
+    pub time: u64,
+    pub body: Body,
+}
+
+// Who may do what, for the fold: each account's rung in the newest access
+// record the reader holds. On a public repository every member reads, and
+// may open and comment (who may post, and blocks, are checked when a record
+// is taken in, not here: what was taken stays, as on GitHub).
+#[derive(Clone, Debug, Default)]
+pub struct Access {
+    pub public: bool,
+    pub rungs: Vec<(Key, Rung)>,
+}
+
+impl Access {
+    pub fn rung(&self, k: &Key) -> Rung {
+        let mut i = 0;
+        while i < self.rungs.len() {
+            if self.rungs[i].0 == *k {
+                return self.rungs[i].1;
+            }
+            i += 1;
+        }
+        if self.public {
+            Rung::Read
+        } else {
+            Rung::None
+        }
+    }
+
+    // may write things of their own: issues, comments, reviews, reactions
+    pub fn posts(&self, k: &Key) -> bool {
+        let r = self.rung(k);
+        r >= Rung::Comment || (self.public && r >= Rung::Read)
+    }
+}
+
+// A register: one value of one thread (or of the repository), with the
+// writer for per-author fields.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Reg {
+    pub thread: u64,
+    pub field: u8,
+    pub key: Vec<u8>,
+    pub scope: Option<Key>,
+}
+
+pub fn reg_of(r: &Rec, s: &Set) -> Reg {
+    Reg {
+        thread: s.thread,
+        field: s.field as u8,
+        key: s.key.clone(),
+        scope: if s.field.per_author() { Some(r.author) } else { None },
+    }
+}
+
+// The counted writes of one register, given who may write each: the first
+// numbers, then each number only while one at the number before it counts.
+// Returns the winner: the highest (number, record).
+pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut level = 1u64;
+    loop {
+        let mut any = false;
+        let mut i = 0;
+        while i < writes.len() {
+            let (seq, at, ok) = writes[i];
+            if ok && seq == level {
+                any = true;
+                let better = match best {
+                    None => true,
+                    Some(b) => {
+                        let (bs, ba, _) = writes[b];
+                        seq > bs || (seq == bs && at > ba)
+                    }
+                };
+                if better {
+                    best = Some(i);
+                }
+            }
+            i += 1;
+        }
+        if !any {
+            return best;
+        }
+        level += 1;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub at: Ref,
+    pub author: Key,
+    pub time: u64,
+    pub text: Vec<u8>,
+    pub edited: bool,
+    // 0 shown, 1 hidden, 2 deleted (its text is gone)
+    pub hidden: u8,
+    // a line comment's place and revision; a reply's conversation
+    pub line: Option<(u64, Option<Place>, Option<Ref>)>,
+    pub resolved: bool,
+    // per reaction (0..8): who
+    pub reactions: Vec<(u8, Vec<Key>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub n: u64,
+    pub at: Ref,
+    pub author: Key,
+    pub time: u64,
+    pub head: Vec<u8>,
+    pub base: Vec<u8>,
+    pub patch: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub at: Ref,
+    pub author: Key,
+    pub time: u64,
+    pub rev: u64,
+    pub verdict: Verdict,
+    pub text: Vec<u8>,
+    pub edited: bool,
+    pub dismissed: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Merged {
+    pub at: Ref,
+    pub by: Key,
+    pub time: u64,
+    pub rev: u64,
+    pub method: Method,
+    pub commit: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    pub number: u64,
+    pub kind: Kind,
+    pub author: Key,
+    pub opened: Ref,
+    pub time: u64,
+    pub title: Vec<u8>,
+    pub body: Vec<u8>,
+    pub edited: bool,
+    // 0 open, 1 done, 2 not planned, 3 duplicate
+    pub state: u8,
+    pub state_by: Option<Key>,
+    pub draft: bool,
+    pub locked: u8,
+    pub pinned: bool,
+    // 0 shown, 1 hidden, 2 deleted
+    pub hidden: u8,
+    pub base: Vec<u8>,
+    pub head: Option<Head>,
+    pub milestone: Vec<u8>,
+    pub labels: Vec<Vec<u8>>,
+    pub assignees: Vec<Key>,
+    pub reviewers: Vec<Key>,
+    pub auto_merge: u8,
+    pub revisions: Vec<Revision>,
+    pub comments: Vec<Comment>,
+    pub reviews: Vec<Review>,
+    pub merged: Option<Merged>,
+    // the last time anything happened (its writers' clocks)
+    pub updated: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub name: Vec<u8>,
+    pub color: [u8; 3],
+    pub description: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Milestone {
+    pub title: Vec<u8>,
+    pub open: bool,
+    pub due: u64,
+    pub description: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fold {
+    pub threads: Vec<Thread>,
+    // numbers the counter gave twice: shown as such, never as a thread
+    pub disputed: Vec<u64>,
+    pub labels: Vec<Label>,
+    pub milestones: Vec<Milestone>,
+    // 0 any member, 1 collaborators only, 2 members the owner follows, 3 closed
+    pub posting: u8,
+    pub guests: bool,
+    pub blocked: Vec<Key>,
+    // (name, encoded ruleset)
+    pub rulesets: Vec<(Vec<u8>, Vec<u8>)>,
+    // the highest number taken, by any record held
+    pub last_number: u64,
+    // every register's counted winner: (register, number, record)
+    pub regs: Vec<(Reg, u64, Ref)>,
+}
+
+// the rung a register write needs, and whether the thread's author (or the
+// target record's author) may write it anyway
+fn may_set(acc: &Access, who: &Key, f: Field, value: &[u8], thread_author: Option<&Key>, target_author: Option<&Key>, kind: Option<Kind>) -> bool {
+    let r = acc.rung(who);
+    let own_thread = thread_author == Some(who);
+    let own_target = target_author == Some(who);
+    match f {
+        Field::Title | Field::Body | Field::State => own_thread || r >= Rung::Comment,
+        Field::Draft | Field::AutoMerge => kind == Some(Kind::Pull) && (own_thread || r >= Rung::Write),
+        Field::Base => kind == Some(Kind::Pull) && (own_thread || r >= Rung::Write),
+        Field::Locked | Field::Milestone | Field::Label | Field::Assignee | Field::Reviewer => r >= Rung::Comment,
+        Field::Pinned | Field::Dismissed => r >= Rung::Write,
+        Field::Edit => own_target || r >= Rung::Write,
+        Field::Hidden => match value.first() {
+            Some(0) | Some(1) => r >= Rung::Write,
+            // deleting: its author, or Manage; a whole thread only by Manage
+            _ => (own_target && target_author.is_some()) || r >= Rung::Manage,
+        },
+        Field::Resolved => own_thread || own_target || r >= Rung::Write,
+        Field::Reaction => acc.posts(who),
+        Field::LabelDef | Field::MilestoneDef => r >= Rung::Comment,
+        Field::Posting | Field::Block | Field::Ruleset => r >= Rung::Manage,
+    }
+}
+
+fn find_thread(ts: &[Thread], n: u64) -> Option<usize> {
+    let mut i = 0;
+    while i < ts.len() {
+        if ts[i].number == n {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn push_unique<T: PartialEq>(v: &mut Vec<T>, x: T) {
+    if !v.contains(&x) {
+        v.push(x);
+    }
+}
+
+// The fold of every record held. A function of the set alone: the records
+// are put in one order (by record) and repeats dropped before anything is
+// decided.
+pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
+    let mut recs: Vec<&Rec> = records.iter().collect();
+    recs.sort_by_key(|a| a.at);
+    recs.dedup_by(|a, b| a.at == b.at);
+    let mut out = Fold::default();
+
+    // the threads: each number's opening record, given once
+    for r in &recs {
+        if let Body::Open(o) = &r.body {
+            if o.number > out.last_number {
+                out.last_number = o.number;
+            }
+            if !acc.posts(&r.author) {
+                continue;
+            }
+            match find_thread(&out.threads, o.number) {
+                None => out.threads.push(Thread {
+                    number: o.number,
+                    kind: o.kind,
+                    author: r.author,
+                    opened: r.at,
+                    time: r.time,
+                    title: o.title.clone(),
+                    body: o.body.clone(),
+                    edited: false,
+                    state: 0,
+                    state_by: None,
+                    draft: o.head.as_ref().is_some_and(|h| h.draft),
+                    locked: 0,
+                    pinned: false,
+                    hidden: 0,
+                    base: o.head.as_ref().map(|h| h.base.clone()).unwrap_or_default(),
+                    head: o.head.clone(),
+                    milestone: vec![],
+                    labels: vec![],
+                    assignees: vec![],
+                    reviewers: vec![],
+                    auto_merge: 0,
+                    revisions: vec![],
+                    comments: vec![],
+                    reviews: vec![],
+                    merged: None,
+                    updated: r.time,
+                }),
+                Some(t) => {
+                    // the same record written twice is one thread; another
+                    // record with the number means the counter gave it twice
+                    let same = out.threads[t].author == r.author
+                        && out.threads[t].title == o.title
+                        && out.threads[t].body == o.body
+                        && out.threads[t].kind == o.kind
+                        && out.threads[t].head == o.head;
+                    if !same {
+                        push_unique(&mut out.disputed, o.number);
+                    }
+                }
+            }
+        }
+    }
+    out.threads.retain(|t| !out.disputed.contains(&t.number));
+    out.threads.sort_by_key(|t| t.number);
+    for r in &recs {
+        let n = r.body.thread();
+        if n > out.last_number {
+            out.last_number = n;
+        }
+    }
+
+    // who wrote each record, for edits and deletions of one's own
+    let author_of = |at: &Ref| -> Option<Key> {
+        recs.binary_search_by(|x| x.at.cmp(at)).ok().map(|i| recs[i].author)
+    };
+
+    // a pull request's revisions: n counts while n - 1 does
+    for t in 0..out.threads.len() {
+        let th = out.threads[t].clone();
+        if th.kind != Kind::Pull {
+            continue;
+        }
+        let mut level = 1u64;
+        loop {
+            let mut best: Option<Revision> = None;
+            for r in &recs {
+                if let Body::Revision { thread, n, head, base, patch } = &r.body {
+                    let ok = *thread == th.number && *n == level && (r.author == th.author || acc.rung(&r.author) >= Rung::Write);
+                    if ok && best.as_ref().is_none_or(|b| r.at > b.at) {
+                        best = Some(Revision { n: *n, at: r.at, author: r.author, time: r.time, head: head.clone(), base: base.clone(), patch: patch.clone() });
+                    }
+                }
+            }
+            match best {
+                Some(b) => {
+                    out.threads[t].revisions.push(b);
+                    level += 1;
+                }
+                None => break,
+            }
+        }
+    }
+
+    // comments, line comments, reviews and merges
+    for r in &recs {
+        let Some(t) = find_thread(&out.threads, r.body.thread()) else { continue };
+        let revs = out.threads[t].revisions.len() as u64;
+        match &r.body {
+            Body::Comment { text, .. } if acc.posts(&r.author) => {
+                out.threads[t].comments.push(comment(r, text.clone(), None));
+            }
+            Body::Line { rev, at, reply, text, .. } if acc.posts(&r.author) && *rev <= revs => {
+                out.threads[t].comments.push(comment(r, text.clone(), Some((*rev, at.clone(), *reply))));
+            }
+            Body::Review { rev, verdict, text, .. } if acc.posts(&r.author) && *rev <= revs && r.author != out.threads[t].author => {
+                out.threads[t].reviews.push(Review {
+                    at: r.at,
+                    author: r.author,
+                    time: r.time,
+                    rev: *rev,
+                    verdict: *verdict,
+                    text: text.clone(),
+                    edited: false,
+                    dismissed: None,
+                });
+            }
+            Body::Merged { rev, method, commit, .. } if acc.rung(&r.author) >= Rung::Write && *rev <= revs => {
+                // merged once: the highest record of those held, as for a tie of tips
+                let better = out.threads[t].merged.as_ref().is_none_or(|m| r.at > m.at);
+                if better {
+                    out.threads[t].merged = Some(Merged { at: r.at, by: r.author, time: r.time, rev: *rev, method: *method, commit: commit.clone() });
+                }
+            }
+            _ => continue,
+        }
+        if r.time > out.threads[t].updated {
+            out.threads[t].updated = r.time;
+        }
+    }
+
+    // registers: grouped, each folded by itself
+    let mut regs: Vec<(Reg, &Rec, &Set)> = Vec::new();
+    for r in &recs {
+        if let Body::Set(s) = &r.body {
+            regs.push((reg_of(r, s), r, s));
+        }
+    }
+    regs.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.at.cmp(&b.1.at)));
+    let mut i = 0;
+    while i < regs.len() {
+        let mut j = i;
+        while j < regs.len() && regs[j].0 == regs[i].0 {
+            j += 1;
+        }
+        let group = &regs[i..j];
+        let reg = &group[0].0;
+        let field = group[0].2.field;
+        let thread = if reg.thread == 0 { None } else { find_thread(&out.threads, reg.thread) };
+        let in_thread = reg.thread == 0 || thread.is_some();
+        let thread_author = thread.map(|t| out.threads[t].author);
+        let kind = thread.map(|t| out.threads[t].kind);
+        let target_author = match field {
+            Field::Edit | Field::Resolved | Field::Dismissed => ref_key(&reg.key).and_then(|k| author_of(&k)),
+            Field::Hidden => {
+                if reg.key.is_empty() {
+                    None
+                } else {
+                    ref_key(&reg.key).and_then(|k| author_of(&k))
+                }
+            }
+            _ => None,
+        };
+        let writes: Vec<(u64, Ref, bool)> = group
+            .iter()
+            .map(|(_, r, s)| {
+                let ok = in_thread
+                    && may_set(acc, &r.author, field, &s.value, thread_author.as_ref(), target_author.as_ref(), kind)
+                    && (!field.per_author() || acc.posts(&r.author));
+                (s.seq, r.at, ok)
+            })
+            .collect();
+        if let Some(w) = register(&writes) {
+            let (_, r, s) = group[w];
+            out.regs.push((reg.clone(), s.seq, r.at));
+            apply(&mut out, thread, field, &s.key, &s.value, r);
+        }
+        i = j;
+    }
+
+    // comments in their writers' order, then by record
+    for t in out.threads.iter_mut() {
+        t.comments.sort_by_key(|a| (a.time, a.at));
+        t.reviews.sort_by_key(|a| (a.time, a.at));
+        t.labels.sort();
+        t.assignees.sort();
+        t.reviewers.sort();
+        if t.merged.is_some() {
+            t.state = 1;
+        }
+    }
+    out.labels.sort_by(|a, b| a.name.cmp(&b.name));
+    out.milestones.sort_by(|a, b| a.title.cmp(&b.title));
+    out.blocked.sort();
+    out.rulesets.sort();
+    out
+}
+
+fn comment(r: &Rec, text: Vec<u8>, line: Option<(u64, Option<Place>, Option<Ref>)>) -> Comment {
+    Comment {
+        at: r.at,
+        author: r.author,
+        time: r.time,
+        text,
+        edited: false,
+        hidden: 0,
+        line,
+        resolved: false,
+        reactions: vec![],
+    }
+}
+
+fn on(v: &[u8]) -> bool {
+    v.first() == Some(&1)
+}
+
+fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value: &[u8], r: &Rec) {
+    if let Some(t) = thread {
+        if r.time > out.threads[t].updated {
+            out.threads[t].updated = r.time;
+        }
+        let th = &mut out.threads[t];
+        match field {
+            Field::Title => {
+                th.title = value.to_vec();
+                th.edited = true;
+            }
+            Field::Body => {
+                th.body = value.to_vec();
+                th.edited = true;
+            }
+            Field::State => {
+                th.state = value[0];
+                th.state_by = Some(r.author);
+            }
+            Field::Draft => th.draft = on(value),
+            Field::Locked => th.locked = value[0],
+            Field::Pinned => th.pinned = on(value),
+            Field::Base => th.base = value.to_vec(),
+            Field::Milestone => th.milestone = value.to_vec(),
+            Field::AutoMerge => th.auto_merge = value[0],
+            Field::Label => {
+                if on(value) {
+                    push_unique(&mut th.labels, key.to_vec());
+                }
+            }
+            Field::Assignee | Field::Reviewer => {
+                if on(value) {
+                    let mut k = [0u8; 32];
+                    k.copy_from_slice(key);
+                    if field == Field::Assignee {
+                        push_unique(&mut th.assignees, k);
+                    } else {
+                        push_unique(&mut th.reviewers, k);
+                    }
+                }
+            }
+            Field::Edit | Field::Hidden | Field::Resolved | Field::Dismissed | Field::Reaction => {
+                let target = if field == Field::Reaction {
+                    ref_key(&key[..key.len() - 1])
+                } else {
+                    ref_key(key)
+                };
+                if field == Field::Hidden && key.is_empty() {
+                    th.hidden = value[0];
+                    if value[0] == 2 {
+                        th.body.clear();
+                        th.title.clear();
+                    }
+                    return;
+                }
+                let Some(target) = target else { return };
+                for c in th.comments.iter_mut().filter(|c| c.at == target) {
+                    match field {
+                        Field::Edit => {
+                            c.text = value.to_vec();
+                            c.edited = true;
+                        }
+                        Field::Hidden => {
+                            c.hidden = value[0];
+                            if value[0] == 2 {
+                                c.text.clear();
+                            }
+                        }
+                        Field::Resolved => c.resolved = on(value),
+                        Field::Reaction if on(value) => {
+                            let e = key[key.len() - 1];
+                            match c.reactions.iter_mut().find(|(x, _)| *x == e) {
+                                Some((_, who)) => push_unique(who, r.author),
+                                None => c.reactions.push((e, vec![r.author])),
+                            }
+                            c.reactions.sort();
+                            for (_, who) in c.reactions.iter_mut() {
+                                who.sort();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for v in th.reviews.iter_mut().filter(|v| v.at == target) {
+                    match field {
+                        Field::Edit => {
+                            v.text = value.to_vec();
+                            v.edited = true;
+                        }
+                        Field::Dismissed => v.dismissed = Some(value.to_vec()),
+                        Field::Hidden if value[0] == 2 => v.text.clear(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
+    match field {
+        Field::LabelDef => {
+            if value.len() >= 3 {
+                out.labels.push(Label { name: key.to_vec(), color: [value[0], value[1], value[2]], description: value[3..].to_vec() });
+            }
+        }
+        Field::MilestoneDef => {
+            if let Some((open, due, description)) = milestone(value) {
+                out.milestones.push(Milestone { title: key.to_vec(), open, due, description });
+            }
+        }
+        Field::Posting => {
+            out.posting = value[0];
+            out.guests = value[1] == 1;
+        }
+        Field::Block => {
+            if on(value) {
+                let mut k = [0u8; 32];
+                k.copy_from_slice(key);
+                out.blocked.push(k);
+            }
+        }
+        Field::Ruleset if !value.is_empty() => {
+            out.rulesets.push((key.to_vec(), value.to_vec()));
+        }
+        _ => {}
+    }
+}
+
+// The number the next write to a register takes: one past its counted
+// winner, so it counts as soon as it is held
+pub fn next_seq(f: &Fold, reg: &Reg) -> u64 {
+    let mut i = 0;
+    while i < f.regs.len() {
+        if f.regs[i].0 == *reg {
+            return f.regs[i].1 + 1;
+        }
+        i += 1;
+    }
+    1
+}
