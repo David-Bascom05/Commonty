@@ -22,6 +22,7 @@ jobs:
 """
 guest.succeed("mkdir -p /var/lib/commonty-ci/workspace/.github/workflows && cd /var/lib/commonty-ci/workspace && git init -q -b main")
 guest.succeed("printf %s " + shlex.quote(workflow) + " > /var/lib/commonty-ci/workspace/.github/workflows/ci.yml")
+guest.succeed("cd /var/lib/commonty-ci/workspace && git add . && git -c user.name=t -c user.email=t@example.invalid commit -qm t")
 engine = tools["engine"]
 env = "env -i PATH=" + shlex.quote(tools["path"]) + " HOME=/var/lib/commonty-ci/workspace/.ci-home CI=true WRKFLW_FRESH_WORKSPACE=1"
 print(guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json plan --runtime emulation --job test --event push --branch main .github/workflows/ci.yml 2>&1"))
