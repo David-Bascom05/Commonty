@@ -716,60 +716,60 @@ def trigger.Request.Insts.CoreCmpEq : core.cmp.Eq trigger.Request := {
   assert_fields_are_eq := trigger.Request.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
-/-- [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::Where}::clone]:
+/-- [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::RunsOn}::clone]:
     Source: 'core/ci/core/src/trigger.rs', lines 42:9-42:14
     Visibility: public -/
-def trigger.Where.Insts.CoreCloneClone.clone
-  (self : trigger.Where) : Result trigger.Where := do
+def trigger.RunsOn.Insts.CoreCloneClone.clone
+  (self : trigger.RunsOn) : Result trigger.RunsOn := do
   ok self
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::Where}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::RunsOn}]
     Source: 'core/ci/core/src/trigger.rs', lines 42:9-42:14 -/
 @[reducible]
-def trigger.Where.Insts.CoreCloneClone : core.clone.Clone trigger.Where := {
-  clone := trigger.Where.Insts.CoreCloneClone.clone
+def trigger.RunsOn.Insts.CoreCloneClone : core.clone.Clone trigger.RunsOn := {
+  clone := trigger.RunsOn.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::Copy for commonty_ci_core::trigger::Where}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::Copy for commonty_ci_core::trigger::RunsOn}]
     Source: 'core/ci/core/src/trigger.rs', lines 42:16-42:20 -/
 @[reducible]
-def trigger.Where.Insts.CoreMarkerCopy : core.marker.Copy trigger.Where := {
-  cloneInst := trigger.Where.Insts.CoreCloneClone
+def trigger.RunsOn.Insts.CoreMarkerCopy : core.marker.Copy trigger.RunsOn := {
+  cloneInst := trigger.RunsOn.Insts.CoreCloneClone
 }
 
-/-- [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::Where> for commonty_ci_core::trigger::Where}::eq]:
+/-- [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::RunsOn> for commonty_ci_core::trigger::RunsOn}::eq]:
     Source: 'core/ci/core/src/trigger.rs', lines 42:22-42:31
     Visibility: public -/
-def trigger.Where.Insts.CoreCmpPartialEqWhere.eq
-  (self : trigger.Where) (other : trigger.Where) : Result Bool := do
+def trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn.eq
+  (self : trigger.RunsOn) (other : trigger.RunsOn) : Result Bool := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   ok (self1 = other1)
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::Where> for commonty_ci_core::trigger::Where}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::RunsOn> for commonty_ci_core::trigger::RunsOn}]
     Source: 'core/ci/core/src/trigger.rs', lines 42:22-42:31 -/
 @[reducible]
-impl_def trigger.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq
-  trigger.Where trigger.Where := {
-  eq := trigger.Where.Insts.CoreCmpPartialEqWhere.eq
+impl_def trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn : core.cmp.PartialEq
+  trigger.RunsOn trigger.RunsOn := {
+  eq := trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    trigger.Where.Insts.CoreCmpPartialEqWhere
+    trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn
 }
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::StructuralPartialEq for commonty_ci_core::trigger::Where}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::StructuralPartialEq for commonty_ci_core::trigger::RunsOn}]
     Source: 'core/ci/core/src/trigger.rs', lines 42:22-42:31 -/
 @[reducible]
-def trigger.Where.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq trigger.Where := {
+def trigger.RunsOn.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq trigger.RunsOn := {
 }
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::Where}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::RunsOn}]
     Source: 'core/ci/core/src/trigger.rs', lines 42:33-42:35 -/
 @[reducible]
-impl_def trigger.Where.Insts.CoreCmpEq : core.cmp.Eq trigger.Where := {
-  partialEqInst := trigger.Where.Insts.CoreCmpPartialEqWhere
+impl_def trigger.RunsOn.Insts.CoreCmpEq : core.cmp.Eq trigger.RunsOn := {
+  partialEqInst := trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn
   assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
-    trigger.Where.Insts.CoreCmpEq
+    trigger.RunsOn.Insts.CoreCmpEq
 }
 
 /-- [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::Secrets}::clone]:
@@ -830,81 +830,86 @@ impl_def trigger.Secrets.Insts.CoreCmpEq : core.cmp.Eq trigger.Secrets := {
     trigger.Secrets.Insts.CoreCmpEq
 }
 
-/-- [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::Decision}::clone]:
+/-- [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::TriggerDecision}::clone]:
     Source: 'core/ci/core/src/trigger.rs', lines 58:9-58:14
     Visibility: public -/
-def trigger.Decision.Insts.CoreCloneClone.clone
-  (self : trigger.Decision) : Result trigger.Decision := do
+def trigger.TriggerDecision.Insts.CoreCloneClone.clone
+  (self : trigger.TriggerDecision) : Result trigger.TriggerDecision := do
   ok self
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::Decision}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::clone::Clone for commonty_ci_core::trigger::TriggerDecision}]
     Source: 'core/ci/core/src/trigger.rs', lines 58:9-58:14 -/
 @[reducible]
-def trigger.Decision.Insts.CoreCloneClone : core.clone.Clone trigger.Decision
-  := {
-  clone := trigger.Decision.Insts.CoreCloneClone.clone
+def trigger.TriggerDecision.Insts.CoreCloneClone : core.clone.Clone
+  trigger.TriggerDecision := {
+  clone := trigger.TriggerDecision.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::Copy for commonty_ci_core::trigger::Decision}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::Copy for commonty_ci_core::trigger::TriggerDecision}]
     Source: 'core/ci/core/src/trigger.rs', lines 58:16-58:20 -/
 @[reducible]
-def trigger.Decision.Insts.CoreMarkerCopy : core.marker.Copy trigger.Decision
-  := {
-  cloneInst := trigger.Decision.Insts.CoreCloneClone
+def trigger.TriggerDecision.Insts.CoreMarkerCopy : core.marker.Copy
+  trigger.TriggerDecision := {
+  cloneInst := trigger.TriggerDecision.Insts.CoreCloneClone
 }
 
-/-- [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::Decision> for commonty_ci_core::trigger::Decision}::eq]:
+/-- [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::TriggerDecision> for commonty_ci_core::trigger::TriggerDecision}::eq]:
     Source: 'core/ci/core/src/trigger.rs', lines 58:22-58:31
     Visibility: public -/
-def trigger.Decision.Insts.CoreCmpPartialEqDecision.eq
-  (self : trigger.Decision) (other : trigger.Decision) : Result Bool := do
+def trigger.TriggerDecision.Insts.CoreCmpPartialEqTriggerDecision.eq
+  (self : trigger.TriggerDecision) (other : trigger.TriggerDecision) :
+  Result Bool
+  := do
   let self1 := read_discriminant self
   let other1 := read_discriminant other
   if self1 = other1
   then
     match self with
-    | trigger.Decision.Wait => ok true
-    | trigger.Decision.Run __self_0 __self_1 =>
+    | trigger.TriggerDecision.Wait => ok true
+    | trigger.TriggerDecision.Run __self_0 __self_1 =>
       match other with
-      | trigger.Decision.Wait => ok true
-      | trigger.Decision.Run __arg1_0 __arg1_1 =>
+      | trigger.TriggerDecision.Wait => ok true
+      | trigger.TriggerDecision.Run __arg1_0 __arg1_1 =>
         let b ←
-          trigger.Where.Insts.CoreCmpPartialEqWhere.eq __self_0 __arg1_0
+          trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn.eq __self_0 __arg1_0
         if b
         then trigger.Secrets.Insts.CoreCmpPartialEqSecrets.eq __self_1 __arg1_1
         else ok false
   else ok false
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::Decision> for commonty_ci_core::trigger::Decision}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::PartialEq<commonty_ci_core::trigger::TriggerDecision> for commonty_ci_core::trigger::TriggerDecision}]
     Source: 'core/ci/core/src/trigger.rs', lines 58:22-58:31 -/
 @[reducible]
-impl_def trigger.Decision.Insts.CoreCmpPartialEqDecision : core.cmp.PartialEq
-  trigger.Decision trigger.Decision := {
-  eq := trigger.Decision.Insts.CoreCmpPartialEqDecision.eq
+impl_def trigger.TriggerDecision.Insts.CoreCmpPartialEqTriggerDecision :
+  core.cmp.PartialEq trigger.TriggerDecision trigger.TriggerDecision := {
+  eq := trigger.TriggerDecision.Insts.CoreCmpPartialEqTriggerDecision.eq
   ne := core.cmp.PartialEq.ne.trait_default
-    trigger.Decision.Insts.CoreCmpPartialEqDecision
+    trigger.TriggerDecision.Insts.CoreCmpPartialEqTriggerDecision
 }
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::StructuralPartialEq for commonty_ci_core::trigger::Decision}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::marker::StructuralPartialEq for commonty_ci_core::trigger::TriggerDecision}]
     Source: 'core/ci/core/src/trigger.rs', lines 58:22-58:31 -/
 @[reducible]
-def trigger.Decision.Insts.CoreMarkerStructuralPartialEq :
-  core.marker.StructuralPartialEq trigger.Decision := {
+def trigger.TriggerDecision.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq trigger.TriggerDecision := {
 }
 
-/-- [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::Decision}::assert_fields_are_eq]:
+/-- [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::TriggerDecision}::assert_fields_are_eq]:
     Source: 'core/ci/core/src/trigger.rs', lines 58:33-58:35
     Visibility: public -/
-def trigger.Decision.Insts.CoreCmpEq.assert_fields_are_eq
-  (self : trigger.Decision) : Result Unit := do
+def trigger.TriggerDecision.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : trigger.TriggerDecision) : Result Unit := do
   ok ()
 
-/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::Decision}]
+/-- Trait implementation: [commonty_ci_core::trigger::{impl core::cmp::Eq for commonty_ci_core::trigger::TriggerDecision}]
     Source: 'core/ci/core/src/trigger.rs', lines 58:33-58:35 -/
 @[reducible]
-def trigger.Decision.Insts.CoreCmpEq : core.cmp.Eq trigger.Decision := {
-  partialEqInst := trigger.Decision.Insts.CoreCmpPartialEqDecision
-  assert_fields_are_eq := trigger.Decision.Insts.CoreCmpEq.assert_fields_are_eq
+def trigger.TriggerDecision.Insts.CoreCmpEq : core.cmp.Eq
+  trigger.TriggerDecision := {
+  partialEqInst :=
+    trigger.TriggerDecision.Insts.CoreCmpPartialEqTriggerDecision
+  assert_fields_are_eq :=
+    trigger.TriggerDecision.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
 /-- [commonty_ci_core::trigger::outsider]:
@@ -939,7 +944,7 @@ def trigger.home (r : trigger.Request) : Result Bool := do
 def trigger.decide_from
   (stranger : Bool) (approved : Bool) (home : Bool) (uses_secrets : Bool)
   (mode : trigger.SecretMode) :
-  Result trigger.Decision
+  Result trigger.TriggerDecision
   := do
   if stranger
   then
@@ -947,47 +952,47 @@ def trigger.decide_from
     then
       let place ←
         if home
-        then ok trigger.Where.OwnerHardware
-        else ok trigger.Where.AnyBox
+        then ok trigger.RunsOn.OwnerHardware
+        else ok trigger.RunsOn.AnyBox
       if uses_secrets
       then
         if stranger
-        then ok (trigger.Decision.Run place trigger.Secrets.None)
+        then ok (trigger.TriggerDecision.Run place trigger.Secrets.None)
         else
           match mode with
           | trigger.SecretMode.Broker =>
-            ok (trigger.Decision.Run place trigger.Secrets.Broker)
+            ok (trigger.TriggerDecision.Run place trigger.Secrets.Broker)
           | trigger.SecretMode.OwnerHardware =>
-            ok (trigger.Decision.Run trigger.Where.OwnerHardware
+            ok (trigger.TriggerDecision.Run trigger.RunsOn.OwnerHardware
               trigger.Secrets.OwnerHardware)
           | trigger.SecretMode.Unrestricted =>
-            ok (trigger.Decision.Run place trigger.Secrets.Unrestricted)
-      else ok (trigger.Decision.Run place trigger.Secrets.None)
-    else ok trigger.Decision.Wait
+            ok (trigger.TriggerDecision.Run place trigger.Secrets.Unrestricted)
+      else ok (trigger.TriggerDecision.Run place trigger.Secrets.None)
+    else ok trigger.TriggerDecision.Wait
   else
     let place ←
       if home
-      then ok trigger.Where.OwnerHardware
-      else ok trigger.Where.AnyBox
+      then ok trigger.RunsOn.OwnerHardware
+      else ok trigger.RunsOn.AnyBox
     if uses_secrets
     then
       if stranger
-      then ok (trigger.Decision.Run place trigger.Secrets.None)
+      then ok (trigger.TriggerDecision.Run place trigger.Secrets.None)
       else
         match mode with
         | trigger.SecretMode.Broker =>
-          ok (trigger.Decision.Run place trigger.Secrets.Broker)
+          ok (trigger.TriggerDecision.Run place trigger.Secrets.Broker)
         | trigger.SecretMode.OwnerHardware =>
-          ok (trigger.Decision.Run trigger.Where.OwnerHardware
+          ok (trigger.TriggerDecision.Run trigger.RunsOn.OwnerHardware
             trigger.Secrets.OwnerHardware)
         | trigger.SecretMode.Unrestricted =>
-          ok (trigger.Decision.Run place trigger.Secrets.Unrestricted)
-    else ok (trigger.Decision.Run place trigger.Secrets.None)
+          ok (trigger.TriggerDecision.Run place trigger.Secrets.Unrestricted)
+    else ok (trigger.TriggerDecision.Run place trigger.Secrets.None)
 
 /-- [commonty_ci_core::trigger::decide]:
     Source: 'core/ci/core/src/trigger.rs', lines 94:0-96:1
     Visibility: public -/
-def trigger.decide (r : trigger.Request) : Result trigger.Decision := do
+def trigger.decide (r : trigger.Request) : Result trigger.TriggerDecision := do
   let b ← trigger.outsider r
   let b1 ← trigger.home r
   trigger.decide_from b r.approved b1 r.uses_secrets r.mode
@@ -996,12 +1001,12 @@ def trigger.decide (r : trigger.Request) : Result trigger.Decision := do
     Source: 'core/ci/core/src/trigger.rs', lines 99:0-113:1
     Visibility: public -/
 def trigger.placement
-  (r : trigger.Request) (place : trigger.Where) (secrets : trigger.Secrets) :
+  (r : trigger.Request) (place : trigger.RunsOn) (secrets : trigger.Secrets) :
   Result Placement
   := do
   let b ←
-    trigger.Where.Insts.CoreCmpPartialEqWhere.eq place
-      trigger.Where.OwnerHardware
+    trigger.RunsOn.Insts.CoreCmpPartialEqRunsOn.eq place
+      trigger.RunsOn.OwnerHardware
   let b1 ← trigger.outsider r
   let m ←
     match secrets with
@@ -1026,10 +1031,10 @@ def trigger.placement
     Source: 'core/ci/core/src/trigger.rs', lines 116:0-121:1
     Visibility: public -/
 def trigger.consistent (r : trigger.Request) : Result Bool := do
-  let d ← trigger.decide r
-  match d with
-  | trigger.Decision.Wait => ok true
-  | trigger.Decision.Run place secrets =>
+  let td ← trigger.decide r
+  match td with
+  | trigger.TriggerDecision.Wait => ok true
+  | trigger.TriggerDecision.Run place secrets =>
     let p ← trigger.placement r place secrets
     allowed p
 

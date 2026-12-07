@@ -106,13 +106,13 @@ structure trigger.Request where
   own_devices_only : Bool
   allowance_left : Bool
 
-/-- [commonty_ci_core::trigger::Where]
+/-- [commonty_ci_core::trigger::RunsOn]
     Source: 'core/ci/core/src/trigger.rs', lines 44:0-47:1
     Visibility: public -/
 @[discriminant isize]
-inductive trigger.Where where
-| AnyBox : trigger.Where
-| OwnerHardware : trigger.Where
+inductive trigger.RunsOn where
+| AnyBox : trigger.RunsOn
+| OwnerHardware : trigger.RunsOn
 
 /-- [commonty_ci_core::trigger::Secrets]
     Source: 'core/ci/core/src/trigger.rs', lines 51:0-56:1
@@ -124,12 +124,12 @@ inductive trigger.Secrets where
 | OwnerHardware : trigger.Secrets
 | Unrestricted : trigger.Secrets
 
-/-- [commonty_ci_core::trigger::Decision]
+/-- [commonty_ci_core::trigger::TriggerDecision]
     Source: 'core/ci/core/src/trigger.rs', lines 60:0-64:1
     Visibility: public -/
 @[discriminant isize]
-inductive trigger.Decision where
-| Wait : trigger.Decision
-| Run : trigger.Where → trigger.Secrets → trigger.Decision
+inductive trigger.TriggerDecision where
+| Wait : trigger.TriggerDecision
+| Run : trigger.RunsOn → trigger.Secrets → trigger.TriggerDecision
 
 end CICore
