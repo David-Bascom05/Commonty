@@ -631,8 +631,19 @@ mod tests {
         keys
     }
 
+    // the live storage Worker is never asked: its signed box list would add
+    // the fleet's real boxes to the device under test
     fn device(dir: &Path) -> Device {
-        Device::with_store(dir, Box::new(FileStore::new(dir.join("keys"))))
+        let mut cfg = Config::from_fleet();
+        cfg.storage_url = None;
+        cfg.storage_key = None;
+        Device::with_parts(
+            dir,
+            Box::new(FileStore::new(dir.join("keys"))),
+            cfg,
+            commonty_app_authn::security_key(),
+            commonty_app_authn::native_passkey(),
+        )
     }
 
     #[test]

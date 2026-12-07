@@ -88,12 +88,12 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 The one-off commands and deploy scripts that made these go once apply
 covers them.
 
-The control-plane implementation adds a Worker and per-fleet SQLite Durable
-Object, declared through this same configuration/apply path. Its credentials
-remain in Cloudflare, with separate scopes for scheduling, routing and fleet
-provisioning. See [control-plane-protocol.md](control-plane-protocol.md) for
-authority, persistence, traffic budgets and outage behavior. It is not yet
-one of the deployed entries above.
+The control Worker (commonty-control, control.commonty.org) and its per-fleet
+SQLite Durable Object place services and public CI and keep the registry of
+members' boxes. It reads the users Worker's public signed names log over a
+one-way service binding; the users Worker has no binding to it. Its signing
+seed is a Worker secret. See [control-plane-protocol.md](control-plane-protocol.md)
+for authority, persistence, traffic budgets and outage behavior.
 
 ## Not in it
 

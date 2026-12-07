@@ -396,8 +396,27 @@ mod tests {
             use std::io::{Read, Write};
             for _ in 0..n {
                 let (mut s, _) = l.accept().unwrap();
+                // the whole request read before closing: Windows resets a
+                // connection closed with bytes unread, and the client then
+                // sees no answer
+                let mut req = Vec::new();
                 let mut buf = [0u8; 4096];
-                let _ = s.read(&mut buf);
+                loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    req.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&req).to_lowercase();
+                    let whole = text.find("\r\n\r\n").is_some_and(|end| {
+                        let len = text
+                            .lines()
+                            .find_map(|h| h.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        req.len() >= end + 4 + len
+                    });
+                    if n == 0 || whole {
+                        break;
+                    }
+                }
                 let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
                 s.write_all(head.as_bytes()).unwrap();
                 s.write_all(body.as_bytes()).unwrap();

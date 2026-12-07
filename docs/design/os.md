@@ -405,20 +405,18 @@ any box does.
 
 - A member adds their own box from the app ("Add a box"). Nothing waits on an
   admin.
-- The box registers with the boxes Worker with its public keys and opaque
-  name, proving current membership without exposing its account. Its owner
-  keeps a sealed "this box is mine" record. A separate ownership record is
-  encrypted for current admins, so they can identify an owner and group
-  their boxes for abuse investigations; the backend cannot read it
+- The box connects outward to the control Worker and asks for a code, which
+  it shows on its screen. The member enters that code in the app, which
+  shows it back; one of the member's devices signs the request, and the
+  Worker checks it against the names log. Nothing reaches the box from
+  outside: there is no server on the box to pair with.
+- The Worker keeps the box's key, a key the owner's app made to control
+  that box, and the ownership record sealed to each current admin, never the
+  account. The owner keeps a sealed "this box is mine" record
   ([accounts.md](accounts.md), Ownership and moderation).
-- The registration proof binds that encrypted record to the actual member,
-  the box and the registration: no invented account, framing another member,
-  replay or new label to evade the member's history. This protocol must be
-  specified and reviewed before registration is enabled; encryption alone
-  does not provide that proof or protect live traffic metadata.
 - The app writes the installer stick. The member boots the machine from it,
-  confirms on the machine's screen which disks are erased, and the app
-  confirms the box by a code both show.
+  confirms on the machine's screen which disks are erased, and adds it by
+  the code both show.
 - An admin can remove any box without first identifying its owner, and any
   current admin can identify the owner when investigating abuse.
 - Joining the fleet by bringing a qualifying box, without an invite, comes
@@ -599,18 +597,15 @@ To be modelled in Lean, like storage's and git's rules:
    alerts admins; healthy updated boxes roll back only on an admin order.
    Only an urgent release or explicit rollback bypasses the day-long waves.
 7. No secret meant for one box opens on another.
-8. Ownership records are readable only by the owner and authorized admins;
-   outsiders cannot frame an account or evade grouping by changing labels.
-   State separately what stored transcripts and live metadata reveal
-   (accounts.md, Ownership and moderation); do not claim perfect anonymity.
+8. Ownership records are readable only by the owner and current admins; a
+   record not signed by one of the named account's devices is found out by
+   the admins who open it. Live traffic is not in scope (accounts.md,
+   Ownership and moderation).
 
 ### Open
 
 - The minimum hardware for joining.
 - Joining the fleet by hardware: what counts as a qualifying box.
-- The ownership-registration proof and protection against live traffic
-  correlation, admin-key distribution and revocation, and freshness during
-  partitions. These are protocol work, not settled implementations.
 - The exact signed rollback format, persistent-format compatibility checks
   and rollout health/cohort rules. The product behavior above is settled.
 
@@ -626,9 +621,9 @@ design built when only a part works.
    permissions together. Test an actual download after ban, refused uploads
    and jobs, repair during export, expiry, an extension racing cleanup, stale
    replicas and restart. Update the affected Lean models and extracted proofs.
-3. Ownership and joining: specify the privacy and attribution protocol first,
-   including admin key lifecycle and live metadata. Verify against false
-   attribution, replay and history evasion before exposing real enrollment.
+3. Ownership and joining: the code shown on both screens, the device-signed
+   record sealed to each current admin, re-sealing when admins change, and
+   removal of a box whose record does not check out.
 4. Shared images, local facts and lifecycle: install, boot, enroll, update and
    roll back without rebuilding per box; test immediate disconnection on
    departure and ban, and no-login configuration. Connect CI controls when
