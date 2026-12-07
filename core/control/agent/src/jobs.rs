@@ -9,6 +9,20 @@ use std::{path::Path, sync::Arc};
 
 const EXECUTOR: &str = "/run/current-system/sw/bin/commonty-ci-executor";
 
+/// The images this box made ready (`images.json` beside its target key):
+/// SHA-256 to name. Only those whose name is a SHA-256 count
+fn ready_images() -> std::collections::BTreeMap<String, String> {
+    let read: std::collections::BTreeMap<String, serde_json::Value> =
+        std::fs::read(Path::new(super::enrollment::CI_INSTALLED).join("images.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+    read.into_iter()
+        .filter(|(h, _)| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+        .map(|(h, v)| (h, v["name"].as_str().unwrap_or_default().to_string()))
+        .collect()
+}
+
 fn store(config: &Config, space: &str) -> Result<commonty_storage::boxes::Scoped, String> {
     let space: [u8; 32] = hex::decode(space).ok().and_then(|v| v.try_into().ok()).ok_or("space encoding")?;
     let dir = commonty_storage::boxes::DirStore::open(Path::new(&config.storage_dir)).map_err(|e| e.to_string())?;
@@ -39,11 +53,13 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     publish(config, journal, &journal_path.with_file_name("ci-transport.json"), key, &mut exec)?;
     let waiting: Vec<JobNotice> =
         serde_json::from_str(&super::enrollment::call(config, "job-take", "null".into(), key)?).map_err(|e| e.to_string())?;
+    let ready: std::collections::BTreeSet<String> = ready_images().into_keys().collect();
     for notice in waiting.into_iter().take(4) {
         if running.iter().any(|r| r.notice.job == notice.job) {
             continue;
         }
-        match store(config, &notice.space).and_then(|s| private::start(&notice, &s, &mut exec)) {
+        match store(config, &notice.space).and_then(|s| private::start(&notice, &s, &mut exec, Some(&ready))) {
+            Err(e) if e == private::IMAGE_NOT_READY => continue,
             Ok(r) => {
                 report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 })?;
                 running.push(r);
@@ -93,12 +109,14 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
         signature: String::new(),
     };
     t.signature = hex::encode(key.sign(&t.bytes()?).to_bytes());
-    let images: Vec<String> = config
-        .capabilities
-        .iter()
-        .filter_map(|c| c.strip_prefix("ci-image:").map(str::to_string))
-        .collect();
-    let payload = serde_json::json!({ "info": t, "images": images }).to_string();
+    // the images ready here, by name (the app picks one by the job's runs-on)
+    let named: std::collections::BTreeMap<String, String> =
+        ready_images().into_iter().map(|(hash, name)| (name, hash)).collect();
+    let mut images: Vec<String> = named.values().cloned().collect();
+    images.extend(config.capabilities.iter().filter_map(|c| c.strip_prefix("ci-image:").map(str::to_string)));
+    images.sort();
+    images.dedup();
+    let payload = serde_json::json!({ "info": t, "images": images, "named": named }).to_string();
     let now = super::now()?;
     let last: Option<(String, u64)> = std::fs::read(sent).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some((was, at)) = last {

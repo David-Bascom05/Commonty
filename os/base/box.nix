@@ -101,6 +101,43 @@
                 named = [ ];
               };
             };
+            # runs CI jobs once its facts say how much it gives them, and it
+            # reports to the controller (private jobs come through it):
+            # docs/design/ci.md, Runner images and Carrying a private job
+            commonty.ci = lib.mkIf (controls && facts ? ci) (
+              let
+                gib = 1024 * 1024 * 1024;
+                # the box's own key replaces these once its agent wrote it
+                unset = lib.fixedWidthString 64 "0" "";
+              in
+              {
+                enable = true;
+                settings = {
+                  target_key = unset;
+                  start_pins = {
+                    fleet = fleet.usersOwner;
+                    controller = fleet.controlKey;
+                    controller_epoch = fleet.controlEpoch;
+                    target = unset;
+                  };
+                };
+                installed = {
+                  images = { };
+                  host_os = "Linux";
+                  host_architecture = "X86_64";
+                  apple_hardware = false;
+                  maximum_cpu_millis = 1000 * facts.ci.cpus;
+                  maximum_memory_bytes = facts.ci.memoryGiB * gib;
+                  maximum_scratch_bytes = facts.ci.scratchGiB * gib;
+                };
+                images = {
+                  build = facts.ci.images;
+                  revision = inputs.self.rev or null;
+                  cpus = facts.ci.buildCpus or 1;
+                  memoryGiB = facts.ci.buildMemoryGiB or 3;
+                };
+              }
+            );
             commonty.mail = lib.mkIf mails {
               enable = true;
               accountsFile = config.sops.secrets.mail-accounts.path;

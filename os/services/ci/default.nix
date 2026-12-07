@@ -10,12 +10,14 @@ let
     systemctl = "${pkgs.systemd}/bin/systemctl";
     executable = lib.getExe cfg.package;
     user = "commonty-ci";
+    installed_dir = cfg.images.installedDir;
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";
     };
   }));
 in {
+  imports = [ ./images.nix ];
   options.commonty.ci = {
     enable = lib.mkEnableOption "the installed isolated CI job adapter";
     package = lib.mkOption { type = lib.types.package; default = pkgs.callPackage ../../../core/ci/package.nix { }; };

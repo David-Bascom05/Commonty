@@ -59,7 +59,7 @@ fn private_run(notice: &str, store: &str) -> Result<(), String> {
     let dir = commonty_storage::boxes::DirStore::create(std::path::Path::new(store)).map_err(|e| e.to_string())?;
     let scoped = commonty_storage::boxes::Scoped::new(std::sync::Arc::new(dir), &space);
     let mut exec = Installed(std::env::var("COMMONTY_CI_EXECUTOR").unwrap_or_else(|_| "/run/current-system/sw/bin/commonty-ci-executor".into()));
-    let running = private::start(&notice, &scoped, &mut exec)?;
+    let running = private::start(&notice, &scoped, &mut exec, None)?;
     for _ in 0..720 {
         if let Some(report) = private::poll(&running, &scoped, &mut exec)? {
             println!("{}", serde_json::to_string(&report).map_err(|e| e.to_string())?);

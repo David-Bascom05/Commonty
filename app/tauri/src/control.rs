@@ -421,8 +421,7 @@ impl Device {
             .map_err(|e| e.to_string())?;
         let info: commonty_ci_client::transport::TransportInfo =
             serde_json::from_value(transport["info"].clone()).map_err(|e| e.to_string())?;
-        let image = transport["images"].as_array().and_then(|i| i.first()).and_then(|i| i.as_str())
-            .ok_or("the box has no CI image")?.to_string();
+
         // the repository at the branch's tip, from this device's mirror
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
         let local = crate::git::local(&self.dir.join("git"), &me);
@@ -437,6 +436,13 @@ impl Device {
             Ok(o.stdout)
         };
         let workflow_bytes = git(&["show", &format!("{revision}:{workflow}")])?;
+        // the image the job's runs-on names, as the box has it ready
+        let parsed = commonty_ci_workflow::workflow::parse(workflow, &workflow_bytes)?;
+        let job = parsed.jobs.iter().find(|j| j.id == job_name).ok_or("no such job in the workflow")?;
+        let all = commonty_ci_workflow::images::builtin();
+        let wanted = commonty_ci_workflow::images::pick(&all, &job.runs_on).ok_or("no runner image answers the job's runs-on")?;
+        let image = transport["named"][wanted.name.as_str()].as_str()
+            .ok_or_else(|| format!("the box has no {} image ready yet", wanted.name))?.to_string();
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let bundle_path = tmp.join(format!("{}.bundle", std::process::id()));
