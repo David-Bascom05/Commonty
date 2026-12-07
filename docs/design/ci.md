@@ -458,18 +458,23 @@ storage; the control Worker carries only small signed notices naming them.
 
 Bytes, in the owner's space on the owner's boxes, as public Git large files
 are kept (parts of 16 MB, each named by its BLAKE3, the whole by its
-SHA-256): `ci/jobs/<sha256>.<parts>.<i>.<part blake3>`. The app writes:
+SHA-256): `ci/objects/<sha256>.<parts>.<i>.<part blake3>`
+(`commonty_ci_client::objects`). The app writes:
 
-- the delivery: `commonty_ci_client::transport::seal(Delivery, ...)`, sealed
-  to the box's CI transport key (so only that box opens it), carrying the
-  manifest, the owner's start evidence (permit signed with the box's owner
-  key, operation `owner-direct`), the source and output keys and secrets;
+- the delivery: `commonty_ci_client::private::Deliveries`, the assignment
+  (identifiers only) and two `transport::seal(Delivery, ...)`s sealed to the
+  box's CI transport key (so only that box opens them): one to stage the
+  job, one to start it, each with the owner's start evidence (a permit signed
+  with the box's owner key, operation `owner-direct`, standing
+  `PERMIT_SECONDS`), the manifest, the source and output keys and secrets
+  (`private::prepare`);
 - the source: the repository at the commit as a git bundle,
   `commonty_ci_client::blob::seal`ed with the delivery's source key.
 
 The box writes what the attempt made the same way, sealed with the
-delivery's output key, under `ci/results/<sha256>...` in the owner's space on
-itself. The app reads them, opens them, and stores the run's logs and
+delivery's output key (`result`, `log`, `artifacts`), in the owner's space on
+itself (`commonty-control-agent`'s private jobs; `private-run` does one
+without the controller). The app opens them with `private::open_results`. The app reads them, opens them, and stores the run's logs and
 artifacts (`commonty_git::ci::store`, Logs above).
 
 Notices, through the control Worker (`POST /v2/client`, each a signed
@@ -482,8 +487,9 @@ JobNotice  { job: 64 hex (the job's id), box_key, delivery: ObjectRef,
 JobReport  { job, state: "staged" | "running" | "candidate" | "failed",
              outputs: [{ name, object: ObjectRef }], at: u64 }
 
-ci-transport  box key    payload: TransportInfo (the box's CI key, signed by
-                         the box) -> kept for the box's owner
+ci-transport  box key    payload: { info: TransportInfo (the box's CI key,
+                         signed by the box), images: [CI image hashes] }
+                         -> kept for the box's owner
 job-send      owner key  payload: JobNotice -> queued for that box (at most
                          16 waiting, a day each); refused unless the subject
                          is the box's owner key and the box is active
