@@ -4,8 +4,10 @@
 # from the other end.
 #
 # From the wrapper: BOX, ALERTS, PCR_BANK; TUNNEL_READY where the box has a
-# tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where no
-# other box stores with it, RESTARTS (how many in an hour is "keeps
+# tunnel, STORAGE=1 where it keeps the owner's files, STORAGE_ALONE=1 where its
+# settings name no other box storing with it, STORAGE_PEERS the program that
+# lists the storing boxes the storage Worker signed (asked when
+# STORAGE_ALONE=1), RESTARTS (how many in an hour is "keeps
 # restarting"), SHED (a file: each service that may be shed, and what covers
 # it while it is down).
 dir=/boot/commonty/unlock
@@ -43,6 +45,19 @@ restarting() {
     END {for (u in last) if (last[u] - first[u] >= most) printf "%s ", u}' "$kept"
 }
 
+# Whether this box is the only one storing: it has no peers in its own
+# settings, and the storage Worker names no other box in entries signed with
+# its key (STORAGE_PEERS, `commonty-storage-box peers`, checks each). Anything
+# that cannot be checked counts as alone: the alert stays rather than hides
+alone() {
+  local names
+  [ "${STORAGE_ALONE:-}" = 1 ] || return 1
+  [ -n "${STORAGE_PEERS:-}" ] || return 0
+  names=$("$STORAGE_PEERS" peers 2>/dev/null) || return 0
+  [ -n "$names" ] || return 0
+  ! grep -qvxF -- "$BOX" <<<"$names"
+}
+
 # The piece server's last repair round: stripes that cannot be rebuilt until
 # boxes return, and missing pieces with nowhere to go
 storage() {
@@ -52,7 +67,9 @@ storage() {
   room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
   local wrong=
   # never well while it is the only copy: the open check is mailed again each day
-  [ "${STORAGE_ALONE:-}" != 1 ] || wrong+="ONE COPY ONLY: $BOX is the only box storing, no redundancy; losing it or its disk loses the files. "
+  if alone; then
+    wrong+="ONE COPY ONLY: $BOX is the only box storing, no redundancy; losing it or its disk loses the files. "
+  fi
   [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
   [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
