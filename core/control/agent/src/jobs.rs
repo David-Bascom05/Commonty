@@ -36,7 +36,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     let mut exec = super::Installed(EXECUTOR.into());
-    publish(config, journal, key, &mut exec)?;
+    publish(config, journal, &journal_path.with_file_name("ci-transport.json"), key, &mut exec)?;
     let waiting: Vec<JobNotice> =
         serde_json::from_str(&super::enrollment::call(config, "job-take", "null".into(), key)?).map_err(|e| e.to_string())?;
     for notice in waiting.into_iter().take(4) {
@@ -73,7 +73,9 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
 
 /// The box's CI transport record, signed with the box's key, for its owner's
 /// app to seal jobs to (with the CI images it has)
-fn publish(config: &Config, journal: &Journal, key: &SigningKey, exec: &mut impl private::Executor) -> Result<(), String> {
+/// Sent again only when it changes, or every ten minutes (the controller
+/// keeps the last)
+fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, exec: &mut impl private::Executor) -> Result<(), String> {
     let info = exec.call("transport-info", b"")?;
     let release = journal
         .releases
@@ -97,5 +99,13 @@ fn publish(config: &Config, journal: &Journal, key: &SigningKey, exec: &mut impl
         .filter_map(|c| c.strip_prefix("ci-image:").map(str::to_string))
         .collect();
     let payload = serde_json::json!({ "info": t, "images": images }).to_string();
-    super::enrollment::call(config, "ci-transport", payload, key).map(|_| ())
+    let now = super::now()?;
+    let last: Option<(String, u64)> = std::fs::read(sent).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    if let Some((was, at)) = last {
+        if was == payload && now < at.saturating_add(600) {
+            return Ok(());
+        }
+    }
+    super::enrollment::call(config, "ci-transport", payload.clone(), key)?;
+    commonty_control_agent::save_value(sent, &(payload, now))
 }
