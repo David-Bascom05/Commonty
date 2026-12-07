@@ -71,11 +71,22 @@ pub struct Grant {
     /// the audiences the workflow names (`with: audience:`); none: the
     /// default (the owner's address) only
     pub audiences: Vec<String>,
+    /// the job goes through the controller (a public job placed on any
+    /// box): its tokens need the controller to know it running
+    pub placed: bool,
     pub issued: u64,
     pub expires: u64,
     /// hex of 16 random bytes: the token's jti
     pub nonce: String,
     pub signature: String,
+}
+
+// a username or repository name: no `/`, `:` or anything that would make
+// a subject read differently
+fn name_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn plain(s: &str, most: usize) -> bool {
@@ -109,7 +120,7 @@ impl Claims {
             .iter()
             .all(|s| plain(s, 1024))
             && self.environment.as_deref().is_none_or(|e| !e.is_empty() && plain(e, 255) && !e.contains(':'))
-            && !self.repository.contains(':')
+            && self.repository.split_once('/').is_some_and(|(o, r)| name_ok(o) && name_ok(r))
             && !self.git_ref.contains(':')
     }
 
@@ -137,6 +148,15 @@ impl Grant {
         self.signature.clear();
         self.signature = hex::encode(device.sign(&self.message()?).to_bytes());
         Ok(self)
+    }
+
+    /// The grant's own id: the hash of its signed bytes and signature, so no
+    /// other grant (another account's with the same nonce) shares its record.
+    pub fn id(&self) -> Result<String, String> {
+        let mut h = Sha256::new();
+        h.update(self.message()?);
+        h.update(self.signature.as_bytes());
+        Ok(hex::encode(h.finalize()))
     }
 
     pub fn encode(&self) -> Result<String, String> {
@@ -192,21 +212,10 @@ pub fn verify(grant: &Grant, accounts: &Accounts, now: u64) -> Result<(), String
     Ok(())
 }
 
-/// Whether the job's grant may give another token: its job not ended nor
-/// the grant revoked, the audience one the workflow named, and under the
-/// count. `ended` is the controller's knowledge of the job (finished or
-/// cancelled) or its owner's revocation when the run was stored.
-pub fn redeemable(grant: &Grant, audience: Option<&str>, ended: bool, count: u64) -> Result<(), String> {
-    if ended {
-        return Err("the job has ended".into());
-    }
-    if count >= MOST_REDEMPTIONS {
-        return Err("this grant has given all its tokens".into());
-    }
+fn audience_declared(grant: &Grant, audience: Option<&str>) -> bool {
     match audience {
-        None => Ok(()),
-        Some(a) if a == default_audience(&grant.claims) || grant.audiences.iter().any(|x| x == a) => Ok(()),
-        Some(_) => Err("the workflow does not name that audience".into()),
+        None => true,
+        Some(a) => a == default_audience(&grant.claims) || grant.audiences.iter().any(|x| x == a),
     }
 }
 
@@ -218,8 +227,6 @@ pub fn redeemable(grant: &Grant, audience: Option<&str>, ended: bool, count: u64
 pub struct Use {
     pub account: String,
     pub job: String,
-    /// the controller placed the job (a public job): it must still know it
-    pub placed: bool,
     pub ended: bool,
     pub count: u64,
     pub expires: u64,
@@ -227,38 +234,62 @@ pub struct Use {
 
 impl Use {
     /// The row for a grant `verify` accepted, begun at `now`.
-    pub fn begin(grant: &Grant, placed: bool, now: u64) -> Use {
+    pub fn begin(grant: &Grant, now: u64) -> Use {
         Use {
             account: grant.account.clone(),
             job: grant.job.clone(),
-            placed,
             ended: false,
             count: 0,
             expires: grant.expires.min(now.saturating_add(LONGEST_GRANT)),
         }
     }
 
-    /// Ending: only for the grant's own account (the requester must speak
-    /// for `account`, checked by the caller against the names log).
-    pub fn end(&mut self, grant: &Grant, account: &str) -> Result<(), String> {
-        if self.account != grant.account || self.job != grant.job || account != self.account {
-            return Err("not this account's grant".into());
+    /// Ending: only the grant's own record, by a request speaking for its
+    /// account (checked by the caller against the names log).
+    pub fn end(&mut self, grant: &Grant) -> Result<(), String> {
+        if self.account != grant.account || self.job != grant.job {
+            return Err("not this grant's record".into());
         }
         self.ended = true;
         Ok(())
     }
 }
 
-/// Whether a grant `verify` accepted may give a token now. Fails closed: a
-/// grant never begun, ended, or whose placed job the controller no longer
-/// knows (`placed_ended` None: pruned) gives none.
-pub fn may_redeem(row: Option<&Use>, grant: &Grant, placed_ended: Option<bool>, audience: Option<&str>, now: u64) -> Result<(), String> {
-    let row = row.ok_or("this grant was never begun")?;
-    if row.account != grant.account || row.job != grant.job || row.expires <= now {
-        return Err("this grant does not match its record".into());
+/// Whether a grant may give a token now: commonty_ci_core::oidc::may_mint
+/// over what the controller knows. `verified` is `verify`'s answer;
+/// `scheduler` is the controller's placed job, if it knows it, and whether
+/// it ended. Whether the job goes through the controller is signed in the
+/// grant, so the order of begin and placement does not matter, and a placed
+/// job the controller no longer knows (pruned) gives nothing.
+pub fn may_redeem(verified: bool, row: Option<&Use>, grant: &Grant, scheduler: Option<bool>, audience: Option<&str>, now: u64) -> Result<(), String> {
+    let facts = commonty_ci_core::oidc::Facts {
+        grant_verified: verified,
+        begun: row.is_some(),
+        record_matches: row.is_some_and(|r| r.account == grant.account && r.job == grant.job),
+        unexpired: row.is_some_and(|r| r.expires > now) && grant.expires > now,
+        ended: row.is_none_or(|r| r.ended),
+        placed: grant.placed,
+        scheduler_knows: scheduler.is_some(),
+        scheduler_ended: scheduler == Some(true),
+        audience_declared: audience_declared(grant, audience),
+        under_limit: row.is_some_and(|r| r.count < MOST_REDEMPTIONS),
+    };
+    if commonty_ci_core::oidc::may_mint(facts) {
+        Ok(())
+    } else {
+        Err(if !facts.begun {
+            "this grant was never begun"
+        } else if facts.ended || (facts.placed && (!facts.scheduler_knows || facts.scheduler_ended)) {
+            "the job has ended"
+        } else if !facts.audience_declared {
+            "the workflow does not name that audience"
+        } else if !facts.under_limit {
+            "this grant has given all its tokens"
+        } else {
+            "this grant gives no token"
+        }
+        .into())
     }
-    let ended = row.ended || (row.placed && placed_ended != Some(false));
-    redeemable(grant, audience, ended, row.count)
 }
 
 pub fn default_audience(c: &Claims) -> String {
@@ -385,6 +416,7 @@ mod tests {
             claims: claims(),
             job: "e".repeat(64),
             audiences: vec!["sts.amazonaws.com".into()],
+            placed: false,
             issued: now,
             expires: now + 3600,
             nonce: "0".repeat(32),
@@ -410,19 +442,34 @@ mod tests {
         let mut odd = claims();
         odd.repository_owner = "lingyun".into();
         assert!(!odd.valid());
+        for bad in ["david/tool/x", "david/Tool", "david/", "david/tool:ref"] {
+            let mut c = claims();
+            c.repository = bad.into();
+            assert!(!c.valid(), "{bad}");
+        }
+        // grants with the same nonce from different accounts are different records
+        let mut other = g.clone();
+        other.account = hex::encode([8; 32]);
+        let other = other.sign(&SigningKey::from_bytes(&[9; 32])).unwrap();
+        assert_ne!(other.id().unwrap(), g.id().unwrap());
     }
 
     #[test]
     fn redemption_is_bounded() {
         let g = grant(1000);
-        redeemable(&g, Some("sts.amazonaws.com"), false, 0).unwrap();
-        redeemable(&g, None, false, 0).unwrap();
-        redeemable(&g, Some("https://git.commonty.org/david"), false, 0).unwrap();
+        let mut row = Use::begin(&g, 1000);
+        may_redeem(true, Some(&row), &g, None, Some("sts.amazonaws.com"), 1001).unwrap();
+        may_redeem(true, Some(&row), &g, None, None, 1001).unwrap();
+        may_redeem(true, Some(&row), &g, None, Some("https://git.commonty.org/david"), 1001).unwrap();
         // an audience the workflow did not name
-        assert!(redeemable(&g, Some("api://AzureADTokenExchange"), false, 0).is_err());
-        // after the job ended
-        assert!(redeemable(&g, None, true, 0).is_err());
-        assert!(redeemable(&g, None, false, MOST_REDEMPTIONS).is_err());
+        assert!(may_redeem(true, Some(&row), &g, None, Some("api://AzureADTokenExchange"), 1001).is_err());
+        // unverified, never begun, past its count, expired
+        assert!(may_redeem(false, Some(&row), &g, None, None, 1001).is_err());
+        assert!(may_redeem(true, None, &g, None, None, 1001).is_err());
+        row.count = MOST_REDEMPTIONS;
+        assert!(may_redeem(true, Some(&row), &g, None, None, 1001).is_err());
+        row.count = 0;
+        assert!(may_redeem(true, Some(&row), &g, None, None, g.expires).is_err());
         let mut bad = g.clone();
         bad.job = "nope".into();
         assert!(bad.sign(&SigningKey::from_bytes(&[9; 32])).unwrap().check(1001).is_err());
@@ -431,27 +478,40 @@ mod tests {
     #[test]
     fn only_begun_unended_grants_redeem() {
         let g = grant(1000);
-        assert!(may_redeem(None, &g, None, None, 1001).is_err());
-        let mut row = Use::begin(&g, false, 1000);
-        may_redeem(Some(&row), &g, None, None, 1001).unwrap();
-        // another account cannot end it
-        let other = hex::encode([8; 32]);
-        assert!(row.clone().end(&g, &other).is_err());
-        let mut forged = g.clone();
-        forged.account = other.clone();
-        assert!(row.clone().end(&forged, &other).is_err());
-        row.end(&g, &g.account).unwrap();
-        assert!(may_redeem(Some(&row), &g, None, None, 1001).is_err());
-        // a placed job: redeemable while the controller knows it running,
-        // never once it ended or was pruned
-        let placed = Use::begin(&g, true, 1000);
-        may_redeem(Some(&placed), &g, Some(false), None, 1001).unwrap();
-        assert!(may_redeem(Some(&placed), &g, Some(true), None, 1001).is_err());
-        assert!(may_redeem(Some(&placed), &g, None, None, 1001).is_err());
+        let mut row = Use::begin(&g, 1000);
+        // another grant (another account's) cannot end this record
+        let mut other = g.clone();
+        other.account = hex::encode([8; 32]);
+        assert!(row.clone().end(&other).is_err());
+        let mut other_job = g.clone();
+        other_job.job = "f".repeat(64);
+        assert!(row.clone().end(&other_job).is_err());
+        // a record for another job does not serve this grant
+        assert!(may_redeem(true, Some(&Use::begin(&other_job, 1000)), &g, None, None, 1001).is_err());
+        row.end(&g).unwrap();
+        assert!(may_redeem(true, Some(&row), &g, None, None, 1001).is_err());
         // the record outlives no grant
-        let long = Use::begin(&g, false, 0);
-        assert!(long.expires <= LONGEST_GRANT);
-        assert!(may_redeem(Some(&row), &g, None, None, g.expires).is_err());
+        assert!(Use::begin(&g, 0).expires <= LONGEST_GRANT);
+    }
+
+    #[test]
+    fn placed_jobs_whatever_the_order() {
+        let mut g = grant(1000);
+        g.placed = true;
+        let g = g.sign(&SigningKey::from_bytes(&[9; 32])).unwrap();
+        // begun before the controller placed it: no token until it does
+        let row = Use::begin(&g, 1000);
+        assert!(may_redeem(true, Some(&row), &g, None, None, 1001).is_err());
+        may_redeem(true, Some(&row), &g, Some(false), None, 1002).unwrap();
+        // begun after placement: the same
+        let late = Use::begin(&g, 1003);
+        may_redeem(true, Some(&late), &g, Some(false), None, 1004).unwrap();
+        // ended, then pruned: never again
+        assert!(may_redeem(true, Some(&late), &g, Some(true), None, 1005).is_err());
+        assert!(may_redeem(true, Some(&late), &g, None, None, 1006).is_err());
+        // an owner-direct job's grant does not need the controller to know it
+        let direct = grant(1000);
+        may_redeem(true, Some(&Use::begin(&direct, 1000)), &direct, None, None, 1001).unwrap();
     }
 
     #[test]

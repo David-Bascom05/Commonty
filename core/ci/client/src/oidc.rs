@@ -35,7 +35,7 @@ pub fn claims(context: &Context, environment: Option<&str>, public: bool) -> Cla
 /// Redeemable until `expires` (the job's longest run), by whoever holds it:
 /// it is delivered as the material ACTIONS_ID_TOKEN_REQUEST_TOKEN and
 /// follows the owner's secret mode.
-pub fn grant(account: [u8; 32], device: &SigningKey, claims: Claims, job: &str, audiences: Vec<String>, now: u64, expires: u64) -> Result<String, String> {
+pub fn grant(account: [u8; 32], device: &SigningKey, claims: Claims, job: &str, audiences: Vec<String>, placed: bool, now: u64, expires: u64) -> Result<String, String> {
     if !claims.valid() {
         return Err("the job's context does not make valid OIDC claims".into());
     }
@@ -47,6 +47,7 @@ pub fn grant(account: [u8; 32], device: &SigningKey, claims: Claims, job: &str, 
         claims,
         job: job.into(),
         audiences,
+        placed,
         issued: now,
         expires,
         nonce: hex::encode(nonce),
@@ -70,7 +71,7 @@ mod tests {
         let claims = claims(&c, Some("prod"), true);
         assert!(claims.valid());
         assert_eq!(claims.subject(), "repo:david/tool:environment:prod");
-        let text = grant([7; 32], &SigningKey::from_bytes(&[1; 32]), claims, &"e".repeat(64), vec![], 100, 200).unwrap();
+        let text = grant([7; 32], &SigningKey::from_bytes(&[1; 32]), claims, &"e".repeat(64), vec![], false, 100, 200).unwrap();
         let g = Grant::decode(&text).unwrap();
         g.check(150).unwrap();
         assert_eq!(g.claims.workflow_ref, "david/tool/.commonty/workflows/d.yml@refs/heads/main");

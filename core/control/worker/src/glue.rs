@@ -300,7 +300,7 @@ impl Controller {
     }
     /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
     /// the bearer token and `audience` in the query; GitHub's answer shape.
-    /// The grants' use (oidc::Use), by grant nonce, and the signed requests'
+    /// The grants' use (oidc::Use), by grant id (Grant::id), and the signed requests'
     /// nonces already taken.
     fn oidc_table(&self) -> Result<()> {
         let sql = self.state.storage().sql();
@@ -358,22 +358,23 @@ impl Controller {
             return Response::error(e, 403);
         }
         self.oidc_table()?;
-        let mut row = self.oidc_use(&grant.nonce)?;
-        let placed = self.placed_ended(&grant.job, now)?;
-        // the end is written down when first seen, so pruning cannot undo it
-        if let (Some(r), Some(true)) = (row.as_mut(), placed) {
+        let id = grant.id().map_err(fault)?;
+        let mut row = self.oidc_use(&id)?;
+        let scheduler = self.placed_ended(&grant.job, now)?;
+        // an end seen is written down, so pruning cannot undo it
+        if let (Some(r), true, Some(true)) = (row.as_mut(), grant.placed, scheduler) {
             if !r.ended {
                 r.ended = true;
-                self.oidc_put(&grant.nonce, r)?;
+                self.oidc_put(&id, r)?;
             }
         }
-        if let Err(e) = crate::oidc::may_redeem(row.as_ref(), &grant, placed, audience.as_deref(), now) {
+        if let Err(e) = crate::oidc::may_redeem(true, row.as_ref(), &grant, scheduler, audience.as_deref(), now) {
             return Response::error(e, 403);
         }
         let mut row = row.ok_or_else(|| fault("grant record"))?;
         let count = row.count;
         row.count += 1;
-        self.oidc_put(&grant.nonce, &row)?;
+        self.oidc_put(&id, &row)?;
         let issuer = crate::oidc::Issuer::from_secret(&self.env.secret("OIDC_KEY")?.to_string()).map_err(fault)?;
         match issuer.token(&grant, audience.as_deref(), count, now) {
             Ok(value) => Response::from_json(&serde_json::json!({ "count": count + 1, "value": value })),
@@ -406,28 +407,28 @@ impl Controller {
         self.oidc_table()?;
         let sql = self.state.storage().sql();
         let taken = sql
-            .exec("SELECT nonce AS value FROM oidc_requests WHERE nonce=?", Some(vec![request.nonce.clone().into()]))?
+            .exec("SELECT nonce AS value FROM oidc_requests WHERE nonce=?", Some(vec![format!("{}:{}", request.subject, request.nonce).into()]))?
             .to_array::<TextRow>()?;
         if !taken.is_empty() {
             return Response::error("request replayed", 409);
         }
         sql.exec(
             "INSERT INTO oidc_requests(nonce, expires) VALUES(?, ?)",
-            Some(vec![request.nonce.clone().into(), (request.expires as f64).into()]),
+            Some(vec![format!("{}:{}", request.subject, request.nonce).into(), (request.expires as f64).into()]),
         )?;
-        let existing = self.oidc_use(&grant.nonce)?;
+        let id = grant.id().map_err(fault)?;
+        let existing = self.oidc_use(&id)?;
         let row = if request.operation == "oidc-begin" {
             if existing.is_some() {
                 return Response::error("this grant was already begun", 409);
             }
-            let placed = self.placed_ended(&grant.job, now)?.is_some();
-            crate::oidc::Use::begin(&grant, placed, now)
+            crate::oidc::Use::begin(&grant, now)
         } else {
             let mut row = existing.ok_or_else(|| fault("this grant was never begun"))?;
-            row.end(&grant, &grant.account).map_err(fault)?;
+            row.end(&grant).map_err(fault)?;
             row
         };
-        self.oidc_put(&grant.nonce, &row)?;
+        self.oidc_put(&id, &row)?;
         Response::from_json(&request.operation)
     }
     async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
