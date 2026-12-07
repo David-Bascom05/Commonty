@@ -5471,7 +5471,7 @@ impl_def content.Refused.Insts.CoreCmpEq : core.cmp.Eq content.Refused := {
     Source: 'core/accounts/core/src/content.rs', lines 50:0-115:1
     Visibility: public -/
 def content.advance
-  (access : access.Access) (account : Array Std.U8 32#usize)
+  (acl : access.Access) (account : Array Std.U8 32#usize)
   (service : access.Service) (thing : Array Std.U8 32#usize)
   (before : Option content.Head) (previous : Array Std.U8 32#usize)
   (next : content.Head) (operation : content.Operation) :
@@ -5482,11 +5482,10 @@ def content.advance
     | content.Operation.Edit => ok access.Rung.Write
     | content.Operation.Reseal => ok access.Rung.Write
     | content.Operation.Delete => ok access.Rung.Owner
-  let b ←
-    access.allows access account (access.Where.Thing service thing) rung
+  let b ← access.allows acl account (access.Where.Thing service thing) rung
   if b
   then
-    let keys ← access.keyset_of access service thing
+    let keys ← access.keyset_of acl service thing
     let b1 ← access.same_where keys.at next.keyset
     if b1
     then
@@ -5598,7 +5597,7 @@ def content.advance
                                       else ok (core.result.Result.Ok ())
                                   else
                                     let b7 ←
-                                      access.allows access account
+                                      access.allows acl account
                                         (access.Where.Thing service thing)
                                         access.Rung.Manage
                                     if b7
@@ -5682,7 +5681,7 @@ def content.advance
                                     else ok (core.result.Result.Ok ())
                                 else
                                   let b7 ←
-                                    access.allows access account
+                                    access.allows acl account
                                       (access.Where.Thing service thing)
                                       access.Rung.Manage
                                   if b7
@@ -5766,9 +5765,8 @@ def content.advance
                                   else ok (core.result.Result.Ok ())
                               else
                                 let b7 ←
-                                  access.allows access account
-                                    (access.Where.Thing service thing)
-                                    access.Rung.Manage
+                                  access.allows acl account (access.Where.Thing
+                                    service thing) access.Rung.Manage
                                 if b7
                                 then
                                   let b8 ←
@@ -10667,298 +10665,108 @@ def quota.refund
           | some n => ok (core.result.Result.Ok n)
 
 /-- [commonty_accounts_core::quota::month]:
-    Source: 'core/accounts/core/src/quota.rs', lines 27:0-38:1
+    Source: 'core/accounts/core/src/quota.rs', lines 27:0-53:1
     Visibility: public -/
 def quota.month (seconds : Std.U64) : Result (Option Std.U64) := do
   let i ← seconds / 86400#u64
   let o ← lift (U64.checked_add i 719468#u64)
-  let cf ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let era ← val / 146097#u64
+  match o with
+  | none => ok none
+  | some n =>
+    let era ← n / 146097#u64
     let o1 ← lift (U64.checked_mul era 146097#u64)
-    let cf1 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let o2 ← lift (U64.checked_sub val val1)
-      let cf2 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o2
-      match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue val2 =>
-        let i1 ← val2 / 1460#u64
-        let o3 ← lift (U64.checked_sub val2 i1)
-        let cf3 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o3
-        match cf3 with
-        | core.ops.control_flow.ControlFlow.Continue val3 =>
-          let i2 ← val2 / 36524#u64
-          let o4 ← lift (U64.checked_add val3 i2)
-          let cf4 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o4
-          match cf4 with
-          | core.ops.control_flow.ControlFlow.Continue val4 =>
-            let i3 ← val2 / 146096#u64
-            let o5 ← lift (U64.checked_sub val4 i3)
-            let cf5 ← core.option.Option.Insts.CoreOpsTry_traitTry.branch o5
-            match cf5 with
-            | core.ops.control_flow.ControlFlow.Continue val5 =>
-              let year_of_era ← val5 / 365#u64
+    match o1 with
+    | none => ok none
+    | some n1 =>
+      let o2 ← lift (U64.checked_sub n n1)
+      match o2 with
+      | none => ok none
+      | some n2 =>
+        let i1 ← n2 / 1460#u64
+        let o3 ← lift (U64.checked_sub n2 i1)
+        match o3 with
+        | none => ok none
+        | some n3 =>
+          let i2 ← n2 / 36524#u64
+          let o4 ← lift (U64.checked_add n3 i2)
+          match o4 with
+          | none => ok none
+          | some n4 =>
+            let i3 ← n2 / 146096#u64
+            let o5 ← lift (U64.checked_sub n4 i3)
+            match o5 with
+            | none => ok none
+            | some n5 =>
+              let year_of_era ← n5 / 365#u64
               let o6 ← lift (U64.checked_mul era 400#u64)
-              let cf6 ←
-                core.option.Option.Insts.CoreOpsTry_traitTry.branch o6
-              match cf6 with
-              | core.ops.control_flow.ControlFlow.Continue val6 =>
-                let o7 ← lift (U64.checked_add year_of_era val6)
-                let cf7 ←
-                  core.option.Option.Insts.CoreOpsTry_traitTry.branch o7
-                match cf7 with
-                | core.ops.control_flow.ControlFlow.Continue val7 =>
+              match o6 with
+              | none => ok none
+              | some n6 =>
+                let o7 ← lift (U64.checked_add year_of_era n6)
+                match o7 with
+                | none => ok none
+                | some n7 =>
                   let o8 ← lift (U64.checked_mul year_of_era 365#u64)
-                  let cf8 ←
-                    core.option.Option.Insts.CoreOpsTry_traitTry.branch o8
-                  match cf8 with
-                  | core.ops.control_flow.ControlFlow.Continue val8 =>
+                  match o8 with
+                  | none => ok none
+                  | some n8 =>
                     let i4 ← year_of_era / 4#u64
-                    let o9 ← lift (U64.checked_add val8 i4)
-                    let cf9 ←
-                      core.option.Option.Insts.CoreOpsTry_traitTry.branch o9
-                    match cf9 with
-                    | core.ops.control_flow.ControlFlow.Continue val9 =>
+                    let o9 ← lift (U64.checked_add n8 i4)
+                    match o9 with
+                    | none => ok none
+                    | some n9 =>
                       let i5 ← year_of_era / 100#u64
-                      let o10 ← lift (U64.checked_sub val9 i5)
-                      let cf10 ←
-                        core.option.Option.Insts.CoreOpsTry_traitTry.branch o10
-                      match cf10 with
-                      | core.ops.control_flow.ControlFlow.Continue val10 =>
-                        let o11 ← lift (U64.checked_sub val2 val10)
-                        let cf11 ←
-                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                            o11
-                        match cf11 with
-                        | core.ops.control_flow.ControlFlow.Continue val11 =>
-                          let o12 ← lift (U64.checked_mul val11 5#u64)
-                          let cf12 ←
-                            core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                              o12
-                          match cf12 with
-                          | core.ops.control_flow.ControlFlow.Continue val12 =>
-                            let o13 ← lift (U64.checked_add val12 2#u64)
-                            let cf13 ←
-                              core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                o13
-                            match cf13 with
-                            | core.ops.control_flow.ControlFlow.Continue val13
-                              =>
-                              let march_month ← val13 / 153#u64
-                              if march_month < 10#u64
-                              then
-                                let o14 ←
-                                  lift (U64.checked_add march_month 3#u64)
-                                let cf14 ←
-                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                    o14
-                                match cf14 with
-                                | core.ops.control_flow.ControlFlow.Continue
-                                  val14 =>
-                                  if val14 <= 2#u64
-                                  then
+                      let o10 ← lift (U64.checked_sub n9 i5)
+                      match o10 with
+                      | none => ok none
+                      | some n10 =>
+                        let o11 ← lift (U64.checked_sub n2 n10)
+                        match o11 with
+                        | none => ok none
+                        | some n11 =>
+                          let o12 ← lift (U64.checked_mul n11 5#u64)
+                          match o12 with
+                          | none => ok none
+                          | some n12 =>
+                            let o13 ← lift (U64.checked_add n12 2#u64)
+                            match o13 with
+                            | none => ok none
+                            | some n13 =>
+                              let march_month ← n13 / 153#u64
+                              let month ←
+                                if march_month < 10#u64
+                                then ok (U64.checked_add march_month 3#u64)
+                                else ok (U64.checked_sub march_month 9#u64)
+                              match month with
+                              | none => ok none
+                              | some n14 =>
+                                if n14 <= 2#u64
+                                then
+                                  let o14 ← lift (U64.checked_add n7 1#u64)
+                                  match o14 with
+                                  | none => ok none
+                                  | some n15 =>
                                     let o15 ←
-                                      lift (U64.checked_add val7 1#u64)
-                                    let cf15 ←
-                                      core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                        o15
-                                    match cf15 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      val15 =>
+                                      lift (U64.checked_mul n15 12#u64)
+                                    match o15 with
+                                    | none => ok none
+                                    | some n16 =>
                                       let o16 ←
-                                        lift (U64.checked_mul val15 12#u64)
-                                      let cf16 ←
-                                        core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                          o16
-                                      match cf16 with
-                                      |
-                                        core.ops.control_flow.ControlFlow.Continue
-                                        val16 =>
-                                        let o17 ←
-                                          lift (U64.checked_sub val14 1#u64)
-                                        let cf17 ←
-                                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                            o17
-                                        match cf17 with
-                                        |
-                                          core.ops.control_flow.ControlFlow.Continue
-                                          val17 =>
-                                          ok (U64.checked_add val16 val17)
-                                        |
-                                          core.ops.control_flow.ControlFlow.Break
-                                          residual =>
-                                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                            Std.U64 residual
-                                      | core.ops.control_flow.ControlFlow.Break
-                                        residual =>
-                                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                          Std.U64 residual
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                        Std.U64 residual
-                                  else
+                                        lift (U64.checked_sub n14 1#u64)
+                                      match o16 with
+                                      | none => ok none
+                                      | some n17 =>
+                                        ok (U64.checked_add n16 n17)
+                                else
+                                  let o14 ← lift (U64.checked_mul n7 12#u64)
+                                  match o14 with
+                                  | none => ok none
+                                  | some n15 =>
                                     let o15 ←
-                                      lift (U64.checked_mul val7 12#u64)
-                                    let cf15 ←
-                                      core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                        o15
-                                    match cf15 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      val15 =>
-                                      let o16 ←
-                                        lift (U64.checked_sub val14 1#u64)
-                                      let cf16 ←
-                                        core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                          o16
-                                      match cf16 with
-                                      |
-                                        core.ops.control_flow.ControlFlow.Continue
-                                        val16 =>
-                                        ok (U64.checked_add val15 val16)
-                                      | core.ops.control_flow.ControlFlow.Break
-                                        residual =>
-                                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                          Std.U64 residual
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                        Std.U64 residual
-                                | core.ops.control_flow.ControlFlow.Break
-                                  residual =>
-                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                    Std.U64 residual
-                              else
-                                let o14 ←
-                                  lift (U64.checked_sub march_month 9#u64)
-                                let cf14 ←
-                                  core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                    o14
-                                match cf14 with
-                                | core.ops.control_flow.ControlFlow.Continue
-                                  val14 =>
-                                  if val14 <= 2#u64
-                                  then
-                                    let o15 ←
-                                      lift (U64.checked_add val7 1#u64)
-                                    let cf15 ←
-                                      core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                        o15
-                                    match cf15 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      val15 =>
-                                      let o16 ←
-                                        lift (U64.checked_mul val15 12#u64)
-                                      let cf16 ←
-                                        core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                          o16
-                                      match cf16 with
-                                      |
-                                        core.ops.control_flow.ControlFlow.Continue
-                                        val16 =>
-                                        let o17 ←
-                                          lift (U64.checked_sub val14 1#u64)
-                                        let cf17 ←
-                                          core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                            o17
-                                        match cf17 with
-                                        |
-                                          core.ops.control_flow.ControlFlow.Continue
-                                          val17 =>
-                                          ok (U64.checked_add val16 val17)
-                                        |
-                                          core.ops.control_flow.ControlFlow.Break
-                                          residual =>
-                                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                            Std.U64 residual
-                                      | core.ops.control_flow.ControlFlow.Break
-                                        residual =>
-                                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                          Std.U64 residual
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                        Std.U64 residual
-                                  else
-                                    let o15 ←
-                                      lift (U64.checked_mul val7 12#u64)
-                                    let cf15 ←
-                                      core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                        o15
-                                    match cf15 with
-                                    |
-                                      core.ops.control_flow.ControlFlow.Continue
-                                      val15 =>
-                                      let o16 ←
-                                        lift (U64.checked_sub val14 1#u64)
-                                      let cf16 ←
-                                        core.option.Option.Insts.CoreOpsTry_traitTry.branch
-                                          o16
-                                      match cf16 with
-                                      |
-                                        core.ops.control_flow.ControlFlow.Continue
-                                        val16 =>
-                                        ok (U64.checked_add val15 val16)
-                                      | core.ops.control_flow.ControlFlow.Break
-                                        residual =>
-                                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                          Std.U64 residual
-                                    | core.ops.control_flow.ControlFlow.Break
-                                      residual =>
-                                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                        Std.U64 residual
-                                | core.ops.control_flow.ControlFlow.Break
-                                  residual =>
-                                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                    Std.U64 residual
-                            | core.ops.control_flow.ControlFlow.Break residual
-                              =>
-                              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                                Std.U64 residual
-                          | core.ops.control_flow.ControlFlow.Break residual =>
-                            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                              Std.U64 residual
-                        | core.ops.control_flow.ControlFlow.Break residual =>
-                          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                            Std.U64 residual
-                      | core.ops.control_flow.ControlFlow.Break residual =>
-                        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                          Std.U64 residual
-                    | core.ops.control_flow.ControlFlow.Break residual =>
-                      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                        Std.U64 residual
-                  | core.ops.control_flow.ControlFlow.Break residual =>
-                    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                      Std.U64 residual
-                | core.ops.control_flow.ControlFlow.Break residual =>
-                  core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                    Std.U64 residual
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                  Std.U64 residual
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-                Std.U64 residual
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-              Std.U64 residual
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-            Std.U64 residual
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-          Std.U64 residual
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-        Std.U64 residual
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual
-      Std.U64 residual
+                                      lift (U64.checked_sub n14 1#u64)
+                                    match o15 with
+                                    | none => ok none
+                                    | some n16 => ok (U64.checked_add n15 n16)
 
 /-- [commonty_accounts_core::signin::DEVICE]
     Source: 'core/accounts/core/src/signin.rs', lines 33:0-33:25
