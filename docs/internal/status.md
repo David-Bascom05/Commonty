@@ -76,8 +76,41 @@ Deployed 2026-12-07:
   ```
   controller 8864742a8da5019f53c61a30573fb9c058a92247654b0a0d81ee9e06c69bb4e8
   ```
-  It answers a signed challenge. No box runs the control agent yet: none has
-  `commonty.control` on, and fleet.json names no controller.
+  Redeployed from main at abd2f03 (PR #14) and again at PR #15 (replies stand
+  90 seconds), uploaded through the API with `keep_bindings` so the seed, the
+  cron and the custom domains stay. `DEPLOYMENT` now also has `sites`
+  (`git.commonty.org` to service 1, public Git) and two pins:
+  ```
+  home1  id 439303186 (0x1a2f3c12, its hostId)  key f209c1751e57d3c451286af649fe5b85ca69083aa43c5f33de37101fb382235a  origin https://git-home1.commonty.org
+  home2  id 1263722995 (0x4b52e1f3)             key 5753221739a7f02281466ac69526209a8eff9c5fcf4c342558d5f462483cf15d  origin https://git-home2.commonty.org
+  ```
+  Each box sends the signed release it runs (`box-release`); no redeploy is
+  needed for an OS release.
+- git.commonty.org (2026-12-07): a custom domain of the controller Worker,
+  which sends each request to a box it placed public Git on (probed ready at
+  `/api/v1/health`). Its old CNAME to the shared git tunnel
+  (`c5363b08-…`) is deleted; that tunnel itself is still in the account,
+  unused, and `git-tunnel-token` left home1's secrets. Each box's own tunnel
+  (`commonty-os-<box>`, `commonty tunnel add`) carries `git-<box>.commonty.org`
+  to its port 7490 beside SSH; home2's tunnel, `ssh-home2.commonty.org` and
+  its Access login were made the same day.
+- The storage Worker's `BOXES` has home2's TPM key (patched through the API,
+  every other binding kept), for home2 storing from release 0.14.
+- Box OS releases 0.14 (`v0.14`, main at abd2f03), 0.15 (urgent, main at
+  aac6a31: CI logs and artifacts) and 0.16 (urgent, main at the merge of
+  PR #26: the report's "only box storing" from the storage Worker's signed
+  list), each signed with the offline spare key. home1 and home2 run 0.16,
+  both with the control agent on (key in `/data/control/box-key`, made on
+  first start), both placed public Git (two instances, PR #25), both storing
+  (the storage Worker lists both). 0.15 and 0.16 went out urgent because the
+  ordered rollout waited on home1 for good while its report said ONE COPY
+  ONLY (fixed in 0.16).
+- The controller again at PR #17 (pair-lookup gives the admins' signed keys,
+  admin-boxes too, box-status for owners). A deploy reaches the Durable
+  Object reliably only after a second identical upload: deploy twice.
+- Not deployed: app screens of PR #17 (Add a box by its code, In the fleet,
+  Box records, Boxes in the fleet) wait for an app release, which needs the
+  app update key.
 - Box OS release 0.13 (`v0.13`, from main at 92c47dd), the newest in
   `os.json`, signed with the offline spare key: home1 runs it (updated over
   the house network with `commonty update`, kept, no failed units, its piece
@@ -238,4 +271,10 @@ member opening it).
   [../design/os.md](../design/os.md), Built and not yet.
 - Git collaboration (issues, pull requests, branch protection), designed in
   [../design/git.md](../design/git.md), Collaboration; and CI/CD, designed
-  in [../design/ci.md](../design/ci.md).
+  in [../design/ci.md](../design/ci.md) (built so far: its "Built" list).
+- Private CI sent from the app to the owner's own boxes (ci.md, Not yet).
+  It needs a box joined by its code, with an owner key: home1 and home2 are
+  pinned by the admin, so they have none and run no private job yet.
+- Joined boxes' own service origins: registration expects two labels under
+  a box domain, which the free plan's certificate does not cover, and
+  nothing makes their tunnels yet (internal/control-plane.md).
