@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace CICore
 
 /-- [commonty_ci_core::Visibility]
-    Source: 'core/ci/core/src/lib.rs', lines 8:0-11:1
+    Source: 'core/ci/core/src/lib.rs', lines 9:0-12:1
     Visibility: public -/
 @[discriminant isize]
 inductive Visibility where
@@ -29,7 +29,7 @@ inductive Visibility where
 | Private : Visibility
 
 /-- [commonty_ci_core::Material]
-    Source: 'core/ci/core/src/lib.rs', lines 15:0-20:1
+    Source: 'core/ci/core/src/lib.rs', lines 16:0-21:1
     Visibility: public -/
 @[discriminant isize]
 inductive Material where
@@ -39,7 +39,7 @@ inductive Material where
 | Unrestricted : Material
 
 /-- [commonty_ci_core::Placement]
-    Source: 'core/ci/core/src/lib.rs', lines 24:0-31:1
+    Source: 'core/ci/core/src/lib.rs', lines 25:0-32:1
     Visibility: public -/
 structure Placement where
   visibility : Visibility
@@ -50,7 +50,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 51:0-58:1
+    Source: 'core/ci/core/src/lib.rs', lines 52:0-59:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -62,7 +62,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 62:0-68:1
+    Source: 'core/ci/core/src/lib.rs', lines 63:0-69:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -73,7 +73,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 95:0-101:1
+    Source: 'core/ci/core/src/lib.rs', lines 96:0-102:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize
@@ -81,6 +81,21 @@ structure Attempt where
   attempt : Std.U64
   generation : Std.U64
   box_epoch : Std.U64
+
+/-- [commonty_ci_core::oidc::Facts]
+    Source: 'core/ci/core/src/oidc.rs', lines 11:0-27:1
+    Visibility: public -/
+structure oidc.Facts where
+  grant_verified : Bool
+  begun : Bool
+  record_matches : Bool
+  unexpired : Bool
+  ended : Bool
+  placed : Bool
+  scheduler_knows : Bool
+  scheduler_ended : Bool
+  audience_declared : Bool
+  under_limit : Bool
 
 /-- [commonty_ci_core::trigger::SecretMode]
     Source: 'core/ci/core/src/trigger.rs', lines 10:0-18:1
