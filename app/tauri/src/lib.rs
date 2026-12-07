@@ -6,6 +6,7 @@ mod agenttest;
 mod background;
 mod boxes;
 mod commands;
+mod control;
 mod device;
 mod devkey;
 mod git;
@@ -74,6 +75,7 @@ fn handler() -> Handler {
         commands::try_now,
         commands::change_pin,
         commands::add_box,
+        commands::control,
         commands::git,
         commands::scan_code,
         commands::org,

@@ -198,7 +198,53 @@ function admin() {
   draw();
   return el("div", { className: "tab" },
     section("Invites", el("div", { className: "card" }, f, problem, open)),
-    section("Members", members));
+    section("Members", members),
+    fleetBoxes());
+}
+
+const shortKey = (k) => `${k.slice(0, 4)} ${k.slice(4, 8)}`;
+const lifeTone = { active: "green", paused: "amber", retired: "grey", removed: "red" };
+const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired", removed: "Removed" })[l] ?? "Unknown";
+
+// for admins: the fleet's joined boxes, whose each is read from the record
+// sealed to this admin's key (published first), and taking one out
+function fleetBoxes() {
+  const key = rows(el("div", { className: "empty", text: "Loading…" }));
+  const list = el("div", { className: "card rows fleet-boxes" }, el("div", { className: "empty", text: "Loading…" }));
+  const draw = async () => {
+    let v;
+    try { v = await invoke("control", { action: { do: "adminBoxes" } }); }
+    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null }; }
+    const row = el("c-row", {
+      icon: "key", title: "Your key for box records",
+      badge: v.published ? "Published" : undefined, badgeTone: "green",
+      action: v.published ? undefined : "Publish",
+    });
+    row.onaction = async () => {
+      try { await invoke("control", { action: { do: "publishKey" } }); toast("Key published"); await draw(); }
+      catch (e) { fail(e); }
+    };
+    key.replaceChildren(row);
+    if (!v.boxes) return;
+    if (!v.boxes.length) { list.replaceChildren(el("div", { className: "empty", text: "No boxes have joined yet" })); return; }
+    list.replaceChildren(...v.boxes.map((b) => {
+      const r = el("c-row", {
+        icon: "box", title: shortKey(b.key),
+        meta: b.owner ? `Added by ${b.owner}` : b.problem,
+        badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
+      });
+      if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {
+        r.update({ action: "Remove", danger: true, confirm: "Take this box out of the fleet for good? Its work moves to other boxes." });
+        r.onaction = async () => {
+          try { await invoke("control", { action: { do: "removeBox", key: b.key } }); toast("Box removed"); await draw(); }
+          catch (e) { fail(e); }
+        };
+      }
+      return r;
+    }));
+  };
+  draw();
+  return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
 }
 
 const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
@@ -253,10 +299,40 @@ function hardware() {
       return row;
     }));
   };
+  const joined = el("div", { className: "card rows joined-boxes" }, el("div", { className: "empty", text: "Loading…" }));
+  const drawJoined = async () => {
+    let list;
+    try { list = await invoke("control", { action: { do: "joined" } }); }
+    catch (e) { joined.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
+    if (!list.length) { joined.replaceChildren(el("div", { className: "empty", text: "No boxes added by code yet" })); return; }
+    joined.replaceChildren(...list.map((b) => {
+      const row = el("c-row", {
+        icon: "box", title: shortKey(b.key),
+        meta: b.seen ? `Last heard ${new Date(b.seen * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "Not heard from yet",
+        badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
+      });
+      const change = (what, done) => async () => {
+        try { await invoke("control", { action: { do: "change", key: b.key, change: what } }); toast(done); await drawJoined(); }
+        catch (e) { fail(e); }
+      };
+      if (b.lifecycle === "active") {
+        row.update({ action2: "Pause", action: "Retire", danger: true, confirm: "Retire this box for good? Its work moves to other boxes." });
+        row.onaction2 = change("pause", "Box paused");
+        row.onaction = change("retire", "Box retired");
+      } else if (b.lifecycle === "paused") {
+        row.update({ action2: "Resume", action: "Retire", danger: true, confirm: "Retire this box for good? Its work moves to other boxes." });
+        row.onaction2 = change("resume", "Box resumed");
+        row.onaction = change("retire", "Box retired");
+      }
+      return row;
+    }));
+  };
   drawUsage();
   draw();
+  drawJoined();
   return el("div", { className: "tab" }, storage, section("Your boxes", boxes,
-    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })));
+    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })),
+    section("In the fleet", joined));
 }
 
 async function setting(name, value) {
@@ -645,12 +721,19 @@ export const addBox = {
   service: "Settings",
   sub: true,
   render() {
-    const name = el("c-field", { id: "box-name", label: "Name on its screen", placeholder: "box-7f3a", mono: true, autofocus: true });
-    const third = el("c-stage", { n: 3, title: "Type the name on its screen" });
-    const fourth = el("c-stage", { n: 4, title: "Waiting for the box", state: "later" });
+    const code = el("c-field", { id: "box-code", label: "Code on its screen", placeholder: "ABCD EFGH", mono: true, autofocus: true });
+    const name = el("c-field", { id: "box-name", label: "Name on its screen", placeholder: "box-7f3a", mono: true });
+    const third = el("c-stage", { n: 3, title: "Type the code on its screen" });
+    const named = el("c-stage", { n: 4, title: "Type the name on its screen", state: "later" });
+    const fourth = el("c-stage", { n: 5, title: "Waiting for the box", state: "later" });
+    const claim = form(async () => {
+      const b = await invoke("control", { action: { do: "claim", code: code.value } });
+      third.update({ state: "done", body: el("span", { className: "text", text: shortKey(b.key) }) });
+      named.update({ state: "now", body: f });
+    }, code, el("c-button", { label: "Add to the fleet", type: "submit", full: true }));
     const f = form(async () => {
       const b = await invoke("add_box", { id: name.value });
-      third.update({ state: "done", body: el("span", { className: "text", text: b.id }) });
+      named.update({ state: "done", body: el("span", { className: "text", text: b.id }) });
       fourth.update({ state: "now", body: el("c-notice", { tone: "wait", text: `Looking for ${b.id}` }) });
       const look = async () => {
         if (!waiting) return;
@@ -664,11 +747,11 @@ export const addBox = {
       clearTimeout(waiting);
       waiting = setTimeout(look, 0);
     }, name, el("c-button", { label: "Add box", type: "submit", full: true }));
-    third.update({ body: f });
+    third.update({ body: claim });
     return flowFrom("hardware", "Add a box", true,
       el("c-stage", { n: 1, title: "Get an install stick", text: "Your fleet's admin makes one." }),
       el("c-stage", { n: 2, title: "Start the box from the stick", text: "Plug the stick and a network cable into the box, then turn it on." }),
-      third, fourth);
+      third, named, fourth);
   },
   leave() { clearTimeout(waiting); waiting = 0; },
   back() { go("settings", { tab: "hardware" }); return true; },

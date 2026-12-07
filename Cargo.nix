@@ -4047,6 +4047,11 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
+          }
+          {
             name = "commonty-git";
             packageId = "commonty-git";
           }
@@ -4065,6 +4070,15 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
           }
           {
             name = "getrandom";

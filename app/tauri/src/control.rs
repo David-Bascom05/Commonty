@@ -1,0 +1,369 @@
+//! The control Worker from the app (docs/design/control-plane.md, Joining
+//! codes; accounts.md, Ownership and moderation): adding a box by the code
+//! its screen shows, the owner's own view of it, and an admin's published
+//! key and list of joined boxes. Every request is signed by this device, or
+//! by the key this device made for one box; every answer is checked against
+//! the controller's key from fleet.json.
+use crate::device::{now, Device};
+use crate::signin::{Speak, FLEET};
+use commonty_accounts::ownership;
+use commonty_control_worker::{
+    authority::{Challenge, ClientRequest},
+    fleet::{order_scope, AdminOrder, Claim},
+    wire::Envelope,
+};
+use commonty_storage::keys::KeySigner;
+use ed25519_dalek::{Signer, SigningKey};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+/// The controller as fleet.json names it
+pub struct Control {
+    endpoint: String,
+    fleet: String,
+    key: String,
+    epoch: u64,
+}
+
+impl Control {
+    pub fn from_fleet() -> Result<Control, String> {
+        let f: serde_json::Value = serde_json::from_str(FLEET).map_err(|e| e.to_string())?;
+        let text = |k: &str| f[k].as_str().map(str::to_string).ok_or(format!("fleet.json names no {k}"));
+        Ok(Control {
+            endpoint: text("controlUrl")?,
+            fleet: text("usersOwner")?,
+            key: text("controlKey")?,
+            epoch: f["controlEpoch"].as_u64().unwrap_or(1),
+        })
+    }
+
+    fn post(&self, req: &ClientRequest) -> Result<Envelope, String> {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let mut r = agent
+            .post(format!("{}/v2/client", self.endpoint))
+            .header("content-type", "application/json")
+            .send(serde_json::to_vec(req).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("the control service did not answer: {e}"))?;
+        let status = r.status().as_u16();
+        let body = r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())?;
+        if status != 200 {
+            return Err(refusal(&String::from_utf8_lossy(&body)));
+        }
+        let reply: Envelope = serde_json::from_slice(&body).map_err(|_| "the control service answered oddly")?;
+        reply.verify(&self.key, &self.fleet, &req.subject, now())?;
+        if reply.sender != 0 || reply.epoch != self.epoch || reply.operation != "client-v2" {
+            return Err("the control service's answer is for something else".into());
+        }
+        Ok(reply)
+    }
+
+    fn signed(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, nonce: String, op: &str, payload: String) -> Result<ClientRequest, String> {
+        let mut req = ClientRequest {
+            subject: subject.to_string(),
+            nonce,
+            expires: now() + 25,
+            operation: op.into(),
+            payload,
+            signature: String::new(),
+        };
+        req.signature = hex::encode(signer(&req.bytes(&self.fleet)?));
+        Ok(req)
+    }
+
+    /// One operation under a fresh challenge, signed by `signer` (whose
+    /// public key is `subject`): the answer's payload
+    pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String> {
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
+        let ask = self.signed(signer, subject, hex::encode(seed), "challenge", "null".into())?;
+        let challenge: Challenge = serde_json::from_str(&self.post(&ask)?.payload).map_err(|e| e.to_string())?;
+        let req = self.signed(signer, subject, challenge.nonce, op, payload)?;
+        Ok(self.post(&req)?.payload)
+    }
+}
+
+/// The Worker's refusal, as words a person reads
+fn refusal(body: &str) -> String {
+    let t = body.trim();
+    if t.is_empty() || t.len() > 300 || t.contains('<') {
+        "the control service refused it".into()
+    } else {
+        t.trim_start_matches("Error: ").to_string()
+    }
+}
+
+/// A box this device added: its key, and the key made for it, which only
+/// this device holds (kept sealed to the device's own key)
+#[derive(Clone, Serialize, Deserialize)]
+struct Added {
+    box_key: String,
+    seed: String,
+    added: u64,
+}
+
+/// What Settings shows of a box this device added
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinedBox {
+    pub key: String,
+    pub added: u64,
+    /// active, paused, retired, removed; "unknown" when the service is away
+    pub lifecycle: String,
+    /// when the box last reported, seconds since 1970; 0 not yet
+    pub seen: u64,
+    pub release: u64,
+    pub placed: u64,
+}
+
+/// What an admin sees of a joined box: whose, from the record sealed to them
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminBox {
+    pub key: String,
+    pub lifecycle: String,
+    /// the owner's username, or why it could not be read
+    pub owner: Option<String>,
+    pub problem: Option<String>,
+}
+
+const ADDED: &str = "control-boxes";
+const ADMIN_SECRET: &str = "control-admin-key";
+
+fn lifecycle(v: &serde_json::Value) -> String {
+    v.as_str().unwrap_or("unknown").to_ascii_lowercase()
+}
+
+fn seed_signer(seed: &[u8; 32]) -> (SigningKey, String) {
+    let k = SigningKey::from_bytes(seed);
+    let public = hex::encode(k.verifying_key().to_bytes());
+    (k, public)
+}
+
+impl Device {
+    fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String> {
+        let key = self.with_client(|c| Ok(c.device_key()))?;
+        let public = hex::encode(key.public());
+        Ok((key, public))
+    }
+
+    fn added(&self) -> Result<Vec<Added>, String> {
+        let (key, _) = self.device_signer()?;
+        match self.ownership_open(key.as_ref(), ADDED)? {
+            Some(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+            None => Ok(vec![]),
+        }
+    }
+
+    fn save_added(&self, list: &[Added]) -> Result<(), String> {
+        let (key, _) = self.device_signer()?;
+        let bytes = Zeroizing::new(serde_json::to_vec(list).map_err(|e| e.to_string())?);
+        self.ownership_save(key.as_ref(), ADDED, &bytes)
+    }
+
+    /// A box onto this account by the code its screen shows: the box's key
+    /// from the code, an ownership record sealed to every current admin
+    /// (checked here against the names log, not taken on the Worker's word),
+    /// and a key made for this box, kept on this device only
+    pub fn claim_box(&self, code: &str) -> Result<JoinedBox, String> {
+        let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+        if code.len() < 6 || code.len() > 16 {
+            return Err("type the code the box shows, letters and digits".into());
+        }
+        let control = Control::from_fleet()?;
+        let account = self.account_key()?;
+        let st = self.fresh_state()?;
+        let count = self.users()?.count();
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let (me, subject) = self.device_signer()?;
+        let sign = |m: &[u8]| me.sign(m);
+        #[derive(Deserialize)]
+        struct Found {
+            box_key: String,
+            admin_keys: Vec<ownership::AdminKey>,
+        }
+        let found: Found = serde_json::from_str(&control.call(&sign, &subject, "pair-lookup",
+            serde_json::json!({ "account": hex::encode(account), "code": code }).to_string())?)
+            .map_err(|_| "the control service answered oddly")?;
+        let admins = ownership::current_admin_keys(&found.admin_keys, &st, &fleet);
+        if admins.is_empty() {
+            return Err("no admin has published a key for box records yet: ask an admin to open Settings, Admin".into());
+        }
+        let box_key = commonty_accounts::users::hex32(&found.box_key)?;
+        let record = ownership::sign_record(&fleet, &box_key, &account, &Speak(me.as_ref()), count);
+        let sealed = ownership::seal(&record, &admins)?;
+        let mut seed = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(seed.as_mut()).map_err(|e| e.to_string())?;
+        let (_, owner_key) = seed_signer(&seed);
+        // kept before the claim: a claim whose answer is lost still has its key
+        let mut list = self.added()?;
+        list.retain(|a| a.box_key != found.box_key);
+        list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now() });
+        self.save_added(&list)?;
+        let claim = Claim { code, box_key: found.box_key.clone(), owner_key, record, sealed };
+        control.call(&sign, &subject, "pair-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
+        self.joined_box(&control, list.last().ok_or("lost")?)
+    }
+
+    fn joined_box(&self, control: &Control, a: &Added) -> Result<JoinedBox, String> {
+        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
+        let (k, public) = seed_signer(&seed);
+        let sign = |m: &[u8]| k.sign(m).to_bytes();
+        let v: serde_json::Value = serde_json::from_str(&control.call(&sign, &public, "box-status",
+            serde_json::to_string(&a.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
+        Ok(JoinedBox {
+            key: a.box_key.clone(),
+            added: a.added,
+            lifecycle: lifecycle(&v["lifecycle"]),
+            seen: v["seen"].as_u64().unwrap_or(0),
+            release: v["release"].as_u64().unwrap_or(0),
+            placed: v["placed"].as_u64().unwrap_or(0),
+        })
+    }
+
+    /// The boxes this device added, each as the controller has it now
+    pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
+        let control = Control::from_fleet()?;
+        Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
+            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0,
+        })).collect())
+    }
+
+    /// Pause, resume or retire a box this device added
+    pub fn change_box(&self, box_key: &str, change: &str) -> Result<JoinedBox, String> {
+        if !matches!(change, "pause" | "resume" | "retire") {
+            return Err("pause, resume or retire".into());
+        }
+        let control = Control::from_fleet()?;
+        let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
+        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
+        let (k, public) = seed_signer(&seed);
+        let sign = |m: &[u8]| k.sign(m).to_bytes();
+        control.call(&sign, &public, "box-owner",
+            serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
+        self.joined_box(&control, &a)
+    }
+
+    fn admin_secret(&self, make: bool) -> Result<Option<crypto_box::SecretKey>, String> {
+        let (key, _) = self.device_signer()?;
+        if let Some(b) = self.ownership_open(key.as_ref(), ADMIN_SECRET)? {
+            let s: [u8; 32] = b.as_slice().try_into().map_err(|_| "the admin key kept here is damaged")?;
+            return Ok(Some(crypto_box::SecretKey::from(s)));
+        }
+        if !make {
+            return Ok(None);
+        }
+        let mut s = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(s.as_mut()).map_err(|e| e.to_string())?;
+        self.ownership_save(key.as_ref(), ADMIN_SECRET, s.as_ref())?;
+        Ok(Some(crypto_box::SecretKey::from(*s)))
+    }
+
+    fn admin_only(&self) -> Result<([u8; 32], commonty_accounts_worker::service::State), String> {
+        let account = self.account_key()?;
+        let st = self.fresh_state()?;
+        if !st.current_admin(&account) {
+            return Err("only admins do this".into());
+        }
+        Ok((account, st))
+    }
+
+    /// An admin's key for box records, made on this device and published:
+    /// members' apps seal each new box's record to it
+    pub fn publish_admin_key(&self) -> Result<String, String> {
+        let (account, _) = self.admin_only()?;
+        let control = Control::from_fleet()?;
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let secret = self.admin_secret(true)?.ok_or("no admin key")?;
+        let public = *secret.public_key().as_bytes();
+        let (me, subject) = self.device_signer()?;
+        let k = ownership::sign_admin_key(&fleet, &account, &Speak(me.as_ref()), &public, now());
+        let sign = |m: &[u8]| me.sign(m);
+        control.call(&sign, &subject, "admin-key", serde_json::to_string(&k).map_err(|e| e.to_string())?)?;
+        Ok(hex::encode(public))
+    }
+
+    fn admin_order(&self, action: &str, remove: Vec<String>, reseal: BTreeMap<String, Vec<ownership::Sealed>>) -> Result<serde_json::Value, String> {
+        let (account, _) = self.admin_only()?;
+        let control = Control::from_fleet()?;
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let (me, subject) = self.device_signer()?;
+        let at = now();
+        let mut command = commonty_accounts_worker::fleet::AdminCommand {
+            fleet,
+            account,
+            by: me.public(),
+            names_count: self.users()?.count(),
+            // each order a higher number than the last: milliseconds
+            sequence: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64,
+            issued_at: at,
+            expires_at: at + 60,
+            scope: order_scope(&fleet, action, &remove, &reseal),
+            signature: String::new(),
+        };
+        command.signature = hex::encode(me.sign(&commonty_accounts_worker::fleet::admin_bytes(&command)));
+        let order = AdminOrder { command, action: action.into(), remove, reseal };
+        let sign = |m: &[u8]| me.sign(m);
+        serde_json::from_str(&control.call(&sign, &subject, "admin-boxes", serde_json::to_string(&order).map_err(|e| e.to_string())?)?)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The fleet's joined boxes as an admin sees them: each one's owner read
+    /// from the record sealed to this admin and checked against the names
+    /// log. Records sealed to admins no longer current are sealed again to
+    /// those who are now, on the way.
+    pub fn admin_boxes(&self) -> Result<serde_json::Value, String> {
+        let (_, st) = self.admin_only()?;
+        let control = Control::from_fleet()?;
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let secret = self.admin_secret(false)?;
+        let mine = secret.as_ref().map(|s| hex::encode(s.public_key().as_bytes()));
+        let v = self.admin_order("boxes", vec![], BTreeMap::new())?;
+        let count = self.users()?.count();
+        let admins: Vec<String> = serde_json::from_value(v["admins"].clone()).unwrap_or_default();
+        let mut reseal = BTreeMap::new();
+        let mut out = Vec::new();
+        for b in v["boxes"].as_array().into_iter().flatten() {
+            let key = b["box"].as_str().unwrap_or_default().to_string();
+            let sealed: Vec<ownership::Sealed> = serde_json::from_value(b["sealed"].clone()).unwrap_or_default();
+            let opened = secret.as_ref().ok_or("publish your admin key to read whose boxes are whose".to_string())
+                .and_then(|s| ownership::open(&sealed, s))
+                .and_then(|r| {
+                    let box_key = commonty_accounts::users::hex32(&key)?;
+                    r.check_current(&st, count, &fleet, &box_key).map(|account| (r, account))
+                });
+            let (owner, problem) = match &opened {
+                Ok((_, account)) => (name_of(&st, account), None),
+                Err(e) => (None, Some(e.clone())),
+            };
+            if let (Ok((record, _)), true) = (&opened, b["reseal"].as_bool() == Some(true)) {
+                let keys: Vec<[u8; 32]> = admins.iter().filter_map(|a| commonty_accounts::users::hex32(a).ok()).collect();
+                if let Ok(s) = ownership::seal(record, &keys) {
+                    reseal.insert(key.clone(), s);
+                }
+            }
+            out.push(AdminBox { key, lifecycle: lifecycle(&b["lifecycle"]), owner, problem });
+        }
+        if !reseal.is_empty() {
+            if let Err(e) = self.admin_order("reseal", vec![], reseal) {
+                eprintln!("re-sealing box records: {e}");
+            }
+        }
+        Ok(serde_json::json!({ "published": mine.is_some_and(|m| admins.contains(&m)), "boxes": out }))
+    }
+
+    /// An admin takes a box out of the fleet for good
+    pub fn admin_remove_box(&self, box_key: &str) -> Result<(), String> {
+        commonty_accounts::users::hex32(box_key)?;
+        self.admin_order("remove", vec![box_key.to_string()], BTreeMap::new()).map(|_| ())
+    }
+}
+
+fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
+    st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
+}
