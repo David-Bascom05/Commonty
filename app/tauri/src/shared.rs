@@ -100,7 +100,8 @@ impl Device {
         let need = match &action {
             Action::Delete { .. } => Rung::Owner,
             Action::Describe { .. } | Action::Rename { .. } | Action::Visibility { .. } => Rung::Manage,
-            Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } => Rung::Write,
+            Action::Create { .. } | Action::NewBranch { .. } | Action::DeleteBranch { .. } | Action::RunDelete { .. }
+            | Action::ReleaseNew { .. } | Action::ReleaseDelete { .. } | Action::CacheDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if !allows(&chain.access, &account, &scope, need) { return Err("you may not make that change to this shared repository".into()); }
@@ -322,13 +323,16 @@ impl Device {
             Request::GitList { repo } | Request::GitFetch { repo, .. } | Request::GitPush { repo, .. }
             | Request::GitLfsUpload { repo, .. } | Request::GitLfsDownload { repo, .. } | Request::GitPublic { repo }
             | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo }
-            | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. } => repo,
+            | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. }
+            | Request::GitReleases { repo } | Request::GitReleasePublish { repo, .. } | Request::GitReleaseDownload { repo, .. }
+            | Request::GitReleaseDelete { repo, .. } | Request::GitCaches { repo } | Request::GitCacheDelete { repo, .. } => repo,
             _ => return Err("not a shared Git request".into()),
         };
         let need = match &request {
             Request::GitDelete { .. } => Rung::Owner,
             Request::GitPublic { .. } | Request::GitPrivate { .. } | Request::GitDescribe { .. } => Rung::Manage,
-            Request::GitPush { .. } | Request::GitLfsUpload { .. } | Request::GitRunDelete { .. } => Rung::Write,
+            Request::GitPush { .. } | Request::GitLfsUpload { .. } | Request::GitRunDelete { .. }
+            | Request::GitReleasePublish { .. } | Request::GitReleaseDelete { .. } | Request::GitCacheDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
         if matches!(&request, Request::GitPublic { .. } | Request::GitPrivate { .. }) {

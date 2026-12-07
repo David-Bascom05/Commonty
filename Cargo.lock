@@ -1161,6 +1161,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "windows",
 ]
@@ -1405,6 +1406,7 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
+ "commonty-ci-workflow",
  "commonty-git-core",
  "commonty-git-view",
  "commonty-storage",

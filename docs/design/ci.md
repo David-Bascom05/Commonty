@@ -533,6 +533,21 @@ Built (`core/ci`, `os/services/ci`):
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
 
+- Releases and caches in storage (`core/git/remote/src/releases.rs`,
+  `caches.rs`, on `signed.rs`): signed records beside the repository's,
+  files and archives kept as its Git LFS objects, so in the clear on every
+  box for a public repository and encrypted for a private one, counted
+  against the owner's storage, never expiring unless the owner set a cache
+  expiry. A release needs its tag pushed and its files stored first;
+  deleting one takes away the files nothing else names, and the tag stays.
+  Both move with the repository when it changes visibility or name. Boxes
+  serve a public repository's releases at
+  `/api/v1/repos/<owner>/<repo>/releases`, each file once its bytes check
+  out. The app's Git pages gain Releases (list, notes, download, a release
+  on a pushed tag, delete) and Actions (runs with their outputs, the
+  owner's caches, delete); `commonty git releases`, `release`,
+  `release-download`, `release-delete`, `caches` and `cache-delete`.
+
 Not yet:
 
 - Carrying a private job from the owner's app to the owner's box: the app
@@ -546,9 +561,10 @@ Not yet:
   GitHub action into Commonty (the app's side of `Resolver::import`) and
   publishing the core actions under the `commonty` account; boxes signing
   check records with their identity key and storing them beside the
-  repository's records; the cache service jobs talk to (save and restore
-  against storage); storing release records and files, and the Releases
-  page; packages (the registries' protocols); runner images.
+  repository's records; the cache service jobs talk to while they run
+  (the store below is the device's side); uploading release files from the
+  app's page (the `commonty git release` command does); packages (the
+  registries' protocols).
 - The broker: handing a step that needs a secret to the owner's hardware in
   the middle of a job placed elsewhere. Until it exists a brokered job runs
   whole on the owner's hardware (`brokered_home`): the secret still never

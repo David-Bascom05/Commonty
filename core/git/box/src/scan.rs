@@ -35,6 +35,9 @@ pub struct Entry {
     // the CI runs (docs/design/ci.md, Logs), newest record of each, deleted
     // ones left out; their outputs are among `lfs` once checked
     pub runs: Arc<Vec<RunRecord>>,
+    // the releases (docs/design/ci.md, Releases), newest first; their files
+    // are among `lfs` once checked
+    pub releases: Arc<Vec<commonty_git::releases::Release>>,
     // the owner's space in the store, where those parts are
     pub space: Space,
 }
@@ -441,9 +444,16 @@ impl Scanner {
             None => signers,
         };
         let runs = ci_runs(&mut live, owner, repo, run_signers);
+        let mut releases: Vec<commonty_git::releases::Release> =
+            commonty_git::signed::newest_of(&mut live, owner, repo, run_signers, MOST_RUN_RECORDS)
+                .into_values()
+                .filter(|r: &commonty_git::releases::Release| !r.deleted && !r.draft)
+                .collect();
+        releases.sort_by(|a, b| b.created.cmp(&a.created).then(a.tag.cmp(&b.tag)));
         let outputs: BTreeMap<String, u64> = runs
             .iter()
             .flat_map(|r| r.outputs.iter().map(|o| (o.oid.clone(), o.size)))
+            .chain(releases.iter().flat_map(|r| r.assets.iter().map(|a| (a.oid.clone(), a.size))))
             .collect();
         let lfs = match self.lfs(&dir, &git, &live, &want, &outputs) {
             Ok(m) => Arc::new(m),
@@ -529,6 +539,7 @@ impl Scanner {
                 conflicts,
                 lfs,
                 runs: Arc::new(runs),
+                releases: Arc::new(releases),
                 space: Space(space.clone()),
             },
         );

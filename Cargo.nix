@@ -3973,6 +3973,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "windows";
             packageId = "windows";
             target = { target, features }: (target."windows" or false);
@@ -4925,6 +4929,10 @@ rec {
           {
             name = "commonty-agent";
             packageId = "commonty-agent";
+          }
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
           }
           {
             name = "commonty-git-core";

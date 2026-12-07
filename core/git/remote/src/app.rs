@@ -98,6 +98,30 @@ pub enum Action {
     Delete { repo: String },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
+    // CI runs, releases and caches (docs/design/ci.md)
+    Runs { repo: String },
+    RunDelete { repo: String, run: String },
+    // a run's output, or a release's file, saved to the computer's Downloads
+    RunSave { repo: String, run: String, name: String },
+    Releases { repo: String },
+    ReleaseNew {
+        repo: String,
+        tag: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        notes: String,
+        #[serde(default)]
+        prerelease: bool,
+    },
+    ReleaseDelete { repo: String, tag: String },
+    ReleaseSave { repo: String, tag: String, name: String },
+    Caches { repo: String },
+    CacheDelete {
+        repo: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
     // a GET of the site's API, made by the app for the page
     Public {
         path: String,
@@ -166,6 +190,26 @@ pub struct Local {
     pub username: String,
     // the git site, for other members' public repositories (fleet gitUrl)
     pub site: Option<String>,
+}
+
+// A file name in the computer's Downloads folder, not one already there:
+// "name", then "name (2)", ... Only the last part of `name` is used.
+fn downloads(name: &str) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
+    let dir = PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let base = name.rsplit('/').next().filter(|b| !b.is_empty() && *b != "." && *b != "..").ok_or("not a file name")?;
+    let (stem, ext) = match base.rfind('.') {
+        Some(i) if i > 0 => (&base[..i], &base[i..]),
+        _ => (base, ""),
+    };
+    for n in 1..1000 {
+        let candidate = if n == 1 { dir.join(base) } else { dir.join(format!("{stem} ({n}){ext}")) };
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err("too many files of that name in Downloads".into())
 }
 
 fn view(e: ViewError) -> String {
@@ -403,6 +447,63 @@ impl Local {
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
+            Action::Runs { repo } => {
+                let runs = crate::ci::runs(c, &repo)?;
+                let mut list: Vec<Value> = runs
+                    .values()
+                    .filter(|r| !r.deleted)
+                    .map(|r| {
+                        serde_json::json!({
+                            "run": r.run, "commit": r.commit, "workflow": r.workflow, "job": r.job,
+                            "conclusion": r.conclusion, "started": r.started, "finished": r.finished,
+                            "outputs": r.outputs.iter().map(|o| serde_json::json!({
+                                "name": o.name, "size": o.size,
+                                "kind": if o.kind == crate::record::OutputKind::Log { "log" } else { "artifact" },
+                            })).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
+                Ok(Value::Array(list))
+            }
+            Action::RunDelete { repo, run } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                crate::ci::delete(c, &repo, &run, &fresh)?;
+                Ok(Value::Null)
+            }
+            Action::RunSave { repo, run, name } => {
+                let dest = downloads(&name)?;
+                crate::ci::read(c, &repo, &run, &name, &dest)?;
+                Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
+            Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let keep = crate::releases::list(c, &repo)?.into_iter().find(|r| r.tag == tag).map(|r| r.assets).unwrap_or_default();
+                let r = crate::releases::publish(
+                    c,
+                    &repo,
+                    crate::releases::New { name: if name.is_empty() { tag.clone() } else { name }, tag, notes, draft: false, prerelease, assets: keep, now: repo::now() },
+                    &fresh,
+                )?;
+                to_json(r)
+            }
+            Action::ReleaseDelete { repo, tag } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                crate::releases::delete(c, &repo, &tag, &fresh)?;
+                Ok(Value::Null)
+            }
+            Action::ReleaseSave { repo, tag, name } => {
+                let dest = downloads(&name)?;
+                crate::releases::asset(c, &repo, &tag, &name, &dest)?;
+                Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::Caches { repo } => to_json(crate::caches::list(c, &repo)?),
+            Action::CacheDelete { repo, key } => {
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
+                Ok(serde_json::json!({ "deleted": n }))
+            }
             Action::Visibility { repo, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let m = repo::move_to(c, &repo, public, &fresh)?;
@@ -464,7 +565,7 @@ impl Local {
             && matches!(
                 parts.as_slice(),
                 ["repos", _, _]
-                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths"]
+                    | ["repos", _, _, "branches" | "tags" | "tree" | "blob" | "raw" | "readme" | "commits" | "last" | "paths" | "runs" | "releases"]
                     | ["repos", _, _, "commit", _]
                     | ["users", _, "repos"]
                     | ["search", "repos" | "code"]

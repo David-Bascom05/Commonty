@@ -180,7 +180,7 @@ pub fn store(
 }
 
 // one object, from a file, into the repository's place: its oid and size
-fn put(c: &mut dyn Storage, repo: &str, public: bool, path: &Path) -> Result<(String, u64), String> {
+pub(crate) fn put(c: &mut dyn Storage, repo: &str, public: bool, path: &Path) -> Result<(String, u64), String> {
     let (oid, size) = sha256_file(path)?;
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     if public {
@@ -242,6 +242,8 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
         .filter(|r| r.run != run && !r.deleted)
         .flat_map(|r| r.outputs.iter().map(|o| o.oid.clone()))
         .chain(crate::repo::named_objects(c, repo)?)
+        .chain(crate::releases::list(c, repo)?.into_iter().flat_map(|r| r.assets.into_iter().map(|a| a.oid)))
+        .chain(crate::caches::list(c, repo)?.into_iter().map(|e| e.oid))
         .collect();
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("ci/{}", hex(&id_of(&b))), b)])?;

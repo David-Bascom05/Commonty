@@ -37,6 +37,8 @@ export const to = {
   commit: (o, r, id) => `/${enc(o)}/${enc(r)}/commit/${enc(id)}`,
   branches: (o, r) => `/${enc(o)}/${enc(r)}/branches`,
   settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
+  actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
+  releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
 };
 
 // an address as the screen it names
@@ -65,6 +67,8 @@ export function parse(href) {
     case "commit": return segs.length === 4 ? { view: "commit", ...base, id: segs[3] } : { view: "missing" };
     case "branches": return segs.length === 3 ? { view: "branches", ...base } : { view: "missing" };
     case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
+    case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
+    case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     default: return { view: "missing" };
   }
 }
@@ -205,7 +209,7 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases };
   const view = views[p.view];
   if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings"))) {
     problem("Not found", root);
@@ -436,6 +440,8 @@ function repoPage(p, host, root, active, fill) {
       { key: "code", label: "Code", href: to.repo(p.owner, p.repo) },
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
+      { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
+      { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
@@ -815,6 +821,137 @@ function branches(p, host, root) {
   });
 }
 
+// Two steps for anything that deletes: the button, then "Delete?" with Keep
+function askDelete(label, what, act) {
+  const end = el("span", { className: "end" });
+  const idle = () => end.replaceChildren(el("button", { type: "button", className: "del", ariaLabel: `${label} ${what}`, title: label, onclick: asking }, icon("trash", 16)));
+  const asking = () => end.replaceChildren(el("span", { className: "ask", text: `${label} ${what}?` }),
+    el("button", { type: "button", className: "gbtn", text: "Keep", onclick: idle }),
+    el("button", { type: "button", className: "gbtn danger", text: label, onclick: act }));
+  idle();
+  return end;
+}
+
+const CONCLUSION = { success: ["Passed", "green"], failure: ["Failed", "red"], cancelled: ["Cancelled", "grey"], skipped: ["Skipped", "grey"], timed_out: ["Timed out", "red"] };
+
+// CI runs, newest first, each output read or saved; the member's own
+// repository also lists its caches
+function actions(p, host, root) {
+  repoPage(p, host, root, "actions", (main) => {
+    const mine = !host.web && !host.readOnly && p.owner === host.me();
+    const list = el("div", { className: "card rrows" }, loading());
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" })), list);
+    let runs = [];
+    const save = async (run, o) => {
+      try { const r = await host.data.saveRun(p.repo, run.run, o.name); host.toast(`Saved to ${r.path}`); }
+      catch (e) { host.fail(e); }
+    };
+    const draw = () => list.replaceChildren(...(runs.length ? runs.map((run) => {
+      const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
+      const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
+      const outs = (run.outputs ?? []).map((o) => (o.url
+        ? el("a", { className: "out", href: o.url, download: o.name.split("/").pop(), text: `${o.name} · ${size(o.size)}` })
+        : mine ? el("button", { type: "button", className: "out", text: `${o.name} · ${size(o.size)}`, onclick: () => save(run, o) })
+          : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
+      return el("div", { className: "rrow" },
+        el("div", { className: "what" },
+          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow })),
+          el("span", { className: "by" }, run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null,
+            el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
+          outs.length ? el("div", { className: "outs" }, ...outs) : null),
+        mine ? askDelete("Delete", "run", async () => {
+          try { await host.data.deleteRun(p.repo, run.run); runs = runs.filter((x) => x !== run); host.toast("Run deleted"); draw(); }
+          catch (e) { host.fail(e); }
+        }) : null);
+    }) : [nothing("No runs yet")]));
+    host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(nothing(String(e))));
+    if (!mine) return;
+    const caches = el("div", { className: "card rrows" }, loading());
+    const head = el("div", { className: "tools" }, el("h1", { text: "Caches" }), el("span", { className: "grow" }));
+    main.append(head, caches);
+    let all = [];
+    const drawCaches = () => {
+      head.querySelector(".end")?.remove();
+      if (all.length) head.append(askDelete("Delete", "every cache", async () => {
+        try { await host.data.deleteCaches(p.repo); all = []; host.toast("Caches deleted"); drawCaches(); } catch (e) { host.fail(e); }
+      }));
+      caches.replaceChildren(...(all.length ? all.map((c) => el("div", { className: "rrow" },
+        el("div", { className: "what" }, el("span", { className: "head" }, el("b", { className: "mono", text: c.key })),
+          el("span", { className: "by" }, el("span", { className: "mono", text: c.scope.replace(/^refs\/(heads|tags)\//, "") }), el("span", { text: size(c.size) }), el("span", { text: ago(c.created) }))),
+        askDelete("Delete", "cache", async () => {
+          try { await host.data.deleteCaches(p.repo, c.key); all = all.filter((x) => x.key !== c.key); host.toast("Cache deleted"); drawCaches(); }
+          catch (e) { host.fail(e); }
+        }))) : [nothing("No caches")]));
+    };
+    host.data.caches(p.repo).then((c) => { all = c; drawCaches(); }).catch((e) => caches.replaceChildren(nothing(String(e))));
+  });
+}
+
+// Releases on tags: notes and files; the member's own repository makes one
+// on a pushed tag (files go up with `commonty git release`)
+function releases(p, host, root) {
+  repoPage(p, host, root, "releases", (main) => {
+    const mine = !host.web && !host.readOnly && p.owner === host.me();
+    const form = el("form", { className: "card new-branch", hidden: true });
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Releases" }), el("span", { className: "grow" }),
+      mine ? btn("New release", "plus", () => { form.hidden = !form.hidden; }, "primary") : null), form);
+    const list = el("div", { className: "rels" }, el("div", { className: "card" }, loading()));
+    main.append(list);
+    let all = [];
+    const save = async (rel, a) => {
+      try { const r = await host.data.saveRelease(p.repo, rel.tag, a.name); host.toast(`Saved to ${r.path}`); }
+      catch (e) { host.fail(e); }
+    };
+    const draw = () => list.replaceChildren(...(all.length ? all.map((rel) => el("section", { className: "card rel" },
+      el("div", { className: "rel-head" },
+        el("h2", { text: rel.name || rel.tag }),
+        link(to.tree(p.owner, p.repo, rel.tag, ""), { className: "mono tag", text: rel.tag }),
+        rel.prerelease ? el("c-badge", { text: "Pre-release", tone: "amber" }) : null,
+        el("span", { className: "grow" }),
+        el("span", { className: "when", text: ago(rel.created) }),
+        mine ? askDelete("Delete", "release", async () => {
+          try { await host.data.deleteRelease(p.repo, rel.tag); all = all.filter((x) => x !== rel); host.toast(`Deleted ${rel.tag}`); draw(); }
+          catch (e) { host.fail(e); }
+        }) : null),
+      rel.notes ? el("div", { className: "notes" }, markdown(rel.notes)) : null,
+      (rel.assets ?? []).length ? el("div", { className: "assets" }, ...(rel.assets ?? []).map((a) => el("div", { className: "asset" },
+        icon("file", 16),
+        a.url ? el("a", { href: a.url, download: a.name, text: a.name })
+          : mine ? el("button", { type: "button", className: "linkish", text: a.name, onclick: () => save(rel, a) })
+            : el("span", { text: a.name }),
+        el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
+      : [el("div", { className: "card" }, nothing("No releases yet"))]));
+    if (mine) {
+      const tag = el("select", { ariaLabel: "Tag" });
+      const title = el("input", { ariaLabel: "Release name", placeholder: "Name", autocomplete: "off" });
+      const notes = el("textarea", { ariaLabel: "Notes", placeholder: "What changed (Markdown)", rows: 6 });
+      const pre = el("input", { type: "checkbox" });
+      const said = el("span", { className: "said", role: "alert" });
+      form.append(el("label", {}, el("span", { className: "label", text: "Tag" }), tag),
+        el("label", {}, el("span", { className: "label", text: "Name" }), title),
+        el("label", {}, el("span", { className: "label", text: "Notes" }), notes),
+        el("label", { className: "check" }, pre, el("span", { text: "Pre-release" })),
+        el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Publish release" }),
+          el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
+      host.data.tags(p.owner, p.repo).then((t) => {
+        tag.replaceChildren(...(t.length ? t.map((x) => el("option", { value: x.name, text: x.name })) : [el("option", { value: "", text: "Push a tag first" })]));
+      }).catch(() => {});
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!tag.value) { said.textContent = "Push a tag first"; return; }
+        try {
+          const r = await host.data.newRelease(p.repo, tag.value, title.value.trim(), notes.value, pre.checked);
+          all = [r, ...all.filter((x) => x.tag !== r.tag)];
+          form.hidden = true; said.textContent = ""; notes.value = ""; title.value = "";
+          host.toast(`Published ${r.tag}`);
+          draw();
+        } catch (err) { said.textContent = String(err); }
+      };
+    }
+    host.data.releases(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+  });
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
@@ -900,6 +1037,9 @@ function publicData(get) {
     commit: (o, r, id) => get(`${R(o, r)}/commit/${enc(id)}`),
     last: (o, r, ref, path) => get(`${R(o, r)}/last`, { ref, path }),
     paths: (o, r, ref) => get(`${R(o, r)}/paths`, { ref }),
+    tags: (o, r) => get(`${R(o, r)}/tags`),
+    runs: (o, r) => get(`${R(o, r)}/runs`).then((x) => x.runs ?? []),
+    releases: (o, r) => get(`${R(o, r)}/releases`).then((x) => x.releases ?? []),
     userRepos: (o) => get(`users/${enc(o)}/repos`),
     recent: () => get("search/repos", { q: "" }).then(withFacets),
     searchRepos: (q, page) => get("search/repos", { q, page }).then(withFacets),
@@ -962,5 +1102,15 @@ export function appData(call, me) {
     setPublic: (r, isPublic) => changes(call({ do: "visibility", repo: r, public: isPublic })),
     newBranch: (r, name, from) => changes(call({ do: "newBranch", repo: r, name, from })),
     deleteBranch: (r, name) => changes(call({ do: "deleteBranch", repo: r, name })),
+    tags: (o, r) => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r)),
+    runs: (o, r) => pick(o, () => call({ do: "runs", repo: r }), () => pub.runs(o, r)),
+    releases: (o, r) => pick(o, () => call({ do: "releases", repo: r }), () => pub.releases(o, r)),
+    caches: (r) => call({ do: "caches", repo: r }),
+    deleteRun: (r, run) => call({ do: "runDelete", repo: r, run }),
+    saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
+    newRelease: (r, tag, name, notes, prerelease) => call({ do: "releaseNew", repo: r, tag, name, notes, prerelease }),
+    deleteRelease: (r, tag) => call({ do: "releaseDelete", repo: r, tag }),
+    saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
+    deleteCaches: (r, key) => call({ do: "cacheDelete", repo: r, key: key ?? null }),
   };
 }

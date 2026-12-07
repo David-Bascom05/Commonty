@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod area;
+pub mod caches;
 pub mod ci;
 pub mod device;
 pub mod gitcli;
@@ -14,7 +15,9 @@ pub mod gixops;
 pub mod helper;
 pub mod lfs;
 pub mod record;
+pub mod releases;
 pub mod repo;
+pub mod signed;
 pub mod serve;
 
 pub mod storage;
