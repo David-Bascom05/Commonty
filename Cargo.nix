@@ -4055,6 +4055,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-ci-client";
+            packageId = "commonty-ci-client";
+          }
+          {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
