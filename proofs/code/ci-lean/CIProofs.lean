@@ -219,4 +219,34 @@ theorem check_needs_assignment (f : checks.CheckFacts) (h : checks.check_counts 
   rcases f with ⟨s, t, m, p, a, e⟩
   cases s <;> cases t <;> cases m <;> cases p <;> cases a <;> cases e <;> simp_all [checks.check_counts]
 
+/-! Action pins (core/ci/core/src/pins.rs; ci.md, Required proofs 10): a
+pin moves only by a newer lock naming the commit it replaces, and is never
+dropped. -/
+
+@[step] theorem commit_equal_spec (a b : Array U8 20#usize) :
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a b ⦃ r => r = true ↔ a = b ⦄ := by
+  have h := core.slice.cmp.PartialEqSlice.eq_homo_spec core.cmp.PartialEqU8 a.to_slice b.to_slice
+    (by intro x y; simp [core.cmp.PartialEqU8, core.cmp.PartialEq.ne.trait_default, WP.spec_ok])
+  simpa [core.array.equality.PartialEqArray.eq, core.slice.cmp.PartialEqSlice.eq,
+    Array.to_slice, Slice.eq_iff, Slice.from_val, Array.eq_iff] using h
+
+/-- A pin that was there, given in the newer lock at another commit, names
+the commit it replaces. -/
+theorem pin_moves_visibly (o n : Array U8 20#usize) (r : Option (Array U8 20#usize)) :
+    pins.pin_step (some o) (some n) r ⦃ res => res = true → o = n ∨ r = some o ⦄ := by
+  unfold pins.pin_step
+  step as ⟨b, hb⟩
+  split
+  · simp_all [WP.spec_ok]
+  · cases r with
+    | none => simp [WP.spec_ok]
+    | some x =>
+      simp only
+      step as ⟨c, hc⟩
+      right
+      simp_all
+
+theorem pin_never_dropped (o : Array U8 20#usize) (r : Option (Array U8 20#usize)) :
+    pins.pin_step (some o) none r = ok false := rfl
+
 end CICore

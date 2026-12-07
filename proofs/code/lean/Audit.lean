@@ -294,6 +294,8 @@ open StorageCore
 #print axioms CICore.mint_only_live
 #print axioms CICore.pruned_mints_nothing
 #print axioms CICore.check_needs_assignment
+#print axioms CICore.pin_moves_visibly
+#print axioms CICore.pin_never_dropped
 #print axioms ControlCore.resources_spec
 #print axioms ControlCore.units_spec
 #print axioms ControlCore.minutes_spec

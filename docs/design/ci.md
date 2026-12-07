@@ -292,7 +292,7 @@ Decided 2026-12-07 (David):
 - `uses: github.com/owner/repo@ref` names GitHub explicitly.
 - Every pin is in the repository's action lock, a signed record: a pin moves
   only by a newer lock naming the commit it replaces (proof 10's rule,
-  `visible_change`).
+  `visible_change`, per pin `commonty_ci_core::pins::pin_step`, proved).
 - In the job's VM the engine clones `https://github.com/<owner>/<repo>.git`
   itself; git's `url.<copy>.insteadOf` sends each pinned action to its
   Commonty copy, and each `uses:` is rewritten to its pinned commit, so the
@@ -480,8 +480,8 @@ Built (`core/ci`, `os/services/ci`):
   label (`images.rs`), with the Commonty image (`core/ci/images/commonty.nix`:
   Nix, Rust, Node, Python and the app's libraries) and the Android emulator
   image (`android.nix`) defined and evaluated by the `ci-images` check, not
-  yet built or carried by a box. Proof 9 is proved (`check_needs_assignment`); 10 is
-  a tested rule, not yet proved in Lean; 7 rests on the proved
+  yet built or carried by a box. Proof 9 is proved (`check_needs_assignment`), and 10
+  (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
 
