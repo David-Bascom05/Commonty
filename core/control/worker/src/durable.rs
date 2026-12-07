@@ -29,7 +29,11 @@ const TABLES: &[&str] = &[
     "resources.resources",
     "resources.grants",
     "resources.admin_sequences",
+    "jobs.mail",
 ];
+/// Tables added after the first deploys: a manifest from before has none of
+/// them, and they start empty
+const ADDED: &[&str] = &["jobs.mail"];
 pub trait Store {
     fn root(&self) -> Result<Option<String>, String>;
     fn read(&self, hash: &str) -> Result<Option<String>, String>;
@@ -113,16 +117,34 @@ pub fn load(store: &impl Store) -> Result<Option<Engine>, String> {
         return Err("manifest bounds".into());
     }
     let manifest: Manifest = serde_json::from_str(&root).map_err(|e| e.to_string())?;
-    if manifest.schema != 2 || manifest.tables.len() != TABLES.len() || manifest.outbox.len() > 4096
+    if manifest.schema != 2
+        || manifest.tables.len() > TABLES.len()
+        || manifest.tables.keys().any(|t| !TABLES.contains(&t.as_str()))
+        || manifest.outbox.len() > 4096
     {
         return Err("unsupported manifest schema".into());
     }
     let mut value = read(store, &manifest.metadata)?;
+    let empty = BTreeMap::new();
     for table in TABLES {
-        let records = manifest
-            .tables
-            .get(*table)
-            .ok_or("normalized table absent")?;
+        let records = match manifest.tables.get(*table) {
+            Some(r) => r,
+            None if ADDED.contains(table) => {
+                // a manifest from before the table: its place made, empty
+                let (parent, leaf) = table.rsplit_once('.').ok_or("table path")?;
+                let p = value
+                    .as_object_mut()
+                    .ok_or("metadata encoding")?
+                    .entry(parent.to_string())
+                    .or_insert_with(|| serde_json::json!({}));
+                p.as_object_mut()
+                    .ok_or("metadata encoding")?
+                    .entry(leaf.to_string())
+                    .or_insert_with(|| serde_json::json!({}));
+                &empty
+            }
+            None => return Err("normalized table absent".into()),
+        };
         if records.len() > 16384 {
             return Err("normalized table bounds".into());
         }
