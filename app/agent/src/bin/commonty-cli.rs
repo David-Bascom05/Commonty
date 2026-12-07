@@ -15,6 +15,12 @@ commonty git delete <repo>
 commonty git runs <repo>
 commonty git run-output <repo> <run> [<output>]   (the log, unless named; to standard output)
 commonty git run-delete <repo> <run>
+commonty git releases <repo>
+commonty git release <repo> <tag> [--name <text>] [--notes <text>] [--draft] [--prerelease] [<file>...]
+commonty git release-download <repo> <tag> <file> [<to> | -]
+commonty git release-delete <repo> <tag>
+commonty git caches <repo>
+commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
 commonty files list [<folder>]
 commonty files get <name> [<file> | -]
 commonty files put <file> [<name>]
@@ -83,8 +89,21 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes"])?;
     let req = match what {
+        "releases" => return releases(&repo_arg(&plain)?),
+        "release" => return release(&plain, &named),
+        "release-download" => return release_download(&plain),
+        "release-delete" => match plain.as_slice() {
+            [r, tag] => Request::GitReleaseDelete { repo: repo_arg(std::slice::from_ref(r))?, tag: tag.clone() },
+            _ => return Err("git release-delete <repo> <tag>".into()),
+        },
+        "caches" => return caches(&repo_arg(&plain)?),
+        "cache-delete" => match plain.as_slice() {
+            [r] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: None },
+            [r, key] => Request::GitCacheDelete { repo: repo_arg(std::slice::from_ref(r))?, key: Some(key.clone()) },
+            _ => return Err("git cache-delete <repo> [<key>]".into()),
+        },
         "list" => Request::GitRepos,
         "public" => Request::GitPublic { repo: repo_arg(&plain)? },
         "private" => Request::GitPrivate { repo: repo_arg(&plain)?, lose_missing: named.contains_key("lose-missing") },
@@ -128,6 +147,123 @@ fn git(args: &[String]) -> Result<(), String> {
         Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}
+    }
+    Ok(())
+}
+
+// a repository's releases, newest first: tag, name, then each file
+fn releases(repo: &str) -> Result<(), String> {
+    let req = Request::GitReleases { repo: repo.to_string() };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    for r in v.as_array().into_iter().flatten() {
+        let mut marks = Vec::new();
+        if r["draft"] == true {
+            marks.push("draft");
+        }
+        if r["prerelease"] == true {
+            marks.push("prerelease");
+        }
+        println!(
+            "{}  {}  {}  {}",
+            safe(r["tag"].as_str().unwrap_or("")),
+            when(r["created"].as_u64().unwrap_or(0)),
+            safe(r["name"].as_str().unwrap_or("")),
+            marks.join(",")
+        );
+        for a in r["assets"].as_array().into_iter().flatten() {
+            println!("    {:>12}  {}", a["size"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+        }
+    }
+    Ok(())
+}
+
+// the files uploaded as the repository's objects, then the release naming them
+fn release(plain: &[String], named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    use sha2::Digest;
+    let [r, tag, files @ ..] = plain else {
+        return Err("git release <repo> <tag> [--name <text>] [--notes <text>] [--draft] [--prerelease] [<file>...]".into());
+    };
+    let repo = repo_arg(std::slice::from_ref(r))?;
+    let mut assets = Vec::new();
+    for file in files {
+        let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+        let mut h = sha2::Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        let mut size = 0u64;
+        loop {
+            let n = f.read(&mut buf).map_err(|e| format!("{file}: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            size += n as u64;
+        }
+        let oid: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+        let up = Request::GitLfsUpload { repo: repo.clone(), oid: oid.clone(), size };
+        up.check()?;
+        Client::connect(Service::Git)?.call_with(&up, &mut f)?;
+        assets.push(commonty_agent::proto::ReleaseAsset { name, oid, size });
+    }
+    let req = Request::GitReleasePublish {
+        repo,
+        tag: tag.clone(),
+        name: named.get("name").cloned().unwrap_or_else(|| tag.clone()),
+        notes: named.get("notes").cloned().unwrap_or_default(),
+        draft: named.contains_key("draft"),
+        prerelease: named.contains_key("prerelease"),
+        assets,
+    };
+    req.check()?;
+    Client::connect(Service::Git)?.call(&req)?;
+    Ok(())
+}
+
+fn release_download(plain: &[String]) -> Result<(), String> {
+    let (r, tag, name, to) = match plain {
+        [r, tag, name] => (r, tag, name, name.clone()),
+        [r, tag, name, to] => (r, tag, name, to.clone()),
+        _ => return Err("git release-download <repo> <tag> <file> [<to> | -]".into()),
+    };
+    let req = Request::GitReleaseDownload { repo: repo_arg(std::slice::from_ref(r))?, tag: tag.clone(), name: name.clone() };
+    req.check()?;
+    let mut c = Client::connect(Service::Git)?;
+    let v = c.call(&req)?;
+    let size = v["size"].as_u64().unwrap_or(0);
+    if to == "-" {
+        let mut out = std::io::stdout().lock();
+        if c.take(&mut out, size)? != size {
+            return Err("the file came short".into());
+        }
+        return out.flush().map_err(|e| e.to_string());
+    }
+    let tmp = format!("{to}.commonty-part");
+    let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
+    let got = c.take(&mut f, size);
+    drop(f);
+    if got.as_ref().is_ok_and(|&n| n == size) {
+        std::fs::rename(&tmp, &to).map_err(|e| format!("{to}: {e}"))
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        Err(got.err().unwrap_or("the file came short".into()))
+    }
+}
+
+// a repository's CI caches, newest first: scope, key, size
+fn caches(repo: &str) -> Result<(), String> {
+    let req = Request::GitCaches { repo: repo.to_string() };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    for e in v.as_array().into_iter().flatten() {
+        println!(
+            "{:>12}  {}  {}  {}",
+            e["size"].as_u64().unwrap_or(0),
+            when(e["created"].as_u64().unwrap_or(0)),
+            safe(e["scope"].as_str().unwrap_or("")),
+            safe(e["key"].as_str().unwrap_or(""))
+        );
     }
     Ok(())
 }

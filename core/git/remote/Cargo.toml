@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 commonty-git-core = { path = "../core" }
 commonty-git-view = { path = "../view" }
+commonty-ci-workflow = { path = "../../ci/workflow" }
 gix = { version = "0.91", default-features = false, features = ["sha1"] }
 # a pack taken in without git, on phones (gixops.rs)
 gix-pack = { version = "0.78", default-features = false, features = ["streaming-input", "sha1"] }

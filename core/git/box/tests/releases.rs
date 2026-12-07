@@ -1,0 +1,282 @@
+// CI releases and caches in storage (docs/design/ci.md): see the tests below.
+use commonty_git::record::hex;
+use commonty_git_box::names::File as NameFile;
+use commonty_git_box::scan::{Scanner, Shared};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
+use commonty_storage::client::{finish_join, request_join, Client};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Arc;
+
+struct World {
+    tmp: tempfile::TempDir,
+    path: String,
+}
+
+impl World {
+    fn new() -> World {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut path = std::env::var("PATH").unwrap_or_default();
+        if let Some(b) = option_env!("CARGO_BIN_EXE_commonty-git-box") {
+            path = format!("{}:{path}", Path::new(b).parent().unwrap().display());
+        }
+        std::fs::create_dir_all(tmp.path().join("home")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("anon")).unwrap();
+        World { tmp, path }
+    }
+    fn p(&self, s: &str) -> PathBuf {
+        self.tmp.path().join(s)
+    }
+    // a device, or "anon": someone with stock git and git-lfs and no account
+    fn run(&self, device: &str, cwd: &Path, args: &[&str]) -> Output {
+        println!("{device}: {args:?}");
+        let home = if device == "anon" { self.p("anon") } else { self.p("home") };
+        let mut c = Command::new(args[0]);
+        c.args(&args[1..])
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", &self.path)
+            .env("HOME", home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "Ann")
+            .env("GIT_AUTHOR_EMAIL", "ann@example.org")
+            .env("GIT_COMMITTER_NAME", "Ann")
+            .env("GIT_COMMITTER_EMAIL", "ann@example.org");
+        if device != "anon" {
+            c.env("COMMONTY_AGENT", commonty_git_testing::agent_for(&self.p(device), "ann"));
+        }
+        c.output().unwrap()
+    }
+    fn ok(&self, device: &str, cwd: &Path, args: &[&str]) -> String {
+        let o = self.run(device, cwd, args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{args:?} failed: {err}");
+        String::from_utf8_lossy(&o.stdout).into_owned() + &err
+    }
+}
+
+// bytes no compressor shrinks
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed | 1;
+    (0..len)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s as u8
+        })
+        .collect()
+}
+
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+// whether any file under the boxes holds `needle`
+fn boxes_hold(w: &World, needle: &[u8]) -> bool {
+    let mut all = Vec::new();
+    for b in ["box1", "box2"] {
+        files(&w.p(b), &mut all);
+    }
+    all.iter().any(|f| {
+        let bytes = std::fs::read(f).unwrap_or_default();
+        bytes.windows(needle.len()).any(|x| x == needle)
+    })
+}
+
+fn place_of(path: &Path) -> u64 {
+    let p = std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
+    u64::from_le_bytes(blake3::hash(p.as_bytes()).as_bytes()[..8].try_into().unwrap())
+}
+
+fn devices(w: &World) -> [u8; 32] {
+    let (mut c, _) = Client::init(&w.p("laptop"), "laptop").unwrap();
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&w.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
+    }
+    c.sync().unwrap();
+    let owner = c.owner();
+    drop(c);
+    let b1 = w.p("box1");
+    let store: Arc<dyn PieceStore> = Arc::new(DirStore::open(&b1).unwrap());
+    let rec = BoxRec {
+        place: place_of(&b1),
+        path: std::fs::canonicalize(&b1).unwrap().to_string_lossy().into_owned(),
+        region: "r0".into(),
+        home: "h0".into(),
+        name: "box1".into(),
+    };
+    let code = request_join(&w.p("desktop"), "desktop", store.clone(), &rec).unwrap();
+    Client::open(&w.p("laptop")).unwrap().approve(&code).unwrap();
+    let (mut c, _) = finish_join(&w.p("desktop"), store).unwrap();
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&w.p(b), &format!("r{i}"), &format!("h{i}"), b).unwrap();
+    }
+    c.sync().unwrap();
+    Client::open(&w.p("laptop")).unwrap().sync().unwrap();
+    owner
+}
+
+// the box's address first, which its answers name, then the box
+fn listen() -> (std::net::TcpListener, String) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    l.set_nonblocking(true).unwrap();
+    (l, format!("http://{addr}"))
+}
+
+fn serve(l: std::net::TcpListener, shared: Arc<Shared>) {
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let l = tokio::net::TcpListener::from_std(l).unwrap();
+            axum::serve(l, commonty_git_box::http::router(shared)).await.unwrap();
+        });
+    });
+}
+
+
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    files(dir, out)
+}
+
+fn get(url: &str) -> (u16, Vec<u8>) {
+    let r = ureq::get(url).config().http_status_as_error(false).build().call().unwrap();
+    let code = r.status().as_u16();
+    (code, r.into_body().read_to_vec().unwrap())
+}
+
+fn releases_at(site: &str) -> serde_json::Value {
+    let (code, b) = get(&format!("{site}/api/v1/repos/ann/tool/releases"));
+    assert_eq!(code, 200);
+    serde_json::from_slice(&b).unwrap()
+}
+
+fn fresh(c: &mut Client) -> commonty_git::repo::Fresh {
+    commonty_git::repo::Fresh::sync(c, 0)
+}
+
+// A release on a pushed tag, its file on every box for a public repository
+// and served there; deleted, the file leaves the boxes and the tag stays;
+// private, encrypted and following the repository. Caches by GitHub's
+// rules, kept immutable, deleted by hand or by the owner's expiry.
+#[test]
+fn releases_and_caches_in_storage() {
+    use commonty_git::{caches, releases};
+    let w = World::new();
+    let owner = devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "# Tool\n").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &a, &["git", "tag", "v1.0"]);
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main", "v1.0"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+    let commit = w.ok("laptop", &a, &["git", "rev-parse", "v1.0"]).lines().next().unwrap().to_string();
+
+    let bin = w.p("tool.tar.gz");
+    let payload = noise(80_000, 5);
+    std::fs::write(&bin, &payload).unwrap();
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let asset = releases::upload(&mut c, "tool", "tool.tar.gz", &bin).unwrap();
+    let new = |tag: &str, assets: Vec<releases::Asset>| releases::New {
+        tag: tag.into(),
+        name: "One".into(),
+        notes: "First".into(),
+        draft: false,
+        prerelease: false,
+        assets,
+        now: 100,
+    };
+    // no tag, no release; an object never stored, no release
+    let f = fresh(&mut c);
+    assert!(releases::publish(&mut c, "tool", new("v2.0", vec![]), &f).is_err());
+    let made_up = releases::Asset { name: "x".into(), oid: "e".repeat(64), size: 1 };
+    let f = fresh(&mut c);
+    assert!(releases::publish(&mut c, "tool", new("v1.0", vec![made_up]), &f).is_err());
+    let f = fresh(&mut c);
+    let r = releases::publish(&mut c, "tool", new("v1.0", vec![asset.clone()]), &f).unwrap();
+    assert_eq!(r.commit, commit);
+    assert!(boxes_hold(&w, &payload[1000..1064]));
+    let back = w.p("back.bin");
+    releases::asset(&mut c, "tool", "v1.0", "tool.tar.gz", &back).unwrap();
+    assert_eq!(std::fs::read(&back).unwrap(), payload);
+    drop(c);
+
+    // a box serves the release and its file to anyone
+    let names = w.p("names");
+    std::fs::write(&names, format!("ann {}\n", hex(&owner))).unwrap();
+    let (l, site) = listen();
+    let shared = Arc::new(Shared::new(&w.p("state"), &site));
+    let mut s = Scanner::new(&w.p("box1"), shared.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
+    s.scan();
+    serve(l, shared.clone());
+    let v = releases_at(&site);
+    assert_eq!(v["releases"][0]["tag"], "v1.0", "{v}");
+    let url = v["releases"][0]["assets"][0]["url"].as_str().unwrap().to_string();
+    assert_eq!(get(&url).1, payload);
+
+    // caches: GitHub's lookup, saved once, a pull request's in its own scope
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let archive = w.p("cache.tar");
+    std::fs::write(&archive, noise(20_000, 9)).unwrap();
+    let f = fresh(&mut c);
+    caches::save(&mut c, "tool", "refs/heads/main", "deps-1", "v", &archive, 10, &f).unwrap();
+    let f = fresh(&mut c);
+    assert!(caches::save(&mut c, "tool", "refs/heads/main", "deps-1", "v", &archive, 11, &f).is_err());
+    let f = fresh(&mut c);
+    caches::save(&mut c, "tool", "refs/pull/3/head", "deps-2", "v", &archive, 12, &f).unwrap();
+    let f = fresh(&mut c);
+    assert!(caches::save(&mut c, "tool", "refs/pull/x/head", "deps-3", "v", &archive, 12, &f).is_err());
+    let main_scopes = vec!["refs/heads/main".to_string()];
+    let got = caches::lookup(&mut c, "tool", &main_scopes, "deps-9", &["deps-".into()], "v").unwrap().unwrap();
+    assert_eq!(got.key, "deps-1");
+    let pr_scopes = vec!["refs/pull/3/head".to_string(), "refs/heads/main".to_string()];
+    assert_eq!(caches::lookup(&mut c, "tool", &pr_scopes, "deps-9", &["deps-".into()], "v").unwrap().unwrap().key, "deps-2");
+    let f = fresh(&mut c);
+    assert_eq!(caches::expire(&mut c, "tool", Some(1), 86_400 + 11, &f).unwrap(), 1);
+    assert_eq!(caches::list(&mut c, "tool").unwrap().len(), 1);
+    let f = fresh(&mut c);
+    assert_eq!(caches::expire(&mut c, "tool", None, u64::MAX, &f).unwrap(), 0);
+
+    // deleted: the file leaves the boxes; the tag stays
+    let f = fresh(&mut c);
+    releases::delete(&mut c, "tool", "v1.0", &f).unwrap();
+    assert!(!boxes_hold(&w, &payload[1000..1064]));
+    assert!(releases::list(&mut c, "tool").unwrap().is_empty());
+    drop(c);
+    s.scan();
+    assert!(releases_at(&site)["releases"].as_array().unwrap().is_empty());
+    let tags = w.ok("laptop", &a, &["git", "ls-remote", "--tags", "commonty://ann/tool"]);
+    assert!(tags.contains("refs/tags/v1.0"), "{tags}");
+
+    // a release again, then private: it goes with the repository, encrypted
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let asset = releases::upload(&mut c, "tool", "tool.tar.gz", &bin).unwrap();
+    let f = fresh(&mut c);
+    releases::publish(&mut c, "tool", new("v1.0", vec![asset]), &f).unwrap();
+    drop(c);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["private", "tool"]).unwrap();
+    assert!(!boxes_hold(&w, &payload[1000..1064]));
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    releases::asset(&mut c, "tool", "v1.0", "tool.tar.gz", &back).unwrap();
+    assert_eq!(std::fs::read(&back).unwrap(), payload);
+    assert_eq!(caches::list(&mut c, "tool").unwrap().len(), 1);
+
+    // renamed: they follow under the new name
+    let f = fresh(&mut c);
+    commonty_git::repo::rename(&mut c, "tool", "tools", &f).unwrap();
+    releases::asset(&mut c, "tools", "v1.0", "tool.tar.gz", &back).unwrap();
+    assert_eq!(std::fs::read(&back).unwrap(), payload);
+    assert_eq!(caches::list(&mut c, "tools").unwrap().len(), 1);
+}

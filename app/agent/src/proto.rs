@@ -110,6 +110,41 @@ pub enum Request {
     /// a run and its outputs, gone
     #[serde(rename = "git.runDelete")]
     GitRunDelete { repo: String, run: String },
+    /// the repository's releases (docs/design/ci.md, Releases)
+    #[serde(rename = "git.releases")]
+    GitReleases { repo: String },
+    /// a release on a pushed tag; its files uploaded first (git.lfsUpload)
+    #[serde(rename = "git.releasePublish")]
+    GitReleasePublish {
+        repo: String,
+        tag: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        notes: String,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+        #[serde(default)]
+        assets: Vec<ReleaseAsset>,
+    },
+    /// one file of a release; its bytes follow the answer
+    #[serde(rename = "git.releaseDownload")]
+    GitReleaseDownload { repo: String, tag: String, name: String },
+    /// a release and the files nothing else names, gone (the tag stays)
+    #[serde(rename = "git.releaseDelete")]
+    GitReleaseDelete { repo: String, tag: String },
+    /// the repository's CI caches
+    #[serde(rename = "git.caches")]
+    GitCaches { repo: String },
+    /// caches gone: those of one key, or every one when none is named
+    #[serde(rename = "git.cacheDelete")]
+    GitCacheDelete {
+        repo: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
     #[serde(rename = "files.list")]
     FilesList {
         #[serde(default)]
@@ -158,6 +193,14 @@ pub const MOST_PACK: u64 = 4 << 30;
 pub const MOST_FILE: u64 = 4 << 30;
 pub const MOST_BODY: usize = 200 << 10;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub oid: String,
+    pub size: u64,
+}
+
 /// What a request needs asked of the person before it runs, every time
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -172,6 +215,9 @@ pub enum Risk {
     DeleteRepo { repo: String },
     /// a CI run with its log and artifacts
     DeleteRun { repo: String, run: String },
+    DeleteRelease { repo: String, tag: String },
+    /// `key`: one key's caches, or every cache
+    DeleteCaches { repo: String, key: Option<String> },
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
@@ -181,7 +227,8 @@ impl Risk {
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
-            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. } => *repo = format!("{owner}/{repo}"),
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } => *repo = format!("{owner}/{repo}"),
             _ => {},
         }
         self
@@ -200,6 +247,9 @@ impl Risk {
             Risk::MakePublic { repo } => format!("make {repo} public, readable by anyone"),
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
+            Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
+            Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
+            Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
             Risk::DeleteFile { name } => format!("delete {name}"),
             Risk::SendMail { to, subject, reaching: None } => format!("send mail to {to}: \u{201c}{subject}\u{201d}"),
             Risk::SendMail { to, subject, reaching: Some(who) } => {
@@ -245,6 +295,20 @@ fn run_id(s: &str) -> Result<(), String> {
     }
 }
 
+// a tag git allows (refs/tags/<t>)
+fn tag(t: &str) -> Result<(), String> {
+    if name::ref_ok(format!("refs/tags/{t}").as_bytes()) {
+        Ok(())
+    } else {
+        Err(format!("{t:?}: not a tag name git allows"))
+    }
+}
+
+// a release file's name: one plain part
+fn asset_name(s: &str) -> bool {
+    plain(s, 255) && !s.contains(['/', '\\']) && s != "." && s != ".."
+}
+
 // a run output's name: plain relative parts, as record.rs takes it
 fn output_name(s: &str) -> bool {
     (1..=256).contains(&s.len())
@@ -287,7 +351,9 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } => Service::Git,
+            | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
+            | GitCacheDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
         }
@@ -311,6 +377,12 @@ impl Request {
             GitRuns { .. } => "git.runs",
             GitRunOutput { .. } => "git.runOutput",
             GitRunDelete { .. } => "git.runDelete",
+            GitReleases { .. } => "git.releases",
+            GitReleasePublish { .. } => "git.releasePublish",
+            GitReleaseDownload { .. } => "git.releaseDownload",
+            GitReleaseDelete { .. } => "git.releaseDelete",
+            GitCaches { .. } => "git.caches",
+            GitCacheDelete { .. } => "git.cacheDelete",
             FilesList { .. } => "files.list",
             FilesGet { .. } => "files.get",
             FilesPut { .. } => "files.put",
@@ -340,6 +412,8 @@ impl Request {
             Request::GitPublic { repo } => Some(Risk::MakePublic { repo: repo.clone() }),
             Request::GitDelete { repo } => Some(Risk::DeleteRepo { repo: repo.clone() }),
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
+            Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
+            Request::GitCacheDelete { repo, key } => Some(Risk::DeleteCaches { repo: repo.clone(), key: key.clone() }),
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
             // an alias's member, as the program said it: the app sends only
@@ -364,7 +438,41 @@ impl Request {
             }
             GitRepos => Ok(()),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
-            | GitRuns { repo: r } => repo(r),
+            | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } => repo(r),
+            GitReleasePublish { repo: r, tag: t, name: n, notes, assets, .. } => {
+                repo(r)?;
+                tag(t)?;
+                text(n, 1024)?;
+                text(notes, 125_000)?;
+                if assets.len() > 1000 {
+                    return Err("a release has at most 1,000 files".into());
+                }
+                for a in assets {
+                    if !asset_name(&a.name) || !hex(&a.oid, 64) {
+                        return Err(format!("{:?}: a file is a plain name and its SHA-256", a.name));
+                    }
+                }
+                Ok(())
+            }
+            GitReleaseDownload { repo: r, tag: t, name: n } => {
+                repo(r)?;
+                tag(t)?;
+                if !asset_name(n) {
+                    return Err(format!("{n:?}: not a release file's name"));
+                }
+                Ok(())
+            }
+            GitReleaseDelete { repo: r, tag: t } => {
+                repo(r)?;
+                tag(t)
+            }
+            GitCacheDelete { repo: r, key } => {
+                repo(r)?;
+                if key.as_deref().is_some_and(|k| !plain(k, 512) || k.contains(',')) {
+                    return Err("a cache key is 1 to 512 characters, no commas".into());
+                }
+                Ok(())
+            }
             GitRunOutput { repo: r, run, name } => {
                 repo(r)?;
                 run_id(run)?;

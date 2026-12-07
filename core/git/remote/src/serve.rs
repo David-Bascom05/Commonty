@@ -161,6 +161,60 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             crate::ci::delete(c, &repo, &id, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
+        Request::GitReleases { repo } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            let all = crate::releases::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitReleasePublish { repo, tag, name, notes, draft, prerelease, assets } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let r = crate::releases::publish(
+                c,
+                &repo,
+                crate::releases::New {
+                    tag: tag.clone(),
+                    name: name.clone(),
+                    notes: notes.clone(),
+                    draft,
+                    prerelease,
+                    assets: assets
+                        .iter()
+                        .map(|a| crate::releases::Asset { name: a.name.clone(), oid: a.oid.clone(), size: a.size })
+                        .collect(),
+                    now: crate::repo::now(),
+                },
+                &fresh,
+            )?;
+            Ok(Reply::Json(serde_json::to_value(&r).map_err(|e| e.to_string())?))
+        }),
+        Request::GitReleaseDownload { repo, tag, name } => {
+            let dest = scratch(local, "release")?;
+            let r = run(with, |c| crate::releases::asset(c, &repo, &tag, &name, &dest));
+            let size = match r {
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e);
+                }
+            };
+            Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
+        }
+        Request::GitReleaseDelete { repo, tag } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            crate::releases::delete(c, &repo, &tag, &fresh)?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitCaches { repo } => run(with, |c| {
+            let all = crate::caches::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitCacheDelete { repo, key } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
+            Ok(Reply::Json(json!({ "deleted": n })))
+        }),
         _ => Err("not a git request".into()),
     }
 }

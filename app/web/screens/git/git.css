@@ -243,6 +243,35 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .new-branch { display: flex; align-items: flex-end; gap: 12px; padding: 18px 20px; flex-wrap: wrap; }
 .git .new-branch input { width: 260px; }
 
+/* actions and releases */
+.git .rrows { padding: 0; }
+.git .rrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; min-height: 56px; padding: 12px 18px; font-size: 14px; }
+.git .rrow + .rrow { border-top: 1px solid var(--line-soft); }
+.git .rrow .what { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.git .rrow .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.git .rrow .head c-badge { height: 22px; padding: 0 9px; }
+.git .rrow .wf { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git .rrow .by { display: flex; gap: 12px; color: var(--ink-2); }
+.git .rrow .id { font: 500 13px var(--mono); color: var(--link); }
+.git .rrow .outs { display: flex; flex-wrap: wrap; gap: 8px; }
+.git .rrow .out { font: 13px var(--mono); color: var(--link); background: none; border: 1px solid var(--line-soft); border-radius: var(--r-sm); padding: 2px 8px; cursor: pointer; text-decoration: none; }
+.git .rrow .end, .git .rel-head .end, .git .tools .end { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.git .rrow .ask, .git .rel-head .ask, .git .tools .ask { color: var(--ink-2); white-space: nowrap; }
+.git .rrow .del, .git .rel-head .del, .git .tools .del { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--del); cursor: pointer; }
+.git .rrow .del:hover, .git .rel-head .del:hover, .git .tools .del:hover { background: var(--del-bg); }
+.git .rels { display: flex; flex-direction: column; gap: 16px; }
+.git .rel { padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
+.git .rel-head { display: flex; align-items: center; gap: 12px; }
+.git .rel-head h2 { margin: 0; font-size: 18px; }
+.git .rel-head .tag { color: var(--link); }
+.git .rel-head .when { color: var(--ink-2); }
+.git .rel .assets { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); padding-top: 8px; }
+.git .rel .asset { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.git .rel .asset a, .git .rel .asset .linkish { color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.git .rel .size { color: var(--ink-2); }
+.git .new-branch textarea { width: min(560px, 100%); font: inherit; }
+.git .new-branch .check { display: flex; align-items: center; gap: 8px; }
+
 /* settings */
 .settings-main { max-width: 880px; gap: 20px; padding-top: 28px; }
 .git .set { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }

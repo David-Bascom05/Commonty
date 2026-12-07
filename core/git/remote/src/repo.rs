@@ -677,7 +677,7 @@ pub fn move_to_with(
             // a public copy a box kept while it was away goes now
             let b = m.encode();
             let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci"]
+            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches"]
                 .iter()
                 .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
                 .collect();
@@ -690,6 +690,7 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    let key = c.device_key();
     // what the old place holds, checked
     let mut from = area(c, repo, was_public);
     let l = Loaded::load(from.as_mut(), &owner, repo, &signers);
@@ -706,11 +707,21 @@ pub fn move_to_with(
     // going private, CI runs go with it, their logs and artifacts encrypted
     // like the rest; going public they stay private where they are (their
     // artifacts were made for the repository's readers then)
-    let (runs, run_objects) = if was_public && !public {
+    let (mut runs, mut run_objects) = if was_public && !public {
         crate::ci::for_move(from.as_mut(), &owner, repo, &signers)
     } else {
         (Vec::new(), BTreeMap::new())
     };
+    // releases and caches go with it both ways: a release is the repository's
+    // to publish, a cache its builds'
+    {
+        let (r, ro) = crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        runs.extend(r);
+        runs.extend(k);
+        run_objects.extend(ro);
+        run_objects.extend(ko);
+    }
     tips.extend(runs);
     drop(from);
     // Git LFS objects first, one at a time, never whole in memory
@@ -1010,7 +1021,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1046,6 +1057,15 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     // CI runs where the repository is, signed again for the new name
     let (runs, mut run_objects) = crate::ci::for_move(from.as_mut(), &owner, repo, &signers);
+    // releases and caches, signed again for the new name as they are read
+    let mut renamed_records = Vec::new();
+    for (files, objects) in [
+        crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+    ] {
+        renamed_records.extend(files);
+        run_objects.extend(objects);
+    }
     // and those left private when it went public, which stay private
     let (old_private, private_objects) = if public {
         drop(from);
@@ -1086,6 +1106,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
             .collect()
     };
     out.extend(resign(runs));
+    out.extend(renamed_records);
     let private_runs = resign(old_private);
     let mut named = named_lfs(c, &packs, &targets(&l))?;
     for (oid, size) in std::mem::take(&mut run_objects) {

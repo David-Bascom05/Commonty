@@ -92,6 +92,29 @@ pub enum Git {
     Delete { repo: String },
     NewBranch { repo: String, name: String, from: String },
     DeleteBranch { repo: String, name: String },
+    /// CI runs, releases and caches (docs/design/ci.md)
+    Runs { repo: String },
+    RunDelete { repo: String, run: String },
+    RunSave { repo: String, run: String, name: String },
+    Releases { repo: String },
+    ReleaseNew {
+        repo: String,
+        tag: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        notes: String,
+        #[serde(default)]
+        prerelease: bool,
+    },
+    ReleaseDelete { repo: String, tag: String },
+    ReleaseSave { repo: String, tag: String, name: String },
+    Caches { repo: String },
+    CacheDelete {
+        repo: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
     /// a GET of the site's API (`/api/v1/<path>`), for other members' public
     /// repositories: the window talks only to the app
     Public {
@@ -169,7 +192,7 @@ pub fn public_ok(path: &str, query: &BTreeMap<String, String>) -> bool {
     let shape = match parts.as_slice() {
         ["repos", o, r] => owner_ok(o) && repo_ok(r),
         ["repos", o, r, what] => {
-            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths")
+            owner_ok(o) && repo_ok(r) && matches!(*what, "branches" | "tags" | "tree" | "blob" | "readme" | "commits" | "last" | "paths" | "runs" | "releases")
         }
         ["repos", o, r, "commit", id] => owner_ok(o) && repo_ok(r) && id_ok(id),
         ["users", o, "repos"] => owner_ok(o),
@@ -217,8 +240,31 @@ impl Git {
             Git::Rename { repo: r, to } => repo(r).and(repo(to)),
             Git::NewBranch { repo: r, name, from } => repo(r).and(at(&Some(name.clone()))).and(at(&Some(from.clone()))),
             Git::DeleteBranch { repo: r, name } => repo(r).and(at(&Some(name.clone()))),
+            Git::Runs { repo: r } | Git::Releases { repo: r } | Git::Caches { repo: r } => repo(r),
+            Git::RunDelete { repo: r, run } => repo(r).and(run_ok(run)),
+            Git::RunSave { repo: r, run, name } => repo(r).and(run_ok(run)).and(if path_ok(name) { Ok(()) } else { Err("not an output name".into()) }),
+            Git::ReleaseNew { repo: r, tag, name, notes, .. } => repo(r).and(at(&Some(tag.clone()))).and(
+                if name.len() > 1024 || notes.len() > 125_000 { Err("the release's name or notes are too long".into()) } else { Ok(()) },
+            ),
+            Git::ReleaseDelete { repo: r, tag } => repo(r).and(at(&Some(tag.clone()))),
+            Git::ReleaseSave { repo: r, tag, name } => repo(r).and(at(&Some(tag.clone()))).and(
+                if !name.is_empty() && name.len() <= 255 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) { Ok(()) } else { Err("not a release file's name".into()) },
+            ),
+            Git::CacheDelete { repo: r, key } => repo(r).and(match key {
+                Some(k) if k.is_empty() || k.len() > 512 || k.contains(',') || k.chars().any(char::is_control) => Err("not a cache key".into()),
+                _ => Ok(()),
+            }),
             Git::Public { path, query } => if public_ok(path, query) { Ok(()) } else { Err("not one of the site's reads".into()) },
         }
+    }
+}
+
+// a CI run's id: 1 to 64 of a-z, 0-9 and '-'
+fn run_ok(s: &str) -> Result<(), String> {
+    if (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        Ok(())
+    } else {
+        Err("not a run id".into())
     }
 }
 
@@ -237,6 +283,12 @@ mod tests {
         let p: Git = serde_json::from_str(r#"{"do":"public","path":"search/repos","query":{"q":"x"}}"#).unwrap();
         assert!(matches!(p, Git::Public { .. }));
         assert!(serde_json::from_str::<Git>(r#"{"do":"shell","cmd":"rm"}"#).is_err());
+        let r: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"a.tar.gz"}"#).unwrap();
+        assert!(r.check().is_ok());
+        let bad: Git = serde_json::from_str(r#"{"do":"releaseSave","repo":"a","tag":"v1","name":"../x"}"#).unwrap();
+        assert!(bad.check().is_err());
+        let d: Git = serde_json::from_str(r#"{"do":"cacheDelete","repo":"a"}"#).unwrap();
+        assert!(d.check().is_ok());
     }
 
     #[test]

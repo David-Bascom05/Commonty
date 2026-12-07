@@ -38,7 +38,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::Delete { .. }
         | Action::NewBranch { .. }
         | Action::DeleteBranch { .. }
-        | Action::Visibility { .. } => true,
+        | Action::Visibility { .. }
+        | Action::RunDelete { .. }
+        | Action::ReleaseNew { .. }
+        | Action::ReleaseDelete { .. }
+        | Action::CacheDelete { .. } => true,
         Action::Repos
         | Action::Repo { .. }
         | Action::Branches { .. }
@@ -52,6 +56,11 @@ pub fn changes(a: &Action) -> bool {
         | Action::SearchCode { .. }
         | Action::Last { .. }
         | Action::Paths { .. }
+        | Action::Runs { .. }
+        | Action::RunSave { .. }
+        | Action::Releases { .. }
+        | Action::ReleaseSave { .. }
+        | Action::Caches { .. }
         | Action::Public { .. } => false,
     }
 }

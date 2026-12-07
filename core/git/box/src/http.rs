@@ -47,6 +47,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/last", get(last))
         .route("/api/v1/repos/{owner}/{repo}/paths", get(paths))
         .route("/api/v1/repos/{owner}/{repo}/runs", get(runs))
+        .route("/api/v1/repos/{owner}/{repo}/releases", get(releases))
         .route("/_/{*file}", get(site_file))
         .route("/api/v1/users/{owner}/repos", get(user_repos))
         .route("/api/v1/search/repos", get(search_repos))
@@ -171,6 +172,37 @@ async fn runs(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> R
         })
         .collect();
     json_out(StatusCode::OK, json!({ "schema": 1, "runs": out }))
+}
+
+// The repository's published releases, newest first (docs/design/ci.md,
+// Releases): each file with where it is read, once this box has checked it
+async fn releases(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    let e = match served(&app, &o, &r) {
+        Ok(e) => e,
+        Err(x) => return x,
+    };
+    let base = format!("{}/{}/{}.git/info/lfs/objects", app.public_url, e.card.owner, e.card.name);
+    let out: Vec<Value> = e
+        .releases
+        .iter()
+        .map(|rel| {
+            json!({
+                "tag": rel.tag,
+                "commit": rel.commit,
+                "name": rel.name,
+                "notes": rel.notes,
+                "prerelease": rel.prerelease,
+                "created": rel.created,
+                "assets": rel.assets.iter().map(|a| json!({
+                    "name": a.name,
+                    "oid": a.oid,
+                    "size": a.size,
+                    "url": e.lfs.contains_key(&a.oid).then(|| format!("{base}/{}", a.oid)),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json_out(StatusCode::OK, json!({ "schema": 1, "releases": out }))
 }
 
 fn ref_infos(repo: &Repo, e: &Entry, prefix: &str) -> Result<Vec<RefInfo>, Error> {
