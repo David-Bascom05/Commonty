@@ -26,4 +26,6 @@ guest.succeed("cd /var/lib/commonty-ci/workspace && git add . && git -c user.nam
 engine = tools["engine"]
 env = "env -i PATH=" + shlex.quote(tools["path"]) + " HOME=/var/lib/commonty-ci/workspace/.ci-home CI=true WRKFLW_FRESH_WORKSPACE=1"
 print(guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json plan --runtime emulation --job test --event push --branch main .github/workflows/ci.yml 2>&1"))
-print(guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json run --runtime emulation --fresh-workspace --job test --no-record --event push --branch main .github/workflows/ci.yml 2>&1 | tail -c 6000"))
+run = guest.succeed("cd /var/lib/commonty-ci/workspace && " + env + " " + engine + " --format json run --runtime emulation --fresh-workspace --job test --no-record --event push --branch main .github/workflows/ci.yml 2>&1")
+print(run[-6000:])
+assert '"verdict":"verified"' in run, "the job did not pass in the Ubuntu root"
