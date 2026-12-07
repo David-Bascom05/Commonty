@@ -1377,6 +1377,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-ci-core",
  "commonty-control-core",
  "crypto_box",
  "ed25519-dalek",

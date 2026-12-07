@@ -4806,6 +4806,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-ci-core";
+            packageId = "commonty-ci-core";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }
