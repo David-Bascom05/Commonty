@@ -65,6 +65,13 @@ impl World {
             .env("PATH", &self.path)
             .env("HOME", self.p("home"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Git's own background maintenance (detached after a fetch since
+            // 2.5x) repacks while the test runs fsck: run it in the foreground
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "gc.autoDetach")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "maintenance.autoDetach")
+            .env("GIT_CONFIG_VALUE_1", "false")
             .env("GIT_AUTHOR_NAME", "Ann")
             .env("GIT_AUTHOR_EMAIL", "ann@example.org")
             .env("GIT_COMMITTER_NAME", "Ann")
