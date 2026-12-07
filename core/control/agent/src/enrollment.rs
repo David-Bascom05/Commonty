@@ -96,10 +96,21 @@ fn write_owner(record: &serde_json::Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Where the CI executor reads this box's own key, its target for jobs
+/// (core/ci/executor, adapter.rs, load_config)
+pub const CI_TARGET: &str = "/var/lib/commonty-ci-private/target-key";
+
+pub fn write_target(key: &SigningKey) {
+    if Path::new(CI_TARGET).parent().is_some_and(|d| d.is_dir()) {
+        let _ = fs::write(CI_TARGET, hex::encode(key.verifying_key().to_bytes()));
+    }
+}
 /// Asks the controller about this box again and rewrites the owner's key
 /// for CI: every few minutes while connected, so leaving or a new owner
 /// reaches the executor without a reconnect.
 pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<(), String> {
+    write_target(key);
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
     write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))

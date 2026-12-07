@@ -56,6 +56,22 @@ pub struct Config {
     pub user: String,
 }
 
+/// The installed settings, with the box's own key as the target when the
+/// control agent wrote it (`target-key` beside the owner record): the key is
+/// made on the box at its first start, so no image can carry it
+pub fn load_config(path: &Path) -> Result<Config, String> {
+    let mut config: Config = read_json(path)?;
+    if let Ok(text) = std::fs::read_to_string(config.private_dir.join("target-key")) {
+        let key = text.trim();
+        if !reference(key) {
+            return Err("the box's target key does not read".into());
+        }
+        config.target_key = key.into();
+        config.start_pins.target = key.into();
+    }
+    Ok(config)
+}
+
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();

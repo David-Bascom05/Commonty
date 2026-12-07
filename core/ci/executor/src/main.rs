@@ -15,8 +15,7 @@ fn run() -> Result<(), String> {
                 "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read"
             ) =>
         {
-            let config: adapter::Config =
-                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
             use commonty_ci_executor::transport;
             let result = if command == "transport-init" {
                 transport::initialize(&config)?;
@@ -66,8 +65,7 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         [command] if matches!(command.as_str(), "busy" | "drain" | "resume") => {
-            let config: adapter::Config =
-                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
             let drain = match command.as_str() {
                 "drain" => Some(true),
                 "resume" => Some(false),
@@ -79,8 +77,7 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         [command] if command == "reconcile" => {
-            let config: adapter::Config =
-                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
             let mut bytes = Vec::new();
             std::io::stdin()
                 .lock()
@@ -99,8 +96,7 @@ fn run() -> Result<(), String> {
         }
         #[cfg(unix)]
         [command, id] if command == "run-attempt" => {
-            let config: adapter::Config =
-                adapter::read_json(Path::new("/etc/commonty-ci/config.json"))?;
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
             let credentials = std::env::var_os("CREDENTIALS_DIRECTORY")
                 .ok_or("attempt service credentials missing")?;
             let runtime = std::env::var_os("RUNTIME_DIRECTORY")
