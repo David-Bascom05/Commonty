@@ -54,7 +54,7 @@ impl Service {
     // log length} signed under POLICY_CONTEXT with the names key, as the
     // roots table is. Readers cache it and check bans locally: a ban is in
     // the signed log, not a live permission asked for each operation.
-    pub fn policies_table(&self) -> Reply {
+    pub fn policies_table(&self, now: u64) -> Reply {
         let Some(m) = &self.mail else {
             return Reply::error(503, "no names key");
         };
@@ -69,7 +69,8 @@ impl Service {
             };
             policies.insert(hex::encode(account.storage), json!({ "state": state, "revision": p.revision, "since": since, "deadline": deadline }));
         }
-        let table = json!({ "policies": policies, "count": self.len() }).to_string();
+        // `issued`: readers refuse writes on a table older than a few minutes
+        let table = json!({ "policies": policies, "count": self.len(), "issued": now }).to_string();
         let sig = m.names.sign(format!("{POLICY_CONTEXT}{table}").as_bytes());
         Reply::json(json!({ "table": table, "signature": hex::encode(sig.to_bytes()) }))
     }

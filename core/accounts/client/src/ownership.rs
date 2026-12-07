@@ -17,10 +17,16 @@ use serde::{Deserialize, Serialize};
 
 const RECORD_DOMAIN: &[u8] = b"commonty box ownership record v1\0";
 const ADMIN_KEY_DOMAIN: &[u8] = b"commonty admin moderation key v1\0";
-/// Bounds a sealed copy: the record is fixed size, so every copy is one length.
-pub const SEALED_MAX: usize = 512;
+/// Every record is padded to this many bytes before sealing, so every
+/// sealed copy is one length (PADDED + the sealed box's 48).
+pub const PADDED: usize = 640;
+pub const SEALED_MAX: usize = PADDED + 48;
 
-/// Who owns a box, as the owner's device signed it.
+/// Who owns a box, as the owner's device signed it. `names_count` is the
+/// length of the names log the device had checked when it signed: the
+/// record is judged against the log at that point, so a device's later
+/// removal neither voids an honest record nor lets the removed key sign one
+/// that passes (it never spoke for the account at a later count).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
@@ -28,7 +34,7 @@ pub struct Record {
     pub box_key: String,
     pub account: String,
     pub device: String,
-    pub at: u64,
+    pub names_count: u64,
     pub signature: String,
 }
 
@@ -39,10 +45,10 @@ fn key(text: &str) -> Result<Key, String> {
     Ok(k)
 }
 
-fn record_bytes(fleet: &Key, box_key: &Key, account: &Key, device: &Key, at: u64) -> Vec<u8> {
+fn record_bytes(fleet: &Key, box_key: &Key, account: &Key, device: &Key, names_count: u64) -> Vec<u8> {
     let mut b = RECORD_DOMAIN.to_vec();
     for k in [fleet, box_key, account, device] { b.extend_from_slice(k); }
-    b.extend_from_slice(&at.to_be_bytes());
+    b.extend_from_slice(&names_count.to_be_bytes());
     b
 }
 
@@ -53,42 +59,56 @@ fn verify(device: &Key, bytes: &[u8], sig: &str) -> Result<(), String> {
         .verify_strict(bytes, &sig).map_err(|_| "invalid signature".into())
 }
 
+/// The names log replayed to `count` entries, checked in full.
+pub fn state_at(fleet: Key, admins: &[String], records: &[commonty_accounts_worker::wire::Record], count: u64) -> Result<State, String> {
+    let count = usize::try_from(count).map_err(|_| "names count")?;
+    if count == 0 || count > records.len() { return Err("ownership record is from a log position not yet seen".into()); }
+    commonty_accounts_worker::service::check_log(fleet, admins, &records[..count]).map_err(|e| e.message())
+}
+
+// `device` is one of `account`'s device ways in `state` (not its recovery
+// root or another kind of way), and speaks for it there
+fn device_of(state: &State, account: &Key, device: &Key) -> bool {
+    use commonty_accounts_core::signin::{self, DEVICE};
+    signin::speaker_ok(&state.signin, &state.names, account, device)
+        && signin::find(&state.signin, account)
+            .is_some_and(|i| state.signin.accounts[i].ways.iter().any(|w| &w.key == device && w.kind == DEVICE))
+}
+
 impl Record {
-    pub fn sign(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, at: u64) -> Record {
+    pub fn sign(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, names_count: u64) -> Record {
         let device = by.public();
-        let signature = hex::encode(by.sign(&record_bytes(fleet, box_key, account, &device, at)));
+        let signature = hex::encode(by.sign(&record_bytes(fleet, box_key, account, &device, names_count)));
         Record {
             fleet: hex::encode(fleet), box_key: hex::encode(box_key), account: hex::encode(account),
-            device: hex::encode(device), at, signature,
+            device: hex::encode(device), names_count, signature,
         }
     }
 
-    /// The account this record names, once its device is shown to have
-    /// spoken for that account when it signed (from the replayed names log)
-    /// and the record is about this box in this fleet.
-    pub fn check(&self, state: &State, fleet: &Key, box_key: &Key) -> Result<Key, String> {
+    /// The account this record names, once its signature checks and its
+    /// device was one of the account's devices in `signed` (the names log
+    /// replayed to `names_count`: `state_at`), and the account is still a
+    /// member in `now` (the current log).
+    pub fn check(&self, signed: &State, now: &State, fleet: &Key, box_key: &Key) -> Result<Key, String> {
         let (f, b, account, device) = (key(&self.fleet)?, key(&self.box_key)?, key(&self.account)?, key(&self.device)?);
         if f != *fleet || b != *box_key { return Err("ownership record is about another box".into()); }
-        verify(&device, &record_bytes(&f, &b, &account, &device, self.at), &self.signature)?;
-        if !commonty_accounts_core::log::is_member(&state.names, &account) {
-            return Err("ownership record names no member".into());
-        }
-        if !commonty_accounts_core::signin::speaker_ok(&state.signin, &state.names, &account, &device)
-            && !signed_while_in(state, &account, &device)
-        {
+        verify(&device, &record_bytes(&f, &b, &account, &device, self.names_count), &self.signature)?;
+        if !device_of(signed, &account, &device) {
             return Err("ownership record was not signed by one of the account's devices".into());
+        }
+        if !commonty_accounts_core::log::is_member(&now.names, &account) {
+            return Err("ownership record names no member".into());
         }
         Ok(account)
     }
-}
 
-// A device revoked since it signed still made a good record while it was in:
-// the controller took the record only from a device current at that time.
-fn signed_while_in(state: &State, account: &Key, device: &Key) -> bool {
-    commonty_accounts_core::signin::find(&state.signin, account).is_some_and(|i| {
-        let ways = &state.signin.accounts[i];
-        ways.ways.iter().any(|w| &w.key == device) || ways.removed.contains(device)
-    })
+    /// What the controller asks when a device adds a box: the record names
+    /// a log position it has reached (`count`), and its device is one of the
+    /// account's devices now. Admins later judge it at its own position.
+    pub fn check_current(&self, now: &State, count: u64, fleet: &Key, box_key: &Key) -> Result<Key, String> {
+        if self.names_count == 0 || self.names_count > count { return Err("ownership record names a log position not reached".into()); }
+        self.check(now, now, fleet, box_key)
+    }
 }
 
 /// One copy of a record, sealed to one admin's encryption key.
@@ -160,7 +180,10 @@ pub fn current_admin_keys(keys: &[AdminKey], state: &State, fleet: &Key) -> Vec<
 /// One sealed copy of `record` per admin key.
 pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String> {
     if admins.is_empty() { return Err("no current admin key to seal ownership to".into()); }
-    let plain = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+    let mut plain = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+    if plain.len() > PADDED { return Err("ownership record too large".into()); }
+    // trailing spaces: still the same JSON
+    plain.resize(PADDED, b' ');
     admins.iter().map(|admin| {
         let sealed = PublicKey::from(*admin).seal(&mut rand_core::OsRng, &plain).map_err(|_| "sealing failed")?;
         if sealed.len() > SEALED_MAX { return Err("ownership record too large".into()); }

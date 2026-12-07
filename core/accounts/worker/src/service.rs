@@ -454,6 +454,9 @@ pub struct Service {
     pub(crate) dir_seq: u64,
     // not before this time, after the mail Worker refused a table (and why)
     pub(crate) dir_next_at: u64,
+    // when the mail Worker last took the names table (not stored: after a
+    // restart it is published again at once)
+    pub(crate) dir_published_at: u64,
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
     // removals put on hold from email (held.rs), by when they were held
@@ -517,6 +520,7 @@ impl Service {
             dir_dirty: false,
             dir_seq: 0,
             dir_next_at: 0,
+            dir_published_at: 0,
             dir_refused: None,
             mail: None,
             held: BTreeMap::new(),
@@ -1754,7 +1758,7 @@ impl Service {
             }
             "removed" if method == "GET" => self.removed_table(),
             "roots" if method == "GET" => self.roots_table(),
-            "policies" if method == "GET" => self.policies_table(),
+            "policies" if method == "GET" => self.policies_table(now),
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
             "is-this-you" if method == "GET" => self.hold_page(query, now),

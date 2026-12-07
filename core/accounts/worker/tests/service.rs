@@ -775,17 +775,21 @@ fn the_mail_worker_is_asked_signed_and_again_until_it_takes() {
     // not confirmed yet: asked again later, not at once
     w.s.mail_answered(due[0].target, 409, w.now);
     assert!(w.s.mail_due(w.now, w.now, &mut OsRng).is_empty());
-    assert_eq!(w.s.next_mail_at(), Some(w.now + RETRY_SECS));
+    // asked again after RETRY_SECS; the table is signed again sooner
+    assert_eq!(w.s.next_mail_at(), Some(w.now + RETRY_SECS.min(commonty_accounts_worker::mailside::REPUBLISH_SECS)));
     let later = w.s.mail_due(w.now + RETRY_SECS, w.now + RETRY_SECS, &mut OsRng);
-    assert_eq!(later.len(), 1);
-    w.store.0.extend(w.s.mail_answered(later[0].target, 200, w.now + RETRY_SECS).put);
+    // the invite again, and the unchanged table signed again (REPUBLISH_SECS)
+    assert_eq!(later.len(), 2);
+    for r in &later {
+        w.store.0.extend(w.s.mail_answered(r.target, 200, w.now + RETRY_SECS).put);
+    }
     assert!(w.s.outbox().is_empty());
     // a way added to an account with no address sends nothing, but republishes
     w.one(add_way(OWNER, 50, 2, 51, SECURITY_KEY)).unwrap();
     assert!(w.s.outbox().is_empty());
     let due = w.s.mail_due(w.now, w.now, &mut OsRng);
     assert_eq!(due.len(), 1);
-    assert_eq!(due[0].target, Target::Publish(2));
+    assert_eq!(due[0].target, Target::Publish(3));
     assert!(w.store.0.contains_key(&record_key(0)));
 }
 
@@ -1039,7 +1043,11 @@ fn a_refused_table_is_never_skipped() {
     let next = w.s.mail_due(w.now + 2 * RETRY_SECS, w.now, &mut OsRng);
     assert_eq!(next[0].target, Target::Publish(2));
     w.s.mail_answered(next[0].target, 200, w.now);
-    assert!(w.s.mail_due(w.now + 3 * RETRY_SECS, w.now, &mut OsRng).is_empty());
+    assert!(w.s.mail_due(w.now + 1, w.now, &mut OsRng).is_empty());
+    // unchanged, it is still signed again every REPUBLISH_SECS, so the mail
+    // Worker can tell an old table from a current one
+    let again = w.s.mail_due(w.now + 2 * RETRY_SECS, w.now, &mut OsRng);
+    assert_eq!(again[0].target, Target::Publish(3));
 }
 
 proptest! {
@@ -2305,7 +2313,7 @@ fn signed_policy_table_and_mail_names_carry_the_ban() {
     w.one(signed(&names_act(2, 1, Action::Claim(name("member-two"))), 2)).unwrap();
     w.one(register(2, 1, 3, 4)).unwrap();
     let signer = signing(77);
-    w.s.set_names_key(signer.clone());
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signer.clone(), users: signing(78), link_origin: "https://commonty.org".into() }));
     let table = |w: &mut World| {
         let r = w.call("GET", "/v1/policies", None, b"");
         assert_eq!(r.status, 200);
@@ -2313,7 +2321,9 @@ fn signed_policy_table_and_mail_names_carry_the_ban() {
         let text = r["table"].as_str().unwrap();
         let signature: [u8; 64] = hex::decode(r["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
         signer.verifying_key().verify_strict(format!("{}{text}", commonty_accounts_worker::removed::POLICY_CONTEXT).as_bytes(), &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
-        serde_json::from_str::<Value>(text).unwrap()
+        let t = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(t["issued"], w.now);
+        t
     };
     let storage = hex::encode(public(3));
     assert_eq!(table(&mut w)["policies"][&storage]["state"], "active");

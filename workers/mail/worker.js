@@ -96,7 +96,12 @@ const readU64 = (b, at) => {
 // publishes (docs/design/accounts.md, Bans and download access): banned,
 // nothing new goes in or out and reading lasts until the deadline. Checked
 // here against the table held, never asked of the users Worker per message.
-export function policyAllows(policy, purpose, time = now()) {
+// The table is signed again every few minutes (accounts worker mailside.rs,
+// REPUBLISH_SECS); a held table older than this allows reading only, so a ban
+// or a removed device cannot be outrun by keeping the users Worker away.
+export const TABLE_FRESH = 900;
+export function policyAllows(policy, purpose, time = now(), issued = time) {
+  if (purpose !== 'read' && !(time - issued <= TABLE_FRESH)) return false;
   const state = policy?.state ?? 'active';
   if (state === 'active') return true;
   if (state === 'export') return purpose === 'read' && Number.isSafeInteger(policy.deadline) && time < policy.deadline;
@@ -488,6 +493,7 @@ export const NAMES_CONTEXT = 'commonty mail names v1\n';
 export function parseTable(textValue) {
   const t = JSON.parse(textValue);
   if (!Number.isSafeInteger(t.seq) || t.seq < 1 || !Array.isArray(t.accounts) || t.accounts.length > 10_000) throw new Error('table');
+  if (!Number.isSafeInteger(t.issued) || t.issued > now() + 120) throw new Error('issued');
   const accounts = {};
   const names = [];
   for (const a of t.accounts) {
@@ -502,7 +508,7 @@ export function parseTable(textValue) {
     accounts[a.account] = { names: a.names, devices: a.devices, mail, policy };
     for (const n of a.names) names.push({ name: n, account: a.account });
   }
-  return { seq: t.seq, accounts, names };
+  return { seq: t.seq, issued: t.issued, accounts, names };
 }
 
 export class Directory {
@@ -518,7 +524,11 @@ export class Directory {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === '/internal/account') return json((await this.table()).accounts[url.searchParams.get('account')] ?? null);
+    if (path === '/internal/account') {
+      const t = await this.table();
+      const a = t.accounts[url.searchParams.get('account')];
+      return json(a ? { ...a, issued: t.issued } : null);
+    }
     if (path === '/internal/deliver') return json(await this.lookup(url.searchParams.get('address') ?? ''));
     if (path === '/internal/member') return json(this.memberOf(await this.table(), url.searchParams.get('key')));
     let body;
@@ -537,13 +547,13 @@ export class Directory {
         return member !== null && policyAllows(t.accounts[member].policy, 'read');
       }
       if (!HEX64.test(m.account ?? '') || !(t.accounts[m.account]?.devices ?? []).includes(key)) return false;
-      return policyAllows(t.accounts[m.account].policy, m.op === 'aliases' ? 'read' : 'write');
+      return policyAllows(t.accounts[m.account].policy, m.op === 'aliases' ? 'read' : 'write', now(), t.issued);
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
     if (msg.op === 'lookup') {
       const found = await this.lookup(lower(String(msg.address ?? '')), true);
-      return json(found && policyAllows(t.accounts[found.account]?.policy, 'write') ? found : null);
+      return json(found && policyAllows(t.accounts[found.account]?.policy, 'write', now(), t.issued) ? found : null);
     }
     if (msg.op === 'aliases') return json(await this.aliasesOf(msg.account));
     if (msg.op === 'alias-make') return this.make(msg);
@@ -583,7 +593,7 @@ export class Directory {
     const account = deliver(d, s);
     if (!account) return null;
     const a = t.accounts[account];
-    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [], policy: a?.policy ?? null }) };
+    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [], policy: a?.policy ?? null, issued: t.issued }) };
   }
 
   async publish({ table: tableText, sig }) {
@@ -1145,7 +1155,7 @@ export async function receive(message, env) {
     return;
   }
   // banned: no new mail goes in (accounts.md, Bans and download access)
-  if (!policyAllows(found.policy, 'write')) {
+  if (!policyAllows(found.policy, 'write', now(), found.issued)) {
     message.setReject('This account is not accepting new mail');
     return;
   }
@@ -1208,8 +1218,8 @@ export default {
       const member = await (await d.fetch(`https://mail/internal/member?key=${encodeURIComponent(senderKey ?? '')}`)).json();
       if (!member) return text(403, 'only members deliver');
       const sender = await (await d.fetch(`https://mail/internal/account?account=${member}`)).json();
-      if (!policyAllows(sender?.policy, 'write')) return text(403, 'mail upload refused');
-      if (!policyAllows(to.policy, 'write')) return text(403, 'account not accepting new mail');
+      if (!policyAllows(sender?.policy, 'write', now(), sender?.issued)) return text(403, 'mail upload refused');
+      if (!policyAllows(to.policy, 'write', now(), to.issued)) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
       headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
       return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
@@ -1227,7 +1237,7 @@ export default {
       if (!a) return text(404, 'no such account');
       // Existing downloads and their fetcher/push setup stay available during
       // export. Acknowledgement can erase retained mail, so it needs write.
-      if (!policyAllows(a.policy, op === 'ack' ? 'write' : 'read')) return text(403, 'mail operation refused');
+      if (!policyAllows(a.policy, op === 'ack' ? 'write' : 'read', now(), a.issued)) return text(403, 'mail operation refused');
       return hold(env, account).fetch(new Request(request.url, {
         method: 'POST',
         body,

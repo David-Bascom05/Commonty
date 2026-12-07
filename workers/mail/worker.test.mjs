@@ -68,7 +68,7 @@ function service(more = {}) {
 }
 
 const account = (id, accountNames, devices, mail) => ({ account: id, names: accountNames, devices: devices.map((d) => d.pub), mail });
-const table = (seq, accounts) => JSON.stringify({ seq, accounts });
+const table = (seq, accounts) => JSON.stringify({ seq, issued: now(), accounts });
 async function publish(env, t, by = names) {
   const answer = await worker.fetch(new Request('https://mail/directory/publish', {
     method: 'POST',
@@ -403,9 +403,12 @@ test('aliases: ten a day, a hundred in all, never anyone else\'s, never reused',
   assert.deepEqual(await call(env, bobPhone, 'alias-switch', { account: BOB, name: 'a.1', on: false }), [409, 'NotYours']);
   for (let day = 1; day < 10; day += 1) {
     later(24 * 60 * 60);
+    // the users Worker signs the table again every few minutes
+    await publish(env, ANN_AND_BOB(day + 1));
     for (let i = 0; i < 10; i += 1) assert.equal((await make(annPhone, `d${day}.${i}`))[0], 200);
   }
   later(24 * 60 * 60);
+  await publish(env, ANN_AND_BOB(11));
   assert.deepEqual(await make(annPhone, 'one.more'), [409, 'TooMany']);
   await call(env, annPhone, 'alias-switch', { account: ANN, name: 'a.1', on: false });
   assert.deepEqual(await make(annPhone, 'one.more'), [409, 'TooMany']);
@@ -1065,4 +1068,33 @@ test('terminal purge prevents an admitted inbound stream from resurrecting mail'
   release();
   await rejected;
   assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
+});
+
+test('a table older than its limit allows reading only, until a fresh one comes', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nkept')), env);
+  const [, items] = await call(env, annPhone, 'list', { account: ANN });
+  later(901);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200, 'reading goes on');
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'stale.address' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('new'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  assert.equal((await publish(env, ANN_AND_BOB(2)))[0], 200);
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 200);
+});
+
+test('a device removed mid-session is refused as soon as the next table lands', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200);
+  // the users Worker publishes the moment a way is removed
+  assert.equal((await publish(env, table(2, [
+    account(ANN, ['ann'], [], { gen: 2, key: annMail.public }),
+    account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public }),
+  ])))[0], 200);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'gone.device' }))[0], 403);
+  assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 403);
 });

@@ -77,8 +77,11 @@ export const POLICY_CONTEXT = 'commonty users storage policy v1\n';
 // mismatch asks again after ROOTS_RETRY (storage/net/src/removed.rs, RootGate)
 const ROOTS_EVERY = 10;
 const ROOTS_RETRY = 2;
-// how often the users Worker's signed ban table is read again
+// how often the users Worker's signed ban table is read again; how old a
+// table may be for an upload, and for a download (users Worker out of reach)
 const POLICY_EVERY = 30;
+const POLICY_FRESH = 300;
+const POLICY_STALE_READ = 24 * 60 * 60;
 const REMOVED_EVERY = 5 * 60;
 // a removed account's root in the roots table: no key at all
 const NO_ROOT = '0'.repeat(64);
@@ -900,7 +903,7 @@ export async function usersPolicy(env, floor = 0) {
   if (typeof table !== 'string' || table.length > 4_000_000 || !/^[0-9a-f]{128}$/.test(signature ?? '')
     || !(await verify(unhex(env.NAMES_KEY), encoder.encode(POLICY_CONTEXT + table), unhex(signature)))) throw new Error('invalid storage policy signature');
   const t = JSON.parse(table);
-  if (!Number.isSafeInteger(t.count) || t.count < floor
+  if (!Number.isSafeInteger(t.count) || t.count < floor || !Number.isSafeInteger(t.issued) || t.issued > now() + 120
     || typeof t.policies !== 'object' || t.policies === null || Array.isArray(t.policies)) throw new Error('stale or malformed storage policy');
   for (const [owner, p] of Object.entries(t.policies)) {
     if (!HEX64.test(owner) || !['active', 'export', 'purged', 'legacy-removed'].includes(p.state)
@@ -1159,6 +1162,10 @@ export class Storage {
     try {
       const table = await this.policyTable();
       if (table === null) return [this.env.OWNER, ...String(this.env.OWNERS ?? '').split(/\s+/)].includes(owner);
+      // a table too old to know of a recent ban allows reading only, and
+      // not for long: nothing is uploaded on an old word
+      const age = now() - table.issued;
+      if (age > (purpose === 'read' ? POLICY_STALE_READ : POLICY_FRESH)) return false;
       return policyAllows(table.policies[owner], purpose, now());
     } catch { return false; }
   }
