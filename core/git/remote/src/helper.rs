@@ -60,7 +60,18 @@ impl Helper {
     }
 
     fn list(&mut self, out: &mut impl Write) -> Result<(), String> {
-        let v = self.agent.call(&Request::GitList { repo: self.repo.clone() }.in_owner(self.owner.as_deref()))?;
+        let v = match (self.agent.call(&Request::GitList { repo: self.repo.clone() }.in_owner(self.owner.as_deref())), &self.owner) {
+            (Ok(v), _) => v,
+            // someone else's repository, not shared with this device through
+            // an organisation (or organisations off): the public address
+            (Err(_), Some(owner)) => {
+                return Err(format!(
+                    "{owner}/{repo} is not yours: clone it from https://git.commonty.org/{owner}/{repo}.git",
+                    repo = self.repo
+                ))
+            }
+            (Err(e), None) => return Err(e),
+        };
         self.listed.clear();
         for pair in v["refs"].as_array().into_iter().flatten() {
             let (Some(oid), Some(r)) = (pair[0].as_str(), pair[1].as_str()) else { continue };
