@@ -53,7 +53,20 @@ let
       hash = "sha256-pu0+LT7KM8bjtA0FNNRgcEigLWVhkqzO/LeIHOhnkSQ=";
     };
   };
-  disk = vm.diskImageFuns.ubuntu2404x86_64 { extraPackages = slim; size = 16384; memSize = 2048; };
+  disk = vm.diskImageFuns.ubuntu2404x86_64 {
+    extraPackages = slim;
+    size = 16384;
+    memSize = 2048;
+    # noble's / is merged into /usr: the packages put their files under
+    # /usr only, and the installer looks for /sbin/start-stop-daemon
+    createRootFS = vm.defaultCreateRootFS + ''
+      mkdir -p /mnt/usr/bin /mnt/usr/sbin /mnt/usr/lib /mnt/usr/lib64
+      ln -s usr/bin /mnt/bin
+      ln -s usr/sbin /mnt/sbin
+      ln -s usr/lib /mnt/lib
+      ln -s usr/lib64 /mnt/lib64
+    '';
+  };
   root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation {
     name = "ubuntu-slim-root";
     diskImage = disk;
