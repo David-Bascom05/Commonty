@@ -622,34 +622,24 @@ def reserve_minutes
       else let i2 ← reserved + requested
            ok (some i2)
 
-/-- [commonty_control_core::pairing_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 275:0-285:1
+/-- [commonty_control_core::pair_claim_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 277:0-279:1
     Visibility: public -/
-def pairing_allowed
-  (secret : Bool) (challenge : Bool) (same_box : Bool) (same_epoch : Bool)
-  (purpose : Bool) (fresh : Bool) (unused_or_same : Bool) :
+def pair_claim_allowed
+  (code_matches : Bool) (unexpired : Bool) (unclaimed : Bool) (member : Bool) :
   Result Bool
   := do
-  if secret
+  if code_matches
   then
-    if challenge
-    then
-      if same_box
-      then
-        if same_epoch
-        then
-          if purpose
-          then if fresh
-               then ok unused_or_same
-               else ok false
-          else ok false
-        else ok false
-      else ok false
+    if unexpired
+    then if unclaimed
+         then ok member
+         else ok false
     else ok false
   else ok false
 
 /-- [commonty_control_core::wall_minutes]:
-    Source: 'core/control/core/src/lib.rs', lines 292:0-305:1
+    Source: 'core/control/core/src/lib.rs', lines 286:0-299:1
     Visibility: public -/
 def wall_minutes
   (start : Std.U64) (now : Std.U64) (reserved : Std.U64) :
@@ -671,14 +661,5 @@ def wall_minutes
       let i1 ← lift (core.cmp.impls.OrdU64.max rounded 1#u64)
       let i2 ← lift (core.cmp.impls.OrdU64.min i1 reserved)
       ok (some i2)
-
-/-- [commonty_control_core::quota_bucket_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 309:0-311:1
-    Visibility: public -/
-def quota_bucket_allowed
-  (already_bound : Bool) (current_period : Bool) : Result Bool := do
-  if already_bound
-  then ok false
-  else ok current_period
 
 end ControlCore
