@@ -57,7 +57,7 @@ let
       # one user of the TPM at a time (os/base/alerts)
       ++ lib.optional (
         fleet.alertsUrl != null && config.commonty.unlock.enable
-      ) "--rollout=${pkgs.util-linux}/bin/flock /run/commonty-tpm.lock ${lib.getExe ask}"
+      ) "--rollout=${config.commonty.tpm.run} ${lib.getExe ask}"
       ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
       ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
       ++ extra
