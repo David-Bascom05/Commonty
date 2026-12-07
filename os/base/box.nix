@@ -38,6 +38,9 @@
       # and serves public git repositories once the fleet names the site
       # (docs/design/git.md)
       gits = stores && fleet ? gitUrl && fleet ? usersUrl;
+      # and reports to the control Worker, which places what it runs, once
+      # the fleet names one and the box runs a service it places
+      controls = stores && fleet ? controlUrl && fleet ? controlKey && readsUsers;
     in
     lib.nixosSystem {
       specialArgs = { inherit inputs; };
@@ -86,6 +89,18 @@
               // (facts.storage or { })
             );
             commonty.git.enable = gits;
+            commonty.control = lib.mkIf controls {
+              enable = true;
+              # the host id is the box's own and unique in the fleet already
+              boxId = lib.fromHexString facts.hostId;
+              boxEpoch = facts.controlEpoch or 1;
+              capacity = {
+                cpu_millis = 1000 * facts.cpus;
+                memory_bytes = facts.memory;
+                scratch_bytes = 0;
+                named = [ ];
+              };
+            };
             commonty.mail = lib.mkIf mails {
               enable = true;
               accountsFile = config.sops.secrets.mail-accounts.path;

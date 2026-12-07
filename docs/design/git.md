@@ -644,14 +644,14 @@ Not yet:
   repository is owned by an organisation yet.
 - Git LFS file locking (`git lfs lock`): not served.
 
-## The way in (proposed, not made)
+## The way in
 
-One more Cloudflare tunnel, `commonty-git`, remote-managed, with one route:
-`git.commonty.org` to `http://127.0.0.1:7490`. Every box that serves git
-runs a connector for it with the same token (`git-tunnel-token` in its
-sops secrets, read by `commonty-git-tunnel.service`), so Cloudflare sends
-each request to a box that is up. It carries nothing else: SSH keeps each
-box's own tunnel. Making it: the tunnel and its route in Cloudflare, the
-token into each serving box's secrets, `gitUrl` and `usersUrl` in
-fleet.json, and git.commonty.org's DNS moved from the old system to the
-tunnel.
+`git.commonty.org` is a custom domain of the control Worker
+([control-plane.md](control-plane.md)). The controller places public Git on
+boxes (two by default, on different homes where there are any), probes each
+one's `/api/v1/health`, and sends each request to a ready one; a box not found
+ready is never sent anyone, and reads are retried on another box. Each box's
+own tunnel carries its origin, `git-<box>.commonty.org` to
+`http://127.0.0.1:7490`, beside its SSH (`commonty tunnel add`). A box runs
+`commonty-git` only while it is placed there. The earlier fleet-wide tunnel,
+one token on every serving box, is retired.

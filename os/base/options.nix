@@ -93,6 +93,21 @@
       default = null;
       description = "The users service's names key (its NAMES_SEED's public half): the storage service checks the table of removed members with it.";
     };
+    controlUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The control Worker (docs/design/control-plane.md), which places services on boxes. null: boxes run what they run without it.";
+    };
+    controlKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = null;
+      description = "The control Worker's public key: boxes take only plans it signed.";
+    };
+    controlEpoch = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "The control Worker's key epoch, raised only by an authenticated recovery.";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
       description = "SSH public keys that log in as admin: the laptop's TPM key and the offline spare.";

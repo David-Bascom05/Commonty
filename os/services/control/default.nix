@@ -10,7 +10,15 @@
 }:
 let
   cfg = config.commonty.control;
-  installed = cfg.settings // {
+  installed = {
+    fleet = config.commonty.fleet.usersOwner;
+    controller_key = config.commonty.fleet.controlKey;
+    controller_epoch = config.commonty.fleet.controlEpoch;
+    endpoint = config.commonty.fleet.controlUrl;
+    box_id = cfg.boxId;
+    box_epoch = cfg.boxEpoch;
+    inherit (cfg) capacity headroom;
+  } // cfg.settings // {
     schema = 2;
     box_name = config.networking.hostName;
     release_keys = config.commonty.fleet.releaseKeys;
@@ -30,6 +38,94 @@ let
     }
     .${adapter};
   continuous = builtins.filter (c: c.adapter != "Ci") cfg.contracts;
+  # what each installed service asks for, bound to this release by its
+  # descriptor (service_contracts): estimates placement reserves, never caps
+  contract = id: adapter: extra: {
+    schema = 2;
+    inherit id adapter;
+    architectures = [
+      "x86_64"
+      "aarch64"
+    ];
+    capabilities = [ ];
+    dependencies = [ ];
+    checkpoint_format = null;
+    state_format = 1;
+    compatible_state = [ ];
+    required_features = [ ];
+    safe_overlap = true;
+    effect = "Idempotent";
+  } // extra;
+  resources = cpu: memory: {
+    cpu_millis = cpu;
+    memory_bytes = memory;
+    scratch_bytes = 0;
+    named = [ ];
+  };
+  mib = 1024 * 1024;
+  installedContracts =
+    lib.optional config.commonty.git.enable (
+      contract 1 "PublicGit" {
+        mode = "Replicated";
+        resources = resources 500 (512 * mib);
+        data = "PublicVerified";
+        verifier = "ContentDigest";
+        scaling = {
+          minimum = 1;
+          maximum = 8;
+          demand_per_instance = 6000;
+          trusted_ingress = true;
+        };
+        # 200 once the box has looked through its store
+        readiness = {
+          path = "/api/v1/health";
+          digest = null;
+          needs_data = false;
+        };
+      }
+    )
+    ++ lib.optional config.commonty.storage.enable (
+      contract 2 "Storage" {
+        mode = "PerBox";
+        resources = resources 500 (1024 * mib);
+        data = "Sealed";
+        verifier = "OwnerSignature";
+        scaling = {
+          minimum = 1;
+          maximum = 64;
+          demand_per_instance = 0;
+          trusted_ingress = false;
+        };
+        readiness = {
+          path = "/";
+          digest = null;
+          needs_data = false;
+        };
+        safe_overlap = false;
+      }
+    )
+    ++ lib.optional config.commonty.mail.enable (
+      contract 3 "SealedMail" {
+        mode = "PerBox";
+        resources = resources 200 (256 * mib);
+        data = "Sealed";
+        verifier = "DurableMailReceipt";
+        scaling = {
+          minimum = 1;
+          maximum = 64;
+          demand_per_instance = 0;
+          trusted_ingress = false;
+        };
+        readiness = {
+          path = "/";
+          digest = null;
+          needs_data = false;
+        };
+        safe_overlap = false;
+      }
+    );
+  agent = lib.getExe cfg.package;
+  journal = "${cfg.stateDir}/journal.json";
 in
 {
   options.commonty.control = {
@@ -45,7 +141,8 @@ in
     };
     contracts = lib.mkOption {
       type = lib.types.listOf lib.types.attrs;
-      default = [ ];
+      default = installedContracts;
+      defaultText = lib.literalMD "a contract for each of git, storage and mail the box runs";
       description = "Repository-defined v2 service contracts bound by the signed release descriptor.";
     };
     capabilities = lib.mkOption {
@@ -60,7 +157,26 @@ in
     };
     keyFile = lib.mkOption {
       type = lib.types.str;
-      description = "Dedicated box signing seed file, supplied through systemd credentials.";
+      default = "${cfg.stateDir}/box-key";
+      description = "The box's own control key (an Ed25519 seed), made by the agent's init on first start.";
+    };
+    boxId = lib.mkOption {
+      type = lib.types.ints.positive;
+      description = "The box's number in the controller: fixed for the box, unique in the fleet.";
+    };
+    boxEpoch = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "The box's incarnation: raised by an admin when the box starts over (a lost journal).";
+    };
+    capacity = lib.mkOption {
+      type = lib.types.attrs;
+      description = "What the box has for placed work: cpu_millis, memory_bytes, scratch_bytes.";
+    };
+    headroom = lib.mkOption {
+      type = lib.types.attrs;
+      default = resources 1000 (2048 * mib);
+      description = "Kept back from placement for the OS and its essential services.";
     };
     stateDir = lib.mkOption {
       type = lib.types.str;
@@ -107,13 +223,6 @@ in
             # Storage and mail are essential: they start at boot whatever the
             # agent does. Git waits for its placement.
             wantedBy = lib.mkIf (c.adapter == "PublicGit") (lib.mkForce [ ]);
-            serviceConfig = {
-              MemoryMax = c.resources.memory_bytes;
-              CPUQuota = "${toString ((c.resources.cpu_millis + 9) / 10)}%";
-              TemporaryFileSystem = lib.optional (
-                c.resources.scratch_bytes > 0
-              ) "/tmp:size=${toString c.resources.scratch_bytes},mode=1777";
-            };
           };
         }) continuous
       ))
@@ -125,12 +234,36 @@ in
             ExecStart = "${pkgs.util-linux}/bin/agetty --reload";
           };
         };
+        # The first start makes the box's key and its journal, once: a
+        # journal lost later is not made again (its replay floor would go
+        # back), so the box stays out until an admin gives it a new epoch
+        commonty-control-init = {
+          description = "Make this box's control key and journal";
+          unitConfig.RequiresMountsFor = [ cfg.stateDir ];
+          after = [ "systemd-tmpfiles-setup.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            UMask = "0077";
+          };
+          script = ''
+            if [ -e ${journal} ]; then exit 0; fi
+            if [ -e ${cfg.stateDir}/initialized ]; then
+              echo "the control journal is gone: this box needs a new epoch" >&2
+              exit 1
+            fi
+            ${agent} init ${settings} ${journal} ${cfg.keyFile}
+            touch ${cfg.stateDir}/initialized
+          '';
+        };
         commonty-control = {
           description = "Commonty cooperative placement agent";
           wantedBy = [ "multi-user.target" ];
+          requires = [ "commonty-control-init.service" ];
           after = [
             "network-online.target"
             "systemd-tmpfiles-setup.service"
+            "commonty-control-init.service"
           ];
           wants = [ "network-online.target" ];
           unitConfig.RequiresMountsFor = [ cfg.stateDir ];
@@ -138,9 +271,7 @@ in
           serviceConfig = {
             RuntimeDirectory = "commonty-control";
             RuntimeDirectoryPreserve = true;
-            # Journal initialization is an explicit authenticated provisioning step.
-            # Losing it must not silently reset replay protection on service restart.
-            ExecStart = "${lib.getExe cfg.package} run ${settings} ${cfg.stateDir}/journal.json %d/box-key";
+            ExecStart = "${agent} run ${settings} ${journal} %d/box-key";
             LoadCredential = [ "box-key:${cfg.keyFile}" ];
             Restart = "on-failure";
             RestartSec = 30;

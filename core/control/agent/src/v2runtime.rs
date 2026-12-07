@@ -103,6 +103,8 @@ fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> R
     if !commonty_control_worker::protocol::reference(&plan.release_descriptor) {
         return Err("missing signed release descriptor".into());
     }
+    // the box published this release itself (enrollment.rs); a plan for
+    // another one waits until it has
     let cached = journal
         .releases
         .admitted
@@ -112,39 +114,7 @@ fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> R
                 == plan.release_descriptor
         });
     if !cached {
-        let client = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .build()
-            .new_agent();
-        let mut response = client
-            .get(format!(
-                "{}/v2/releases/{}",
-                config.endpoint, plan.release_descriptor
-            ))
-            .call()
-            .map_err(|e| e.to_string())?;
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(1100000)
-            .read_to_vec()
-            .map_err(|e| e.to_string())?;
-        let signed: commonty_control_worker::releases::SignedRelease =
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        if commonty_control_worker::wire::digest(signed.message.as_bytes())
-            != plan.release_descriptor
-        {
-            return Err("release descriptor digest mismatch".into());
-        }
-        let contracts =
-            fs::read("/etc/commonty-control/contracts.json").map_err(|e| e.to_string())?;
-        journal.releases.admit(
-            &config.release_keys,
-            &signed,
-            &config.box_name,
-            &contracts,
-            super::now()?,
-        )?;
+        return Err("the plan names a release this box has not published".into());
     }
     let installed = journal
         .releases
@@ -249,6 +219,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if path.exists() {
             return Err("journal already exists".into());
         }
+        // the box's own key, made here the first time: a journal never
+        // stands without the key that signed its reports
+        let key_file = Path::new(&args[4]);
+        if !key_file.exists() {
+            let mut seed = [0u8; 32];
+            fs::File::open("/dev/urandom")
+                .and_then(|mut f| f.read_exact(&mut seed))
+                .map_err(|e| e.to_string())?;
+            let tmp = key_file.with_extension("new");
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut out = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&tmp)
+                    .map_err(|e| e.to_string())?;
+                out.write_all(hex::encode(seed).as_bytes()).map_err(|e| e.to_string())?;
+                out.sync_all().map_err(|e| e.to_string())?;
+            }
+            fs::rename(&tmp, key_file).map_err(|e| e.to_string())?;
+        }
         return v2::save(path, &config.initialize()?);
     }
     if args[1] != "run" {
@@ -266,11 +258,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             format!("durable journal unavailable; authenticated recovery required: {e}")
         })?)
         .map_err(|e| e.to_string())?;
-        let changed = journal.config_digest != config.initialize()?.config_digest;
-        let refresh = super::enrollment::refresh(&config, &mut journal, path, &key);
-        if changed {
-            refresh?;
-        } else if let Err(error) = refresh {
+        // a controller away never stops what this box was already given:
+        // the last plan is applied whatever the refresh says
+        if let Err(error) = super::enrollment::refresh(&config, &mut journal, path, &key) {
             eprintln!("box registration refresh: {error}");
         }
         v2::save(path, &journal)?;

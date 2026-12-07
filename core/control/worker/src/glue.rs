@@ -20,6 +20,29 @@ const ACCOUNTS_WINDOW: u64 = 10 * 60;
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     // the watchdog's path is internal: only the scheduled event reaches it
+    // a public site the controller serves (git.<domain>): its requests go to
+    // the ready instances of the service that serves it
+    let host = req.url()?.host_str().unwrap_or_default().to_string();
+    let site = env
+        .var("DEPLOYMENT")
+        .ok()
+        .and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok())
+        .and_then(|d| d.sites.get(&host).copied());
+    if let Some(service) = site {
+        let mut url = req.url()?;
+        url.set_path(&format!("/v2/route/{service}{}", url.path()));
+        let mut init = RequestInit::new();
+        init.with_method(req.method()).with_headers(req.headers().clone());
+        if !matches!(req.method(), Method::Get | Method::Head) {
+            init.with_body(req.inner().body().map(Into::into));
+        }
+        let routed = Request::new_with_init(url.as_str(), &init)?;
+        return env
+            .durable_object("CONTROLLER")?
+            .get_by_name("fleet")?
+            .fetch_with_request(routed)
+            .await;
+    }
     if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" {
         return Response::error("not found", 404);
     }
@@ -136,6 +159,8 @@ impl Controller {
             }
             None => config.initialize(now).map_err(fault)?,
         };
+        // pins an admin added since: they count from the next request
+        config.pin(&mut engine, now).map_err(fault)?;
         for socket in self.state.get_websockets() {
             if let Some(connection) = socket.deserialize_attachment::<Connection>()? {
                 if let Some(node) = engine.state.nodes.get_mut(&connection.box_id) {
@@ -360,7 +385,7 @@ impl Controller {
         {
             return Response::error("no public route", 404);
         }
-        let candidates: Vec<_> = engine
+        let mut candidates: Vec<_> = engine
             .state
             .assignments
             .values()
@@ -371,9 +396,16 @@ impl Controller {
                     .nodes
                     .get(&a.box_id)
                     .and_then(|node| node.origins.get(&service))
-                    .map(|origin| (a.id, a.generation, origin.clone()))
+                    .map(|origin| (a.ready, a.id, origin.clone()))
             })
             .collect();
+        // the ones the alarm's probes found ready first, spread by the clock
+        candidates.sort_by_key(|c| !c.0);
+        let ready = candidates.iter().filter(|c| c.0).count();
+        if ready > 1 {
+            let turn = (Date::now().as_millis() as usize) % ready;
+            candidates[..ready].rotate_left(turn);
+        }
         // Only Cloudflare ingress measures demand. A host's claimed load never
         // asks the fleet to run unbounded replicas. Counted in memory and
         // written by the alarm: a visitor never costs a state save.
@@ -403,11 +435,10 @@ impl Controller {
             .query()
             .map(|q| format!("?{q}"))
             .unwrap_or_default();
-        for (id, generation, origin) in candidates {
-            // readiness is recorded by the alarm's probes; here it only picks
-            // an endpoint that answers
-            let _ = (id, generation);
-            if !probe(&origin, &contract.readiness).await {
+        for (ready, _, origin) in candidates {
+            // readiness is recorded by the alarm's probes; one not found
+            // ready yet is asked first
+            if !ready && !probe(&origin, &contract.readiness).await {
                 continue;
             }
             let headers = Headers::new();
@@ -598,6 +629,18 @@ impl DurableObject for Controller {
                 // owner identity. No client-chosen home earns independence.
                 let home = observed_home(&req, &self.signer()?)?;
                 let reply = self.register(&request, &home).await?;
+                self.arm().await?;
+                return Response::from_json(&reply);
+            }
+            if request.operation == "box-release" {
+                let config = self.config()?;
+                let now = Date::now().as_millis() / 1000;
+                let signer = self.signer()?;
+                let mut engine = self.load(&config, now)?;
+                let reply = engine
+                    .box_release(&config, &request, now, &signer)
+                    .map_err(fault)?;
+                self.save(&engine)?;
                 self.arm().await?;
                 return Response::from_json(&reply);
             }

@@ -81,9 +81,10 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 - home1's tunnel, its SSH address and its Access login, made by
   `commonty fleet tunnel add`.
 - Email Routing to the mail Worker.
-- The git site's tunnel, proposed in [git.md](git.md) (The way in): it shares
-  one token across boxes, which per-box tunnels replace once load balancing
-  is designed.
+- `git.<domain>`: a custom domain of the control Worker, which sends its
+  requests to the boxes running public Git, each through its own tunnel at
+  `git-<box>.<domain>` (`commonty tunnel add`). The fleet-wide git tunnel and
+  its shared token are retired.
 
 The one-off commands and deploy scripts that made these go once apply
 covers them.

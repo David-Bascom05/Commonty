@@ -48,6 +48,10 @@ pub struct Engine {
     pub resources: crate::resources::Catalog,
     pub replay: BTreeMap<String, Replay>,
     pub replies: u64,
+    /// boxes taken out (revoked, departed, an earlier incarnation replaced):
+    /// "id/key" and the epoch taken out. A pin never brings one back
+    #[serde(default)]
+    pub excluded: BTreeMap<String, u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +117,7 @@ impl Engine {
             resources: crate::resources::Catalog::default(),
             replay: BTreeMap::new(),
             replies: 0,
+            excluded: BTreeMap::new(),
         })
     }
     pub fn transaction<T>(
@@ -261,6 +266,10 @@ impl Engine {
                         engine.apply_registry(&order.box_key)?;
                         // resumed: the box takes work again at once
                         if engine.fleet.participating(&order.box_key) {
+                            // a joined box's owner brings it back: its pause
+                            // is not a pin's exclusion
+                            let suffix = format!("/{}", order.box_key);
+                            engine.excluded.retain(|k, _| !k.ends_with(&suffix));
                             for n in engine.state.nodes.values_mut().filter(|n| n.key == order.box_key) {
                                 n.lifecycle = crate::scheduler::Lifecycle::Active;
                             }
@@ -522,8 +531,29 @@ impl Engine {
                 && !referenced.contains(id))
         });
         let used: std::collections::BTreeSet<u64> = self.state.assignments.values().map(|a| a.box_id).collect();
+        self.tombstone();
         self.state.nodes.retain(|id, n| n.lifecycle == crate::scheduler::Lifecycle::Active || used.contains(id));
         self.fleet.forget(now);
+    }
+    /// Remembers every box out of placement before it can be forgotten.
+    pub fn tombstone(&mut self) {
+        for n in self.state.nodes.values() {
+            if n.lifecycle != crate::scheduler::Lifecycle::Active {
+                let e = self.excluded.entry(format!("{}/{}", n.id, n.key)).or_insert(0);
+                *e = (*e).max(n.epoch);
+            }
+        }
+        // bounded: the oldest-numbered go first past 4096
+        while self.excluded.len() > 4096 {
+            let first = self.excluded.keys().next().cloned();
+            if let Some(k) = first { self.excluded.remove(&k); }
+        }
+    }
+    /// Whether a box (by id or key) was ever taken out.
+    pub fn was_excluded(&self, id: u64, key: &str) -> bool {
+        let prefix = format!("{id}/");
+        let suffix = format!("/{key}");
+        self.excluded.keys().any(|k| k.starts_with(&prefix) || k.ends_with(&suffix))
     }
     /// A job assignment may still run: its box is active, it is still the
     /// job's assignment, and its named resources are still granted.

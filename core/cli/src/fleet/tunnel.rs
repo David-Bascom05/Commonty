@@ -202,11 +202,20 @@ fn record(found: &[Value], target: &str) -> Result<bool> {
     }
 }
 
-fn ingress(host: &str) -> Value {
+/// SSH at the box's SSH name, and the box's own origin for the services the
+/// control Worker places on it (public git, at git-<box>.<domain>), which
+/// the Worker reaches and checks before it sends anyone there
+fn ingress(host: &str, git: &str) -> Value {
     json!({ "config": { "ingress": [
         { "hostname": host, "service": "ssh://localhost:22" },
+        { "hostname": git, "service": "http://127.0.0.1:7490" },
         { "service": "http_status:404" },
     ] } })
+}
+
+/// The box's own origin for public git (os/services/git's port)
+pub fn git_origin(domain: &str, name: &str) -> String {
+    format!("git-{name}.{domain}")
 }
 
 fn login(name: &str, host: &str, email: &str) -> Value {
@@ -254,30 +263,33 @@ fn add(args: &Add) -> Result<()> {
             made["id"].as_str().context("a tunnel's id")?.to_string()
         }
     };
+    let domain = host.split_once('.').context("a domain")?.1;
+    let git = git_origin(domain, &args.name);
     api.call(
         "PUT",
         &format!("{tunnels}/{id}/configurations"),
-        Some(ingress(&host)),
+        Some(ingress(&host, &git)),
     )?;
 
-    let domain = host.split_once('.').context("a domain")?.1;
     let zones = api.call("GET", &format!("zones?name={domain}"), None)?;
     let zone = zones[0]["id"]
         .as_str()
         .with_context(|| format!("{domain} is not in this account"))?;
     let target = format!("{id}.cfargotunnel.com");
-    let records = api.call(
-        "GET",
-        &format!("zones/{zone}/dns_records?name={host}"),
-        None,
-    )?;
-    if !record(records.as_array().context("records")?, &target)? {
-        api.call(
-            "POST",
-            &format!("zones/{zone}/dns_records"),
-            Some(json!({ "type": "CNAME", "name": host, "content": target, "proxied": true })),
+    for name in [&host, &git] {
+        let records = api.call(
+            "GET",
+            &format!("zones/{zone}/dns_records?name={name}"),
+            None,
         )?;
-        println!("{host} now leads to it");
+        if !record(records.as_array().context("records")?, &target)? {
+            api.call(
+                "POST",
+                &format!("zones/{zone}/dns_records"),
+                Some(json!({ "type": "CNAME", "name": name, "content": target, "proxied": true })),
+            )?;
+            println!("{name} now leads to it");
+        }
     }
 
     let apps = api.call("GET", &format!("accounts/{account}/access/apps"), None)?;
@@ -422,13 +434,17 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_goes_through_and_only_the_admin_logs_in() {
-        let config = ingress("ssh-one.example.org");
+    fn ssh_and_the_git_origin_go_through_and_only_the_admin_logs_in() {
+        let git = git_origin("example.org", "one");
+        assert_eq!(git, "git-one.example.org");
+        let config = ingress("ssh-one.example.org", &git);
         assert_eq!(
             config["config"]["ingress"][0]["service"],
             "ssh://localhost:22"
         );
-        assert_eq!(config["config"]["ingress"][1]["service"], "http_status:404");
+        assert_eq!(config["config"]["ingress"][1]["hostname"], "git-one.example.org");
+        assert_eq!(config["config"]["ingress"][1]["service"], "http://127.0.0.1:7490");
+        assert_eq!(config["config"]["ingress"][2]["service"], "http_status:404");
         let app = login("one", "ssh-one.example.org", "me@example.org");
         assert_eq!(
             app["policies"][0]["include"][0]["email"]["email"],
