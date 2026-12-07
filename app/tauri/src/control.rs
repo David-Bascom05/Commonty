@@ -326,6 +326,10 @@ impl Device {
         let v = self.admin_order("boxes", vec![], BTreeMap::new())?;
         let count = self.users()?.count();
         let admins: Vec<String> = serde_json::from_value(v["admins"].clone()).unwrap_or_default();
+        let published: Vec<ownership::AdminKey> = serde_json::from_value(v["admin_keys"].clone()).unwrap_or_default();
+        // sealed only to keys the names log backs, and only when the
+        // controller's list is exactly those
+        let targets = ownership::seal_targets(&published, &admins, &st, &fleet);
         let mut reseal = BTreeMap::new();
         let mut out = Vec::new();
         for b in v["boxes"].as_array().into_iter().flatten() {
@@ -341,13 +345,15 @@ impl Device {
                 Ok((_, account)) => (name_of(&st, account), None),
                 Err(e) => (None, Some(e.clone())),
             };
-            if let (Ok((record, _)), true) = (&opened, b["reseal"].as_bool() == Some(true)) {
-                let keys: Vec<[u8; 32]> = admins.iter().filter_map(|a| commonty_accounts::users::hex32(a).ok()).collect();
-                if let Ok(s) = ownership::seal(record, &keys) {
+            if let (Ok((record, _)), true, Ok(keys)) = (&opened, b["reseal"].as_bool() == Some(true), &targets) {
+                if let Ok(s) = ownership::seal(record, keys) {
                     reseal.insert(key.clone(), s);
                 }
             }
             out.push(AdminBox { key, lifecycle: lifecycle(&b["lifecycle"]), owner, problem });
+        }
+        if let Err(e) = &targets {
+            eprintln!("box records not re-sealed: {e}");
         }
         if !reseal.is_empty() {
             if let Err(e) = self.admin_order("reseal", vec![], reseal) {
