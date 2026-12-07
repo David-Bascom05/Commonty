@@ -30,6 +30,11 @@ let
       STORAGE_ALONE = lib.optionalString (
         config.commonty.storage.enable && config.commonty.storage.peers == [ ]
       ) "1";
+      # where the storage Worker lists the fleet's storing boxes: a box with
+      # no peers named here is alone only while that list names no other
+      STORAGE_BOXES = lib.optionalString (
+        config.commonty.storage.enable && config.commonty.storage.worker != null
+      ) "${config.commonty.storage.worker}/storage/boxes";
       RESTARTS = toString config.commonty.alerts.restarts;
       # the services that may be shed, and what covers each while it is down
       SHED = toString (
