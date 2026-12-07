@@ -71,13 +71,7 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Strin
 /// Stable per-attempt unit identity: input grant refreshes do not launch another
 /// unit. The full assignment remains checked in the immutable desired record.
 pub fn id(a: &JobAssignment) -> String {
-    digest(
-        format!(
-            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
-            a.job, a.id, a.attempt, a.generation, a.box_epoch
-        )
-        .as_bytes(),
-    )
+    commonty_ci_client::attempt_id(a)
 }
 
 fn journal_path(config: &Config, a: &JobAssignment) -> PathBuf {

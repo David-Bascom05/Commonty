@@ -12,7 +12,7 @@ fn run() -> Result<(), String> {
         [command]
             if matches!(
                 command.as_str(),
-                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read"
+                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read"
             ) =>
         {
             let config: adapter::Config =
@@ -42,6 +42,17 @@ fn run() -> Result<(), String> {
                         now,
                     )?),
                     "blob-read" => serde_json::to_value(transport::read(
+                        &config,
+                        &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                        now,
+                    )?),
+                    // the box's own agent (root): private jobs from storage
+                    "local-store" => serde_json::to_value(transport::store_local(
+                        &config,
+                        &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                        now,
+                    )?),
+                    "local-read" => serde_json::to_value(transport::read_local(
                         &config,
                         &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
                         now,

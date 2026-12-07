@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod blob;
+pub mod objects;
+pub mod private;
 pub mod oidc;
 pub mod start;
 pub mod transport;
@@ -20,6 +22,18 @@ pub const MAX_MANIFEST: usize = 1024 * 1024;
 const INPUT_DOMAIN: &[u8] = b"commonty/ci/input/v1\0";
 const GRANT_DOMAIN: &[u8] = b"commonty/ci/attempt-grant/v1\0";
 const RESULT_DOMAIN: &[u8] = b"commonty/ci/result-approval/v1\0";
+
+/// Stable per-attempt unit identity: input grant refreshes do not launch
+/// another unit (the executor's attempt id; the box agent names attempts by it)
+pub fn attempt_id(a: &JobAssignment) -> String {
+    digest(
+        format!(
+            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
+            a.job, a.id, a.attempt, a.generation, a.box_epoch
+        )
+        .as_bytes(),
+    )
+}
 
 pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
