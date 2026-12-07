@@ -49,9 +49,9 @@ add`), which also carries SSH behind Access.
 
 ## Deploying
 
-`nix build .#control-worker`, then `core/control/worker/deploy.sh <result>
-<deployment.json>` (the deployment is the live `DEPLOYMENT`, read from the
-Worker's settings). It names the upload (`VERSION`) and waits until the
+`nix build .#control-worker`, then `core/control/worker/deploy.sh <account>
+<token file> <result>`, which keeps every binding (`DEPLOYMENT` included). It
+names the upload (`VERSION`) and waits until the
 Durable Object itself answers it at `/v2/version`. A Durable Object already
 running keeps the code it started with until it restarts, and an upload's
 restart can reach it a while later: a request sent at once could still meet
