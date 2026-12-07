@@ -352,3 +352,11 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         candidate: output,
     })
 }
+
+/// The key of this box's owner, which the control agent writes once the box
+/// has joined: a private job's permit must be signed with it.
+pub fn owner_key(config: &Config) -> Option<String> {
+    let text = std::fs::read_to_string(config.private_dir.join("owner-key")).ok()?;
+    let key = text.trim().to_string();
+    commonty_control_worker::protocol::reference(&key).then_some(key)
+}

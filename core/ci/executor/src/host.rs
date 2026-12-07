@@ -72,7 +72,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let stage: Stage = adapter::read_json(&credentials.join("stage"))?;
     stage.verify_manifest(&assignment)?;
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
     let input = authorized.input();
     config.installed.image(input)?;
     let mut secrets = BTreeMap::new();
@@ -169,7 +169,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     // Preparation may take longer than a grant's freshness window. Never turn
     // a once-valid staged grant into authority for a delayed first execution.
     let authorized =
-        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, now()?)?;
+        AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, crate::adapter::owner_key(&config), now()?)?;
     if cancelled.exists() {
         store.cancel_prepared()?;
         return Ok(());

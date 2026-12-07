@@ -1,8 +1,9 @@
-//! Fresh execution authority. Both installed owner clients and box executors
-//! check this before releasing material or starting a VM. Continued computation
-//! does not recheck the clock or depend on controller connectivity.
+//! Fresh execution authority, checked by the box's executor before it takes
+//! material or starts a VM. A public job comes with the controller's signed
+//! permit; a private one with a permit signed by the box's owner, whose key
+//! the box learned when it joined (docs/design/ci.md, Where jobs run).
+//! Continued computation does not recheck the clock or need the controller.
 use crate::{digest, verify_grant, verify_input, Grant, Input, Signed};
-use commonty_accounts_worker::fleet::{verify_authorization, Authorization};
 use commonty_control_worker::{
     protocol::{start_scope, JobAssignment},
     wire::Envelope,
@@ -16,8 +17,6 @@ pub struct Pins {
     pub fleet: String,
     pub controller: String,
     pub controller_epoch: u64,
-    pub authority: String,
-    pub minimum_policy_revision: u64,
     pub target: String,
 }
 
@@ -35,7 +34,6 @@ pub struct Permit {
     pub assignment: u64,
     pub execute: bool,
     pub input: String,
-    pub authorization: Authorization,
 }
 
 fn key(text: &str) -> Result<[u8; 32], String> {
@@ -45,14 +43,13 @@ fn key(text: &str) -> Result<[u8; 32], String> {
         .map_err(|_| "invalid authority key length".into())
 }
 
-/// No public constructor: signatures, exact attempt scope, the pinned controller
-/// epoch and the current owner eligibility receipt have all been checked.
+/// No public constructor: signatures, exact attempt scope and the pinned
+/// controller epoch (or the box owner's key) have all been checked.
 pub struct Checked {
     pub(crate) input: Input,
     pub(crate) grant: Grant,
     pub(crate) input_digest: String,
     pub(crate) grant_digest: String,
-    revision: u64,
     expires: u64,
 }
 impl Checked {
@@ -68,9 +65,6 @@ impl Checked {
     pub fn grant_digest(&self) -> &str {
         &self.grant_digest
     }
-    pub fn policy_revision(&self) -> u64 {
-        self.revision
-    }
     pub fn expires(&self) -> u64 {
         self.expires
     }
@@ -80,9 +74,10 @@ pub fn verify(
     evidence: &Evidence,
     assignment: &JobAssignment,
     pins: &Pins,
+    owner: Option<&str>,
     now: u64,
 ) -> Result<Checked, String> {
-    let checked = verify_preparation(evidence, assignment, pins, now)?;
+    let checked = verify_preparation(evidence, assignment, pins, owner, now)?;
     let permit: Permit =
         serde_json::from_str(&evidence.permit.payload).map_err(|e| e.to_string())?;
     if !permit.execute {
@@ -97,17 +92,25 @@ pub fn verify_preparation(
     evidence: &Evidence,
     assignment: &JobAssignment,
     pins: &Pins,
+    owner: Option<&str>,
     now: u64,
 ) -> Result<Checked, String> {
-    evidence
-        .permit
-        .verify(&pins.controller, &pins.fleet, &assignment.subject, now)?;
-    if evidence.permit.epoch != pins.controller_epoch
-        || evidence.permit.sender != 0
-        || evidence.permit.operation != "client-v2"
-        || evidence.permit.expires <= now
-    {
-        return Err("CI start permit has wrong controller incarnation".into());
+    // the controller places public jobs; the box's owner sends private ones
+    let by_owner = match owner {
+        Some(owner_key) if evidence.permit.operation == "owner-direct" => {
+            evidence.permit.verify(owner_key, &pins.fleet, &assignment.subject, now)?;
+            true
+        }
+        _ => {
+            evidence.permit.verify(&pins.controller, &pins.fleet, &assignment.subject, now)?;
+            if evidence.permit.epoch != pins.controller_epoch || evidence.permit.operation != "client-v2" {
+                return Err("CI start permit has wrong controller incarnation".into());
+            }
+            false
+        }
+    };
+    if evidence.permit.sender != 0 || evidence.permit.expires <= now {
+        return Err("CI start permit is stale".into());
     }
     let permit: Permit =
         serde_json::from_str(&evidence.permit.payload).map_err(|e| e.to_string())?;
@@ -126,41 +129,16 @@ pub fn verify_preparation(
     {
         return Err("CI start permit input or assignment mismatch".into());
     }
-    let scope = start_scope(assignment, &input_digest)?;
-    let receipt = &permit.authorization;
-    // The controller consumed this nonce in the ordered start transaction;
-    // its signed permit binds the same complete inner authorization envelope.
-    let targets = verify_authorization(
-        receipt,
-        &key(&pins.authority)?,
-        &key(&pins.fleet)?,
-        &key(&assignment.subject)?,
-        &key(&scope)?,
-        &receipt.nonce,
-        now,
-        pins.minimum_policy_revision,
-    )?;
-    let target = targets
-        .iter()
-        .find(|t| hex::encode(t.box_key) == pins.target && t.epoch == assignment.box_epoch)
-        .ok_or("this box is absent from the fresh eligibility receipt")?;
-    if !assignment
-        .grants
-        .contains(&hex::encode(target.grant_digest))
-    {
-        return Err("target eligibility does not match the admitted grant".into());
-    }
-    // No general controller or worker assertion can override private/deploy
-    // confinement. Until an explicit no-restrictions setting is introduced,
-    // plaintext secret material is likewise owner-hardware only.
-    let owner = receipt.quota.as_ref().is_some_and(|q| q.owner_only);
+    start_scope(assignment, &input_digest)?;
+    // Private code, deploys and secrets run only on the owner's hardware:
+    // only a permit the box's owner signed says this box is theirs.
     let placement = commonty_ci_core::Placement {
         visibility: if input.private {
             commonty_ci_core::Visibility::Private
         } else {
             commonty_ci_core::Visibility::Public
         },
-        owner_hardware: owner,
+        owner_hardware: by_owner,
         deployment: input.deployment,
         fork: input.fork,
         material: if input.secrets.is_empty() {
@@ -181,11 +159,10 @@ pub fn verify_preparation(
         &bytes,
         now,
     )?;
-    if grant.eligibility_receipt != digest(&serde_json::to_vec(receipt).map_err(|e| e.to_string())?)
-        || grant.expires > receipt.expires_at
+    if grant.eligibility_receipt != digest(evidence.permit.payload.as_bytes())
         || grant.expires > evidence.permit.expires
     {
-        return Err("owner grant is not bound to the current eligibility receipt".into());
+        return Err("the submitter's grant is not bound to this permit".into());
     }
     Ok(Checked {
         input,
@@ -193,6 +170,5 @@ pub fn verify_preparation(
         grant,
         input_digest,
         grant_digest: digest(&serde_json::to_vec(&evidence.grant).map_err(|e| e.to_string())?),
-        revision: receipt.policy_revision,
     })
 }

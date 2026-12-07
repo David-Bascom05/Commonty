@@ -1,6 +1,3 @@
-use commonty_accounts_worker::fleet::{
-    authorization_bytes, Authorization, Quota, Target as EligibleTarget,
-};
 use commonty_ci_client::start::{Evidence, Permit, Pins};
 use commonty_ci_client::{
     digest, sign_grant, sign_input, Architecture, Grant, Input, Network, Os, Output, Target,
@@ -79,35 +76,31 @@ fn fixture_data(
         budget_minutes: 1,
         subject: hex::encode(key.verifying_key().as_bytes()),
     };
-    let authority = SigningKey::from_bytes(&[4; 32]);
+    // a private job: the permit is signed by the box's owner, whose key the
+    // box learned when it joined
+    let owner = SigningKey::from_bytes(&[4; 32]);
     let controller = SigningKey::from_bytes(&[5; 32]);
-    let scope =
-        commonty_control_worker::protocol::start_scope(&assignment, &digest(&bytes)).unwrap();
-    let mut scope_key = [0u8; 32];
-    hex::decode_to_slice(&scope, &mut scope_key).unwrap();
-    let mut receipt = Authorization {
-        fleet: [6; 32],
-        subject: key.verifying_key().to_bytes(),
-        scope: scope_key,
-        targets: vec![EligibleTarget {
-            box_key: SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes(),
-            epoch: 2,
-            grant_digest: [0xaa; 32],
-        }],
-        policy_revision: 1,
-        issued_at: 100,
-        expires_at: 130,
-        nonce: [7; 32],
-        quota: Some(Quota {
-            bucket: [8; 32],
-            period: 1,
-            limit_minutes: 1000,
-            reserved_minutes: 1,
-            owner_only: true,
-        }),
-        signature: String::new(),
+    let permit_with = |signer: &SigningKey, operation: &str| {
+        Envelope {
+            fleet: hex::encode([6; 32]),
+            audience: assignment.subject.clone(),
+            sender: 0,
+            epoch: 1,
+            sequence: 1,
+            expires: 130,
+            operation: operation.into(),
+            payload: serde_json::to_string(&Permit {
+                execute: true,
+                assignment: assignment.id,
+                input: digest(&bytes),
+            })
+            .unwrap(),
+            signature: String::new(),
+        }
+        .sign(signer)
+        .unwrap()
     };
-    receipt.signature = hex::encode(authority.sign(&authorization_bytes(&receipt)).to_bytes());
+    let permit = permit_with(&owner, "owner-direct");
     let grant = sign_grant(
         &Grant {
             assignment: assignment.clone(),
@@ -115,54 +108,34 @@ fn fixture_data(
             target_key: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
             issued: 100,
             expires: 130,
-            eligibility_receipt: digest(&serde_json::to_vec(&receipt).unwrap()),
+            eligibility_receipt: digest(permit.payload.as_bytes()),
         },
         &key,
     )
     .unwrap();
-    let permit = Envelope {
-        fleet: hex::encode([6; 32]),
-        audience: assignment.subject.clone(),
-        sender: 0,
-        epoch: 1,
-        sequence: 1,
-        expires: 130,
-        operation: "client-v2".into(),
-        payload: serde_json::to_string(&Permit {
-            execute: true,
-            assignment: assignment.id,
-            input: digest(&bytes),
-            authorization: receipt,
-        })
-        .unwrap(),
-        signature: String::new(),
-    }
-    .sign(&controller)
-    .unwrap();
     let evidence = Evidence {
-        permit,
-        input: signed,
-        grant,
+        permit: permit.clone(),
+        input: signed.clone(),
+        grant: grant.clone(),
     };
     let pins = Pins {
         fleet: hex::encode([6; 32]),
         controller: hex::encode(controller.verifying_key().as_bytes()),
         controller_epoch: 1,
-        authority: hex::encode(authority.verifying_key().as_bytes()),
-        minimum_policy_revision: 1,
         target: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
     };
-    let authorized = AuthorizedInput::verify(&evidence, &assignment, &pins, 115).unwrap();
+    let owner_key = Some(hex::encode(owner.verifying_key().as_bytes()));
+    let authorized = AuthorizedInput::verify(&evidence, &assignment, &pins, owner_key.clone(), 115).unwrap();
     let mut wrong = pins.clone();
     wrong.target = "ab".repeat(32);
-    assert!(AuthorizedInput::verify(&evidence, &assignment, &wrong, 115).is_err());
-    assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, 130).is_err());
-    let mut stale = pins.clone();
-    stale.minimum_policy_revision = 2;
-    assert!(AuthorizedInput::verify(&evidence, &assignment, &stale, 115).is_err());
-    let mut incarnation = pins.clone();
-    incarnation.controller_epoch = 2;
-    assert!(AuthorizedInput::verify(&evidence, &assignment, &incarnation, 115).is_err());
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &wrong, owner_key.clone(), 115).is_err());
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, owner_key.clone(), 130).is_err());
+    // another owner's key, or none, does not open a private job
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, Some("cd".repeat(32)), 115).is_err());
+    assert!(AuthorizedInput::verify(&evidence, &assignment, &pins, None, 115).is_err());
+    // the controller places public jobs only: its permit cannot run private code
+    let placed = Evidence { permit: permit_with(&controller, "client-v2"), input: signed, grant };
+    assert!(AuthorizedInput::verify(&placed, &assignment, &pins, owner_key, 115).is_err());
     (authorized, key, evidence, assignment, pins, manifest)
 }
 
@@ -281,8 +254,6 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
             fleet: "66".repeat(32),
             controller: "77".repeat(32),
             controller_epoch: 1,
-            authority: "88".repeat(32),
-            minimum_policy_revision: 1,
             target: hex::encode(SigningKey::from_bytes(&[9; 32]).verifying_key().as_bytes()),
         },
         installed: vm::Installed {
@@ -413,12 +384,14 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     // Even a legitimately signed replacement cannot change the submitted
     // ciphertext commitment or the input opened by that commitment.
     delivery.stage.manifest_key[0] ^= 1;
-    assert!(wire::seal(&delivery, &key, &public, &pins, 115).is_err());
+    assert!(wire::seal(&delivery, &key, &public, &pins, Some(&owner_hex()), 115).is_err());
     delivery.stage.manifest_key[0] ^= 1;
     delivery.stage.manifest[0] ^= 1;
-    assert!(wire::seal(&delivery, &key, &public, &pins, 115).is_err());
+    assert!(wire::seal(&delivery, &key, &public, &pins, Some(&owner_hex()), 115).is_err());
     delivery.stage.manifest[0] ^= 1;
-    let sealed = wire::seal(&delivery, &key, &public, &pins, 115).unwrap();
+    let sealed = wire::seal(&delivery, &key, &public, &pins, Some(&owner_hex()), 115).unwrap();
+    std::fs::create_dir_all(&config.private_dir).unwrap();
+    std::fs::write(config.private_dir.join("owner-key"), owner_hex()).unwrap();
     // A valid signed grant alone does not create an unplaced transfer inbox.
     assert!(transport::stage(&config, &sealed, 115).is_err());
     let req = adapter::Request {
@@ -438,7 +411,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     assert!(transport::stage(&config, &sealed, 130).is_err());
     let mut substituted = public.clone();
     substituted.encryption_key = "00".repeat(32);
-    assert!(wire::seal(&delivery, &key, &substituted, &pins, 115).is_err());
+    assert!(wire::seal(&delivery, &key, &substituted, &pins, Some(&owner_hex()), 115).is_err());
     let mut chunk = Chunk {
         attempt: staged.id.clone(),
         offset: 0,
@@ -551,4 +524,9 @@ fn update_drain_survives_restart_and_blocks_new_starts_without_stopping_jobs() {
     );
     fs::write(&ctl, "#!/bin/sh\nexit 0\n").unwrap();
     assert!(!adapter::busy(&restored, Some(false)).unwrap().draining);
+}
+
+// the box's owner in these tests (key 4), whose key the box keeps once joined
+fn owner_hex() -> String {
+    hex::encode(SigningKey::from_bytes(&[4; 32]).verifying_key().as_bytes())
 }

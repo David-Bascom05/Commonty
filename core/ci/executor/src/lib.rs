@@ -84,9 +84,10 @@ impl AuthorizedInput {
         evidence: &commonty_ci_client::start::Evidence,
         assignment: &JobAssignment,
         pins: &commonty_ci_client::start::Pins,
+        owner: Option<String>,
         now: u64,
     ) -> Result<Self, String> {
-        let checked = commonty_ci_client::start::verify(evidence, assignment, pins, now)?;
+        let checked = commonty_ci_client::start::verify(evidence, assignment, pins, owner.as_deref(), now)?;
         let verified = checked.input();
         if verified.job != assignment.job
             || verified.requirements != assignment.requirements
@@ -178,8 +179,18 @@ impl AttemptStore {
                 .map_err(|e| e.to_string())?;
         }
         let lock = private_file(&root.join("lock"), false)?;
-        lock.try_lock_exclusive()
-            .map_err(|_| "CI attempt is already running".to_string())?;
+        // A child process forked elsewhere in this process holds a copy of
+        // the descriptor until it execs (close-on-exec), so a lock just
+        // released can look held for a moment: wait a second before saying
+        // another executor runs this attempt.
+        let mut tries = 0;
+        while lock.try_lock_exclusive().is_err() {
+            tries += 1;
+            if tries > 50 {
+                return Err("CI attempt is already running".to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let path = root.join("journal.json");
         let expected = Journal {
             version: 1,

@@ -1,9 +1,6 @@
 //! Test-only owner/controller fixture. Fixed signing keys never enter an
 //! installed package. The execution side is the real installed CLI and QEMU.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use commonty_accounts_worker::fleet::{
-    authorization_bytes, Authorization, Quota, Target as Eligible,
-};
 use commonty_ci_client::{
     self as ci,
     start::{Evidence, Permit},
@@ -59,44 +56,8 @@ fn evidence(saved: &Saved, execute: bool) -> Evidence {
     let a = &saved.assignment;
     let signed = sign_input(&saved.input, &key(3)).unwrap();
     let hash = digest(&serde_json::to_vec(&signed).unwrap());
-    let scope = commonty_control_worker::protocol::start_scope(a, &hash).unwrap();
-    let mut scope_bytes = [0; 32];
-    hex::decode_to_slice(scope, &mut scope_bytes).unwrap();
-    let mut auth = Authorization {
-        fleet: [6; 32],
-        subject: key(3).verifying_key().to_bytes(),
-        scope: scope_bytes,
-        targets: vec![Eligible {
-            box_key: key(9).verifying_key().to_bytes(),
-            epoch: a.box_epoch,
-            grant_digest: [0xaa; 32],
-        }],
-        policy_revision: 1,
-        issued_at: now,
-        expires_at: now + 30,
-        nonce: [7; 32],
-        quota: Some(Quota {
-            bucket: [8; 32],
-            period: 1,
-            limit_minutes: 1000,
-            reserved_minutes: 10,
-            owner_only: true,
-        }),
-        signature: String::new(),
-    };
-    auth.signature = hex::encode(key(4).sign(&authorization_bytes(&auth)).to_bytes());
-    let grant = sign_grant(
-        &Grant {
-            assignment: a.clone(),
-            input_digest: hash.clone(),
-            target_key: public(9),
-            issued: now,
-            expires: now + 30,
-            eligibility_receipt: digest(&serde_json::to_vec(&auth).unwrap()),
-        },
-        &key(3),
-    )
-    .unwrap();
+    // a private job: its permit is signed by the box's owner (key 4), as the
+    // owner's app does when it sends a job straight to its own box
     let permit = Envelope {
         fleet: hex::encode([6; 32]),
         audience: public(3),
@@ -104,17 +65,28 @@ fn evidence(saved: &Saved, execute: bool) -> Evidence {
         epoch: 1,
         sequence: now,
         expires: now + 30,
-        operation: "client-v2".into(),
+        operation: "owner-direct".into(),
         payload: serde_json::to_string(&Permit {
             assignment: a.id,
             execute,
-            input: hash,
-            authorization: auth,
+            input: hash.clone(),
         })
         .unwrap(),
         signature: String::new(),
     }
-    .sign(&key(5))
+    .sign(&key(4))
+    .unwrap();
+    let grant = sign_grant(
+        &Grant {
+            assignment: a.clone(),
+            input_digest: hash,
+            target_key: public(9),
+            issued: now,
+            expires: now + 30,
+            eligibility_receipt: digest(permit.payload.as_bytes()),
+        },
+        &key(3),
+    )
     .unwrap();
     Evidence {
         permit,
@@ -151,6 +123,7 @@ fn stage(saved: &Saved, execute: bool) {
         &key(3),
         &info,
         &config().start_pins,
+        Some(&public(4)),
         host::now().unwrap(),
     )
     .unwrap();

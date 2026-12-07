@@ -109,6 +109,7 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         &delivery.stage.evidence,
         a,
         &config.start_pins,
+        adapter::owner_key(config).as_deref(),
         now,
     )?;
     config.installed.image(authorized.input())?;
