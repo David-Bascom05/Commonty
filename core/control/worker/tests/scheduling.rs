@@ -248,6 +248,11 @@ fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
     e.reconcile(402).unwrap();
     assert!(e.state.assignments[&assignment].desired);
     assert_eq!(e.state.jobs[&hash(30)].status, JobStatus::Running);
+    // a quiet replicated service still keeps two instances, on two boxes
+    assert_eq!(e.state.services[&1].desired, 2);
+    let git: std::collections::BTreeSet<_> = e.state.assignments.values()
+        .filter(|a| a.service == 1 && a.desired).map(|a| a.box_id).collect();
+    assert_eq!(git.len(), 2, "{git:?}");
 }
 #[test]
 fn lost_attempt_requires_fresh_scope_and_charges_once() {

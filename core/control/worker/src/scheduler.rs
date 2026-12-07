@@ -679,8 +679,16 @@ impl State {
         }
         service.demand = demand;
         let scale = &service.contract.scaling;
+        // a service that runs more than once keeps two instances, on
+        // different homes where it can, however quiet it is
+        // (control-plane.md, Agreed behavior); demand only adds to that
+        let floor = if service.contract.mode == crate::contracts::Mode::Replicated {
+            scale.minimum.max(2.min(scale.maximum))
+        } else {
+            scale.minimum
+        };
         let target = core::desired_replicas(
-            scale.minimum,
+            floor,
             scale.maximum,
             demand,
             scale.demand_per_instance,
