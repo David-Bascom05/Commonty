@@ -131,7 +131,7 @@ let
       : > /etc/machine-id
       # the root as a read-only squashfs with every time zeroed
       mkdir -p $out
-      ${pkgs.squashfsTools}/bin/mksquashfs / $out/root.sqfs -one-file-system -no-progress -comp zstd \
+      env -u SOURCE_DATE_EPOCH ${pkgs.squashfsTools}/bin/mksquashfs / $out/root.sqfs -one-file-system -no-progress -comp zstd \
         -all-time 0 -mkfs-time 0 -no-exports -no-xattrs \
         -e nix proc sys dev tmp build run
     '';
