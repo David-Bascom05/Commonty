@@ -195,10 +195,28 @@ impl Lock {
 /// one had is in the newer one at the same commit, or moved by an update
 /// naming the commit it replaced.
 pub fn visible_change(older: &Lock, newer: &Lock) -> bool {
+    fn bytes(c: &str) -> Option<commonty_ci_core::pins::Commit> {
+        hex::decode(c).ok()?.try_into().ok()
+    }
     newer.seq > older.seq
-        && older.pins.iter().all(|(k, old)| match newer.pins.get(k) {
-            Some(new) => new.commit == old.commit || new.replaces.as_deref() == Some(old.commit.as_str()),
-            None => false,
+        && older.pins.iter().all(|(k, old)| {
+            let Some(o) = bytes(&old.commit) else { return false };
+            let new = newer.pins.get(k);
+            let n = match new {
+                Some(p) => match bytes(&p.commit) {
+                    Some(b) => Some(b),
+                    None => return false,
+                },
+                None => None,
+            };
+            let r = match new.and_then(|p| p.replaces.as_deref()) {
+                Some(text) => match bytes(text) {
+                    Some(b) => Some(b),
+                    None => return false,
+                },
+                None => None,
+            };
+            commonty_ci_core::pins::pin_step(Some(o), n, r)
         })
 }
 

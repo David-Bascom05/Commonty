@@ -32,7 +32,7 @@ structure checks.CheckFacts where
   elsewhere_required : Bool
 
 /-- [commonty_ci_core::Visibility]
-    Source: 'core/ci/core/src/lib.rs', lines 10:0-13:1
+    Source: 'core/ci/core/src/lib.rs', lines 11:0-14:1
     Visibility: public -/
 @[discriminant isize]
 inductive Visibility where
@@ -40,7 +40,7 @@ inductive Visibility where
 | Private : Visibility
 
 /-- [commonty_ci_core::Material]
-    Source: 'core/ci/core/src/lib.rs', lines 17:0-22:1
+    Source: 'core/ci/core/src/lib.rs', lines 18:0-23:1
     Visibility: public -/
 @[discriminant isize]
 inductive Material where
@@ -50,7 +50,7 @@ inductive Material where
 | Unrestricted : Material
 
 /-- [commonty_ci_core::Placement]
-    Source: 'core/ci/core/src/lib.rs', lines 26:0-33:1
+    Source: 'core/ci/core/src/lib.rs', lines 27:0-34:1
     Visibility: public -/
 structure Placement where
   visibility : Visibility
@@ -61,7 +61,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 53:0-60:1
+    Source: 'core/ci/core/src/lib.rs', lines 54:0-61:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -73,7 +73,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 64:0-70:1
+    Source: 'core/ci/core/src/lib.rs', lines 65:0-71:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -84,7 +84,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 97:0-103:1
+    Source: 'core/ci/core/src/lib.rs', lines 98:0-104:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize
