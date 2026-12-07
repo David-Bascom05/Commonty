@@ -1,0 +1,46 @@
+//! Box ownership records, client side: signing with a device, sealing to
+//! the admins and opening as an admin. The record and its checks are the
+//! users Worker crate's (worker/src/ownership.rs), so the control Worker
+//! checks them with the same code.
+
+pub use commonty_accounts_worker::ownership::*;
+use crate::users::Speaker;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use commonty_accounts_core::log::Key;
+use crypto_box::{PublicKey, SecretKey};
+
+pub fn sign_record(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, names_count: u64) -> Record {
+    let device = by.public();
+    let signature = by.sign(&Record::bytes(fleet, box_key, account, &device, names_count));
+    Record::from_signature(fleet, box_key, account, device, names_count, signature)
+}
+
+pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key, at: u64) -> AdminKey {
+    let device = by.public();
+    let signature = by.sign(&AdminKey::bytes(fleet, account, &device, public, at));
+    AdminKey::from_signature(fleet, account, device, public, at, signature)
+}
+
+/// One sealed copy of `record` per admin key.
+pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String> {
+    if admins.is_empty() { return Err("no current admin key to seal ownership to".into()); }
+    let mut plain = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+    if plain.len() > PADDED { return Err("ownership record too large".into()); }
+    // trailing spaces: still the same JSON
+    plain.resize(PADDED, b' ');
+    admins.iter().map(|admin| {
+        let sealed = PublicKey::from(*admin).seal(&mut rand_core::OsRng, &plain).map_err(|_| "sealing failed")?;
+        if sealed.len() > SEALED_MAX { return Err("ownership record too large".into()); }
+        Ok(Sealed { admin: hex::encode(admin), ciphertext: B64.encode(sealed) })
+    }).collect()
+}
+
+/// The record in the copy sealed to this admin.
+pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String> {
+    let mine = hex::encode(secret.public_key().as_bytes());
+    let copy = copies.iter().find(|c| c.admin == mine).ok_or("no copy sealed to this admin")?;
+    let bytes = B64.decode(&copy.ciphertext).map_err(|_| "ownership copy encoding")?;
+    if bytes.len() > SEALED_MAX { return Err("ownership copy too large".into()); }
+    let plain = secret.unseal(&bytes).map_err(|_| "ownership copy does not open")?;
+    serde_json::from_slice(&plain).map_err(|_| "ownership record encoding".into())
+}

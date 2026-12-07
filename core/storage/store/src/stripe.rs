@@ -62,6 +62,12 @@ pub fn parse_stripe_name(name: &str) -> Option<(Hash, u32, u32)> {
 }
 
 impl Stripe {
+    // Immutable content only: repair can change holders/revision, not admit
+    // a new payload under an export-only member's old signing credential.
+    pub fn content_commitment(&self) -> [u8; 32] {
+        *blake3::hash(&self.signed_part()).as_bytes()
+    }
+
     pub fn n(&self) -> u32 {
         self.k + self.m
     }

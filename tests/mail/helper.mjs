@@ -35,7 +35,7 @@ const signed = (op, fields) => {
 };
 
 if (what === 'publish') {
-  const table = JSON.stringify({ seq: 1, accounts: [{ account: ACCOUNT, names: ['ann'], devices: [DEVICE.pub], mail: { gen: 0, key: await mailPublic() } }] });
+  const table = JSON.stringify({ seq: 1, issued: Math.floor(Date.now() / 1000), accounts: [{ account: ACCOUNT, names: ['ann'], devices: [DEVICE.pub], mail: { gen: 0, key: await mailPublic() } }] });
   console.log(await post('/directory/publish', JSON.stringify({ table, sig: NAMES.sign(new TextEncoder().encode(NAMES_CONTEXT + table)) })));
 } else if (what === 'fetchers') {
   console.log(await post('/mail/fetchers', signed('fetchers', { account: ACCOUNT, keys: [arg] })));

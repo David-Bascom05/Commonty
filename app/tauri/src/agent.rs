@@ -116,9 +116,12 @@ impl Backend for AppBackend {
         let device = self.app.state::<Device>();
         match req.service() {
             Service::Git => {
+                if let Request::GitAt { owner, request } = req {
+                    return device.shared_git_agent(&owner, *request, input, confirm);
+                }
                 let me = self.username().ok_or("this device is not signed in to an account")?;
                 let local = crate::git::local(&device.dir.join("git"), &me);
-                let with = |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+                let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
                     device.with_client_mut(|c| {
                         f(c);
                         Ok(())

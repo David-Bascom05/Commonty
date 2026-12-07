@@ -33,6 +33,7 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
   (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Array T N)
   (Array U N) := {
   eq := core.array.equality.PartialEqArray.eq cmpPartialEqInst
+  ne := core.array.equality.PartialEqArray.ne cmpPartialEqInst
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Rung}::clone]:
@@ -99,9 +100,11 @@ def access.Rung.Insts.CoreCmpPartialEqRung.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Rung> for commonty_accounts_core::access::Rung}]
     Source: 'core/accounts/core/src/access.rs', lines 17:29-17:38 -/
 @[reducible]
-def access.Rung.Insts.CoreCmpPartialEqRung : core.cmp.PartialEq access.Rung
-  access.Rung := {
+impl_def access.Rung.Insts.CoreCmpPartialEqRung : core.cmp.PartialEq
+  access.Rung access.Rung := {
   eq := access.Rung.Insts.CoreCmpPartialEqRung.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Rung.Insts.CoreCmpPartialEqRung
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Rung}]
@@ -193,9 +196,11 @@ def access.Service.Insts.CoreCmpPartialEqService.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Service> for commonty_accounts_core::access::Service}]
     Source: 'core/accounts/core/src/access.rs', lines 51:29-51:38 -/
 @[reducible]
-def access.Service.Insts.CoreCmpPartialEqService : core.cmp.PartialEq
+impl_def access.Service.Insts.CoreCmpPartialEqService : core.cmp.PartialEq
   access.Service access.Service := {
   eq := access.Service.Insts.CoreCmpPartialEqService.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Service.Insts.CoreCmpPartialEqService
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Service}]
@@ -335,9 +340,11 @@ def access.Where.Insts.CoreCmpPartialEqWhere.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Where> for commonty_accounts_core::access::Where}]
     Source: 'core/accounts/core/src/access.rs', lines 80:29-80:38 -/
 @[reducible]
-def access.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq access.Where
-  access.Where := {
+impl_def access.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq
+  access.Where access.Where := {
   eq := access.Where.Insts.CoreCmpPartialEqWhere.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Where.Insts.CoreCmpPartialEqWhere
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Where}]
@@ -491,9 +498,11 @@ def access.Who.Insts.CoreCmpPartialEqWho.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Who> for commonty_accounts_core::access::Who}]
     Source: 'core/accounts/core/src/access.rs', lines 107:29-107:38 -/
 @[reducible]
-def access.Who.Insts.CoreCmpPartialEqWho : core.cmp.PartialEq access.Who
+impl_def access.Who.Insts.CoreCmpPartialEqWho : core.cmp.PartialEq access.Who
   access.Who := {
   eq := access.Who.Insts.CoreCmpPartialEqWho.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Who.Insts.CoreCmpPartialEqWho
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Who}]
@@ -749,9 +758,11 @@ def access.Kind.Insts.CoreCmpPartialEqKind.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Kind> for commonty_accounts_core::access::Kind}]
     Source: 'core/accounts/core/src/access.rs', lines 153:29-153:38 -/
 @[reducible]
-def access.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq access.Kind
-  access.Kind := {
+impl_def access.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
+  access.Kind access.Kind := {
   eq := access.Kind.Insts.CoreCmpPartialEqKind.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Kind.Insts.CoreCmpPartialEqKind
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Kind}]
@@ -1311,9 +1322,11 @@ def org.Refused.Insts.CoreCmpPartialEqRefused.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Refused> for commonty_accounts_core::org::Refused}]
     Source: 'core/accounts/core/src/org.rs', lines 96:29-96:38 -/
 @[reducible]
-def org.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq org.Refused
-  org.Refused := {
+impl_def org.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+  org.Refused org.Refused := {
   eq := org.Refused.Insts.CoreCmpPartialEqRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    org.Refused.Insts.CoreCmpPartialEqRefused
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}::eq]:
@@ -1359,9 +1372,11 @@ def access.Refused.Insts.CoreCmpPartialEqRefused.eq
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}]
     Source: 'core/accounts/core/src/access.rs', lines 218:29-218:38 -/
 @[reducible]
-def access.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+impl_def access.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
   access.Refused access.Refused := {
   eq := access.Refused.Insts.CoreCmpPartialEqRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    access.Refused.Insts.CoreCmpPartialEqRefused
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Refused}]
@@ -4887,6 +4902,900 @@ def access.act
             Unit (core.convert.FromSame access.Refused) residual
         ok (r1, a1)
 
+/-- [commonty_accounts_core::admission::{impl core::clone::Clone for commonty_accounts_core::admission::Lifecycle}::clone]:
+    Source: 'core/accounts/core/src/admission.rs', lines 3:9-3:14
+    Visibility: public -/
+def admission.Lifecycle.Insts.CoreCloneClone.clone
+  (self : admission.Lifecycle) : Result admission.Lifecycle := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::clone::Clone for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:9-3:14 -/
+@[reducible]
+def admission.Lifecycle.Insts.CoreCloneClone : core.clone.Clone
+  admission.Lifecycle := {
+  clone := admission.Lifecycle.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::marker::Copy for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:16-3:20 -/
+@[reducible]
+def admission.Lifecycle.Insts.CoreMarkerCopy : core.marker.Copy
+  admission.Lifecycle := {
+  cloneInst := admission.Lifecycle.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::admission::{impl core::fmt::Debug for commonty_accounts_core::admission::Lifecycle}::fmt]:
+    Source: 'core/accounts/core/src/admission.rs', lines 3:22-3:27
+    Visibility: public -/
+def admission.Lifecycle.Insts.CoreFmtDebug.fmt
+  (self : admission.Lifecycle) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | admission.Lifecycle.Active =>
+    core.fmt.Formatter.write_str f (toStr "Active")
+  | admission.Lifecycle.Paused =>
+    core.fmt.Formatter.write_str f (toStr "Paused")
+  | admission.Lifecycle.Retired =>
+    core.fmt.Formatter.write_str f (toStr "Retired")
+  | admission.Lifecycle.Revoked =>
+    core.fmt.Formatter.write_str f (toStr "Revoked")
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::fmt::Debug for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:22-3:27 -/
+@[reducible]
+def admission.Lifecycle.Insts.CoreFmtDebug : core.fmt.Debug admission.Lifecycle
+  := {
+  fmt := admission.Lifecycle.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::admission::{impl core::cmp::PartialEq<commonty_accounts_core::admission::Lifecycle> for commonty_accounts_core::admission::Lifecycle}::eq]:
+    Source: 'core/accounts/core/src/admission.rs', lines 3:29-3:38
+    Visibility: public -/
+def admission.Lifecycle.Insts.CoreCmpPartialEqLifecycle.eq
+  (self : admission.Lifecycle) (other : admission.Lifecycle) :
+  Result Bool
+  := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::cmp::PartialEq<commonty_accounts_core::admission::Lifecycle> for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:29-3:38 -/
+@[reducible]
+impl_def admission.Lifecycle.Insts.CoreCmpPartialEqLifecycle :
+  core.cmp.PartialEq admission.Lifecycle admission.Lifecycle := {
+  eq := admission.Lifecycle.Insts.CoreCmpPartialEqLifecycle.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    admission.Lifecycle.Insts.CoreCmpPartialEqLifecycle
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::marker::StructuralPartialEq for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:29-3:38 -/
+@[reducible]
+def admission.Lifecycle.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq admission.Lifecycle := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::cmp::Eq for commonty_accounts_core::admission::Lifecycle}]
+    Source: 'core/accounts/core/src/admission.rs', lines 3:40-3:42 -/
+@[reducible]
+impl_def admission.Lifecycle.Insts.CoreCmpEq : core.cmp.Eq admission.Lifecycle
+  := {
+  partialEqInst := admission.Lifecycle.Insts.CoreCmpPartialEqLifecycle
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    admission.Lifecycle.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::admission::{impl core::clone::Clone for commonty_accounts_core::admission::Change}::clone]:
+    Source: 'core/accounts/core/src/admission.rs', lines 5:9-5:14
+    Visibility: public -/
+def admission.Change.Insts.CoreCloneClone.clone
+  (self : admission.Change) : Result admission.Change := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::clone::Clone for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:9-5:14 -/
+@[reducible]
+def admission.Change.Insts.CoreCloneClone : core.clone.Clone admission.Change
+  := {
+  clone := admission.Change.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::marker::Copy for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:16-5:20 -/
+@[reducible]
+def admission.Change.Insts.CoreMarkerCopy : core.marker.Copy admission.Change
+  := {
+  cloneInst := admission.Change.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::admission::{impl core::fmt::Debug for commonty_accounts_core::admission::Change}::fmt]:
+    Source: 'core/accounts/core/src/admission.rs', lines 5:22-5:27
+    Visibility: public -/
+def admission.Change.Insts.CoreFmtDebug.fmt
+  (self : admission.Change) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | admission.Change.Pause => core.fmt.Formatter.write_str f (toStr "Pause")
+  | admission.Change.Retire => core.fmt.Formatter.write_str f (toStr "Retire")
+  | admission.Change.Resume => core.fmt.Formatter.write_str f (toStr "Resume")
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::fmt::Debug for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:22-5:27 -/
+@[reducible]
+def admission.Change.Insts.CoreFmtDebug : core.fmt.Debug admission.Change := {
+  fmt := admission.Change.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::admission::{impl core::cmp::PartialEq<commonty_accounts_core::admission::Change> for commonty_accounts_core::admission::Change}::eq]:
+    Source: 'core/accounts/core/src/admission.rs', lines 5:29-5:38
+    Visibility: public -/
+def admission.Change.Insts.CoreCmpPartialEqChange.eq
+  (self : admission.Change) (other : admission.Change) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::cmp::PartialEq<commonty_accounts_core::admission::Change> for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:29-5:38 -/
+@[reducible]
+impl_def admission.Change.Insts.CoreCmpPartialEqChange : core.cmp.PartialEq
+  admission.Change admission.Change := {
+  eq := admission.Change.Insts.CoreCmpPartialEqChange.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    admission.Change.Insts.CoreCmpPartialEqChange
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::marker::StructuralPartialEq for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:29-5:38 -/
+@[reducible]
+def admission.Change.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq admission.Change := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::admission::{impl core::cmp::Eq for commonty_accounts_core::admission::Change}]
+    Source: 'core/accounts/core/src/admission.rs', lines 5:40-5:42 -/
+@[reducible]
+impl_def admission.Change.Insts.CoreCmpEq : core.cmp.Eq admission.Change := {
+  partialEqInst := admission.Change.Insts.CoreCmpPartialEqChange
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    admission.Change.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::admission::transition]:
+    Source: 'core/accounts/core/src/admission.rs', lines 8:0-16:1
+    Visibility: public -/
+def admission.transition
+  (old : admission.Lifecycle) (change : admission.Change) (owner : Bool) :
+  Result (Option admission.Lifecycle)
+  := do
+  if owner
+  then
+    match old with
+    | admission.Lifecycle.Active =>
+      match change with
+      | admission.Change.Pause => ok (some admission.Lifecycle.Paused)
+      | admission.Change.Retire => ok (some admission.Lifecycle.Retired)
+      | admission.Change.Resume => ok none
+    | admission.Lifecycle.Paused =>
+      match change with
+      | admission.Change.Pause => ok none
+      | admission.Change.Retire => ok (some admission.Lifecycle.Retired)
+      | admission.Change.Resume => ok (some admission.Lifecycle.Active)
+    | admission.Lifecycle.Retired => ok none
+    | admission.Lifecycle.Revoked => ok none
+  else ok none
+
+/-- [commonty_accounts_core::admission::participating]:
+    Source: 'core/accounts/core/src/admission.rs', lines 18:0-18:85
+    Visibility: public -/
+def admission.participating (state : admission.Lifecycle) : Result Bool := do
+  match state with
+  | admission.Lifecycle.Active => ok true
+  | admission.Lifecycle.Paused => ok false
+  | admission.Lifecycle.Retired => ok false
+  | admission.Lifecycle.Revoked => ok false
+
+/-- [commonty_accounts_core::admission::ban]:
+    Source: 'core/accounts/core/src/admission.rs', lines 20:0-24:1
+    Visibility: public -/
+def admission.ban
+  (old : admission.Lifecycle) (target : Bool) :
+  Result admission.Lifecycle
+  := do
+  if target
+  then
+    match old with
+    | admission.Lifecycle.Active => ok admission.Lifecycle.Revoked
+    | admission.Lifecycle.Paused => ok admission.Lifecycle.Revoked
+    | admission.Lifecycle.Retired => ok admission.Lifecycle.Retired
+    | admission.Lifecycle.Revoked => ok admission.Lifecycle.Revoked
+  else ok old
+
+/-- [commonty_accounts_core::admission::fresh]:
+    Source: 'core/accounts/core/src/admission.rs', lines 26:0-29:1
+    Visibility: public -/
+def admission.fresh
+  (issued : Std.U64) (expires : Std.U64) (now : Std.U64) (most : Std.U64) :
+  Result Bool
+  := do
+  if issued > now
+  then ok false
+  else
+    if now >= expires
+    then ok false
+    else
+      let o ← lift (U64.checked_sub expires issued)
+      match o with
+      | none => ok false
+      | some lifetime => ok (lifetime <= most)
+
+/-- [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Operation}::clone]:
+    Source: 'core/accounts/core/src/content.rs', lines 9:9-9:14
+    Visibility: public -/
+def content.Operation.Insts.CoreCloneClone.clone
+  (self : content.Operation) : Result content.Operation := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:9-9:14 -/
+@[reducible]
+def content.Operation.Insts.CoreCloneClone : core.clone.Clone content.Operation
+  := {
+  clone := content.Operation.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::Copy for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:16-9:20 -/
+@[reducible]
+def content.Operation.Insts.CoreMarkerCopy : core.marker.Copy content.Operation
+  := {
+  cloneInst := content.Operation.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Operation}::fmt]:
+    Source: 'core/accounts/core/src/content.rs', lines 9:22-9:27
+    Visibility: public -/
+def content.Operation.Insts.CoreFmtDebug.fmt
+  (self : content.Operation) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | content.Operation.Edit => core.fmt.Formatter.write_str f (toStr "Edit")
+  | content.Operation.Reseal => core.fmt.Formatter.write_str f (toStr "Reseal")
+  | content.Operation.Delete => core.fmt.Formatter.write_str f (toStr "Delete")
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:22-9:27 -/
+@[reducible]
+def content.Operation.Insts.CoreFmtDebug : core.fmt.Debug content.Operation
+  := {
+  fmt := content.Operation.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Operation> for commonty_accounts_core::content::Operation}::eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 9:29-9:38
+    Visibility: public -/
+def content.Operation.Insts.CoreCmpPartialEqOperation.eq
+  (self : content.Operation) (other : content.Operation) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Operation> for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:29-9:38 -/
+@[reducible]
+impl_def content.Operation.Insts.CoreCmpPartialEqOperation : core.cmp.PartialEq
+  content.Operation content.Operation := {
+  eq := content.Operation.Insts.CoreCmpPartialEqOperation.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    content.Operation.Insts.CoreCmpPartialEqOperation
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::StructuralPartialEq for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:29-9:38 -/
+@[reducible]
+def content.Operation.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq content.Operation := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Operation}]
+    Source: 'core/accounts/core/src/content.rs', lines 9:40-9:42 -/
+@[reducible]
+impl_def content.Operation.Insts.CoreCmpEq : core.cmp.Eq content.Operation := {
+  partialEqInst := content.Operation.Insts.CoreCmpPartialEqOperation
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    content.Operation.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Head}::clone]:
+    Source: 'core/accounts/core/src/content.rs', lines 18:9-18:14
+    Visibility: public -/
+def content.Head.Insts.CoreCloneClone.clone
+  (self : content.Head) : Result content.Head := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:9-18:14 -/
+@[reducible]
+def content.Head.Insts.CoreCloneClone : core.clone.Clone content.Head := {
+  clone := content.Head.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::Copy for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:16-18:20 -/
+@[reducible]
+def content.Head.Insts.CoreMarkerCopy : core.marker.Copy content.Head := {
+  cloneInst := content.Head.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Head}::fmt]:
+    Source: 'core/accounts/core/src/content.rs', lines 18:22-18:27
+    Visibility: public -/
+def content.Head.Insts.CoreFmtDebug.fmt
+  (self : content.Head) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.sequence
+  let dyn1 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8)
+      self.ciphertext
+  let dyn2 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8)
+      self.blob_root
+  let dyn3 := Dyn.mk _ core.fmt.DebugU64 self.blob_bytes
+  let dyn4 := Dyn.mk _ core.fmt.DebugU64 self.blob_count
+  let dyn5 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.logical
+  let dyn6 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8)
+      self.protected
+  let dyn7 := Dyn.mk _ access.Where.Insts.CoreFmtDebug self.keyset
+  let dyn8 := Dyn.mk _ core.fmt.DebugU64 self.epoch
+  let dyn9 := Dyn.mk _ core.fmt.DebugU64 self.generation
+  let dyn10 := Dyn.mk _ core.fmt.DebugU64 self.names
+  let dyn11 := Dyn.mk _ core.fmt.DebugU64 self.access
+  let dyn12 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugBool) self.deleted
+  let s :=
+    Array.to_slice
+      (Array.make 13#usize [
+        dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7, dyn8, dyn9, dyn10,
+        dyn11, dyn12
+        ])
+  core.fmt.Formatter.debug_struct_fields_finish f (toStr
+    "Head sequence ciphertext blob_root blob_bytes blob_count logical protected keyset epoch generation names access deleted")
+    s
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:22-18:27 -/
+@[reducible]
+def content.Head.Insts.CoreFmtDebug : core.fmt.Debug content.Head := {
+  fmt := content.Head.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Head> for commonty_accounts_core::content::Head}::eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 18:29-18:38
+    Visibility: public -/
+def content.Head.Insts.CoreCmpPartialEqHead.eq
+  (self : content.Head) (other : content.Head) : Result Bool := do
+  if self.sequence = other.sequence
+  then
+    if self.blob_bytes = other.blob_bytes
+    then
+      if self.blob_count = other.blob_count
+      then
+        if self.epoch = other.epoch
+        then
+          if self.generation = other.generation
+          then
+            if self.names = other.names
+            then
+              if self.access = other.access
+              then
+                if self.deleted = other.deleted
+                then
+                  let b ←
+                    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                      self.ciphertext other.ciphertext
+                  if b
+                  then
+                    let b1 ←
+                      core.array.equality.PartialEqArray.eq
+                        core.cmp.PartialEqU8 self.blob_root other.blob_root
+                    if b1
+                    then
+                      let b2 ←
+                        core.array.equality.PartialEqArray.eq
+                          core.cmp.PartialEqU8 self.logical other.logical
+                      if b2
+                      then
+                        let b3 ←
+                          core.array.equality.PartialEqArray.eq
+                            core.cmp.PartialEqU8 self.protected other.protected
+                        if b3
+                        then
+                          access.Where.Insts.CoreCmpPartialEqWhere.eq
+                            self.keyset other.keyset
+                        else ok false
+                      else ok false
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Head> for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:29-18:38 -/
+@[reducible]
+impl_def content.Head.Insts.CoreCmpPartialEqHead : core.cmp.PartialEq
+  content.Head content.Head := {
+  eq := content.Head.Insts.CoreCmpPartialEqHead.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    content.Head.Insts.CoreCmpPartialEqHead
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::StructuralPartialEq for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:29-18:38 -/
+@[reducible]
+def content.Head.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq content.Head := {
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Head}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 18:40-18:42
+    Visibility: public -/
+def content.Head.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : content.Head) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Head}]
+    Source: 'core/accounts/core/src/content.rs', lines 18:40-18:42 -/
+@[reducible]
+def content.Head.Insts.CoreCmpEq : core.cmp.Eq content.Head := {
+  partialEqInst := content.Head.Insts.CoreCmpPartialEqHead
+  assert_fields_are_eq := content.Head.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Refused}::clone]:
+    Source: 'core/accounts/core/src/content.rs', lines 36:9-36:14
+    Visibility: public -/
+def content.Refused.Insts.CoreCloneClone.clone
+  (self : content.Refused) : Result content.Refused := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:9-36:14 -/
+@[reducible]
+def content.Refused.Insts.CoreCloneClone : core.clone.Clone content.Refused
+  := {
+  clone := content.Refused.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::Copy for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:16-36:20 -/
+@[reducible]
+def content.Refused.Insts.CoreMarkerCopy : core.marker.Copy content.Refused
+  := {
+  cloneInst := content.Refused.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Refused}::fmt]:
+    Source: 'core/accounts/core/src/content.rs', lines 36:22-36:27
+    Visibility: public -/
+def content.Refused.Insts.CoreFmtDebug.fmt
+  (self : content.Refused) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | content.Refused.Stale =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Stale Permission Keyset Changed Overflow") 0#usize
+  | content.Refused.Permission =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Stale Permission Keyset Changed Overflow") 6#usize
+  | content.Refused.Keyset =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Stale Permission Keyset Changed Overflow") 17#usize
+  | content.Refused.Changed =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Stale Permission Keyset Changed Overflow") 24#usize
+  | content.Refused.Overflow =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Stale Permission Keyset Changed Overflow") 32#usize
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:22-36:27 -/
+@[reducible]
+def content.Refused.Insts.CoreFmtDebug : core.fmt.Debug content.Refused := {
+  fmt := content.Refused.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Refused> for commonty_accounts_core::content::Refused}::eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 36:29-36:38
+    Visibility: public -/
+def content.Refused.Insts.CoreCmpPartialEqRefused.eq
+  (self : content.Refused) (other : content.Refused) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Refused> for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:29-36:38 -/
+@[reducible]
+impl_def content.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+  content.Refused content.Refused := {
+  eq := content.Refused.Insts.CoreCmpPartialEqRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    content.Refused.Insts.CoreCmpPartialEqRefused
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::StructuralPartialEq for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:29-36:38 -/
+@[reducible]
+def content.Refused.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq content.Refused := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Refused}]
+    Source: 'core/accounts/core/src/content.rs', lines 36:40-36:42 -/
+@[reducible]
+impl_def content.Refused.Insts.CoreCmpEq : core.cmp.Eq content.Refused := {
+  partialEqInst := content.Refused.Insts.CoreCmpPartialEqRefused
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    content.Refused.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::content::advance]:
+    Source: 'core/accounts/core/src/content.rs', lines 50:0-115:1
+    Visibility: public -/
+def content.advance
+  (acl : access.Access) (account : Array Std.U8 32#usize)
+  (service : access.Service) (thing : Array Std.U8 32#usize)
+  (before : Option content.Head) (previous : Array Std.U8 32#usize)
+  (next : content.Head) (operation : content.Operation) :
+  Result (core.result.Result Unit content.Refused)
+  := do
+  let rung ←
+    match operation with
+    | content.Operation.Edit => ok access.Rung.Write
+    | content.Operation.Reseal => ok access.Rung.Write
+    | content.Operation.Delete => ok access.Rung.Owner
+  let b ← access.allows acl account (access.Where.Thing service thing) rung
+  if b
+  then
+    let keys ← access.keyset_of acl service thing
+    let b1 ← access.same_where keys.at next.keyset
+    if b1
+    then
+      if keys.epoch != next.epoch
+      then ok (core.result.Result.Err content.Refused.Keyset)
+      else
+        let a := Array.repeat 32#usize 0#u8
+        let b2 ← log.same_key next.ciphertext a
+        if b2
+        then ok (core.result.Result.Err content.Refused.Changed)
+        else
+          let a1 := Array.repeat 32#usize 0#u8
+          let b3 ← log.same_key next.blob_root a1
+          if b3
+          then ok (core.result.Result.Err content.Refused.Changed)
+          else
+            if next.blob_count = 0#u64
+            then ok (core.result.Result.Err content.Refused.Changed)
+            else
+              match before with
+              | none =>
+                let a2 := Array.repeat 32#usize 0#u8
+                let b4 ← log.same_key previous a2
+                if b4
+                then
+                  if next.sequence != 0#u64
+                  then ok (core.result.Result.Err content.Refused.Stale)
+                  else
+                    let b5 ←
+                      core.cmp.PartialEq.ne.trait_default
+                        content.Operation.Insts.CoreCmpPartialEqOperation
+                        operation content.Operation.Edit
+                    if b5
+                    then ok (core.result.Result.Err content.Refused.Changed)
+                    else
+                      if next.deleted
+                      then ok (core.result.Result.Err content.Refused.Changed)
+                      else ok (core.result.Result.Ok ())
+                else ok (core.result.Result.Err content.Refused.Stale)
+              | some old =>
+                if old.deleted
+                then ok (core.result.Result.Err content.Refused.Stale)
+                else
+                  let b4 ← log.same_key previous old.ciphertext
+                  if b4
+                  then
+                    if old.sequence = core.num.U64.MAX
+                    then ok (core.result.Result.Err content.Refused.Overflow)
+                    else
+                      let i ← old.sequence + 1#u64
+                      if next.sequence != i
+                      then ok (core.result.Result.Err content.Refused.Stale)
+                      else
+                        if next.names < old.names
+                        then ok (core.result.Result.Err content.Refused.Stale)
+                        else
+                          if next.access < old.access
+                          then
+                            ok (core.result.Result.Err content.Refused.Stale)
+                          else
+                            let b5 ← access.same_where old.keyset next.keyset
+                            if b5
+                            then
+                              if old.epoch = next.epoch
+                              then
+                                if next.generation < old.generation
+                                then
+                                  ok (core.result.Result.Err
+                                    content.Refused.Keyset)
+                                else
+                                  let b6 ←
+                                    log.same_key old.protected next.protected
+                                  if b6
+                                  then
+                                    let b7 ←
+                                      content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                        operation content.Operation.Reseal
+                                    if b7
+                                    then
+                                      let b8 ←
+                                        log.same_key old.logical next.logical
+                                      if b8
+                                      then
+                                        if b6
+                                        then
+                                          let b9 ←
+                                            content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                              operation
+                                              content.Operation.Delete
+                                          if next.deleted != b9
+                                          then
+                                            ok (core.result.Result.Err
+                                              content.Refused.Changed)
+                                          else ok (core.result.Result.Ok ())
+                                        else
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                      else
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                    else
+                                      let b8 ←
+                                        content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                          operation content.Operation.Delete
+                                      if next.deleted != b8
+                                      then
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                      else ok (core.result.Result.Ok ())
+                                  else
+                                    let b7 ←
+                                      access.allows acl account
+                                        (access.Where.Thing service thing)
+                                        access.Rung.Manage
+                                    if b7
+                                    then
+                                      let b8 ←
+                                        content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                          operation content.Operation.Reseal
+                                      if b8
+                                      then
+                                        let b9 ←
+                                          log.same_key old.logical next.logical
+                                        if b9
+                                        then
+                                          if b6
+                                          then
+                                            let b10 ←
+                                              content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                                operation
+                                                content.Operation.Delete
+                                            if next.deleted != b10
+                                            then
+                                              ok (core.result.Result.Err
+                                                content.Refused.Changed)
+                                            else ok (core.result.Result.Ok ())
+                                          else
+                                            ok (core.result.Result.Err
+                                              content.Refused.Changed)
+                                        else
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                      else
+                                        let b9 ←
+                                          content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                            operation content.Operation.Delete
+                                        if next.deleted != b9
+                                        then
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                        else ok (core.result.Result.Ok ())
+                                    else
+                                      ok (core.result.Result.Err
+                                        content.Refused.Permission)
+                              else
+                                let b6 ←
+                                  log.same_key old.protected next.protected
+                                if b6
+                                then
+                                  let b7 ←
+                                    content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                      operation content.Operation.Reseal
+                                  if b7
+                                  then
+                                    let b8 ←
+                                      log.same_key old.logical next.logical
+                                    if b8
+                                    then
+                                      if b6
+                                      then
+                                        let b9 ←
+                                          content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                            operation content.Operation.Delete
+                                        if next.deleted != b9
+                                        then
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                        else ok (core.result.Result.Ok ())
+                                      else
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                    else
+                                      ok (core.result.Result.Err
+                                        content.Refused.Changed)
+                                  else
+                                    let b8 ←
+                                      content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                        operation content.Operation.Delete
+                                    if next.deleted != b8
+                                    then
+                                      ok (core.result.Result.Err
+                                        content.Refused.Changed)
+                                    else ok (core.result.Result.Ok ())
+                                else
+                                  let b7 ←
+                                    access.allows acl account
+                                      (access.Where.Thing service thing)
+                                      access.Rung.Manage
+                                  if b7
+                                  then
+                                    let b8 ←
+                                      content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                        operation content.Operation.Reseal
+                                    if b8
+                                    then
+                                      let b9 ←
+                                        log.same_key old.logical next.logical
+                                      if b9
+                                      then
+                                        if b6
+                                        then
+                                          let b10 ←
+                                            content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                              operation
+                                              content.Operation.Delete
+                                          if next.deleted != b10
+                                          then
+                                            ok (core.result.Result.Err
+                                              content.Refused.Changed)
+                                          else ok (core.result.Result.Ok ())
+                                        else
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                      else
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                    else
+                                      let b9 ←
+                                        content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                          operation content.Operation.Delete
+                                      if next.deleted != b9
+                                      then
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                      else ok (core.result.Result.Ok ())
+                                  else
+                                    ok (core.result.Result.Err
+                                      content.Refused.Permission)
+                            else
+                              let b6 ←
+                                log.same_key old.protected next.protected
+                              if b6
+                              then
+                                let b7 ←
+                                  content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                    operation content.Operation.Reseal
+                                if b7
+                                then
+                                  let b8 ←
+                                    log.same_key old.logical next.logical
+                                  if b8
+                                  then
+                                    if b6
+                                    then
+                                      let b9 ←
+                                        content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                          operation content.Operation.Delete
+                                      if next.deleted != b9
+                                      then
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                      else ok (core.result.Result.Ok ())
+                                    else
+                                      ok (core.result.Result.Err
+                                        content.Refused.Changed)
+                                  else
+                                    ok (core.result.Result.Err
+                                      content.Refused.Changed)
+                                else
+                                  let b8 ←
+                                    content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                      operation content.Operation.Delete
+                                  if next.deleted != b8
+                                  then
+                                    ok (core.result.Result.Err
+                                      content.Refused.Changed)
+                                  else ok (core.result.Result.Ok ())
+                              else
+                                let b7 ←
+                                  access.allows acl account (access.Where.Thing
+                                    service thing) access.Rung.Manage
+                                if b7
+                                then
+                                  let b8 ←
+                                    content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                      operation content.Operation.Reseal
+                                  if b8
+                                  then
+                                    let b9 ←
+                                      log.same_key old.logical next.logical
+                                    if b9
+                                    then
+                                      if b6
+                                      then
+                                        let b10 ←
+                                          content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                            operation content.Operation.Delete
+                                        if next.deleted != b10
+                                        then
+                                          ok (core.result.Result.Err
+                                            content.Refused.Changed)
+                                        else ok (core.result.Result.Ok ())
+                                      else
+                                        ok (core.result.Result.Err
+                                          content.Refused.Changed)
+                                    else
+                                      ok (core.result.Result.Err
+                                        content.Refused.Changed)
+                                  else
+                                    let b9 ←
+                                      content.Operation.Insts.CoreCmpPartialEqOperation.eq
+                                        operation content.Operation.Delete
+                                    if next.deleted != b9
+                                    then
+                                      ok (core.result.Result.Err
+                                        content.Refused.Changed)
+                                    else ok (core.result.Result.Ok ())
+                                else
+                                  ok (core.result.Result.Err
+                                    content.Refused.Permission)
+                  else ok (core.result.Result.Err content.Refused.Stale)
+    else ok (core.result.Result.Err content.Refused.Keyset)
+  else ok (core.result.Result.Err content.Refused.Permission)
+
 /-- [commonty_accounts_core::guess::FREE_GUESSES]
     Source: 'core/accounts/core/src/guess.rs', lines 10:0-10:32
     Visibility: public -/
@@ -4967,9 +5876,11 @@ def guess.Guesses.Insts.CoreCmpPartialEqGuesses.eq
 /-- Trait implementation: [commonty_accounts_core::guess::{impl core::cmp::PartialEq<commonty_accounts_core::guess::Guesses> for commonty_accounts_core::guess::Guesses}]
     Source: 'core/accounts/core/src/guess.rs', lines 14:29-14:38 -/
 @[reducible]
-def guess.Guesses.Insts.CoreCmpPartialEqGuesses : core.cmp.PartialEq
+impl_def guess.Guesses.Insts.CoreCmpPartialEqGuesses : core.cmp.PartialEq
   guess.Guesses guess.Guesses := {
   eq := guess.Guesses.Insts.CoreCmpPartialEqGuesses.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    guess.Guesses.Insts.CoreCmpPartialEqGuesses
 }
 
 /-- Trait implementation: [commonty_accounts_core::guess::{impl core::marker::StructuralPartialEq for commonty_accounts_core::guess::Guesses}]
@@ -5228,9 +6139,11 @@ def hold.HoldRefused.Insts.CoreCmpPartialEqHoldRefused.eq
 /-- Trait implementation: [commonty_accounts_core::hold::{impl core::cmp::PartialEq<commonty_accounts_core::hold::HoldRefused> for commonty_accounts_core::hold::HoldRefused}]
     Source: 'core/accounts/core/src/hold.rs', lines 21:29-21:38 -/
 @[reducible]
-def hold.HoldRefused.Insts.CoreCmpPartialEqHoldRefused : core.cmp.PartialEq
-  hold.HoldRefused hold.HoldRefused := {
+impl_def hold.HoldRefused.Insts.CoreCmpPartialEqHoldRefused :
+  core.cmp.PartialEq hold.HoldRefused hold.HoldRefused := {
   eq := hold.HoldRefused.Insts.CoreCmpPartialEqHoldRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    hold.HoldRefused.Insts.CoreCmpPartialEqHoldRefused
 }
 
 /-- Trait implementation: [commonty_accounts_core::hold::{impl core::marker::StructuralPartialEq for commonty_accounts_core::hold::HoldRefused}]
@@ -6652,9 +7565,10 @@ def log.Kind.Insts.CoreCmpPartialEqKind.eq
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Kind> for commonty_accounts_core::log::Kind}]
     Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38 -/
 @[reducible]
-def log.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq log.Kind log.Kind
-  := {
+impl_def log.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq log.Kind
+  log.Kind := {
   eq := log.Kind.Insts.CoreCmpPartialEqKind.eq
+  ne := core.cmp.PartialEq.ne.trait_default log.Kind.Insts.CoreCmpPartialEqKind
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Kind}]
@@ -7216,9 +8130,11 @@ def log.Refused.Insts.CoreCmpPartialEqRefused.eq
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Refused> for commonty_accounts_core::log::Refused}]
     Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38 -/
 @[reducible]
-def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq log.Refused
-  log.Refused := {
+impl_def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+  log.Refused log.Refused := {
   eq := log.Refused.Insts.CoreCmpPartialEqRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    log.Refused.Insts.CoreCmpPartialEqRefused
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Refused}]
@@ -8357,9 +9273,10 @@ def org.Role.Insts.CoreCmpPartialEqRole.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Role> for commonty_accounts_core::org::Role}]
     Source: 'core/accounts/core/src/org.rs', lines 9:29-9:38 -/
 @[reducible]
-def org.Role.Insts.CoreCmpPartialEqRole : core.cmp.PartialEq org.Role org.Role
-  := {
+impl_def org.Role.Insts.CoreCmpPartialEqRole : core.cmp.PartialEq org.Role
+  org.Role := {
   eq := org.Role.Insts.CoreCmpPartialEqRole.eq
+  ne := core.cmp.PartialEq.ne.trait_default org.Role.Insts.CoreCmpPartialEqRole
 }
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::Role}]
@@ -8413,9 +9330,11 @@ def org.StorageMode.Insts.CoreCmpPartialEqStorageMode.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::StorageMode> for commonty_accounts_core::org::StorageMode}]
     Source: 'core/accounts/core/src/org.rs', lines 21:29-21:38 -/
 @[reducible]
-def org.StorageMode.Insts.CoreCmpPartialEqStorageMode : core.cmp.PartialEq
+impl_def org.StorageMode.Insts.CoreCmpPartialEqStorageMode : core.cmp.PartialEq
   org.StorageMode org.StorageMode := {
   eq := org.StorageMode.Insts.CoreCmpPartialEqStorageMode.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    org.StorageMode.Insts.CoreCmpPartialEqStorageMode
 }
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::StorageMode}]
@@ -8467,9 +9386,11 @@ def org.Leaving.Insts.CoreCmpPartialEqLeaving.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Leaving> for commonty_accounts_core::org::Leaving}]
     Source: 'core/accounts/core/src/org.rs', lines 29:29-29:38 -/
 @[reducible]
-def org.Leaving.Insts.CoreCmpPartialEqLeaving : core.cmp.PartialEq org.Leaving
-  org.Leaving := {
+impl_def org.Leaving.Insts.CoreCmpPartialEqLeaving : core.cmp.PartialEq
+  org.Leaving org.Leaving := {
   eq := org.Leaving.Insts.CoreCmpPartialEqLeaving.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    org.Leaving.Insts.CoreCmpPartialEqLeaving
 }
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::Leaving}]
@@ -8521,9 +9442,11 @@ def org.Removers.Insts.CoreCmpPartialEqRemovers.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Removers> for commonty_accounts_core::org::Removers}]
     Source: 'core/accounts/core/src/org.rs', lines 37:29-37:38 -/
 @[reducible]
-def org.Removers.Insts.CoreCmpPartialEqRemovers : core.cmp.PartialEq
+impl_def org.Removers.Insts.CoreCmpPartialEqRemovers : core.cmp.PartialEq
   org.Removers org.Removers := {
   eq := org.Removers.Insts.CoreCmpPartialEqRemovers.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    org.Removers.Insts.CoreCmpPartialEqRemovers
 }
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::Removers}]
@@ -8578,9 +9501,11 @@ def org.Settings.Insts.CoreCmpPartialEqSettings.eq
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::cmp::PartialEq<commonty_accounts_core::org::Settings> for commonty_accounts_core::org::Settings}]
     Source: 'core/accounts/core/src/org.rs', lines 45:29-45:38 -/
 @[reducible]
-def org.Settings.Insts.CoreCmpPartialEqSettings : core.cmp.PartialEq
+impl_def org.Settings.Insts.CoreCmpPartialEqSettings : core.cmp.PartialEq
   org.Settings org.Settings := {
   eq := org.Settings.Insts.CoreCmpPartialEqSettings.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    org.Settings.Insts.CoreCmpPartialEqSettings
 }
 
 /-- Trait implementation: [commonty_accounts_core::org::{impl core::marker::StructuralPartialEq for commonty_accounts_core::org::Settings}]
@@ -8753,6 +9678,744 @@ def org.things_leave (s : org.Settings) : Result Bool := do
   | org.Leaving.Go => ok true
   | org.Leaving.Stay => ok false
 
+/-- [commonty_accounts_core::policy::EXPORT_SECONDS]
+    Source: 'core/accounts/core/src/policy.rs', lines 8:0-8:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def policy.EXPORT_SECONDS : Result Std.U64 := do
+  let i ← 30#u64 * 24#u64
+  let i1 ← i * 60#u64
+  i1 * 60#u64
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Purpose}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 10:9-10:14
+    Visibility: public -/
+def policy.Purpose.Insts.CoreCloneClone.clone
+  (self : policy.Purpose) : Result policy.Purpose := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:9-10:14 -/
+@[reducible]
+def policy.Purpose.Insts.CoreCloneClone : core.clone.Clone policy.Purpose := {
+  clone := policy.Purpose.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::Copy for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:16-10:20 -/
+@[reducible]
+def policy.Purpose.Insts.CoreMarkerCopy : core.marker.Copy policy.Purpose := {
+  cloneInst := policy.Purpose.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Purpose}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 10:22-10:27
+    Visibility: public -/
+def policy.Purpose.Insts.CoreFmtDebug.fmt
+  (self : policy.Purpose) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | policy.Purpose.ReadExisting =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      0#usize
+  | policy.Purpose.ContentWrite =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      13#usize
+  | policy.Purpose.CredentialMaintenance =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      26#usize
+  | policy.Purpose.InternalRepair =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      48#usize
+  | policy.Purpose.JobSubmit =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      63#usize
+  | policy.Purpose.ManageContent =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      73#usize
+  | policy.Purpose.FleetParticipation =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "ReadExisting ContentWrite CredentialMaintenance InternalRepair JobSubmit ManageContent FleetParticipation")
+      87#usize
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:22-10:27 -/
+@[reducible]
+def policy.Purpose.Insts.CoreFmtDebug : core.fmt.Debug policy.Purpose := {
+  fmt := policy.Purpose.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Purpose> for commonty_accounts_core::policy::Purpose}::eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 10:29-10:38
+    Visibility: public -/
+def policy.Purpose.Insts.CoreCmpPartialEqPurpose.eq
+  (self : policy.Purpose) (other : policy.Purpose) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Purpose> for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:29-10:38 -/
+@[reducible]
+impl_def policy.Purpose.Insts.CoreCmpPartialEqPurpose : core.cmp.PartialEq
+  policy.Purpose policy.Purpose := {
+  eq := policy.Purpose.Insts.CoreCmpPartialEqPurpose.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    policy.Purpose.Insts.CoreCmpPartialEqPurpose
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::StructuralPartialEq for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:29-10:38 -/
+@[reducible]
+def policy.Purpose.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq policy.Purpose := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Purpose}]
+    Source: 'core/accounts/core/src/policy.rs', lines 10:40-10:42 -/
+@[reducible]
+impl_def policy.Purpose.Insts.CoreCmpEq : core.cmp.Eq policy.Purpose := {
+  partialEqInst := policy.Purpose.Insts.CoreCmpPartialEqPurpose
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    policy.Purpose.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Status}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 21:9-21:14
+    Visibility: public -/
+def policy.Status.Insts.CoreCloneClone.clone
+  (self : policy.Status) : Result policy.Status := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:9-21:14 -/
+@[reducible]
+def policy.Status.Insts.CoreCloneClone : core.clone.Clone policy.Status := {
+  clone := policy.Status.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::Copy for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:16-21:20 -/
+@[reducible]
+def policy.Status.Insts.CoreMarkerCopy : core.marker.Copy policy.Status := {
+  cloneInst := policy.Status.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Status}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 21:22-21:27
+    Visibility: public -/
+def policy.Status.Insts.CoreFmtDebug.fmt
+  (self : policy.Status) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | policy.Status.Active => core.fmt.Formatter.write_str f (toStr "Active")
+  | policy.Status.Export __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ core.fmt.DebugU64 __self_0
+    let __self_11 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr
+      "Export since deadline") __self_01 __self_11
+  | policy.Status.Purged __self_0 __self_1 =>
+    let __self_01 := Dyn.mk _ core.fmt.DebugU64 __self_0
+    let __self_11 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_1
+    core.fmt.Formatter.debug_struct_field2_finish f (toStr
+      "Purged since deadline") __self_01 __self_11
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:22-21:27 -/
+@[reducible]
+def policy.Status.Insts.CoreFmtDebug : core.fmt.Debug policy.Status := {
+  fmt := policy.Status.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Status> for commonty_accounts_core::policy::Status}::eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 21:29-21:38
+    Visibility: public -/
+def policy.Status.Insts.CoreCmpPartialEqStatus.eq
+  (self : policy.Status) (other : policy.Status) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | policy.Status.Active => ok true
+    | policy.Status.Export __self_0 __self_1 =>
+      match other with
+      | policy.Status.Active => ok true
+      | policy.Status.Export __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU64.eq __self_1 __arg1_1)
+        else ok false
+      | policy.Status.Purged _ _ => ok true
+    | policy.Status.Purged __self_0 __self_1 =>
+      match other with
+      | policy.Status.Active => ok true
+      | policy.Status.Export _ _ => ok true
+      | policy.Status.Purged __arg1_0 __arg1_1 =>
+        let b ← lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+        if b
+        then lift (core.cmp.impls.PartialEqU64.eq __self_1 __arg1_1)
+        else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Status> for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:29-21:38 -/
+@[reducible]
+impl_def policy.Status.Insts.CoreCmpPartialEqStatus : core.cmp.PartialEq
+  policy.Status policy.Status := {
+  eq := policy.Status.Insts.CoreCmpPartialEqStatus.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    policy.Status.Insts.CoreCmpPartialEqStatus
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::StructuralPartialEq for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:29-21:38 -/
+@[reducible]
+def policy.Status.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq policy.Status := {
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Status}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 21:40-21:42
+    Visibility: public -/
+def policy.Status.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : policy.Status) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Status}]
+    Source: 'core/accounts/core/src/policy.rs', lines 21:40-21:42 -/
+@[reducible]
+def policy.Status.Insts.CoreCmpEq : core.cmp.Eq policy.Status := {
+  partialEqInst := policy.Status.Insts.CoreCmpPartialEqStatus
+  assert_fields_are_eq := policy.Status.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Policy}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 28:9-28:14
+    Visibility: public -/
+def policy.Policy.Insts.CoreCloneClone.clone
+  (self : policy.Policy) : Result policy.Policy := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:9-28:14 -/
+@[reducible]
+def policy.Policy.Insts.CoreCloneClone : core.clone.Clone policy.Policy := {
+  clone := policy.Policy.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::Copy for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:16-28:20 -/
+@[reducible]
+def policy.Policy.Insts.CoreMarkerCopy : core.marker.Copy policy.Policy := {
+  cloneInst := policy.Policy.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Policy}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 28:22-28:27
+    Visibility: public -/
+def policy.Policy.Insts.CoreFmtDebug.fmt
+  (self : policy.Policy) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.account
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.revision
+  let dyn2 :=
+    Dyn.mk _ (core.fmt.DebugShared policy.Status.Insts.CoreFmtDebug)
+      self.status
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "Policy account revision status") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:22-28:27 -/
+@[reducible]
+def policy.Policy.Insts.CoreFmtDebug : core.fmt.Debug policy.Policy := {
+  fmt := policy.Policy.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Policy> for commonty_accounts_core::policy::Policy}::eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 28:29-28:38
+    Visibility: public -/
+def policy.Policy.Insts.CoreCmpPartialEqPolicy.eq
+  (self : policy.Policy) (other : policy.Policy) : Result Bool := do
+  if self.revision = other.revision
+  then
+    let b ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.account
+        other.account
+    if b
+    then policy.Status.Insts.CoreCmpPartialEqStatus.eq self.status other.status
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Policy> for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:29-28:38 -/
+@[reducible]
+impl_def policy.Policy.Insts.CoreCmpPartialEqPolicy : core.cmp.PartialEq
+  policy.Policy policy.Policy := {
+  eq := policy.Policy.Insts.CoreCmpPartialEqPolicy.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    policy.Policy.Insts.CoreCmpPartialEqPolicy
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::StructuralPartialEq for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:29-28:38 -/
+@[reducible]
+def policy.Policy.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq policy.Policy := {
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Policy}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 28:40-28:42
+    Visibility: public -/
+def policy.Policy.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : policy.Policy) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Policy}]
+    Source: 'core/accounts/core/src/policy.rs', lines 28:40-28:42 -/
+@[reducible]
+def policy.Policy.Insts.CoreCmpEq : core.cmp.Eq policy.Policy := {
+  partialEqInst := policy.Policy.Insts.CoreCmpPartialEqPolicy
+  assert_fields_are_eq := policy.Policy.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Change}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 35:9-35:14
+    Visibility: public -/
+def policy.Change.Insts.CoreCloneClone.clone
+  (self : policy.Change) : Result policy.Change := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:9-35:14 -/
+@[reducible]
+def policy.Change.Insts.CoreCloneClone : core.clone.Clone policy.Change := {
+  clone := policy.Change.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::Copy for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:16-35:20 -/
+@[reducible]
+def policy.Change.Insts.CoreMarkerCopy : core.marker.Copy policy.Change := {
+  cloneInst := policy.Change.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Change}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 35:22-35:27
+    Visibility: public -/
+def policy.Change.Insts.CoreFmtDebug.fmt
+  (self : policy.Change) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | policy.Change.Ban __self_0 =>
+    let __self_01 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Ban at") __self_01
+  | policy.Change.Extend __self_0 =>
+    let __self_01 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Extend deadline")
+      __self_01
+  | policy.Change.Purge __self_0 =>
+    let __self_01 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Purge at")
+      __self_01
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:22-35:27 -/
+@[reducible]
+def policy.Change.Insts.CoreFmtDebug : core.fmt.Debug policy.Change := {
+  fmt := policy.Change.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Change> for commonty_accounts_core::policy::Change}::eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 35:29-35:38
+    Visibility: public -/
+def policy.Change.Insts.CoreCmpPartialEqChange.eq
+  (self : policy.Change) (other : policy.Change) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  if self1 = other1
+  then
+    match self with
+    | policy.Change.Ban __self_0 =>
+      match other with
+      | policy.Change.Ban __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+      | policy.Change.Extend _ => fail panic
+      | policy.Change.Purge _ => fail panic
+    | policy.Change.Extend __self_0 =>
+      match other with
+      | policy.Change.Ban _ => fail panic
+      | policy.Change.Extend __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+      | policy.Change.Purge _ => fail panic
+    | policy.Change.Purge __self_0 =>
+      match other with
+      | policy.Change.Ban _ => fail panic
+      | policy.Change.Extend _ => fail panic
+      | policy.Change.Purge __arg1_0 =>
+        lift (core.cmp.impls.PartialEqU64.eq __self_0 __arg1_0)
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Change> for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:29-35:38 -/
+@[reducible]
+impl_def policy.Change.Insts.CoreCmpPartialEqChange : core.cmp.PartialEq
+  policy.Change policy.Change := {
+  eq := policy.Change.Insts.CoreCmpPartialEqChange.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    policy.Change.Insts.CoreCmpPartialEqChange
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::StructuralPartialEq for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:29-35:38 -/
+@[reducible]
+def policy.Change.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq policy.Change := {
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Change}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 35:40-35:42
+    Visibility: public -/
+def policy.Change.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : policy.Change) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Change}]
+    Source: 'core/accounts/core/src/policy.rs', lines 35:40-35:42 -/
+@[reducible]
+def policy.Change.Insts.CoreCmpEq : core.cmp.Eq policy.Change := {
+  partialEqInst := policy.Change.Insts.CoreCmpPartialEqChange
+  assert_fields_are_eq := policy.Change.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Entry}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 44:9-44:14
+    Visibility: public -/
+def policy.Entry.Insts.CoreCloneClone.clone
+  (self : policy.Entry) : Result policy.Entry := do
+  let a ← core.array.CloneArray.clone core.clone.CloneU8 self.signer
+  let a1 ← core.array.CloneArray.clone core.clone.CloneU8 self.target
+  let i ← lift (core.clone.impls.CloneU64.clone self.seq)
+  let c ← policy.Change.Insts.CoreCloneClone.clone self.change
+  ok { signer := a, target := a1, seq := i, change := c }
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Entry}]
+    Source: 'core/accounts/core/src/policy.rs', lines 44:9-44:14 -/
+@[reducible]
+def policy.Entry.Insts.CoreCloneClone : core.clone.Clone policy.Entry := {
+  clone := policy.Entry.Insts.CoreCloneClone.clone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Entry}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 44:16-44:21
+    Visibility: public -/
+def policy.Entry.Insts.CoreFmtDebug.fmt
+  (self : policy.Entry) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.signer
+  let dyn1 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.target
+  let dyn2 := Dyn.mk _ core.fmt.DebugU64 self.seq
+  let dyn3 :=
+    Dyn.mk _ (core.fmt.DebugShared policy.Change.Insts.CoreFmtDebug)
+      self.change
+  core.fmt.Formatter.debug_struct_field4_finish f (toStr
+    "Entry signer target seq change") dyn dyn1 dyn2 dyn3
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Entry}]
+    Source: 'core/accounts/core/src/policy.rs', lines 44:16-44:21 -/
+@[reducible]
+def policy.Entry.Insts.CoreFmtDebug : core.fmt.Debug policy.Entry := {
+  fmt := policy.Entry.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Refused}::clone]:
+    Source: 'core/accounts/core/src/policy.rs', lines 54:9-54:14
+    Visibility: public -/
+def policy.Refused.Insts.CoreCloneClone.clone
+  (self : policy.Refused) : Result policy.Refused := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::clone::Clone for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:9-54:14 -/
+@[reducible]
+def policy.Refused.Insts.CoreCloneClone : core.clone.Clone policy.Refused := {
+  clone := policy.Refused.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::Copy for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:16-54:20 -/
+@[reducible]
+def policy.Refused.Insts.CoreMarkerCopy : core.marker.Copy policy.Refused := {
+  cloneInst := policy.Refused.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Refused}::fmt]:
+    Source: 'core/accounts/core/src/policy.rs', lines 54:22-54:27
+    Visibility: public -/
+def policy.Refused.Insts.CoreFmtDebug.fmt
+  (self : policy.Refused) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  match self with
+  | policy.Refused.NotAdmin =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      0#usize
+  | policy.Refused.Revision =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      9#usize
+  | policy.Refused.Overflow =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      18#usize
+  | policy.Refused.AlreadyBanned =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      27#usize
+  | policy.Refused.NotBanned =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      41#usize
+  | policy.Refused.Deadline =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      51#usize
+  | policy.Refused.Purged =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "NotAdmin Revision Overflow AlreadyBanned NotBanned Deadline Purged")
+      60#usize
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::fmt::Debug for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:22-54:27 -/
+@[reducible]
+def policy.Refused.Insts.CoreFmtDebug : core.fmt.Debug policy.Refused := {
+  fmt := policy.Refused.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Refused> for commonty_accounts_core::policy::Refused}::eq]:
+    Source: 'core/accounts/core/src/policy.rs', lines 54:29-54:38
+    Visibility: public -/
+def policy.Refused.Insts.CoreCmpPartialEqRefused.eq
+  (self : policy.Refused) (other : policy.Refused) : Result Bool := do
+  let self1 := read_discriminant self
+  let other1 := read_discriminant other
+  ok (self1 = other1)
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::PartialEq<commonty_accounts_core::policy::Refused> for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:29-54:38 -/
+@[reducible]
+impl_def policy.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
+  policy.Refused policy.Refused := {
+  eq := policy.Refused.Insts.CoreCmpPartialEqRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    policy.Refused.Insts.CoreCmpPartialEqRefused
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::marker::StructuralPartialEq for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:29-54:38 -/
+@[reducible]
+def policy.Refused.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq policy.Refused := {
+}
+
+/-- Trait implementation: [commonty_accounts_core::policy::{impl core::cmp::Eq for commonty_accounts_core::policy::Refused}]
+    Source: 'core/accounts/core/src/policy.rs', lines 54:40-54:42 -/
+@[reducible]
+impl_def policy.Refused.Insts.CoreCmpEq : core.cmp.Eq policy.Refused := {
+  partialEqInst := policy.Refused.Insts.CoreCmpPartialEqRefused
+  assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
+    policy.Refused.Insts.CoreCmpEq
+}
+
+/-- [commonty_accounts_core::policy::current]: loop 0:
+    Source: 'core/accounts/core/src/policy.rs', lines 59:4-64:1
+    Visibility: public -/
+@[rust_loop]
+def policy.current_loop
+  (policies : Slice policy.Policy) (account : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result policy.Policy
+  := do
+  let i1 := Slice.len policies
+  if i < i1
+  then
+    let p ← Slice.index_usize policies i
+    let b ← log.same_key p.account account
+    if b
+    then ok p
+    else let i2 ← i + 1#usize
+         policy.current_loop policies account i2
+  else ok { account, revision := 0#u64, status := policy.Status.Active }
+partial_fixpoint
+
+/-- [commonty_accounts_core::policy::current]:
+    Source: 'core/accounts/core/src/policy.rs', lines 57:0-64:1
+    Visibility: public -/
+@[reducible]
+def policy.current
+  (policies : Slice policy.Policy) (account : Array Std.U8 32#usize) :
+  Result policy.Policy
+  := do
+  policy.current_loop policies account 0#usize
+
+/-- [commonty_accounts_core::policy::allows]:
+    Source: 'core/accounts/core/src/policy.rs', lines 66:0-76:1
+    Visibility: public -/
+def policy.allows
+  (status : policy.Status) (purpose : policy.Purpose) (now : Std.U64) :
+  Result Bool
+  := do
+  match status with
+  | policy.Status.Active => ok true
+  | policy.Status.Export _ deadline =>
+    match purpose with
+    | policy.Purpose.ReadExisting => ok (now < deadline)
+    | policy.Purpose.ContentWrite => ok false
+    | policy.Purpose.CredentialMaintenance => ok true
+    | policy.Purpose.InternalRepair => ok (now < deadline)
+    | policy.Purpose.JobSubmit => ok false
+    | policy.Purpose.ManageContent => ok false
+    | policy.Purpose.FleetParticipation => ok false
+  | policy.Status.Purged _ _ =>
+    match purpose with
+    | policy.Purpose.ReadExisting => ok false
+    | policy.Purpose.ContentWrite => ok false
+    | policy.Purpose.CredentialMaintenance => ok true
+    | policy.Purpose.InternalRepair => ok false
+    | policy.Purpose.JobSubmit => ok false
+    | policy.Purpose.ManageContent => ok false
+    | policy.Purpose.FleetParticipation => ok false
+
+/-- [commonty_accounts_core::policy::advance]:
+    Source: 'core/accounts/core/src/policy.rs', lines 78:0-104:1
+    Visibility: public -/
+def policy.advance
+  (old : policy.Policy) (seq : Std.U64) (change : policy.Change) (admin : Bool)
+  :
+  Result (core.result.Result policy.Policy policy.Refused)
+  := do
+  if admin
+  then
+    let o ← lift (U64.checked_add old.revision 1#u64)
+    match o with
+    | none => ok (core.result.Result.Err policy.Refused.Overflow)
+    | some n =>
+      if seq != n
+      then ok (core.result.Result.Err policy.Refused.Revision)
+      else
+        match old.status with
+        | policy.Status.Active =>
+          match change with
+          | policy.Change.Ban «at» =>
+            let i ← policy.EXPORT_SECONDS
+            let o1 ← lift (U64.checked_add «at» i)
+            match o1 with
+            | none => ok (core.result.Result.Err policy.Refused.Overflow)
+            | some n1 =>
+              ok (core.result.Result.Ok
+                {
+                  old
+                    with
+                    revision := n, status := (policy.Status.Export «at» n1)
+                })
+          | policy.Change.Extend _ =>
+            ok (core.result.Result.Err policy.Refused.NotBanned)
+          | policy.Change.Purge _ =>
+            ok (core.result.Result.Err policy.Refused.NotBanned)
+        | policy.Status.Export since deadline =>
+          match change with
+          | policy.Change.Ban _ =>
+            ok (core.result.Result.Err policy.Refused.AlreadyBanned)
+          | policy.Change.Extend later =>
+            if later <= deadline
+            then ok (core.result.Result.Err policy.Refused.Deadline)
+            else
+              ok (core.result.Result.Ok
+                {
+                  old
+                    with
+                    revision := n, status := (policy.Status.Export since later)
+                })
+          | policy.Change.Purge «at» =>
+            if «at» < deadline
+            then ok (core.result.Result.Err policy.Refused.Deadline)
+            else
+              ok (core.result.Result.Ok
+                {
+                  old
+                    with
+                    revision := n,
+                    status := (policy.Status.Purged since deadline)
+                })
+        | policy.Status.Purged _ _ =>
+          ok (core.result.Result.Err policy.Refused.Purged)
+  else ok (core.result.Result.Err policy.Refused.NotAdmin)
+
+/-- [commonty_accounts_core::policy::apply]: loop 0:
+    Source: 'core/accounts/core/src/policy.rs', lines 109:4-115:1
+    Visibility: public -/
+@[rust_loop]
+def policy.apply_loop
+  (policies : alloc.vec.Vec policy.Policy) (a : Array Std.U8 32#usize)
+  (next : policy.Policy) (i : Std.Usize) :
+  Result (alloc.vec.Vec policy.Policy)
+  := do
+  let i1 := alloc.vec.Vec.len policies
+  if i < i1
+  then
+    let p ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice policy.Policy)
+        policies i
+    let b ← log.same_key p.account a
+    if b
+    then
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          policy.Policy) policies i
+      ok (index_mut_back next)
+    else let i2 ← i + 1#usize
+         policy.apply_loop policies a next i2
+  else alloc.vec.Vec.push policies next
+partial_fixpoint
+
+/-- [commonty_accounts_core::policy::apply]:
+    Source: 'core/accounts/core/src/policy.rs', lines 106:0-115:1
+    Visibility: public -/
+def policy.apply
+  (policies : alloc.vec.Vec policy.Policy) (entry : policy.Entry)
+  (admin : Bool) :
+  Result ((core.result.Result Unit policy.Refused) × (alloc.vec.Vec
+    policy.Policy))
+  := do
+  let s := alloc.vec.Vec.deref policies
+  let p ← policy.current s entry.target
+  let r ← policy.advance p entry.seq entry.change admin
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let policies1 ← policy.apply_loop policies entry.target val 0#usize
+    ok (core.result.Result.Ok (), policies1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame policy.Refused) residual
+    ok (r1, policies)
+
 /-- [commonty_accounts_core::signin::DEVICE]
     Source: 'core/accounts/core/src/signin.rs', lines 33:0-33:25
     Visibility: public -/
@@ -8882,9 +10545,11 @@ def signin.AskCount.Insts.CoreCmpPartialEqAskCount.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::AskCount> for commonty_accounts_core::signin::AskCount}]
     Source: 'core/accounts/core/src/signin.rs', lines 68:29-68:38 -/
 @[reducible]
-def signin.AskCount.Insts.CoreCmpPartialEqAskCount : core.cmp.PartialEq
+impl_def signin.AskCount.Insts.CoreCmpPartialEqAskCount : core.cmp.PartialEq
   signin.AskCount signin.AskCount := {
   eq := signin.AskCount.Insts.CoreCmpPartialEqAskCount.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.AskCount.Insts.CoreCmpPartialEqAskCount
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::AskCount}]
@@ -8986,9 +10651,11 @@ def signin.Pending.Insts.CoreCmpPartialEqPending.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Pending> for commonty_accounts_core::signin::Pending}]
     Source: 'core/accounts/core/src/signin.rs', lines 75:29-75:38 -/
 @[reducible]
-def signin.Pending.Insts.CoreCmpPartialEqPending : core.cmp.PartialEq
+impl_def signin.Pending.Insts.CoreCmpPartialEqPending : core.cmp.PartialEq
   signin.Pending signin.Pending := {
   eq := signin.Pending.Insts.CoreCmpPartialEqPending.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.Pending.Insts.CoreCmpPartialEqPending
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Pending}]
@@ -9068,9 +10735,11 @@ def signin.Way.Insts.CoreCmpPartialEqWay.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Way> for commonty_accounts_core::signin::Way}]
     Source: 'core/accounts/core/src/signin.rs', lines 93:29-93:38 -/
 @[reducible]
-def signin.Way.Insts.CoreCmpPartialEqWay : core.cmp.PartialEq signin.Way
+impl_def signin.Way.Insts.CoreCmpPartialEqWay : core.cmp.PartialEq signin.Way
   signin.Way := {
   eq := signin.Way.Insts.CoreCmpPartialEqWay.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.Way.Insts.CoreCmpPartialEqWay
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Way}]
@@ -9474,9 +11143,11 @@ def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::SignInRefused> for commonty_accounts_core::signin::SignInRefused}]
     Source: 'core/accounts/core/src/signin.rs', lines 172:29-172:38 -/
 @[reducible]
-def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused :
+impl_def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused :
   core.cmp.PartialEq signin.SignInRefused signin.SignInRefused := {
   eq := signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::SignInRefused}]
@@ -10453,9 +12124,11 @@ def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::HoldRef> for commonty_accounts_core::signin::HoldRef}]
     Source: 'core/accounts/core/src/signin.rs', lines 504:29-504:38 -/
 @[reducible]
-def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
+impl_def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
   signin.HoldRef signin.HoldRef := {
   eq := signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.HoldRef.Insts.CoreCmpPartialEqHoldRef
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::HoldRef}]
@@ -10563,9 +12236,11 @@ def signin.Power.Insts.CoreCmpPartialEqPower.eq
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Power> for commonty_accounts_core::signin::Power}]
     Source: 'core/accounts/core/src/signin.rs', lines 512:29-512:38 -/
 @[reducible]
-def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq signin.Power
-  signin.Power := {
+impl_def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq
+  signin.Power signin.Power := {
   eq := signin.Power.Insts.CoreCmpPartialEqPower.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.Power.Insts.CoreCmpPartialEqPower
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Power}]

@@ -540,10 +540,11 @@ Decided with David 2026-12-06.
   apps keep only keys of current admins. When the admins change, an admin's
   app re-seals every record to the current admins. Nothing makes a former
   admin forget what was already opened.
-- A ban names the account; the admin's app, which knows its boxes from the
-  records, removes them. That action may show the backend the association it
-  acts on; it is no reason to keep a readable directory there. Admins get no
-  file keys from this.
+- A ban names the account, and the member's boxes leave at once: beside each
+  box the control Worker keeps a tag only its own key can make from the box
+  and the account, so on each ban it finds the member's boxes without keeping
+  who owns which. Stored data alone neither names an owner nor groups one
+  owner's boxes. Admins get no file keys from this.
 - Moderation evidence distinguishes a box's owner from the member who
   submitted a workload on that box.
 

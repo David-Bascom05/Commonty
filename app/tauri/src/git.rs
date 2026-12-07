@@ -64,8 +64,14 @@ pub fn wants_sync(a: &Action) -> bool {
 
 impl Device {
     pub fn git(&self, action: Action) -> Result<Value, String> {
+        self.git_in(self.settings().space.as_deref(), action)
+    }
+    pub(crate) fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String> {
         if cfg!(target_os = "android") && changes(&action) {
             return Err("Git only reads on a phone".into());
+        }
+        if let Some(record) = space {
+            return self.shared_git_route(record, action);
         }
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("this device is not signed in to an account")?;
         let local = local(&self.dir.join("git"), &me);
@@ -86,3 +92,4 @@ impl Device {
         })
     }
 }
+

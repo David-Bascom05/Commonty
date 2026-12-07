@@ -23,6 +23,10 @@ pub const NAMES_CONTEXT: &str = "commonty mail names v1\n";
 pub const RETRY_SECS: u64 = 10 * 60;
 // and given up after this long
 pub const GIVE_UP: u64 = 14 * 24 * 60 * 60;
+// the names table is signed again this often, so its age bounds how stale
+// a ban or a removed device can be at the mail Worker (which refuses changes
+// on a table older than three of these)
+pub const REPUBLISH_SECS: u64 = 300;
 pub const MAILKEY_DOMAIN: &[u8] = b"commonty-accounts-mail-key/v1\0";
 
 // at most this many notices asked of the mail Worker at a time
@@ -178,6 +182,13 @@ impl Service {
     // The names table: every account with its names (current first), the
     // keys of its devices, and its mail key
     pub fn names_table(&self, seq: u64) -> String {
+        self.names_table_at(seq, self.state().names.now)
+    }
+
+    // `issued`: when it was signed; the mail Worker refuses new mail and
+    // changes on a table older than its limit, so it is republished every
+    // REPUBLISH_SECS even when nothing changed
+    pub fn names_table_at(&self, seq: u64, issued: u64) -> String {
         let st = self.state();
         let accounts: Vec<Value> = st
             .names
@@ -206,10 +217,21 @@ impl Service {
                     .filter(|_| member)
                     .map(|m| json!({ "gen": m.gen, "key": m.key }))
                     .unwrap_or(Value::Null);
-                json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail })
+                // the account's ban state, checked by the mail Worker itself:
+                // banned, nothing new goes in or out; reading lasts until the
+                // deadline (docs/design/accounts.md, Bans and download access)
+                let policy = match commonty_accounts_core::policy::current(&st.policies, &a.key).status {
+                    commonty_accounts_core::policy::Status::Active => json!({ "state": "active" }),
+                    commonty_accounts_core::policy::Status::Export { deadline, .. } => json!({ "state": "export", "deadline": deadline }),
+                    commonty_accounts_core::policy::Status::Purged { .. } => json!({ "state": "purged" }),
+                };
+                json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail, "policy": policy })
             })
             .collect();
-        json!({ "seq": seq, "accounts": accounts }).to_string()
+        // purged accounts: the mail Worker drops what it holds for them
+        let purged: Vec<String> = st.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }))
+            .map(|p| hex::encode(p.account)).collect();
+        json!({ "seq": seq, "issued": issued, "accounts": accounts, "purged": purged }).to_string()
     }
 
     fn signed_notice<R: RngCore + CryptoRng>(&self, m: &MailSide, rng: &mut R, mut msg: Value, now: u64) -> String {
@@ -235,9 +257,12 @@ impl Service {
             return Vec::new();
         };
         let mut out = Vec::new();
+        if !self.dir_dirty && now >= self.dir_published_at.saturating_add(REPUBLISH_SECS) {
+            self.dir_dirty = true;
+        }
         if self.dir_dirty && self.dir_next_at <= now {
             let seq = self.dir_seq + 1;
-            let table = self.names_table(seq);
+            let table = self.names_table_at(seq, clock);
             let sig = m.names.sign(format!("{NAMES_CONTEXT}{table}").as_bytes());
             out.push(MailRequest {
                 target: Target::Publish(seq),
@@ -320,6 +345,7 @@ impl Service {
                 if status == 200 {
                     self.dir_seq = seq;
                     self.dir_dirty = false;
+                    self.dir_published_at = now;
                     self.dir_refused = None;
                     w.put.insert("s:dir".into(), "0".into());
                 } else if status == 409 {
@@ -357,7 +383,9 @@ impl Service {
     // when the alarm should ring next, if anything waits
     pub fn next_mail_at(&self) -> Option<u64> {
         self.mail.as_ref()?;
-        let next = self.outbox.values().map(|e| e.next_at).min();
+        let republish = self.dir_published_at.saturating_add(REPUBLISH_SECS);
+        let next = self.outbox.values().map(|e| e.next_at).min().map_or(republish, |n| n.min(republish));
+        let next = Some(next);
         if self.dir_dirty {
             return Some(next.map_or(self.dir_next_at, |n| n.min(self.dir_next_at)));
         }

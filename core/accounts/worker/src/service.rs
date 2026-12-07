@@ -9,6 +9,7 @@
 // account's outside email address (private) and the outbox of emails to send.
 
 use crate::password;
+use commonty_accounts_core::policy::{self, Purpose};
 use crate::wire::{
     chain, email_bytes, hex32, hold_bytes, invites_bytes, parse, signed_bytes, to_entry, verify, Act, Hash, Kind, Malformed,
     Record, Sig, Signed,
@@ -67,6 +68,10 @@ impl Failure {
 // What the log builds: names, and who speaks for each account
 #[derive(Clone, Debug)]
 pub struct State {
+    pub policies: Vec<policy::Policy>,
+    // First ban's accepted global log position, used to prove that repair
+    // content was admitted before export-only status began.
+    pub policy_positions: BTreeMap<Key, u64>,
     pub names: Names,
     pub signin: SignIn,
 }
@@ -74,6 +79,8 @@ pub struct State {
 impl State {
     pub fn new(owner: Key) -> State {
         State {
+            policies: Vec::new(),
+            policy_positions: BTreeMap::new(),
             names: new_names(owner),
             signin: new_sign_in(),
         }
@@ -83,7 +90,20 @@ impl State {
     // log's or the sign-in rules. Holds are the Worker's own, checked apart.
     pub fn apply(&mut self, act: &Act, by: &Key) -> Result<(), Failure> {
         match act {
+            Act::Policy(e) => {
+                if !log::is_member(&self.names, &e.target) { return Err(Failure::Refused(Refused::NoAccount)); }
+                if e.target == self.names.owner { return Err(Failure::Refused(Refused::IsOwner)); }
+                if !signin::speaker_ok(&self.signin, &self.names, &e.signer, by) {
+                    return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+                }
+                signin::may_in(&self.signin, &e.signer, &[], by, signin::Power::Grant).map_err(Failure::SignIn)?;
+                let admin = self.current_admin(&e.signer);
+                policy::apply(&mut self.policies, e, admin).map_err(|r| Failure::Access(format!("policy: {r:?}")))
+            }
             Act::Names(e) => {
+                if !matches!(e.action, Action::Heartbeat) && !self.access(&e.signer, Purpose::ContentWrite, e.at) && log::is_member(&self.names, &e.signer) {
+                    return Err(Failure::Access("account is export-only".into()));
+                }
                 signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
                 log::apply(&mut self.names, e).map_err(Failure::Refused)?;
                 // a removed account's ways go with it, never to speak again
@@ -98,9 +118,22 @@ impl State {
         }
     }
 
+    pub fn access(&self, account: &Key, purpose: Purpose, now: u64) -> bool {
+        log::is_member(&self.names, account) && policy::allows(policy::current(&self.policies, account).status, purpose, now)
+    }
+
+    pub fn current_admin(&self, account: &Key) -> bool {
+        log::is_admin(&self.names, account) && self.access(account, Purpose::FleetParticipation, 0)
+    }
+
     // the record at `index` of the log: its rules, and the name rule of its place in the log
     pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure> {
         match act {
+            Act::Policy(e) => {
+                self.apply(act, by)?;
+                if matches!(e.change, policy::Change::Ban { .. }) { self.policy_positions.insert(e.target, index); }
+                Ok(())
+            }
             Act::SignIn(st) => {
                 signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
             }
@@ -421,6 +454,9 @@ pub struct Service {
     pub(crate) dir_seq: u64,
     // not before this time, after the mail Worker refused a table (and why)
     pub(crate) dir_next_at: u64,
+    // when the mail Worker last took the names table (not stored: after a
+    // restart it is published again at once)
+    pub(crate) dir_published_at: u64,
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
     // removals put on hold from email (held.rs), by when they were held
@@ -445,6 +481,8 @@ pub struct Service {
     pub access: crate::orgs::Book,
     #[doc(hidden)]
     pub mls: crate::mls::Store,
+    #[doc(hidden)]
+    pub content: crate::content::Store,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -482,6 +520,7 @@ impl Service {
             dir_dirty: false,
             dir_seq: 0,
             dir_next_at: 0,
+            dir_published_at: 0,
             dir_refused: None,
             mail: None,
             held: BTreeMap::new(),
@@ -494,6 +533,7 @@ impl Service {
             added_by: BTreeMap::new(),
             access: crate::orgs::Book::default(),
             mls: crate::mls::Store::default(),
+            content: crate::content::Store::default(),
         }
     }
 
@@ -601,7 +641,7 @@ impl Service {
     // the answer asks the object to read it first (None: nothing needed)
     fn record_needed(&mut self, body: &[u8]) -> Option<Reply> {
         let v: Value = serde_json::from_slice(body).ok()?;
-        let id = hex32(v["record"].as_str()?).ok()?;
+        let id = hex32(v["record"].as_str().or_else(|| v["read"]["record"].as_str())?).ok()?;
         let key = self.access.ensure(&id).err()?;
         let mut r = Reply::json(Value::Null);
         r.need = vec![key];
@@ -610,6 +650,7 @@ impl Service {
 
     // a stored value read because an answer asked for it (None: not there)
     pub fn supply(&mut self, key: &str, value: Option<String>) {
+        self.content.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -626,6 +667,10 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) {
+                s.content.supply(&k, Some(v));
+                continue;
+            }
             if s.mls.restore_one(&k, &v)? {
                 continue;
             }
@@ -810,10 +855,12 @@ impl Service {
                 self.held_refuses(&state, st)?;
             }
             let account = match &p.act {
+                Act::Policy(e) => e.signer,
                 Act::Names(e) => e.signer,
                 Act::SignIn(st) => st.account,
             };
             let power = match &p.act {
+                Act::Policy(_) => signin::Power::Grant,
                 Act::Names(e) => signin::entry_power(&e.action),
                 Act::SignIn(st) => signin::step_power(&state.signin, st),
             };
@@ -832,7 +879,15 @@ impl Service {
                     }
                 }
             }
-            state.apply(&p.act, &p.by)?;
+            if let Act::Policy(e) = &p.act {
+                match e.change {
+                    policy::Change::Ban { at: signed_at } | policy::Change::Purge { at: signed_at } => {
+                        if signed_at > now || now - signed_at > 60 { return Err(Failure::Access("policy timestamp is not current".into())); }
+                    }
+                    policy::Change::Extend { .. } => {}
+                }
+            }
+            state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
             // a new name meets today's rule, wherever it lands in the log
             if let Act::Names(e) = &p.act {
                 log::fresh(e).map_err(Failure::Refused)?;
@@ -944,6 +999,7 @@ impl Service {
         }
         for (r, act) in made.iter().zip(&acts) {
             let ev = match act {
+                Act::Policy(_) => None,
                 Act::Names(e) => match e.action {
                     Action::Invite(k) => self.emails.get(&k).map(|to| {
                         ("invite-created", to.clone(), None, state.username(&e.signer), b.code.clone(), None)
@@ -1150,7 +1206,7 @@ impl Service {
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
             Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
-            Act::SignIn(_) => true,
+            Act::SignIn(_) | Act::Policy(_) => true,
         }) {
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
@@ -1453,7 +1509,7 @@ impl Service {
         }
         self.permits(&self.state, &account, &by, signin::Power::Use)?;
         let names = &self.state.names;
-        if !log::is_admin(names, &account) || log::is_removed(names, &account) {
+        if !self.state.current_admin(&account) {
             return Err(Failure::Refused(log::Refused::NotAdmin));
         }
         // an invite stays listed in the log once used: open ones have no account
@@ -1702,6 +1758,7 @@ impl Service {
             }
             "removed" if method == "GET" => self.removed_table(),
             "roots" if method == "GET" => self.roots_table(),
+            "policies" if method == "GET" => self.policies_table(now),
             "batch" if post => got(self.batch(body, now)),
             "hold" if post => got(self.hold(body, now)),
             "is-this-you" if method == "GET" => self.hold_page(query, now),
@@ -1733,6 +1790,13 @@ impl Service {
                 got(self.access.read(&self.owner, &self.state, &self.held(), body, now))
             }
             _ => {
+                if let Some(r) = rest.strip_prefix("content/").filter(|_| post && crate::orgs::ROUTES) {
+                    if let Some(r) = self.record_needed(body) {
+                        return r;
+                    }
+                    let holds = self.held();
+                    return self.content.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, r, body, now);
+                }
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {
                     if let Some(r) = self.record_needed(body) {

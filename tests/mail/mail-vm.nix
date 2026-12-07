@@ -8,6 +8,7 @@ let
   service = pkgs.runCommand "mail-service" { } ''
     mkdir -p $out
     cp ${../../workers/mail/worker.js} $out/worker.js
+    cp ${../../workers/mail/push.js} $out/push.js
     cp ${../../workers/mail/arc.js} $out/arc.js
     cp ${../../workers/mail/local.mjs} $out/local.mjs
     cp ${../../workers/mail/serve.mjs} $out/serve.mjs

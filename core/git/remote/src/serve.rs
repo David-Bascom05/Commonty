@@ -11,7 +11,7 @@ use crate::repo::{self, Fresh, Loaded, Update};
 use crate::device::Settings;
 use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::Reply;
-use commonty_storage::client::Client;
+use crate::storage::Storage;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// How the app lends its client: the closure runs with it held, while
 /// unlocked; an error when locked
-pub type With<'a> = &'a dyn Fn(&mut dyn FnMut(&mut Client)) -> Result<(), String>;
+pub type With<'a> = &'a dyn Fn(&mut dyn FnMut(&mut dyn Storage)) -> Result<(), String>;
 
 // a file of the app's that is gone once read
 struct Scratch {
@@ -53,7 +53,7 @@ fn reading(path: PathBuf) -> Result<Box<dyn Read + Send>, String> {
 }
 
 // the closure's answer out of `with`
-fn run<T>(with: With, mut f: impl FnMut(&mut Client) -> Result<T, String>) -> Result<T, String> {
+fn run<T>(with: With, mut f: impl FnMut(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
     let mut out = None;
     with(&mut |c| out = Some(commonty_agent::server::require_authorized().and_then(|()| f(c))))?;
     out.unwrap_or_else(|| Err("locked".into()))
@@ -151,7 +151,7 @@ fn visibility(with: With, local: &Local, repo: &str, public: bool, lose: bool) -
 
 // What git-remote-commonty lists: the refs as the records fold them, after
 // a sync, never behind what this device saw before
-fn list(c: &mut Client, local: &Local, repo: &str) -> Result<Value, String> {
+fn list(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Value, String> {
     if let Err(e) = c.sync() {
         eprintln!("git: not synced first: {e}");
     }

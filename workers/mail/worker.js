@@ -92,6 +92,23 @@ const readU64 = (b, at) => {
   return Number(v);
 };
 
+// An account's ban state, from the signed names table the users Worker
+// publishes (docs/design/accounts.md, Bans and download access): banned,
+// nothing new goes in or out and reading lasts until the deadline. Checked
+// here against the table held, never asked of the users Worker per message.
+// The table is signed again every few minutes (accounts worker mailside.rs,
+// REPUBLISH_SECS); a held table older than this allows reading only, so a ban
+// or a removed device cannot be outrun by keeping the users Worker away.
+export const TABLE_FRESH = 900;
+export function policyAllows(policy, purpose, time, issued) {
+  // a table without its issue time counts as old
+  if (purpose !== 'read' && !(Number.isSafeInteger(issued) && Number.isSafeInteger(time) && time - issued <= TABLE_FRESH)) return false;
+  const state = policy?.state ?? 'active';
+  if (state === 'active') return true;
+  if (state === 'export') return purpose === 'read' && Number.isSafeInteger(policy.deadline) && time < policy.deadline;
+  return false;
+}
+
 // ---- the address rules (core/mail/core/src/address.rs, directory.rs)
 
 const letterOrDigit = (c) => (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
@@ -477,6 +494,7 @@ export const NAMES_CONTEXT = 'commonty mail names v1\n';
 export function parseTable(textValue) {
   const t = JSON.parse(textValue);
   if (!Number.isSafeInteger(t.seq) || t.seq < 1 || !Array.isArray(t.accounts) || t.accounts.length > 10_000) throw new Error('table');
+  if (!Number.isSafeInteger(t.issued) || t.issued > now() + 120) throw new Error('issued');
   const accounts = {};
   const names = [];
   for (const a of t.accounts) {
@@ -485,10 +503,13 @@ export function parseTable(textValue) {
     if (!a.devices.every((d) => HEX64.test(d))) throw new Error('device');
     const mail = a.mail ?? null;
     if (mail !== null && !(Number.isSafeInteger(mail.gen) && mail.gen >= 0 && HEX64.test(mail.key))) throw new Error('mail key');
-    accounts[a.account] = { names: a.names, devices: a.devices, mail };
+    const policy = a.policy ?? { state: 'active' };
+    if (!['active', 'export', 'purged'].includes(policy.state)
+      || (policy.state === 'export' && !Number.isSafeInteger(policy.deadline))) throw new Error('policy');
+    accounts[a.account] = { names: a.names, devices: a.devices, mail, policy };
     for (const n of a.names) names.push({ name: n, account: a.account });
   }
-  return { seq: t.seq, accounts, names };
+  return { seq: t.seq, issued: t.issued, accounts, names };
 }
 
 export class Directory {
@@ -504,7 +525,11 @@ export class Directory {
   async fetch(request) {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === '/internal/account') return json((await this.table()).accounts[url.searchParams.get('account')] ?? null);
+    if (path === '/internal/account') {
+      const t = await this.table();
+      const a = t.accounts[url.searchParams.get('account')];
+      return json(a ? { ...a, issued: t.issued } : null);
+    }
     if (path === '/internal/deliver') return json(await this.lookup(url.searchParams.get('address') ?? ''));
     if (path === '/internal/member') return json(this.memberOf(await this.table(), url.searchParams.get('key')));
     let body;
@@ -518,12 +543,19 @@ export class Directory {
     const t = await this.table();
     const [msg, refused] = await checkSigned(this.storage, body, async (key, m) => {
       // an account's devices manage its aliases; any member's device may look an address up
-      if (m.op === 'lookup') return this.memberOf(t, key) !== null;
-      return HEX64.test(m.account ?? '') && (t.accounts[m.account]?.devices ?? []).includes(key);
+      if (m.op === 'lookup') {
+        const member = this.memberOf(t, key);
+        return member !== null && policyAllows(t.accounts[member].policy, 'read', now(), t.issued);
+      }
+      if (!HEX64.test(m.account ?? '') || !(t.accounts[m.account]?.devices ?? []).includes(key)) return false;
+      return policyAllows(t.accounts[m.account].policy, m.op === 'aliases' ? 'read' : 'write', now(), t.issued);
     });
     if (refused) return refused;
     if (`/mail/${msg.op}` !== path) return text(400, 'signed for another action');
-    if (msg.op === 'lookup') return json(await this.lookup(lower(String(msg.address ?? '')), true));
+    if (msg.op === 'lookup') {
+      const found = await this.lookup(lower(String(msg.address ?? '')), true);
+      return json(found && policyAllows(t.accounts[found.account]?.policy, 'write', now(), t.issued) ? found : null);
+    }
     if (msg.op === 'aliases') return json(await this.aliasesOf(msg.account));
     if (msg.op === 'alias-make') return this.make(msg);
     if (msg.op === 'alias-switch') return this.switch(msg);
@@ -562,7 +594,7 @@ export class Directory {
     const account = deliver(d, s);
     if (!account) return null;
     const a = t.accounts[account];
-    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [] }) };
+    return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [], policy: a?.policy ?? null, issued: t.issued }) };
   }
 
   async publish({ table: tableText, sig }) {
@@ -586,8 +618,28 @@ export class Directory {
     // this Worker will not take is 422, which the users Worker never skips
     const refused = checkNames(old.names, next.names);
     if (refused) return text(422, refused);
+    // A purge in the signed table: the account's hold drops what it keeps.
+    // Persisted before acknowledging, so the alarm retries a failed drop.
+    const purged = JSON.parse(tableText).purged ?? [];
+    if (!Array.isArray(purged) || !purged.every((a) => HEX64.test(a))) return text(422, 'purge hints');
+    for (const account of purged) await this.storage.put(`purge:${account}`, true);
+    if (purged.length && (await this.storage.getAlarm()) === null) await this.storage.setAlarm(Date.now() + 1000);
     await this.storage.put('table', next);
     return json({ seq: next.seq });
+  }
+
+  async alarm() {
+    const pending = await this.storage.list({ prefix: 'purge:', limit: 32 });
+    for (const key of [...pending.keys()].slice(0, 32)) {
+      const account = key.slice('purge:'.length);
+      try {
+        const answer = await hold(this.env, account).fetch(new Request('https://mail/internal/policy', {
+          method: 'POST', headers: { 'x-account': JSON.stringify({ id: account }) },
+        }));
+        if (answer.ok) await this.storage.delete(key);
+      } catch { /* persisted pending hint remains for the next alarm */ }
+    }
+    if ((await this.storage.list({ prefix: 'purge:', limit: 1 })).size) await this.storage.setAlarm(Date.now() + 60000);
   }
 
   async make(msg) {
@@ -794,8 +846,16 @@ export class Hold {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === '/internal/receive') return this.receive(request);
+    this.purged ||= !!await this.storage.get('terminal-purge');
     const account = JSON.parse(request.headers.get('x-account') ?? 'null');
+    if (path === '/internal/policy') {
+      if (!HEX64.test(account?.id ?? '')) return text(400, 'account');
+      // only the directory asks, from a purge in the signed names table
+      await this.purge((await this.storage.get('terminal-purge')) ?? { at: now() });
+      return json({ purged: true });
+    }
+    if (this.purged) return text(403, 'mail was purged');
+    if (path === '/internal/receive') return this.receive(request);
     if (!account) return text(404, 'no such account');
     if (path === '/mail/deliver') return this.deliverSealed(request, account);
     let body;
@@ -832,7 +892,7 @@ export class Hold {
     } catch (e) {
       return text(400, e.message);
     }
-    await this.storage.put(`push:${key}`, sub);
+    await this.keep(`push:${key}`, sub);
     return json({ push: true });
   }
 
@@ -861,7 +921,7 @@ export class Hold {
       }
       const failed = status >= 200 && status < 300 ? 0 : (sub.failed ?? 0) + 1;
       if (failed >= WAKE_FAILURES) await this.storage.delete(name);
-      else await this.storage.put(name, { ...sub, woken: now(), failed });
+      else await this.keep(name, { ...sub, woken: now(), failed });
     }
   }
 
@@ -876,8 +936,16 @@ export class Hold {
     if (kept && now() - kept.at < DAY) return kept.der;
     // DNS out of reach leaves the checks unverified, never the message refused
     const der = await dnsKey(this.env, selector).catch(() => null);
-    if (der) await this.storage.put(`arckey:${selector}`, { der, at: now() });
+    if (der) await this.keep(`arckey:${selector}`, { der, at: now() });
     return der;
+  }
+
+  // An ordered terminal purge also stops an already-admitted stream from
+  // recreating pieces while it awaits network/crypto. Keep this check before
+  // enqueueing each storage write, with no await between check and enqueue.
+  keep(key, value) {
+    if (this.purged) throw new Error('mail was purged');
+    return this.storage.put(key, value);
   }
 
   async sweepSoon() {
@@ -899,10 +967,10 @@ export class Hold {
     const s = await StreamSealer.start({ recipient: unhex(key), gen });
     const id = hex(s.id);
     const meta = { id, gen, size: 0, pieces: 0, at: now(), complete: false, acks: [], took: false, from: 'outside' };
-    await this.storage.put(`m:${id}`, meta);
+    await this.keep(`m:${id}`, meta);
     await this.sweepSoon();
     const store = async (piece) => {
-      await this.storage.put(`p:${id}:${meta.pieces}`, piece);
+      await this.keep(`p:${id}:${meta.pieces}`, piece);
       meta.pieces += 1;
     };
     // the header block, kept in memory only, and the body's relaxed hash:
@@ -953,16 +1021,16 @@ export class Hold {
         keyFor: (selector) => this.arcKey(selector),
       });
       await s.summarize(encoder.encode(JSON.stringify(summary)), await signer(this.env));
-      await this.storage.put(`h:${id}`, s.head);
+      await this.keep(`h:${id}`, s.head);
       await store(await s.finish());
     } catch (e) {
-      await this.storage.put(`m:${id}`, meta);
+      await this.keep(`m:${id}`, meta);
       await this.drop(id);
       return text(e.message === 'too large' ? 413 : 500, e.message);
     }
     meta.size = s.size;
     meta.complete = true;
-    await this.storage.put(`m:${id}`, meta);
+    await this.keep(`m:${id}`, meta);
     await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices));
     return json({ id });
   }
@@ -996,9 +1064,9 @@ export class Hold {
     }
     const id = hex(s.id);
     if (await this.storage.get(`m:${id}`)) return text(409, 'already here');
-    await this.storage.put(`h:${id}`, s.head);
-    for (let i = 0; i < s.pieces.length; i += 1) await this.storage.put(`p:${id}:${i}`, s.pieces[i]);
-    await this.storage.put(`m:${id}`, {
+    await this.keep(`h:${id}`, s.head);
+    for (let i = 0; i < s.pieces.length; i += 1) await this.keep(`p:${id}:${i}`, s.pieces[i]);
+    await this.keep(`m:${id}`, {
       id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
     });
     await this.later(this.wakeDevices(account.devices));
@@ -1030,17 +1098,27 @@ export class Hold {
       await this.drop(m.id);
       return json({ dropped: true });
     }
-    await this.storage.put(`m:${m.id}`, m);
+    await this.keep(`m:${m.id}`, m);
     return json({ dropped: false, acks: m.acks.length });
   }
 
   async setFetchers({ keys }) {
     if (!Array.isArray(keys) || keys.length > MOST_FETCHERS || !keys.every((k) => HEX64.test(k))) return text(400, 'keys: up to 16 hex keys');
-    await this.storage.put('fetchers', [...new Set(keys)]);
+    await this.keep('fetchers', [...new Set(keys)]);
     return json({ fetchers: keys.length });
   }
 
+  async purge(terminal) {
+    this.purged = true;
+    await this.storage.put('terminal-purge', terminal);
+    for (const key of (await this.storage.list({})).keys()) {
+      if (key !== 'terminal-purge') await this.storage.delete(key);
+    }
+  }
+
   async alarm() {
+    const terminal = await this.storage.get('terminal-purge');
+    if (terminal) { await this.purge(terminal); return; }
     for (const m of (await this.storage.list({ prefix: 'm:' })).values()) {
       if (!m.complete && now() - m.at > SWEEP) await this.drop(m.id);
     }
@@ -1069,8 +1147,17 @@ export async function receive(message, env) {
   }
   const found = await (await directory(env).fetch(`https://mail/internal/deliver?address=${encodeURIComponent(local)}`)).json();
   // nobody holds it, the alias is switched off, or the account has no mail key yet
-  if (!found || !found.mail) {
+  if (!found) {
     message.setReject('No such address here');
+    return;
+  }
+  if (!found.mail) {
+    message.setReject('No such address here');
+    return;
+  }
+  // banned: no new mail goes in (accounts.md, Bans and download access)
+  if (!policyAllows(found.policy, 'write', now(), found.issued)) {
+    message.setReject('This account is not accepting new mail');
     return;
   }
   const summary = {
@@ -1109,12 +1196,13 @@ export default {
   },
 
   async fetch(request, env) {
+    try {
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);
     const op = path.replace(/^\/mail\//, '');
-    if (DIRECTORY_OPS.includes(op)) return directory(env).fetch(request);
+    if (DIRECTORY_OPS.includes(op)) return await directory(env).fetch(request);
     if (op === 'deliver') {
       // a member's sealed mail to another member: the recipient by address,
       // the sender by its device key, the bytes checked in the hold
@@ -1127,10 +1215,14 @@ export default {
       const d = directory(env);
       const to = await (await d.fetch(`https://mail/internal/deliver?address=${encodeURIComponent(String(msg.to ?? ''))}`)).json();
       if (!to) return text(404, 'no such address');
-      const sender = await (await d.fetch(`https://mail/internal/member?key=${encodeURIComponent(JSON.parse(request.headers.get('x-commonty-signed')).key ?? '')}`)).json();
-      if (!sender) return text(403, 'only members deliver');
+      const senderKey = JSON.parse(request.headers.get('x-commonty-signed')).key;
+      const member = await (await d.fetch(`https://mail/internal/member?key=${encodeURIComponent(senderKey ?? '')}`)).json();
+      if (!member) return text(403, 'only members deliver');
+      const sender = await (await d.fetch(`https://mail/internal/account?account=${member}`)).json();
+      if (!policyAllows(sender?.policy, 'write', now(), sender?.issued)) return text(403, 'mail upload refused');
+      if (!policyAllows(to.policy, 'write', now(), to.issued)) return text(403, 'account not accepting new mail');
       const headers = new Headers(request.headers);
-      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: JSON.parse(request.headers.get('x-commonty-signed')).key }));
+      headers.set('x-account', JSON.stringify({ id: to.account, devices: to.devices, sender: senderKey }));
       return hold(env, to.account).fetch(new Request(request.url, { method: 'POST', headers, body: request.body, duplex: 'half' }));
     }
     if (HOLD_OPS.includes(op)) {
@@ -1144,6 +1236,9 @@ export default {
       if (!HEX64.test(String(account))) return text(400, 'account: hex');
       const a = await (await directory(env).fetch(`https://mail/internal/account?account=${account}`)).json();
       if (!a) return text(404, 'no such account');
+      // Existing downloads and their fetcher/push setup stay available during
+      // export. Acknowledgement can erase retained mail, so it needs write.
+      if (!policyAllows(a.policy, op === 'ack' ? 'write' : 'read', now(), a.issued)) return text(403, 'mail operation refused');
       return hold(env, account).fetch(new Request(request.url, {
         method: 'POST',
         body,
@@ -1151,5 +1246,8 @@ export default {
       }));
     }
     return text(404, 'no such path');
+    } catch {
+      return text(503, 'mail unavailable');
+    }
   },
 };

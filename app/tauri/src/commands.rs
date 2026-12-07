@@ -16,12 +16,18 @@ pub fn status(device: State<'_, Device>) -> Status {
 }
 
 #[tauri::command(async)]
-pub fn list_things(device: State<'_, Device>) -> Result<Vec<Thing>, String> {
-    device.things()
+pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String> {
+    match space {
+        None => device.things(),
+        Some(space) if space.is_empty() => device.personal_things(),
+        Some(space) => device.shared_things(&space),
+    }
 }
 
 #[tauri::command(async)]
-pub fn open_thing(device: State<'_, Device>, name: String) -> Result<View, String> {
+pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<String>) -> Result<View, String> {
+    if device.settings().space.is_some() { return device.shared_view(&name, namespace.as_deref()); }
+    if namespace.is_some() { return Err("choose the shared space before opening its file".into()); }
     device.view(&name)
 }
 
@@ -190,9 +196,13 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
     device.activity();
-    device.git(crate::git::action(action)?)
+    let action = crate::git::action(action)?;
+    match space {
+        None => device.git(action),
+        Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
+    }
 }
 
 /// The add-a-device code read with this phone's camera, given to the

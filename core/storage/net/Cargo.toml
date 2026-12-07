@@ -11,6 +11,9 @@ commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
 commonty-accounts-worker = { path = "../../accounts/worker" }
+commonty-accounts-core = { path = "../../accounts/core" }
+commonty-accounts = { path = "../../accounts/client" }
+hex = "0.4"
 base64 = "0.22"
 blake3 = "1"
 curve25519-dalek = "4"

@@ -68,7 +68,7 @@ function service(more = {}) {
 }
 
 const account = (id, accountNames, devices, mail) => ({ account: id, names: accountNames, devices: devices.map((d) => d.pub), mail });
-const table = (seq, accounts) => JSON.stringify({ seq, accounts });
+const table = (seq, accounts) => JSON.stringify({ seq, issued: now(), accounts });
 async function publish(env, t, by = names) {
   const answer = await worker.fetch(new Request('https://mail/directory/publish', {
     method: 'POST',
@@ -403,9 +403,12 @@ test('aliases: ten a day, a hundred in all, never anyone else\'s, never reused',
   assert.deepEqual(await call(env, bobPhone, 'alias-switch', { account: BOB, name: 'a.1', on: false }), [409, 'NotYours']);
   for (let day = 1; day < 10; day += 1) {
     later(24 * 60 * 60);
+    // the users Worker signs the table again every few minutes
+    await publish(env, ANN_AND_BOB(day + 1));
     for (let i = 0; i < 10; i += 1) assert.equal((await make(annPhone, `d${day}.${i}`))[0], 200);
   }
   later(24 * 60 * 60);
+  await publish(env, ANN_AND_BOB(11));
   assert.deepEqual(await make(annPhone, 'one.more'), [409, 'TooMany']);
   await call(env, annPhone, 'alias-switch', { account: ANN, name: 'a.1', on: false });
   assert.deepEqual(await make(annPhone, 'one.more'), [409, 'TooMany']);
@@ -977,4 +980,136 @@ test('only canonical points sign', () => {
   const high = Uint8Array.from(p); high[0] = 0xee;
   assert.equal(canonical(high), false);
   assert.equal(canonical(new Uint8Array(32)), true);
+});
+
+// a ban as the users Worker signs it into the names table
+const withPolicy = (seq, policy, purged = []) => {
+  const t = JSON.parse(ANN_AND_BOB(seq));
+  t.accounts[0].policy = policy;
+  t.purged = purged;
+  return JSON.stringify(t);
+};
+
+test('a ban in the signed names table stops new mail and keeps reading until the deadline', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  const message = incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nretained'));
+  await worker.email(message, env);
+  assert.equal(message.rejected, null);
+  const [, items] = await call(env, annPhone, 'list', { account: ANN });
+  assert.equal(items.length, 1);
+  assert.equal((await publish(env, withPolicy(2, { state: 'export', deadline: now() + 300 })))[0], 200);
+  assert.equal((await call(env, annPhone, 'get', { account: ANN, id: items[0].id, part: -1 }))[0], 200);
+  assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'new.address' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('new upload'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  // a banned member sends nothing
+  const signedText = JSON.stringify({ op: 'deliver', at: now(), nonce: 'a', to: 'bob', sha256: '00'.repeat(32) });
+  const signed = JSON.stringify({ key: annPhone.pub, message: signedText, sig: hex(annPhone.sign(encoder.encode(CONTEXT + signedText))) });
+  const send = await worker.fetch(new Request('https://mail/mail/deliver', {
+    method: 'POST', headers: { 'x-commonty-signed': signed, 'content-length': '1' }, body: 'x',
+  }), env);
+  assert.equal(send.status, 403);
+  // nobody else's mail reaches a banned member either
+  const lookup = await call(env, bobPhone, 'lookup', { address: 'ann' });
+  assert.deepEqual(lookup, [200, null]);
+  // past the deadline, reading stops too; nothing is deleted for it
+  later(300);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 403);
+  assert.equal(env.HOLD.get(ANN).kept.has(`h:${items[0].id}`), true, 'a deadline is not a purge');
+  // an admin's extension, in a later table, opens reading again
+  assert.equal((await publish(env, withPolicy(3, { state: 'export', deadline: now() + 300 })))[0], 200);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200);
+});
+
+test('a purge in the signed names table drops the hold, and it stays dropped', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nretained')), env);
+  const store = env.HOLD.get(ANN);
+  assert([...store.kept.keys()].some((k) => k.startsWith('h:')));
+  assert.equal((await publish(env, withPolicy(2, { state: 'purged' }, [ANN])))[0], 200);
+  const directory = env.DIRECTORY.get('directory');
+  assert(directory.kept.has(`purge:${ANN}`));
+  await directory.ring();
+  assert(!directory.kept.has(`purge:${ANN}`));
+  assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
+  store.restart();
+  const answer = await store.fetch(new Request('https://mail/internal/receive', { method: 'POST', body: 'stale stream' }));
+  assert.equal(answer.status, 403, 'terminal state survives eviction');
+});
+
+test('terminal purge prevents an admitted inbound stream from resurrecting mail', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  let release;
+  const waiting = new Promise((resolve) => { release = resolve; });
+  let part = 0;
+  const message = incoming('ann@commonty.org', new Uint8Array(3 * PIECE));
+  message.raw = new ReadableStream({
+    async pull(c) {
+      part += 1;
+      if (part > 2) await waiting;
+      if (part <= 3) c.enqueue(new Uint8Array(PIECE));
+      else c.close();
+    },
+  });
+  const completion = worker.email(message, env);
+  const rejected = assert.rejects(completion, /purged/);
+  const store = env.HOLD.get(ANN);
+  for (let tries = 0; ![...store.kept.keys()].some((k) => k.startsWith('p:')); tries += 1) {
+    assert(tries < 1000, 'stream did not persist its first sealed piece');
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  await store.fetch(new Request('https://mail/internal/policy', { method: 'POST', headers: { 'x-account': JSON.stringify({ id: ANN }) } }));
+  release();
+  await rejected;
+  assert.deepEqual([...store.kept.keys()], ['terminal-purge']);
+});
+
+test('a table older than its limit allows reading only, until a fresh one comes', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: a@example.org\r\n\r\nkept')), env);
+  const [, items] = await call(env, annPhone, 'list', { account: ANN });
+  later(901);
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200, 'reading goes on');
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 403);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'stale.address' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('new'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  assert.equal((await publish(env, ANN_AND_BOB(2)))[0], 200);
+  assert.equal((await call(env, annPhone, 'ack', { account: ANN, id: items[0].id }))[0], 200);
+});
+
+test('a device removed mid-session is refused as soon as the next table lands', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[0], 200);
+  // the users Worker publishes the moment a way is removed
+  assert.equal((await publish(env, table(2, [
+    account(ANN, ['ann'], [], { gen: 2, key: annMail.public }),
+    account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public }),
+  ])))[0], 200);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'gone.device' }))[0], 403);
+  assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 403);
+});
+
+test('a table without its issue time allows reading only', async () => {
+  const { env } = service();
+  const t = JSON.parse(ANN_AND_BOB());
+  // stored before tables carried issue times: as if left over from then
+  await publish(env, ANN_AND_BOB());
+  const directory = env.DIRECTORY.get('directory');
+  delete directory.kept.get('table').issued;
+  assert.equal((await call(env, annPhone, 'aliases', { account: ANN }))[0], 200);
+  assert.equal((await call(env, annPhone, 'alias-make', { account: ANN, name: 'no.issued' }))[0], 403);
+  const inbound = incoming('ann@commonty.org', encoder.encode('x'));
+  await worker.email(inbound, env);
+  assert.match(inbound.rejected, /not accepting/);
+  assert.ok(t.issued);
 });
