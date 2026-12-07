@@ -220,11 +220,19 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 #[tauri::command(async)]
 pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
     device.activity();
+    let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = crate::git::action(action)?;
-    match space {
+    let began = std::time::Instant::now();
+    let r = match space {
         None => device.git(action),
         Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
+    };
+    // a page waits on every call it shows: the slow ones are said, to be fixed
+    let took = began.elapsed().as_millis();
+    if took >= 150 {
+        eprintln!("git: {what} took {took} ms");
     }
+    r
 }
 
 /// The add-a-device code read with this phone's camera, given to the

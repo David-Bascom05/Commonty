@@ -21,6 +21,13 @@ use std::path::{Path, PathBuf};
 pub enum Action {
     Repos,
     Repo { repo: String },
+    // a fresh look: storage synced, then the repository's copy (or every
+    // one's) brought up to date. The other reads answer from the copy as it
+    // is, at once, so the window asks for this behind them
+    Refresh {
+        #[serde(default)]
+        repo: Option<String>,
+    },
     Branches { repo: String },
     Tags { repo: String },
     Tree {
@@ -193,6 +200,13 @@ impl Ops {
     }
 }
 
+// each repository's card and conflict branches as last mirrored, by its
+// copy's folder: reads answer from the copy at once (`known`), and the
+// window asks for `Refresh` behind them
+type Mirrored = (Card, BTreeMap<String, String>);
+type CopyRead<'a> = dyn Fn(&Card, &BTreeMap<String, String>) -> Result<Value, String> + 'a;
+static MIRRORED: std::sync::Mutex<BTreeMap<PathBuf, Mirrored>> = std::sync::Mutex::new(BTreeMap::new());
+
 // the app's git folder: repos/<repo>.git, kept/<repo>/, index/
 pub struct Local {
     pub dir: PathBuf,
@@ -269,10 +283,51 @@ impl Local {
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
-        let (l, want) = self.fill(c, repo)?;
-        let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
         let dir = self.bare(repo);
-        self.card(repo, &dir, &l, &want, meta)
+        let got = self.fill(c, repo).and_then(|(l, want)| {
+            let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
+            self.card(repo, &dir, &l, &want, meta)
+        });
+        let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
+        match &got {
+            Ok(k) => {
+                m.insert(dir, k.clone());
+            }
+            Err(_) => {
+                m.remove(&dir);
+            }
+        }
+        got
+    }
+
+    // The card and conflict branches as the copy last had them, without
+    // asking storage; mirrored first only when this app has not yet
+    pub fn known(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+        let dir = self.bare(repo);
+        let hit = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned();
+        match hit {
+            Some(k) if dir.join("HEAD").exists() => Ok(k),
+            _ => self.mirror(c, repo),
+        }
+    }
+
+    // A read from the copy as it is; if the copy cannot answer (a branch
+    // pushed since by git, say) it is brought up to date and asked again
+    fn read_copy(&self, c: &mut dyn Storage, repo: &str, read: &CopyRead) -> Result<Value, String> {
+        let dir = self.bare(repo);
+        let cached = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&dir);
+        let (card, conflicts) = self.known(c, repo)?;
+        match read(&card, &conflicts) {
+            Err(_) if cached => {
+                let (card, conflicts) = self.mirror(c, repo)?;
+                read(&card, &conflicts)
+            }
+            r => r,
+        }
+    }
+
+    pub fn forget(&self, repo: &str) {
+        MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.bare(repo));
     }
 
     // The copy brought up to date, a repository with no record yet
@@ -385,43 +440,52 @@ impl Local {
     pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
         let open = |repo: &str| Repo::open(&self.bare(repo)).map_err(view);
         match a {
-            Action::Repos => {
-                let mut cards = Vec::new();
-                for m in repo::list(c) {
-                    if let Ok((card, _)) = self.mirror(c, &m.repo) {
-                        cards.push(card);
+            Action::Repos | Action::Refresh { repo: None } => {
+                let fresh = matches!(a, Action::Refresh { .. });
+                let repos = self.dir.join("repos");
+                let mut cards: Vec<Card> = if fresh {
+                    Vec::new()
+                } else {
+                    // the cards of the copies this app has, at once
+                    let m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
+                    m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _))| card.clone()).collect()
+                };
+                if cards.is_empty() {
+                    let listed = repo::list(c);
+                    for m in &listed {
+                        let got = if fresh { self.mirror(c, &m.repo) } else { self.known(c, &m.repo) };
+                        if let Ok((card, _)) = got {
+                            cards.push(card);
+                        }
                     }
+                    // a repository gone since (deleted on another device) leaves the list
+                    let names: BTreeSet<PathBuf> = listed.iter().map(|m| self.bare(&m.repo)).collect();
+                    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d));
                 }
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
                 to_json(cards)
             }
-            Action::Repo { repo } => to_json(self.mirror(c, &repo)?.0),
+            Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
+            Action::Refresh { repo: Some(repo) } => to_json(self.mirror(c, &repo)?.0),
             Action::Branches { repo } => self.refs(c, &repo, "refs/heads/"),
             Action::Tags { repo } => self.refs(c, &repo, "refs/tags/"),
-            Action::Tree { repo, reference, path } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            Action::Tree { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.tree(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or("")).map_err(view)?)
-            }
-            Action::Blob { repo, reference, path } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            }),
+            Action::Blob { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.blob(reference.as_deref(), &card.default_branch, &path).map_err(view)?)
-            }
-            Action::Commits { repo, reference, path, limit, after } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            }),
+            Action::Commits { repo, reference, path, limit, after } => self.read_copy(c, &repo, &|card, _| {
                 to_json(
                     open(&repo)?
                         .commits(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or(""), limit, after.as_deref())
                         .map_err(view)?,
                 )
-            }
-            Action::Commit { repo, id } => {
-                self.mirror(c, &repo)?;
-                to_json(open(&repo)?.commit_diff(&id).map_err(view)?)
-            }
-            Action::Readme { repo, reference } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            }),
+            Action::Commit { repo, id } => self.read_copy(c, &repo, &|_, _| to_json(open(&repo)?.commit_diff(&id).map_err(view)?)),
+            Action::Readme { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.readme(reference.as_deref(), &card.default_branch).map_err(view)?)
-            }
+            }),
             Action::Search { q, page } => {
                 let ix = Index::load(&self.dir.join("index"));
                 to_json(ix.repos(&q, page.unwrap_or(1), repo::now() as i64))
@@ -441,14 +505,12 @@ impl Local {
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
-            Action::Last { repo, reference, path } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            Action::Last { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.last(reference.as_deref(), &card.default_branch, path.as_deref().unwrap_or("")).map_err(view)?)
-            }
-            Action::Paths { repo, reference } => {
-                let (card, _) = self.mirror(c, &repo)?;
+            }),
+            Action::Paths { repo, reference } => self.read_copy(c, &repo, &|card, _| {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
-            }
+            }),
             Action::Create { repo, description, public } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
@@ -458,10 +520,12 @@ impl Local {
             Action::Rename { repo, to } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 let m = repo::rename(c, &repo, &to, &fresh)?;
+                self.forget(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
                 to_json(self.mirror(c, &to)?.0)
             }
             Action::Delete { repo } => {
+                self.forget(&repo);
                 repo::delete(c, &repo)?;
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
                 Ok(Value::Null)
@@ -644,16 +708,17 @@ impl Local {
     }
 
     fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {
-        let (_, conflicts) = self.mirror(c, repo)?;
-        let r = Repo::open(&self.bare(repo)).map_err(view)?;
-        let mut out = Vec::new();
-        for (name, id) in r.refs(prefix).map_err(view)? {
-            out.push(RefInfo {
-                conflict_of: conflicts.get(&name).cloned(),
-                commit: r.summary(id).map_err(view)?,
-                name,
-            });
-        }
-        Ok(json!(out))
+        self.read_copy(c, repo, &|_, conflicts| {
+            let r = Repo::open(&self.bare(repo)).map_err(view)?;
+            let mut out = Vec::new();
+            for (name, id) in r.refs(prefix).map_err(view)? {
+                out.push(RefInfo {
+                    conflict_of: conflicts.get(&name).cloned(),
+                    commit: r.summary(id).map_err(view)?,
+                    name,
+                });
+            }
+            Ok(json!(out))
+        })
     }
 }

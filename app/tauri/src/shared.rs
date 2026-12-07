@@ -226,6 +226,12 @@ impl Device {
 impl Device {
     pub(crate) fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_git::app::Action;
+        // shared repositories are looked at fresh each time already
+        let action = match action {
+            Action::Refresh { repo: Some(repo) } => Action::Repo { repo },
+            Action::Refresh { repo: None } => Action::Repos,
+            a => a,
+        };
         if let Action::Public { path, query } = &action {
             self.with_client(|_| Ok(()))?;
             return crate::git::local(&self.dir.join("git"), "").public(path, query);

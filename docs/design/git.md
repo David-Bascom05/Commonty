@@ -693,6 +693,16 @@ the page (`app/site/git.html`), which draws the screen its address names:
 /<owner>/<repo>/branches            branches
 ```
 
+In the app every tab switches at once: each read is drawn from what was
+read before and read again behind it, the page drawn again in place if the
+answer changed; opening a repository reads its other tabs behind the one
+shown. The app's reads answer from its copy of the repository with no call
+to storage; only a fresh look (`refresh`, storage synced and the copy
+brought up to date) waits on the boxes, and the window asks for it behind
+what it shows, at most every 30 seconds a repository. A new repository
+shows at once as saving while its records reach the boxes; a refusal (a
+public one needs every box answering) takes it away and says why.
+
 `/_/` serves the page's files (`packages.git-site`: the kit, the fonts, the git
 screens and `site/`); a username never has `_`. The page is sent with
 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src
