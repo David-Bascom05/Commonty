@@ -85,13 +85,6 @@ impl Device {
             result
         })
     }
-
-    pub(crate) fn shared_save(&self, namespace: Namespace, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.with_shared(namespace, true, |content| {
-            content.put(name, bytes, now())?;
-            content.commit().map(|_| ())
-        })
-    }
 }
 
 impl Device {
