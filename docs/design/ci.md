@@ -477,7 +477,10 @@ Built (`core/ci`, `os/services/ci`):
   signed action lock, the rewrite and git redirects the executor applies
   from the job's signed input, `commonty/checkout`; signed check records and
   their fold per commit; GitHub's cache scopes and lookup; runner images by
-  label (`images.rs`). Proof 9 is proved (`check_needs_assignment`); 10 is
+  label (`images.rs`), with the Commonty image (`core/ci/images/commonty.nix`:
+  Nix, Rust, Node, Python and the app's libraries) and the Android emulator
+  image (`android.nix`) defined and evaluated by the `ci-images` check, not
+  yet built or carried by a box. Proof 9 is proved (`check_needs_assignment`); 10 is
   a tested rule, not yet proved in Lean; 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
