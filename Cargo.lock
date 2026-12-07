@@ -1338,12 +1338,17 @@ dependencies = [
 name = "commonty-ci-workflow"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "commonty-ci-core",
+ "crypto_box",
+ "ed25519-dalek",
+ "getrandom 0.2.17",
  "hex",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2 0.10.9",
+ "zeroize",
 ]
 
 [[package]]
@@ -1377,6 +1382,8 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "rand_chacha 0.3.1",
+ "rsa",
  "serde",
  "serde_json",
  "sha2 0.10.9",

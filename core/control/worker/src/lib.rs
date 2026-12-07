@@ -17,6 +17,7 @@ pub mod durable;
 pub mod engine;
 pub mod enrollment;
 pub mod fleet;
+pub mod oidc;
 pub mod quota;
 pub mod receiver;
 pub mod resources;

@@ -169,6 +169,37 @@ pub fn event_env(executable: &mut serde_yaml::Value, input: &Input) -> Result<()
     Ok(())
 }
 
+pub const OIDC_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
+pub const OIDC_URL: &str = "https://oidc.commonty.org/token?v=1";
+
+/// A job given an OIDC grant (as the material ACTIONS_ID_TOKEN_REQUEST_TOKEN)
+/// gets GitHub's two variables in its own `env:`, so actions asking for a
+/// token find them (the engine keeps credential-named host variables from
+/// remote actions, and knows nothing of id-token; a wall). The value is our
+/// own expression over the secret, never event data.
+pub fn oidc_env(
+    executable: &mut serde_yaml::Value,
+    job: &str,
+    secrets: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if !secrets.contains_key(OIDC_TOKEN) {
+        return Ok(());
+    }
+    let job = executable
+        .get_mut("jobs")
+        .and_then(|j| j.get_mut(job))
+        .and_then(serde_yaml::Value::as_mapping_mut)
+        .ok_or("the job is not a mapping")?;
+    let key = serde_yaml::Value::String("env".into());
+    if !job.get(&key).is_some_and(serde_yaml::Value::is_mapping) {
+        job.insert(key.clone(), serde_yaml::Value::Mapping(Default::default()));
+    }
+    let env = job.get_mut(&key).and_then(serde_yaml::Value::as_mapping_mut).ok_or("job env")?;
+    env.insert("ACTIONS_ID_TOKEN_REQUEST_URL".into(), OIDC_URL.into());
+    env.insert(OIDC_TOKEN.into(), format!("${{{{ secrets.{OIDC_TOKEN} }}}}").into());
+    Ok(())
+}
+
 /// An event value that cannot start or end an expression: only these go
 /// into the evaluated workflow `env:`. The engine evaluates `${{ }}` in a
 /// workflow's env values once, so a branch name or pull request title
@@ -297,6 +328,7 @@ pub fn run(
         .map_err(|e| e.to_string())?,
     );
     event_env(&mut executable, input)?;
+    oidc_env(&mut executable, &input.job_name, secrets)?;
     let derived = workspace
         .parent()
         .ok_or("guest workspace parent")?
@@ -473,6 +505,19 @@ mod tests {
             .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
             .collect();
         assert_eq!(env["GITHUB_EVENT_PULL_REQUEST_TITLE"], "${{ secrets.X }}");
+    }
+
+    #[test]
+    fn oidc_variables_only_with_a_grant() {
+        let mut doc: serde_yaml::Value = serde_yaml::from_str("jobs: {deploy: {steps: []}}").unwrap();
+        oidc_env(&mut doc, "deploy", &BTreeMap::new()).unwrap();
+        assert!(doc["jobs"]["deploy"].get("env").is_none());
+        let mut secrets = BTreeMap::new();
+        secrets.insert(OIDC_TOKEN.to_string(), "grant".to_string());
+        oidc_env(&mut doc, "deploy", &secrets).unwrap();
+        let env = &doc["jobs"]["deploy"]["env"];
+        assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], serde_yaml::Value::String(OIDC_URL.into()));
+        assert_eq!(env[OIDC_TOKEN], serde_yaml::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
     }
 
     #[test]

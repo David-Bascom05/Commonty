@@ -43,7 +43,35 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             .fetch_with_request(routed)
             .await;
     }
-    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" {
+    // the OIDC issuer for CI jobs (oidc.rs): discovery and keys answered
+    // here, tokens by the Durable Object, which holds the names log
+    if host == "oidc.commonty.org" {
+        let mut headers = Headers::new();
+        headers.set("cache-control", "public, max-age=300")?;
+        return match (req.method(), req.path().as_str()) {
+            (Method::Get, "/.well-known/openid-configuration") => {
+                Ok(Response::from_json(&crate::oidc::discovery())?.with_headers(headers))
+            }
+            (Method::Get, "/.well-known/jwks") => {
+                let issuer = crate::oidc::Issuer::from_secret(&env.secret("OIDC_KEY")?.to_string())
+                    .map_err(fault)?;
+                Ok(Response::from_json(&issuer.jwks())?.with_headers(headers))
+            }
+            (Method::Get, "/token") => {
+                let mut url = req.url()?;
+                url.set_path("/v2/oidc/token");
+                let mut init = RequestInit::new();
+                init.with_method(Method::Get).with_headers(req.headers().clone());
+                let routed = Request::new_with_init(url.as_str(), &init)?;
+                env.durable_object("CONTROLLER")?
+                    .get_by_name("fleet")?
+                    .fetch_with_request(routed)
+                    .await
+            }
+            _ => Response::error("not found", 404),
+        };
+    }
+    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" || req.path() == "/v2/oidc/token" {
         return Response::error("not found", 404);
     }
     env.durable_object("CONTROLLER")?
@@ -265,6 +293,33 @@ impl Controller {
         }
         *self.accounts.borrow_mut() = Some(cache);
         Ok((state, count))
+    }
+    /// A job's OIDC token (oidc.rs): GitHub's request shape, the grant as
+    /// the bearer token and `audience` in the query; GitHub's answer shape.
+    async fn oidc_token(&self, req: &Request) -> Result<Response> {
+        let bearer = req.headers().get("authorization")?.unwrap_or_default();
+        let Some(text) = bearer.strip_prefix("Bearer ").or_else(|| bearer.strip_prefix("bearer ")) else {
+            return Response::error("a grant is needed", 401);
+        };
+        let grant = match crate::oidc::Grant::decode(text) {
+            Ok(g) => g,
+            Err(_) => return Response::error("invalid grant", 401),
+        };
+        let audience = req
+            .url()?
+            .query_pairs()
+            .find(|(k, _)| k == "audience")
+            .map(|(_, v)| v.into_owned());
+        let now = Date::now().as_millis() / 1000;
+        let (accounts, _) = self.accounts().await?;
+        if let Err(e) = crate::oidc::verify(&grant, &accounts, now) {
+            return Response::error(e, 403);
+        }
+        let issuer = crate::oidc::Issuer::from_secret(&self.env.secret("OIDC_KEY")?.to_string()).map_err(fault)?;
+        match issuer.token(&grant, audience.as_deref(), now) {
+            Ok(value) => Response::from_json(&serde_json::json!({ "count": 1, "value": value })),
+            Err(e) => Response::error(e, 400),
+        }
     }
     async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
         let config = self.config()?;
@@ -565,6 +620,9 @@ impl DurableObject for Controller {
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         if req.path().starts_with("/v2/route/") {
             return self.route(req).await;
+        }
+        if req.path() == "/v2/oidc/token" && req.method() == Method::Get {
+            return self.oidc_token(&req).await;
         }
         if req.path() == "/v2/connect" && req.method() == Method::Get {
             let auth = req

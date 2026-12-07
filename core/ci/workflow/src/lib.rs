@@ -7,9 +7,10 @@ pub mod context;
 pub mod cron;
 pub mod event;
 pub mod glob;
+pub mod secrets;
 pub mod workflow;
 
-use commonty_ci_core::trigger::{decide, TriggerDecision, Request, SecretMode};
+use commonty_ci_core::trigger::{decide, Request, RunsOn, SecretMode, Secrets, TriggerDecision};
 use commonty_ci_core::Visibility;
 use context::{Context, Run};
 use event::{Event, Repo};
@@ -67,6 +68,16 @@ pub fn workflow_paths(folder: &str, paths: &[String]) -> Vec<String> {
 
 pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+/// Until a step can be handed to the owner's hardware mid-job (the broker),
+/// a brokered job runs whole on the owner's hardware: the secret still never
+/// leaves it, the job just does not use other boxes.
+pub fn brokered_home(d: TriggerDecision) -> TriggerDecision {
+    match d {
+        TriggerDecision::Run(_, Secrets::Broker) => TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::Broker),
+        other => other,
+    }
 }
 
 /// Who caused the event, as the trigger rules need it.
@@ -159,7 +170,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
                 environment: job.environment.clone(),
                 reusable: job.reusable.clone(),
                 oidc: job.oidc,
-                decision: decide(request),
+                decision: brokered_home(decide(request)),
                 context: context::context(facts.repo, &w, event, &run),
             });
         }
@@ -170,7 +181,6 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_ci_core::trigger::{RunsOn, Secrets};
 
     fn repo(public: bool) -> Repo {
         Repo { owner: "david".into(), name: "tool".into(), default_branch: "main".into(), public }

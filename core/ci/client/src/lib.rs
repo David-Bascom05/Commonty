@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod blob;
+pub mod oidc;
 pub mod start;
 pub mod transport;
 
