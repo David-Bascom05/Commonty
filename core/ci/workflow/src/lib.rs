@@ -177,7 +177,6 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
 
 #[cfg(test)]
 mod tests {
-    use commonty_ci_core::trigger::{RunsOn, Secrets};
     use super::*;
     use commonty_ci_core::trigger::{RunsOn, Secrets};
 
