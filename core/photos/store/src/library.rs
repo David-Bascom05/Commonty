@@ -49,6 +49,17 @@ pub struct Upload {
     pub bytes: Vec<u8>,
     pub from: Option<String>,
     pub modified: i64,
+    // what an import's source kept for it, over what the file itself says
+    pub given: Given,
+}
+
+/// An import's own record of a photo (Ente's, a Takeout sidecar's).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Given {
+    pub taken: Option<i64>,
+    pub place: Option<(f64, f64)>,
+    pub caption: Option<String>,
+    pub favourite: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -236,11 +247,14 @@ impl Photos {
                 .unwrap_or((m.details.width.unwrap_or(0), m.details.height.unwrap_or(0)));
             let media = match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
             let item = Item {
-                id, fp: m.fp, content, taken: m.details.taken.unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
+                id, fp: m.fp, content, taken: up.given.taken.or(m.details.taken).unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
                 bytes, width, height, media, duration_ms: 0, name: up.name.clone(),
                 kind: format!("{:?}", m.kind).to_lowercase(), camera: m.details.camera.clone(),
-                place: match (m.details.lat, m.details.lon) { (Some(lat), Some(lon)) => Some(core::Place { lat, lon }), _ => None },
-                caption: None, screenshot: up.name.to_lowercase().contains("screenshot"), favourite: false, hidden: false, trashed: None, edits: None,
+                place: match (up.given.place, m.details.lat, m.details.lon) {
+                    (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
+                    _ => None,
+                },
+                caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
                 from: up.from.clone(), changed: now,
             };
             let month = month_of(&item);
@@ -422,6 +436,15 @@ impl Photos {
             None => b.delete(&album_name(album))?,
         }
         self.save()
+    }
+
+    /// The album of this name, made when there is none: an import's albums
+    /// join those already here by name.
+    pub fn album_named(&mut self, b: &dyn Blobs, name: &str, now: i64) -> Result<String, String> {
+        if let Some((id, _)) = self.lib.albums.iter().find(|(_, a)| a.name == name) { return Ok(id.clone()); }
+        let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+        self.album(b, &id, |l| l.album_new(&id, name, now))?;
+        Ok(id)
     }
 
     pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String> {

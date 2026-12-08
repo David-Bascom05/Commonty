@@ -147,7 +147,7 @@ impl Device {
         self.photos_unlocked()?;
         let p = photos(self)?;
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
-        let ups = files.into_iter().map(|(name, bytes, modified)| Upload { name, bytes, from: Some("added".into()), modified }).collect();
+        let ups = files.into_iter().map(|(name, bytes, modified)| Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() }).collect();
         let added = lib.add(&Store(self), ups, crate::device::now() as i64)?;
         Ok(json!(added.iter().map(|a| match a {
             commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),

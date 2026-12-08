@@ -20,7 +20,7 @@ fn jpeg(seed: u32) -> Vec<u8> {
     jpeg_encoder::Encoder::new(&mut out, 85).encode(img.as_raw(), 640, 480, jpeg_encoder::ColorType::Rgb).unwrap();
     out
 }
-fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name.into(), bytes, from: Some("test".into()), modified } }
+fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name.into(), bytes, from: Some("test".into()), modified, given: Given::default() } }
 fn device(dir: &Path) -> Photos { Photos::open(dir, [3; 32], [9; 32]).unwrap() }
 fn ids(a: &[Added]) -> Vec<[u8; 32]> { a.iter().map(|x| match x { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() }
 const T: i64 = 1_700_000_000;
@@ -263,4 +263,22 @@ fn a_pass_that_fails_is_tried_again() {
     assert!(p.weekly(&b, T + 1).is_err());
     b.1.store(false, std::sync::atomic::Ordering::SeqCst);
     assert!(p.weekly(&b, T + 2).unwrap().is_some());
+}
+
+#[test]
+fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let given = Given { taken: Some(T - 5000), place: Some((1.5, 2.5)), caption: Some("a day".into()), favourite: true };
+    let a = ids(&p.add(&b, vec![Upload { given, ..up("a.jpg", jpeg(1), T) }, up("b.jpg", jpeg(2), T)], T).unwrap());
+    let one = p.library().get(&a[0]).unwrap();
+    assert_eq!((one.taken, one.caption.as_deref(), one.favourite), (T - 5000, Some("a day"), true));
+    assert_eq!(one.place.as_ref().map(|pl| (pl.lat, pl.lon)), Some((1.5, 2.5)));
+    let two = p.library().get(&a[1]).unwrap();
+    assert_eq!((two.taken, two.caption.as_deref(), two.favourite, two.place.is_none()), (T, None, false, true));
+    let trip = p.album_named(&b, "Trip", T).unwrap();
+    assert_eq!(p.album_named(&b, "Trip", T + 1).unwrap(), trip, "the same name is the same album");
+    p.album(&b, &trip, |l| l.album_add(&trip, &a)).unwrap();
+    assert_eq!(p.library().albums[&trip].items.len(), 2);
 }
