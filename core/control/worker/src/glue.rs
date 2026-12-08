@@ -29,19 +29,7 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok())
         .and_then(|d| d.sites.get(&host).copied());
     if let Some(service) = site {
-        let mut url = req.url()?;
-        url.set_path(&format!("/v2/route/{service}{}", url.path()));
-        let mut init = RequestInit::new();
-        init.with_method(req.method()).with_headers(req.headers().clone());
-        if !matches!(req.method(), Method::Get | Method::Head) {
-            init.with_body(req.inner().body().map(Into::into));
-        }
-        let routed = Request::new_with_init(url.as_str(), &init)?;
-        return env
-            .durable_object("CONTROLLER")?
-            .get_by_name("fleet")?
-            .fetch_with_request(routed)
-            .await;
+        return route_site(req, &env, service).await;
     }
     // the OIDC issuer for CI jobs (oidc.rs): discovery and keys answered
     // here, tokens by the Durable Object, which holds the names log
@@ -75,7 +63,14 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             _ => Response::error("not found", 404),
         };
     }
-    if !req.path().starts_with("/v2/") || req.path() == "/v2/maintenance" || req.path().starts_with("/v2/oidc/") {
+    // internal paths: only this Worker reaches them (the watchdog, the OIDC
+    // issuer, site routing, whose visit counts are demand)
+    if !req.path().starts_with("/v2/")
+        || req.path() == "/v2/maintenance"
+        || req.path().starts_with("/v2/oidc/")
+        || req.path().starts_with("/v2/routes/")
+        || req.path().starts_with("/v2/route/")
+    {
         return Response::error("not found", 404);
     }
     env.durable_object("CONTROLLER")?
@@ -83,6 +78,109 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .fetch_with_request(req)
         .await
 }
+/// What the Worker keeps of a public site's ready instances, a minute at a
+/// time, so a visitor never costs a Durable Object request (the free plan's
+/// daily requests ran out on 2026-12-08 under a stale runner polling
+/// git.<domain> once a second): the instances, and visits not yet reported
+struct Routes {
+    at: u64,
+    list: Vec<(bool, String)>,
+    readiness: crate::contracts::Readiness,
+    unreported: u64,
+}
+thread_local! {
+    static ROUTES: std::cell::RefCell<std::collections::BTreeMap<u64, Routes>> = Default::default();
+}
+/// How long the Worker routes from what it has before asking again
+const ROUTES_SECONDS: u64 = 60;
+
+async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Response> {
+    let now = Date::now().as_millis() / 1000;
+    let stale = ROUTES.with(|r| r.borrow().get(&service).is_none_or(|x| now >= x.at.saturating_add(ROUTES_SECONDS)));
+    if stale {
+        let served = ROUTES.with(|r| r.borrow().get(&service).map_or(0, |x| x.unreported));
+        let asked = env
+            .durable_object("CONTROLLER")?
+            .get_by_name("fleet")?
+            .fetch_with_str(&format!("https://internal/v2/routes/{service}?served={served}"))
+            .await;
+        match asked {
+            Ok(mut r) if r.status_code() == 200 => {
+                #[derive(serde::Deserialize)]
+                struct Answer {
+                    list: Vec<(bool, String)>,
+                    readiness: crate::contracts::Readiness,
+                }
+                let a: Answer = r.json().await?;
+                ROUTES.with(|m| {
+                    m.borrow_mut().insert(service, Routes { at: now, list: a.list, readiness: a.readiness, unreported: 0 });
+                });
+            }
+            Ok(r) if r.status_code() == 404 => return Response::error("no public route", 404),
+            // the controller away: route from what is kept, a while longer
+            _ => {
+                let kept = ROUTES.with(|m| m.borrow().contains_key(&service));
+                if !kept {
+                    return Response::error("no ready service endpoint", 503);
+                }
+            }
+        }
+    }
+    let (mut candidates, readiness) = ROUTES.with(|m| {
+        let mut m = m.borrow_mut();
+        let r = m.get_mut(&service).expect("routes kept above");
+        r.unreported = r.unreported.saturating_add(1).min(100_000);
+        (r.list.clone(), r.readiness.clone())
+    });
+    let ready = candidates.iter().filter(|c| c.0).count();
+    if ready > 1 {
+        let turn = (Date::now().as_millis() as usize) % ready;
+        candidates[..ready].rotate_left(turn);
+    }
+    let suffix = incoming.path().trim_start_matches('/').to_string();
+    let method = incoming.method();
+    let safe_retry = matches!(method, Method::Get | Method::Head);
+    let body = if safe_retry {
+        None
+    } else {
+        let mut stream = incoming.stream()?;
+        let mut bytes = Vec::new();
+        while let Some(part) = stream.next().await {
+            let part = part?;
+            if part.len() > (1024 * 1024_usize).saturating_sub(bytes.len()) {
+                return Response::error("route body too large", 413);
+            }
+            bytes.extend_from_slice(&part);
+        }
+        Some(worker::js_sys::Uint8Array::from(bytes.as_slice()).into())
+    };
+    let query = incoming.url()?.query().map(|q| format!("?{q}")).unwrap_or_default();
+    for (ready, origin) in candidates {
+        if !ready && !probe(&origin, &readiness).await {
+            continue;
+        }
+        let headers = Headers::new();
+        for (name, value) in incoming.headers().entries() {
+            if !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "host" | "connection" | "upgrade" | "cf-access-client-id" | "cf-access-client-secret" | "x-commonty-auth"
+            ) {
+                headers.set(&name, &value)?;
+            }
+        }
+        let mut init = RequestInit::new();
+        init.with_method(method.clone()).with_headers(headers).with_body(body.clone()).with_redirect(RequestRedirect::Manual);
+        let request = Request::new_with_init(&format!("{origin}/{suffix}{query}"), &init)?;
+        match bounded_fetch(request, 15).await {
+            Ok(response) if response.status_code() < 500 || !safe_retry => return Ok(response),
+            Ok(_) | Err(_) if safe_retry => {}
+            Err(_) => return Response::error("origin outcome unknown; request was not retried", 502),
+            Ok(response) => return Ok(response),
+        }
+    }
+    Response::error("no ready service endpoint", 503)
+}
+
 /// Belt and braces: re-runs the Durable Object's alarm every five minutes in
 /// case its own alarm retries ran out.
 #[event(scheduled)]
@@ -648,6 +746,40 @@ impl Controller {
             .map_err(fault)?;
         self.save(&current)
     }
+    /// A public site's instances for the Worker to route by, a minute at a
+    /// time, with the visits it routed since it last asked (demand)
+    fn routes(&self, service: &str, req: &Request) -> Result<Response> {
+        let service: u64 = service.parse().map_err(fault)?;
+        let served: u64 = req
+            .url()?
+            .query_pairs()
+            .find(|(k, _)| k == "served")
+            .and_then(|(_, v)| v.parse().ok())
+            .unwrap_or(0)
+            .min(100_000);
+        let config = self.config()?;
+        let engine = self.load(&config, Date::now().as_millis() / 1000)?;
+        let Some(s) = engine.state.services.get(&service) else {
+            return Response::error("unknown service", 404);
+        };
+        if s.contract.mode == crate::contracts::Mode::Job || s.contract.data == crate::contracts::DataClass::OwnerHardware {
+            return Response::error("no public route", 404);
+        }
+        if s.contract.scaling.trusted_ingress {
+            let mut traffic = self.traffic.borrow_mut();
+            let n = traffic.entry(service).or_insert(0);
+            *n = n.saturating_add(served).min(100_000);
+        }
+        let mut list: Vec<(bool, String)> = engine
+            .state
+            .assignments
+            .values()
+            .filter(|a| a.service == service && a.desired && a.applied)
+            .filter_map(|a| engine.state.nodes.get(&a.box_id).and_then(|n| n.origins.get(&service)).map(|o| (a.ready, o.clone())))
+            .collect();
+        list.sort_by_key(|c| !c.0);
+        Response::from_json(&serde_json::json!({ "list": list, "readiness": s.contract.readiness }))
+    }
     async fn route(&self, mut incoming: Request) -> Result<Response> {
         let path = incoming.path();
         let tail = path
@@ -906,6 +1038,9 @@ impl DurableObject for Controller {
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         if req.path().starts_with("/v2/route/") {
             return self.route(req).await;
+        }
+        if let Some(service) = req.path().strip_prefix("/v2/routes/") {
+            return self.routes(service, &req);
         }
         if req.path() == "/v2/oidc/token" && req.method() == Method::Get {
             return self.oidc_token(&req).await;

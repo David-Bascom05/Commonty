@@ -238,6 +238,14 @@ writes its last values (`an_idle_alarm_writes_no_box_record`). Before this
 every alarm rewrote every box's record: 2,880 N rows, past the free limit at
 35 boxes. Rows read ~2,880 (N + 30), 5 million at N ~ 1,700.
 
+Public sites (git.<domain>) cost about one Durable Object request a minute
+per Worker isolate, not one per visit: the Worker keeps the ready instances
+for 60 seconds and reports the visits routed since as demand. Until
+2026-12-08 every visit was a Durable Object request, and a stale
+forgejo-runner on the house network polling the old Forgejo's Actions API
+once a second ran the free plan's 100,000 a day out by evening: everything
+on the controller answered 500 until the daily reset.
+
 A box past `REPORTS_PER_MINUTE` (20) durable reports a minute is refused
 (429 `report-budget`, its socket closed) for the rest of the minute; its
 assignments stand and no other box is slowed. A reconnect storm of 200
