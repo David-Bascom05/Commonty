@@ -92,6 +92,15 @@ pub fn decide_from(stranger: bool, approved: bool, home: bool, uses_secrets: boo
     }
 }
 
+/// An approval lets a stranger's revision run only when it approved exactly
+/// that content: an approving review of the revision by someone with Write,
+/// the revision's content (head, base and patch) the same as when it was
+/// first seen, and no other content ever posted under its number. A stranger
+/// who changes the code after the approval has an unapproved revision.
+pub fn approval_holds(approved_review: bool, same_content: bool, never_replaced: bool) -> bool {
+    approved_review && same_content && never_replaced
+}
+
 pub fn decide(r: Request) -> TriggerDecision {
     decide_from(outsider(r), r.approved, home(r), r.uses_secrets, r.mode)
 }

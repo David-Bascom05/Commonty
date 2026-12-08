@@ -739,7 +739,7 @@ impl Device {
         for spec in queue.list().into_iter().filter(goes_public) {
             let Some(input) = public_input(&spec) else { continue };
             // gone private, or its commit no longer on a tip: not sent
-            if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.source.is_none()))? {
+            if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)))? {
                 eprintln!("public job {}: the repository is not public now, or the commit is gone; not sent", spec.job_name);
                 queue.take(&spec.job)?;
                 continue;
@@ -799,7 +799,7 @@ impl Device {
         // checked again before anything more goes out: gone private since,
         // the job is cancelled and dropped
         let local = crate::git::local(&self.dir.join("git"), me);
-        if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.source.is_none()))? {
+        if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork)))? {
             let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
             eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);
             return Ok(true);

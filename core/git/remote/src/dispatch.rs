@@ -60,6 +60,9 @@ pub struct JobSpec {
     /// space (hex) and repository
     #[serde(default)]
     pub source: Option<(String, String)>,
+    /// the pull request it is for
+    #[serde(default)]
+    pub pull: Option<u64>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -177,13 +180,14 @@ pub fn allowance_left(app_dir: &Path, now: u64) -> bool {
 /// Whether a public job may still go to anyone's box: its repository public
 /// now (it may have gone private since the job was queued), and its commit
 /// reachable from the repository's tips as they are now
-/// (`on_tip` false: a fork's pull request, whose commit is on the fork's tips,
-/// which the box checks; here it need only be fetched)
 pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str) -> Result<bool, String> {
-    sendable_from(c, local, repo, commit, true)
+    sendable_from(c, local, repo, commit, None)
 }
 
-pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str, on_tip: bool) -> Result<bool, String> {
+/// The same for a job of a fork's pull request (`fork_pull`): the repository
+/// public now, and the commit exactly the fork branch's head as fetched for
+/// that pull request (pulls.rs); the box checks it is on the fork's tips
+pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str, fork_pull: Option<u64>) -> Result<bool, String> {
     if !commit.bytes().all(|b| b.is_ascii_hexdigit()) || commit.len() != 40 {
         return Ok(false);
     }
@@ -195,13 +199,13 @@ pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Lo
     if meta.is_none() || !public {
         return Ok(false);
     }
+    if let Some(n) = fork_pull {
+        return Ok(crate::pulls::fork_head_is(local, repo, n, commit));
+    }
     let (_, refs) = local.fill(c, repo)?;
     let git = Git::at(&local.bare(repo));
     if !git.has(commit) {
         return Ok(false);
-    }
-    if !on_tip {
-        return Ok(true);
     }
     for tip in refs.values() {
         if git.is_ancestor(commit, tip).unwrap_or(false) {
@@ -320,6 +324,7 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         actions: d.actions.cloned(),
         fork: event.fork,
         source: None,
+        pull: None,
     }
 }
 
