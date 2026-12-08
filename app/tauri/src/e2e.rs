@@ -43,8 +43,8 @@ impl Authenticator for Plugged {
     fn enroll(&self, user: &[u8], name: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
         self.0.enroll(user, name, salt, pin)
     }
-    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
-        self.0.unlock(salt, pin)
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.unlock_at(rp, salt, pin)
     }
 }
 
@@ -262,6 +262,38 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     desk.sign_in(&SignIn::SecurityKey { name: "ann".into(), pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
         .unwrap();
     assert_eq!(desk.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+
+    // a key made before keys moved to their own host: signed in with once at
+    // the old relying party, made again at the new one, the old way's
+    // removal asked
+    w.key.age_to_legacy();
+    let old_way = {
+        let s = commonty_accounts::ways::salt(&w.owner, commonty_accounts_core::signin::SECURITY_KEY);
+        let out = w.key.unlock_at(commonty_app_authn::LEGACY_RP_ID, &s, Some("2468")).unwrap();
+        let secret = commonty_accounts::ways::way_secret(commonty_accounts_core::signin::SECURITY_KEY, out.secret.as_ref());
+        commonty_storage::keys::FileDeviceKey::from_secret(*secret).public()
+    };
+    let den = w.device("den");
+    let moved = den
+        .sign_in(&SignIn::SecurityKey { name: "ann".into(), pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
+        .unwrap();
+    assert!(moved.done);
+    assert!(moved.pending.as_deref().unwrap_or_default().contains("now belongs"), "{moved:?}");
+    assert_eq!(w.key.rps().last().map(String::as_str), Some(commonty_app_authn::RP_ID));
+    {
+        let st = service.lock().unwrap().state().clone();
+        let ann = st.account_named("ann").unwrap();
+        let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
+        let a = &st.signin.accounts[i];
+        let gone = !commonty_accounts_core::signin::listed(&a.ways, &old_way);
+        assert!(gone || commonty_accounts_core::signin::pending_of(&a.pending, &old_way).is_some(), "the old way's removal is asked");
+    }
+    // the key signs in at its new host from now on
+    let attic = w.device("attic");
+    let plain = attic
+        .sign_in(&SignIn::SecurityKey { name: "ann".into(), pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
+        .unwrap();
+    assert!(plain.done && plain.pending.is_none(), "{plain:?}");
 
     // a password: weak ones refused; then a new device signs in with it
     let weak = phone.manage(&Manage::SetPassword { password: Zeroizing::new("password1234".into()), pin: pin() });

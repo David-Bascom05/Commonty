@@ -170,7 +170,7 @@ Not yet:
 - Scanning a new device's QR code with the camera on computers: there the
   approving device types the code.
 - Security keys and passkeys on real hardware (stand-in key in the tests).
-  On Android, commonty.org names the app's APK key for passkeys
+  On Android, id.commonty.org names the app's APK key for passkeys
   (`/.well-known/assetlinks.json`, served by `workers/assetlinks`).
 - The download page on commonty.org.
 - Showing a box that is away.

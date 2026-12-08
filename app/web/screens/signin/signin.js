@@ -47,6 +47,7 @@ function pinField(id = "signin-pin") {
 
 async function signedIn(s) {
   if (s.fingerprint) toast(`Approved. Both screens show ${s.fingerprint}`, "long");
+  if (s.pending) toast(s.pending, "long");
   await refresh();
 }
 
