@@ -34,7 +34,7 @@ path=$(jq -r .path /etc/commonty-ci/guest.json)
 root=/var/lib/commonty-ci
 growpart /dev/vda 1 || true; resize2fs "$(findmnt -no SOURCE /)" || true
 while read -r repo workflow job; do
-  rm -rf $root; mkdir -p $root/artifacts
+  cd /; rm -rf $root; mkdir -p $root/artifacts
   git clone -q --depth 50 "https://github.com/$repo" $root/workspace
   cd $root/workspace
   start=$(date +%s)
