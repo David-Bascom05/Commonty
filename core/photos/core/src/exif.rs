@@ -53,8 +53,8 @@ impl T<'_> {
         (0..usize::from(n).min(512)).filter_map(|k| {
             let e = at + 2 + k * 12;
             let (tag, kind, count) = (self.u16(e)?, self.u16(e + 2)?, self.u32(e + 4)?);
-            let width = match kind { 1 | 2 | 7 => 1, 3 => 2, 4 | 9 => 4, 5 | 10 => 8, _ => return None };
-            let place = if width * count as usize <= 4 { e + 8 } else { self.u32(e + 8)? as usize };
+            let width: usize = match kind { 1 | 2 | 7 => 1, 3 => 2, 4 | 9 => 4, 5 | 10 => 8, _ => return None };
+            let place = if width.checked_mul(count as usize)? <= 4 { e + 8 } else { self.u32(e + 8)? as usize };
             Some((tag, kind, count, place))
         }).collect()
     }
