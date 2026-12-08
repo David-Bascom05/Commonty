@@ -647,7 +647,7 @@ const RESEND_SECONDS: u64 = 150;
 const GIVE_UP_SECONDS: u64 = 86_400;
 
 fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Input> {
-    use commonty_ci_client::{Architecture, Input, Network, Os, Target};
+    use commonty_ci_client::{Architecture, Input, Os, Target};
     Some(Input {
         version: 1,
         job: String::new(),
