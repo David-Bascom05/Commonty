@@ -4955,6 +4955,10 @@ rec {
         libName = "commonty_git";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -4995,6 +4999,10 @@ rec {
             packageId = "ed25519-dalek";
           }
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "gix";
             packageId = "gix";
             usesDefaultFeatures = false;
@@ -5016,8 +5024,21 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha1";
+            packageId = "sha1";
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "toml";
+            packageId = "toml";
           }
           {
             name = "ureq";
@@ -5159,6 +5180,11 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            usesDefaultFeatures = false;
           }
           {
             name = "tempfile";

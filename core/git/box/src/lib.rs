@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod http;
+pub mod registry;
 pub mod names;
 pub mod scan;
 pub mod talk;

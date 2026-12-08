@@ -206,6 +206,42 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             crate::releases::delete(c, &repo, &tag, &fresh)?;
             Ok(Reply::Json(Value::Null))
         }),
+        Request::GitPackages { repo } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            let all = crate::packages::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitPackagePublish { repo, kind, file, size, name, tag } => {
+            let path = input.ok_or("no bytes came")?;
+            if std::fs::metadata(path).map(|m| m.len()).ok() != Some(size) {
+                return Err("the file is not the size it said".into());
+            }
+            run(with, |c| {
+                let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+                let opts = crate::packages::Options { name: name.clone(), tag: tag.clone(), file: Some(file.clone()) };
+                let p = crate::packages::publish(c, &repo, &kind, path, &opts, crate::repo::now(), &fresh)?;
+                Ok(Reply::Json(serde_json::to_value(&p).map_err(|e| e.to_string())?))
+            })
+        }
+        Request::GitPackageDownload { repo, kind, name, version, file } => {
+            let dest = scratch(local, "package")?;
+            let r = run(with, |c| crate::packages::file(c, &repo, &kind, &name, &version, &file, &dest));
+            let size = match r {
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e);
+                }
+            };
+            Ok(Reply::Then(json!({ "size": size }), vec![reading(dest)?]))
+        }
+        Request::GitPackageDelete { repo, kind, name, version } => run(with, |c| {
+            let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
+            crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;
+            Ok(Reply::Json(Value::Null))
+        }),
         Request::GitCaches { repo } => run(with, |c| {
             let all = crate::caches::list(c, &repo)?;
             Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))

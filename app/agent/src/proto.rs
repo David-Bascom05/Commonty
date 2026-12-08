@@ -135,6 +135,30 @@ pub enum Request {
     /// a release and the files nothing else names, gone (the tag stays)
     #[serde(rename = "git.releaseDelete")]
     GitReleaseDelete { repo: String, tag: String },
+    /// the repository's packages, every version (docs/design/ci.md, Packages)
+    #[serde(rename = "git.packages")]
+    GitPackages { repo: String },
+    /// a package file published into the repository: npm's tarball, a wheel
+    /// or sdist, a .crate, an OCI image layout's tar; its bytes follow
+    #[serde(rename = "git.packagePublish")]
+    GitPackagePublish {
+        repo: String,
+        kind: String,
+        /// the file's own name (a wheel's says what it is)
+        file: String,
+        size: u64,
+        /// an image's name and tag
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        tag: Option<String>,
+    },
+    /// one file of a package version; its bytes follow the answer
+    #[serde(rename = "git.packageDownload")]
+    GitPackageDownload { repo: String, kind: String, name: String, version: String, file: String },
+    /// a package version and the files nothing else names, gone
+    #[serde(rename = "git.packageDelete")]
+    GitPackageDelete { repo: String, kind: String, name: String, version: String },
     /// the repository's CI caches
     #[serde(rename = "git.caches")]
     GitCaches { repo: String },
@@ -228,6 +252,8 @@ pub enum Risk {
     /// a CI run with its log and artifacts
     DeleteRun { repo: String, run: String },
     DeleteRelease { repo: String, tag: String },
+    /// `registry`: npm, pypi, cargo or oci; one name may be in several
+    DeletePackage { repo: String, registry: String, name: String, version: String },
     /// `key`: one key's caches, or every cache
     DeleteCaches { repo: String, key: Option<String> },
     /// an action's pin moved to another commit: other code runs in the jobs
@@ -245,7 +271,7 @@ impl Risk {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
             | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
             | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. }
-            | Self::AddAction { repo, .. } => {
+            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
             _ => {},
@@ -267,6 +293,15 @@ impl Risk {
             Risk::DeleteRepo { repo } => format!("delete the repository {repo}"),
             Risk::DeleteRun { repo, run } => format!("delete the CI run {run} of {repo}, with its log and artifacts"),
             Risk::DeleteRelease { repo, tag } => format!("delete the release {tag} of {repo}, with its files"),
+            Risk::DeletePackage { repo, registry, name, version } => {
+                let kind = match registry.as_str() {
+                    "pypi" => "PyPI",
+                    "cargo" => "crate",
+                    "oci" => "container",
+                    _ => "npm",
+                };
+                format!("delete the {kind} package {name} {version} of {repo}, with its files")
+            }
             Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
             Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
             Risk::UpdateAction { repo, uses, to } => {
@@ -345,6 +380,14 @@ fn tag(t: &str) -> Result<(), String> {
     }
 }
 
+fn package_kind(k: &str) -> Result<(), String> {
+    if ["npm", "pypi", "cargo", "oci"].contains(&k) {
+        Ok(())
+    } else {
+        Err(format!("{k:?}: a package is npm, pypi, cargo or oci"))
+    }
+}
+
 // a release file's name: one plain part
 fn asset_name(s: &str) -> bool {
     plain(s, 255) && !s.contains(['/', '\\']) && s != "." && s != ".."
@@ -395,7 +438,8 @@ impl Request {
             | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
-            | GitActionAdd { .. } => Service::Git,
+            | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
+            | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
         }
@@ -424,6 +468,10 @@ impl Request {
             GitReleaseDownload { .. } => "git.releaseDownload",
             GitReleaseDelete { .. } => "git.releaseDelete",
             GitCaches { .. } => "git.caches",
+            GitPackages { .. } => "git.packages",
+            GitPackagePublish { .. } => "git.packagePublish",
+            GitPackageDownload { .. } => "git.packageDownload",
+            GitPackageDelete { .. } => "git.packageDelete",
             GitCacheDelete { .. } => "git.cacheDelete",
             GitActions { .. } => "git.actions",
             GitActionUpdates { .. } => "git.actionUpdates",
@@ -443,7 +491,8 @@ impl Request {
     pub fn input(&self) -> Option<u64> {
         match self {
             Request::GitAt { request, .. } => request.input(),
-            Request::GitPush { size, .. } | Request::GitLfsUpload { size, .. } | Request::FilesPut { size, .. } => {
+            Request::GitPush { size, .. } | Request::GitLfsUpload { size, .. } | Request::FilesPut { size, .. }
+            | Request::GitPackagePublish { size, .. } => {
                 Some(*size)
             }
             _ => None,
@@ -463,6 +512,9 @@ impl Request {
             Request::GitActionAdd { repo, uses } => Some(Risk::AddAction { repo: repo.clone(), uses: uses.clone() }),
             Request::GitActionUpdate { repo, uses, to } => {
                 Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
+            }
+            Request::GitPackageDelete { repo, kind, name, version } => {
+                Some(Risk::DeletePackage { repo: repo.clone(), registry: kind.clone(), name: name.clone(), version: version.clone() })
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
@@ -489,7 +541,7 @@ impl Request {
             GitRepos => Ok(()),
             GitList { repo: r } | GitPublic { repo: r } | GitDelete { repo: r } | GitPrivate { repo: r, .. }
             | GitRuns { repo: r } | GitReleases { repo: r } | GitCaches { repo: r } | GitActions { repo: r }
-            | GitActionUpdates { repo: r } => repo(r),
+            | GitActionUpdates { repo: r } | GitPackages { repo: r } => repo(r),
             GitActionUpdate { repo: r, uses: u, to } => {
                 repo(r)?;
                 action_uses(u)?;
@@ -501,6 +553,36 @@ impl Request {
             GitActionAdd { repo: r, uses: u } => {
                 repo(r)?;
                 action_uses(u)
+            }
+            GitPackagePublish { repo: r, kind, file, size, name, tag } => {
+                repo(r)?;
+                package_kind(kind)?;
+                if !asset_name(file) {
+                    return Err(format!("{file:?}: not a file's name"));
+                }
+                if name.as_deref().is_some_and(|n| !plain(n, 200)) || tag.as_deref().is_some_and(|t| !plain(t, 128)) {
+                    return Err("an image's name is at most 200 characters, its tag 128".into());
+                }
+                if *size > MOST_LFS {
+                    return Err("a package file is at most 5 GB".into());
+                }
+                Ok(())
+            }
+            GitPackageDownload { repo: r, kind, name: n, version, file } => {
+                repo(r)?;
+                package_kind(kind)?;
+                if !plain(n, 214) || !plain(version, 128) || !asset_name(file) {
+                    return Err("not a package version's file".into());
+                }
+                Ok(())
+            }
+            GitPackageDelete { repo: r, kind, name: n, version } => {
+                repo(r)?;
+                package_kind(kind)?;
+                if !plain(n, 214) || !plain(version, 128) {
+                    return Err("not a package version".into());
+                }
+                Ok(())
             }
             GitReleasePublish { repo: r, tag: t, name: n, notes, assets, .. } => {
                 repo(r)?;
@@ -712,6 +794,18 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Result<Request, String> {
         parse(v.to_string().as_bytes())
+    }
+
+    #[test]
+    fn deleting_a_package_names_its_kind() {
+        let del = |kind: &str| {
+            let r = p(json!({ "do": "git.packageDelete", "repo": "tool", "kind": kind, "name": "hello", "version": "1.0" })).unwrap();
+            r.risk().unwrap()
+        };
+        assert_eq!(del("npm").words(), "delete the npm package hello 1.0 of tool, with its files");
+        assert_eq!(del("pypi").words(), "delete the PyPI package hello 1.0 of tool, with its files");
+        assert_eq!(del("cargo").words(), "delete the crate package hello 1.0 of tool, with its files");
+        assert_eq!(del("oci").in_owner("ann").words(), "delete the container package hello 1.0 of ann/tool, with its files");
     }
 
     #[test]

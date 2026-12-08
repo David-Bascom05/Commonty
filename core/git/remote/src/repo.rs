@@ -705,7 +705,7 @@ pub fn move_to_with(
             // a public copy a box kept while it was away goes now
             let b = m.encode();
             let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions"]
+            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
                 .iter()
                 .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
                 .collect();
@@ -746,10 +746,14 @@ pub fn move_to_with(
         let (r, ro) = crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         let (k, ko) = crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         let (a, _) = crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
+        // packages too: they are read by the repository's readers
+        let (p, po) = crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, repo, key.as_ref())?;
         runs.extend(r);
         runs.extend(k);
         runs.extend(a);
+        runs.extend(p);
         run_objects.extend(ro);
+        run_objects.extend(po);
         // check records as they are (each names its repository and commit,
         // and is the runner's signature)
         for n in from.names("checks") {
@@ -1058,7 +1062,7 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions"] {
+        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages"] {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1100,6 +1104,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         crate::signed::for_move::<crate::releases::Release>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::caches::Cache>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
         crate::signed::for_move::<crate::actions::ActionLock>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
+        crate::signed::for_move::<crate::packages::Package>(from.as_mut(), &owner, repo, &signers, to, signer.as_ref())?,
     ] {
         renamed_records.extend(files);
         run_objects.extend(objects);

@@ -39,6 +39,7 @@ export const to = {
   settings: (o, r) => `/${enc(o)}/${enc(r)}/settings`,
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
+  packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
 };
 
 // an address as the screen it names
@@ -69,6 +70,7 @@ export function parse(href) {
     case "settings": return segs.length === 3 ? { view: "settings", ...base } : { view: "missing" };
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
+    case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
     default: return { view: "missing" };
   }
 }
@@ -209,7 +211,7 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages };
   const view = views[p.view];
   if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings"))) {
     problem("Not found", root);
@@ -441,6 +443,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "commits", label: "Commits", href: to.commits(p.owner, p.repo, p.ref) },
       { key: "branches", label: "Branches", href: to.branches(p.owner, p.repo) },
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
+      { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
@@ -1011,6 +1014,63 @@ function releases(p, host, root) {
   });
 }
 
+// Packages: npm, PyPI, cargo and container registries in the repository,
+// each package with its versions; published with `commonty git
+// package-publish`, read by stock clients from the site when public
+const KIND = { npm: "npm", pypi: "PyPI", cargo: "Cargo", oci: "Container" };
+function installLine(origin, p, pkg, v) {
+  const at = `${origin}/api/packages/${p.owner}/${p.repo}`;
+  switch (pkg.kind) {
+    case "npm": return `npm install ${pkg.name}@${v} --registry ${at}/npm/`;
+    case "pypi": return `pip install --index-url ${at}/pypi/simple/ ${pkg.name}==${v}`;
+    case "cargo": return `cargo add ${pkg.name}@${v} --registry ${p.owner}   # [registries.${p.owner}] index = "sparse+${at}/cargo/"`;
+    default: return `docker pull ${new URL(origin).host}/${p.owner}/${p.repo}/${pkg.name}:${v}`;
+  }
+}
+function packages(p, host, root) {
+  repoPage(p, host, root, "packages", (main, repo) => {
+    const mine = !host.web && !host.readOnly && p.owner === host.me();
+    let origin = "";
+    try { origin = new URL(httpsOf(p, repo)).origin; } catch { /* no site */ }
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Packages" })));
+    const list = el("div", { className: "rels" }, el("div", { className: "card" }, loading()));
+    main.append(list);
+    let all = [];
+    const save = async (v, f) => {
+      try { const r = await host.data.savePackage(p.repo, v.kind, v.name, v.version, f.name); host.toast(`Saved to ${r.path}`); }
+      catch (e) { host.fail(e); }
+    };
+    const draw = () => {
+      const groups = new Map();
+      for (const v of all) {
+        const k = `${v.kind} ${v.name}`;
+        if (!groups.has(k)) groups.set(k, { kind: v.kind, name: v.name, versions: [] });
+        groups.get(k).versions.push(v);
+      }
+      list.replaceChildren(...(groups.size ? [...groups.values()].map((pkg) => el("section", { className: "card rel" },
+        el("div", { className: "rel-head" },
+          el("h2", { className: "mono", text: pkg.name }),
+          el("c-badge", { text: KIND[pkg.kind] ?? pkg.kind }),
+          el("span", { className: "grow" })),
+        repo.public && origin ? el("code", { className: "install", text: installLine(origin, p, pkg, pkg.versions[0].version) }) : null,
+        el("div", { className: "assets" }, ...pkg.versions.map((v) => el("div", { className: "asset version" },
+          el("b", { className: "mono", text: v.version }),
+          el("span", { className: "when", text: ago(v.published) }),
+          el("span", { className: "files" }, ...(v.files ?? []).filter((f) => pkg.kind !== "oci").map((f) =>
+            f.url ? el("a", { href: f.url, download: f.name, text: f.name })
+              : mine ? el("button", { type: "button", className: "linkish", text: f.name, onclick: () => save(v, f) })
+                : el("span", { text: f.name }))),
+          el("span", { className: "grow" }),
+          el("span", { className: "size", text: size((v.files ?? []).reduce((n, f) => n + f.size, 0)) }),
+          mine ? askDelete("Delete", "version", async () => {
+            try { await host.data.deletePackage(p.repo, v.kind, v.name, v.version); all = all.filter((x) => x !== v); host.toast(`Deleted ${v.name} ${v.version}`); draw(); }
+            catch (e) { host.fail(e); }
+          }) : null))))) : [el("div", { className: "card" }, nothing("No packages yet"))]));
+    };
+    host.data.packages(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+  });
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
@@ -1099,6 +1159,7 @@ function publicData(get) {
     tags: (o, r) => get(`${R(o, r)}/tags`),
     runs: (o, r) => get(`${R(o, r)}/runs`).then((x) => x.runs ?? []),
     releases: (o, r) => get(`${R(o, r)}/releases`).then((x) => x.releases ?? []),
+    packages: (o, r) => get(`${R(o, r)}/packages`).then((x) => x.packages ?? []),
     userRepos: (o) => get(`users/${enc(o)}/repos`),
     recent: () => get("search/repos", { q: "" }).then(withFacets),
     searchRepos: (q, page) => get("search/repos", { q, page }).then(withFacets),
@@ -1164,6 +1225,9 @@ export function appData(call, me) {
     tags: (o, r) => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r)),
     runs: (o, r) => pick(o, () => call({ do: "runs", repo: r }), () => pub.runs(o, r)),
     releases: (o, r) => pick(o, () => call({ do: "releases", repo: r }), () => pub.releases(o, r)),
+    packages: (o, r) => pick(o, () => call({ do: "packages", repo: r }), () => pub.packages(o, r)),
+    deletePackage: (r, kind, name, version) => call({ do: "packageDelete", repo: r, kind, name, version }),
+    savePackage: (r, kind, name, version, file) => call({ do: "packageSave", repo: r, kind, name, version, file }),
     caches: (r) => call({ do: "caches", repo: r }),
     deleteRun: (r, run) => call({ do: "runDelete", repo: r, run }),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),

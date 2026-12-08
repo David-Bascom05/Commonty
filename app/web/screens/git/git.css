@@ -269,6 +269,11 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .rel .asset { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .git .rel .asset a, .git .rel .asset .linkish { color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
 .git .rel .size { color: var(--ink-2); }
+.git .rel .install { display: block; font: 13px var(--mono); background: var(--grey-bg); color: var(--ink); border-radius: var(--r-sm); padding: 8px 12px; overflow-x: auto; white-space: pre; user-select: all; }
+.git .rel .version { gap: 14px; }
+.git .rel .version .when { color: var(--ink-2); }
+.git .rel .version .files { display: flex; flex-wrap: wrap; gap: 10px; }
+.git .rel .version .files a, .git .rel .version .files .linkish { color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; font: 13px var(--mono); }
 .git .new-branch textarea { width: min(560px, 100%); font: inherit; }
 .git .new-branch .check { display: flex; align-items: center; gap: 8px; }
 

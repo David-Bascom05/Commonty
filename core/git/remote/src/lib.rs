@@ -17,6 +17,7 @@ pub mod gitcli;
 pub mod gixops;
 pub mod helper;
 pub mod lfs;
+pub mod packages;
 pub mod protect;
 pub mod record;
 pub mod releases;

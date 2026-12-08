@@ -19,6 +19,10 @@ commonty git releases <repo>
 commonty git release <repo> <tag> [--name <text>] [--notes <text>] [--draft] [--prerelease] [<file>...]
 commonty git release-download <repo> <tag> <file> [<to> | -]
 commonty git release-delete <repo> <tag>
+commonty git packages <repo>
+commonty git package-publish <repo> <npm | pypi | cargo | oci> <file> [--name <image>] [--tag <tag>]
+commonty git package-download <repo> <kind> <name> <version> <file> [<to> | -]
+commonty git package-delete <repo> <kind> <name> <version>
 commonty git caches <repo>
 commonty git cache-delete <repo> [<key>]   (every cache when no key is named)
 commonty git actions <repo>   (the actions its workflows use, pinned)
@@ -93,7 +97,7 @@ fn show_repo(m: &Value) -> String {
 
 fn git(args: &[String]) -> Result<(), String> {
     let what = args.first().map(String::as_str).ok_or(USAGE)?;
-    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes"])?;
+    let (plain, named) = flags(&args[1..], &["description", "topics", "default-branch", "name", "notes", "tag"])?;
     let req = match what {
         "releases" => return releases(&repo_arg(&plain)?),
         "release" => return release(&plain, &named),
@@ -101,6 +105,18 @@ fn git(args: &[String]) -> Result<(), String> {
         "release-delete" => match plain.as_slice() {
             [r, tag] => Request::GitReleaseDelete { repo: repo_arg(std::slice::from_ref(r))?, tag: tag.clone() },
             _ => return Err("git release-delete <repo> <tag>".into()),
+        },
+        "packages" => return packages(&repo_arg(&plain)?),
+        "package-publish" => return package_publish(&plain, &named),
+        "package-download" => return package_download(&plain),
+        "package-delete" => match plain.as_slice() {
+            [r, kind, name, version] => Request::GitPackageDelete {
+                repo: repo_arg(std::slice::from_ref(r))?,
+                kind: kind.clone(),
+                name: name.clone(),
+                version: version.clone(),
+            },
+            _ => return Err("git package-delete <repo> <kind> <name> <version>".into()),
         },
         "caches" => return caches(&repo_arg(&plain)?),
         "cache-delete" => match plain.as_slice() {
@@ -235,6 +251,63 @@ fn release(plain: &[String], named: &std::collections::BTreeMap<String, String>)
     Ok(())
 }
 
+// a repository's packages, newest first: kind, name, version, then each file
+fn packages(repo: &str) -> Result<(), String> {
+    let req = Request::GitPackages { repo: repo.to_string() };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    for p in v.as_array().into_iter().flatten() {
+        println!(
+            "{}  {}  {}  {}",
+            safe(p["kind"].as_str().unwrap_or("")),
+            safe(p["name"].as_str().unwrap_or("")),
+            safe(p["version"].as_str().unwrap_or("")),
+            when(p["published"].as_u64().unwrap_or(0)),
+        );
+        for f in p["files"].as_array().into_iter().flatten() {
+            println!("    {:>12}  {}", f["size"].as_u64().unwrap_or(0), safe(f["name"].as_str().unwrap_or("")));
+        }
+    }
+    Ok(())
+}
+
+// the file's bytes follow the request; the app works out what it is
+fn package_publish(plain: &[String], named: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    let [r, kind, file] = plain else {
+        return Err("git package-publish <repo> <npm | pypi | cargo | oci> <file> [--name <image>] [--tag <tag>]".into());
+    };
+    let mut f = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+    let size = f.metadata().map_err(|e| format!("{file}: {e}"))?.len();
+    let req = Request::GitPackagePublish {
+        repo: repo_arg(std::slice::from_ref(r))?,
+        kind: kind.clone(),
+        file: std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        size,
+        name: named.get("name").cloned(),
+        tag: named.get("tag").cloned(),
+    };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call_with(&req, &mut f)?;
+    println!("{} {} {}", safe(v["kind"].as_str().unwrap_or("")), safe(v["name"].as_str().unwrap_or("")), safe(v["version"].as_str().unwrap_or("")));
+    Ok(())
+}
+
+fn package_download(plain: &[String]) -> Result<(), String> {
+    let (r, kind, name, version, file, to) = match plain {
+        [r, k, n, v, f] => (r, k, n, v, f, f.clone()),
+        [r, k, n, v, f, to] => (r, k, n, v, f, to.clone()),
+        _ => return Err("git package-download <repo> <kind> <name> <version> <file> [<to> | -]".into()),
+    };
+    let req = Request::GitPackageDownload {
+        repo: repo_arg(std::slice::from_ref(r))?,
+        kind: kind.clone(),
+        name: name.clone(),
+        version: version.clone(),
+        file: file.clone(),
+    };
+    save(req, &to)
+}
+
 fn release_download(plain: &[String]) -> Result<(), String> {
     let (r, tag, name, to) = match plain {
         [r, tag, name] => (r, tag, name, name.clone()),
@@ -242,6 +315,12 @@ fn release_download(plain: &[String]) -> Result<(), String> {
         _ => return Err("git release-download <repo> <tag> <file> [<to> | -]".into()),
     };
     let req = Request::GitReleaseDownload { repo: repo_arg(std::slice::from_ref(r))?, tag: tag.clone(), name: name.clone() };
+    save(req, &to)
+}
+
+// a file the app answers with, to `to` (whole or not at all) or standard output
+fn save(req: Request, to: &str) -> Result<(), String> {
+    let to = to.to_string();
     req.check()?;
     let mut c = Client::connect(Service::Git)?;
     let v = c.call(&req)?;

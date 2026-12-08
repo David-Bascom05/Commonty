@@ -25,7 +25,7 @@ const MOST_BODY: usize = 64 << 20;
 type App = Arc<Shared>;
 
 pub fn router(app: App) -> Router {
-    Router::new()
+    crate::registry::routes(Router::new())
         .route("/api/v1/health", get(readiness))
         .route("/{owner}/{repo}/info/refs", get(info_refs))
         .route("/{owner}/{repo}/git-upload-pack", post(upload_pack))

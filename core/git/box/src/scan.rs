@@ -38,6 +38,9 @@ pub struct Entry {
     // the releases (docs/design/ci.md, Releases), newest first; their files
     // are among `lfs` once checked
     pub releases: Arc<Vec<commonty_git::releases::Release>>,
+    // the packages (docs/design/ci.md, Packages), every live version, newest
+    // first; their files are among `lfs` once checked
+    pub packages: Arc<Vec<commonty_git::packages::Package>>,
     // the owner's space in the store, where those parts are
     pub space: Space,
     // issues, pull requests and comments taken in (talk.rs), kept in `kept`
@@ -514,10 +517,17 @@ impl Scanner {
                 .filter(|r: &commonty_git::releases::Release| !r.deleted && !r.draft)
                 .collect();
         releases.sort_by(|a, b| b.created.cmp(&a.created).then(a.tag.cmp(&b.tag)));
+        let mut packages: Vec<commonty_git::packages::Package> =
+            commonty_git::signed::newest_of(&mut live, owner, repo, run_signers, MOST_RUN_RECORDS)
+                .into_values()
+                .filter(|p: &commonty_git::packages::Package| !p.deleted)
+                .collect();
+        commonty_git::packages::sort(&mut packages);
         let outputs: BTreeMap<String, u64> = runs
             .iter()
             .flat_map(|r| r.outputs.iter().map(|o| (o.oid.clone(), o.size)))
             .chain(releases.iter().flat_map(|r| r.assets.iter().map(|a| (a.oid.clone(), a.size))))
+            .chain(packages.iter().flat_map(|p| p.files.iter().map(|f| (f.oid.clone(), f.size))))
             .collect();
         let lfs = match self.lfs(&dir, &git, &live, &want, &outputs) {
             Ok(m) => Arc::new(m),
@@ -604,6 +614,7 @@ impl Scanner {
                 lfs,
                 runs: Arc::new(runs),
                 releases: Arc::new(releases),
+                packages: Arc::new(packages),
                 space: Space(space.clone()),
                 rid: meta.rid,
                 talk,
