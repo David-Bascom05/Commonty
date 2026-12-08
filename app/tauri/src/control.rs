@@ -432,7 +432,6 @@ impl Device {
     pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String> {
         use commonty_ci_client::{private, Architecture, Input, Os, Target};
         let control = Control::from_fleet()?;
-        let f: serde_json::Value = serde_json::from_str(FLEET).map_err(|e| e.to_string())?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
         let owner = SigningKey::from_bytes(&seed);
