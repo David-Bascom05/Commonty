@@ -997,11 +997,12 @@ impl DurableObject for Controller {
             let accounts = if matches!(
                 request.operation.as_str(),
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
+                    | "box-status" | "box-owner" | "job-send" | "job-status"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
                     // an admin order is refused for it in words (503), not as a fault
-                    Err(_) if request.operation == "admin" => None,
+                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "job-send" | "job-status") => None,
                     Err(e) => return Err(e),
                 }
             } else {

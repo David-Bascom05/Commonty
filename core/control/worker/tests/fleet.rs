@@ -287,6 +287,38 @@ fn ask(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payl
     req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
     Ok(engine.client(&config, &req, accounts, "home-r", now(), signer)?.payload)
 }
+
+// an owner request: signed by the per-box key `by`, with a proof from ravi's
+// device (key 4), whose account added every box in these tests (owner.rs)
+fn own(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, w: &World) -> Result<String, String> {
+    own_as(engine, signer, by, &key(4), w.ravi, op, payload, w)
+}
+#[allow(clippy::too_many_arguments)]
+fn own_as(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, device: &SigningKey, account: [u8; 32], op: &str, payload: String, w: &World) -> Result<String, String> {
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let config = commonty_control_worker::engine::Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(signer)), epoch: 1 };
+    let subject = hex::encode(Speaker::public(by));
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: subject.clone(), nonce: hex::encode(rand_nonce()), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
+    let reply = engine.client(&config, &req, Some((&st, count)), &format!("home-own-{}", req.nonce), now(), signer)?;
+    let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let box_key = v.as_str().map(str::to_string).or_else(|| v["box_key"].as_str().map(str::to_string)).unwrap();
+    let account = hex::encode(account);
+    let bytes = commonty_control_worker::owner::proof_bytes(&config.fleet, &box_key, &subject, &account, &challenge.nonce);
+    let proven = commonty_control_worker::owner::Proven {
+        proof: commonty_control_worker::owner::Proof { account, device: hex::encode(Speaker::public(device)), signature: hex::encode(Speaker::sign(device, &bytes)) },
+        body: payload,
+    };
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject, nonce: challenge.nonce, expires: now() + 30, operation: op.into(), payload: serde_json::to_string(&proven).unwrap(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
+    Ok(engine.client(&config, &req, Some((&st, count)), "home-own", now(), signer)?.payload)
+}
 fn rand_nonce() -> [u8; 32] {
     static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
     [N.fetch_add(1, std::sync::atomic::Ordering::Relaxed); 32]
@@ -310,13 +342,13 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
     let keys: Vec<ownership::AdminKey> = serde_json::from_value(found["admin_keys"].clone()).unwrap();
     assert_eq!(ownership::current_admin_keys(&keys, &st, &w.fleet), vec![*w.admin_secret.public_key().as_bytes()]);
     // box 71's owner key asks how its box is
-    let status: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(60 + 71), "box-status",
-        serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).unwrap()).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 71), "box-status",
+        serde_json::to_string(&hexkey(71)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["lifecycle"], "Active");
     assert_eq!(status["seen"], 0);
     // another key, even the member's own device, learns nothing of it
-    assert!(ask(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), None, &w.fleet).is_err());
-    assert!(ask(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), None, &w.fleet).is_err());
+    assert!(own(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), &w).is_err());
+    assert!(own(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), &w).is_err());
 }
 
 #[test]
@@ -433,7 +465,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
         source: obj(2),
         sent: 0,
     };
-    let send = |e: &mut Engine, by: u8, n: &JobNotice| ask(e, &signer, &key(by), "job-send", serde_json::to_string(n).unwrap(), None, &w.fleet);
+    let send = |e: &mut Engine, by: u8, n: &JobNotice| own(e, &signer, &key(by), "job-send", serde_json::to_string(n).unwrap(), &w);
     // the box shows its CI key for its owner
     ask(&mut engine, &signer, &key(90), "ci-transport", "{\"encryption_key\":\"k\"}".into(), None, &w.fleet).unwrap();
     // box 90's owner key sends it a job; another box's owner key, or a
@@ -450,10 +482,10 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     // it reports; the owner reads the report and the box's CI key
     let report = JobReport { job: hex::encode([5u8; 32]), state: "candidate".into(), outputs: vec![NamedObject { name: "log".into(), object: obj(3) }], at: 0 };
     ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&report).unwrap(), None, &w.fleet).unwrap();
-    let status: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), None, &w.fleet).unwrap()).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["reports"][0]["state"], "candidate");
     assert_eq!(status["transport"], "{\"encryption_key\":\"k\"}");
-    assert!(ask(&mut engine, &signer, &key(60 + 91), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), None, &w.fleet).is_err());
+    assert!(own(&mut engine, &signer, &key(60 + 91), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).is_err());
     // reported, it no longer waits
     let waiting: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
     assert!(waiting.is_empty());
@@ -521,7 +553,7 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
         source: ObjectRef { oid: hex::encode([2u8; 32]), size: 1 },
         sent: 0,
     };
-    ask(&mut engine, &signer, &key(60 + 95), "job-send", serde_json::to_string(&notice).unwrap(), None, &w.fleet).unwrap();
+    own(&mut engine, &signer, &key(60 + 95), "job-send", serde_json::to_string(&notice).unwrap(), &w).unwrap();
     // the box leaves and is added again (another ownership): nothing of the
     // old mail is there, whether or not the old one was forgotten yet
     let first = engine.mailbox(&hexkey(95)).unwrap();
@@ -534,7 +566,44 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
     let count = w.u.records().len() as u64;
     engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
     let nonce_owner = key(60 + 95);
-    let _ = ask(&mut engine, &signer, &nonce_owner, "job-status", serde_json::to_string(&hexkey(95)).unwrap(), None, &w.fleet);
+    let _ = own(&mut engine, &signer, &nonce_owner, "job-status", serde_json::to_string(&hexkey(95)).unwrap(), &w);
     engine.reconcile(now()).unwrap();
     assert!(!engine.jobs.mail.contains_key(&first));
+}
+
+// The owner's per-box key alone no longer does: each owner request carries a
+// fresh proof from a current device of the owning account (owner.rs).
+#[test]
+fn an_owner_request_needs_a_current_device_of_the_owning_account() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 80, &signer);
+    let status = |e: &mut Engine, device: u8, account: [u8; 32]| {
+        own_as(e, &signer, &key(60 + 80), &key(device), account, "box-status", serde_json::to_string(&hexkey(80)).unwrap(), &w)
+    };
+    let code = |r: Result<String, String>| commonty_control_worker::admin::refusal(&r.unwrap_err()).map(|(s, c)| (s, c.split(':').next().unwrap().to_string()));
+    status(&mut engine, 4, w.ravi).unwrap();
+    // the per-box key with the old payload (no proof): refused
+    assert_eq!(code(ask(&mut engine, &signer, &key(60 + 80), "box-status", serde_json::to_string(&hexkey(80)).unwrap(),
+        Some((&w.u.state().unwrap(), w.u.records().len() as u64)), &w.fleet)), Some((400, "proof-required".into())));
+    // david's device, for david or for ravi: not the owner / not a speaker
+    assert_eq!(code(status(&mut engine, 2, w.david)), Some((403, "not-owner".into())));
+    assert_eq!(code(status(&mut engine, 2, w.ravi)), Some((403, "not-speaker".into())));
+    // any device ravi adds later can act, not only the one that added the box
+    assert_eq!(code(status(&mut engine, 12, w.ravi)), Some((403, "not-speaker".into())));
+    w.u.add_way(&w.ravi, &key(4), &key(12), commonty_accounts_core::signin::DEVICE, None).unwrap();
+    status(&mut engine, 12, w.ravi).unwrap();
+    // names log away: refused, not let through
+    let proof = commonty_control_worker::owner::Proof { account: hex::encode(w.ravi), device: hexkey(4), signature: "00".repeat(64) };
+    let r = engine.owner_check(&hex::encode(w.fleet), &hexkey(80), &hexkey(60 + 80), "n", &proof, None,
+        commonty_accounts_core::policy::Purpose::ReadExisting, now(), &tagger(&signer));
+    assert_eq!(code(r.map(|_| String::new())), Some((503, "names-log-unavailable".into())));
+    // banned, sending jobs stops at once (the box also leaves at the next log advance)
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let notice = commonty_control_worker::jobs::JobNotice {
+        job: hex::encode([5u8; 32]), box_key: hexkey(80), space: hex::encode([7u8; 32]),
+        delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0,
+    };
+    assert_eq!(code(own(&mut engine, &signer, &key(60 + 80), "job-send", serde_json::to_string(&notice).unwrap(), &w)), Some((403, "not-allowed".into())));
 }

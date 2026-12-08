@@ -278,7 +278,10 @@ impl Engine {
                         "\"kept\"".into()
                     }
                     "job-send" => {
-                        let notice: crate::jobs::JobNotice = serde_json::from_str(&req.payload).map_err(|_| "notice encoding")?;
+                        let (proof, body) = proven(&req.payload)?;
+                        let notice: crate::jobs::JobNotice = serde_json::from_str(&body).map_err(|_| "notice encoding")?;
+                        engine.owner_check(&config.fleet, &notice.box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::JobSubmit, now, &tagger(signer))?;
                         let joined = engine.fleet.boxes.get(&notice.box_key).ok_or("no such box")?;
                         if joined.owner_key != req.subject || !engine.fleet.participating(&notice.box_key) {
                             return Err("only the box's owner sends it jobs, and only while it takes part".into());
@@ -306,7 +309,11 @@ impl Engine {
                         "\"kept\"".into()
                     }
                     "job-status" => {
-                        let box_key: String = serde_json::from_str(&req.payload).map_err(|_| "box encoding")?;
+                        let (proof, body) = proven(&req.payload)?;
+                        let box_key: String = serde_json::from_str(&body).map_err(|_| "box encoding")?;
+                        // a banned member still reads what its jobs left
+                        engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
                         if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
                             return Err("no such box of yours".into());
                         }
@@ -333,7 +340,10 @@ impl Engine {
                     // the owner's app asks how its box is, with the key it
                     // made for that box: nothing about whose it is
                     "box-status" => {
-                        let box_key: String = serde_json::from_str(&req.payload).map_err(|_| "box encoding")?;
+                        let (proof, body) = proven(&req.payload)?;
+                        let box_key: String = serde_json::from_str(&body).map_err(|_| "box encoding")?;
+                        engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
                         let joined = engine.fleet.boxes.get(&box_key).filter(|j| j.owner_key == req.subject)
                             .ok_or("no such box of yours")?;
                         let node = engine.state.nodes.values().find(|n| n.key == box_key);
@@ -355,7 +365,13 @@ impl Engine {
                     }
                     // the owner's app pauses, resumes or retires its box
                     "box-owner" => {
-                        let order: crate::fleet::OwnerOrder = serde_json::from_str(&req.payload).map_err(|_| "order encoding")?;
+                        let (proof, body) = proven(&req.payload)?;
+                        let order: crate::fleet::OwnerOrder = serde_json::from_str(&body).map_err(|_| "order encoding")?;
+                        // going away is a notice anyone of the account gives;
+                        // coming back needs the account in good standing
+                        let purpose = if order.change == "resume" { Purpose::FleetParticipation } else { Purpose::ReadExisting };
+                        engine.owner_check(&config.fleet, &order.box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), purpose, now, &tagger(signer))?;
                         let lifecycle = engine.fleet.owner(&order, &req.subject)?;
                         engine.apply_registry(&order.box_key)?;
                         // resumed: the box takes work again at once
@@ -1025,6 +1041,14 @@ impl Engine {
             && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
             && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
     }
+}
+
+/// An owner request's proof and its own payload (owner.rs); an app that
+/// sends none is refused.
+fn proven(payload: &str) -> Result<(crate::owner::Proof, String), String> {
+    let p: crate::owner::Proven = serde_json::from_str(payload)
+        .map_err(|_| crate::admin::refuse(400, "proof-required", "an owner request needs a fresh proof from one of the account's devices"))?;
+    Ok((p.proof, p.body))
 }
 
 /// The owner tagger, keyed from this controller's signing seed.
