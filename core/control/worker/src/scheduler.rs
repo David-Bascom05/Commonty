@@ -44,6 +44,9 @@ pub struct Node {
     pub sequence: u64,
     pub seen: u64,
     pub admission_backoff: u64,
+    /// what the box last reported seeing on itself (protocol::Observed)
+    #[serde(default, skip_serializing_if = "crate::protocol::Observed::is_empty")]
+    pub observed: crate::protocol::Observed,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Service {
@@ -196,6 +199,9 @@ pub struct State {
     pub withdrawals: BTreeSet<u64>,
     pub queued: BTreeMap<u64, String>,
     pub interruptions: BTreeMap<u64, u64>,
+    /// members' entitlements, by reference (entitlement.rs)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entitlements: BTreeMap<String, crate::entitlement::Entitlement>,
 }
 impl State {
     pub fn new(epoch: u64, now: u64) -> Result<Self, String> {
@@ -221,6 +227,7 @@ impl State {
             withdrawals: BTreeSet::new(),
             queued: BTreeMap::new(),
             interruptions: BTreeMap::new(),
+            entitlements: BTreeMap::new(),
         })
     }
     fn emit(&mut self, kind: EventKind) -> Result<(), String> {
@@ -291,6 +298,7 @@ impl State {
         request: &ResourceRequest,
         scope: Option<&JobScope>,
         now: u64,
+        own: &[String],
     ) -> Result<(), String> {
         let wire_used: usize = self
             .assignments
@@ -318,7 +326,13 @@ impl State {
             if resource.box_id.is_some_and(|id| id != node.id) {
                 return Err("named resource tied to another box".into());
             }
-            if !scope.is_some_and(|s| s.expires > now && s.resource_targets.contains(&node.id)) {
+            // a box's own observed device or Windows slot is reserved by the
+            // requirement that asked for it (satisfies); any other named
+            // resource needs its grant in the job's scope
+            // only a use satisfies() added itself from a typed requirement,
+            // never an id the submitter named
+            let own = own.contains(&use_.id) && resource.observed && resource.box_id == Some(node.id);
+            if !own && !scope.is_some_and(|s| s.expires > now && s.resource_targets.contains(&node.id)) {
                 return Err("named resource grant absent, expired or outside job scope".into());
             }
             let mut free = resource.units;
@@ -334,6 +348,134 @@ impl State {
         }
         Ok(())
     }
+    /// Units of a named resource not yet taken by any assignment, held or
+    /// uncertain (a stopped or lost one still holds what it named).
+    fn free_units(&self, id: &str) -> u64 {
+        let Some(r) = self.resources.get(id) else { return 0 };
+        let mut free = r.units;
+        for a in self.assignments.values() {
+            for u in a.resources.named.iter().filter(|u| u.id == id) {
+                free = free.saturating_sub(u.units);
+            }
+        }
+        free
+    }
+    /// Whether `node` meets `needs` for work of `account` (None: a service),
+    /// and the box's own resources to reserve with it; or which need it does
+    /// not meet, said plainly.
+    pub fn satisfies(
+        &self,
+        node: &Node,
+        needs: &[crate::protocol::Requirement],
+        account: Option<&str>,
+    ) -> Result<Vec<crate::protocol::ResourceUse>, String> {
+        use crate::protocol::{device_resource, windows_slot, DeviceKind, Requirement, ResourceUse};
+        let observed = node.observed.capabilities();
+        let mut uses: Vec<ResourceUse> = Vec::new();
+        let take = |uses: &Vec<ResourceUse>, id: &str| {
+            self.resources.get(id).is_some_and(|r| r.box_id == Some(node.id) && r.observed)
+                && !uses.iter().any(|u| u.id == id)
+                && self.free_units(id) > 0
+        };
+        for need in needs {
+            match need {
+                Requirement::Capability(c) => {
+                    if !node.capabilities.contains(c) && !observed.contains(c) {
+                        return Err(format!("needs {c}"));
+                    }
+                }
+                Requirement::Device(DeviceKind::AndroidPhone) => {
+                    let id = node
+                        .observed
+                        .android
+                        .iter()
+                        .map(|d| device_resource(&node.key, d))
+                        .find(|id| take(&uses, id))
+                        .ok_or("needs an attached phone that is free")?;
+                    uses.push(ResourceUse { id, units: 1, grant: None });
+                }
+                Requirement::Entitlement(reference) => {
+                    let e = self
+                        .entitlements
+                        .get(reference)
+                        .ok_or("needs an entitlement the controller does not hold")?;
+                    if account != Some(e.account.as_str()) {
+                        return Err("the entitlement is another account's".into());
+                    }
+                    if !node.observed.msdm {
+                        return Err("needs a box with its own Windows licence".into());
+                    }
+                    let edition = node
+                        .observed
+                        .windows_edition
+                        .ok_or("the box's Windows edition is not known yet")?;
+                    if e.edition < edition {
+                        return Err("the member's Windows licence is below the box's edition".into());
+                    }
+                    let id = windows_slot(&node.key);
+                    if !take(&uses, &id) {
+                        return Err("the box's one Windows slot is in use".into());
+                    }
+                    uses.push(ResourceUse { id, units: 1, grant: None });
+                }
+                // a granted named resource, checked by fits with its grant
+                Requirement::Credential(_) => {}
+            }
+        }
+        Ok(uses)
+    }
+    fn with_needs(
+        &self,
+        node: &Node,
+        base: &ResourceRequest,
+        needs: &[crate::protocol::Requirement],
+        account: Option<&str>,
+    ) -> Result<(ResourceRequest, Vec<String>), String> {
+        let mut request = base.clone();
+        let own = self.satisfies(node, needs, account)?;
+        let ids = own.iter().map(|u| u.id.clone()).collect();
+        request.named.extend(own);
+        Ok((request, ids))
+    }
+    /// The box reported what it sees: its observed devices and Windows slot
+    /// become named resources tied to it; ones it no longer reports go once
+    /// nothing holds them.
+    pub fn observe(&mut self, box_id: u64, observed: crate::protocol::Observed) -> Result<(), String> {
+        use crate::contracts::{NamedResource, ResourceKind};
+        observed.validate()?;
+        let node = self.nodes.get_mut(&box_id).ok_or("unknown box")?;
+        node.observed = observed.clone();
+        let key = node.key.clone();
+        let mut wanted: Vec<(String, ResourceKind)> = observed
+            .android
+            .iter()
+            .map(|d| (crate::protocol::device_resource(&key, d), ResourceKind::AttachedDevice))
+            .collect();
+        if observed.msdm {
+            wanted.push((crate::protocol::windows_slot(&key), ResourceKind::Entitlement));
+        }
+        let held: BTreeSet<String> = self
+            .assignments
+            .values()
+            .flat_map(|a| a.resources.named.iter().map(|u| u.id.clone()))
+            .collect();
+        self.resources.retain(|id, r| {
+            !(r.observed && r.box_id == Some(box_id))
+                || wanted.iter().any(|(w, _)| w == id)
+                || held.contains(id)
+        });
+        for (id, kind) in wanted {
+            self.resources.entry(id.clone()).or_insert(NamedResource {
+                id,
+                kind,
+                units: 1,
+                box_id: Some(box_id),
+                receiver: None,
+                observed: true,
+            });
+        }
+        Ok(())
+    }
     fn candidate(
         &self,
         service: &Service,
@@ -341,6 +483,7 @@ impl State {
         request: &ResourceRequest,
         scope: Option<&JobScope>,
         now: u64,
+        own: &[String],
     ) -> Result<(), String> {
         if self
             .assignments
@@ -390,7 +533,7 @@ impl State {
                 return Err("dependency not ready".into());
             }
         }
-        self.fits(node, request, scope, now)
+        self.fits(node, request, scope, now, own)
     }
     fn allocate(
         &mut self,
@@ -520,6 +663,14 @@ impl State {
         {
             return Err("job exceeds installed contract resource schema".into());
         }
+        // a job names only resources granted to it: never a box's observed
+        // device or slot (those come from typed needs alone), never one
+        // without its grant
+        if submission.requirements.named.iter().any(|u| {
+            u.grant.is_none() || self.resources.get(&u.id).is_some_and(|r| r.observed)
+        }) {
+            return Err(crate::admin::refuse(403, "not-granted", "a job names only resources granted to it"));
+        }
         if self.jobs.len() >= 4096 {
             return Err("job queue capacity".into());
         }
@@ -633,16 +784,29 @@ impl State {
     /// capacity. Named resources require independent recipient release below.
     pub fn stopped(&mut self, box_id: u64, epoch: u64, id: u64) -> Result<(), String> {
         self.transaction(|state| {
-            let Some(a) = state.assignments.get_mut(&id) else {
+            let Some(a) = state.assignments.get(&id) else {
                 return Ok(());
             };
             if a.box_id != box_id || a.box_epoch != epoch || a.desired {
                 return Err("wrong stop acknowledgement".into());
             }
             if a.service == crate::protocol::STORAGE_SERVICE {
-                a.applied = false;
+                if let Some(a) = state.assignments.get_mut(&id) {
+                    a.applied = false;
+                }
                 return Ok(());
             }
+            // the box's own device or slot: no other box could use it, so its
+            // own stop is enough to free it
+            let own: Vec<String> = a
+                .resources
+                .named
+                .iter()
+                .filter(|u| state.resources.get(&u.id).is_some_and(|r| r.observed && r.box_id == Some(box_id)))
+                .map(|u| u.id.clone())
+                .collect();
+            let a = state.assignments.get_mut(&id).ok_or("assignment vanished")?;
+            a.resources.named.retain(|u| !own.contains(&u.id));
             if a.resources.named.is_empty() {
                 state.assignments.remove(&id);
             } else {
@@ -859,7 +1023,7 @@ impl State {
             if old.resources.named != service.contract.resources.named {
                 return Err("storage named resource change needs receiver handoff".into());
             }
-            self.fits(&node, &service.contract.resources, None, now)?;
+            self.fits(&node, &service.contract.resources, None, now, &[])?;
             self.allocate(&service, &node, service.contract.resources.clone(), None)?;
         }
         let retired: Vec<_> = self
@@ -960,9 +1124,14 @@ impl State {
                     {
                         continue;
                     }
-                    if let Err(why) =
-                        self.candidate(&service, node, &service.contract.resources, None, now)
-                    {
+                    let (request, own) = match self.with_needs(node, &service.contract.resources, &service.contract.requirements, None) {
+                        Ok(r) => r,
+                        Err(why) => {
+                            reason = why;
+                            continue;
+                        }
+                    };
+                    if let Err(why) = self.candidate(&service, node, &request, None, now, &own) {
                         reason = why;
                         continue;
                     }
@@ -981,7 +1150,8 @@ impl State {
                 }
                 match best.cloned() {
                     Some(node) => {
-                        self.allocate(&service, &node, service.contract.resources.clone(), None)?;
+                        let (request, _) = self.with_needs(&node, &service.contract.resources, &service.contract.requirements, None)?;
+                        self.allocate(&service, &node, request, None)?;
                     }
                     None => {
                         self.queued.insert(id, reason);
@@ -1024,28 +1194,24 @@ impl State {
                     reason = "no compatible architecture or installed job capability".into();
                     continue;
                 }
-                match self.candidate(
-                    &service,
-                    node,
-                    &job.submission.requirements,
-                    Some(&job.scope),
-                    now,
-                ) {
+                let (request, own) = match self.with_needs(node, &job.submission.requirements, &job.submission.needs, Some(&job.scope.account)) {
+                    Ok(r) => r,
+                    Err(why) => {
+                        reason = why;
+                        continue;
+                    }
+                };
+                match self.candidate(&service, node, &request, Some(&job.scope), now, &own) {
                     Ok(()) => {
-                        target = Some(node.clone());
+                        target = Some((node.clone(), request));
                         break;
                     }
                     Err(why) => reason = why,
                 }
             }
-            if let Some(node) = target {
+            if let Some((node, request)) = target {
                 let attempt = core::successor(job.attempt).ok_or("attempt exhausted")?;
-                self.allocate(
-                    &service,
-                    &node,
-                    job.submission.requirements.clone(),
-                    Some((id, attempt)),
-                )?;
+                self.allocate(&service, &node, request, Some((id, attempt)))?;
             } else {
                 self.jobs.get_mut(&id).ok_or("job vanished")?.queued_reason = reason;
             }

@@ -10,6 +10,115 @@ pub const CI_SERVICE: u64 = 4;
 pub const MAX_ITEMS: usize = 64;
 pub const MAX_PROOF: usize = 16 * 1024;
 
+/// What a service or a job needs of a box beyond CPU, memory and disk
+/// (control-plane.md, Requirement model). Capabilities and attached devices
+/// may be observed on the box; entitlements and credentials are references
+/// to grants made elsewhere, never the secret, and a box claiming a label
+/// never makes one.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub enum Requirement {
+    /// the box has it: "kvm", "gpu", "gpu:<vendor>", "windows-licence"
+    /// (observed), or software its signed release names (its catalog)
+    Capability(String),
+    /// an attached device, reserved whole while the work runs
+    Device(DeviceKind),
+    /// an entitlement of the submitting account (entitlement.rs), by its
+    /// reference; for Windows also the box's licence and its one slot
+    Entitlement(String),
+    /// a credential, by the named resource whose grant (resources.rs) must
+    /// name this job and the target box; it is also in `named`, with its grant
+    Credential(String),
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceKind {
+    /// a phone over USB debugging (adb)
+    AndroidPhone,
+}
+/// Windows editions in licence order: a member licensed for one may use a
+/// box licensed for the same or a lower one (ci.md, Where jobs run).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Edition {
+    Home,
+    Pro,
+    Education,
+    Enterprise,
+}
+pub const GPU_VENDORS: &[&str] = &["amd", "intel", "nvidia", "other"];
+/// What a box reports seeing on itself. Untrusted: it can only make the box
+/// a candidate for work it then has to do; it never grants anything.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Observed {
+    #[serde(default)]
+    pub kvm: bool,
+    /// GPU vendors present, sorted, from GPU_VENDORS
+    #[serde(default)]
+    pub gpus: Vec<String>,
+    /// a Windows OEM licence in the firmware (ACPI MSDM); never the key
+    #[serde(default)]
+    pub msdm: bool,
+    /// its edition, once a Windows guest activated with it; unknown until then
+    #[serde(default)]
+    pub windows_edition: Option<Edition>,
+    /// attached phones, each as digest(box key, serial): no serial leaves the box
+    #[serde(default)]
+    pub android: Vec<String>,
+}
+impl Observed {
+    pub fn is_empty(&self) -> bool {
+        self == &Observed::default()
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.gpus.len() > GPU_VENDORS.len()
+            || self.gpus.windows(2).any(|w| w[0] >= w[1])
+            || self.gpus.iter().any(|g| !GPU_VENDORS.contains(&g.as_str()))
+            || self.android.len() > 8
+            || self.android.windows(2).any(|w| w[0] >= w[1])
+            || self.android.iter().any(|a| !reference(a))
+            || (self.windows_edition.is_some() && !self.msdm)
+        {
+            return Err("invalid observations".into());
+        }
+        Ok(())
+    }
+    /// The capability names these observations give: only these fixed ones,
+    /// so no observation can name software or a grant
+    pub fn capabilities(&self) -> Vec<String> {
+        let mut c = Vec::new();
+        if self.kvm {
+            c.push("kvm".to_string());
+        }
+        if !self.gpus.is_empty() {
+            c.push("gpu".into());
+            c.extend(self.gpus.iter().map(|g| format!("gpu:{g}")));
+        }
+        if self.msdm {
+            c.push("windows-licence".into());
+        }
+        c
+    }
+}
+/// The named resource of an attached device, tied to its box
+pub fn device_resource(box_key: &str, device: &str) -> String {
+    crate::wire::digest(format!("commonty-control/device/v1\0{box_key}\0{device}").as_bytes())
+}
+/// The named resource of a box's one Windows slot ("one instance ... on one
+/// device"), tied to its box
+pub fn windows_slot(box_key: &str) -> String {
+    crate::wire::digest(format!("commonty-control/windows-slot/v1\0{box_key}").as_bytes())
+}
+pub fn requirements_valid(needs: &[Requirement], services: bool) -> bool {
+    needs.len() <= 16
+        && needs.windows(2).all(|w| w[0] < w[1])
+        && needs.iter().all(|n| match n {
+            Requirement::Capability(c) => capabilities_valid(std::slice::from_ref(c)),
+            Requirement::Device(_) => true,
+            // a service is never placed by a grant: placement gives no secret
+            Requirement::Entitlement(r) | Requirement::Credential(r) => !services && reference(r),
+        })
+}
+
 pub fn reference(value: &str) -> bool {
     value.len() == 64
         && value
@@ -88,6 +197,8 @@ pub struct JobSubmission {
     pub account: String,
     /// Minutes reserved from the account's month on other people's boxes.
     pub minutes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Requirement>,
 }
 impl JobSubmission {
     pub fn scope_digest(&self) -> Result<String, String> {
@@ -110,6 +221,10 @@ impl JobSubmission {
             || !reference(&self.account)
             || self.minutes == 0
             || self.minutes > crate::quota::MAX_RUNTIME
+            || !requirements_valid(&self.needs, false)
+            // a credential is a granted named resource: named, with its grant
+            || self.needs.iter().any(|n| matches!(n, Requirement::Credential(r)
+                if !self.requirements.named.iter().any(|u| &u.id == r && u.grant.is_some())))
         {
             return Err("invalid job submission".into());
         }

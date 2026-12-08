@@ -192,7 +192,7 @@ impl Engine {
             }
             Action::Resource(resource) => {
                 self.resources.apply(resource.clone(), now).map_err(|e| refuse(422, "resource", &e))?;
-                self.state.resources = self.resources.resources.clone();
+                self.sync_resources();
                 if let resources::Action::Revoke { grant } = resource {
                     let affected: Vec<_> = self
                         .state
@@ -210,3 +210,4 @@ impl Engine {
         Ok(serde_json::json!("applied"))
     }
 }
+

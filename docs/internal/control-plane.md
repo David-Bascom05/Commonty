@@ -87,6 +87,43 @@ proof, a device that does not speak for the account, another account, or the
 names log away: refused (400 `proof-required`, 403 `not-speaker`,
 `not-owner`, `not-allowed`, 503 `names-log-unavailable`).
 
+## Requirements
+
+A service contract (`requirements`) or a public job (`needs`) names what it
+needs of a box beyond CPU, memory and disk (`protocol::Requirement`):
+
+- `Capability`: in the box's signed release catalog (software, CI images),
+  or one of the fixed names its observations give: `kvm`, `gpu`,
+  `gpu:<amd|intel|nvidia|other>`, `windows-licence`. An observation never
+  names software or a grant.
+- `Device(AndroidPhone)`: a phone attached with USB debugging, reserved whole
+  as a named resource tied to its box while the work holds it; the box's own
+  stop frees it (no other box could use it), a lost box's stays held.
+- `Entitlement(reference)`: a member's confirmed Windows licence edition
+  (`entitlement.rs`): an attestation (account, kind, edition, time) one of
+  the account's devices signs, with no admin approval, checked against the
+  names log when given (refused with the log away) and kept as signed. It
+  counts only while its device is a current way of the account with grant
+  power and the account may submit jobs; each names-log advance drops those
+  that no longer check, and the member takes one back with
+  `entitlement-revoke`. Only that account's jobs may name it. The box must
+  have a licence in its firmware, a known edition no higher than the
+  member's, and its one Windows slot free.
+- `Credential(resource)`: a named resource with a grant naming this job and
+  box (`resources.rs`); it is also listed in `named` with its grant.
+
+Service contracts may ask only capabilities and devices: placement never
+grants a secret. When no box meets a need, the job or service waits and its
+queued reason says which (`needs kvm`, `the box's one Windows slot is in
+use`, ...).
+
+Boxes report what they see in every report (`observed`), from sysfs only
+(`core/control/agent/src/observe.rs`): KVM loaded, GPU vendors, the MSDM
+table's presence (never the key), the edition the CI executor writes to
+`/var/lib/commonty-ci/windows-edition` once a guest activated, and attached
+phones as digests of the box key and serial. A report whose observations
+changed takes the durable path; unchanged ones stay heartbeats.
+
 ## Deploying
 
 `nix build .#control-worker`, then `core/control/worker/deploy.sh <account>
@@ -145,6 +182,7 @@ Still required before full protocol completion:
 - Readiness is "the service answers its health path", not "it has the newest
   signed data": git's `/api/v1/health` is 200 once it has looked through its
   store. A box that missed a push can serve an older tip.
-- Demand-based scaling beyond the route counter, typed named devices and
-  entitlements in practice. Admin orders have no app screen yet.
+- Demand-based scaling beyond the route counter. Admin orders and the
+  Windows entitlement have no app screen yet; nothing writes the Windows
+  edition until the CI executor activates a guest.
 - Authenticated key/epoch rotation and a database restore protocol.

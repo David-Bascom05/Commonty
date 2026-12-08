@@ -106,6 +106,9 @@ pub struct Report {
     pub pressure: bool,
     #[serde(default)]
     pub emergency: bool,
+    /// what the box sees on itself, when it reports it (protocol::Observed)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<crate::protocol::Observed>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BoxPlan {
@@ -418,6 +421,36 @@ impl Engine {
                         let answer = engine.admin(&config.fleet, &order, accounts, count, now)?;
                         serde_json::to_string(&answer).map_err(|e| e.to_string())?
                     }
+                    // a member confirms an entitlement (a Windows licence of an
+                    // edition): the attestation their device signed, kept as signed
+                    "entitlement" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let a: crate::entitlement::Attestation = serde_json::from_str(&req.payload)
+                            .map_err(|_| refuse(400, "bad-entitlement", "the attestation does not read"))?;
+                        if a.at > now.saturating_add(crate::wire::CLOCK_SKEW) || now.saturating_sub(a.at) > crate::entitlement::FRESH {
+                            return Err(refuse(409, "expired", "the attestation is not current; sign it again"));
+                        }
+                        a.check(&config.fleet, accounts, now).map_err(|e| refuse(403, "not-attested", &e))?;
+                        let reference = crate::entitlement::reference(&config.fleet, &a.account, &a.kind);
+                        if engine.state.entitlements.len() >= crate::entitlement::MOST && !engine.state.entitlements.contains_key(&reference) {
+                            return Err(refuse(503, "entitlements-full", "too many entitlements held; try later"));
+                        }
+                        engine.state.entitlements.insert(reference.clone(), a);
+                        serde_json::to_string(&reference).map_err(|e| e.to_string())?
+                    }
+                    // the member takes it back, from any current device of the account
+                    "entitlement-revoke" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let r: crate::entitlement::Revoke = serde_json::from_str(&req.payload)
+                            .map_err(|_| refuse(400, "bad-entitlement", "the request does not read"))?;
+                        authority::member(accounts, &r.account, &req.subject, Purpose::ReadExisting, now)
+                            .map_err(|e| refuse(403, "not-member", &e))?;
+                        let reference = crate::entitlement::reference(&config.fleet, &r.account, &r.kind);
+                        engine.state.entitlements.remove(&reference).ok_or_else(|| refuse(404, "no-such-entitlement", "no such entitlement"))?;
+                        "\"revoked\"".into()
+                    }
                     // what is left of an account's public CI minutes this month
                     "allowance" => {
                         let (accounts, _) = accounts_now()?;
@@ -430,6 +463,14 @@ impl Engine {
                         let submission: JobSubmission =
                             serde_json::from_str(&req.payload).map_err(|_| "job encoding")?;
                         submission.validate()?;
+                        // an entitlement is only its own account's to use
+                        for need in &submission.needs {
+                            if let crate::protocol::Requirement::Entitlement(r) = need {
+                                if engine.state.entitlements.get(r).is_none_or(|e| e.account != submission.account) {
+                                    return Err(crate::admin::refuse(403, "not-entitled", "that entitlement is not this account's"));
+                                }
+                            }
+                        }
                         let mut scope = authority::scope(
                             &engine.state,
                             accounts,
@@ -719,9 +760,13 @@ impl Engine {
     }
     /// After the names log moved: jobs of accounts that may no longer start
     /// jobs (banned) are canceled, and placement may go on until `until`.
-    pub fn accounts_changed(&mut self, accounts: &Accounts, count: u64, now: u64, until: u64, signer: &SigningKey) -> Result<(), String> {
+    pub fn accounts_changed(&mut self, fleet: &str, accounts: &Accounts, count: u64, now: u64, until: u64, signer: &SigningKey) -> Result<(), String> {
         self.transaction(|e| {
             e.accounts_count = e.accounts_count.max(count);
+            // an attestation counts only while its device is a current way of
+            // the account (a removed device's stops counting) and the account
+            // may submit jobs; one that no longer checks goes
+            e.state.entitlements.retain(|_, x| x.check(fleet, accounts, now).is_ok());
             // a banned or removed member's boxes count as leaving at once:
             // no new work, and what they ran is placed elsewhere
             for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
@@ -900,6 +945,9 @@ impl Engine {
         self.transaction(|engine| {
             let node = engine.state.nodes.get_mut(&req.sender).ok_or("box missing")?;
             node.sequence = req.sequence; node.seen = now;
+            if let Some(observed) = report.observed.clone() {
+                engine.state.observe(req.sender, observed)?;
+            }
             let unknown_applied: Vec<_> = report.applied.iter().copied().filter(|id|!engine.state.assignments.contains_key(id)).collect();
             for id in report.applied {
                 let Some(a) = engine.state.assignments.get_mut(&id) else { continue };
@@ -973,7 +1021,7 @@ impl Engine {
                 admin.action.clone(),
                 now,
             )?;
-            engine.state.resources = engine.resources.resources.clone();
+            engine.sync_resources();
             if let crate::resources::Action::Revoke { grant } = &admin.action {
                 let affected: Vec<_> = engine
                     .state
@@ -1019,6 +1067,10 @@ impl Engine {
         let Ok(report) = serde_json::from_str::<Report>(payload) else {
             return false;
         };
+        // new observations go through the durable path
+        if report.observed.as_ref().is_some_and(|o| self.state.nodes.get(&box_id).is_none_or(|n| &n.observed != o)) {
+            return false;
+        }
         if report.pressure
             || report.emergency
             || !report.failed.is_empty()
@@ -1049,6 +1101,17 @@ fn proven(payload: &str) -> Result<(crate::owner::Proof, String), String> {
     let p: crate::owner::Proven = serde_json::from_str(payload)
         .map_err(|_| crate::admin::refuse(400, "proof-required", "an owner request needs a fresh proof from one of the account's devices"))?;
     Ok((p.proof, p.body))
+}
+
+impl Engine {
+    /// The admins' named resources as the catalog has them, beside the boxes'
+    /// observed ones, which only reports change
+    pub fn sync_resources(&mut self) {
+        self.state.resources.retain(|_, r| r.observed);
+        for (id, r) in &self.resources.resources {
+            self.state.resources.entry(id.clone()).or_insert_with(|| r.clone());
+        }
+    }
 }
 
 /// The owner tagger, keyed from this controller's signing seed.

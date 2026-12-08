@@ -294,7 +294,7 @@ impl Controller {
         let mut current = self.load(&config, now)?;
         if count > current.accounts_count || current.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2) {
             current.accounts_head = cache.head();
-            current.accounts_changed(&state, count, now, now.saturating_add(ACCOUNTS_WINDOW), &self.signer()?).map_err(fault)?;
+            current.accounts_changed(&config.control.fleet, &state, count, now, now.saturating_add(ACCOUNTS_WINDOW), &self.signer()?).map_err(fault)?;
             self.save(&current)?;
         }
         *self.accounts.borrow_mut() = Some(cache);

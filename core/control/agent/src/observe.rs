@@ -1,0 +1,115 @@
+//! What the box sees on itself, for placement (protocol::Observed), read from
+//! sysfs alone: the agent runs without devices (PrivateDevices) and runs no
+//! tool. KVM loaded, GPU vendors, a Windows OEM licence in the firmware's MSDM
+//! table (its presence; the key is never read), its edition once the CI
+//! executor activated a guest with it, and phones attached with USB
+//! debugging on, each named by a digest of the box key and its serial.
+use commonty_control_worker::protocol::{Edition, Observed};
+use std::{fs, path::Path};
+
+/// Where the CI executor writes the edition its Windows guest activated as
+pub const WINDOWS_EDITION: &str = "/var/lib/commonty-ci/windows-edition";
+
+pub fn observe(root: &Path, box_key: &str) -> Observed {
+    let at = |p: &str| root.join(p.trim_start_matches('/'));
+    let mut gpus: Vec<String> = fs::read_dir(at("/sys/class/drm"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("card") && !n.contains('-')
+        })
+        .filter_map(|e| fs::read_to_string(e.path().join("device/vendor")).ok())
+        .map(|v| match v.trim() {
+            "0x1002" => "amd",
+            "0x8086" => "intel",
+            "0x10de" => "nvidia",
+            _ => "other",
+        }
+        .to_string())
+        .collect();
+    gpus.sort();
+    gpus.dedup();
+    let msdm = at("/sys/firmware/acpi/tables/MSDM").exists();
+    let windows_edition = msdm
+        .then(|| fs::read_to_string(at(WINDOWS_EDITION)).ok())
+        .flatten()
+        .and_then(|e| match e.trim() {
+            "home" => Some(Edition::Home),
+            "pro" => Some(Edition::Pro),
+            "education" => Some(Edition::Education),
+            "enterprise" => Some(Edition::Enterprise),
+            _ => None,
+        });
+    let mut android: Vec<String> = Vec::new();
+    for e in fs::read_dir(at("/sys/bus/usb/devices")).into_iter().flatten().flatten() {
+        let p = e.path();
+        // an interface with adb's class, subclass and protocol (ff/42/01)
+        let read = |f: &str| fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+        if read("bInterfaceClass") != "ff" || read("bInterfaceSubClass") != "42" || read("bInterfaceProtocol") != "01" {
+            continue;
+        }
+        let Some(device) = p.parent().map(|d| d.to_path_buf()) else { continue };
+        let device = fs::canonicalize(&p).ok().and_then(|c| c.parent().map(|d| d.to_path_buf())).unwrap_or(device);
+        let Ok(serial) = fs::read_to_string(device.join("serial")) else { continue };
+        let id = commonty_control_worker::wire::digest(format!("commonty-control/android/v1\0{box_key}\0{}", serial.trim()).as_bytes());
+        android.push(id);
+    }
+    android.sort();
+    android.dedup();
+    android.truncate(8);
+    Observed {
+        kvm: at("/sys/class/misc/kvm").exists() || at("/sys/module/kvm").exists(),
+        gpus,
+        msdm,
+        windows_edition,
+        android,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, p: &str, text: &str) {
+        let f = root.join(p);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(f, text).unwrap();
+    }
+
+    #[test]
+    fn sysfs_gives_kvm_gpus_the_licence_and_phones() {
+        let dir = std::env::temp_dir().join(format!("observe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(observe(&dir, "k"), Observed::default());
+        write(&dir, "sys/module/kvm/x", "");
+        write(&dir, "sys/class/drm/card0/device/vendor", "0x10de\n");
+        write(&dir, "sys/class/drm/card1/device/vendor", "0x8086\n");
+        write(&dir, "sys/class/drm/card0-HDMI-A-1/device/vendor", "0x1002\n");
+        write(&dir, "sys/firmware/acpi/tables/MSDM", "x");
+        write(&dir, "var/lib/commonty-ci/windows-edition", "pro\n");
+        // a phone with adb on (interface 1-1:1.1 of device 1-1), and a
+        // keyboard that is not one
+        write(&dir, "sys/bus/usb/devices/1-1/serial", "ABC123\n");
+        for (f, v) in [("bInterfaceClass", "ff"), ("bInterfaceSubClass", "42"), ("bInterfaceProtocol", "01")] {
+            write(&dir, &format!("sys/bus/usb/devices/1-1/1-1:1.1/{f}"), v);
+        }
+        write(&dir, "sys/bus/usb/devices/1-2/serial", "KEY\n");
+        write(&dir, "sys/bus/usb/devices/1-2/1-2:1.0/bInterfaceClass", "03");
+        // as sysfs lists them: each interface beside the devices, a link into its device
+        for i in ["1-1/1-1:1.1", "1-2/1-2:1.0"] {
+            let name = i.split('/').nth(1).unwrap();
+            std::os::unix::fs::symlink(dir.join("sys/bus/usb/devices").join(i), dir.join("sys/bus/usb/devices").join(name)).unwrap();
+        }
+        let o = observe(&dir, "k");
+        o.validate().unwrap();
+        assert!(o.kvm && o.msdm);
+        assert_eq!(o.gpus, vec!["intel", "nvidia"]);
+        assert_eq!(o.windows_edition, Some(Edition::Pro));
+        assert_eq!(o.android.len(), 1);
+        assert_ne!(o.android[0], "ABC123");
+        assert_eq!(o.capabilities(), vec!["kvm", "gpu", "gpu:intel", "gpu:nvidia", "windows-licence"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

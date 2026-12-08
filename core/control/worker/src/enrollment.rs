@@ -161,6 +161,7 @@ impl Engine {
                     sequence,
                     seen: now,
                     admission_backoff: 0,
+                    observed: previous.as_ref().map(|n| n.observed.clone()).unwrap_or_default(),
                 },
             );
             crate::deployment::admit(e, &deployment.release_keys, installed, m.id, now)?;

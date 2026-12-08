@@ -81,6 +81,7 @@ fn git() -> ServiceContract {
         state_format: 1,
         compatible_state: vec![1],
         required_features: vec![],
+        requirements: vec![],
     }
 }
 use commonty_control_worker::protocol::EffectClass;
@@ -101,7 +102,7 @@ fn engine(t: u64) -> Engine {
             origins: BTreeMap::new(), home: format!("home{id}"), architecture: "x86_64".into(),
             capabilities: vec![], capacity: resources(1000), headroom: resources(100),
             installed: BTreeMap::from([(1, hex::encode([1; 32]))]), release: hex::encode([9; 32]),
-            release_counter: 3, lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0,
+            release_counter: 3, lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0, observed: Default::default(),
         });
     }
     e.reconcile(t).unwrap();
@@ -318,4 +319,74 @@ fn refusals_carry_a_status_and_a_reason() {
     let o = order(&w, &key(2), w.david, pause, 6, count);
     assert_eq!(code(ask(&mut e, &w, &key(2), serde_json::to_string(&o).unwrap(), None)), (503, "names-log-unavailable".into()));
     assert_eq!(code(ask(&mut e, &w, &key(2), "{}".into(), Some((&st, count)))), (400, "bad-order".into()));
+}
+
+// A member's Windows licence is a signed attestation of one of their devices,
+// checked against the names log, kept as signed; forged, from a removed
+// device, or with the names log away it does not count.
+fn attest(w: &World, device: &SigningKey, account: [u8; 32], edition: commonty_control_worker::protocol::Edition) -> commonty_control_worker::entitlement::Attestation {
+    let mut a = commonty_control_worker::entitlement::Attestation {
+        account: hex::encode(account), kind: "windows".into(), edition, at: now(),
+        device: hex::encode(Speaker::public(device)), signature: String::new(),
+    };
+    a.signature = hex::encode(Speaker::sign(device, &a.bytes(&hex::encode(w.fleet))));
+    a
+}
+fn ask_op(e: &mut Engine, w: &World, device: &SigningKey, op: &str, payload: String, accounts: Option<(&State, u64)>) -> Result<String, String> {
+    let signer = key(250);
+    let config = Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
+    let subject = hex::encode(Speaker::public(device));
+    static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let home = format!("home-e{n}");
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject: subject.clone(), nonce: hex::encode([n; 32]), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(device, &req.bytes(&config.fleet).unwrap()));
+    let reply = e.client(&config, &req, accounts, &home, now(), &signer)?;
+    let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
+    let mut req = commonty_control_worker::authority::ClientRequest {
+        subject, nonce: challenge.nonce, expires: now() + 30, operation: op.into(), payload, signature: String::new(),
+    };
+    req.signature = hex::encode(Speaker::sign(device, &req.bytes(&config.fleet).unwrap()));
+    Ok(e.client(&config, &req, accounts, &home, now(), &signer)?.payload)
+}
+
+#[test]
+fn an_entitlement_is_a_signed_attestation_and_stops_counting_when_its_device_goes() {
+    use commonty_control_worker::protocol::Edition;
+    let w = world();
+    let mut e = engine(now());
+    let give = |e: &mut Engine, by: &SigningKey, a: &commonty_control_worker::entitlement::Attestation| {
+        let (st, count) = state(&w);
+        ask_op(e, &w, by, "entitlement", serde_json::to_string(a).unwrap(), Some((&st, count)))
+    };
+    // forged: signed by a key that is not ravi's, or altered after signing
+    assert!(give(&mut e, &key(4), &attest(&w, &key(77), w.ravi, Edition::Pro)).is_err());
+    let mut altered = attest(&w, &key(4), w.ravi, Edition::Home);
+    altered.edition = Edition::Enterprise;
+    assert!(give(&mut e, &key(4), &altered).is_err());
+    // david's device attesting for ravi's account
+    assert!(give(&mut e, &key(2), &attest(&w, &key(2), w.ravi, Edition::Pro)).is_err());
+    // the names log away: refused
+    let a = attest(&w, &key(4), w.ravi, Edition::Pro);
+    assert!(ask_op(&mut e, &w, &key(4), "entitlement", serde_json::to_string(&a).unwrap(), None).is_err());
+    assert!(e.state.entitlements.is_empty());
+    // a device ravi adds attests; the attestation is kept as signed
+    w.u.add_way(&w.ravi, &key(4), &key(13), commonty_accounts_core::signin::DEVICE, None).unwrap();
+    let a = attest(&w, &key(13), w.ravi, Edition::Pro);
+    let reference: String = serde_json::from_str(&give(&mut e, &key(13), &a).unwrap()).unwrap();
+    assert_eq!(e.state.entitlements[&reference], a);
+    // that device removed: at the next names-log read the attestation goes
+    w.u.remove_way(&w.ravi, &key(4), &Speaker::public(&key(13))).unwrap();
+    let (st, count) = state(&w);
+    e.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &key(250)).unwrap();
+    assert!(!e.state.entitlements.contains_key(&reference));
+    // given again from a current device, then taken back by the member
+    let reference: String = serde_json::from_str(&give(&mut e, &key(4), &attest(&w, &key(4), w.ravi, Edition::Pro)).unwrap()).unwrap();
+    let (st, count) = state(&w);
+    let revoke = json!({ "account": hex::encode(w.ravi), "kind": "windows" }).to_string();
+    assert!(ask_op(&mut e, &w, &key(2), "entitlement-revoke", revoke.clone(), Some((&st, count))).is_err());
+    ask_op(&mut e, &w, &key(4), "entitlement-revoke", revoke, Some((&st, count))).unwrap();
+    assert!(!e.state.entitlements.contains_key(&reference));
 }
