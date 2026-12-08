@@ -168,6 +168,8 @@ let
     cp -r ${payload} $out
     chmod -R u+w $out
     install -m644 ${./commonty.sh} $out/commonty.sh
+    # this stage's plan is ours alone (sourced by run.sh)
+    echo 'bash $P/commonty.sh || finish 1' > $out/plan.sh
     install -m755 ${./engine-as-runner} $out/engine-as-runner
     cp ${pkgs.writeText "guest.json" (builtins.toJSON guest)} $out/guest.json
   '';
