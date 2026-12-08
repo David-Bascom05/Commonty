@@ -1,0 +1,322 @@
+# Game servers
+
+Status: designed 2026-12-08 (David, in conversation), nothing built. Open
+questions are listed near the end.
+
+This page covers members running dedicated game servers for themselves and
+the people they play with: picking a game from a library, starting its
+server, inviting players, mods, worlds and the day-to-day running of it. A
+game server is a kind of remote computer (compute.md): it uses the same VM,
+placement, allowance, storage and private network. Guests, a new kind of
+account for people who only join things, are defined here and in
+accounts.md (Access). The old system's games (a library of 111 games from
+Pelican eggs, one VM per server, the ribbon page) are the prior art; their
+look and logic are ported, nothing of their runtime is carried.
+
+## Goals
+
+- A member picks a game, presses Start, and has a server their friends can
+  join, with no router settings, no ports and no command line.
+- The library opens instantly and stays instant: the old Games page's look
+  and its speed, in the app.
+- Most servers run on the members' own hardware; light games fit the free
+  allowance on other people's boxes.
+- Nobody reaches a server they were not invited to. Someone invited can be
+  cut off at once.
+- Worlds are never lost: every save is kept with history, and an old world
+  can always be brought back.
+- $0 spend: nothing here needs a paid service.
+
+## Shape
+
+- A game server is a remote computer with a game recipe on it: its own VM
+  (compute.md, Isolation and abuse), placed like any other (Where things
+  run), drawing from the same allowance (Allowance). It is never called an
+  "instance".
+- The VM image is one for every game: a small Linux with the runtimes the
+  recipes reach for (SteamCMD, .NET, Mono, a JRE, Python, Wine) and the
+  runner, which installs, configures, runs and stops the game and speaks to
+  it (console, RCON, saves).
+- The game's files are the VM's own disk. The world is kept apart from them,
+  in storage (Worlds), so a rebuild, an update or a move never touches it.
+- A server can run on any box with room, the box picked by placement. Its
+  address does not change when it moves (Joining).
+
+## Joining
+
+Decided 2026-12-08 (David): players connect only through Commonty's private
+network (compute.md, Networking). There are no public servers and no ports
+opened on any router.
+
+- Each server has its own address on the network,
+  `<server>.<member>.internal`, and every game keeps its normal ports. Two
+  servers of one game on one box need no port juggling: each has its own
+  address. (The old system's fixed-port rule, one Satisfactory a box, goes
+  away.)
+- A player joins with the Commonty app running and its network on, then
+  types the address into the game. The server page shows the address and
+  port with a copy button, and a game's own "how to join" line where it
+  needs one (Satisfactory's Server Manager, Valheim's "Join IP").
+- Who can reach a server: its owner, the members and guests the owner
+  invited to it, and the people the owner shares it with through an
+  organisation's grants. The network refuses everyone else; nobody else
+  on Commonty sees that it exists.
+- The network's relay is boxes, not Cloudflare (compute.md, Networking), so
+  game traffic stays off Cloudflare's terms.
+
+## Guests
+
+Decided 2026-12-08 (David): a guest membership for people doing guest
+things, joining games and such. It is a general account kind, the third
+beside person and organisation (accounts.md, Access), not a games-only
+hack: Git's guests use it later (git.md, Who may post).
+
+- A member invites a guest by link to particular things: one game server, or
+  several. The link opens the app's sign-up as a guest (or, for someone
+  already a guest, adds the server to what they reach). No admin approves a
+  guest invite.
+- A guest has a lightweight identity: a display name and a way in, a
+  passkey or the app's device key, made at sign-up. No password, no
+  recovery key, no email; a lost device means a new invite.
+- A guest has no storage, no mail, no Files, Photos or Git, and creates
+  nothing: no servers, organisations, repositories or sites. A guest cannot
+  invite anyone or chip in (Chip in).
+- What a guest sees: the servers they were invited to, each with its
+  address, whether it is up, who else plays, and which mods to install. Not
+  its settings, console or logs (a game writes passwords and what players
+  type into its log).
+- A guest invited by several members holds one account, and reaches each
+  thing only through that thing's invite.
+- Revoking is instant: the inviter, or anyone with Manage over the server,
+  takes a guest off it, and from that moment the network refuses them, the
+  game's own whitelist drops them, and the runner kicks them if they are
+  playing (Players and access). Removing a guest's last invite leaves an
+  account that reaches nothing; it closes after 30 days unused.
+- A guest becomes a member only by an ordinary member invite, signed by an
+  admin; the guest account then becomes a person account, keeping its
+  name and ways in.
+- An admin can remove any guest, as any account (accounts.md, Ownership and
+  moderation). Abuse by a guest is attributed to the guest, and their
+  inviter is told.
+- Guests do not take usernames from the names log: a guest is named by the
+  inviter's view ("Sam, guest of david") and by its key, so guests never
+  squat names.
+- To be proved, in the model (proofs/model/Accounts): a guest cannot create or
+  invite anything, whatever it signs; a guest reaches only what an invite
+  names; after a revoke, no check lets the guest in again until a new
+  invite.
+
+## The catalogue
+
+Decided 2026-12-08 (David).
+
+- The recipes are Pelican's eggs (MIT): each egg names a game's install
+  script, startup line, stop command, ready line, settings and the config
+  files it rewrites. The catalogue is made from a pinned commit of the
+  eggs by a script run by hand, with the result committed: which games,
+  their recipes, their settings, their Steam ids and covers.
+- Steam games install and update through SteamCMD, signed in anonymously.
+  Each server has an "update on start" toggle, off by default.
+- Games whose server needs an owned copy: the member signs in to Steam for
+  that server, in its console (Steam Guard included), so the password goes
+  to that server's VM only and is never kept by Commonty. The page says
+  plainly that the box running it could see the sign-in, and suggests My
+  hardware only (compute.md, Where things run).
+- The library shows each game by its Steam store id: the game's own id
+  (not the dedicated server's), its name and its 600x900 library cover.
+  Games not on Steam (Minecraft, Terraria's own server, Factorio's
+  headless) come from their eggs with covers of their own.
+- Windows-only servers run under Wine, with a `proton` stand-in for eggs
+  that ask for Proton, and a virtual display where they want one. The
+  library marks them ("Windows server, via Wine").
+- Each game carries what it needs: memory and cores from its class (Light,
+  Medium, Heavy, with each game's realistic figure: Terraria and Factorio
+  under 2 GB, Minecraft vanilla 2 to 4, Valheim 3 to 4, modded Minecraft
+  6 to 10, Satisfactory 8 growing to 12 to 16), and disk from Steam's
+  depot sizes. The member can give a server more.
+- Custom servers: a member can start a server from an egg of their own
+  (pasted or dropped onto the library) or from a Dockerfile, built as a
+  site's is (compute.md, Sites). They run in the same VM, with the same
+  console, worlds and access.
+- The settings form is made from the egg's variables: the four every game
+  has first (server name, password, players, world), then "More settings".
+  A choice list where the egg has one, a number where it wants one, yes and
+  no for a switch. A password whose egg default is not empty is replaced
+  with a random one unless the member sets their own: the egg is public, so
+  its default is too. Settings change from the server page; a running
+  server restarts for them, its world kept.
+- The catalogue and every cover are bundled in the app, so the library
+  never waits on the network (The Games screen). A new catalogue arrives
+  with an app update.
+
+## Worlds
+
+Decided 2026-12-08 (David): worlds are stored in storage with version
+history.
+
+- A server's world is the set of folders its game saves in, named per game
+  in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
+  Satisfactory's `SaveGames/`), or the whole server folder for a game the
+  catalogue does not know.
+- After each save the runner copies the world into the owner's storage,
+  encrypted like any file, keeping history (storage.md, History): changed
+  chunks only. It counts against the owner's storage limit.
+- Periodic saves, every 15 minutes by default, and "Save now" on the server
+  page: the runner asks the game to save first (its save command through
+  the console or RCON), waits for it to finish, then copies.
+- Roll back: pick any saved version of the world; the server stops, the
+  world is put back, and it starts again.
+- Keep old worlds: a new world, or deleting the server, keeps the old world
+  on the Worlds section; any kept world starts a new server, or replaces a
+  server's current one.
+- Download a world, or upload one (a world from another host), on the same
+  section.
+- Worlds show on the server page, not in Files.
+- A server's VM can be rebuilt or moved to another box at any time: its
+  world comes from storage.
+
+## Where they run, and the allowance
+
+Decided 2026-12-08 (David).
+
+- Mostly on the members' own hardware, where the allowance is unlimited
+  (compute.md, Allowance). The placement choice is the same as a remote
+  computer's: Any box, or My hardware only.
+- On other people's boxes, the free allowance (2 cores and 4 GB) fits light
+  games: Terraria, Factorio, vanilla Minecraft. Heavier games need the
+  member's own hardware or others chipping in (Chip in). The library says
+  which games fit the free allowance.
+- Auto-stop when empty: a server with no players for 15 minutes saves and
+  stops. It can be turned off per server. A stopped server uses storage
+  only.
+- Wake on join: a stopped server starts when someone presses Join on it in
+  the app, or when a player's game first reaches its address through the
+  app's network. The app shows it starting, and the game connects once it
+  is up.
+- One running server per member on other people's boxes, to start; more on
+  their own hardware. The number is a fleet setting.
+- Players are counted from the game's own query or RCON where the game has
+  one, else from connections on the network.
+
+## Chip in
+
+Decided 2026-12-08 (David). The same applies to sites (compute.md,
+Allowance).
+
+- Anyone with access to a server who is a member can give it part of their
+  own allowance: cores, memory, or metered time. A server with enough given
+  can run a heavier game on other people's boxes.
+- They can take it back at any time. If the server then falls short, it
+  warns everyone on it, then saves and stops.
+- The owner sees who chipped in and how much; others see only the total.
+- Guests cannot chip in.
+
+## The Games screen
+
+Decided 2026-12-08 (David): he really liked how the old one looked, and how
+fast it ran. The look is kept, in the app (a Games tile on Home), and it
+stays instant.
+
+- The library: a grid of covers with the game's name under each, a search
+  that filters as you type, and a Wine tag where it applies. A game without
+  a cover shows its name on a wash.
+- Opening a game opens the ribbon over the dimmed library: a 460 px ribbon
+  the full width of the window, the 450 px rounded cover standing proud of
+  it on the left, the name, a description capped at three lines, the
+  settings scrolling inside the ribbon with a fade at the bottom, and Start
+  at the far right. Escape or the veil closes it.
+- My servers: a row above the library, each server's cover, name and state
+  (running, starting, stopped, failed), and the servers one is invited to.
+- A server's page: its address and how to join, state and Start/Stop, then
+  sections: Settings, Players (and inviting guests), Chip in, Worlds, Mods,
+  Console, Logs.
+- Instant: the catalogue and covers are bundled in the app, the servers
+  list is drawn from the device's last copy and refreshed behind it, and
+  nothing on the screen waits on the network. Failing targets in the app's
+  walk: the library's first paint under 100 ms, a search keystroke filtering
+  the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
+  server's page from My servers under 100 ms.
+
+## Mods
+
+Decided 2026-12-08 (David).
+
+- A Mods section on the server page, with built-in browsing of Modrinth
+  (Minecraft) and Thunderstore (Valheim, Lethal Company, Risk of Rain 2 and
+  other Unity games): mods and modpacks, showing only the versions that
+  match the server's game version and loader.
+- Anything else by dragging a file onto the Mods section, or pasting a link.
+- Mods go into the game's mod folder (per game in the catalogue: Minecraft's
+  `mods/` or `plugins/`, BepInEx's `BepInEx/plugins/`), each with an on/off
+  switch and remove. A change asks to restart the server.
+- Under the hood, mods are kept in storage with history, so a set of mods
+  can be rolled back like a world. Never through Files.
+- The app tells players which mods to install on their side: the list with
+  links, and a modpack code for the Modrinth app or r2modman where the
+  source has one.
+- CurseForge later: its API needs a key and has its own terms.
+- Modrinth and Thunderstore need no key; the app asks them directly, with
+  an identifying User-Agent as their terms ask.
+
+## Running a server
+
+Decided 2026-12-08 (David).
+
+- A live console: the game's output as it comes, and a line to type
+  commands into the game. Owner and those with Manage only.
+- RCON is spoken by the runner inside the VM, to the game on its own
+  loopback, with a password made at creation. The RCON port is never on the
+  network. Where a game has no RCON, its console takes the same commands.
+- Players: who is on now (query or RCON), with kick and ban where the game
+  supports them.
+- Two layers of access: the Commonty invite list decides who reaches the
+  server at all; the game's own whitelist, optional, is kept in step with
+  it where the game has one (Minecraft's `whitelist.json`, Valheim's
+  `permittedlist.txt`), so a revoke also drops the player in-game.
+- Optional scheduled restarts (daily at a time the owner picks), with a
+  warning in the game's chat before.
+- Periodic world saves and Save now (Worlds).
+- Logs: the game's output kept for the owner, encrypted in storage, as
+  long as the owner sets (compute.md, Logs and monitoring).
+- No voice chat.
+
+## What a box sees
+
+- A game server is the authority for its world: the box running it sees
+  the world, the players' addresses on the network, and what they type,
+  while it runs. Nothing can be end-to-end here, so the page says so, and
+  My hardware only keeps a server on the member's own boxes.
+- What is stored (worlds, mods, logs) is encrypted in storage like
+  everything else.
+
+## Open
+
+Inferred while writing this page, not yet decided with David:
+
+- Guests, as written above: no admin approves a guest invite; guests take
+  no username; a guest account with no invites left closes after 30 days.
+- How many guests a member may invite, and whether that is a fleet setting.
+- The auto-stop delay (15 minutes here) and save period (15 minutes here):
+  per server, or fleet settings.
+- Wake on join from a player's first packet needs the network to hold a
+  stopped server's address: whether that is built, or Join in the app is
+  enough.
+- Covers are the publishers' art, carried in the app to name their games:
+  whether that is acceptable, or covers are fetched and cached instead.
+- Organisations' servers: whether an organisation's members reach its
+  servers through grants (Read: join; Manage: settings, console) as
+  written here.
+
+## Order of building
+
+1. The catalogue resolver and the bundled covers.
+2. The runner in the VM image: eggs, SteamCMD, Wine.
+3. The settings form, and the Games screen with its timing targets.
+4. Console and RCON; worlds in storage; mods.
+5. Guests: the account kind, invites, revoking, signing in, and the model.
+6. On the remote computers (compute.md): VMs, placement, the network,
+   auto-stop, wake on join, chip in.
+
+## Built and not yet
+
+Not yet: everything.

@@ -121,6 +121,11 @@ accounts (accounts.md) for grants, organisations and moderation.
 - No open fair share: one member could swallow it whole.
 - Computers, sites, previews, workers and databases all draw from the same
   allowance.
+- Chip in (decided 2026-12-08): any member with access to a site or a game
+  server can give it part of their allowance, and take it back at any time;
+  a site or server that then falls short warns, then stops (a game server
+  with its world saved). The owner sees who chipped in, others only the
+  total. Guests cannot chip in (games.md, Chip in).
 - An organisation's own boxes are unlimited for it. On other people's boxes
   its pool is the allowance its members contribute; creating organisations
   gives no extra allowance.
