@@ -7,7 +7,22 @@ import { render, to, up, appData } from "./git.js";
 import { currentSpace } from "../../space.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
-const own = appData((action) => invoke("git", { action }), me);
+// an answer that changed behind a page draws it again in place, unless
+// the person is typing in it
+let shown = null;
+function redraw() {
+  if (!shown?.isConnected) return;
+  const typing = document.activeElement;
+  if (typing && shown.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
+  if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
+  const view = shown.parentElement;
+  const top = view?.scrollTop ?? 0;
+  const next = render(at, host);
+  shown.replaceWith(next);
+  shown = next;
+  if (view) view.scrollTop = top;
+}
+const own = appData((action) => invoke("git", { action }), me, redraw);
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)
@@ -28,7 +43,8 @@ export const git = {
   sub: (p) => (p.to ?? "/") !== "/",
   render(p) {
     at = p.to ?? "/";
-    return render(at, host);
+    shown = render(at, host);
+    return shown;
   },
   onSearch(q) { go("git", { to: to.search(q), query: q }); },
   back() {
