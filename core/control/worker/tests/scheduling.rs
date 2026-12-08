@@ -1759,3 +1759,15 @@ fn an_idle_alarm_writes_no_box_record() {
     durable::save(&mut store, &wasteful).unwrap();
     assert!(store.records.keys().filter(|k| !before.contains(*k)).count() >= 100);
 }
+
+// A box just booted may run a little ahead of the controller's clock: its
+// request still stands; far ahead, or expired, it does not.
+#[test]
+fn a_request_from_a_box_slightly_ahead_still_stands() {
+    let (_, c) = setup();
+    let ahead = |by: u64| request(&c, &hash(160), "challenge", "null".into(), 1000 + by);
+    assert!(ahead(0).verify(&c.fleet, 1000).is_ok());
+    assert!(ahead(20).verify(&c.fleet, 1000).is_ok());
+    assert!(ahead(90).verify(&c.fleet, 1000).is_err());
+    assert!(ahead(0).verify(&c.fleet, 1031).is_err());
+}

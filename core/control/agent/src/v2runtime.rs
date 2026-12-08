@@ -262,6 +262,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             format!("durable journal unavailable; authenticated recovery required: {e}")
         })?)
         .map_err(|e| e.to_string())?;
+        // a new release's configuration is taken here, from the running
+        // system itself, before anything reaches the controller: otherwise a
+        // refresh that fails (the controller away, a release fetched but not
+        // booted yet) leaves every plan refused as for changed pins.
+        // migrate refuses any change of fleet, box, epoch, controller or
+        // release keys, and any service it cannot carry over.
+        v2::migrate_if_changed(&config, &mut journal)?;
+        v2::save(path, &journal)?;
         // a controller away never stops what this box was already given:
         // the last plan is applied whatever the refresh says
         if let Err(error) = super::enrollment::refresh(&config, &mut journal, path, &key) {
