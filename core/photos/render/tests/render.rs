@@ -31,11 +31,13 @@ fn the_grid_is_square_and_the_screen_is_the_long_edge() {
     let r = make(&jpeg(4000, 3000, None)).unwrap();
     assert_eq!((r.width, r.height), (4000, 3000));
     assert_eq!(size(&r.screen), (2560, 1920));
+    assert_eq!(size(&r.half), (1280, 960));
     assert_eq!(size(&r.grid2x), (512, 512));
     assert_eq!(size(&r.grid), (256, 256));
     // smaller than the screen: never made larger
     let r = make(&jpeg(800, 600, None)).unwrap();
     assert_eq!(size(&r.screen), (800, 600));
+    assert_eq!(size(&r.half), (800, 600));
 }
 
 #[test]
@@ -44,6 +46,7 @@ fn upright_by_its_orientation() {
     let r = make(&jpeg(3000, 2000, Some(6))).unwrap();
     assert_eq!((r.width, r.height), (2000, 3000));
     assert_eq!(size(&r.screen), (1706, 2560));
+    assert_eq!(size(&r.half), (853, 1280));
 }
 
 #[test]

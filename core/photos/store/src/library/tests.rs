@@ -34,7 +34,7 @@ fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     let id = ids(&added)[0];
     let months = one.summary(View::Timeline, false);
     assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 3);
-    for size in [Size::Grid, Size::Grid2x, Size::Screen] { assert!(one.image(&b, size, &id, false).unwrap().starts_with(&[0xff, 0xd8])); }
+    for size in [Size::Grid, Size::Grid2x, Size::Screen, Size::Half] { assert!(one.image(&b, size, &id, false).unwrap().starts_with(&[0xff, 0xd8])); }
     assert_eq!(one.original(&b, &id, false).unwrap(), jpeg(1));
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();

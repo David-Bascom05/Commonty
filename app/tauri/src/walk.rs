@@ -1113,15 +1113,17 @@ fn photos(action: &Value) -> Result<Value, String> {
     }
 }
 
-fn walk_screen() -> &'static Vec<u8> {
+fn walk_screen(size: commonty_photos_core::pack::Size) -> &'static Vec<u8> {
     static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120))
+    static HALF: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if size == commonty_photos_core::pack::Size::Half { HALF.get_or_init(|| commonty_photos_render::sample(1280, 853, 120)) }
+    else { SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120)) }
 }
 
 // the walk's fitted pictures, made as the device makes them (photos_fit.rs)
 fn walk_fitted() -> &'static std::sync::Arc<crate::photos_fit::Fitted> {
     static F: std::sync::OnceLock<std::sync::Arc<crate::photos_fit::Fitted>> = std::sync::OnceLock::new();
-    F.get_or_init(|| crate::photos_fit::Fitted::new(192 << 20, Box::new(|_| Some(std::sync::Arc::new(walk_screen().clone())))))
+    F.get_or_init(|| crate::photos_fit::Fitted::new(192 << 20, Box::new(|_, size| Some(std::sync::Arc::new(walk_screen(size).clone())))))
 }
 
 /// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
@@ -1141,10 +1143,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             let pics = lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
-        "s" => Ok((walk_screen().clone(), "image/jpeg", true)),
+        "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
-            Ok((walk_fitted().get(id, size, || Ok(walk_screen().clone()))?.to_vec(), "image/jpeg", true))
+            Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
     }

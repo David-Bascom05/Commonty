@@ -86,11 +86,11 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let p = Arc::new(RwLock::new(Photos::open(&dir.join("cache"), key, fp_key)?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);
-    let fitted = Fitted::new(MOST_FITTED, Box::new(move |id| {
+    let fitted = Fitted::new(MOST_FITTED, Box::new(move |id, size| {
         let lib = weak.upgrade()?;
         let i = commonty_photos_core::fingerprint::parse(id)?;
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
-        read.screen_local(&i)
+        read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
@@ -255,12 +255,12 @@ impl Device {
             lib.check(&[i], shown)?;
             lib.cacheable(&i)
         };
-        let screen = || o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), size, &i, shown);
+        let screen = |size| o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), size, &i, shown);
         match fitted {
             // a hidden photo's fitted picture is made each time, never kept
             Some(fit) if keep => Ok((o.fitted.get(id, fit, screen)?.to_vec(), "image/jpeg", keep)),
-            Some(fit) => Ok((commonty_photos_render::fit(&screen()?, fit.0, fit.1)?, "image/jpeg", keep)),
-            None => Ok((screen()?, "image/jpeg", keep)),
+            Some(fit) => Ok((commonty_photos_render::fit(&screen(crate::photos_fit::from_size(fit))?, fit.0, fit.1)?, "image/jpeg", keep)),
+            None => Ok((screen(size)?, "image/jpeg", keep)),
         }
     }
 }

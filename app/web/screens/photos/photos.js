@@ -92,7 +92,7 @@ function ahead(ids) {
   pump();
 }
 function pump() {
-  while (decoding < 4 && wanted.length) {
+  while (decoding < 2 && wanted.length) {
     decoding++;
     picture(wanted.shift()).finally(() => { decoding--; pump(); });
   }

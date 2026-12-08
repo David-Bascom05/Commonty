@@ -129,7 +129,8 @@ at the size it is shown. It is met by making loading and drawing fast:
   decoded by the time it is on screen is a bug to fix, never something to
   mask.
 - Open: a screen-resolution rendition (2560 pixels on the long side, good
-  quality) made at upload and stored beside the original. It is what opening
+  quality, and the same at 1280 for viewers that fit within it, a quarter
+  of the decoding) made at upload and stored beside the original. It is what opening
   a photo shows, not a preview. Computers keep all of them (tens of GB per
   100,000 photos); phones keep recent ones, favourites, albums and those
   near the scroll position, fetched ahead. The original is fetched only to

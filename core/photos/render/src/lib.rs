@@ -12,6 +12,8 @@ pub struct Renditions {
     pub grid: Vec<u8>,
     pub grid2x: Vec<u8>,
     pub screen: Vec<u8>,
+    // the screen's picture at half, 1280 pixels on the long side
+    pub half: Vec<u8>,
     // the upright picture's size, as shot (or as its preview, for raw)
     pub width: u32,
     pub height: u32,
@@ -89,7 +91,12 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let grid2x = resize(&screen, g2, g2, crop)?;
     let g = Size::Grid.pixels().min(side);
     let grid = resize(&grid2x, g, g, None)?;
-    Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, width: w, height: h })
+    let half = Size::Half.pixels();
+    let half = if screen.width().max(screen.height()) > half {
+        let (w2, h2) = if screen.width() >= screen.height() { (half, (u64::from(screen.height()) * u64::from(half) / u64::from(screen.width())).max(1) as u32) } else { ((u64::from(screen.width()) * u64::from(half) / u64::from(screen.height())).max(1) as u32, half) };
+        jpeg(&resize(&screen, w2, h2, None)?, 85)?
+    } else { jpeg(&screen, 85)? };
+    Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, half, width: w, height: h })
 }
 
 /// The most a fitted picture may be on either side (a 4K screen at 2x is
