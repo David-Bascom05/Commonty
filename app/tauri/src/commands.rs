@@ -34,9 +34,36 @@ pub fn open_thing(device: State<'_, Device>, name: String, namespace: Option<Str
 /// The PIN is taken into memory that is wiped when the call ends
 /// (app/NOTES.md, The device PIN)
 #[tauri::command(async)]
-pub fn unlock(device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String> {
-    device.unlock(pin.as_ref().map(|p| p.as_str()))
+pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String> {
+    use tauri::Manager;
+    // whether this device is still the account's: answered in time, a
+    // removed device never shows Home; a slow answer does not hold Home up,
+    // and locks the app when it comes, if it says removed
+    let asker = app.clone();
+    let standing = move |key: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>| -> Result<(), String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let app = asker.clone();
+        std::thread::spawn(move || {
+            let device = app.state::<Device>();
+            let r = device.check_standing(key.as_ref());
+            if tx.send(r.clone()).is_err() {
+                if let Err(e) = r {
+                    eprintln!("{e}");
+                    device.lock(commonty_app_core::lock::Why::Asked);
+                }
+            }
+        });
+        rx.recv_timeout(STANDING_WAIT).unwrap_or(Ok(()))
+    };
+    device.unlock_now(pin.as_ref().map(|p| p.as_str()), &standing)?;
+    // the boxes, behind Home
+    std::thread::spawn(move || app.state::<Device>().after_unlock());
+    Ok(())
 }
+
+/// The longest an unlock waits for the users service to say this device is
+/// still the account's (it answers in well under 100 ms when it is there)
+const STANDING_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// The device PIN changed: the current one, then the new; both arrive in
 /// memory that is wiped when the call ends

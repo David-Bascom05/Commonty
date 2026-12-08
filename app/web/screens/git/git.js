@@ -482,7 +482,7 @@ function branchPicker(p, host, repo, ref, target) {
   wrap.addEventListener("open", () => {
     draw();
     if (names) return;
-    host.data.branches(p.owner, p.repo).then((b) => { names = b.map((x) => x.name); draw(); }).catch(() => { names = [repo.defaultBranch]; draw(); });
+    host.data.branches(p.owner, p.repo, true).then((b) => { names = b.map((x) => x.name); draw(); }).catch(() => { names = [repo.defaultBranch]; draw(); });
   });
   return wrap;
 }
@@ -1177,6 +1177,14 @@ function kept(onChange) {
       }
       return fetch(key, get);
     },
+    // the same for what is opened to pick from (a popup, a form's choices),
+    // which a page drawn again would close: an answer older than `again` is
+    // read again and waited for
+    readFresh(key, get, again = 3000) {
+      const e = all.get(key);
+      if (e && "value" in e && Date.now() - e.at <= again) return Promise.resolve(e.value);
+      return fetch(key, get);
+    },
     peek: (key) => all.get(key)?.value,
     put(key, value) { all.set(key, { value, at: Date.now() }); },
     drop(key) { all.delete(key); },
@@ -1290,7 +1298,7 @@ export function appData(call, me, onChange) {
       freshLook(o, r);
       return v;
     },
-    branches: (o, r) => k.read(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
+    branches: (o, r, fresh) => (fresh ? k.readFresh : k.read)(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
     tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
     blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
     readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
