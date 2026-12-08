@@ -336,6 +336,28 @@ pub fn push(
     kept: &Path,
     allow: &dyn Fn(&str, Option<u64>) -> bool,
 ) -> (Answers, Loaded) {
+    push_with(c, git, repo, username, updates, listed, fresh, kept, allow, None)
+}
+
+// What merging a pull request pushes: its number, the method, other
+// members' records of the repository as the site served them (their
+// reviews), and the number counter's key (without it no pull request's
+// opening counts), so the move is judged with the pull request's facts
+pub type Merging<'a> = (u64, commonty_git_core::collab::Method, &'a [(Vec<u8>, Signers)], Option<&'a crate::record::Key>);
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_with(
+    c: &mut dyn Storage,
+    git: &Git,
+    repo: &str,
+    username: &str,
+    updates: &[Update],
+    listed: &BTreeMap<String, String>,
+    fresh: &Fresh,
+    kept: &Path,
+    allow: &dyn Fn(&str, Option<u64>) -> bool,
+    merging: Option<Merging>,
+) -> (Answers, Loaded) {
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
@@ -400,11 +422,12 @@ pub fn push(
     // its owner writes them, so their own records hold them all), refused as
     // git shows a protected branch, and what was passed over said in the tip
     if let Some(rid) = meta.as_ref().and_then(|(_, m)| m.rid) {
-        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, &[], None);
+        let served: &[(Vec<u8>, Signers)] = merging.map(|m| m.2).unwrap_or(&[]);
+        let recs = crate::talk::load(area(c, repo, public).as_mut(), &owner, &rid, &signers, served, merging.and_then(|m| m.3));
         let acc = crate::talk::access(&owner, public);
         let fold = commonty_git_core::collab::fold(&acc, &recs);
         let rules = crate::protect::rules_of(&acc, &recs, &fold);
-        if !rules.current.is_empty() {
+        if !rules.current.is_empty() || merging.is_some() {
             let default_branch = meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
             let sets = rules.by(&rules.named()).unwrap_or_default();
             for (dst, a) in answers.iter_mut() {
@@ -413,9 +436,26 @@ pub fn push(
                     continue;
                 }
                 let old = l.target(dst);
-                let judged = crate::protect::judge(git, &sets, dst, &default_branch, old.as_deref(), rec.target.as_deref(), rec.force, owner, commonty_git_core::collab::Rung::Owner, None, &|_| None);
+                let pull = match merging {
+                    Some((n, method, _, _)) => match crate::protect::pull_of(&l, git, &rules, &fold, &acc, n, &owner, old.as_deref(), rec.target.as_deref(), &default_branch) {
+                        Some(mut p) => {
+                            p.method = method;
+                            Some(p)
+                        }
+                        None => {
+                            *a = Err(format!("#{n} is not an open pull request with a revision"));
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
+                let judged = crate::protect::judge(git, &sets, dst, &default_branch, old.as_deref(), rec.target.as_deref(), rec.force, owner, commonty_git_core::collab::Rung::Owner, pull, &|_| None);
                 match judged {
-                    Ok(j) => rec.protection = crate::protect::protection(&rules, 0, j.bypassed),
+                    Ok(j) => {
+                        if !rules.current.is_empty() || merging.is_some() {
+                            rec.protection = crate::protect::protection(&rules, merging.map(|m| m.0).unwrap_or(0), j.bypassed)
+                        }
+                    }
                     // git's helper answers one line a ref
                     Err(e) => *a = Err(e.split('\n').map(str::trim).collect::<Vec<_>>().join("; ")),
                 }

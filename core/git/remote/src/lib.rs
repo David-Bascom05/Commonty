@@ -10,6 +10,7 @@ pub mod app;
 pub mod area;
 pub mod caches;
 pub mod checks;
+pub mod collabapp;
 pub mod ci;
 pub mod device;
 pub mod dispatch;

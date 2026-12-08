@@ -66,13 +66,18 @@ impl World {
         self.root.join("storage")
     }
 
-    /// One action, as the window's command answers it
+    /// One action, as the window's command answers it; numbers for issues
+    /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
         if crate::git::wants_sync(&action) {
             let _ = c.sync();
         }
-        crate::git::local(&self.root.join("git"), &self.username).run(&mut c, action)
+        let counter = Counter::world();
+        let names_key = counter.key.verifying_key().to_bytes();
+        crate::git::local(&self.root.join("git"), &self.username)
+            .with_counter(counter, Some(names_key))
+            .run(&mut c, action)
     }
 
     fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
@@ -113,5 +118,46 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, "main"])
+    }
+
+    /// A branch off what `push_example` pushed, one commit ahead, for a pull
+    /// request
+    pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-b", branch])?;
+        std::fs::write(work.join("docs/beans.md"), "Beans in rows, a hand apart.\n").map_err(|e| format!("docs/beans.md: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "Where the beans go"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+}
+
+/// The world's number counter, as the users Worker counts: one key made for
+/// this process, each repository's numbers from 1
+struct Counter {
+    key: ed25519_dalek::SigningKey,
+    next: std::sync::Mutex<std::collections::BTreeMap<[u8; 16], u64>>,
+}
+
+impl Counter {
+    fn world() -> std::sync::Arc<Counter> {
+        static ONE: std::sync::OnceLock<std::sync::Arc<Counter>> = std::sync::OnceLock::new();
+        ONE.get_or_init(|| {
+            let mut seed = [0u8; 32];
+            getrandom::getrandom(&mut seed).expect("random bytes");
+            std::sync::Arc::new(Counter { key: ed25519_dalek::SigningKey::from_bytes(&seed), next: Default::default() })
+        })
+        .clone()
+    }
+}
+
+impl commonty_git::talk::Counter for Counter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let n = next.entry(*rid).or_insert(0);
+        *n += 1;
+        let m = commonty_git::talk::number_message(rid, *n, subject);
+        Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
     }
 }

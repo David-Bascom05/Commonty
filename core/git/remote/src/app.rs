@@ -138,6 +138,72 @@ pub enum Action {
     // the person took the update of `uses` to `to`, the commit shown
     ActionUpdate { repo: String, uses: String, to: String },
     ActionAdd { repo: String, uses: String },
+    // issues and pull requests (git.md, Collaboration). `owner`: whose
+    // repository; the member's own when left out
+    Issues {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        state: Option<String>,
+    },
+    Issue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+    },
+    NewIssue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+    },
+    NewPull {
+        repo: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        base: String,
+        head: String,
+        #[serde(default)]
+        draft: bool,
+    },
+    Comment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        text: String,
+    },
+    // a change to an issue or pull request: its state, title, text, a label,
+    // locking; on the repository (number 0) a label's definition
+    SetIssue {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        field: String,
+        #[serde(default)]
+        key: String,
+        value: String,
+    },
+    Review {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        verdict: String,
+        #[serde(default)]
+        text: String,
+    },
+    Merge { repo: String, number: u64, method: String },
+    // a pull request's branch moved: record a new revision
+    Revise { repo: String, number: u64 },
     // a GET of the site's API, made by the app for the page
     Public {
         path: String,
@@ -242,6 +308,13 @@ pub struct Local {
     pub github: String,
     // GitHub's API, asked (signed out) whether a repository is public
     pub github_api: String,
+    // the number counter (the users Worker) and the key its tickets are
+    // signed with (fleet.json usersNamesKey): issues and pull requests
+    pub counter: Option<std::sync::Arc<dyn crate::talk::Counter + Send + Sync>>,
+    pub names_key: Option<crate::record::Key>,
+    // usernames and their keys as the names log has them: whose another
+    // member's repository is, and who wrote what
+    pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
@@ -280,12 +353,26 @@ impl Local {
             site: None,
             github: "https://github.com".into(),
             github_api: "https://api.github.com".into(),
+            counter: None,
+            names_key: None,
+            names: None,
         }
     }
 
     pub fn with_github(mut self, url: &str, api: &str) -> Local {
         self.github = url.trim_end_matches('/').to_string();
         self.github_api = api.trim_end_matches('/').to_string();
+        self
+    }
+
+    pub fn with_counter(mut self, counter: std::sync::Arc<dyn crate::talk::Counter + Send + Sync>, names_key: Option<crate::record::Key>) -> Local {
+        self.counter = Some(counter);
+        self.names_key = names_key;
+        self
+    }
+
+    pub fn with_names(mut self, names: std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>) -> Local {
+        self.names = Some(names);
         self
     }
 
@@ -560,6 +647,124 @@ impl Local {
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
             Action::Public { path, query } => self.public(&path, &query),
+            Action::Issues { owner, repo, kind, state } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                match crate::collabapp::held(c, self, &owner, &repo, false)? {
+                    Some(h) => {
+                        let names = crate::collabapp::names(c, self, Some(&h));
+                        Ok(crate::collabapp::list(&h, kind.as_deref().unwrap_or("issue"), state.as_deref().unwrap_or("open"), &names))
+                    }
+                    None => Ok(json!({ "open": 0, "closed": 0, "items": [] })),
+                }
+            }
+            Action::Issue { owner, repo, number } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let mut h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
+                // a pull request whose branch moved gets its new revision
+                if h.mine && !cfg!(target_os = "android") && crate::collabapp::revise(c, self, &h, &repo, number).unwrap_or(false) {
+                    h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
+                }
+                let names = crate::collabapp::names(c, self, Some(&h));
+                crate::collabapp::thread(c, self, &h, &repo, number, &names)
+            }
+            Action::NewIssue { owner, repo, title, body } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, true)?.ok_or("this repository takes no issues yet")?;
+                h.writable()?;
+                let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
+                let me = c.owner();
+                let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Issue, title.trim(), &body, None)?;
+                let n = op.number;
+                crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Open(op)])?;
+                Ok(json!({ "number": n }))
+            }
+            Action::NewPull { repo, title, body, base, head, draft } => {
+                let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, true)?.ok_or("no such repository")?;
+                let (l, _) = self.fill(c, &repo)?;
+                let git = Git::at(&self.bare(&repo));
+                let base_tip = l.target(&format!("refs/heads/{base}")).ok_or("no such base branch")?;
+                let head_tip = l.target(&format!("refs/heads/{head}")).ok_or("no such branch")?;
+                if base == head || base_tip == head_tip {
+                    return Err("there is nothing to compare: the branches are the same".into());
+                }
+                let counter = self.counter.clone().ok_or("this app cannot reach the number counter")?;
+                let me = c.owner();
+                let pr = commonty_git_core::collab::Head { base: base.clone().into_bytes(), branch: head.clone().into_bytes(), fork: None, draft };
+                let op = crate::talk::numbered(counter.as_ref(), &h.rid, &me, commonty_git_core::collab::Kind::Pull, title.trim(), &body, Some(pr))?;
+                let n = op.number;
+                let patch = crate::collabapp::patch_id(&git, &base_tip, &head_tip)?;
+                let hexb = |s: &str| (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect::<Vec<u8>>();
+                let rev = commonty_git_core::collab::Body::Revision { thread: n, n: 1, head: hexb(&head_tip), base: hexb(&base_tip), patch };
+                crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Open(op), rev])?;
+                Ok(json!({ "number": n }))
+            }
+            Action::Comment { owner, repo, number, text } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such issue or pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such issue or pull request")?;
+                if t.locked != 0 && !h.mine {
+                    return Err("this conversation is locked".into());
+                }
+                crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
+                Ok(Value::Null)
+            }
+            Action::SetIssue { owner, repo, number, field, key, value } => {
+                use commonty_git_core::collab::Field;
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, number == 0)?.ok_or("no such issue or pull request")?;
+                let me = c.owner();
+                let (f, k, v) = match field.as_str() {
+                    "state" => (Field::State, vec![], vec![match value.as_str() { "open" => 0, "done" => 1, "notPlanned" => 2, "duplicate" => 3, _ => return Err("a state is open, done, notPlanned or duplicate".into()) }]),
+                    "title" => (Field::Title, vec![], value.into_bytes()),
+                    "body" => (Field::Body, vec![], value.into_bytes()),
+                    "label" => (Field::Label, key.into_bytes(), vec![(value == "on") as u8]),
+                    "lock" => (Field::Locked, vec![], vec![(value == "on") as u8]),
+                    "draft" => (Field::Draft, vec![], vec![(value == "on") as u8]),
+                    "labelDef" => (Field::LabelDef, key.into_bytes(), {
+                        let mut v = vec![0x6e, 0x75, 0x8e];
+                        v.extend(value.into_bytes());
+                        v
+                    }),
+                    "edit" | "hide" | "delete" | "resolve" => {
+                        let target = crate::collabapp::ref_of(&key)?;
+                        let k = commonty_git_core::collab::key_of(&target);
+                        match field.as_str() {
+                            "edit" => (Field::Edit, k, value.into_bytes()),
+                            "hide" => (Field::Hidden, k, vec![1]),
+                            "delete" => (Field::Hidden, k, vec![2]),
+                            _ => (Field::Resolved, k, vec![1]),
+                        }
+                    }
+                    _ => return Err("not something this changes".into()),
+                };
+                let b = crate::collabapp::set(&h, number, f, k, v, &me)?;
+                crate::collabapp::write(c, &h, &repo, &[b])?;
+                Ok(Value::Null)
+            }
+            Action::Review { owner, repo, number, verdict, text } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+                let rev = t.revisions.len() as u64;
+                if rev == 0 {
+                    return Err("not a pull request with a revision".into());
+                }
+                if t.author == c.owner() {
+                    return Err("you cannot review your own pull request".into());
+                }
+                let v = crate::collabapp::verdict(&verdict)?;
+                crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Review { thread: number, rev, verdict: v, text: text.into_bytes() }])?;
+                Ok(Value::Null)
+            }
+            Action::Merge { repo, number, method } => {
+                let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
+                let m = crate::collabapp::method(&method)?;
+                crate::collabapp::merge(c, self, &h, &repo, number, m)
+            }
+            Action::Revise { repo, number } => {
+                let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
+                Ok(json!({ "revised": crate::collabapp::revise(c, self, &h, &repo, number)? }))
+            }
             Action::Runs { repo } => {
                 let runs = crate::ci::runs(c, &repo)?;
                 let mut list: Vec<Value> = runs

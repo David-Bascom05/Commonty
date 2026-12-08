@@ -45,6 +45,9 @@ pub struct Entry {
     pub space: Space,
     // issues, pull requests and comments taken in (talk.rs), kept in `kept`
     pub rid: Option<[u8; 16]>,
+    // the repository's signed record, as served beside its talk: a reader
+    // checks whose it is against the names log, not the box's word
+    pub meta: Arc<Vec<u8>>,
     pub talk: crate::talk::Talk,
     pub kept: Space,
 }
@@ -622,6 +625,7 @@ impl Scanner {
                 packages: Arc::new(packages),
                 space: Space(space.clone()),
                 rid: meta.rid,
+                meta: Arc::new(meta.encode()),
                 talk,
                 kept: Space(kept.clone()),
             },

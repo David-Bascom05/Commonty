@@ -711,6 +711,20 @@ what it shows, at most every 30 seconds a repository. A new repository
 shows at once as saving while its records reach the boxes; a refusal (a
 public one needs every box answering) takes it away and says why.
 
+In the app only (the site has no reader of collaboration records yet):
+
+```
+/<owner>/<repo>/issues?state=closed   issues, open or closed     /<owner>/<repo>/issues/<n>   one issue
+/<owner>/<repo>/pulls?state=closed    pull requests              /<owner>/<repo>/pull/<n>     one pull request
+/<owner>/<repo>/issues/new            a new issue                /<owner>/<repo>/pulls/new?head=   a new pull request
+```
+
+A pull request's page shows its conversation with revisions, reviews and the
+merge in time order, its checks (ci.md, Checks), its stack, and to the
+owner what merging needs as branch protection judges it, with merge, squash
+or rebase. Opening one and merging need git beside the app; a phone opens
+issues, comments and reviews.
+
 `/_/` serves the page's files (`packages.git-site`: the kit, the fonts, the git
 screens and `site/`); a username never has `_`. The page is sent with
 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src
@@ -790,8 +804,8 @@ Not yet:
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.
 - Mirroring to GitHub, sharing, CI. Issues and pull requests: the records,
-  the counter and their storage are built (Collaboration); the app's screens
-  for them, forks and notifications are not yet.
+  the counter, their storage and the app's screens are built (Pages); line
+  comments and suggestions on a diff, forks and notifications are not yet.
 - Organisations' and shared repositories: the box's check of a push against
   the access ladder is built (`core/git/box/src/access.rs`, with Git's own
   rules in `commonty_git_core::rules`: branch protection and per-folder
