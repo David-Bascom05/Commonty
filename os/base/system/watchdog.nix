@@ -22,22 +22,32 @@ let
     "iTCO_wdt"
   ];
   feed = 30;
+  # the first that finds its timer; one is all systemd feeds. A driver that
+  # found none goes again. The kernel's software one where there is none
+  arm = ''
+    for m in ${toString hardware}; do
+      [ -e /sys/class/watchdog/watchdog0 ] && break
+      modprobe -q "$m" || continue
+      [ -e /sys/class/watchdog/watchdog0 ] || modprobe -qr "$m" || true
+    done
+    if ! [ -e /sys/class/watchdog/watchdog0 ]; then
+      echo "no hardware watchdog: the kernel's software one stands in"
+      modprobe softdog
+    fi
+  '';
   watchdog = pkgs.writeShellApplication {
     name = "commonty-watchdog";
     runtimeInputs = [
       pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnugrep
+      pkgs.gnused
       pkgs.kmod
       config.systemd.package
     ];
     text = ''
-      # the first that finds its timer; one is all systemd feeds
-      for m in ${toString hardware}; do
-        [ -e /sys/class/watchdog/watchdog0 ] || modprobe -q "$m" || true
-      done
-      if ! [ -e /sys/class/watchdog/watchdog0 ]; then
-        echo "no hardware watchdog: the kernel's software one stands in"
-        modprobe softdog
-      fi
+      # armed in the early boot already, where the box has one
+      ${arm}
       # systemd opened no device if none was there when it started
       busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 \
         org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t ${toString (feed * 1000000)}
@@ -54,6 +64,19 @@ let
           [ -e "$s" ] && [ $(($(cat "$s") & 0x20)) != 0 ] && why=watchdog
         done
         if [ "$why" = clean ] && [ -n "$before" ] && [ "$before" != clean ]; then why=unclean; fi
+        # a kernel that crashed left its log in the firmware, kept by
+        # systemd-pstore: the newest one since the last boot began
+        crash=
+        if [ "$why" != clean ] && [ -e "$dir/running" ]; then
+          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null | sort | tail -n 1)
+        fi
+        if [ -n "$crash" ]; then
+          why=crashed
+          grep -aE 'BUG:|Oops|Kernel panic|RIP:|Comm:' "$crash" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
+            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash.new"
+          echo "$crash" >>"$dir/crash.new"
+          mv "$dir/crash.new" "$dir/crash"
+        fi
         echo "$why $(date +%s) $boot" >"$dir/last.new"
         mv "$dir/last.new" "$dir/last"
         echo "last boot ended: $why"
@@ -70,6 +93,37 @@ in
   };
   boot.blacklistedKernelModules = hardware;
 
+  # From the early boot on: a hang before the disks open, or one in opening
+  # them, restarts the box too, and a release on trial uses up a try. systemd
+  # opens the device once there is one; waiting to unlock still feeds it
+  boot.initrd.availableKernelModules = hardware ++ [ "softdog" ];
+  # a kernel that crashes or locks up restarts too, rather than limp on with a
+  # dead thread (a ZFS one leaves the pool hung), and keeps its log in the
+  # firmware's memory for the next boot to read (pstore)
+  boot.kernelParams = [
+    "panic=30"
+    "oops=panic"
+    "softlockup_panic=1"
+    # the early boot's journal, below, unthrottled
+    "printk.devkmsg=on"
+  ];
+  # the early boot's journal there too: it never reaches the disk
+  boot.initrd.systemd.contents."/etc/systemd/journald.conf.d/kmsg.conf".text = ''
+    [Journal]
+    ForwardToKMsg=yes
+    MaxLevelKMsg=info
+  '';
+  boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = "${toString feed}s";
+  boot.initrd.systemd.services.commonty-watchdog = {
+    description = "Arm the watchdog";
+    wantedBy = [ "sysinit.target" ];
+    before = [ "sysinit.target" ];
+    after = [ "systemd-modules-load.service" ];
+    unitConfig.DefaultDependencies = false;
+    serviceConfig.Type = "oneshot";
+    script = arm;
+  };
+
   systemd.services.commonty-watchdog = {
     description = "The watchdog, and why the last boot ended";
     wantedBy = [ "multi-user.target" ];
@@ -77,6 +131,7 @@ in
       "local-fs.target"
       "systemd-udev-trigger.service"
       "systemd-modules-load.service"
+      "systemd-pstore.service"
     ];
     serviceConfig = {
       Type = "oneshot";

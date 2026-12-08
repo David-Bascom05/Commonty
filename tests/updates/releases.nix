@@ -79,6 +79,18 @@ let
     # hours away whenever the test runs (tests/updates/releases-now.py)
     window-0 = release "window-0" { commonty.update.window = lib.mkForce "0-1"; };
     window-12 = release "window-12" { commonty.update.window = lib.mkForce "12-13"; };
+    # the kernel hangs in the early boot, once the disks are open: only the
+    # watchdog the early boot arms gets it back
+    hangs-early = release "hangs-early" {
+      boot.initrd.systemd.services.hang = {
+        wantedBy = [ "initrd.target" ];
+        after = [ "sysroot.mount" ];
+        before = [ "initrd.target" ];
+        unitConfig.DefaultDependencies = false;
+        serviceConfig.Type = "oneshot";
+        script = "echo 0 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger";
+      };
+    };
     no-unlock = release "no-unlock" {
       commonty.fleet.unlockUrl = lib.mkForce "http://192.168.1.250:9";
     };

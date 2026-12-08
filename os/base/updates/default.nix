@@ -136,9 +136,8 @@ in
     boot.lanzaboote.bootCounting.initialTries = 2;
 
     # an early boot that fails restarts, and so uses up a try, instead of
-    # sitting at a dead prompt
-    boot.kernelParams = [ "panic=30" ];
-    boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = "60s";
+    # sitting at a dead prompt (and one that crashes or hangs:
+    # os/base/system/watchdog.nix)
     boot.initrd.systemd.services.commonty-initrd-failed = {
       description = "Restart after a failed early boot";
       wantedBy = [ "emergency.target" ];

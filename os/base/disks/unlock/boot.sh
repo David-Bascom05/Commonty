@@ -67,7 +67,10 @@ fi
 # release before it boots. That one has no tries to use up, and waits.
 trial=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 
+pause=$WAIT
+misses=0
 while true; do
+  slower=
   if [ -e "$trial" ] && [ "$SECONDS" -ge "$GIVE_UP" ] && [ -e "$files/half.priv" ]; then
     say "this release has waited long enough: restarting"
     systemctl --force reboot
@@ -85,14 +88,24 @@ while true; do
       202) waiting "this box started somewhere new: approve it, or type its disk key" ;;
       403) waiting "the unlock service refused this box" ;;
       404) waiting "the unlock service keeps no half for this box" ;;
-      000) waiting "the unlock service cannot be reached" ;;
-      tpm) say "the TPM will not sign under this boot" ;;
+      000)
+        waiting "the unlock service cannot be reached"
+        slower=1
+        ;;
+      tpm)
+        say "the TPM will not sign under this boot"
+        slower=1
+        ;;
       *) waiting "the unlock service gave an unexpected answer" ;;
     esac
   else
     say "this box is not enrolled with the unlock service"
   fi
-  if typed=$(systemd-ask-password --timeout="$WAIT" "Disk key, or wait:" 2>/dev/null); then
+  # asking again soon where an answer may come soon (the network may only just
+  # be up); less and less often where nothing has answered for a while
+  if [ -n "$slower" ]; then misses=$((misses + 1)); else misses=0; fi
+  if [ "$misses" -le 4 ]; then pause=$WAIT; else pause=$((pause * 2 > 300 ? 300 : pause * 2)); fi
+  if typed=$(systemd-ask-password --timeout="$pause" "Disk key, or wait:" 2>/dev/null); then
     typed=$(printf '%s' "$typed" | tr -d ' -' | tr '[:upper:]' '[:lower:]')
     if [[ $typed =~ ^[0-9a-f]{64}$ ]] && opens "$typed"; then done_with "$typed" "typed"; fi
     say "that is not this box's disk key"
