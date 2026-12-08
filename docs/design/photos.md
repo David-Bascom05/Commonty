@@ -105,11 +105,32 @@ Version one imports:
 
 ## Browsing
 
-- A timeline of the library, newest first, fast at any size: thumbnails are
-  made on the device that uploads a photo, stored encrypted beside it, and
-  cached; the timeline's index is small and loaded first.
-- Full screen with swiping and pinch to zoom; videos stream from storage
-  without downloading the whole file.
+David's requirement (2026-12-08): photos and videos load instantly, with no
+lag when scrolling or opening anything. The storage is built for it from the
+start:
+
+- The timeline's index loads first, from the device's disk: the first screen
+  is instant, offline too. Each entry carries a tiny placeholder (a 3 by 3
+  grid of colours), so a tile is never a blank square.
+- Thumbnails are made at upload in two sizes (small for the grid, large for
+  opening), and packed per month into a few encrypted pack files, never one
+  object a thumbnail. Packs are fetched ahead of the scroll position in both
+  directions, decoded off the main thread, kept in a disk cache sized for
+  the whole library's small thumbnails (a few hundred MB for 100,000
+  photos), and in memory around what is on screen. Scrolling never waits on
+  the network or on decryption.
+- Opening a photo shows its cached large thumbnail at once, then the full
+  image when it is ready. The neighbours of what is open are fetched ahead.
+- Videos are stored streamable (the index of the file first, in chunks, so
+  a seek fetches only what it needs). A poster frame and the first seconds
+  of recent and visible videos are kept on the device, so playback starts
+  from local data while the rest streams; seeks fetch ranges in parallel.
+- Targets, held by the UI walk and a performance test on a slow,
+  high-latency fake network, and checked on a real phone (Pixel 4a): the
+  first timeline paint under 100 ms from the cache; no scroll frame over
+  16 ms, and no blank tile flinging at 50 photos a second; a photo shown
+  under 50 ms after opening it; a video started under 300 ms.
+- Full screen with swiping and pinch to zoom.
 - Details: date, place, camera, size, albums.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
