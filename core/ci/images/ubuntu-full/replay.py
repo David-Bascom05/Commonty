@@ -197,13 +197,15 @@ class Recorder:
         size = 0
         fd, tmp = tempfile.mkstemp(dir=os.path.join(self.root, "tmp"))
         length = resp.getheader("content-length")
-        # HTTP/1.0 clients (gpg's dirmngr) take no chunks: the body ends
-        # with the connection, which serve() closes after a 1.0 request
-        chunked = length is None and not bodyless and ex["version"] != "HTTP/1.0"
+        # a body of known length goes on to the client as it comes; one of
+        # unknown length is kept whole first and sent with its length, as
+        # the replay sends it (gpg's dirmngr fails on the chunks otherwise)
+        streamed = length is not None or bodyless
         head = [(n, v) for n, v in headers if n.lower() != "content-length" or bodyless]
         if not bodyless and length is not None:
             head.append(("Content-Length", length))
-        send_head(out, resp.status, resp.reason, head, None, chunked=chunked)
+        if streamed:
+            send_head(out, resp.status, resp.reason, head, None)
         with os.fdopen(fd, "wb") as f:
             while not bodyless:
                 data = resp.read(CHUNK)
@@ -212,14 +214,14 @@ class Recorder:
                 f.write(data)
                 h.update(data)
                 size += len(data)
-                if chunked:
-                    out.write(b"%x\r\n" % len(data) + data + b"\r\n")
-                else:
+                if streamed:
                     out.write(data)
         if bodyless:
             resp.read()
-        if chunked:
-            out.write(b"0\r\n\r\n")
+        if not streamed:
+            send_head(out, resp.status, resp.reason, head + [("Content-Length", str(size))], None)
+            with open(tmp, "rb") as f:
+                shutil.copyfileobj(f, out, CHUNK)
         out.flush()
         sha = None
         if not bodyless:
