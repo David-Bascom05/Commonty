@@ -11,6 +11,11 @@ use std::collections::BTreeMap;
 
 pub const STORED: &str = "~c:";
 pub const INDEX: &str = "~ci:";
+pub const READERS: &str = "~cr:";
+// how long a write ticket lets a box take blobs into its namespace
+pub const TICKET_FOR: u64 = 600;
+// tickets and reader namings one account may ask for an hour
+pub const ASKS_AN_HOUR: u32 = 1200;
 pub const INDEX_PAGE: u64 = 128;
 const MAX_REQUEST: usize = 8192;
 #[cfg(target_arch = "wasm32")]
@@ -37,6 +42,10 @@ impl Namespace {
     pub fn storage_key(&self) -> Result<String, Failure> {
         let (record, _, thing) = self.parsed()?;
         Ok(format!("{STORED}{}:{}:{}", hex::encode(record), self.service, hex::encode(thing)))
+    }
+    pub fn reader_key(&self) -> Result<String, Failure> {
+        let (record, _, thing) = self.parsed()?;
+        Ok(format!("{READERS}{}:{}:{}", hex::encode(record), self.service, hex::encode(thing)))
     }
 }
 
@@ -228,19 +237,6 @@ impl Read {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Check {
-    pub read: Read,
-    pub challenge: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proof {
-    pub read: Read,
-    pub names: Vec<crate::wire::Record>,
-    pub access: Vec<orgs::Stored>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct List {
     pub read: Read,
     pub page: u64,
@@ -294,10 +290,7 @@ impl View {
         b
     }
     pub fn verify(&self, owner: &Key, names: &Key, read: &Read) -> Result<(), Failure> {
-        self.verify_challenged(owner, names, read, &read.nonce)
-    }
-    pub fn verify_challenged(&self, owner: &Key, names: &Key, read: &Read, challenge: &str) -> Result<(), Failure> {
-        if self.nonce != challenge || self.at.abs_diff(read.at) > orgs::AT_SLACK {
+        if self.nonce != read.nonce || self.at.abs_diff(read.at) > orgs::AT_SLACK {
             return Err(Failure::Access("StaleContentView".into()));
         }
         verify(names, &self.bytes(owner, read), &self.signature)?;
@@ -306,6 +299,177 @@ impl View {
             r.verify(owner, names)?;
         }
         Ok(())
+    }
+}
+
+// Boxes do not learn who (shared-content.md, Who reads and writes). A box
+// reads with the namespace's reader key, an Ed25519 key derived from the
+// current content key: everyone holding that key signs as the same reader,
+// and nobody who lost the key can. A device names the reader's public half
+// here; the Worker keeps one per namespace, for the current key set epoch.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReaderPost {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub account: String,
+    pub by: String,
+    pub at: u64,
+    pub keyset: String,
+    pub epoch: u64,
+    pub generation: u64,
+    pub reader: String,
+    // the ways in the poster's MLS group for the key set at this generation:
+    // everyone who holds the key the reader key is made from
+    pub members: Vec<String>,
+    // the reader key's own signature (`proof_bytes`): whoever names it holds it
+    pub proof: String,
+    pub signature: String,
+}
+impl ReaderPost {
+    pub fn proof_bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut b = b"commonty shared content reader proof v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&(&self.namespace, &self.keyset, self.epoch, self.generation, &self.account, self.at, &self.members))
+            .expect("reader proof serialization"));
+        b
+    }
+    pub fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut r = self.clone();
+        r.signature.clear();
+        let mut b = b"commonty shared content reader v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&r).expect("reader serialization"));
+        b
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ReaderRecord {
+    keyset: String,
+    epoch: u64,
+    generation: u64,
+    reader: String,
+    // the MLS group's ways at its naming, everyone who holds its key: once
+    // any of them is no longer a member, the gate shows no reader and only a
+    // later generation, whose group no longer holds that way, is named
+    ways: Vec<String>,
+}
+
+/// What a box asks the Worker about a namespace: nothing about who asks.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GateQuery {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub challenge: String,
+}
+/// The Worker's answer to a box: the current reader key (none until a
+/// holder of the current key names it), the key set's epoch that write
+/// tickets must carry, and whether the namespace was deleted. No account,
+/// way or writer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Gate {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub reader: Option<String>,
+    pub generation: u64,
+    pub keyset: String,
+    pub epoch: u64,
+    // a keyed digest of who may write and who may delete now (`holders`):
+    // any change to either, a rung, a way or account policy, changes it
+    pub writers: String,
+    pub deleted: bool,
+    pub at: u64,
+    pub nonce: String,
+    pub signature: String,
+}
+impl Gate {
+    pub fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut g = self.clone();
+        g.signature.clear();
+        let mut b = b"commonty shared content gate v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&g).expect("gate serialization"));
+        b
+    }
+    pub fn verify(&self, owner: &Key, names: &Key, query: &GateQuery, now: u64) -> Result<(), Failure> {
+        if self.namespace != query.namespace || self.nonce != query.challenge || self.at.abs_diff(now) > orgs::AT_SLACK {
+            return Err(Failure::Access("StaleContentGate".into()));
+        }
+        if let Some(r) = &self.reader { hex32(r).map_err(Failure::Malformed)?; }
+        verify(names, &self.bytes(owner), &self.signature)
+    }
+    pub fn reader(&self) -> Option<Key> { self.reader.as_deref().and_then(|r| hex32(r).ok()) }
+}
+
+/// A device asks for a write ticket; the Worker checks its account, way and
+/// rung, and answers with a ticket that names none of them.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TicketAsk {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub account: String,
+    pub by: String,
+    pub at: u64,
+    pub delete: bool,
+    // the one-off key the device signs its box requests with, and the box:
+    // the ticket is good only from that key, at that box
+    pub key: String,
+    #[serde(rename = "box")]
+    pub to: String,
+    // random, chosen by the device: the ticket registers once
+    pub nonce: String,
+    pub signature: String,
+}
+impl TicketAsk {
+    pub fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut r = self.clone();
+        r.signature.clear();
+        let mut b = b"commonty shared content ticket ask v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&r).expect("ticket serialization"));
+        b
+    }
+}
+/// The Worker's word that a current writer (or, with `delete`, an owner)
+/// may store blobs in this namespace until `until`, under the key set epoch
+/// named. Boxes take it in place of an account; it names no one.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Ticket {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub keyset: String,
+    pub epoch: u64,
+    // the gate's `writers` when the ticket was made: it is good only while
+    // they are the same
+    pub writers: String,
+    pub delete: bool,
+    pub key: String,
+    #[serde(rename = "box")]
+    pub to: String,
+    pub until: u64,
+    pub nonce: String,
+    pub signature: String,
+}
+impl Ticket {
+    pub fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut t = self.clone();
+        t.signature.clear();
+        let mut b = b"commonty shared content ticket v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&t).expect("ticket serialization"));
+        b
+    }
+    pub fn verify(&self, owner: &Key, names: &Key) -> Result<(), Failure> {
+        self.namespace.parsed()?;
+        hex32(&self.nonce).map_err(Failure::Malformed)?;
+        hex32(&self.key).map_err(Failure::Malformed)?;
+        hex32(&self.to).map_err(Failure::Malformed)?;
+        verify(names, &self.bytes(owner), &self.signature)
     }
 }
 fn bad() -> Failure { Failure::Malformed(Malformed::Json) }
@@ -333,10 +497,48 @@ pub struct Store {
     // None means an authoritative storage read found no head. Malformed
     // stored values remain errors, never absence (which would reset CAS).
     cold: BTreeMap<String, Option<String>>,
+    // (account) -> (hour, asks): tickets and reader namings, in memory only
+    rate: BTreeMap<Key, (u64, u32)>,
+}
+
+/// The ways that are members of the thing's key set now: every listed way of
+/// every account in the names log that reaches the thing with Read. This is
+/// who MLS keeps in the group; account policy over time is not.
+fn members(st: &State, ch: &orgs::Held, service: Service, thing: &Key) -> Vec<String> {
+    let mut ways: Vec<String> = st.signin.accounts.iter()
+        .filter(|a| commonty_accounts_core::log::is_member(&st.names, &a.account)
+            && access::allows(&ch.access, &a.account, &Where::Thing(service, *thing), Rung::Read))
+        .flat_map(|a| a.ways.iter().map(|w| hex::encode(w.key))).collect();
+    ways.sort();
+    ways.dedup();
+    ways
+}
+
+/// The ways that hold `rung` at the namespace's thing now, under account
+/// policy for `purpose`: every listed way of every such current account.
+fn holders(st: &State, ch: &orgs::Held, service: Service, thing: &Key, rung: Rung, purpose: Purpose, now: u64) -> Vec<Key> {
+    let mut ways: Vec<Key> = st.signin.accounts.iter()
+        .filter(|a| commonty_accounts_core::log::is_member(&st.names, &a.account)
+            && access::allows(&ch.access, &a.account, &Where::Thing(service, *thing), rung) && st.access(&a.account, purpose, now))
+        .flat_map(|a| a.ways.iter().map(|w| w.key)).collect();
+    ways.sort();
+    ways.dedup();
+    ways
+}
+// A keyed digest, so a box that knows every way in the fleet cannot test
+// which ones are behind it.
+fn writers_digest(book: &orgs::Book, writers: &[Key], deleters: &[Key]) -> Result<String, Failure> {
+    let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+    let key = blake3::derive_key("commonty shared content holders v1", &signer.to_bytes());
+    let mut h = blake3::Hasher::new_keyed(&key);
+    h.update(&(writers.len() as u64).to_be_bytes());
+    for w in writers { h.update(w); }
+    for d in deleters { h.update(d); }
+    Ok(h.finalize().to_hex().to_string())
 }
 impl Store {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(STORED) || key.starts_with(INDEX) { self.remember(key.to_owned(), value); }
+        if key.starts_with(STORED) || key.starts_with(INDEX) || key.starts_with(READERS) { self.remember(key.to_owned(), value); }
     }
     fn remember(&mut self, key: String, value: Option<String>) {
         #[cfg(target_arch = "wasm32")]
@@ -364,9 +566,137 @@ impl Store {
         Some(reply)
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn handle(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Reply {
-        let got = self.handle_checked(owner, st, holds, book, names, rest, body, now);
+    pub fn handle(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, mls: &crate::mls::Store, names: u64, rest: &str, body: &[u8], now: u64) -> Reply {
+        let got = match rest {
+            "gate" => self.gate(owner, st, book, body, now),
+            "reader" => self.reader(owner, st, holds, book, mls, body, now),
+            "ticket" => self.ticket(owner, st, holds, book, body, now),
+            _ => self.handle_checked(owner, st, holds, book, names, rest, body, now),
+        };
         got.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
+    }
+    // tickets and reader namings an account may ask for: ASKS_AN_HOUR
+    fn ask(&mut self, account: &Key, now: u64) -> Result<(), Failure> {
+        let hour = now / 3600;
+        if self.rate.len() > 65_536 { self.rate.retain(|_, (h, _)| *h == hour); }
+        let e = self.rate.entry(*account).or_insert((hour, 0));
+        if e.0 != hour { *e = (hour, 0); }
+        if e.1 >= ASKS_AN_HOUR { return Err(Failure::Access("ContentAsksAnHour".into())); }
+        e.1 += 1;
+        Ok(())
+    }
+    fn writers_now(st: &State, book: &orgs::Book, ch: &orgs::Held, service: Service, thing: &Key, now: u64) -> Result<String, Failure> {
+        let writers = holders(st, ch, service, thing, Rung::Write, Purpose::ContentWrite, now);
+        let deleters = holders(st, ch, service, thing, Rung::Owner, Purpose::ManageContent, now);
+        writers_digest(book, &writers, &deleters)
+    }
+    fn reader_record(&self, key: &str) -> Result<Option<ReaderRecord>, Failure> {
+        self.cold.get(key).and_then(|x| x.as_ref()).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentReader".into()))).transpose()
+    }
+    // A box's question. Unauthenticated: thing IDs are random and the answer
+    // holds only public keys and positions.
+    fn gate(&mut self, owner: &Key, st: &State, book: &orgs::Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        if body.len() > MAX_REQUEST { return Err(bad()); }
+        let q: GateQuery = serde_json::from_slice(body).map_err(|_| bad())?;
+        hex32(&q.challenge).map_err(Failure::Malformed)?;
+        let (record, service, thing) = q.namespace.parsed()?;
+        let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        let (head, readers) = (q.namespace.storage_key()?, q.namespace.reader_key()?);
+        if let Some(reply) = self.need(&[head.clone(), readers.clone()]) { return Ok(reply); }
+        let set = access::keyset_of(&ch.access, service, &thing);
+        let keyset = hex::encode(crate::mls::place_bytes(&set.at));
+        let now_members = members(st, ch, service, &thing);
+        let current = self.reader_record(&readers)?
+            .filter(|r| r.keyset == keyset && r.epoch == set.epoch && r.ways.iter().all(|w| now_members.contains(w)));
+        let writers = Self::writers_now(st, book, ch, service, &thing, now)?;
+        let deleted = self.current(&head)?.is_some_and(|r| r.request.version.deleted);
+        let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+        let mut gate = Gate { namespace: q.namespace, reader: current.as_ref().map(|r| r.reader.clone()),
+            generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, writers, deleted, at: now, nonce: q.challenge, signature: String::new() };
+        gate.signature = hex::encode(signer.sign(&gate.bytes(owner)).to_bytes());
+        Ok(Reply::json(json!(gate)))
+    }
+    // A current writer names the reader key made from the current content
+    // key, proving it holds its private half, with its MLS group's ways (who
+    // holds that key): at the current epoch, never an earlier generation and
+    // never past the key set's MLS log, and only while every one of those
+    // ways is a member now. Readers name nothing: one
+    // could otherwise park a key only it holds. The Worker cannot check the
+    // key was derived from the content key; a writer, who can already spoil
+    // content, could spoil reads too, and nobody else can.
+    #[allow(clippy::too_many_arguments)]
+    fn reader(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, mls: &crate::mls::Store, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        if body.len() > MAX_REQUEST { return Err(bad()); }
+        let r: ReaderPost = serde_json::from_slice(body).map_err(|_| bad())?;
+        verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
+        let reader = hex32(&r.reader).map_err(Failure::Malformed)?;
+        verify(&reader, &r.proof_bytes(owner), &r.proof)?;
+        let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+        if !st.access(&account, Purpose::ContentWrite, now) { return Err(Failure::Access("ContentPolicy".into())); }
+        let (record, service, thing) = r.namespace.parsed()?;
+        let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        let scope = Where::Thing(service, thing);
+        if !access::allows(&ch.access, &account, &scope, Rung::Write) { return Err(Failure::Access("ContentPermission".into())); }
+        let set = access::keyset_of(&ch.access, service, &thing);
+        let keyset = hex::encode(crate::mls::place_bytes(&set.at));
+        if r.keyset != keyset || r.epoch != set.epoch { return Err(Failure::Access("ContentKeyset".into())); }
+        if r.generation > mls.log_end(&crate::mls::group_id(&record, &set.at)) { return Err(Failure::Access("ContentKeyset".into())); }
+        let key = r.namespace.reader_key()?;
+        if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
+        // Everyone holding this generation's key must be a member now: a way
+        // removed since still holds it, so only a later generation, started
+        // by the commit that removed it, is named.
+        let now_members = members(st, ch, service, &thing);
+        let mut ways = r.members.clone();
+        ways.sort();
+        ways.dedup();
+        if ways.len() != r.members.len() || ways.iter().any(|w| hex32(w).is_err()) { return Err(bad()); }
+        if !ways.contains(&r.by) { return Err(Failure::Access("ContentReaderMembers".into())); }
+        if !ways.iter().all(|w| now_members.contains(w)) { return Err(Failure::Access("ContentReaderLostMember".into())); }
+        let next = ReaderRecord { keyset, epoch: set.epoch, generation: r.generation, reader: r.reader.clone(), ways };
+        match self.reader_record(&key)?.filter(|old| old.keyset == next.keyset && old.epoch == next.epoch) {
+            Some(old) if old == next => return Ok(Reply::json(json!({"ok": true}))),
+            Some(old) if next.generation < old.generation => return Err(Failure::Access("ContentReaderHeld".into())),
+            // the held one's group had a way that is gone: it was the key that
+            // way holds, and this one, at its generation, is too
+            Some(old) if next.generation == old.generation && !old.ways.iter().all(|w| now_members.contains(w)) =>
+                return Err(Failure::Access("ContentReaderHeld".into())),
+            _ => {}
+        }
+        self.ask(&account, now)?;
+        let value = serde_json::to_string(&next).map_err(|_| bad())?;
+        let mut reply = Reply::json(json!({"ok": true}));
+        reply.writes.put.insert(key.clone(), value.clone());
+        self.remember(key, Some(value));
+        Ok(reply)
+    }
+    // A write ticket: the rung is checked here, against the newest access
+    // record and account policy; the ticket a box sees names nobody.
+    #[allow(clippy::too_many_arguments)]
+    fn ticket(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        if body.len() > MAX_REQUEST { return Err(bad()); }
+        let r: TicketAsk = serde_json::from_slice(body).map_err(|_| bad())?;
+        hex32(&r.nonce).map_err(Failure::Malformed)?;
+        hex32(&r.key).map_err(Failure::Malformed)?;
+        hex32(&r.to).map_err(Failure::Malformed)?;
+        verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
+        let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+        let (rung, purpose) = if r.delete { (Rung::Owner, Purpose::ManageContent) } else { (Rung::Write, Purpose::ContentWrite) };
+        if !st.access(&account, purpose, now) { return Err(Failure::Access("ContentPolicy".into())); }
+        let (record, service, thing) = r.namespace.parsed()?;
+        let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        if !access::allows(&ch.access, &account, &Where::Thing(service, thing), rung) { return Err(Failure::Access("ContentPermission".into())); }
+        let head = r.namespace.storage_key()?;
+        if let Some(reply) = self.need(std::slice::from_ref(&head)) { return Ok(reply); }
+        if self.current(&head)?.is_some_and(|h| h.request.version.deleted) { return Err(Failure::Access("ContentDeleted".into())); }
+        self.ask(&account, now)?;
+        let writers = Self::writers_now(st, book, ch, service, &thing, now)?;
+        let set = access::keyset_of(&ch.access, service, &thing);
+        let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+        let mut ticket = Ticket { namespace: r.namespace, keyset: hex::encode(crate::mls::place_bytes(&set.at)), epoch: set.epoch, writers,
+            delete: r.delete, key: r.key, to: r.to, until: now.saturating_add(TICKET_FOR), nonce: r.nonce, signature: String::new() };
+        ticket.signature = hex::encode(signer.sign(&ticket.bytes(owner)).to_bytes());
+        Ok(Reply::json(json!(ticket)))
     }
     #[allow(clippy::too_many_arguments)]
     fn handle_checked(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, names: u64, rest: &str, body: &[u8], now: u64) -> Result<Reply, Failure> {
@@ -394,19 +724,6 @@ impl Store {
             let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
             listing.signature = hex::encode(signer.sign(&listing.bytes(owner, &query)).to_bytes());
             return Ok(Reply::json(json!(listing)));
-        }
-        if rest == "check" {
-            let check: Check = serde_json::from_slice(body).map_err(|_| bad())?;
-            hex32(&check.challenge).map_err(Failure::Malformed)?;
-            let read = serde_json::to_vec(&check.read).map_err(|_| bad())?;
-            let mut reply = self.handle_checked(owner, st, holds, book, names, "read", &read, now)?;
-            if !reply.need.is_empty() { return Ok(reply); }
-            let mut view: View = serde_json::from_str(&reply.body).map_err(|_| bad())?;
-            view.nonce = check.challenge;
-            let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
-            view.signature = hex::encode(signer.sign(&view.bytes(owner, &check.read)).to_bytes());
-            reply.body = serde_json::to_string(&view).map_err(|_| bad())?;
-            return Ok(reply);
         }
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
         let (namespace, account) = match rest {

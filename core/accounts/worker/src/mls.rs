@@ -454,6 +454,11 @@ impl Store {
         self.keep = Some(n);
     }
 
+    // the position after a group's newest bundle: no key's generation is past it
+    pub fn log_end(&self, group: &Key) -> u64 {
+        self.logs.get(group).map_or(0, |l| l.base.saturating_add(l.entries.len() as u64))
+    }
+
     #[doc(hidden)]
     pub fn bytes(&self) -> usize {
         self.all

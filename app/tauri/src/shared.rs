@@ -66,14 +66,20 @@ impl Device {
             };
             ring.set_persist(save.clone());
             ring.publish(self.cfg.transport.as_ref())?;
-            let boxes: Vec<_> = client.cat.boxes.iter().filter_map(|b| {
-                let (key, routes) = parse_spec(&b.path)?;
-                if commonty_storage_net::config::place_id(&key) != b.place { return None; }
-                let raw: Arc<dyn PieceStore> = Arc::new(RemoteStore::new(key, device.clone(), routes));
-                let store = Arc::new(SharedStore::new(raw, users.clone(), account, way.clone(), namespace.clone()));
-                Some(BoxStore { disk: key, store: store as Arc<dyn PieceStore> })
-            }).collect();
-            let opened = Content::open(&users, self.cfg.transport.as_ref(), account, way.as_ref(), &mut ring, namespace, &boxes);
+            // Boxes see the namespace's reader key and write tickets, never
+            // this device's key (shared-content.md, Who reads and writes).
+            let prepared = Content::prepare(&users, self.cfg.transport.as_ref(), account, way.as_ref(), &mut ring, namespace.clone());
+            let boxes: Vec<_> = match &prepared {
+                Ok(p) => client.cat.boxes.iter().filter_map(|b| {
+                    let (key, routes) = parse_spec(&b.path)?;
+                    if commonty_storage_net::config::place_id(&key) != b.place { return None; }
+                    let open: commonty_storage_net::shared::Opener = Arc::new(move |signer| Arc::new(RemoteStore::new(key, signer, routes.clone())) as Arc<dyn PieceStore>);
+                    let store = Arc::new(SharedStore::new(key, open, p.reader(), users.clone(), account, way.clone(), namespace.clone()));
+                    Some(BoxStore { disk: key, store: store as Arc<dyn PieceStore> })
+                }).collect(),
+                Err(_) => Vec::new(),
+            };
+            let opened = prepared.and_then(|p| Content::open_prepared(&users, account, way.as_ref(), &mut ring, p, &boxes));
             save(ring.save())?;
             atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             if opened.is_ok() && users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {

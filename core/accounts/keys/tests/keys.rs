@@ -874,15 +874,18 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
 
 // The real shared request gate, with only its physical wire transport replaced
 // by a local call. Outer wire signatures are covered by storage-net's tests;
-// registration still verifies the device signature and Worker challenge here.
+// here the request's signer is the key the device's store was opened with.
+// Every signer a box sees is kept, to show it never sees who.
 struct GatedStore {
     gate: Arc<commonty_storage_net::shared::SharedGate>,
     disk: Arc<commonty_storage::boxes::MemStore>,
     by: Key,
+    seen: Arc<std::sync::Mutex<Vec<Key>>>,
 }
 impl GatedStore {
     fn request(&self, op: commonty_storage_net::wire::Op, name: &str, a: u64, b: u64, body: &[u8]) -> std::io::Result<Vec<u8>> {
         use commonty_storage_net::wire::{Request, Status};
+        self.seen.lock().unwrap().push(self.by);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let answer = self.gate.answer(&Request { op, name: name.into(), a, b, to: [0;32], from: self.by, time: now, nonce: [0;16], body: body.to_vec() }, self.disk.as_ref(), now);
         if answer.status == Status::Ok { Ok(answer.body) }
@@ -899,38 +902,346 @@ impl commonty_storage::boxes::PieceStore for GatedStore {
     fn free(&self) -> std::io::Result<u64> { commonty_storage::boxes::PieceStore::free(self.disk.as_ref()) }
 }
 
-#[test]
-fn shared_box_gate_checks_live_way_scope_and_policy() {
-    use commonty_storage::boxes::{MemStore, PieceStore};
-    use commonty_storage_net::shared::{SharedGate, SharedStore};
-    use commonty_accounts_worker::content::Namespace;
-    let w = world();
-    let ravi = w.person(10, "ravi", 11, 12);
-    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"guest"}));
-    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9;32]) };
-    let gate = Arc::new(SharedGate::new(w.fleet, Speaker::public(&key(77)), w.admins.clone(), Arc::new(w.local.clone())));
-    let disk = Arc::new(MemStore::new(1 << 20));
-    let store = |account: Key, way: SigningKey| {
+struct Boxes {
+    gates: Vec<Arc<commonty_storage_net::shared::SharedGate>>,
+    disks: Vec<Arc<commonty_storage::boxes::MemStore>>,
+    seen: Arc<std::sync::Mutex<Vec<Key>>>,
+}
+impl Boxes {
+    fn new(w: &World) -> Boxes {
+        use commonty_storage_net::shared::SharedGate;
+        // a box asks the Worker every time here, so a moved key shows at once
+        let gates = (0..3u8).map(|i| Arc::new(SharedGate::new([i + 1; 32], w.fleet, Speaker::public(&key(77)), Arc::new(w.local.clone())).remembering_for(0))).collect();
+        Boxes { gates, disks: (0..3).map(|_| Arc::new(commonty_storage::boxes::MemStore::new(32 << 20))).collect(), seen: Default::default() }
+    }
+    // one device's stores for a namespace, opened the way the app opens them
+    fn stores(&self, w: &World, reader: &Key, account: Key, way: SigningKey, namespace: &commonty_accounts_worker::content::Namespace)
+        -> Vec<commonty_accounts_keys::content::BoxStore> {
+        use commonty_storage::keys::KeySigner;
+        use commonty_storage_net::shared::{Opener, SharedStore};
         let users = Arc::new(Users::new(Box::new(w.local.clone()), w.fleet, w.admins.clone()));
         users.set_names_key(Some(Speaker::public(&key(77))));
-        SharedStore::new(Arc::new(GatedStore { gate: gate.clone(), disk: disk.clone(), by: Speaker::public(&way) }), users, account, Arc::new(way), namespace.clone())
-    };
-    let owner = store(w.david, key(2));
-    let guest = store(ravi, key(12));
-    let bytes = b"opaque encrypted blob";
-    let name = format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(bytes));
-    owner.put(&name, bytes).unwrap();
-    assert_eq!(guest.get(&name).unwrap(), bytes);
-    assert!(guest.put(&name, bytes).is_err());
-    assert!(guest.delete(&name).is_err());
-    let wrong = name.replace("/files/", "/git/");
-    assert!(owner.put(&wrong, bytes).is_err());
-    w.u.remove_way(&ravi, &key(12), &Speaker::public(&key(12))).unwrap_err(); // no self-removal escape
+        self.disks.iter().enumerate().map(|(i, disk)| {
+            let (gate, disk, seen) = (self.gates[i].clone(), disk.clone(), self.seen.clone());
+            let open: Opener = Arc::new(move |signer: Arc<dyn KeySigner>| Arc::new(GatedStore { gate: gate.clone(), disk: disk.clone(), by: signer.public(), seen: seen.clone() })
+                as Arc<dyn commonty_storage::boxes::PieceStore>);
+            commonty_accounts_keys::content::BoxStore { disk: [i as u8 + 1; 32],
+                store: Arc::new(SharedStore::new([i as u8 + 1; 32], open, reader, users.clone(), account, Arc::new(way.clone()), namespace.clone())) }
+        }).collect()
+    }
+}
+
+// a reader key as a device holds it, to sign its proof
+struct Reader(commonty_storage::keys::FileDeviceKey);
+impl Speaker for Reader {
+    fn public(&self) -> Key { commonty_storage::keys::KeySigner::public(&self.0) }
+    fn sign(&self, bytes: &[u8]) -> [u8; 64] { commonty_storage::keys::KeySigner::sign(&self.0, bytes) }
+}
+
+#[test]
+fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
+    use commonty_accounts_keys::content::{reader_public, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    let w = world();
+    let (dw, rw, gw) = (key(2), key(12), key(22));
+    let ravi = w.person(10, "ravi", 11, 12);
+    let gita = w.person(20, "gita", 21, 22);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    w.change(json!({"do":"add", "key":hex::encode(gita), "role":"guest"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    let mut guest = w.honest("guest", gita, key(22));
+    settle(&mut [&mut owner, &mut member, &mut guest], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([9;32]) };
+    let b = Boxes::new(&w);
+    let photo = b"an album's photo, sealed";
+
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
+    let first_reader = reader_public(p.reader());
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        c.put("2026/beach.jpg", photo, 1).unwrap();
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &key(12), &mut member.ring, namespace.clone()).unwrap();
+    assert_eq!(reader_public(p.reader()), first_reader, "one reader key for everyone holding the key");
+    let member_seed = **p.reader();
+    let member_stores = b.stores(&w, p.reader(), ravi, key(12), &namespace);
+    {
+        let mut c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &member_stores).unwrap();
+        assert_eq!(c.get("2026/beach.jpg").unwrap(), photo);
+        c.put("2026/dog.jpg", b"the member adds one", 2).unwrap();
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&guest.users, guest.t.as_ref(), gita, &key(22), &mut guest.ring, namespace.clone()).unwrap();
+    let guest_stores = b.stores(&w, p.reader(), gita, key(22), &namespace);
+    {
+        let c = Content::open_prepared(&guest.users, gita, &gw, &mut guest.ring, p, &guest_stores).unwrap();
+        assert_eq!(c.get("2026/dog.jpg").unwrap(), b"the member adds one");
+    }
+    let blob = format!("s/{}/photos/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(b"x"));
+    // a guest gets no write ticket, so no box takes a blob from it
+    assert!(guest.users.content_ticket(&namespace, &gita, &key(22), false, &[7; 32], &[1; 32]).is_err());
+    // nor names a reader key, even one it holds and proves
+    let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Photos, &[9;32]).at;
+    let place = commonty_accounts_worker::mls::place_bytes(&at);
+    let epoch = w.epoch(&at);
+    let own = Reader(commonty_storage::keys::FileDeviceKey::from_secret([43; 32]));
+    assert!(guest.users.content_reader(&namespace, &gita, &key(22), &place, epoch, 0, &[Speaker::public(&key(22))], &own).is_err());
+
+    // A ticket is good once, from the key it names, at the box it names.
+    {
+        use commonty_storage::keys::KeySigner;
+        use commonty_storage_net::wire::{Op, Request, Status};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let one_off = commonty_storage::keys::FileDeviceKey::from_secret([44; 32]);
+        let ticket = member.users.content_ticket(&namespace, &ravi, &key(12), false, &one_off.public(), &[1; 32]).unwrap();
+        let body = serde_json::to_vec(&ticket).unwrap();
+        let ticket_path = format!("s/{}/photos/{}/ticket", namespace.record, namespace.thing);
+        let ask = |gate: usize, from: Key, op: Op, name: &str, body: &[u8]| b.gates[gate].answer(&Request { op, name: name.into(), a: 0, b: 0,
+            to: [0;32], from, time: now, nonce: [0;16], body: body.to_vec() }, b.disks[gate].as_ref(), now).status;
+        // someone who saw it, registering it from their own key or at another box
+        assert_eq!(ask(0, [45; 32], Op::Put, &ticket_path, &body), Status::Refused);
+        assert_eq!(ask(1, one_off.public(), Op::Put, &ticket_path, &body), Status::Refused);
+        assert_eq!(ask(0, one_off.public(), Op::Put, &ticket_path, &body), Status::Ok);
+        assert_eq!(ask(0, one_off.public(), Op::Put, &ticket_path, &body), Status::Refused);
+        assert_eq!(ask(0, one_off.public(), Op::Put, &blob, b"x"), Status::Ok);
+        assert_eq!(ask(0, [45; 32], Op::Put, &blob, b"x"), Status::Refused);
+        // a write ticket deletes nothing
+        assert_eq!(ask(0, one_off.public(), Op::Delete, &blob, b""), Status::Refused);
+    }
+    assert!(guest_stores[0].store.put(&blob, b"x").is_err());
+
+    // What the boxes saw: the reader key and one-off write keys. No account,
+    // no device, no way of anyone.
+    let who: Vec<Key> = [w.david, ravi, gita].into_iter()
+        .chain([2u8, 3, 5, 11, 12, 21, 22].into_iter().map(|i| Speaker::public(&key(i)))).collect();
+    assert!(b.seen.lock().unwrap().iter().all(|k| !who.contains(k)));
+    assert!(b.seen.lock().unwrap().contains(&first_reader));
+
+    // any other key reads nothing
+    let stranger = b.stores(&w, &[42; 32], gita, key(22), &namespace);
+    let piece = b.disks[0].list("s/").unwrap().into_iter().find(|n| n.contains("/pieces/")).unwrap();
+    assert!(stranger[0].store.get(&piece).is_err());
+    assert!(member_stores[0].store.get(&piece).is_ok());
+
+    // Removing the member moves the key set's epoch: its reader key and its
+    // write ticket stop at once, and it cannot name an old reader again.
     w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
-    assert!(guest.get(&name).is_err()); // the cached proof is rechecked live
-    w.u.remove_way(&w.david, &key(3), &Speaker::public(&key(2))).unwrap();
-    w.u.remove_way(&w.david, &key(5), &Speaker::public(&key(2))).unwrap();
-    assert!(owner.get(&name).is_err());
+    assert!(member_stores[0].store.get(&piece).is_err());
+    assert!(member_stores[0].store.put(&blob, b"x").is_err());
+    assert!(member.users.content_ticket(&namespace, &ravi, &key(12), false, &[7; 32], &[1; 32]).is_err());
+    let old = Reader(commonty_storage::keys::FileDeviceKey::from_secret(member_seed));
+    for e in [epoch, epoch + 1] {
+        assert!(member.users.content_reader(&namespace, &ravi, &key(12), &place, e, 0, &[Speaker::public(&key(12))], &old).is_err());
+    }
+    // the guest, before any writer took the new key, opens nothing yet
+    settle(&mut [&mut guest], &w.record);
+    assert!(Content::prepare(&guest.users, guest.t.as_ref(), gita, &key(22), &mut guest.ring, namespace.clone()).is_err());
+
+    // The owner's device takes the new key and names the new reader; the
+    // guest, still in, reads with it; the removed member's old one stays shut.
+    settle(&mut [&mut owner, &mut guest], &w.record);
+    // a writer naming a reader key it does not hold is refused
+    let new_epoch = w.epoch(&at);
+    {
+        struct Liar;
+        impl Speaker for Liar {
+            fn public(&self) -> Key { [46; 32] }
+            fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+        }
+        assert!(owner.users.content_reader(&namespace, &w.david, &key(2), &place, new_epoch, 0, &[Speaker::public(&key(2))], &Liar).is_err());
+    }
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
+    assert_ne!(reader_public(p.reader()), first_reader);
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        assert_eq!(c.get("2026/beach.jpg").unwrap(), photo);
+        c.reseal().unwrap();
+    }
+    let p = Content::prepare(&guest.users, guest.t.as_ref(), gita, &key(22), &mut guest.ring, namespace.clone()).unwrap();
+    let guest_stores = b.stores(&w, p.reader(), gita, key(22), &namespace);
+    {
+        let c = Content::open_prepared(&guest.users, gita, &gw, &mut guest.ring, p, &guest_stores).unwrap();
+        assert_eq!(c.get("2026/beach.jpg").unwrap(), photo);
+    }
+    let piece = b.disks[0].list("s/").unwrap().into_iter().find(|n| n.contains("/pieces/")).unwrap();
+    assert!(member_stores[0].store.get(&piece).is_err());
+    assert!(guest_stores[0].store.get(&piece).is_ok());
+}
+
+// Revoking a device takes its reads and writes at the boxes at once: the gate
+// shows no reader key the revoked way could read with, its ticket stops, and
+// the remaining device names a reader key of the next generation.
+#[test]
+fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
+    use commonty_accounts_keys::content::{reader_public, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    let w = world();
+    let (first_way, second_way) = (key(2), key(3));
+    let mut first = w.honest("first", w.david, key(2));
+    let mut second = w.honest("second", w.david, key(3));
+    settle(&mut [&mut first, &mut second], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([5;32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&first.users, first.t.as_ref(), w.david, &first_way, &mut first.ring, namespace.clone()).unwrap();
+    let before = reader_public(p.reader());
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&first.users, w.david, &first_way, &mut first.ring, p, &stores).unwrap();
+        c.put("before.txt", b"sealed before the revoke", 1).unwrap();
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&second.users, second.t.as_ref(), w.david, &second_way, &mut second.ring, namespace.clone()).unwrap();
+    let revoked = b.stores(&w, p.reader(), w.david, key(3), &namespace);
+    let piece = b.disks[0].list("s/").unwrap().into_iter().find(|n| n.contains("/pieces/")).unwrap();
+    let blob = format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(b"y"));
+    assert!(revoked[0].store.get(&piece).is_ok());
+    revoked[0].store.put(&blob, b"y").unwrap();
+
+    w.revoke_second();
+    // at once, before any device does anything: no reads, no writes
+    assert!(revoked[0].store.get(&piece).is_err());
+    assert!(revoked[0].store.put(&blob, b"y").is_err());
+    assert!(second.users.content_ticket(&namespace, &w.david, &second_way, false, &[7; 32], &[1; 32]).is_err());
+    // The remaining device, before its ring takes the removal, still holds
+    // the key the revoked way holds: naming that generation's reader again,
+    // with the group as it is, is refused.
+    {
+        use commonty_accounts_keys::content::reader_seed;
+        let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Files, &[5;32]).at;
+        let e = w.epoch(&at);
+        let (id, raw) = first.ring.newest(&w.record, &at, e).unwrap();
+        let members = first.ring.members(&w.record, &at).unwrap();
+        assert!(members.contains(&Speaker::public(&key(3))), "the revoked way is still in the group");
+        let seed = reader_seed(&raw, &namespace, &at, id.0, id.1);
+        let signer = Reader(commonty_storage::keys::FileDeviceKey::from_secret(*seed));
+        let place = commonty_accounts_worker::mls::place_bytes(&at);
+        assert!(first.users.content_reader(&namespace, &w.david, &first_way, &place, id.0, id.1, &members, &signer).is_err());
+        assert!(revoked[0].store.get(&piece).is_err());
+    }
+    settle(&mut [&mut first], &w.record);
+    let p = Content::prepare(&first.users, first.t.as_ref(), w.david, &first_way, &mut first.ring, namespace.clone()).unwrap();
+    assert_ne!(reader_public(p.reader()), before);
+    assert!(revoked[0].store.get(&piece).is_err());
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    let mut c = Content::open_prepared(&first.users, w.david, &first_way, &mut first.ring, p, &stores).unwrap();
+    assert_eq!(c.get("before.txt").unwrap(), b"sealed before the revoke");
+    c.put("after.txt", b"sealed after", 2).unwrap();
+    c.commit().unwrap();
+    for name in b.disks[0].list("s/").unwrap() { assert!(revoked[0].store.get(&name).is_err()); }
+}
+
+// a box that takes `left` more blobs, then refuses
+struct Flaky {
+    inner: Arc<commonty_storage::boxes::MemStore>,
+    left: std::sync::Mutex<usize>,
+}
+impl commonty_storage::boxes::PieceStore for Flaky {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let mut left = self.left.lock().unwrap();
+        if *left == 0 { return Err(std::io::Error::other("the box went away")); }
+        *left -= 1;
+        drop(left);
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.inner.get(name) }
+    fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.inner.get_range(name, at, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.inner.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+}
+
+// A rewrite after a member leaves is resumable: one cut short leaves the old
+// head whole, and the next attempt finishes, even with a disk down.
+#[test]
+fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let way = key(2);
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let disks: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(32 << 20))).collect();
+    let healthy: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32], store: d.clone() as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([6;32]) };
+    let big = vec![9u8; 3 * 1024 * 1024 + 7];
+    let first = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
+        c.put("album/big.raw", &big, 1).unwrap();
+        c.commit().unwrap()
+    };
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    // two boxes go away partway through the rewrite
+    let flaky: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32],
+        store: Arc::new(Flaky { inner: d.clone(), left: std::sync::Mutex::new(if i == 0 { usize::MAX } else { 2 }) }) as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &flaky).unwrap();
+        assert!(c.needs_reseal());
+        assert!(c.reseal().is_err());
+    }
+    {
+        let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
+        assert!(c.needs_reseal(), "the cut-short rewrite moved nothing");
+        assert_eq!(c.get("album/big.raw").unwrap(), big);
+    }
+    let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
+        c.reseal().unwrap()
+    };
+    assert_eq!(first.request.version.logical, next.request.version.logical);
+    assert_ne!(first.request.version.epoch, next.request.version.epoch);
+    let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace, &down).unwrap();
+    assert!(!c.needs_reseal());
+    assert_eq!(c.get("album/big.raw").unwrap(), big);
+}
+
+// A rung lowered without losing Read keeps the keys, but a write ticket from
+// before stops at once: tickets are good only while the namespace's writers
+// are those they were made for.
+#[test]
+fn a_ticket_stops_when_its_writer_loses_write() {
+    use commonty_accounts_keys::content::Content;
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    let w = world();
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([4;32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &key(12), &mut member.ring, namespace.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), ravi, key(12), &namespace);
+    let blob = |x: &[u8]| format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(x));
+    stores[0].store.put(&blob(b"one"), b"one").unwrap();
+    let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Files, &[4;32]).at;
+    let epoch = w.epoch(&at);
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
+    assert_eq!(w.epoch(&at), epoch, "a guest still reads: no new keys");
+    assert!(stores[0].store.put(&blob(b"two"), b"two").is_err());
+    assert!(b.disks[0].get(&blob(b"two")).is_err());
+}
+
+// Tickets and reader namings are bounded per account an hour at the Worker.
+#[test]
+fn tickets_are_rationed_per_account() {
+    use commonty_accounts_worker::content::{Namespace, ASKS_AN_HOUR};
+    let w = world();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([3;32]) };
+    for _ in 0..ASKS_AN_HOUR { w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).unwrap(); }
+    assert!(w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).is_err());
 }
 
 #[test]

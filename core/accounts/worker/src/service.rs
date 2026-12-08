@@ -671,7 +671,7 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
-            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) {
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) {
                 s.content.supply(&k, Some(v));
                 continue;
             }
@@ -1802,7 +1802,7 @@ impl Service {
                         return r;
                     }
                     let holds = self.held();
-                    return self.content.handle(&self.owner, &self.state, &holds, &self.access, self.records.len() as u64, r, body, now);
+                    return self.content.handle(&self.owner, &self.state, &holds, &self.access, &self.mls, self.records.len() as u64, r, body, now);
                 }
                 // the key ring's routes stay off until the app uses it
                 if let Some(r) = rest.strip_prefix("mls/").filter(|_| crate::mls::ROUTES) {

@@ -2,7 +2,7 @@
 //! mandatory; a transport cannot replace or omit a head with an old reply.
 use crate::{Speaker, Users};
 use commonty_accounts_core::{content::{Head, Operation}, log::Key};
-use commonty_accounts_worker::content::{Namespace, Read, Receipt, Request, Version, View};
+use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Read, ReaderPost, Receipt, Request, Ticket, TicketAsk, Version, View};
 use serde_json::json;
 
 impl Users {
@@ -90,19 +90,52 @@ impl Users {
 }
 
 impl Users {
-    /// A box checks this signed access history itself, then challenges the
-    /// Worker for the current positions. The proof grants no authority beyond
-    /// its signer's current account, way and namespace permissions.
-    pub fn content_proof(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker) -> Result<commonty_accounts_worker::content::Proof, String> {
-        let (record, _, _) = namespace.parsed().map_err(|e| e.message())?;
-        let chain = self.access_read(&record, account, by)?;
+    /// The Worker's current word on a namespace, as a box sees it: its reader
+    /// key, epoch and whether it was deleted. Signed for this challenge.
+    pub fn content_gate(&self, namespace: &Namespace) -> Result<Gate, String> {
+        let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner())
+            .ok_or("the fleet has no pinned users names key")?;
+        let mut nonce = [0; 32];
+        getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce) };
+        let answer = self.raw("POST", "/v1/content/gate", json!(query).to_string().as_bytes())?;
+        let gate: Gate = serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        let now = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
+        gate.verify(&self.owner(), &names, &query, now).map_err(|e| e.message())?;
+        Ok(gate)
+    }
+
+    /// Name the reader key made from the current content key (shared-content.md,
+    /// Who reads and writes): boxes take reads signed with it and nothing else.
+    #[allow(clippy::too_many_arguments)]
+    pub fn content_reader(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, keyset: &[u8], epoch: u64,
+        generation: u64, members: &[Key], reader: &dyn Speaker) -> Result<(), String> {
+        let at = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
+        let mut post = ReaderPost { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
+            keyset: hex::encode(keyset), epoch, generation, reader: hex::encode(reader.public()), members: members.iter().map(hex::encode).collect(), proof: String::new(), signature: String::new() };
+        post.proof = hex::encode(reader.sign(&post.proof_bytes(&self.owner())));
+        post.signature = hex::encode(by.sign(&post.bytes(&self.owner())));
+        self.raw("POST", "/v1/content/reader", json!(post).to_string().as_bytes())?;
+        Ok(())
+    }
+
+    /// A write ticket for the boxes: the Worker checks this account's rung;
+    /// the ticket names nobody.
+    pub fn content_ticket(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, delete: bool, key: &Key, to: &Key) -> Result<Ticket, String> {
+        let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner())
+            .ok_or("the fleet has no pinned users names key")?;
         let at = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
-        let mut read = Read { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
-            nonce: hex::encode(nonce), signature: String::new() };
-        read.signature = hex::encode(by.sign(&read.bytes(&self.owner())));
-        Ok(commonty_accounts_worker::content::Proof { read, names: self.records(), access: chain.changes })
+        let mut ask = TicketAsk { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
+            delete, key: hex::encode(key), to: hex::encode(to), nonce: hex::encode(nonce), signature: String::new() };
+        ask.signature = hex::encode(by.sign(&ask.bytes(&self.owner())));
+        let answer = self.raw("POST", "/v1/content/ticket", json!(ask).to_string().as_bytes())?;
+        let ticket: Ticket = serde_json::from_value(answer).map_err(|e| e.to_string())?;
+        ticket.verify(&self.owner(), &names).map_err(|e| e.message())?;
+        if ticket.namespace != *namespace || ticket.nonce != ask.nonce || ticket.delete != delete
+            || ticket.key != ask.key || ticket.to != ask.to { return Err("the users service changed the ticket".into()); }
+        Ok(ticket)
     }
 }
 
