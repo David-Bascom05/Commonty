@@ -327,12 +327,18 @@ impl Engine {
                         if !public {
                             serde_json::to_string(&waiting).map_err(|e| e.to_string())?
                         } else {
+                            // only notices of jobs placed on this box now
+                            let placed: std::collections::BTreeSet<String> = engine.jobs.public.get(&req.subject)
+                                .map(|m| m.waiting.iter().filter(|n| engine.placed(&n.job).is_some_and(|(_, k)| k == req.subject))
+                                    .map(|n| n.job.clone()).collect())
+                                .unwrap_or_default();
                             let open = match engine.jobs.public.get_mut(&req.subject) {
-                                Some(m) if engine.state.nodes.values().any(|n| n.key == req.subject) => {
+                                Some(m) => {
                                     m.expire(now);
+                                    m.waiting.retain(|n| placed.contains(&n.job));
                                     m.take()
                                 }
-                                _ => vec![],
+                                None => vec![],
                             };
                             serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open }))
                                 .map_err(|e| e.to_string())?
@@ -340,13 +346,21 @@ impl Engine {
                     }
                     "job-report" => {
                         let report: crate::jobs::JobReport = serde_json::from_str(&req.payload).map_err(|_| "report encoding")?;
-                        if engine.public_job_on(&report.job, &req.subject) {
-                            // a public job placed on this box: for its subject
+                        if let Some((a, box_key)) = engine.placed(&report.job) {
+                            // a public job: only from the box its current
+                            // placement names, kept with that placement
+                            if box_key != req.subject {
+                                return Err("the job is not placed on this box".into());
+                            }
                             if let Some(m) = engine.jobs.public.get_mut(&req.subject) {
                                 m.waiting.retain(|n| n.job != report.job);
                             }
-                            crate::jobs::keep_report(&mut engine.jobs.reports, report, now)?;
+                            let kept = crate::jobs::PublicReport { report, box_key, assignment: a.id, attempt: a.attempt };
+                            crate::jobs::keep_report(&mut engine.jobs.reports, kept, now)?;
                         } else {
+                            if engine.state.jobs.contains_key(&report.job) {
+                                return Err("the job is not placed on this box".into());
+                            }
                             if !engine.fleet.boxes.contains_key(&req.subject) {
                                 return Err("not a box of this fleet".into());
                             }
@@ -378,8 +392,13 @@ impl Engine {
                         if job.scope.result_key != req.subject {
                             return Err("not this job's subject".into());
                         }
-                        let report = engine.jobs.reports.get(&id).cloned();
                         let placed = engine.placed(&id);
+                        // a report only of the placement there is now
+                        let report = placed.as_ref().and_then(|(a, k)| {
+                            engine.jobs.reports.get(&id)
+                                .filter(|r| &r.box_key == k && r.assignment == a.id && r.attempt == a.attempt)
+                                .map(|r| r.report.clone())
+                        });
                         let answer = match placed {
                             Some((assignment, box_key)) => serde_json::json!({
                                 "assignment": assignment,
@@ -401,6 +420,15 @@ impl Engine {
                         authority::member(accounts, &job.scope.account, &req.subject, Purpose::JobSubmit, now)?;
                         if engine.placed(&notice.job).is_none_or(|(_, k)| k != notice.box_key) || !engine.takes_public(&notice.box_key) {
                             return Err("the job is not placed on that box".into());
+                        }
+                        // placed again: what an earlier placement had goes
+                        for (k, m) in engine.jobs.public.iter_mut() {
+                            if *k != notice.box_key {
+                                m.waiting.retain(|n| n.job != notice.job);
+                            }
+                        }
+                        if engine.jobs.reports.get(&notice.job).is_some_and(|r| r.box_key != notice.box_key) {
+                            engine.jobs.reports.remove(&notice.job);
                         }
                         engine.jobs.public.entry(notice.box_key.clone()).or_default().send(notice, now)?;
                         "\"sent\"".into()
@@ -790,7 +818,21 @@ impl Engine {
         let nodes: std::collections::BTreeSet<String> = self.state.nodes.values()
             .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active).map(|n| n.key.clone()).collect();
         self.jobs.public.retain(|k, _| nodes.contains(k));
-        self.jobs.reports.retain(|_, r| r.at.saturating_add(crate::jobs::WAIT_SECONDS) > now);
+        // and with the job's placement: notices and reports of an earlier
+        // placement or attempt go
+        let placed: BTreeMap<String, (String, u64, u64)> = self.state.assignments.values().filter(|a| a.desired)
+            .filter_map(|a| {
+                let j = a.job.as_ref()?;
+                Some((j.job.clone(), (self.state.nodes.get(&a.box_id)?.key.clone(), j.id, j.attempt)))
+            })
+            .collect();
+        for (k, m) in self.jobs.public.iter_mut() {
+            m.waiting.retain(|n| placed.get(&n.job).is_some_and(|p| &p.0 == k));
+        }
+        self.jobs.reports.retain(|job, r| {
+            r.report.at.saturating_add(crate::jobs::WAIT_SECONDS) > now
+                && placed.get(job).is_some_and(|p| p.0 == r.box_key && p.1 == r.assignment && p.2 == r.attempt)
+        });
     }
     /// A box takes public jobs while the controller places work on it,
     /// claimed or not
@@ -804,12 +846,6 @@ impl Engine {
             let node = self.state.nodes.get(&a.box_id)?;
             Some((j.clone(), node.key.clone()))
         })
-    }
-    /// Whether `job` is a public job placed on this box (or was, while its
-    /// notice waits there)
-    pub fn public_job_on(&self, job: &str, box_key: &str) -> bool {
-        self.placed(job).is_some_and(|(_, k)| k == box_key)
-            || self.jobs.public.get(box_key).is_some_and(|m| m.waiting.iter().any(|n| n.job == job))
     }
     /// A joined box's jobs mailbox: its key and this ownership (when it was
     /// added, and by whom as the controller tags it), so mail under one

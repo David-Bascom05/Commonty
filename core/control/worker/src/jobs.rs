@@ -128,7 +128,7 @@ pub struct JobsMail {
     pub public: BTreeMap<String, PublicMail>,
     /// public jobs' reports, by job, for their subjects
     #[serde(default)]
-    pub reports: BTreeMap<String, JobReport>,
+    pub reports: BTreeMap<String, PublicReport>,
 }
 
 /// A public job's notice (docs/design/ci.md, Carrying a public job): the
@@ -216,17 +216,28 @@ impl PublicMail {
     }
 }
 
+/// A public job's report and where it came from, as the controller placed
+/// the job when the box reported (set by the controller, never the box)
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicReport {
+    pub report: JobReport,
+    pub box_key: String,
+    pub assignment: u64,
+    pub attempt: u64,
+}
+
 /// Public jobs' reports, by job, for their subjects: the newest per job, the
 /// oldest going first past MOST_PUBLIC_REPORTS, none kept past a day
-pub fn keep_report(reports: &mut BTreeMap<String, JobReport>, mut report: JobReport, now: u64) -> Result<(), String> {
-    if !report.valid() {
+pub fn keep_report(reports: &mut BTreeMap<String, PublicReport>, mut kept: PublicReport, now: u64) -> Result<(), String> {
+    if !kept.report.valid() {
         return Err("job report bounds".into());
     }
-    report.at = now;
-    reports.insert(report.job.clone(), report);
-    reports.retain(|_, r| r.at.saturating_add(WAIT_SECONDS) > now);
+    kept.report.at = now;
+    reports.insert(kept.report.job.clone(), kept);
+    reports.retain(|_, r| r.report.at.saturating_add(WAIT_SECONDS) > now);
     while reports.len() > MOST_PUBLIC_REPORTS {
-        let oldest = reports.iter().min_by_key(|(_, r)| r.at).map(|(k, _)| k.clone());
+        let oldest = reports.iter().min_by_key(|(_, r)| r.report.at).map(|(k, _)| k.clone());
         match oldest {
             Some(k) => reports.remove(&k),
             None => break,

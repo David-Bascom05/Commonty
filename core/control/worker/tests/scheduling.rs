@@ -1865,6 +1865,31 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 103).unwrap()).unwrap();
     assert_eq!(placed["report"]["state"], "candidate");
     assert_eq!(placed["report"]["at"], 102);
+    // a notice sent again waits; then the job is placed again, on the other
+    // box, as a new attempt: the first box's notice, its report and anything
+    // more it says count for nothing
+    assert_eq!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&placed_on)).unwrap(), 103).unwrap(), "\"sent\"");
+    let other_id = e.state.nodes.values().find(|x| x.key == public(other)).unwrap().id;
+    {
+        let moved = e.state.assignments.get_mut(&a.id).unwrap();
+        moved.box_id = other_id;
+        moved.job.as_mut().unwrap().attempt = 2;
+    }
+    assert_eq!(take(&mut e, n)["public"], serde_json::json!([]));
+    assert!(ask(&mut e, &c, n, "job-report", serde_json::to_string(&report).unwrap(), 104).is_err());
+    let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 104).unwrap()).unwrap();
+    assert_eq!(placed["box_key"], public(other).as_str());
+    assert_eq!(placed["report"], serde_json::Value::Null);
+    assert_eq!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&public(other))).unwrap(), 104).unwrap(), "\"sent\"");
+    assert!(e.jobs.reports.is_empty());
+    assert!(e.jobs.public.get(&placed_on).is_none_or(|m| m.waiting.is_empty()));
+    assert_eq!(take(&mut e, other)["public"].as_array().unwrap().len(), 1);
+    // the new box reports; a stale attempt's report is never handed back
+    assert_eq!(ask(&mut e, &c, other, "job-report", serde_json::to_string(&report).unwrap(), 105).unwrap(), "\"kept\"");
+    e.state.assignments.get_mut(&a.id).unwrap().job.as_mut().unwrap().attempt = 3;
+    let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 106).unwrap()).unwrap();
+    assert_eq!(placed["report"], serde_json::Value::Null);
+    e.state.assignments.get_mut(&a.id).unwrap().job.as_mut().unwrap().attempt = 2;
     // a box out of placement takes nothing more
     e.state.nodes.get_mut(&a.box_id).unwrap().lifecycle = Lifecycle::Departing;
     assert!(ask(&mut e, &c, n, "job-take", "\"public\"".into(), 104).is_err());
