@@ -104,6 +104,9 @@ pub enum Request {
     /// the repository's CI runs (docs/design/ci.md, Logs)
     #[serde(rename = "git.runs")]
     GitRuns { repo: String },
+    /// one commit's checks, and what branch protection reads of them
+    #[serde(rename = "git.checks")]
+    GitChecks { repo: String, commit: String },
     /// one output of a run; its bytes follow the answer
     #[serde(rename = "git.runOutput")]
     GitRunOutput { repo: String, run: String, name: String },
@@ -435,7 +438,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRuns { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
@@ -461,6 +464,7 @@ impl Request {
             GitDescribe { .. } => "git.describe",
             GitDelete { .. } => "git.delete",
             GitRuns { .. } => "git.runs",
+            GitChecks { .. } => "git.checks",
             GitRunOutput { .. } => "git.runOutput",
             GitRunDelete { .. } => "git.runDelete",
             GitReleases { .. } => "git.releases",
@@ -547,6 +551,13 @@ impl Request {
                 action_uses(u)?;
                 if !hex(to, 40) {
                     return Err("an update names the commit it moves to".into());
+                }
+                Ok(())
+            }
+            GitChecks { repo: r, commit } => {
+                repo(r)?;
+                if !hex(commit, 40) {
+                    return Err("a commit is 40 hex digits".into());
                 }
                 Ok(())
             }

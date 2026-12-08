@@ -430,6 +430,8 @@ pub fn push_with(
         if !rules.current.is_empty() || merging.is_some() {
             let default_branch = meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
             let sets = rules.by(&rules.named()).unwrap_or_default();
+            let username = meta.as_ref().map(|(_, m)| m.username.clone()).unwrap_or_default();
+            let held = crate::checks::Held::from_area(area(c, repo, public).as_mut(), &signers, format!("{username}/{repo}"));
             for (dst, a) in answers.iter_mut() {
                 let Some((_, rec)) = records.iter_mut().find(|(d, _)| d == dst) else { continue };
                 if a.is_err() {
@@ -437,7 +439,7 @@ pub fn push_with(
                 }
                 let old = l.target(dst);
                 let pull = match merging {
-                    Some((n, method, _, _)) => match crate::protect::pull_of(&l, git, &rules, &fold, &acc, n, &owner, old.as_deref(), rec.target.as_deref(), &default_branch) {
+                    Some((n, method, _, _)) => match crate::protect::pull_of(&l, git, &rules, &fold, &acc, n, &owner, old.as_deref(), rec.target.as_deref(), &default_branch, &held) {
                         Some(mut p) => {
                             p.method = method;
                             Some(p)

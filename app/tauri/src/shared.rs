@@ -339,7 +339,7 @@ impl Device {
             Request::GitList { repo } | Request::GitFetch { repo, .. } | Request::GitPush { repo, .. }
             | Request::GitLfsUpload { repo, .. } | Request::GitLfsDownload { repo, .. } | Request::GitPublic { repo }
             | Request::GitPrivate { repo, .. } | Request::GitDescribe { repo, .. } | Request::GitDelete { repo }
-            | Request::GitRuns { repo } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. }
+            | Request::GitRuns { repo } | Request::GitChecks { repo, .. } | Request::GitRunOutput { repo, .. } | Request::GitRunDelete { repo, .. }
             | Request::GitReleases { repo } | Request::GitReleasePublish { repo, .. } | Request::GitReleaseDownload { repo, .. }
             | Request::GitReleaseDelete { repo, .. } | Request::GitCaches { repo } | Request::GitCacheDelete { repo, .. }
             | Request::GitActions { repo } | Request::GitActionUpdates { repo }

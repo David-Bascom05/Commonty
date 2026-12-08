@@ -316,7 +316,10 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     let default = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
     if let Some(m) = merged {
         let sets = rules.by(&rules.named()).unwrap_or_default();
-        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default);
+        let public = repo::locate(c, repo).1;
+        let signers = c.signers();
+        let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
+        let pull = crate::protect::pull_of(&l, &git, &rules, &h.fold, &h.acc, t.number, &h.owner, Some(&base_tip), Some(&m), &default, &held);
         match crate::protect::judge(&git, &sets, &base_ref, &default, Some(&base_tip), Some(&m), false, h.owner, Rung::Owner, pull, &|_| None) {
             Ok(j) => {
                 for b in j.broken.iter().filter(|b| b.bypassed) {
