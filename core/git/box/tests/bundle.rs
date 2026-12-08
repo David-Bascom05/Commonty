@@ -139,6 +139,20 @@ fn a_public_job_source_is_bundled_from_signed_tips_only() {
     let e = bundle("unreachable", &three).unwrap_err();
     assert!(e.contains("not reachable") || e.contains("not in"), "{e}");
     assert!(bundle("still", &one).is_ok());
+    // the device's own check before a public job leaves it: public now, the
+    // commit on a tip now
+    let sendable = |commit: &str| -> bool {
+        let mut c = Client::open(&w.p("laptop")).unwrap();
+        let local = commonty_git::app::Local::new(&w.p("mirrors"), "ann");
+        commonty_git::dispatch::sendable(&mut c, &local, "tool", commit).unwrap()
+    };
+    assert!(sendable(&one));
+    assert!(!sendable(&three));
+    assert!(!sendable(&"0".repeat(40)));
+    // gone private after the job was queued: neither sent nor bundled
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["private", "tool"]).unwrap();
+    assert!(!sendable(&one));
+    assert!(bundle("now-private", &one).is_err());
     // not a commit or a name
     assert!(bundle("bad", "zz").is_err());
     assert!(commonty_git_box::bundle::bundle(&w.p("box1"), &owner, "../x", &one, &w.p("w"), &w.p("o")).is_err());

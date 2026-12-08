@@ -167,6 +167,34 @@ pub fn allowance_left(app_dir: &Path, now: u64) -> bool {
         .is_some_and(|a| a.left > 0 && a.at <= now.saturating_add(60) && now.saturating_sub(a.at) <= ALLOWANCE_FOR)
 }
 
+/// Whether a public job may still go to anyone's box: its repository public
+/// now (it may have gone private since the job was queued), and its commit
+/// reachable from the repository's tips as they are now
+pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str) -> Result<bool, String> {
+    if !commit.bytes().all(|b| b.is_ascii_hexdigit()) || commit.len() != 40 {
+        return Ok(false);
+    }
+    // what the boxes hold now, not what this device last saw
+    if let Err(e) = c.sync() {
+        return Err(format!("not synced: {e}"));
+    }
+    let (meta, public) = crate::repo::locate(c, repo);
+    if meta.is_none() || !public {
+        return Ok(false);
+    }
+    let (_, refs) = local.fill(c, repo)?;
+    let git = Git::at(&local.bare(repo));
+    if !git.has(commit) {
+        return Ok(false);
+    }
+    for tip in refs.values() {
+        if git.is_ancestor(commit, tip).unwrap_or(false) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub struct Queue {
     dir: PathBuf,
 }

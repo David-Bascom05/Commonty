@@ -722,6 +722,12 @@ impl Device {
         let mut list = self.public_pending()?;
         for spec in queue.list().into_iter().filter(goes_public) {
             let Some(input) = public_input(&spec) else { continue };
+            // gone private, or its commit no longer on a tip: not sent
+            if !self.with_client_mut(|c| commonty_git::dispatch::sendable(c, &local, &spec.repo, &spec.commit))? {
+                eprintln!("public job {}: the repository is not public now, or the commit is gone; not sent", spec.job_name);
+                queue.take(&spec.job)?;
+                continue;
+            }
             let made = commonty_ci_client::public::Made::new(input, key.as_ref())?;
             let submission = commonty_control_worker::protocol::JobSubmission {
                 id: made.job.clone(),
@@ -774,6 +780,14 @@ impl Device {
         at: u64,
     ) -> Result<bool, String> {
         use commonty_control_worker::protocol::JobAssignment;
+        // checked again before anything more goes out: gone private since,
+        // the job is cancelled and dropped
+        let local = crate::git::local(&self.dir.join("git"), me);
+        if !self.with_client_mut(|c| commonty_git::dispatch::sendable(c, &local, &p.spec.repo, &p.spec.commit))? {
+            let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
+            eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);
+            return Ok(true);
+        }
         let placed: serde_json::Value =
             serde_json::from_str(&control.call(sign, subject, "job-placed", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?)?)
                 .map_err(|e| e.to_string())?;
