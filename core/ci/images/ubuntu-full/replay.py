@@ -17,6 +17,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -126,6 +127,11 @@ def read_body(rf, headers):
             rf.readline(1024)
     n = int(headers.get("content-length", "0") or 0)
     return rf.read(n) if n else b""
+
+
+def loose(key):
+    head, _, query = key.partition("?")
+    return head + ("?" + re.sub(r"\d{9,}", "#", query) if query else "")
 
 
 def key_of(method, url, body):
@@ -254,6 +260,11 @@ class Replayer:
             self.index = json.load(f)
         self.blobs = blobs
         self.misses = misses
+        # a query that carries the clock (?ts=<epoch>) is asked again with
+        # another time: such requests match with their long numbers masked
+        self.loose = {}
+        for key, responses in self.index.items():
+            self.loose.setdefault(loose(key), responses)
         self.seen = {}
         self.lock = threading.Lock()
 
@@ -265,7 +276,7 @@ class Replayer:
         raise FileNotFoundError(sha)
 
     def exchange(self, ex, out, _):
-        responses = self.index.get(ex["key"])
+        responses = self.index.get(ex["key"]) or self.loose.get(loose(ex["key"]))
         if not responses:
             log("MISS", ex["key"])
             with self.lock, open(self.misses, "a") as f:

@@ -3,7 +3,8 @@
 # internet; what is recorded through replay.py is locked by lock.py, then
 # answered again by replay.py from the lock alone, byte for byte, including
 # a body streamed without a length to an HTTP/1.0 client, a 304, a HEAD,
-# a POST told apart by its body, and a request never recorded (a miss).
+# a POST told apart by its body, a query carrying the clock, and a request
+# never recorded (a miss).
 #   PYTHON REPLAY LOCK CURL
 set -euo pipefail
 w=$(mktemp -d)
@@ -41,15 +42,17 @@ asked() {
   get -I "http://127.0.0.1:$1/a/small.txt" | grep -i '^content-length'
   get -d one "http://127.0.0.1:$1/post"; echo
   get -d two "http://127.0.0.1:$1/post"; echo
+  # the clock in a query: asked again later, still answered
+  get "http://127.0.0.1:$1/a/small.txt?ts=$2"
 }
-asked 18992 > "$w/recorded"
+asked 18992 1796750000 > "$w/recorded"
 kill $rec; wait $rec 2>/dev/null || true
 "$PYTHON" "$LOCK" "$w/rec" "$w/out" >/dev/null
 "$PYTHON" "$REPLAY" replay "$w/out/bundle/index-1.json" --blobs "$w/out/bundle/blobs" --misses "$w/misses" \
   --ca "$w/ca2" --ready "$w/ready2" --https 127.0.0.1:18993 --http 127.0.0.1:18994 & rep=$!
 for _ in $(seq 100); do [ -e "$w/ready2" ] && break; sleep 0.1; done
 kill $up
-asked 18994 > "$w/replayed"
+asked 18994 1796759999 > "$w/replayed"
 diff "$w/recorded" "$w/replayed"
 test "$(get -o /dev/null -w '%{http_code}' http://127.0.0.1:18994/never)" = 404
 grep -qx 'GET http://127.0.0.1:18990/never' "$w/misses"
