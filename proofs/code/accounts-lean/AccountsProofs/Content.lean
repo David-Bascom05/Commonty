@@ -128,8 +128,8 @@ theorem content.stale_predecessor_refused {a : access.Access} {account thing pre
       | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
       | (split at h <;> try simp at h)
 
-/-- A signed head cannot roll back the names-log position it commits to. -/
 set_option maxHeartbeats 2000000 in
+/-- A signed head cannot roll back the names-log position it commits to. -/
 theorem content.names_position_monotonic {a : access.Access} {account thing previous : Key}
     {service : access.Service} {old next : content.Head} {op : content.Operation}
     (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
@@ -143,8 +143,8 @@ theorem content.names_position_monotonic {a : access.Access} {account thing prev
       | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
       | (split at h <;> try simp at h)
 
-/-- The ACL-log position cannot roll back either. -/
 set_option maxHeartbeats 2000000 in
+/-- The ACL-log position cannot roll back either. -/
 theorem content.access_position_monotonic {a : access.Access} {account thing previous : Key}
     {service : access.Service} {old next : content.Head} {op : content.Operation}
     (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
@@ -182,5 +182,6 @@ theorem content.reseal_preserves_logical {a : access.Access} {account thing prev
   repeat' first
     | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
     | (split at h <;> try simp at h)
+  all_goals (try simp_all)
 
 end AccountsCore
