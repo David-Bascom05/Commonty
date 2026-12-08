@@ -71,7 +71,7 @@ pub fn output_scope(job: &str, purpose: &str) -> [u8; 32] {
 pub fn prepare(
     mut input: Input,
     bundle: &[u8],
-    subject: &SigningKey,
+    subject: &dyn crate::subject::Subject,
     owner: &SigningKey,
     info: &TransportInfo,
     pins: &Pins,
@@ -89,7 +89,7 @@ pub fn prepare(
     input.source = digest(&source);
     let signed = sign_input(&input, subject)?;
     let manifest = seal_input(&serde_json::to_vec(&signed).map_err(|e| e.to_string())?, &manifest_key, &job)?;
-    let subject_hex = hex::encode(subject.verifying_key().as_bytes());
+    let subject_hex = hex::encode(subject.public());
     let owner_hex = hex::encode(owner.verifying_key().as_bytes());
     let assignment = JobAssignment {
         id: 1,

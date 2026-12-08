@@ -230,6 +230,16 @@ pub fn run() {
                 if device.sync_if_due(net::network_now()) {
                     new_mail(&handle, &device);
                 }
+                // public CI jobs sent and collected, off this loop
+                if device.is_unlocked() && control::ci_due(device::now()) {
+                    let h = handle.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = h.state::<Device>().ci_tick() {
+                            eprintln!("public CI: {e}");
+                        }
+                        control::ci_done();
+                    });
+                }
                 // the page told when a service stops or starts answering
                 if device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {

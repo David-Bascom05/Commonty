@@ -569,10 +569,15 @@ The controller's start permit is the only authority; no owner key is
 involved, so a box takes public jobs whether or not it has been claimed.
 
 - Decided on the device: the dispatcher reads the account's minutes left
-  from the controller (`allowance`); a job that may go anywhere
-  (`runs: any-box`) is a public one.
-- Submitted by the device: a job key made for the job (the subject, as for
-  a private job), the Input signed with it, its `source` the commit
+  from the controller (`allowance`, which the app's sender reads every half
+  minute while unlocked and keeps beside the queue for an hour); a job that
+  may go anywhere (`runs: any-box`) is a public one. A job with a secret,
+  an OIDC token or an environment, or no runner image, is not sent to any
+  box.
+- Submitted by the device: its own key is the subject (the controller takes
+  a job only from a device that speaks for the account, and holds the
+  permits, notices and approval to it), the Input signed with it, its
+  `source` the commit
   (`git:<commit>`, nothing sealed), and the controller's `submit` with the
   job's requirements (its image as a capability) and minutes. The
   controller places it (its public grant) and the placed box's plan carries

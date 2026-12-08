@@ -6,7 +6,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
 };
 use commonty_control_worker::protocol::{reference, EffectClass, JobAssignment, ResourceRequest};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -14,6 +14,7 @@ pub mod b64;
 pub mod blob;
 pub mod objects;
 pub mod private;
+pub mod public;
 pub mod oidc;
 pub mod start;
 pub mod transport;
@@ -206,7 +207,14 @@ impl zeroize::Zeroize for Signed {
     }
 }
 
-fn sign<T: Serialize>(domain: &[u8], value: &T, key: &SigningKey) -> Result<Signed, String> {
+/// Who signs a job's input, grants and deliveries: a key made for the job,
+/// or the device's own (a public job's subject speaks for the account)
+pub mod subject {
+    pub use commonty_storage::keys::KeySigner as Subject;
+}
+use subject::Subject;
+
+fn sign<T: Serialize>(domain: &[u8], value: &T, key: &dyn Subject) -> Result<Signed, String> {
     let payload = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     if payload.len() > MAX_MANIFEST {
         return Err("CI manifest too large".into());
@@ -215,7 +223,7 @@ fn sign<T: Serialize>(domain: &[u8], value: &T, key: &SigningKey) -> Result<Sign
     message.extend_from_slice(&payload);
     Ok(Signed {
         payload,
-        signature: key.sign(&message).to_bytes().to_vec(),
+        signature: key.sign(&message).to_vec(),
     })
 }
 
@@ -235,7 +243,7 @@ fn verify<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&signed.payload).map_err(|e| e.to_string())
 }
 
-pub fn sign_input(input: &Input, key: &SigningKey) -> Result<Signed, String> {
+pub fn sign_input(input: &Input, key: &dyn Subject) -> Result<Signed, String> {
     input.validate()?;
     sign(INPUT_DOMAIN, input, key)
 }
@@ -259,7 +267,7 @@ pub struct Grant {
     pub eligibility_receipt: String,
 }
 
-pub fn sign_grant(grant: &Grant, key: &SigningKey) -> Result<Signed, String> {
+pub fn sign_grant(grant: &Grant, key: &dyn Subject) -> Result<Signed, String> {
     sign(GRANT_DOMAIN, grant, key)
 }
 
@@ -414,7 +422,7 @@ pub fn image_label(s: &str) -> bool {
         && !reference(s)
 }
 
-pub fn sign_approval(output: &Output, key: &SigningKey) -> Result<Signed, String> {
+pub fn sign_approval(output: &Output, key: &dyn Subject) -> Result<Signed, String> {
     // Approval authenticates a terminal report, including a genuine failure.
     // It is not permission to publish a release or mark a check successful.
     sign(RESULT_DOMAIN, output, key)
@@ -430,10 +438,10 @@ pub fn verify_approval(signed: &Signed, key: &VerifyingKey) -> Result<Output, St
 /// a different authority and cannot stand in for it.
 pub fn approve_candidate(
     result: &mut commonty_control_worker::protocol::AttemptResult,
-    key: &SigningKey,
+    key: &dyn Subject,
 ) -> Result<(), String> {
     result.validate()?;
-    result.verification = key.sign(&result.verification_bytes()?).to_bytes().to_vec();
+    result.verification = key.sign(&result.verification_bytes()?).to_vec();
     Ok(())
 }
 
@@ -512,7 +520,7 @@ mod tests {
     }
     #[test]
     fn signatures_are_domain_separated() {
-        let key = SigningKey::from_bytes(&[9; 32]);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
         let signed = sign(INPUT_DOMAIN, &serde_json::json!({"test":1}), &key).unwrap();
         assert!(verify::<serde_json::Value>(GRANT_DOMAIN, &signed, &key.verifying_key()).is_err());
     }

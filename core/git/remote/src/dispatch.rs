@@ -138,6 +138,35 @@ pub fn changed_files(bare: &Path, before: &str, after: &str) -> Option<Vec<Strin
     (files.len() <= commonty_ci_workflow::event::MOST_CHANGED).then_some(files)
 }
 
+/// The account's minutes left on other people's boxes this month, as the
+/// app last read them from the controller (`allowance`), beside the queue
+#[derive(Serialize, Deserialize)]
+struct Allowance {
+    left: u64,
+    at: u64,
+}
+
+/// How long a reading of the allowance stands: older, jobs stay on the
+/// owner's own hardware until the app reads it again
+pub const ALLOWANCE_FOR: u64 = 3600;
+
+pub fn save_allowance(app_dir: &Path, left: u64, at: u64) -> Result<(), String> {
+    let dir = app_dir.join("ci");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(".allowance.part");
+    std::fs::write(&tmp, serde_json::to_vec(&Allowance { left, at }).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join("allowance.json")).map_err(|e| e.to_string())
+}
+
+/// Whether the account has minutes left on other people's boxes, by the
+/// app's last reading; false when there is none, or it is old
+pub fn allowance_left(app_dir: &Path, now: u64) -> bool {
+    std::fs::read(app_dir.join("ci").join("allowance.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Allowance>(&b).ok())
+        .is_some_and(|a| a.left > 0 && a.at <= now.saturating_add(60) && now.saturating_sub(a.at) <= ALLOWANCE_FOR)
+}
+
 pub struct Queue {
     dir: PathBuf,
 }
@@ -185,8 +214,8 @@ pub struct Dispatch<'a> {
     pub settings: &'a Settings,
     pub account_mode: SecretMode,
     pub who: Who,
-    /// the owner's month on other people's boxes: until public placement
-    /// exists for these jobs, false (they run on the owner's boxes)
+    /// the owner's month on other people's boxes has minutes left
+    /// (allowance_left: the controller's `allowance`, as the app read it)
     pub allowance_left: bool,
     pub now: u64,
     /// the action lock the jobs carry, signed
@@ -362,6 +391,19 @@ mod tests {
         assert!(queue.list().is_empty());
         // a deleted branch makes no event
         assert!(push_events(&repo, &[("refs/heads/x".into(), two.clone(), ZERO.into())], &bare, "ann").is_empty());
+        // the allowance as the app read it: minutes left and fresh, or nothing
+        assert!(!allowance_left(tmp.path(), 5_000));
+        save_allowance(tmp.path(), 940, 5_000).unwrap();
+        assert!(allowance_left(tmp.path(), 5_000 + ALLOWANCE_FOR));
+        assert!(!allowance_left(tmp.path(), 5_001 + ALLOWANCE_FOR));
+        save_allowance(tmp.path(), 0, 5_000).unwrap();
+        assert!(!allowance_left(tmp.path(), 5_000));
+        // with minutes left a public repository's push goes to any box
+        save_allowance(tmp.path(), 940, 1_000).unwrap();
+        let public = Dispatch { allowance_left: allowance_left(tmp.path(), 1_000), ..d };
+        let (any, _) = dispatch(&public, &files, &events[0], &queue).unwrap();
+        assert_eq!(any[0].runs, "any-box");
+        queue.take(&any[0].job).unwrap();
         // the schedule comes due once a day at 03:00 UTC
         let day = 1_796_601_600;
         let due = due_schedules(&repo, &two, &files, day, day + 4 * 3600);

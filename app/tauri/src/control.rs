@@ -81,6 +81,16 @@ impl Control {
         self.call_with(signer, subject, op, &|_| Ok(payload.clone()))
     }
 
+    /// The same, the controller's whole signed answer (a start permit is it)
+    pub fn call_envelope(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<Envelope, String> {
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
+        let ask = self.signed(signer, subject, hex::encode(seed), "challenge", "null".into())?;
+        let challenge: Challenge = serde_json::from_str(&self.post(&ask)?.payload).map_err(|e| e.to_string())?;
+        let req = self.signed(signer, subject, challenge.nonce, op, payload)?;
+        self.post(&req)
+    }
+
     /// The same, the payload made once the challenge is known (an owner's
     /// proof is bound to it)
     pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
@@ -577,20 +587,27 @@ impl Device {
         };
         let (output, log, artifacts) =
             commonty_ci_client::private::open_results(&p.kept, &get("result")?, &get("log")?, &get("artifacts")?)?;
+        self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, &p.job_name, p.sent, &output, &log, &artifacts)
+    }
+
+    /// A job's opened results stored as the repository's CI run (Logs)
+    #[allow(clippy::too_many_arguments)]
+    fn store_run(&self, repo: &str, job: &str, revision: &str, workflow: &str, job_name: &str, started: u64,
+        output: &commonty_ci_client::Output, log: &[u8], artifacts: &[u8]) -> Result<serde_json::Value, String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-        let log_path = tmp.join(format!("{}.log", &p.kept.job[..16]));
-        let art_path = tmp.join(format!("{}.tar", &p.kept.job[..16]));
-        std::fs::write(&log_path, &log).map_err(|e| e.to_string())?;
-        std::fs::write(&art_path, &artifacts).map_err(|e| e.to_string())?;
+        let log_path = tmp.join(format!("{}.log", &job[..16]));
+        let art_path = tmp.join(format!("{}.tar", &job[..16]));
+        std::fs::write(&log_path, log).map_err(|e| e.to_string())?;
+        std::fs::write(&art_path, artifacts).map_err(|e| e.to_string())?;
         let conclusion = if output.verdict == commonty_ci_client::Verdict::Verified { "success" } else { "failure" };
         let run = commonty_git::ci::Run {
-            run: p.kept.job[..32].to_string(),
-            commit: p.revision.clone(),
-            workflow: p.workflow.clone(),
-            job: p.job_name.clone(),
+            run: job[..32].to_string(),
+            commit: revision.to_string(),
+            workflow: workflow.to_string(),
+            job: job_name.to_string(),
             conclusion: conclusion.into(),
-            started: p.sent,
+            started,
             finished: now(),
         };
         let files = [
@@ -599,11 +616,306 @@ impl Device {
         ];
         let r = self.with_client_mut(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, &p.repo, run, &files, &[], &fresh)
+            commonty_git::ci::store(c, repo, run, &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
         let rec = r?;
-        Ok(serde_json::json!({ "job": p.kept.job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
+        Ok(serde_json::json!({ "job": job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
     }
+}
+
+/// A public job this device submitted (docs/design/ci.md, Carrying a public
+/// job) and waits on
+#[derive(Clone, Serialize, Deserialize)]
+struct PublicPending {
+    spec: commonty_git::dispatch::JobSpec,
+    made: commonty_ci_client::public::Made,
+    submitted: u64,
+    /// when the deliveries were last sent, 0 not yet
+    sent: u64,
+    /// where they were sent: the assignment, the box's key and name
+    placed: Option<(commonty_control_worker::protocol::JobAssignment, String, String)>,
+}
+const PUBLIC: &str = "control-public-jobs";
+/// A public job's run, at most (its minutes are reserved from the account's)
+const PUBLIC_SECONDS: u64 = 1800;
+/// The deliveries are sent again when the box has not taken them by then
+/// (the permits stand 90 seconds)
+const RESEND_SECONDS: u64 = 150;
+/// A public job is given up a day after it was submitted
+const GIVE_UP_SECONDS: u64 = 86_400;
+
+fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Input> {
+    use commonty_ci_client::{Architecture, Input, Network, Os, Target};
+    Some(Input {
+        version: 1,
+        job: String::new(),
+        source: String::new(),
+        revision: spec.commit.clone(),
+        workflow: spec.workflow.clone(),
+        workflow_digest: spec.workflow_digest.clone(),
+        job_name: spec.job_name.clone(),
+        engine_revision: commonty_ci_client::ENGINE_REV.into(),
+        target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: spec.image.clone()?, entitlements: vec![] },
+        requirements: commonty_control_worker::protocol::ResourceRequest {
+            cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 16 << 30, named: vec![],
+        },
+        timeout_seconds: PUBLIC_SECONDS,
+        private: false,
+        deployment: false,
+        fork: false,
+        // public jobs reach the network outward (the job VM's rule); what they
+        // did outside is not known, so the controller charges the whole hold
+        network: commonty_ci_client::Network::Outbound,
+        effect: commonty_control_worker::protocol::EffectClass::Unknown,
+        event: spec.event.clone(),
+        branch: spec.branch.clone(),
+        secrets: vec![],
+        context: Some(spec.context.clone()),
+        actions: spec.actions.clone(),
+    })
+}
+
+/// Whether the dispatcher's spec goes to any box: a public repository's,
+/// with no secret, OIDC token or environment, and a runner image
+fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
+    spec.public && spec.runs == "any-box" && spec.secrets == "none" && !spec.oidc && spec.environment.is_none() && spec.image.is_some()
+}
+
+impl Device {
+    fn public_pending(&self) -> Result<Vec<PublicPending>, String> {
+        let (key, _) = self.device_signer()?;
+        match self.ownership_open(key.as_ref(), PUBLIC)? {
+            Some(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+            None => Ok(vec![]),
+        }
+    }
+    fn save_public_pending(&self, list: &[PublicPending]) -> Result<(), String> {
+        let (key, _) = self.device_signer()?;
+        let bytes = Zeroizing::new(serde_json::to_vec(list).map_err(|e| e.to_string())?);
+        self.ownership_save(key.as_ref(), PUBLIC, &bytes)
+    }
+
+    /// The public CI sender, every tick while unlocked (docs/design/ci.md,
+    /// Carrying a public job): the account's minutes left written for the
+    /// dispatcher; each queued job that may go to any box submitted; once
+    /// placed, its deliveries sealed to the placed box, put in this
+    /// account's space on that box, and the box told; once the box reported,
+    /// its results read back, the run stored, its check kept and the attempt
+    /// approved
+    pub fn ci_tick(&self) -> Result<(), String> {
+        let me = match self.bound().filter(|b| !b.joining) {
+            Some(b) => b.username,
+            None => return Ok(()),
+        };
+        let control = Control::from_fleet()?;
+        let (key, subject) = self.device_signer()?;
+        let sign = |m: &[u8]| key.sign(m);
+        let account = hex::encode(self.account_key()?);
+        let local = crate::git::local(&self.dir.join("git"), &me);
+        let at = now();
+        let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
+            .map_err(|e| e.to_string())?;
+        commonty_git::dispatch::save_allowance(&local.dir, left, at)?;
+        let queue = commonty_git::dispatch::Queue::at(&local.dir);
+        let mut list = self.public_pending()?;
+        for spec in queue.list().into_iter().filter(goes_public) {
+            let Some(input) = public_input(&spec) else { continue };
+            let made = commonty_ci_client::public::Made::new(input, key.as_ref())?;
+            let submission = commonty_control_worker::protocol::JobSubmission {
+                id: made.job.clone(),
+                service: commonty_control_worker::protocol::CI_SERVICE,
+                manifest: made.manifest_digest(),
+                architecture: Some(made.input.architecture()),
+                capabilities: made.input.capabilities(),
+                requirements: made.input.requirements.clone(),
+                effect: made.input.effect,
+                account: account.clone(),
+                minutes: PUBLIC_SECONDS / 60,
+                needs: vec![],
+            };
+            match control.call(&sign, &subject, "submit", serde_json::to_string(&submission).map_err(|e| e.to_string())?) {
+                Ok(_) => {
+                    list.push(PublicPending { spec: spec.clone(), made, submitted: at, sent: 0, placed: None });
+                    self.save_public_pending(&list)?;
+                    queue.take(&spec.job)?;
+                }
+                Err(e) => eprintln!("public job {}: not submitted: {e}", spec.job_name),
+            }
+        }
+        let mut still = Vec::new();
+        for mut p in list {
+            match self.public_step(&control, &sign, &subject, key.as_ref(), &me, &mut p, at) {
+                Ok(true) => {}
+                Ok(false) if at.saturating_sub(p.submitted) < GIVE_UP_SECONDS => still.push(p),
+                Ok(false) => eprintln!("public job {}: given up", p.spec.job_name),
+                Err(e) => {
+                    eprintln!("public job {}: {e}", p.spec.job_name);
+                    if at.saturating_sub(p.submitted) < GIVE_UP_SECONDS {
+                        still.push(p);
+                    }
+                }
+            }
+        }
+        self.save_public_pending(&still)
+    }
+
+    /// One public job moved on; true once it is done with
+    #[allow(clippy::too_many_arguments)]
+    fn public_step(
+        &self,
+        control: &Control,
+        sign: &dyn Fn(&[u8]) -> [u8; 64],
+        subject: &str,
+        key: &dyn commonty_storage::keys::DeviceKey,
+        me: &str,
+        p: &mut PublicPending,
+        at: u64,
+    ) -> Result<bool, String> {
+        use commonty_control_worker::protocol::JobAssignment;
+        let placed: serde_json::Value =
+            serde_json::from_str(&control.call(sign, subject, "job-placed", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?)?)
+                .map_err(|e| e.to_string())?;
+        if placed["assignment"].is_null() {
+            return Ok(false);
+        }
+        let assignment: JobAssignment = serde_json::from_value(placed["assignment"].clone()).map_err(|e| e.to_string())?;
+        let box_key = placed["box_key"].as_str().ok_or("no box")?.to_string();
+        let name = placed["name"].as_str().unwrap_or_default().to_string();
+        // placed again elsewhere, or as a new attempt: send it again
+        let same = p.placed.as_ref().is_some_and(|(a, k, _)| a == &assignment && *k == box_key);
+        let report = placed["report"].clone();
+        if same && report["state"] == "candidate" {
+            let report: commonty_control_worker::jobs::JobReport = serde_json::from_value(report).map_err(|e| e.to_string())?;
+            self.collect_public(control, sign, subject, key, p, &assignment, &report)?;
+            return Ok(true);
+        }
+        if same && report["state"] == "failed" {
+            eprintln!("public job {}: the box could not run it", p.spec.job_name);
+            return Ok(true);
+        }
+        if same && (report["state"] == "running" || at.saturating_sub(p.sent) < RESEND_SECONDS) {
+            return Ok(false);
+        }
+        let transport: serde_json::Value = serde_json::from_str(placed["transport"].as_str().ok_or("the box has not published its CI key")?)
+            .map_err(|e| e.to_string())?;
+        let info: commonty_ci_client::transport::TransportInfo =
+            serde_json::from_value(transport["info"].clone()).map_err(|e| e.to_string())?;
+        let input = p.made.input_digest()?;
+        let permit = |op: &str| -> Result<Envelope, String> {
+            let ask = serde_json::json!({ "assignment": assignment.id, "execute": op == "start", "input": input, "scope": "" });
+            control.call_envelope(sign, subject, op, ask.to_string())
+        };
+        let (prepare, start) = (permit("prepare")?, permit("start")?);
+        let pins = commonty_ci_client::start::Pins {
+            fleet: control.fleet.clone(),
+            controller: control.key.clone(),
+            controller_epoch: control.epoch,
+            target: box_key.clone(),
+        };
+        let deliveries = p.made.deliveries(&assignment, &prepare, &start, key, &info, &pins, now())?;
+        // into this account's own space on the placed box, found by its name
+        let (delivery, space) = self.with_client(|c| {
+            let place = c.cat.boxes.iter().find(|b| b.name == name).map(|b| b.place).ok_or_else(|| format!("no box named {name} in storage"))?;
+            let store = c.store(place).ok_or("that box is not reachable")?;
+            Ok((commonty_ci_client::objects::put(&[store.as_ref()], &deliveries)?, hex::encode(c.owner())))
+        })?;
+        // the run's check assignment, for the box to sign its check with
+        let check = commonty_git::dispatch::assignment(&p.spec, me, &box_key, at).sign_with(key.public(), sign)?;
+        let notice = commonty_control_worker::jobs::PublicNotice {
+            job: p.made.job.clone(),
+            box_key: box_key.clone(),
+            space,
+            delivery,
+            repo: p.spec.repo.clone(),
+            commit: p.spec.commit.clone(),
+            assignment: serde_json::json!({ "assignment": check, "event": p.spec.event }).to_string(),
+            sent: 0,
+        };
+        control.call(sign, subject, "job-public", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
+        p.sent = at;
+        p.placed = Some((assignment, box_key, name));
+        Ok(false)
+    }
+
+    /// The box's results: read from this account's space on the box, opened,
+    /// stored as the repository's run, the box's check kept, and the attempt
+    /// approved so the controller charges its minutes
+    #[allow(clippy::too_many_arguments)]
+    fn collect_public(
+        &self,
+        control: &Control,
+        sign: &dyn Fn(&[u8]) -> [u8; 64],
+        subject: &str,
+        key: &dyn commonty_storage::keys::DeviceKey,
+        p: &PublicPending,
+        assignment: &commonty_control_worker::protocol::JobAssignment,
+        report: &commonty_control_worker::jobs::JobReport,
+    ) -> Result<(), String> {
+        let name = p.placed.as_ref().map(|(_, _, n)| n.clone()).unwrap_or_default();
+        let get = |what: &str| -> Result<Option<Vec<u8>>, String> {
+            let Some(o) = report.outputs.iter().find(|o| o.name == what) else { return Ok(None) };
+            self.with_client(|c| {
+                let place = c.cat.boxes.iter().find(|b| b.name == name).map(|b| b.place).ok_or("the box is not in storage")?;
+                let store = c.store(place).ok_or("that box is not reachable")?;
+                commonty_ci_client::objects::get(store.as_ref(), &o.object).map(Some)
+            })
+        };
+        let result = get("result")?.ok_or("no result")?;
+        let (output, log, artifacts) = commonty_ci_client::private::open_results(
+            &p.made.kept(assignment), &result, &get("log")?.ok_or("no log")?, &get("artifacts")?.ok_or("no artifacts")?,
+        )?;
+        self.store_run(&p.spec.repo, &p.made.job, &p.spec.commit, &p.spec.workflow, &p.spec.job_name, p.submitted, &output, &log, &artifacts)?;
+        if let Some(bytes) = get("check")? {
+            let check: commonty_ci_workflow::checks::Check = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if check.assignment.runner == assignment_runner(p) {
+                self.with_client_mut(|c| {
+                    let fresh = commonty_git::repo::Fresh::sync(c, 0);
+                    commonty_git::checks::store(c, &p.spec.repo, &check, &fresh)
+                })?;
+            }
+        }
+        let mut attempt = commonty_control_worker::protocol::AttemptResult {
+            job: output.job.clone(),
+            assignment: output.assignment,
+            attempt: output.attempt,
+            generation: output.generation,
+            result: commonty_ci_client::digest(&result),
+            artifacts: output.artifacts.clone(),
+            verification: vec![],
+            effect_outcome: commonty_control_worker::protocol::EffectOutcome::Unknown,
+        };
+        commonty_ci_client::approve_candidate(&mut attempt, key)?;
+        let approval = commonty_control_worker::engine::Approval { result: attempt };
+        control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
+        Ok(())
+    }
+}
+
+fn assignment_runner(p: &PublicPending) -> String {
+    p.placed.as_ref().map(|(_, k, _)| k.clone()).unwrap_or_default()
+}
+
+static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How often the public CI sender runs, at least this far apart
+const CI_EVERY: u64 = 30;
+
+/// Whether the public CI sender is due: none running, the last a while ago;
+/// true takes the turn
+pub fn ci_due(now: u64) -> bool {
+    use std::sync::atomic::Ordering;
+    if now.saturating_sub(CI_LAST.load(Ordering::SeqCst)) < CI_EVERY {
+        return false;
+    }
+    if CI_BUSY.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    CI_LAST.store(now, Ordering::SeqCst);
+    true
+}
+
+pub fn ci_done() {
+    CI_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
 }
