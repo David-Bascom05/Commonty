@@ -1,5 +1,12 @@
 import json, shlex
 
+def waiting(check, timeout):
+    try:
+        box.wait_until_succeeds(check, timeout=timeout)
+    except Exception:
+        print(box.execute("tail -n 40 /root/ctl.log /root/public-run.log /root/report.json")[1])
+        raise
+
 box.start()
 box.wait_for_unit("multi-user.target")
 box.succeed("test -c /dev/kvm")
@@ -41,11 +48,11 @@ config = dict(schema=2, fleet=pins["fleet"], box_id=1, box_epoch=2, controller_e
 box.succeed("printf %s " + shlex.quote(json.dumps(config)) + " > /root/box.json && printf %s " + "09" * 32 + " > /root/box-key")
 release = "77" * 32
 box.succeed(f"(commonty-control-agent public-run /root/box.json /root/box-key {release} > /root/report.json 2> /root/public-run.log &)")
-box.wait_until_succeeds("grep -q 'ci-transport ok' /root/ctl.log", timeout=60)
+waiting("grep -q 'ci-transport ok' /root/ctl.log", 60)
 
 # the device: submitted, placed, sent
 box.succeed(f"commonty-ci-fixture public-send /root/pub /var/lib/store {space} /root/w {account}")
-box.wait_until_succeeds("jq -e '.state == \"candidate\"' /root/report.json", timeout=900)
+waiting("jq -e '.state == \"candidate\"' /root/report.json", 900)
 # the results and the box's check, read back from the store and opened
 print(box.succeed(f"commonty-ci-fixture public-check /root/pub /var/lib/store {space}"))
 # what went through the store is sealed: the job's log words are in no byte
