@@ -4,7 +4,7 @@ def waiting(check, timeout):
     try:
         box.wait_until_succeeds(check, timeout=timeout)
     except Exception:
-        print(box.execute("tail -n 40 /root/ctl.log /root/public-run.log /root/report.json")[1])
+        print(box.execute("tail -n 40 /root/ctl.log /root/public-run.log /root/report.json; ps -eo pid,args | grep -E 'commonty|ci-fixture' ; ss -ltnp")[1])
         raise
 
 box.start()

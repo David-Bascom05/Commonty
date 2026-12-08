@@ -109,6 +109,7 @@ pub fn controller(state: &Path) {
     std::io::stdout().flush().unwrap();
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
+        eprintln!("controller: a connection");
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut line = String::new();
         if reader.read_line(&mut line).is_err() {

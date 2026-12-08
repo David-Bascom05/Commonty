@@ -230,7 +230,9 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
 /// printed
 pub fn public_run(config: &Config, key: &SigningKey, release: &str) -> Result<JobReport, String> {
     let mut exec = super::Installed(std::env::var("COMMONTY_CI_EXECUTOR").unwrap_or_else(|_| EXECUTOR.into()));
+    eprintln!("public-run: the box's CI key");
     let info = exec.call("transport-info", b"")?;
+    eprintln!("public-run: publishing it");
     let mut t = commonty_ci_client::transport::TransportInfo {
         fleet: config.fleet.clone(),
         box_key: hex::encode(key.verifying_key().to_bytes()),
@@ -256,6 +258,7 @@ pub fn public_run(config: &Config, key: &SigningKey, release: &str) -> Result<Jo
             std::thread::sleep(std::time::Duration::from_secs(5));
             continue;
         };
+        eprintln!("public-run: notice for {}", &notice.job[..12]);
         let s = store(config, &notice.space)?;
         let running = private::start_public(&notice, &s, &mut exec, &mut bundler, &work, None, super::now()?)?;
         report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 })?;
