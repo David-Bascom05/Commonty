@@ -774,6 +774,17 @@ Not modelled: `next_seq` refusing past u64's end, and that the Rust loops (`id_l
   after any run a private repository's objects are in the clear on no box except one going private
   did not reach (cleaned when a later run reaches it).
 
+`Git/Names.lean` models repository names (docs/design/git.md, Decided; Rust `name.rs` and
+`repo.rs`): a name is shown as typed and kept under its key, the name lowercased (any function in
+the model). Creating is refused when a held name has the new one's key, renaming when another
+repository holds the new name's key, and a rename to the same key keeps the repository where it is.
+
+| Theorem | Statement |
+|---|---|
+| `unique` | after any run of creates, renames and deletes, no two of an owner's repositories have one key |
+| `find_any_case`, `run_find` | a name in any case finds exactly the repository held under its key |
+| `create_refused` | `myapp` cannot be made beside `MyApp` |
+
 `Git/Collab.lean` models issues and pull requests (docs/design/git.md, Collaboration; Rust
 `commonty-git-core` `collab.rs`, `protect.rs`, `stack.rs`). Record ids are any linear order; a
 write's `ok` is "its signature checks out and its writer's rung allows it", decided by the caller.

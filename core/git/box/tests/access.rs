@@ -10,7 +10,7 @@ use commonty_accounts::worker::wire::{Act, SSH_NAMESPACE};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{allows, Kind, Rung, Service, Where};
 use commonty_accounts_core::log::{Action, Entry, Key};
-use commonty_git_box::access::{extend_record, repo_thing, Record};
+use commonty_git_box::access::{extend_record, may_push, repo_thing, Record};
 use commonty_git_box::names::Checked;
 use ed25519_dalek::SigningKey;
 use serde_json::json;
@@ -34,6 +34,12 @@ fn now() -> u64 {
 // david (root key 5) founds acme and gives carol Write on its repository
 // "site", kept in his space
 fn world() -> (Users, Vec<Stored>, Key, Key) {
+    world_with(false)
+}
+
+// with `second`, carol is also given Manage by a grant naming the
+// repository "SITE"
+fn world_with(second: bool) -> (Users, Vec<Stored>, Key, Key) {
     let fleet = Speaker::public(&key(200));
     let admins = vec![admin().public_key().to_openssh().unwrap()];
     let local = Local::new(Worker::new(fleet, admins.clone()));
@@ -53,6 +59,10 @@ fn world() -> (Users, Vec<Stored>, Key, Key) {
     let space = Speaker::public(&key(5));
     let at = json!({"thing": ["git", hexs(&repo_thing(&space, "site"))]});
     u.access_change(&rec, 1, &d, &key(2), &json!({"do": "grant", "who": {"person": hexs(&carol)}, "rung": "write", "at": at})).unwrap();
+    if second {
+        let at = json!({"thing": ["git", hexs(&repo_thing(&space, "SITE"))]});
+        u.access_change(&rec, 2, &d, &key(2), &json!({"do": "grant", "who": {"person": hexs(&carol)}, "rung": "manage", "at": at})).unwrap();
+    }
     let changes = u.access_read(&rec, &d, &key(2)).unwrap().changes;
     (u, changes, space, carol)
 }
@@ -174,4 +184,25 @@ fn a_record_is_only_its_owners_spaces() {
     let log = checked(&u);
     // carol's root is not the founder's: her space takes none of acme's
     assert!(matches!(extend_record(&log, &[], &changes, &Speaker::public(&key(11)), now()), Record::None));
+}
+
+// Names are shown as typed and found in any case, so every spelling of one
+// is one repository with one set of grants: a grant made naming "SITE" is a
+// grant on "site", and is read the same through any spelling
+#[test]
+fn every_spelling_of_a_name_is_one_repository_for_access() {
+    for s in ["Site", "SITE", "sItE"] {
+        assert_eq!(repo_thing(&[5; 32], s), repo_thing(&[5; 32], "site"), "{s}");
+    }
+    assert_ne!(repo_thing(&[5; 32], "site"), repo_thing(&[5; 32], "site2"));
+    let (u, changes, space, carol) = world_with(true);
+    let (a, _, _) = checked_ok(extend_record(&checked(&u), &[], &changes, &space, now()));
+    for spelling in ["site", "Site", "SITE"] {
+        let at = Where::Thing(Service::Git, repo_thing(&space, spelling));
+        // Write from the grant on "site" and Manage from the one on "SITE",
+        // both on the one repository whichever spelling is asked
+        assert!(allows(&a, &carol, &at, Rung::Write), "{spelling}");
+        assert!(allows(&a, &carol, &at, Rung::Manage), "{spelling}");
+        assert!(may_push(&a, &space, spelling, &carol, "refs/heads/main", &Default::default(), &[]), "{spelling}");
+    }
 }

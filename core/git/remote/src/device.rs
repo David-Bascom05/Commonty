@@ -22,13 +22,13 @@ impl Settings {
             .unwrap_or_default()
     }
     pub fn seen(dir: &Path, repo: &str) -> u64 {
-        Settings::read(dir).seen_meta.get(repo).copied().unwrap_or(0)
+        Settings::read(dir).seen_meta.get(&commonty_git_core::name::repo_key(repo)).copied().unwrap_or(0)
     }
 
     // the repository record's number this device has now seen, never lowered
     pub fn remember(dir: &Path, repo: &str, seq: u64) -> Result<(), String> {
         let mut s = Settings::read(dir);
-        let e = s.seen_meta.entry(repo.to_string()).or_insert(0);
+        let e = s.seen_meta.entry(commonty_git_core::name::repo_key(repo)).or_insert(0);
         if seq <= *e {
             return Ok(());
         }

@@ -1,17 +1,20 @@
-use commonty_git_core::name::{is_branch, ref_ok, repo_ok, topic_ok};
+use commonty_git_core::name::{is_branch, ref_ok, repo_key, repo_ok, same_repo, topic_ok};
 use proptest::prelude::*;
 
 #[test]
 fn repository_names() {
-    for ok in ["a", "commonty", "my-repo_2", "x.y", "0day", &"a".repeat(100)] {
+    for ok in ["a", "commonty", "my-repo_2", "x.y", "0day", &"a".repeat(100), "A", "MyRepo", "ForgeCAD", "X.Y-Z_1"] {
         assert!(repo_ok(ok.as_bytes()), "{ok}");
     }
     for bad in [
-        "", "-x", ".x", "_x", "A", "MyRepo", "a..b", "a/b", "repo.git", "a b", "é",
+        "", "-x", ".x", "_x", "a..b", "a/b", "repo.git", "repo.GIT", "Repo.Git", "a b", "é", "É",
         &"a".repeat(101), "..", ".",
     ] {
         assert!(!repo_ok(bad.as_bytes()), "{bad}");
     }
+    // one repository whatever the case
+    assert_eq!(repo_key("MyApp"), "myapp");
+    assert!(same_repo("MyApp", "myapp") && same_repo("MYAPP", "myApp") && !same_repo("MyApp", "MyApp2"));
 }
 
 #[test]
@@ -59,6 +62,19 @@ fn topics() {
 
 proptest! {
     // a taken name never holds what a path, a URL or a shell would read
+    #[test]
+    fn a_names_key_is_a_name_and_one_for_every_case(s in "[A-Za-z0-9._-]{1,40}") {
+        // the key of a name is a name, its own key, and the key of every
+        // spelling of it in another case
+        if repo_ok(s.as_bytes()) {
+            let k = repo_key(&s);
+            prop_assert!(repo_ok(k.as_bytes()));
+            prop_assert_eq!(repo_key(&k), k.clone());
+            prop_assert_eq!(repo_key(&s.to_ascii_uppercase()), k.clone());
+            prop_assert!(repo_ok(s.to_ascii_uppercase().as_bytes()));
+        }
+    }
+
     #[test]
     fn names_hold_nothing_that_escapes(s in "[ -~]{0,40}") {
         if repo_ok(s.as_bytes()) {
