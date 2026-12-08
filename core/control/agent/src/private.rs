@@ -38,8 +38,8 @@ fn staged_id(staged: serde_json::Value) -> Result<String, String> {
 /// notice is left waiting, never failed and never run without it
 pub const IMAGE_NOT_READY: &str = "the job's image is not ready on this box";
 
-/// `ready`: the images this box has made ready (by SHA-256), when it says;
-/// a job needing another one waits
+/// `ready`: the images this box has made ready, by SHA-256 and by the label
+/// of each current one, when it says; a job needing another one waits
 pub fn start(
     notice: &JobNotice,
     store: &dyn PieceStore,

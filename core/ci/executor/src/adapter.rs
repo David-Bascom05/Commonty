@@ -118,6 +118,8 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
             architecture: r.architecture,
             firmware: None,
             virtual_size: r.virtual_size,
+            name: Some(r.name),
+            previous: r.previous,
         });
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("target-key")) {
@@ -549,7 +551,7 @@ mod installed_tests {
         let catalog = serde_json::json!({
             good.clone(): {"name": "commonty", "path": "/nix/store/x/disk.qcow2", "os": "Linux",
                 "architecture": "X86_64", "virtual_size": 12,
-                "source": {"built": {"revision": "r", "attribute": "checks.x.ci-image-commonty"}}, "guest_protocol": 1},
+                "source": {"built": {"revision": "r", "attribute": "checks.x.ci-image-commonty"}}, "guest_protocol": crate::GUEST_PROTOCOL},
             "c".repeat(64): {"name": "older guest", "path": "/nix/store/y/disk.qcow2", "os": "Linux", "architecture": "X86_64",
                 "virtual_size": 1, "source": {"release": {"tag": "v1", "file": "f"}}, "guest_protocol": 0},
             "not-a-hash": {"name": "bad", "path": "/x", "os": "Linux", "architecture": "X86_64",

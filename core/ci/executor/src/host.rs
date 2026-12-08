@@ -74,7 +74,8 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let authorized =
         AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
     let input = authorized.input();
-    config.installed.image(input)?;
+    // a label's current image is chosen once, here, and named in the output
+    let image = config.installed.image(input)?.0.clone();
     let mut secrets = BTreeMap::new();
     let mut references = std::collections::BTreeSet::new();
     for value in &stage.secrets {
@@ -146,6 +147,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         source_key: stage.source_key,
         output_key: stage.output_key,
         secrets,
+        image,
     };
     let bytes = Zeroizing::new(serde_json::to_vec(&request).map_err(|e| e.to_string())?);
     atomic_write(&request_file, &bytes)?;

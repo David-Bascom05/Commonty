@@ -16,6 +16,12 @@ pub struct Image {
     pub architecture: Architecture,
     pub firmware: Option<PathBuf>,
     pub virtual_size: u64,
+    /// the label it answers for, when the box made it ready (adapter.rs)
+    #[serde(default)]
+    pub name: Option<String>,
+    /// a newer image answers for the label now; this one only for its hash
+    #[serde(default)]
+    pub previous: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,12 +39,19 @@ pub struct Installed {
 }
 
 impl Installed {
-    pub fn image(&self, input: &Input) -> Result<&Image, String> {
+    /// The image the job runs on and its SHA-256: the one named by hash, or
+    /// the label's current one
+    pub fn image(&self, input: &Input) -> Result<(&String, &Image), String> {
         input.validate()?;
-        let image = self
-            .images
-            .get(&input.target.image)
-            .ok_or("requested guest image is not installed")?;
+        let wanted = &input.target.image;
+        let (hash, image) = if commonty_ci_client::image_label(wanted) {
+            self.images
+                .iter()
+                .find(|(_, i)| i.name.as_deref() == Some(wanted.as_str()) && !i.previous)
+        } else {
+            self.images.get_key_value(wanted)
+        }
+        .ok_or("requested guest image is not installed")?;
         if image.os != input.target.os
             || image.architecture != input.target.architecture
             || image.architecture != self.host_architecture
@@ -50,7 +63,7 @@ impl Installed {
         {
             return Err("incompatible CI image, hardware or resource budget".into());
         }
-        Ok(image)
+        Ok((hash, image))
     }
 
     pub fn create_disk(
@@ -60,7 +73,7 @@ impl Installed {
         key: &Path,
         virtual_size: u64,
     ) -> Result<Command, String> {
-        let image = self.image(input)?;
+        let (_, image) = self.image(input)?;
         if virtual_size < image.virtual_size || virtual_size > input.requirements.scratch_bytes {
             return Err("scratch reservation cannot hold requested guest image".into());
         }
@@ -92,7 +105,7 @@ impl Installed {
         source: &Path,
         output: &Path,
     ) -> Result<Command, String> {
-        let image = self.image(input)?;
+        let (_, image) = self.image(input)?;
         for path in [disk, key, request, source, output] {
             safe_option_path(path)?;
         }
@@ -209,6 +222,8 @@ mod tests {
                     architecture: Architecture::X86_64,
                     firmware: None,
                     virtual_size: 1 << 20,
+                    name: None,
+                    previous: false,
                 },
             )]),
             host_os: Os::Linux,
@@ -225,5 +240,54 @@ mod tests {
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
         assert!(args.windows(2).any(|w| w[0] == "-nodefaults"));
+    }
+
+    // a label runs the label's current image, never a previous one; a hash
+    // runs exactly that image or nothing
+    #[test]
+    fn a_label_takes_its_current_image_and_a_hash_only_its_own() {
+        let input = |image: &str| -> Input {
+            serde_json::from_value(serde_json::json!({
+                "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+                "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+                "workflow_digest": "d".repeat(64), "job_name": "test",
+                "engine_revision": commonty_ci_client::ENGINE_REV,
+                "target": {"os": "Linux", "architecture": "X86_64", "image": image, "entitlements": []},
+                "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+                "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+                "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "main",
+                "secrets": []
+            }))
+            .unwrap()
+        };
+        let image = |name: &str, previous| Image {
+            path: "/image.qcow2".into(),
+            os: Os::Linux,
+            architecture: Architecture::X86_64,
+            firmware: None,
+            virtual_size: 1 << 20,
+            name: Some(name.into()),
+            previous,
+        };
+        let installed = Installed {
+            qemu: "/qemu".into(),
+            qemu_img: "/qemu-img".into(),
+            images: BTreeMap::from([
+                ("1".repeat(64), image("commonty", true)),
+                ("2".repeat(64), image("commonty", false)),
+                ("3".repeat(64), image("nixos", false)),
+            ]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 1000,
+            maximum_memory_bytes: 1 << 30,
+            maximum_scratch_bytes: 1 << 30,
+        };
+        assert_eq!(installed.image(&input("commonty")).unwrap().0, &"2".repeat(64));
+        assert_eq!(installed.image(&input(&"1".repeat(64))).unwrap().0, &"1".repeat(64));
+        assert!(installed.image(&input("android")).is_err());
+        assert!(installed.image(&input(&"4".repeat(64))).is_err());
+        assert!(installed.image(&input("Not A Label")).is_err());
     }
 }

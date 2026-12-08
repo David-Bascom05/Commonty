@@ -90,6 +90,7 @@ fn now_shape() -> Value {
         source_key: [1; 32],
         output_key: [2; 32],
         secrets: BTreeMap::from([("NAME".to_string(), "value".to_string())]),
+        image: "55".repeat(32),
     };
     let output = Output {
         job: i.job.clone(),
@@ -99,6 +100,7 @@ fn now_shape() -> Value {
         box_epoch: 1,
         input_digest: "dd".repeat(32),
         target: i.target.clone(),
+        image: "55".repeat(32),
         engine_revision: ENGINE_REV.into(),
         verdict: Verdict::Verified,
         artifacts: "ee".repeat(32),

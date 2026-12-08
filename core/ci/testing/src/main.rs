@@ -442,7 +442,8 @@ fn private_check(root: &Path) {
         all.extend(fs::read(e).unwrap());
     }
     assert!(!all.windows(19).any(|w| w == b"actual isolated job"));
-    println!("private job verified through storage");
+    // the label's image, named by its hash
+    println!("ran on {}", output.image);
 }
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];

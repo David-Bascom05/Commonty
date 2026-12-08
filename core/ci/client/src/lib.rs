@@ -57,7 +57,9 @@ pub enum Architecture {
 pub struct Target {
     pub os: Os,
     pub architecture: Architecture,
-    /// Content hash of an installed, release-authorized immutable guest image.
+    /// The runner image: a label (`commonty`, `ubuntu-slim`: the box runs
+    /// its current image for it, and the output names which), or one image's
+    /// SHA-256 (only a box with exactly that image takes the job)
     pub image: String,
     /// License/device grants are opaque digests, never plaintext product keys.
     pub entitlements: Vec<String>,
@@ -132,7 +134,7 @@ impl Input {
             || !reference(&self.job)
             || !reference(&self.source)
             || !reference(&self.workflow_digest)
-            || !reference(&self.target.image)
+            || !(reference(&self.target.image) || image_label(&self.target.image))
             || self.engine_revision != ENGINE_REV
             || !relative_path(&self.workflow)
             || !self.workflow.split_once("/workflows/").is_some_and(|(folder, name)| {
@@ -331,6 +333,8 @@ pub struct Output {
     pub box_epoch: u64,
     pub input_digest: String,
     pub target: Target,
+    /// the SHA-256 of the image the job ran on (the label's current image)
+    pub image: String,
     pub engine_revision: String,
     pub verdict: Verdict,
     pub artifacts: String,
@@ -381,11 +385,22 @@ impl Output {
         commonty_ci_core::same_attempt(current, result)
             && self.job == input.job
             && self.target == input.target
+            && reference(&self.image)
+            && (image_label(&input.target.image) || self.image == input.target.image)
             && self.input_digest == input_digest
             && self.engine_revision == ENGINE_REV
             && reference(&self.artifacts)
             && reference(&self.log)
     }
+}
+
+/// A runner image's label: lowercase letters, digits and dashes, never a
+/// SHA-256 (which names one image)
+pub fn image_label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 40
+        && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        && !reference(s)
 }
 
 pub fn sign_approval(output: &Output, key: &SigningKey) -> Result<Signed, String> {
