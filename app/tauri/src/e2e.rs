@@ -509,7 +509,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(pic("g", &id).is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
-    assert!(ask(serde_json::json!({ "do": "emptyTrash" })).is_err(), "Trash holds a hidden photo");
+    assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");
     let fresh = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     assert_ne!(fresh, token, "a lock changes every picture's address");
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());

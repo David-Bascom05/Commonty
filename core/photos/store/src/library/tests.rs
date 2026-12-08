@@ -180,7 +180,10 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     assert!(p.get(&a[1], false).is_none() && p.check(&[a[0], a[1]], false).is_err());
     assert!(p.image(&b, Size::Grid, &a[1], false).is_err() && p.original(&b, &a[1], false).is_err());
     assert!(!p.cacheable(&a[1]) && p.cacheable(&a[0]));
-    assert!(p.purge(&b, T, true, false).is_err());
+    // Empty Trash with Hidden closed leaves the hidden photo, as another
+    // device trashed it unseen too
+    assert_eq!(p.purge(&b, T, true, false).unwrap(), 0);
+    assert!(p.get(&a[1], true).is_some());
     // open: all of it
     assert_eq!(p.summary(View::Trash, true).iter().map(|m| m.count).sum::<u32>(), 1);
     assert!(p.image(&b, Size::Grid, &a[1], true).is_ok());

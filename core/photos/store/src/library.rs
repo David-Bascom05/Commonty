@@ -397,18 +397,17 @@ impl Photos {
     /// leave their packs; its original is only marked, for `gc`.
     pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
         Self::writable(b)?;
-        // emptying Trash at once with hidden photos in it is Hidden's to do
-        if all && !open && self.lib.items.values().any(|i| i.hidden && i.trashed.is_some()) {
-            return Err("open Hidden first: Trash holds hidden photos".into());
-        }
         self.refresh(b)?;
         let keep = i64::from(self.lib.trash_days) * core::DAY;
-        let due: Vec<[u8; 32]> = self.lib.items.values()
-            .filter(|i| i.trashed.is_some_and(|t| all || now.saturating_sub(t) >= keep)).map(|i| i.id).collect();
+        // Emptying Trash takes hidden photos only while Hidden is open; their
+        // retention running out takes them whenever (checked on each fresh
+        // entry below, not this view)
+        let leaves = |i: &Item| i.trashed.is_some_and(|t| (all && (open || !i.hidden)) || now.saturating_sub(t) >= keep);
+        let due: Vec<[u8; 32]> = self.lib.items.values().filter(|i| leaves(i)).map(|i| i.id).collect();
         let mut gone = Vec::new();
         for id in due {
             let fresh: Item = match b.get(&entry_name(&id)).ok().and_then(|x| serde_json::from_slice(&x).ok()) { Some(i) => i, None => continue };
-            if fresh.trashed.is_none_or(|t| !(all || now.saturating_sub(t) >= keep)) { self.lib.take(fresh); continue; }
+            if !leaves(&fresh) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
             self.disk.remove(&screen_name(&id));
