@@ -21,3 +21,8 @@ hex = "0.4"
 base64 = "0.22"
 tar = "0.4"
 commonty-storage = { path = "../../storage/store" }
+commonty-ci-workflow = { path = "../workflow" }
+commonty-accounts = { path = "../../accounts/client" }
+commonty-accounts-core = { path = "../../accounts/core" }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }

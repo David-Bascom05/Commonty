@@ -454,9 +454,17 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+mod public;
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        // tests/ci/public-ci-vm
+        [cmd, state] if cmd == "controller" => public::controller(&PathBuf::from(state)),
+        [cmd, root, store, space, repo, account] if cmd == "public-send" => {
+            public::send(&PathBuf::from(root), &PathBuf::from(store), space, &PathBuf::from(repo), account)
+        }
+        [cmd, root, store, space] if cmd == "public-check" => public::check(&PathBuf::from(root), &PathBuf::from(store), space),
         [cmd] if cmd == "pins" => println!(
             "{}",
             serde_json::json!({"fleet":hex::encode([6;32]),"controller":public(5),"controller_epoch":1,"authority":public(4),"minimum_policy_revision":1,"target":public(9)})

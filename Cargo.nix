@@ -4690,6 +4690,14 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
             usesDefaultFeatures = false;
@@ -4701,6 +4709,10 @@ rec {
           {
             name = "commonty-ci-executor";
             packageId = "commonty-ci-executor";
+          }
+          {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
           }
           {
             name = "commonty-control-worker";
@@ -4728,8 +4740,20 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
             name = "tar";
             packageId = "tar";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
           }
         ];
 
