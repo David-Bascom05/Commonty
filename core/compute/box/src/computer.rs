@@ -110,11 +110,6 @@ impl Computer {
             memory: self.memory + OVERHEAD,
         }
     }
-
-    pub fn tap(&self) -> String {
-        // IFNAMSIZ is 16 with its NUL: "vm-" and 12 of the id's digits
-        format!("vm-{}", &self.id[..12])
-    }
 }
 
 #[cfg(test)]
@@ -159,12 +154,6 @@ mod tests {
         assert!(c.resize(&Computer { root_bytes: 64 * GIB, cpu_millis: 4000, ..sample() }).is_ok());
         assert!(c.resize(&Computer { home_bytes: 8 * GIB, ..sample() }).is_err());
         assert!(c.resize(&Computer { os: Os::Fedora, ..sample() }).is_err());
-    }
-
-    #[test]
-    fn a_tap_name_fits_linux() {
-        assert!(sample().tap().len() < 16);
-        assert!(sample().tap().starts_with("vm-"), "the firewall matches vm-*");
     }
 
     #[test]

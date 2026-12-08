@@ -419,7 +419,8 @@ Built:
 - The egress rules (`core/compute/core`, egress): the open internet minus
   private, link-local, the fleet's 100.64/10, documentation and multicast
   ranges, port 25 and stratum's ports, with the mining-pool address sets;
-  the box's nftables table is generated from the same lists.
+  the box's nftables table (on the compute service's user's sockets, as
+  CI's) is generated from the same lists.
 - Proved in Lean (`proofs/model/Compute`): My hardware only stays home;
   others' boxes are genuine and willing; leaving boxes take nothing; pins
   stay under the cap, so 40% of every box stays the fleet's; chip-ins stay
@@ -427,13 +428,13 @@ Built:
   workload on a box; a VM reaches only the public internet.
 - The VM (`core/compute/box`): a computer's saved settings, checked; its
   LUKS-encrypted root disk on the chosen OS image and its own /home disk;
-  growing; the QEMU command (KVM, no display, no console file, one tap
-  behind the egress firewall, a QMP socket, the guest agent, the rescue
+  growing; the QEMU command (KVM, no display, no console file, user-mode
+  networking under the egress firewall, SSH over vsock, a QMP socket, the guest agent, the rescue
   console as a socket, nested virtualisation only where offered); save
   now's freeze, dirty-bitmap mark and thaw.
 
-Not yet: running VMs on boxes (the service, its tap devices and firewall,
-the disk chunks into storage, the relay for SSH, the console and
+Not yet: running VMs on boxes (the service,
+the firewall loaded, the disk chunks into storage, the relay for SSH, the console and
 forwarding), the app's pages, and everything after remote computers in the
 order above.
 
@@ -448,9 +449,9 @@ stable, and changes are noted here.
   `charge(used, res, minutes, standby, ours)`,
   `chip_in_allowed(may_access, own, given, more)`, `kept`, `pool`.
 - `commonty_compute_core::egress`: `verdict(ip, port, mining_listed)` and
-  `nft(table)`, the firewall for every hosted VM's tap (`vm-*`).
+  `nft(table, uid)`, the firewall for the hosting service's user.
 - `commonty_compute_box::computer::Computer`: the saved settings
-  (`check`, `resize`, `needs`, `tap`); `qemu::Installed` (`make_root`,
-  `make_home`, `grow`, `launch`, `memory_max`) and `qemu::Dirs`, and
+  (`check`, `resize`, `needs`); `qemu::Installed` (`make_root`,
+  `make_home`, `grow`, `launch(computer, dirs, vsock_cid)`, `memory_max`) and `qemu::Dirs`, and
   `qemu::save_now`. A game server is a `Computer` whose image is the
   game's.

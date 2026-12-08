@@ -116,11 +116,14 @@ impl Installed {
         Ok(out)
     }
 
-    /// Run the computer. The box starts it in a systemd scope capped at its
-    /// admitted memory, with the tap device already made and behind the
-    /// egress firewall
-    pub fn launch(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
+    /// Run the computer. The box starts it as the compute service's user, in
+    /// a systemd scope capped at its admitted memory
+    /// `cid`: the guest's vsock address, unique on the box (3 and up)
+    pub fn launch(&self, c: &Computer, d: &Dirs, cid: u32) -> Result<Command, String> {
         c.check()?;
+        if cid < 3 {
+            return Err("vsock addresses below 3 are the host's".into());
+        }
         if c.nested && !self.nested {
             return Err("this box offers no nested virtualisation".into());
         }
@@ -152,9 +155,12 @@ impl Installed {
         // cloud-init's first-boot settings: the owner's SSH key, the home
         // disk mounted at /home, the guest agent; read-only
         cmd.arg("-drive").arg(format!("file={},format=raw,if=virtio,readonly=on", safe(&d.seed())?));
-        cmd.arg("-netdev")
-            .arg(format!("tap,id=net,ifname={},script=no,downscript=no", c.tap()))
-            .args(["-device", "virtio-net-pci,netdev=net"]);
+        // QEMU's user-mode network: outward only, every connection a socket
+        // of the service's user under the egress firewall; nothing forwarded in
+        cmd.args(["-nic", "user,model=virtio-net-pci,restrict=off,ipv6=off"]);
+        // the box reaches the guest's SSH over vsock (sshd on AF_VSOCK, as
+        // systemd's ssh generator offers), never over a port
+        cmd.args(["-device"]).arg(format!("vhost-vsock-pci,guest-cid={cid}"));
         cmd.arg("-qmp").arg(format!("unix:{},server=on,wait=off", safe(&d.qmp())?));
         cmd.arg("-chardev")
             .arg(format!("socket,id=qga,path={},server=on,wait=off", safe(&d.agent())?))
@@ -233,10 +239,11 @@ mod tests {
 
     #[test]
     fn the_vm_has_no_console_file_display_or_forwarded_port() {
-        let a = args(&installed().launch(&computer(), &dirs()).unwrap());
+        let a = args(&installed().launch(&computer(), &dirs(), 3).unwrap());
         let all = a.join(" ");
         assert!(!all.contains("hostfwd") && !all.contains("file:") && !all.contains("-vnc") && !all.contains("-spice"), "{all}");
-        assert!(all.contains("ifname=vm-0123456789ab"));
+        assert!(all.contains("user,model=virtio-net-pci") && all.contains("guest-cid=3"));
+        assert!(installed().launch(&computer(), &dirs(), 2).is_err());
         assert!(all.contains("host,vmx=off,svm=off"), "no nested virtualisation unless asked");
         assert_eq!(a.iter().filter(|x| x.contains("encrypt.key-secret=disk")).count(), 2);
         assert!(all.contains("-smp 2"), "1.5 cores round up");
@@ -245,17 +252,17 @@ mod tests {
     #[test]
     fn nested_only_where_offered() {
         let c = Computer { nested: true, ..computer() };
-        assert!(installed().launch(&c, &dirs()).is_err());
+        assert!(installed().launch(&c, &dirs(), 3).is_err());
         let i = Installed { nested: true, ..installed() };
-        assert!(args(&i.launch(&c, &dirs()).unwrap()).contains(&"host".to_string()));
+        assert!(args(&i.launch(&c, &dirs(), 3).unwrap()).contains(&"host".to_string()));
     }
 
     #[test]
     fn odd_paths_are_refused() {
         let d = Dirs { disks: "/data/x,file=/etc/shadow".into(), ..dirs() };
-        assert!(installed().launch(&computer(), &d).is_err());
+        assert!(installed().launch(&computer(), &d, 3).is_err());
         let d = Dirs { run: "relative".into(), ..dirs() };
-        assert!(installed().launch(&computer(), &d).is_err());
+        assert!(installed().launch(&computer(), &d, 3).is_err());
     }
 
     #[test]

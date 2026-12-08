@@ -121,12 +121,14 @@ pub fn verdict(to: IpAddr, port: u16, mining: bool) -> Verdict {
     Verdict::Allowed
 }
 
-/// The nftables table a box loads for its hosted VMs' traffic, forwarded
-/// from their tap devices (`vm-*`): everything `verdict` refuses is
-/// refused, and the box's own addresses with it (they are not reached by
-/// forwarding). `mining` names the set the box keeps filled from the
-/// fleet's list.
-pub fn nft(table: &str) -> String {
+/// The nftables table a box loads for its hosted VMs. A VM's network is
+/// QEMU's user-mode stack, as CI's jobs (ci.md, Job isolation): every
+/// connection it makes is a socket of the compute service's own user,
+/// `uid`, so the rules match that user's outgoing traffic. Nothing is
+/// forwarded into a VM; the box reaches a computer's SSH over vsock.
+/// `mining4` and `mining6` are the sets the box keeps filled from the fleet's
+/// mining-pool list.
+pub fn nft(table: &str, uid: u32) -> String {
     let mut v4 = Vec::new();
     for (n, l) in V4_PRIVATE {
         v4.push(format!("{}.{}.{}.{}/{}", n[0], n[1], n[2], n[3], l));
@@ -140,21 +142,15 @@ pub fn nft(table: &str) -> String {
         "table inet {table} {{
   set mining4 {{ type ipv4_addr; flags interval; }}
   set mining6 {{ type ipv6_addr; flags interval; }}
-  chain forward {{
-    type filter hook forward priority filter - 1; policy accept;
-    iifname \"vm-*\" ip daddr {{ {v4} }} reject with icmpx admin-prohibited
-    iifname \"vm-*\" ip6 daddr {{ {v6} }} reject with icmpx admin-prohibited
-    iifname \"vm-*\" ip daddr @mining4 reject with icmpx admin-prohibited
-    iifname \"vm-*\" ip6 daddr @mining6 reject with icmpx admin-prohibited
-    iifname \"vm-*\" tcp dport {{ {ports} }} reject with icmpx admin-prohibited
-    iifname \"vm-*\" udp dport {{ {ports} }} reject with icmpx admin-prohibited
-    oifname \"vm-*\" ct state established,related accept
-    oifname \"vm-*\" drop
-  }}
-  chain input {{
-    type filter hook input priority filter - 1; policy accept;
-    iifname \"vm-*\" udp dport {{ 53, 67 }} accept
-    iifname \"vm-*\" drop
+  chain output {{
+    type filter hook output priority filter - 1; policy accept;
+    meta skuid {uid} fib daddr type local reject with icmpx admin-prohibited
+    meta skuid {uid} ip daddr {{ {v4} }} reject with icmpx admin-prohibited
+    meta skuid {uid} ip6 daddr {{ {v6} }} reject with icmpx admin-prohibited
+    meta skuid {uid} ip daddr @mining4 reject with icmpx admin-prohibited
+    meta skuid {uid} ip6 daddr @mining6 reject with icmpx admin-prohibited
+    meta skuid {uid} tcp dport {{ {ports} }} reject with icmpx admin-prohibited
+    meta skuid {uid} udp dport {{ {ports} }} reject with icmpx admin-prohibited
   }}
 }}
 ",
@@ -201,7 +197,7 @@ mod tests {
 
     #[test]
     fn the_firewall_names_every_range_and_port() {
-        let t = nft("commonty-compute");
+        let t = nft("commonty-compute", 62402);
         for (n, l) in V4_PRIVATE {
             assert!(t.contains(&format!("{}.{}.{}.{}/{}", n[0], n[1], n[2], n[3], l)));
         }
@@ -209,6 +205,7 @@ mod tests {
             assert!(t.contains(&p.to_string()));
         }
         assert!(t.contains("fc00::/7") && t.contains("fe80::/10") && t.contains("::ffff:0:0/96"));
-        assert!(t.contains("oifname \"vm-*\" drop"), "nothing reaches a VM unasked");
+        assert!(t.contains("meta skuid 62402 fib daddr type local reject"), "never the box itself");
+        assert_eq!(t.matches("meta skuid 62402").count(), 7, "every rule is the service's user's");
     }
 }
