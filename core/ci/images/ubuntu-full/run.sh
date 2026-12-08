@@ -19,6 +19,9 @@ finish() {
     tar -C / -cf "$RESULTS" -T /run/commonty-results.list 2>/dev/null || true
   fi
   trust_off
+  # the unit as the next stage needs it (the seed's first version waited
+  # for cloud-final, which multi-user.target waits for: a cycle)
+  sed -i '/^After=/s/ cloud-final.service//' /etc/systemd/system/commonty-provision.service 2>/dev/null || true
   printf 'COMMONTY-STATUS %d\n' "$code" > "$STATUS"
   sync
   fstrim -av || true

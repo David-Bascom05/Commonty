@@ -52,10 +52,12 @@ fwd="$fwd,guestfwd=tcp:10.0.2.100:80-cmd:$SOCAT - TCP:127.0.0.1:$port_http"
   -drive "if=none,id=swap,file=$tmp/swap,format=raw,cache=unsafe" -device virtio-blk-pci,drive=swap,serial=commonty-swap \
   -drive "if=none,id=seed,file=$SEED,format=raw,readonly=on" -device virtio-blk-pci,drive=seed \
   -netdev "user,id=n0,ipv6=off,$fwd" -device virtio-net-pci,netdev=n0 \
-  -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 </dev/null
+  -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 </dev/null \
+  | tr -d '\r' | tee "$tmp/console"
+mkdir -p "$RESULTS"
+cp "$tmp/console" "$RESULTS/console.log"
 
 status=$(head -c 64 "$tmp/status" | tr -d '\0')
-mkdir -p "$RESULTS"
 tar -xf "$tmp/results" -C "$RESULTS" 2>/dev/null || true
 if [ "$MODE" = replay ] && [ -s "$tmp/misses" ]; then
   cp "$tmp/misses" "$RESULTS/misses.txt"

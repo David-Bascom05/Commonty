@@ -9,19 +9,52 @@
 #                  as bundle.tar.zst, published, pinned in lock.json
 #   lock.py <recording> <out> [--verify] [--min-size BYTES]
 import argparse
+import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.parse
 
-# bodies from these never come back the same, or need a credential
-DYNAMIC_HOSTS = ("api.github.com", "ghcr.io", "pkg-containers.githubusercontent.com",
-                 "release-assets.githubusercontent.com", "objects.githubusercontent.com",
-                 "codeload.github.com")
-SIGNED = ("sig=", "X-Amz-Signature", "token=", "Signature=", "Expires=", "se=")
+# A body is fetched again only from where the same URL always gives the
+# same bytes: a dated snapshot, a versioned file, a content address. The
+# rest (moving links like aka.ms or .../latest/..., indexes, API answers,
+# signed links) goes in the bundle.
+IMMUTABLE = [re.compile(p) for p in (
+    r"^https://snapshot\.ubuntu\.com/ubuntu/\d{8}T\d{6}Z/",
+    r"^https://github\.com/[^/]+/[^/]+/releases/download/(?!latest/)[^/]+/",
+    r"^https://packages\.microsoft\.com/.*/pool/",
+    r"^https://files\.pythonhosted\.org/packages/",
+    r"^https://registry\.npmjs\.org/.+/-/.+\.tgz$",
+    r"^https://static\.crates\.io/crates/",
+    r"^https://(rubygems\.org|index\.rubygems\.org)/(gems|downloads)/.+\.gem$",
+    r"^https://www\.powershellgallery\.com/api/v2/package/[^/]+/\d[^/]*$",
+    r"^https://nodejs\.org/dist/v\d",
+    r"^https://(go\.dev|dl\.google\.com)/(dl|go)/go\d",
+    r"^https://static\.rust-lang\.org/(dist|rustup/archive)/\d",
+    r"^https://downloads\.haskell\.org/",
+    r"^https://dl\.google\.com/android/repository/.+\d",
+    r"^https://dl\.k8s\.io/release/v\d",
+    r"^https://releases\.hashicorp\.com/[^/]+/\d",
+    r"^https://packages\.adoptium\.net/artifactory/deb/pool/",
+    r"^https://download\.docker\.com/linux/ubuntu/dists/[^/]+/pool/",
+    r"^https://dl\.yarnpkg\.com/debian/pool/",
+    r"^https://ppa\.launchpadcontent\.net/.+/pool/",
+    r"^https://apt\.postgresql\.org/pub/repos/apt/pool/",
+    r"^https://repo\.mongodb\.org/apt/.+/pool/",
+    r"^https://(dl\.google\.com/linux/chrome|packages\.mozilla\.org)/.+/pool/",
+    r"^https://julialang-s3\.julialang\.org/bin/linux/x64/\d",
+    r"^https://download\.swift\.org/swift-\d",
+)]
+# the Ubuntu archive's own files, at the snapshot instead (same bytes; the
+# archive drops them, the snapshot keeps them)
+ARCHIVE = re.compile(r"^https?://(archive|security|azure\.archive)\.ubuntu\.com/ubuntu/((pool/|dists/.*/by-hash/).*)$")
+SNAPSHOT = "https://snapshot.ubuntu.com/ubuntu/{}/{}"
+# a registry blob is named by its digest: fetched again with an anonymous pull token
+OCI_BLOB = re.compile(r"^https://(ghcr\.io|registry-1\.docker\.io|mcr\.microsoft\.com)/v2/(.+)/blobs/sha256:([0-9a-f]{64})$")
 
 
 def flows(stage_dir):
@@ -68,16 +101,27 @@ def main():
             if f["request_body"]:
                 bodies.setdefault(f["request_body"], (s, None))
             first = origin(f["url"], redirects)
-            host = urllib.parse.urlsplit(first).hostname or ""
-            plain = not any(n.lower() in ("authorization", "cookie") for n, _ in f["request_headers"])
-            if (f["method"] == "GET" and f["status"] == 200 and f["body"] and f["size"] >= o.min_size and plain
-                    and host not in DYNAMIC_HOSTS and not any(m in first for m in SIGNED)
-                    and first.startswith("https://")):
-                fetch.setdefault(f["body"], (f["size"], first))
+            # a moving link: the file it led to, if that one stands still
+            if not any(p.match(first) for p in IMMUTABLE) and any(p.match(f["url"]) for p in IMMUTABLE):
+                first = f["url"]
+            archive = ARCHIVE.match(first)
+            if archive:
+                # the snapshot of the moment it was fetched has it
+                moment = datetime.datetime.fromtimestamp(f["time"], datetime.timezone.utc)
+                first = SNAPSHOT.format(moment.strftime("%Y%m%dT%H%M%SZ"), archive.group(2))
+            blob = OCI_BLOB.match(first)
+            if f["method"] == "GET" and f["status"] == 200 and blob and blob.group(3) == f["body"]:
+                fetch.setdefault(f["body"], (f["size"], first, "oci"))
+                continue
+            if (f["method"] == "GET" and f["status"] == 200 and f["body"] and f["size"] >= o.min_size
+                    and any(p.match(first) for p in IMMUTABLE)):
+                fetch.setdefault(f["body"], (f["size"], first, "url"))
         with open(os.path.join(bundle, f"index-{s}.json"), "w") as f:
             json.dump(index, f, sort_keys=True, separators=(",", ":"))
     if o.verify:
-        for sha, (size, url) in sorted(fetch.items(), key=lambda x: x[1][1]):
+        for sha, (size, url, kind) in sorted(fetch.items(), key=lambda x: x[1][1]):
+            if kind != "url":
+                continue
             got = subprocess.run(["sh", "-c", 'curl -sSfL --retry 3 "$1" | sha256sum', "-", url],
                                  capture_output=True, text=True)
             if got.returncode or got.stdout.split()[0] != sha:
@@ -92,13 +136,18 @@ def main():
             shutil.copyfile(src, dst)
     lock = {
         "time": times,
-        "fetch": sorted([[sha, size, url] for sha, (size, url) in fetch.items()], key=lambda x: x[2]),
+        "fetch": sorted([[sha, size, url, kind] for sha, (size, url, kind) in fetch.items()], key=lambda x: x[2]),
         "bundle": None,
     }
+    # one download a line, so a moved pin reads as a diff
     with open(os.path.join(o.out, "lock.json"), "w") as f:
-        json.dump(lock, f, indent=0, separators=(",", ":"))
-        f.write("\n")
-    total = sum(size for size, _ in fetch.values())
+        f.write('{\n"time": %s,\n"bundle": %s,\n"fetch": [\n' % (json.dumps(times, sort_keys=True), json.dumps(lock["bundle"])))
+        f.write(",\n".join(json.dumps(x) for x in lock["fetch"]))
+        f.write("\n]\n}\n")
+    # the bundle, packed the same way every time
+    subprocess.run(["sh", "-c", 'tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$1" -cf - . '
+                    '| zstd -q -19 -T0 > "$2"', "-", bundle, os.path.join(o.out, "ubuntu-full-bundle.tar.zst")], check=True)
+    total = sum(v[0] for v in fetch.values())
     print(f"{len(fetch)} fetched ({total >> 20} MiB); bundle in {bundle}")
 
 

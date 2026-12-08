@@ -172,7 +172,8 @@ class Recorder:
                 conn.endheaders(ex["body"] or None)
                 resp = conn.getresponse()
                 break
-            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError, http.client.CannotSendRequest):
+            except (http.client.RemoteDisconnected, BrokenPipeError, ConnectionResetError,
+                    http.client.CannotSendRequest, http.client.ResponseNotReady):
                 conn.close()
                 upstreams.pop(k, None)
                 if attempt:
@@ -184,7 +185,9 @@ class Recorder:
             resp = self.handle(ex, upstreams)
         except Exception as e:
             log("upstream error", ex["url"], repr(e))
-            upstreams.pop((ex["scheme"], ex["hostname"], ex["port"]), None)
+            stale = upstreams.pop((ex["scheme"], ex["hostname"], ex["port"]), None)
+            if stale:
+                stale.close()
             send_head(out, 502, "Bad Gateway", [], 0)
             self.note(ex, 0, repr(e), [], None, 0)
             return
@@ -194,9 +197,11 @@ class Recorder:
         size = 0
         fd, tmp = tempfile.mkstemp(dir=os.path.join(self.root, "tmp"))
         length = resp.getheader("content-length")
-        chunked = length is None and not bodyless
+        # HTTP/1.0 clients (gpg's dirmngr) take no chunks: the body ends
+        # with the connection, which serve() closes after a 1.0 request
+        chunked = length is None and not bodyless and ex["version"] != "HTTP/1.0"
         head = [(n, v) for n, v in headers if n.lower() != "content-length" or bodyless]
-        if not bodyless and not chunked:
+        if not bodyless and length is not None:
             head.append(("Content-Length", length))
         send_head(out, resp.status, resp.reason, head, None, chunked=chunked)
         with os.fdopen(fd, "wb") as f:
@@ -211,6 +216,8 @@ class Recorder:
                     out.write(b"%x\r\n" % len(data) + data + b"\r\n")
                 else:
                     out.write(data)
+        if bodyless:
+            resp.read()
         if chunked:
             out.write(b"0\r\n\r\n")
         out.flush()
@@ -326,7 +333,7 @@ def serve(conn, scheme, port, backend):
             default = 443 if scheme == "https" else 80
             # QEMU forwards the guest's port to ours: the URL keeps the guest's
             url = f"{scheme}://{hostname}{'' if hostport == default else ':' + str(hostport)}{target}"
-            ex = {"scheme": scheme, "hostname": hostname, "port": hostport, "method": method, "target": target,
+            ex = {"version": version, "scheme": scheme, "hostname": hostname, "port": hostport, "method": method, "target": target,
                   "headers": pairs, "body": body, "url": url, "key": key_of(method, url, body)}
             backend.exchange(ex, out, upstreams)
             if version == "HTTP/1.0" or headers.get("connection", "").lower() == "close":

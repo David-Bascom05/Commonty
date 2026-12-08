@@ -590,6 +590,8 @@ in
   };
   # GitHub's full ubuntu-24.04, replayed from its lock (core/ci/images/ubuntu-full)
   ci-image-ubuntu-full = (pkgs.callPackage ../core/ci/images/ubuntu-full { }).image;
+  # its network: recorded, locked and replayed alike, offline
+  ci-image-replay = (pkgs.callPackage ../core/ci/images/ubuntu-full { }).replayTest;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;

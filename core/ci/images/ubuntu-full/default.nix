@@ -32,7 +32,7 @@ let
         content: |
           [Unit]
           Description=Commonty image build: one stage of the provisioning
-          After=network-online.target cloud-final.service
+          After=network-online.target
           Wants=network-online.target
           ConditionPathExists=/dev/disk/by-id/virtio-commonty-payload
           [Service]
@@ -90,20 +90,40 @@ let
 
   # the lock's network: large bodies fetched again from where they came,
   # everything else from the bundle
+  # a registry blob: named by its digest, read with the registry's
+  # anonymous pull token (the challenge on a first try names where to get it)
+  ociBlob = sha: url: pkgs.runCommand "ubuntu-full-oci-${builtins.substring 0 12 sha}" {
+    nativeBuildInputs = [ pkgs.curl pkgs.jq ];
+    outputHashAlgo = "sha256";
+    outputHash = sha;
+    outputHashMode = "flat";
+    SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    inherit url;
+  } ''
+    challenge=$(curl -sS -o /dev/null -D - "$url" | tr -d '\r' | sed -n 's/^[Ww][Ww][Ww]-[Aa]uthenticate: Bearer //p')
+    auth=()
+    if [ -n "$challenge" ]; then
+      field() { sed -n "s/.*$1=\"\([^\"]*\)\".*/\1/p" <<< "$challenge"; }
+      token=$(curl -sSfG "$(field realm)" --data-urlencode "service=$(field service)" \
+        --data-urlencode "scope=$(field scope)" | jq -r '.token // .access_token')
+      auth=(-H "Authorization: Bearer $token")
+    fi
+    curl -sSfL --retry 3 "''${auth[@]}" -o $out "$url"
+  '';
+  fetched = f:
+    let sha = builtins.elemAt f 0; url = builtins.elemAt f 2; in
+    if builtins.elemAt f 3 == "oci" then ociBlob sha url
+    else pkgs.fetchurl { inherit url; sha256 = sha; name = "ubuntu-full-${builtins.substring 0 12 sha}"; };
   downloads = pkgs.runCommand "ubuntu-full-downloads" {
     passAsFile = [ "links" ];
-    links = lib.concatMapStrings (f: "${builtins.elemAt f 0} ${pkgs.fetchurl {
-      url = builtins.elemAt f 2;
-      sha256 = builtins.elemAt f 0;
-      name = "ubuntu-full-${builtins.substring 0 12 (builtins.elemAt f 0)}";
-    }}\n") lock.fetch;
+    links = lib.concatMapStrings (f: "${builtins.elemAt f 0} ${fetched f}\n") lock.fetch;
   } ''
     mkdir $out
     while read -r sha path; do ln -s "$path" "$out/$sha"; done < "$linksPath"
   '';
   bundle = pkgs.runCommand "ubuntu-full-bundle" { nativeBuildInputs = [ pkgs.zstd ]; } ''
     mkdir $out
-    zstd -dc ${pkgs.fetchurl { inherit (lock.bundle) url hash; }} | tar -x -C $out
+    zstd -dc ${pkgs.fetchurl { inherit (lock.bundle) url hash; name = "ubuntu-full-bundle.tar.zst"; }} | tar -x -C $out
   '';
 
   # one stage: the disk so far, booted, provisioned, and what it wrote kept
@@ -122,8 +142,10 @@ let
     ${pkgs.qemu_kvm}/bin/qemu-img convert -O qcow2 -c -o compression_type=zstd \
       -B ${previous} -F qcow2 $TMPDIR/work.qcow2 $out/disk.qcow2
   '';
-  github = lib.foldl' (previous: n: "${stage n previous payload}/disk.qcow2") base
-    (lib.range 1 source.stages);
+  # GitHub's template, a layer a stage
+  layers = lib.foldl' (done: n: done ++ [ (stage n (if done == [ ] then base else "${lib.last done}/disk.qcow2") payload) ])
+    [ ] (lib.range 1 source.stages);
+  github = "${lib.last layers}/disk.qcow2";
 
   # ours: the executor's guest side as a service of the image
   executor = pkgs.callPackage ../../package.nix { };
@@ -153,7 +175,12 @@ let
     ln -s ${last}/disk.qcow2 $out/ubuntu-full.qcow2
     ln -s ${last}/results $out/results
   '';
+  # replay.py and lock.py, offline (replay-test.sh)
+  replayTest = pkgs.runCommand "ubuntu-full-replay-test" { nativeBuildInputs = [ pkgs.zstd pkgs.gnutar ]; } ''
+    PYTHON=${python}/bin/python3 REPLAY=${./replay.py} LOCK=${./lock.py} CURL=${lib.getExe pkgs.curl} \
+      bash ${./replay-test.sh} > $out
+  '';
 in
 {
-  inherit record seed payload base python image;
+  inherit record seed payload base python image layers replayTest;
 }
