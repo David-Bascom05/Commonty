@@ -48,7 +48,9 @@ impl ClientRequest {
         Ok(bytes)
     }
     pub fn verify(&self, fleet: &str, now: u64) -> Result<(), String> {
-        if self.expires <= now || self.expires > now.saturating_add(30) {
+        // a request stands 30 seconds; the sender's clock may run a little
+        // ahead (a box just booted, before its clock is synchronised)
+        if self.expires <= now || self.expires > now.saturating_add(30 + crate::wire::CLOCK_SKEW) {
             return Err("expired request".into());
         }
         let sig =

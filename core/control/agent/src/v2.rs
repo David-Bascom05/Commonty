@@ -92,8 +92,8 @@ impl Config {
         })
     }
 }
-/// Called only after the runtime verifies the new running system's repository
-/// signature. Preserve replay floors and all exact-attempt work; never invent a
+/// Called at the agent's start with the running system's own configuration
+/// (from its closure, which the updater verified). Preserve replay floors and all exact-attempt work; never invent a
 /// fresh journal merely because an installed config digest changed.
 pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String> {
     let old = journal
@@ -134,6 +134,14 @@ pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String> {
     journal.pending = None;
     journal.registered = None;
     Ok(())
+}
+/// migrate, when the installed configuration differs from the journal's
+pub fn migrate_if_changed(config: &Config, journal: &mut Journal) -> Result<(), String> {
+    let next = digest(&serde_json::to_vec(config).map_err(|e| e.to_string())?);
+    if journal.config_digest == next {
+        return Ok(());
+    }
+    migrate(config, journal)
 }
 pub fn save(path: &Path, journal: &Journal) -> Result<(), String> {
     crate::save_value(path, journal)

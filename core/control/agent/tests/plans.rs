@@ -102,3 +102,25 @@ fn only_a_fresh_plan_from_the_pinned_controller_for_this_box_is_taken() {
     assert!(v2::receive(&c, &mut j, &plan_reply(&c, 1, &me, 11, next.sequence, now - 200), now).is_err());
     v2::receive(&c, &mut j, &plan_reply(&c, 1, &me, 11, next.sequence, now), now).unwrap();
 }
+
+// A box booted into a new release takes its new configuration before it
+// reaches the controller, so plans are not refused as for changed pins while
+// the registration refresh cannot run yet; pins that move are still refused.
+#[test]
+fn a_new_releases_configuration_is_taken_at_start_and_moved_pins_are_not() {
+    let c = config();
+    let mut j = c.initialize().unwrap();
+    let mut next = c.clone();
+    next.capacity.cpu_millis = 8000;
+    let now = 1_000;
+    v2::migrate_if_changed(&next, &mut j).unwrap();
+    let pending = v2::report(&next, &mut j, now, &key(9)).unwrap();
+    let me = format!("box/{}", next.box_id);
+    v2::receive(&next, &mut j, &plan_reply(&next, 1, &me, 10, pending.sequence, now), now).unwrap();
+    // unchanged: nothing to do
+    v2::migrate_if_changed(&next, &mut j).unwrap();
+    // a release moving the controller's key is not taken this way
+    let mut moved = next.clone();
+    moved.controller_key = public(2);
+    assert!(v2::migrate_if_changed(&moved, &mut j).is_err());
+}
