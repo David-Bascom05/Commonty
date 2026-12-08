@@ -21,7 +21,8 @@ box.succeed("printf %s " + __import__('shlex').quote(workflow) + " > /tmp/source
 box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid add . && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
 # the owner's app: sealed deliveries and source into the owner's space
-box.succeed("commonty-ci-fixture private-send /tmp/private /tmp/source " + image_hash)
+# by the image's label: the box runs its current image for it
+box.succeed("commonty-ci-fixture private-send /tmp/private /tmp/source nixos")
 # nothing the app wrote is plain: the workflow's words are in no stored byte
 box.fail("grep -r -q 'actual isolated job' /tmp/private/store")
 # the box's agent, under the limits its unit has (os/services/control): the
@@ -39,6 +40,8 @@ agent = ("systemd-run --pipe --wait --collect --quiet"
 box.succeed("timeout 900 " + agent + " > /tmp/private/report.json")
 box.succeed("jq -e '.state == \"candidate\"' /tmp/private/report.json")
 # the owner's app opens them
-box.succeed("commonty-ci-fixture private-check /tmp/private")
+ran = box.succeed("commonty-ci-fixture private-check /tmp/private").strip()
+# the output names the exact image the label stood for
+assert ran == "ran on " + image_hash, ran
 # the same notice again changes nothing: its permits were taken once
 box.fail("timeout 120 " + agent)

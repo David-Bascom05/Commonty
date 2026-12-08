@@ -57,7 +57,7 @@ in {
       config = json.load(open(path))
       image = open('${catalog}/path').read().strip()
       digest = open('${catalog}/hash').read().strip()
-      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=${toString (diskSize * 1024 * 1024)})
+      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=${toString (diskSize * 1024 * 1024)}, name='nixos', previous=False)
       # /etc points into the immutable store. Replace only the test symlink.
       import os
       os.unlink(path)

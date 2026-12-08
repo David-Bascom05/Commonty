@@ -29,6 +29,8 @@ pub struct Request {
     pub source_key: [u8; 32],
     pub output_key: [u8; 32],
     pub secrets: BTreeMap<String, String>,
+    /// the SHA-256 of the image the host booted for the job
+    pub image: String,
 }
 impl Drop for Request {
     fn drop(&mut self) {
@@ -221,6 +223,7 @@ pub fn execute(
         box_epoch: a.box_epoch,
         input_digest: request.input_digest.clone(),
         target: input.target,
+        image: request.image.clone(),
         engine_revision: ENGINE_REV.into(),
         verdict,
         artifacts: stream_hash(File::open(&sealed_artifacts).map_err(|e| e.to_string())?)?,

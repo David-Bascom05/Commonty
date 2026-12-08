@@ -16,7 +16,7 @@ pub mod vm;
 /// OS release, so a host runs guests older than itself: any change to what
 /// they exchange bumps this, and moves the pin (`tests/guest_protocol.rs`
 /// fails until both are done). A host takes only images of its own number.
-pub const GUEST_PROTOCOL: u32 = 1;
+pub const GUEST_PROTOCOL: u32 = 2;
 
 use commonty_ci_client::{Grant, Input, Output, Signed};
 use commonty_ci_core::{transition, Event, Phase};
@@ -43,6 +43,10 @@ pub struct Journal {
     /// Durable candidate is replayed to the controller after connectivity
     /// returns. It is not an accepted/publishable output until owner approval.
     pub output: Option<Output>,
+    /// the SHA-256 of the image the host chose for the attempt, set when it
+    /// starts: the output must name this one, whatever the guest says
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -214,6 +218,7 @@ impl AttemptStore {
             grant_digest: authorized.grant_digest.clone(),
             state: State::Prepared,
             output: None,
+            image: None,
         };
         let journal = match File::open(&path) {
             Ok(file) => {
@@ -306,7 +311,12 @@ impl AttemptStore {
         Ok(())
     }
 
-    pub fn start(&mut self, input: &AuthorizedInput, now: u64) -> Result<(), String> {
+    /// `image`: the SHA-256 of the image the host boots for it, recorded with
+    /// the start so that no attempt runs without its image known
+    pub fn start(&mut self, input: &AuthorizedInput, image: &str, now: u64) -> Result<(), String> {
+        if !commonty_control_worker::protocol::reference(image) {
+            return Err("an attempt starts on one image, named by its hash".into());
+        }
         if input.grant.assignment != self.journal.assignment
             || input.input_digest != self.journal.input_digest
             || input.grant.issued > now
@@ -319,6 +329,7 @@ impl AttemptStore {
         let mut next = self.journal.clone();
         next.state = State::from_phase(phase);
         next.grant_digest = input.grant_digest.clone();
+        next.image = Some(image.into());
         self.save(&next)?;
         self.journal = next;
         Ok(())
@@ -331,10 +342,12 @@ impl AttemptStore {
     }
 
     pub fn candidate(&mut self, output: Output, input: &AuthorizedInput) -> Result<(), String> {
+        let chosen = self.journal.image.as_deref().ok_or("the attempt has no image recorded")?;
         if !output.matches(
             &self.journal.assignment,
             &input.input,
             &self.journal.input_digest,
+            chosen,
         ) {
             return Err("output does not match CI attempt".into());
         }

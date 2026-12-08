@@ -66,7 +66,11 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     publish(config, journal, &journal_path.with_file_name("ci-transport.json"), key, &mut exec)?;
     let waiting: Vec<JobNotice> =
         serde_json::from_str(&super::enrollment::call(config, "job-take", "null".into(), key)?).map_err(|e| e.to_string())?;
-    let ready: std::collections::BTreeSet<String> = ready_images(&mut exec).into_keys().collect();
+    // what a job may name: an image's hash, or the label of a current one
+    let ready: std::collections::BTreeSet<String> = ready_images(&mut exec)
+        .into_iter()
+        .flat_map(|(hash, r)| if r.previous { vec![hash] } else { vec![hash, r.name] })
+        .collect();
     for notice in waiting.into_iter().take(4) {
         if running.iter().any(|r| r.notice.job == notice.job) {
             continue;

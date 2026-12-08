@@ -462,8 +462,11 @@ impl Device {
         let job = parsed.jobs.iter().find(|j| j.id == job_name).ok_or("no such job in the workflow")?;
         let all = commonty_ci_workflow::images::builtin();
         let wanted = commonty_ci_workflow::images::pick(&all, &job.runs_on).ok_or("no runner image answers the job's runs-on")?;
-        let image = transport["named"][wanted.name.as_str()].as_str()
-            .ok_or_else(|| format!("the box has no {} image ready yet", wanted.name))?.to_string();
+        // by label: the box runs its current image for it and the result
+        // names which; it must have one ready now
+        transport["named"][wanted.name.as_str()].as_str()
+            .ok_or_else(|| format!("the box has no {} image ready yet", wanted.name))?;
+        let image = wanted.name.clone();
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let bundle_path = tmp.join(format!("{}.bundle", std::process::id()));
@@ -601,6 +604,6 @@ impl Device {
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
         let rec = r?;
-        Ok(serde_json::json!({ "job": p.kept.job, "run": rec.run, "conclusion": conclusion }))
+        Ok(serde_json::json!({ "job": p.kept.job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
     }
 }

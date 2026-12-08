@@ -305,9 +305,15 @@ Decided 2026-12-07 (David):
   fails `tests/guest_protocol.rs` until the number is bumped and the pin
   moved, and an image whose guest speaks another protocol than its host is
   not used. A release whose pin and executor disagree does not evaluate.
+- A job names its image by label (`runs-on`: `commonty`, `ubuntu-slim`,
+  the input's `target.image`): the box runs its current image for that
+  label, chosen once when the attempt starts, and the output (the signed
+  result) names the image's SHA-256 (`Output.image`, guest protocol 2). A
+  job may instead pin one image by its SHA-256; then only a box with
+  exactly that image takes it, and the output must name it.
 - An image's version before the current one stays (marked `previous` in
   the catalog) until the next is ready, so a job that took it still finds
-  it; the one before that is freed.
+  it; a label never picks it. The one before that is freed.
 - The catalog (`/var/lib/commonty-ci-installed/images.json`, read by the
   executor and the agent) is keyed by each image file's SHA-256 and records
   its source: `built` (revision and attribute) or `release` (tag and file).

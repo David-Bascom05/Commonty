@@ -1,5 +1,5 @@
 # One flake check at one commit, on a free runner: the GitHub lane beside the
-# build PC and the laptop (ghbuild <worktree> <check>). The commit comes as a
+# laptop (ghbuild <worktree> <check>). The commit comes as a
 # scratch branch ci/<rev>, deleted again when the run ends
 name: check
 run-name: check ${{ inputs.check }} ${{ inputs.rev }}

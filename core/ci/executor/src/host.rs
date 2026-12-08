@@ -74,7 +74,8 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let authorized =
         AuthorizedInput::verify(&stage.evidence, &assignment, &config.start_pins, std::fs::read_to_string(credentials.join("owner")).ok().map(|k| k.trim().to_string()), now()?)?;
     let input = authorized.input();
-    config.installed.image(input)?;
+    // a label's current image is chosen once, here, and named in the output
+    let image = config.installed.image(input)?.0.clone();
     let mut secrets = BTreeMap::new();
     let mut references = std::collections::BTreeSet::new();
     for value in &stage.secrets {
@@ -146,6 +147,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         source_key: stage.source_key,
         output_key: stage.output_key,
         secrets,
+        image,
     };
     let bytes = Zeroizing::new(serde_json::to_vec(&request).map_err(|e| e.to_string())?);
     atomic_write(&request_file, &bytes)?;
@@ -159,7 +161,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         .map_err(|e| e.to_string())?;
     let status = config
         .installed
-        .create_disk(input, &disk, &key, virtual_size)?
+        .create_disk(input, &request.image, &disk, &key, virtual_size)?
         .stdout(Stdio::null())
         .status()
         .map_err(|e| e.to_string())?;
@@ -174,13 +176,14 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         store.cancel_prepared()?;
         return Ok(());
     }
-    store.start(&authorized, now()?)?;
+    store.start(&authorized, &request.image, now()?)?;
     let result = (|| {
         let mut machine = Machine(
             config
                 .installed
                 .launch(
                     authorized.input(),
+                    &request.image,
                     &disk,
                     &key,
                     &request_file,
