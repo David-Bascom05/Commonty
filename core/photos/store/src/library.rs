@@ -291,7 +291,8 @@ impl Photos {
         Ok(bytes)
     }
 
-    pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32]) -> Result<Vec<u8>, String> {
+    pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
+        if self.get(id, open).is_none() { return Err("no such photo".into()); }
         match size {
             Size::Screen => {
                 let name = screen_name(id);
@@ -318,21 +319,52 @@ impl Photos {
         }
     }
 
-    pub fn original(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Vec<u8>, String> {
-        let item = self.lib.get(id).ok_or("no such photo")?;
+    pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
+        let item = self.get(id, open).ok_or("no such photo")?;
         kept::restore(&b.get(&original(&item.content))?, &CODECS)
     }
 
-    pub fn summary(&self, view: View) -> Vec<index::Month> {
-        let (summary, _) = self.lib.index(view);
+    // The one place Hidden is kept out (photos.md, Browsing): every view,
+    // count, month, album and picture asks here. A hidden entry shows only
+    // while Hidden is open, and the Hidden view only then.
+    fn shown(&self, i: &Item, open: bool) -> bool { !i.hidden || open }
+    fn visible(&self, view: View, open: bool) -> Vec<Entry> {
+        if view == View::Hidden && !open { return Vec::new(); }
+        self.lib.items.values().filter(|i| self.shown(i, open) && match view {
+            View::Timeline => !i.hidden && i.trashed.is_none(),
+            View::Favourites => i.favourite && !i.hidden && i.trashed.is_none(),
+            View::Hidden => i.hidden && i.trashed.is_none(),
+            View::Trash => i.trashed.is_some(),
+        }).map(core::entry).collect()
+    }
+
+    pub fn summary(&self, view: View, open: bool) -> Vec<index::Month> {
+        let (summary, _) = index::build(&self.visible(view, open));
         index::read_summary(&summary).unwrap_or_default()
     }
 
-    pub fn month(&self, view: View, month: u32) -> Vec<Entry> {
-        let mut out: Vec<Entry> = self.lib.entries(view).into_iter().filter(|e| e.month() == month).collect();
+    pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry> {
+        let mut out: Vec<Entry> = self.visible(view, open).into_iter().filter(|e| e.month() == month).collect();
         out.sort_by(|a, b| b.taken.cmp(&a.taken).then(a.id.cmp(&b.id)));
         out
     }
+
+    /// An entry, if it is shown.
+    pub fn get(&self, id: &[u8; 32], open: bool) -> Option<&Item> { self.lib.get(id).filter(|i| self.shown(i, open)) }
+
+    /// Every id here is an entry that is shown, or the request is refused.
+    pub fn check(&self, ids: &[[u8; 32]], open: bool) -> Result<(), String> {
+        if ids.iter().all(|id| self.get(id, open).is_some()) { Ok(()) } else { Err("no such photo".into()) }
+    }
+
+    /// Albums, with only the entries shown (counts and covers too).
+    pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)> {
+        self.lib.albums.iter().map(|(k, a)| (k.clone(), a.name.clone(),
+            a.items.iter().filter(|id| self.get(id, open).is_some()).copied().collect())).collect()
+    }
+
+    /// Whether an entry's pictures may be kept by the window's cache.
+    pub fn cacheable(&self, id: &[u8; 32]) -> bool { self.lib.get(id).is_some_and(|i| !i.hidden) }
 
     /// Change one entry and write that entry alone.
     pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -363,8 +395,12 @@ impl Photos {
     /// Empty Trash (or what its time is up for). Each entry is read again
     /// from storage and leaves only if it is still in Trash there; its tiles
     /// leave their packs; its original is only marked, for `gc`.
-    pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool) -> Result<usize, String> {
+    pub fn purge(&mut self, b: &dyn Blobs, now: i64, all: bool, open: bool) -> Result<usize, String> {
         Self::writable(b)?;
+        // emptying Trash at once with hidden photos in it is Hidden's to do
+        if all && !open && self.lib.items.values().any(|i| i.hidden && i.trashed.is_some()) {
+            return Err("open Hidden first: Trash holds hidden photos".into());
+        }
         self.refresh(b)?;
         let keep = i64::from(self.lib.trash_days) * core::DAY;
         let due: Vec<[u8; 32]> = self.lib.items.values()

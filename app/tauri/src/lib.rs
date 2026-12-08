@@ -168,10 +168,12 @@ pub fn run() {
             std::thread::spawn(move || {
                 let device = handle.state::<Device>();
                 let answer = match device.photo_bytes(&path) {
-                    Ok(bytes) => tauri::http::Response::builder()
+                    Ok((bytes, keep)) => tauri::http::Response::builder()
                         .header("content-type", "image/jpeg")
-                        // a picture's name is a random id and never changes
-                        .header("cache-control", "private, max-age=31536000, immutable")
+                        // a picture's address is a random id under this
+                        // opening's token and never changes; hidden ones are
+                        // never kept
+                        .header("cache-control", if keep { "private, max-age=31536000, immutable" } else { "no-store" })
                         .body(bytes),
                     Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
                 };

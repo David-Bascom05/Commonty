@@ -32,15 +32,15 @@ fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     let mut one = device(d1.path());
     let added = one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100), up("note.txt", b"hello".to_vec(), T + 200)], T).unwrap();
     let id = ids(&added)[0];
-    let months = one.summary(View::Timeline);
+    let months = one.summary(View::Timeline, false);
     assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 3);
-    for size in [Size::Grid, Size::Grid2x, Size::Screen] { assert!(one.image(&b, size, &id).unwrap().starts_with(&[0xff, 0xd8])); }
-    assert_eq!(one.original(&b, &id).unwrap(), jpeg(1));
+    for size in [Size::Grid, Size::Grid2x, Size::Screen] { assert!(one.image(&b, size, &id, false).unwrap().starts_with(&[0xff, 0xd8])); }
+    assert_eq!(one.original(&b, &id, false).unwrap(), jpeg(1));
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
-    assert_eq!(two.month(View::Timeline, months[0].month).len(), one.month(View::Timeline, months[0].month).len());
+    assert_eq!(two.month(View::Timeline, months[0].month, false).len(), one.month(View::Timeline, months[0].month, false).len());
     let three = device(d2.path());
-    assert!(three.image(&Mem::default(), Size::Grid, &id).is_ok(), "the grid comes from this device's disk");
+    assert!(three.image(&Mem::default(), Size::Grid, &id, false).is_ok(), "the grid comes from this device's disk");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn a_photo_added_while_another_device_empties_trash_survives() {
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
     one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
-    assert_eq!(one.purge(&b, T + 2, true).unwrap(), 1);
+    assert_eq!(one.purge(&b, T + 2, true, false).unwrap(), 1);
     // two has not seen the purge: the same bytes again are a new copy,
     // never the marked original
     let y = two.add(&b, vec![up("x again.jpg", jpeg(1), T + 3)], T + 3).unwrap();
@@ -81,7 +81,7 @@ fn a_photo_added_while_another_device_empties_trash_survives() {
     // freeing waits GRACE, re-reads storage, and keeps everything referred to
     assert_eq!(one.gc(&b, T + 10).unwrap(), 0);
     assert_eq!(one.gc(&b, T + 2 + GRACE).unwrap(), 1);
-    assert_eq!(two.original(&b, &y).unwrap(), jpeg(1));
+    assert_eq!(two.original(&b, &y, false).unwrap(), jpeg(1));
     two.refresh(&b).unwrap();
     assert!(two.library().get(&x).is_none());
 }
@@ -94,10 +94,10 @@ fn shared_bytes_are_never_marked_while_an_entry_refers_to_them() {
     let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(1), T), up("c.jpg", jpeg(3), T)], T).unwrap());
     p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
     p.change(&b, &a[2], T, |l| l.trash(&a[2], T)).unwrap();
-    assert_eq!(p.purge(&b, T, true).unwrap(), 2);
+    assert_eq!(p.purge(&b, T, true, false).unwrap(), 2);
     assert_eq!(b.list("photos/gone/").unwrap().len(), 1, "only c's original is marked");
     assert_eq!(p.gc(&b, T + GRACE).unwrap(), 1);
-    assert_eq!(p.original(&b, &a[1]).unwrap(), jpeg(1));
+    assert_eq!(p.original(&b, &a[1], false).unwrap(), jpeg(1));
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn a_restore_racing_a_purge_is_refused_not_left_without_its_original() {
     one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
-    one.purge(&b, T + 1, true).unwrap();
+    one.purge(&b, T + 1, true, false).unwrap();
     assert!(two.change(&b, &x, T + 2, |l| l.restore(&x)).is_err());
     assert!(two.library().get(&x).unwrap().trashed.is_some(), "the restore did not stick");
 }
@@ -121,15 +121,15 @@ fn purged_tiles_leave_their_packs() {
     let mut p = device(d.path());
     let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
     p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
-    p.purge(&b, T, true).unwrap();
+    p.purge(&b, T, true, false).unwrap();
     for (name, _) in b.list("photos/p/").unwrap() {
         let pack = b.get(&name).unwrap();
         let t = pack::table(&pack).unwrap();
         assert!(t.iter().all(|(id, _)| *id != a[0]), "{name} still holds the purged tile");
         assert!(t.iter().any(|(id, _)| *id == a[1]));
     }
-    assert!(p.image(&b, Size::Grid, &a[0]).is_err());
-    assert!(p.image(&b, Size::Grid, &a[1]).is_ok());
+    assert!(p.image(&b, Size::Grid, &a[0], false).is_err());
+    assert!(p.image(&b, Size::Grid, &a[1], false).is_ok());
 }
 
 #[test]
@@ -155,9 +155,34 @@ fn a_grid_tile_in_memory_is_served_in_well_under_a_millisecond() {
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
     let a = ids(&p.add(&b, (0..40).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
-    let month = p.summary(View::Timeline)[0].month;
+    let month = p.summary(View::Timeline, false)[0].month;
     p.prefetch(&b, Size::Grid, month);
     let t = std::time::Instant::now();
-    for _ in 0..1000 { p.image(&b, Size::Grid, &a[7]).unwrap(); }
+    for _ in 0..1000 { p.image(&b, Size::Grid, &a[7], false).unwrap(); }
     assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?} for 1000 tiles", t.elapsed());
+}
+
+#[test]
+fn hidden_photos_show_nowhere_until_hidden_is_open() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("secret.jpg", jpeg(2), T + 1)], T).unwrap());
+    p.change(&b, &a[1], T, |l| l.hide(&a[1], true)).unwrap();
+    p.album(&b, "aa", |l| { l.album_new("aa", "Mixed", T)?; l.album_add("aa", &a) }).unwrap();
+    p.change(&b, &a[1], T, |l| l.trash(&a[1], T)).unwrap();
+    for view in [View::Timeline, View::Favourites, View::Hidden, View::Trash] {
+        assert!(p.summary(view, false).iter().all(|m| m.count == 0 || view == View::Timeline));
+        for m in p.summary(View::Timeline, true) { assert!(p.month(view, m.month, false).iter().all(|e| e.id != a[1])); }
+    }
+    assert_eq!(p.summary(View::Trash, false).len(), 0, "a hidden photo in Trash is not counted");
+    assert!(p.albums_shown(false).iter().all(|(_, _, items)| items == &vec![a[0]]));
+    assert!(p.get(&a[1], false).is_none() && p.check(&[a[0], a[1]], false).is_err());
+    assert!(p.image(&b, Size::Grid, &a[1], false).is_err() && p.original(&b, &a[1], false).is_err());
+    assert!(!p.cacheable(&a[1]) && p.cacheable(&a[0]));
+    assert!(p.purge(&b, T, true, false).is_err());
+    // open: all of it
+    assert_eq!(p.summary(View::Trash, true).iter().map(|m| m.count).sum::<u32>(), 1);
+    assert!(p.image(&b, Size::Grid, &a[1], true).is_ok());
+    assert_eq!(p.purge(&b, T, true, true).unwrap(), 1);
 }
