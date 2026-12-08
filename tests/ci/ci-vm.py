@@ -25,7 +25,8 @@ jobs:
 box.succeed("printf %s " + __import__('shlex').quote(workflow) + " > /tmp/source/.commonty/workflows/check.yml")
 box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid add . && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
-box.succeed("commonty-ci-fixture prepare /tmp/owner /tmp/source " + image_hash)
+box.succeed(f"COMMONTY_CI_FIXTURE_MEMORY_MIB={nix['memoryMiB']} COMMONTY_CI_FIXTURE_SCRATCH_GIB={nix['scratchGiB']} "
+            "commonty-ci-fixture prepare /tmp/owner /tmp/source " + image_hash)
 # There is no controller in this VM. Once authorized, computation and candidate
 # persistence must complete despite that entire outage.
 box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)

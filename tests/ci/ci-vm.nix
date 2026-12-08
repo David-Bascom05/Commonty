@@ -8,12 +8,18 @@
   diskSize ? 8192,
   # more shell lines for the job's step: what the image must give the job
   jobCheck ? "",
+  # an image built otherwise (a derivation holding one qcow2), and the job's
+  # memory and scratch it needs
+  prebuilt ? null,
+  memoryMiB ? 1536,
+  scratchGiB ? 32,
 }:
 { pkgs, lib, ... }:
 let
   executor = pkgs.callPackage ../../core/ci/package.nix { };
   fixture = pkgs.callPackage ../../core/ci/package.nix { testing = true; };
-  image = pkgs.callPackage ../../core/ci/image.nix { configuration = imageConfig; inherit diskSize; };
+  image = if prebuilt != null then prebuilt
+    else pkgs.callPackage ../../core/ci/image.nix { configuration = imageConfig; inherit diskSize; };
   catalog = pkgs.runCommand "ci-test-image-catalog" { } ''
     mkdir $out
     find ${image} -name '*.qcow2' -print > $out/path
@@ -32,7 +38,7 @@ let
 in {
   nodes.box = { config, ... }: {
     imports = [ ../../os/services/ci ];
-    virtualisation.memorySize = 4096;
+    virtualisation.memorySize = if memoryMiB > 2048 then memoryMiB + 2048 else 4096;
     virtualisation.cores = 2;
     virtualisation.diskSize = 65536;
     virtualisation.qemu.options = [ "-cpu host" ];
@@ -44,20 +50,20 @@ in {
       installed = {
         images = { }; # populated by the fixture with the actual built image hash
         host_os = "Linux"; host_architecture = "X86_64"; apple_hardware = false;
-        maximum_cpu_millis = 1000; maximum_memory_bytes = 1610612736;
-        maximum_scratch_bytes = 34359738368;
+        maximum_cpu_millis = 1000; maximum_memory_bytes = memoryMiB * 1048576;
+        maximum_scratch_bytes = scratchGiB * 1073741824;
       };
     };
     # Keep the installed configuration format; only the test's image catalog is
     # filled at boot, after the derivation-produced hash is available.
     systemd.services.commonty-ci-transport.preStart = lib.mkBefore ''
       ${pkgs.python3}/bin/python3 - <<'PY'
-      import json
+      import json, subprocess
       path = '/etc/commonty-ci/config.json'
       config = json.load(open(path))
       image = open('${catalog}/path').read().strip()
       digest = open('${catalog}/hash').read().strip()
-      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=${toString (diskSize * 1024 * 1024)}, name='nixos', previous=False)
+      config['installed']['images'][digest] = dict(path=image, os='Linux', architecture='X86_64', firmware=None, virtual_size=json.loads(subprocess.check_output(['${pkgs.qemu_kvm}/bin/qemu-img', 'info', '-U', '--output=json', image]))['virtual-size'], name='nixos', previous=False)
       # /etc points into the immutable store. Replace only the test symlink.
       import os
       os.unlink(path)
@@ -70,5 +76,5 @@ in {
       PY
     '';
   };
-  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; };
+  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; memoryMiB = toString memoryMiB; scratchGiB = toString scratchGiB; };
 }

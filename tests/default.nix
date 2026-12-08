@@ -575,6 +575,8 @@ in
   ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
   # the same job in the Ubuntu image
   ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
+  # the same job in the full Ubuntu image (laptop: the image builds on the data disk)
+  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
   ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
