@@ -21,10 +21,10 @@ let
     ubuntu-full = { attribute = "ci-image-ubuntu-full"; disk = 120; };
   };
   # what a box must give to offer an image (an opt-in by capacity): the full
-  # Ubuntu image boots a 4.5 GiB VM to build each layer, and its jobs need
+  # Ubuntu image boots a 3.5 GiB VM (with swap) to build each layer, and its jobs need
   # their scratch for an 80 GiB disk (core/ci/workflow/src/images.rs)
   needs = {
-    ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 6; };
+    ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 5; };
   };
   system = pkgs.stdenv.hostPlatform.system;
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}") img.build;
