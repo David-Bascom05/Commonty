@@ -416,11 +416,17 @@ Built:
   and hosting for others; a leaving box takes nothing), the 60% pin cap
   per box, the two allowance modes and their charge (standby and own
   hardware free), and chip-in. The numbers are fleet.json's `compute`.
-- The egress rules (`core/compute/core`, egress): the open internet minus
-  private, link-local, the fleet's 100.64/10, documentation and multicast
-  ranges, port 25 and stratum's ports, with the mining-pool address sets;
-  the box's nftables table (on the compute service's user's sockets, as
-  CI's) is generated from the same lists.
+- The egress rules (`core/compute/core`, egress; `os/services/compute`):
+  the open internet only. Refused: the box's own addresses, LAN and WAN
+  (loopback too, which is where a guest's 10.0.2.2 lands); the home's
+  networks whatever addresses they use (every on-link route, IPv4 and
+  IPv6, kept in sync as the box's routes change); broadcast, multicast and
+  anycast; private, link-local, CGNAT and the fleet's 100.64/10,
+  documentation and other non-public ranges; port 25; stratum's ports and
+  the mining-pool address sets. The nftables table is generated from the
+  same lists and matches the sockets of the computers' users. The
+  `compute-egress` VM test checks it with a LAN on a public-looking range
+  and a global IPv6 prefix, and a network joined later.
 - Proved in Lean (`proofs/model/Compute`): My hardware only stays home;
   others' boxes are genuine and willing; leaving boxes take nothing; pins
   stay under the cap, so 40% of every box stays the fleet's; chip-ins stay
@@ -429,9 +435,13 @@ Built:
 - The VM (`core/compute/box`): a computer's saved settings, checked; its
   LUKS-encrypted root disk on the chosen OS image and its own /home disk;
   growing; the QEMU command (KVM, no display, no console file, user-mode
-  networking under the egress firewall, SSH over vsock, a QMP socket, the guest agent, the rescue
+  networking under the egress firewall, a QMP socket, the guest agent, the rescue
   console as a socket, nested virtualisation only where offered); save
-  now's freeze, dirty-bitmap mark and thaw.
+  now's freeze, dirty-bitmap mark and thaw. Each computer's QEMU runs as
+  its own user from the box's range, never shared, in a transient unit
+  confined to its own files with `-sandbox on`; its vsock is its own
+  vhost-device-vsock daemon's sockets, and the box offers nothing on the
+  host-wide vsock (no vhost_vsock, no sshd-vsock).
 
 Not yet: running VMs on boxes (the service, the firewall loaded, the disk
 chunks into storage, the relay for SSH, the console and forwarding), the

@@ -165,16 +165,20 @@ pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String {
 
 /// The nftables table a box loads for its hosted VMs. A VM's network is
 /// QEMU's user-mode stack, as CI's jobs (ci.md, Job isolation): every
-/// connection it makes is a socket of the compute service's own user,
-/// `uid`, so the rules match that user's outgoing traffic. Nothing is
-/// forwarded into a VM (no tap, no bridge: nothing is routed through the
-/// box for a VM); the box reaches a computer's SSH over vsock. Refused: the
+/// connection it makes is a socket of its QEMU process, which runs as that
+/// computer's own user, one of `uids` (first, last), so the rules match
+/// those users' outgoing traffic. That includes the guest's way to the
+/// host through the user-mode gateway (10.0.2.2 is the box's loopback, seen
+/// here as a local address). Nothing is forwarded into a VM (no tap, no
+/// bridge: nothing is routed through the box for a VM); the box reaches a
+/// computer's SSH through that VM's own vsock socket. Refused: the
 /// box's own addresses, LAN and WAN (`fib daddr type local`); the home's
 /// networks (`lan4`, `lan6`, from `on_link`); broadcast, multicast and
 /// anycast; every range that is not public; port 25 and mining pools.
 /// `mining4` and `mining6` are the sets the box keeps filled from the fleet's
 /// mining-pool list.
-pub fn nft(table: &str, uid: u32) -> String {
+pub fn nft(table: &str, uids: (u32, u32)) -> String {
+    let uid = format!("{}-{}", uids.0, uids.1);
     let mut v4 = Vec::new();
     for (n, l) in V4_PRIVATE {
         v4.push(format!("{}.{}.{}.{}/{}", n[0], n[1], n[2], n[3], l));
@@ -248,7 +252,7 @@ mod tests {
 
     #[test]
     fn the_firewall_names_every_range_and_port() {
-        let t = nft("commonty-compute", 62402);
+        let t = nft("commonty-compute", (62500, 63499));
         for (n, l) in V4_PRIVATE {
             assert!(t.contains(&format!("{}.{}.{}.{}/{}", n[0], n[1], n[2], n[3], l)));
         }
@@ -256,8 +260,8 @@ mod tests {
             assert!(t.contains(&p.to_string()));
         }
         assert!(t.contains("fc00::/7") && t.contains("fe80::/10") && t.contains("::ffff:0:0/96"));
-        assert!(t.contains("meta skuid 62402 fib daddr type local reject"), "never the box itself");
-        assert_eq!(t.matches("meta skuid 62402").count(), 10, "every rule is the service's user's");
+        assert!(t.contains("meta skuid 62500-63499 fib daddr type local reject"), "never the box itself, loopback included");
+        assert_eq!(t.matches("meta skuid 62500-63499").count(), 10, "every rule is the computers' users'");
         assert!(t.contains("@lan4") && t.contains("@lan6"));
     }
 

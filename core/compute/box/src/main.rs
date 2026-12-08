@@ -1,5 +1,5 @@
 //! `commonty-compute-box`: the box's compute commands.
-//!   firewall --uid N    the egress table, for `nft -f -`
+//!   firewall --uids FIRST-LAST   the egress table, for `nft -f -`
 //!   lan                 the home's networks into it, from `ip -j route`
 use commonty_compute_core::egress::{lan_update, nft, on_link};
 use std::process::{Command, ExitCode};
@@ -22,12 +22,20 @@ fn routes(v6: bool) -> Result<String, String> {
 fn run() -> Result<String, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["firewall", "--uid", uid] => Ok(nft(TABLE, uid.parse().map_err(|_| "--uid takes a number")?)),
+        ["firewall", "--uids", range] => {
+            let (a, b) = range.split_once('-').ok_or("--uids takes FIRST-LAST")?;
+            let a: u32 = a.parse().map_err(|_| "--uids takes FIRST-LAST")?;
+            let b: u32 = b.parse().map_err(|_| "--uids takes FIRST-LAST")?;
+            if a == 0 || b < a {
+                return Err("--uids: a range of users above root".into());
+            }
+            Ok(nft(TABLE, (a, b)))
+        }
         ["lan"] => {
             let (l4, l6) = on_link(&routes(false)?, &routes(true)?)?;
             Ok(lan_update(TABLE, &l4, &l6))
         }
-        _ => Err("usage: commonty-compute-box firewall --uid N | lan".into()),
+        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan".into()),
     }
 }
 

@@ -1,6 +1,8 @@
-# Remote computers and hosting on a box (docs/design/compute.md): the
-# service's user, whose sockets carry every hosted VM's traffic (QEMU's
-# user-mode network), and the egress firewall on that user: the open
+# Remote computers and hosting on a box (docs/design/compute.md): the range
+# of users each hosted VM's QEMU runs as (one per computer, never shared),
+# whose sockets carry its traffic (QEMU's user-mode network, the way to the
+# box's loopback through 10.0.2.2 included), and the egress firewall on
+# those users: the open
 # internet only, never the box, its home's networks (whatever addresses
 # they use: kept in sync with the box's on-link routes), port 25 or mining
 # pools.
@@ -16,20 +18,18 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ../../../core/compute/package.nix { };
     };
-    uid = lib.mkOption {
-      type = lib.types.ints.between 1 65535;
-      default = 62402;
-      description = "The compute service's user: the egress firewall matches its sockets.";
+    uids = lib.mkOption {
+      type = lib.types.str;
+      default = "62500-63499";
+      description = "The users hosted VMs run as, one per computer; the egress firewall matches their sockets.";
     };
   };
   config = lib.mkIf cfg.enable {
-    users.groups.commonty-compute = { };
-    users.users.commonty-compute = {
-      uid = cfg.uid;
-      isSystemUser = true;
-      group = "commonty-compute";
-      extraGroups = [ "kvm" ];
-    };
+    # a VM's vsock reaches only its own daemon's sockets (vhost-device-vsock):
+    # the box offers nothing on the host-wide vsock, not even systemd's sshd
+    boot.kernelParams = [ "systemd.ssh_auto=no" ];
+    systemd.units."sshd-vsock.socket".enable = false;
+    boot.blacklistedKernelModules = [ "vhost_vsock" ];
     networking.nftables.enable = true;
     environment.systemPackages = [ cfg.package ];
     systemd.services.commonty-compute-firewall = {
@@ -44,7 +44,7 @@ in
       };
       script = ''
         nft delete table inet commonty-compute 2>/dev/null || true
-        ${box} firewall --uid ${toString cfg.uid} | nft -f -
+        ${box} firewall --uids ${cfg.uids} | nft -f -
         ${box} lan | nft -f -
       '';
     };

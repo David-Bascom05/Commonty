@@ -8,6 +8,9 @@ use std::process::Command;
 
 pub struct Installed {
     pub qemu: PathBuf,
+    /// rust-vmm's vhost-device-vsock: one per VM, so a guest's vsock reaches
+    /// only that VM's own sockets, never a host-wide vsock
+    pub vsock: PathBuf,
     pub qemu_img: PathBuf,
     /// the OS images, read-only, made ready by the box (one per Os)
     pub images: PathBuf,
@@ -44,6 +47,16 @@ impl Dirs {
     }
     pub fn seed(&self) -> PathBuf {
         self.run.join("seed.img")
+    }
+    /// QEMU's end of the vsock daemon
+    pub fn vhost(&self) -> PathBuf {
+        self.run.join("vhost.sock")
+    }
+    /// the box's end: "CONNECT 22" on it reaches the guest's sshd; a
+    /// guest's own connection could reach only `vsock.sock_<port>`, and the
+    /// box listens on none
+    pub fn vsock(&self) -> PathBuf {
+        self.run.join("vsock.sock")
     }
 }
 
@@ -118,12 +131,18 @@ impl Installed {
 
     /// Run the computer. The box starts it as the compute service's user, in
     /// a systemd scope capped at its admitted memory
-    /// `cid`: the guest's vsock address, unique on the box (3 and up)
-    pub fn launch(&self, c: &Computer, d: &Dirs, cid: u32) -> Result<Command, String> {
+    /// The VM's own vsock daemon, started before QEMU as the same user
+    pub fn vsock_daemon(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
         c.check()?;
-        if cid < 3 {
-            return Err("vsock addresses below 3 are the host's".into());
-        }
+        let mut cmd = Command::new(&self.vsock);
+        cmd.env_clear()
+            .arg("--vm")
+            .arg(format!("guest-cid={GUEST_CID},socket={},uds-path={}", safe(&d.vhost())?, safe(&d.vsock())?));
+        Ok(cmd)
+    }
+
+    pub fn launch(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
+        c.check()?;
         if c.nested && !self.nested {
             return Err("this box offers no nested virtualisation".into());
         }
@@ -131,6 +150,10 @@ impl Installed {
         cmd.env_clear().args([
             "-no-user-config",
             "-nodefaults",
+            // no new processes, no privilege, no obsolete calls: an escape
+            // from the guest into QEMU gets as little as can be taken away
+            "-sandbox",
+            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
             "-display",
             "none",
             "-monitor",
@@ -142,7 +165,12 @@ impl Installed {
         // without nested, the guest cannot run KVM itself
         cmd.arg(if c.nested { "host" } else { "host,vmx=off,svm=off" });
         cmd.arg("-smp").arg(c.cpu_millis.div_ceil(1000).to_string());
-        cmd.arg("-m").arg(format!("{}M", c.memory >> 20));
+        let mib = c.memory >> 20;
+        cmd.arg("-m").arg(format!("{mib}M"));
+        // vhost-user needs the guest's memory shared with the vsock daemon
+        cmd.arg("-object")
+            .arg(format!("memory-backend-memfd,id=mem,size={mib}M,share=on"))
+            .args(["-numa", "node,memdev=mem"]);
         cmd.arg("-object").arg(Self::secret(&d.key())?);
         cmd.arg("-drive").arg(format!(
             "file={},format=qcow2,encrypt.key-secret=disk,if=virtio,discard=unmap,detect-zeroes=unmap,node-name=root",
@@ -158,9 +186,11 @@ impl Installed {
         // QEMU's user-mode network: outward only, every connection a socket
         // of the service's user under the egress firewall; nothing forwarded in
         cmd.args(["-nic", "user,model=virtio-net-pci,restrict=off,ipv6=off"]);
-        // the box reaches the guest's SSH over vsock (sshd on AF_VSOCK, as
-        // systemd's ssh generator offers), never over a port
-        cmd.args(["-device"]).arg(format!("vhost-vsock-pci,guest-cid={cid}"));
+        // the box reaches the guest's SSH over this VM's own vsock daemon
+        // (sshd on AF_VSOCK in the guest), never over a port
+        cmd.arg("-chardev")
+            .arg(format!("socket,id=vsock,path={}", safe(&d.vhost())?))
+            .args(["-device", "vhost-user-vsock-pci,chardev=vsock"]);
         cmd.arg("-qmp").arg(format!("unix:{},server=on,wait=off", safe(&d.qmp())?));
         cmd.arg("-chardev")
             .arg(format!("socket,id=qga,path={},server=on,wait=off", safe(&d.agent())?))
@@ -177,12 +207,53 @@ impl Installed {
     pub fn memory_max(c: &Computer) -> u64 {
         c.memory + OVERHEAD
     }
+
+    /// `command` (QEMU or its vsock daemon) as a transient unit of the
+    /// computer's own user `uid` (one of the box's range, never shared by two
+    /// computers, so an escaped VM reaches no other computer's disks, key or
+    /// sockets), confined to its own files
+    pub fn unit(systemd_run: &Path, unit: &str, uid: u32, c: &Computer, d: &Dirs, command: &Command) -> Result<Command, String> {
+        if !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("an odd unit name".into());
+        }
+        let mut cmd = Command::new(systemd_run);
+        cmd.env_clear()
+            .arg(format!("--unit={unit}"))
+            .arg("--collect")
+            .arg(format!("--uid={uid}"))
+            .arg(format!("--gid={uid}"))
+            .arg(format!("--property=MemoryMax={}", Self::memory_max(c)))
+            .arg(format!("--property=CPUQuota={}%", c.cpu_millis / 10));
+        for p in [
+            "NoNewPrivileges=yes",
+            "PrivateTmp=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=yes",
+            "ProtectKernelTunables=yes",
+            "ProtectKernelModules=yes",
+            "ProtectControlGroups=yes",
+            "RestrictSUIDSGID=yes",
+            "LockPersonality=yes",
+            "CapabilityBoundingSet=",
+            "DevicePolicy=closed",
+            "DeviceAllow=/dev/kvm rw",
+            "SupplementaryGroups=kvm",
+        ] {
+            cmd.arg(format!("--property={p}"));
+        }
+        cmd.arg(format!("--property=ReadWritePaths={} {}", safe(&d.disks)?, safe(&d.run)?));
+        cmd.arg("--").arg(command.get_program());
+        cmd.args(command.get_args());
+        Ok(cmd)
+    }
 }
 
 /// Save now (compute.md, Remote computers): the QMP and guest-agent
 /// messages, in order. The guest's filesystems are frozen, the disks'
 /// changed clusters since the last save are copied out by the bitmap, then
 /// the guest is thawed; the copy goes to storage as encrypted chunks.
+pub const GUEST_CID: u32 = 3;
+
 pub fn save_now(save: u64) -> Vec<(&'static str, String)> {
     let bitmap = format!("save-{save}");
     vec![
@@ -217,7 +288,7 @@ mod tests {
     }
 
     fn installed() -> Installed {
-        Installed { qemu: "/q".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false }
+        Installed { qemu: "/q".into(), vsock: "/v".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false }
     }
 
     fn dirs() -> Dirs {
@@ -239,30 +310,42 @@ mod tests {
 
     #[test]
     fn the_vm_has_no_console_file_display_or_forwarded_port() {
-        let a = args(&installed().launch(&computer(), &dirs(), 3).unwrap());
+        let a = args(&installed().launch(&computer(), &dirs()).unwrap());
         let all = a.join(" ");
         assert!(!all.contains("hostfwd") && !all.contains("file:") && !all.contains("-vnc") && !all.contains("-spice"), "{all}");
-        assert!(all.contains("user,model=virtio-net-pci") && all.contains("guest-cid=3"));
-        assert!(installed().launch(&computer(), &dirs(), 2).is_err());
+        assert!(all.contains("user,model=virtio-net-pci") && all.contains("vhost-user-vsock-pci"));
+        assert!(!all.contains("vhost-vsock-pci"), "never the host-wide vsock");
+        assert!(all.contains("-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny"));
         assert!(all.contains("host,vmx=off,svm=off"), "no nested virtualisation unless asked");
         assert_eq!(a.iter().filter(|x| x.contains("encrypt.key-secret=disk")).count(), 2);
         assert!(all.contains("-smp 2"), "1.5 cores round up");
     }
 
     #[test]
+    fn each_computer_its_own_user_and_vsock() {
+        let q = installed().launch(&computer(), &dirs()).unwrap();
+        let u = args(&Installed::unit(Path::new("/systemd-run"), "commonty-computer-0123456789abcdef", 62517, &computer(), &dirs(), &q).unwrap());
+        assert!(u.contains(&"--uid=62517".to_string()) && u.contains(&"--property=NoNewPrivileges=yes".to_string()));
+        assert!(u.iter().any(|a| a == "--property=ReadWritePaths=/data/compute/0123456789abcdef /run/commonty-compute/0123456789abcdef"));
+        assert!(Installed::unit(Path::new("/systemd-run"), "x;y", 1, &computer(), &dirs(), &q).is_err());
+        let v = args(&installed().vsock_daemon(&computer(), &dirs()).unwrap()).join(" ");
+        assert!(v.contains("uds-path=/run/commonty-compute/0123456789abcdef/vsock.sock"), "{v}");
+    }
+
+    #[test]
     fn nested_only_where_offered() {
         let c = Computer { nested: true, ..computer() };
-        assert!(installed().launch(&c, &dirs(), 3).is_err());
+        assert!(installed().launch(&c, &dirs()).is_err());
         let i = Installed { nested: true, ..installed() };
-        assert!(args(&i.launch(&c, &dirs(), 3).unwrap()).contains(&"host".to_string()));
+        assert!(args(&i.launch(&c, &dirs()).unwrap()).contains(&"host".to_string()));
     }
 
     #[test]
     fn odd_paths_are_refused() {
         let d = Dirs { disks: "/data/x,file=/etc/shadow".into(), ..dirs() };
-        assert!(installed().launch(&computer(), &d, 3).is_err());
+        assert!(installed().launch(&computer(), &d).is_err());
         let d = Dirs { run: "relative".into(), ..dirs() };
-        assert!(installed().launch(&computer(), &d, 3).is_err());
+        assert!(installed().launch(&computer(), &d).is_err());
     }
 
     #[test]

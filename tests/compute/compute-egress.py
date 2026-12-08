@@ -9,13 +9,17 @@ box.wait_for_unit("commonty-compute-lan.service")
 box.wait_for_open_port(8080)
 
 def vm(url):
-    # a hosted VM's connections are the compute user's sockets
-    return f"runuser -u commonty-compute -- curl -sS --max-time 5 -o /dev/null {url}"
+    # a hosted VM's connections are its QEMU's sockets, of its computer's own user
+    return f"setpriv --reuid=62517 --regid=62517 --clear-groups curl -sS --max-time 5 -o /dev/null {url}"
 
 # the box itself reaches everything: the rules are the VMs' alone
 box.succeed("curl -sS --max-time 5 -o /dev/null http://44.10.0.7/")
 box.succeed("curl -sS --max-time 5 -o /dev/null -g 'http://[2a02:1234:5678::7]/'")
 box.succeed("curl -sS --max-time 5 -o /dev/null http://1.2.3.4/")
+
+with subtest("nothing on the box listens on the host-wide vsock"):
+    box.fail("lsmod | grep -q '^vhost_vsock'")
+    box.fail("systemctl is-active sshd-vsock.socket")
 
 with subtest("a VM reaches the internet"):
     box.succeed(vm("http://1.2.3.4/"))
@@ -25,6 +29,7 @@ with subtest("never the home, whatever addresses it uses"):
     box.fail(vm("-g 'http://[2a02:1234:5678::7]/'"))
 
 with subtest("never the box itself, LAN or WAN"):
+    # 127.0.0.1 is where the guest's 10.0.2.2 lands: QEMU connects from its own socket
     for a in ("81.2.0.5", "44.10.0.5", "127.0.0.1"):
         box.succeed(f"curl -sS --max-time 5 -o /dev/null http://{a}:8080/")
         box.fail(vm(f"http://{a}:8080/"))
