@@ -199,7 +199,9 @@ Organisations are on (2026-12-07). Each check and where it is exercised
   `a_ticket_stops_when_its_writer_loses_write`, and the Worker's tests.
 - Recovery without an old MLS provider:
   `recovered_key_archive_restarts_mls_after_all_old_devices_are_removed`.
-- Extracted policy proofs: `content::advance`
+- Extracted policy proofs: `content::advance` (permission, delete by owners,
+  head binding, tombstones, no wrap, stale predecessors; position and reseal
+  rules by tests)
   (`proofs/code/accounts-lean/AccountsProofs/Content.lean`); the who-hiding
   rules in `proofs/model/Accounts/WhoHidden.lean`.
 

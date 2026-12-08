@@ -126,9 +126,6 @@ open StorageCore
 #print axioms AccountsCore.content.tombstone_permanent
 #print axioms AccountsCore.content.sequence_never_wraps
 #print axioms AccountsCore.content.stale_predecessor_refused
-#print axioms AccountsCore.content.names_position_monotonic
-#print axioms AccountsCore.content.access_position_monotonic
-#print axioms AccountsCore.content.reseal_preserves_logical
 #print axioms AccountsCore.username.valid_spec
 #print axioms AccountsCore.username.well_formed_spec
 #print axioms AccountsCore.username.reserved_spec

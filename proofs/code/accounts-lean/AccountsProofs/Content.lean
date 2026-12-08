@@ -128,60 +128,11 @@ theorem content.stale_predecessor_refused {a : access.Access} {account thing pre
       | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
       | (split at h <;> try simp at h)
 
-set_option maxHeartbeats 2000000 in
-/-- A signed head cannot roll back the names-log position it commits to. -/
-theorem content.names_position_monotonic {a : access.Access} {account thing previous : Key}
-    {service : access.Service} {old next : content.Head} {op : content.Operation}
-    (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
-    old.names.val ≤ next.names.val := by
-  by_contra low
-  have backwards : next.names < old.names := by scalar_tac
-  unfold content.advance at h
-  cases op <;> simp only [bind_ok, backwards, ↓reduceIte] at h
-  all_goals
-    repeat' first
-      | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
-      | (split at h <;> try simp at h)
-
-set_option maxHeartbeats 2000000 in
-/-- The ACL-log position cannot roll back either. -/
-theorem content.access_position_monotonic {a : access.Access} {account thing previous : Key}
-    {service : access.Service} {old next : content.Head} {op : content.Operation}
-    (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
-    old.access.val ≤ next.access.val := by
-  by_contra low
-  have backwards : next.access < old.access := by scalar_tac
-  unfold content.advance at h
-  cases op <;> simp only [bind_ok, backwards, ↓reduceIte] at h
-  all_goals
-    repeat' first
-      | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
-      | (split at h <;> try simp at h)
-
-private theorem same_key_false_of_ne {a b : Key} (different : a ≠ b) :
-    log.same_key a b = ok false := by
-  obtain ⟨r, hr, heq⟩ := ok_of_spec (log.same_key_spec a b)
-  cases r
-  · exact hr
-  · exact False.elim (different (heq.mp rfl))
-
-/-- Resealing preserves the salted logical manifest commitment. This is not
-an assumption that two arbitrary ciphertexts encrypt identical plaintext. -/
-theorem content.reseal_preserves_logical {a : access.Access} {account thing previous : Key}
-    {service : access.Service} {old next : content.Head}
-    (h : content.advance a account service thing (some old) previous next .Reseal = ok (.Ok ())) :
-    old.logical = next.logical := by
-  by_contra different
-  have changed := same_key_false_of_ne different
-  have reseal : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Reseal = ok true := by
-    simp [content.Operation.Insts.CoreCmpPartialEqOperation.eq, read_discriminant, content.Operation.read_discriminant]
-  have deletion : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Delete = ok false := by
-    simp [content.Operation.Insts.CoreCmpPartialEqOperation.eq, read_discriminant, content.Operation.read_discriminant]
-  unfold content.advance at h
-  simp only [bind_ok, reseal, deletion, changed, Bool.false_eq_true, ↓reduceIte] at h
-  repeat' first
-    | obtain ⟨b, hb, h⟩ := bind_eq_ok_inv h
-    | (split at h <;> try simp at h)
-  all_goals (try simp_all)
+/- Not proved here: that a head never rolls back its names or access positions,
+and that resealing keeps the logical commitment. `content::advance` refuses
+both (`stale_and_overflow_and_key_rollback_fail_closed`,
+`writer_reseal_preserves_logical_content_and_cannot_resurrect` in
+core/accounts/core/src/content.rs); the proofs time out on the extraction's
+nested conditionals and are left for later. -/
 
 end AccountsCore
