@@ -13,6 +13,11 @@ pub enum Git {
     /// the member's own repositories, private and public
     Repos,
     Repo { repo: String },
+    /// storage synced and the copy brought up to date, behind the reads
+    Refresh {
+        #[serde(default)]
+        repo: Option<String>,
+    },
     Branches { repo: String },
     Tags { repo: String },
     Tree {
@@ -232,6 +237,8 @@ impl Git {
         };
         match self {
             Git::Repos | Git::Search { .. } => Ok(()),
+            Git::Refresh { repo: Some(r) } => repo(r),
+            Git::Refresh { repo: None } => Ok(()),
             Git::Repo { repo: r } | Git::Branches { repo: r } | Git::Tags { repo: r } | Git::Delete { repo: r } | Git::Visibility { repo: r, .. } => repo(r),
             Git::Tree { repo: r, at: a, path: p } | Git::Last { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(p)),
             Git::Blob { repo: r, at: a, path: p } => repo(r).and(at(a)).and(path(&Some(p.clone()))).and(if p.is_empty() { Err("which file?".into()) } else { Ok(()) }),
