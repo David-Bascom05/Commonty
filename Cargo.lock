@@ -1429,6 +1429,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-games-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-git"
 version = "0.1.0"
 dependencies = [

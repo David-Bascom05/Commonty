@@ -22,6 +22,7 @@ members = [
     "core/photos/codecs",
     "core/photos/render",
     "core/photos/store",
+    "core/games/core",
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",

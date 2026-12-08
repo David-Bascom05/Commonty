@@ -233,6 +233,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-games-core" = rec {
+      packageId = "commonty-games-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-games-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-git" = rec {
       packageId = "commonty-git";
       build = internal.buildRustCrateWithFeatures {
@@ -5048,6 +5058,31 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "library" ];
+      };
+      "commonty-games-core" = rec {
+        crateName = "commonty-games-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/games/core; };
+        libName = "commonty_games_core";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
       };
       "commonty-git" = rec {
         crateName = "commonty-git";

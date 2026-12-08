@@ -1,0 +1,332 @@
+//! The catalogue (games.md, The catalogue): every game a member can start, each
+//! with its egg's recipe, made by `core/games/catalogue/resolve.py` into
+//! `catalogue.json` beside this file and committed. A custom egg a member brings is read into the same shape and held
+//! to the same checks, so nothing in one reaches a path or a shell unchecked.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The catalogue this tree carries.
+pub const BUNDLED: &str = include_str!("catalogue.json");
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Catalogue {
+    pub version: u32,
+    pub eggs: BTreeMap<String, EggSource>,
+    pub games: Vec<Game>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct EggSource {
+    pub repo: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Game {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub source: String,
+    pub egg: String,
+    pub steam: Steam,
+    pub cover: bool,
+    pub wine: bool,
+    pub memory_mib: u32,
+    pub cores: u32,
+    pub disk_bytes: Option<u64>,
+    pub recipe: Recipe,
+    pub settings: Vec<Setting>,
+    pub ports: BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
+    // folders the game saves its world in, under the server's folder
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub world: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<Mods>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rcon: Option<Rcon>,
+    #[serde(default)]
+    pub commands: Commands,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitelist: Option<Whitelist>,
+    // ports a game opens by itself at SERVER_PORT plus an offset
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub implicit_ports: BTreeMap<String, u16>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Steam {
+    // the dedicated server's app, what SteamCMD installs
+    pub app: Option<u32>,
+    // the game's own store id, for its cover
+    pub game: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Recipe {
+    pub startup: String,
+    pub ready: Option<String>,
+    pub stop: String,
+    #[serde(default)]
+    pub files: serde_json::Value,
+    #[serde(default)]
+    pub install: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Setting {
+    pub var: String,
+    pub label: String,
+    #[serde(default)]
+    pub default: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub help: String,
+    pub editable: bool,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_len: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ours: Option<Ours>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Text,
+    Number,
+    Bool,
+    Password,
+}
+
+/// The four settings every game has, shown first.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Ours {
+    Name,
+    Password,
+    Players,
+    World,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Mods {
+    pub source: ModSource,
+    // where mods go, under the server's folder
+    pub folder: String,
+    // Modrinth's loader name (fabric, forge, neoforge, paper), or Thunderstore's community
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ModSource {
+    Modrinth,
+    Thunderstore,
+    // files dropped or linked only
+    Files,
+}
+
+/// RCON as Valve's Source protocol, spoken by the runner on the VM's loopback.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Rcon {
+    pub port: u16,
+    // the environment variable the egg reads the password from, if it has one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_var: Option<String>,
+    // config files rewritten to turn RCON on, as the egg's own rewrites
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable: Option<serde_json::Value>,
+    // hidden settings set to turn RCON on
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
+}
+
+/// The game's own commands, each with `{name}` for a player where it takes one.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Commands {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save: Option<String>,
+    // a line the game prints once a save has finished
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ban: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub say: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Whitelist {
+    pub on: String,
+    pub add: String,
+    pub remove: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Invalid(pub String);
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+pub fn parse(json: &str) -> Result<Catalogue, Invalid> {
+    let c: Catalogue = serde_json::from_str(json).map_err(|e| Invalid(format!("not a catalogue: {e}")))?;
+    let mut ids = std::collections::BTreeSet::new();
+    for g in &c.games {
+        check_game(g)?;
+        if !ids.insert(g.id.as_str()) {
+            return Err(Invalid(format!("{} twice", g.id)));
+        }
+    }
+    Ok(c)
+}
+
+pub fn bundled() -> Catalogue {
+    parse(BUNDLED).expect("the bundled catalogue is checked by its test")
+}
+
+impl Catalogue {
+    pub fn game(&self, id: &str) -> Option<&Game> {
+        self.games.iter().find(|g| g.id == id)
+    }
+}
+
+/// An environment variable's name, as eggs use them (some are lower case).
+pub fn is_var(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !s.as_bytes()[0].is_ascii_digit()
+}
+
+pub fn is_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+}
+
+/// A path under the server's folder: relative, no `..`, no empty or odd parts.
+pub fn is_inside(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 256
+        && !p.starts_with('/')
+        && p.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part.chars().all(|c| !c.is_control() && c != '\\')
+        })
+}
+
+/// A game command template: one line, no control characters.
+fn is_command(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 200 && !s.chars().any(char::is_control)
+}
+
+pub fn check_game(g: &Game) -> Result<(), Invalid> {
+    let bad = |why: &str| Err(Invalid(format!("{}: {why}", g.id)));
+    if !is_id(&g.id) {
+        return bad("not an id");
+    }
+    if g.name.trim().is_empty() || g.name.len() > 100 || g.name.chars().any(char::is_control) {
+        return bad("its name");
+    }
+    if g.memory_mib < 128 || g.memory_mib > 256 * 1024 || g.cores == 0 || g.cores > 64 {
+        return bad("its memory or cores");
+    }
+    if g.recipe.startup.trim().is_empty() {
+        return bad("no startup line");
+    }
+    let mut vars = std::collections::BTreeSet::new();
+    for s in &g.settings {
+        if !is_var(&s.var) || !vars.insert(s.var.as_str()) {
+            return bad("a setting's name");
+        }
+        if let Some(c) = &s.choices {
+            if c.is_empty() {
+                return bad("an empty choice list");
+            }
+        }
+    }
+    if !g.ports.contains_key("SERVER_PORT") {
+        return bad("no SERVER_PORT");
+    }
+    for (k, p) in g.ports.iter().chain(g.implicit_ports.iter()) {
+        if !is_var(k) || *p == 0 || vars.contains(k.as_str()) {
+            return bad("a port");
+        }
+    }
+    if g.world.iter().any(|w| !is_inside(w)) {
+        return bad("a world folder");
+    }
+    if let Some(m) = &g.mods {
+        if !is_inside(&m.folder) {
+            return bad("the mods folder");
+        }
+    }
+    let c = &g.commands;
+    for cmd in [&c.save, &c.saved, &c.list, &c.kick, &c.ban, &c.say].into_iter().flatten() {
+        if !is_command(cmd) {
+            return bad("a command");
+        }
+    }
+    if let Some(w) = &g.whitelist {
+        if ![&w.on, &w.add, &w.remove].iter().all(|c| is_command(c)) {
+            return bad("a whitelist command");
+        }
+    }
+    if let Some(r) = &g.rcon {
+        if r.port == 0 || r.password_var.as_deref().is_some_and(|v| !is_var(v)) || r.set.keys().any(|k| !is_var(k)) {
+            return bad("its rcon");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bundled_catalogue_holds() {
+        let c = parse(BUNDLED).unwrap();
+        assert!(c.games.len() > 100, "{} games", c.games.len());
+        for id in ["minecraft", "terraria", "factorio", "valheim", "satisfactory", "palworld"] {
+            assert!(c.game(id).is_some(), "{id} is missing");
+        }
+        assert!(c.games.iter().filter(|g| g.cover).count() > 80);
+    }
+
+    #[test]
+    fn paths_stay_inside() {
+        for ok in ["world", "BepInEx/plugins", ".config/unity3d/IronGate/Valheim/worlds_local"] {
+            assert!(is_inside(ok), "{ok}");
+        }
+        for bad in ["", "/etc", "../x", "a/../b", "a//b", "a/./b", "a\\b", "a/\n", "x/"] {
+            assert!(!is_inside(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn names() {
+        assert!(is_var("SERVER_PORT") && is_var("srv_name") && !is_var("1A") && !is_var("A-B") && !is_var(""));
+        assert!(is_id("valheim-plus") && !is_id("-a") && !is_id("A") && !is_id("a b"));
+    }
+}

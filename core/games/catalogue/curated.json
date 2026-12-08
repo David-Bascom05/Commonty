@@ -1,0 +1,857 @@
+{
+ "games": {
+  "7-days-to-die": {
+   "memory_mib": 8192,
+   "ports": {
+    "SERVER_PORT": 26900
+   },
+   "world": [
+    ".local/share/7DaysToDie/Saves"
+   ]
+  },
+  "among-us-impostor": {
+   "game": 945360,
+   "memory_mib": 512,
+   "name": "Among Us (Impostor)",
+   "ports": {
+    "SERVER_PORT": 22023
+   }
+  },
+  "ark-survival-ascended": {
+   "cores": 4,
+   "memory_mib": 16384,
+   "ports": {
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    "ShooterGame/Saved"
+   ]
+  },
+  "ark-survival-evolved": {
+   "cores": 4,
+   "memory_mib": 16384,
+   "ports": {
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    "ShooterGame/Saved"
+   ]
+  },
+  "barotrauma": {
+   "memory_mib": 2048
+  },
+  "core-keeper": {
+   "memory_mib": 2048
+  },
+  "counter-strike-2": {
+   "commands": {
+    "kick": "kick {name}",
+    "list": "status",
+    "say": "say {text}"
+   },
+   "memory_mib": 4096
+  },
+  "counter-strike-source": {
+   "commands": {
+    "kick": "kick {name}",
+    "list": "status",
+    "say": "say {text}"
+   },
+   "memory_mib": 2048
+  },
+  "ddnet": {
+   "memory_mib": 512,
+   "ports": {
+    "SERVER_PORT": 8303
+   }
+  },
+  "don-t-starve-together": {
+   "memory_mib": 2048,
+   "name": "Don't Starve Together",
+   "ports": {
+    "SERVER_PORT": 10999
+   }
+  },
+  "eco": {
+   "game": 382310,
+   "memory_mib": 4096,
+   "ports": {
+    "SERVER_PORT": 3000
+   }
+  },
+  "enshrouded": {
+   "memory_mib": 8192,
+   "ports": {
+    "QUERY_PORT": 15637,
+    "SERVER_PORT": 15636
+   },
+   "world": [
+    "savegame"
+   ]
+  },
+  "fabric": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "id": "minecraft-fabric",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 8192,
+   "mods": {
+    "folder": "mods",
+    "loader": "fabric",
+    "source": "modrinth"
+   },
+   "name": "Minecraft: Fabric",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "factorio": {
+   "commands": {
+    "ban": "/ban {name}",
+    "kick": "/kick {name}",
+    "list": "/players online",
+    "save": "/server-save",
+    "say": "{text}"
+   },
+   "game": 427520,
+   "join": "In Factorio, choose Multiplayer, then Connect to address, and paste it.",
+   "memory_mib": 2048,
+   "mods": {
+    "folder": "mods",
+    "source": "files"
+   },
+   "ports": {
+    "RCON_PORT": 27015,
+    "SERVER_PORT": 34197
+   },
+   "rcon": {
+    "password_var": "RCON_PASSWORD",
+    "port": 27015,
+    "set": {
+     "RCON_ENABLED": "1"
+    }
+   },
+   "whitelist": {
+    "add": "/whitelist add {name}",
+    "on": "/whitelist enable",
+    "remove": "/whitelist remove {name}"
+   },
+   "world": [
+    "saves"
+   ]
+  },
+  "fof": {
+   "game": 265630,
+   "name": "Fistful of Frags"
+  },
+  "forge-minecraft": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "id": "minecraft-forge",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 8192,
+   "mods": {
+    "folder": "mods",
+    "loader": "forge",
+    "source": "modrinth"
+   },
+   "name": "Minecraft: Forge",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "holdfast-naw": {
+   "game": 589290
+  },
+  "insurgency": {
+   "game": 222880
+  },
+  "iosoccer": {
+   "name": "IOSoccer"
+  },
+  "left-4-dead": {
+   "commands": {
+    "kick": "kick {name}",
+    "list": "status",
+    "say": "say {text}"
+   },
+   "memory_mib": 2048
+  },
+  "left-4-dead-2": {
+   "commands": {
+    "kick": "kick {name}",
+    "list": "status",
+    "say": "say {text}"
+   },
+   "memory_mib": 2048
+  },
+  "longvinter": {
+   "game": 1635450
+  },
+  "mindustry": {
+   "game": 1127400,
+   "memory_mib": 1024,
+   "ports": {
+    "SERVER_PORT": 6567
+   }
+  },
+  "minetest": {
+   "memory_mib": 1024,
+   "name": "Luanti (Minetest)",
+   "ports": {
+    "SERVER_PORT": 30000
+   }
+  },
+  "modrinth-generic": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "description": "A Minecraft server from any modpack on Modrinth: pick the pack, and its loader and mods come with it.",
+   "id": "minecraft-modpack",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 8192,
+   "mods": {
+    "folder": "mods",
+    "source": "modrinth"
+   },
+   "name": "Minecraft: a Modrinth modpack",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "necesse": {
+   "memory_mib": 2048,
+   "ports": {
+    "SERVER_PORT": 14159
+   }
+  },
+  "neoforge": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "id": "minecraft-neoforge",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 8192,
+   "mods": {
+    "folder": "mods",
+    "loader": "neoforge",
+    "source": "modrinth"
+   },
+   "name": "Minecraft: NeoForge",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "neosvr": {
+   "game": 740250
+  },
+  "nmrih": {
+   "game": 224260,
+   "name": "No More Room in Hell"
+  },
+  "open-fortress": {
+   "game": null
+  },
+  "openra": {
+   "memory_mib": 1024,
+   "name": "OpenRA: Red Alert",
+   "ports": {
+    "SERVER_PORT": 1234
+   }
+  },
+  "openttd": {
+   "game": 1536610,
+   "memory_mib": 512,
+   "ports": {
+    "SERVER_PORT": 3979
+   }
+  },
+  "palworld": {
+   "commands": {
+    "ban": "BanPlayer {name}",
+    "kick": "KickPlayer {name}",
+    "list": "ShowPlayers",
+    "save": "Save",
+    "say": "Broadcast {text}"
+   },
+   "cores": 4,
+   "join": "In Palworld, choose Join Multiplayer Game, and paste the address in the box at the bottom.",
+   "memory_mib": 16384,
+   "ports": {
+    "RCON_PORT": 25575,
+    "SERVER_PORT": 8211
+   },
+   "rcon": {
+    "password_var": "ADMIN_PASSWORD",
+    "port": 25575
+   },
+   "world": [
+    "Pal/Saved/SaveGames"
+   ]
+  },
+  "paper": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "id": "minecraft-paper",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 3072,
+   "mods": {
+    "folder": "plugins",
+    "loader": "paper",
+    "source": "modrinth"
+   },
+   "name": "Minecraft: Paper",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "pavlov-vr": {
+   "game": 555160
+  },
+  "project-zomboid": {
+   "memory_mib": 6144,
+   "ports": {
+    "SERVER_PORT": 16261,
+    "STEAM_PORT": 16262
+   },
+   "world": [
+    "Zomboid/Saves",
+    "Zomboid/db"
+   ]
+  },
+  "puck": {
+   "game": 2994020
+  },
+  "quake-live": {
+   "memory_mib": 1024
+  },
+  "rising-world-java-legacy": {
+   "game": 324080
+  },
+  "rising-world-unity": {
+   "game": 324080
+  },
+  "rust": {
+   "cores": 4,
+   "memory_mib": 10240,
+   "ports": {
+    "SERVER_PORT": 28015
+   },
+   "world": [
+    "server"
+   ]
+  },
+  "rust-autowipe": {
+   "cores": 4,
+   "game": 252490,
+   "memory_mib": 10240,
+   "ports": {
+    "SERVER_PORT": 28015
+   },
+   "world": [
+    "server"
+   ]
+  },
+  "rust-staging": {
+   "cores": 4,
+   "game": 252490,
+   "memory_mib": 10240,
+   "ports": {
+    "SERVER_PORT": 28015
+   },
+   "world": [
+    "server"
+   ]
+  },
+  "satisfactory": {
+   "cores": 4,
+   "join": "In Satisfactory, open the Server Manager, choose Add Server, and paste the address with port 7777. The first to join claims the server.",
+   "memory_mib": 12288,
+   "ports": {
+    "RELIABLE_PORT": 8888,
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    ".config/Epic/FactoryGame/Saved/SaveGames"
+   ]
+  },
+  "scp-sl": {
+   "game": 700330,
+   "ports": {
+    "SERVER_PORT": 7777
+   }
+  },
+  "scp-sl-exiled": {
+   "game": 700330,
+   "ports": {
+    "SERVER_PORT": 7777
+   }
+  },
+  "soldat": {
+   "memory_mib": 512
+  },
+  "sons-of-the-forest": {
+   "memory_mib": 8192,
+   "ports": {
+    "SERVER_PORT": 8766
+   }
+  },
+  "sourcecoop": {
+   "game": 362890
+  },
+  "space-engineers": {
+   "memory_mib": 6144,
+   "ports": {
+    "SERVER_PORT": 27016
+   }
+  },
+  "space-engineers-torch": {
+   "game": 244850,
+   "memory_mib": 6144,
+   "ports": {
+    "SERVER_PORT": 27016
+   }
+  },
+  "starbound": {
+   "memory_mib": 2048,
+   "ports": {
+    "SERVER_PORT": 21025
+   }
+  },
+  "stationeers-bepinex": {
+   "game": 544550,
+   "name": "Stationeers (BepInEx)"
+  },
+  "supertuxkart": {
+   "memory_mib": 512,
+   "ports": {
+    "SERVER_PORT": 2759
+   }
+  },
+  "sven-co-op": {
+   "memory_mib": 1024
+  },
+  "team-fortress-2-classic": {
+   "memory_mib": 2048
+  },
+  "teeworlds": {
+   "game": 380840,
+   "memory_mib": 512,
+   "ports": {
+    "SERVER_PORT": 8303
+   }
+  },
+  "terraria-vanilla": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "playing",
+    "save": "save",
+    "say": "say {text}"
+   },
+   "game": 105600,
+   "id": "terraria",
+   "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
+   "memory_mib": 1024,
+   "name": "Terraria",
+   "ports": {
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    "saves/Worlds"
+   ]
+  },
+  "the-battle-for-wesnoth": {
+   "game": 599390,
+   "memory_mib": 512,
+   "ports": {
+    "SERVER_PORT": 15000
+   }
+  },
+  "the-forest": {
+   "memory_mib": 4096,
+   "ports": {
+    "SERVER_PORT": 8766
+   }
+  },
+  "tmodloader": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "playing",
+    "save": "save",
+    "say": "say {text}"
+   },
+   "game": 1281930,
+   "id": "terraria-tmodloader",
+   "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
+   "memory_mib": 2048,
+   "name": "Terraria: tModLoader",
+   "ports": {
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    "saves/Worlds"
+   ]
+  },
+  "tshock": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "playing",
+    "save": "save",
+    "say": "say {text}"
+   },
+   "game": 105600,
+   "id": "terraria-tshock",
+   "join": "In Terraria, choose Multiplayer, then Join via IP: paste the address, then the port.",
+   "memory_mib": 1024,
+   "mods": {
+    "folder": "ServerPlugins",
+    "source": "files"
+   },
+   "name": "Terraria: TShock",
+   "ports": {
+    "SERVER_PORT": 7777
+   },
+   "world": [
+    "saves/Worlds"
+   ]
+  },
+  "unturned": {
+   "memory_mib": 2048
+  },
+  "v-rising": {
+   "memory_mib": 4096,
+   "ports": {
+    "SERVER_PORT": 9876
+   }
+  },
+  "v-rising-bepinex": {
+   "game": 1604030,
+   "memory_mib": 4096,
+   "mods": {
+    "community": "v-rising",
+    "folder": "BepInEx/plugins",
+    "source": "thunderstore"
+   },
+   "name": "V Rising (BepInEx)",
+   "ports": {
+    "SERVER_PORT": 9876
+   }
+  },
+  "valheim": {
+   "implicit_ports": {
+    "QUERY_PORT": 1
+   },
+   "join": "In Valheim, choose Join game, then Join IP, and paste the address.",
+   "memory_mib": 4096,
+   "ports": {
+    "SERVER_PORT": 2456
+   },
+   "world": [
+    ".config/unity3d/IronGate/Valheim/worlds_local"
+   ]
+  },
+  "valheim-bepinex": {
+   "game": 892970,
+   "implicit_ports": {
+    "QUERY_PORT": 1
+   },
+   "join": "In Valheim, choose Join game, then Join IP, and paste the address.",
+   "memory_mib": 4096,
+   "mods": {
+    "community": "valheim",
+    "folder": "BepInEx/plugins",
+    "source": "thunderstore"
+   },
+   "name": "Valheim (BepInEx)",
+   "ports": {
+    "SERVER_PORT": 2456
+   },
+   "world": [
+    ".config/unity3d/IronGate/Valheim/worlds_local"
+   ]
+  },
+  "valheim-plus-mod": {
+   "game": 892970,
+   "implicit_ports": {
+    "QUERY_PORT": 1
+   },
+   "join": "In Valheim, choose Join game, then Join IP, and paste the address.",
+   "memory_mib": 4096,
+   "mods": {
+    "community": "valheim",
+    "folder": "BepInEx/plugins",
+    "source": "thunderstore"
+   },
+   "name": "Valheim Plus",
+   "ports": {
+    "SERVER_PORT": 2456
+   },
+   "world": [
+    ".config/unity3d/IronGate/Valheim/worlds_local"
+   ]
+  },
+  "vanilla-bedrock": {
+   "commands": {
+    "kick": "kick {name}",
+    "list": "list",
+    "say": "say {text}"
+   },
+   "id": "minecraft-bedrock",
+   "join": "In Minecraft, choose Play, then Servers, then Add Server: the address, then the port.",
+   "memory_mib": 1024,
+   "name": "Minecraft Bedrock",
+   "ports": {
+    "SERVER_PORT": 19132
+   },
+   "whitelist": {
+    "add": "allowlist add \"{name}\"",
+    "on": "allowlist on",
+    "remove": "allowlist remove \"{name}\""
+   },
+   "world": [
+    "worlds"
+   ]
+  },
+  "vanilla-minecraft": {
+   "commands": {
+    "ban": "ban {name}",
+    "kick": "kick {name}",
+    "list": "list",
+    "save": "save-all flush",
+    "saved": "Saved the game",
+    "say": "say {text}"
+   },
+   "id": "minecraft",
+   "join": "In Minecraft, choose Multiplayer, then Add Server, and paste the address.",
+   "memory_mib": 3072,
+   "name": "Minecraft",
+   "ports": {
+    "SERVER_PORT": 25565
+   },
+   "rcon": {
+    "enable": {
+     "server.properties": {
+      "find": {
+       "enable-rcon": "true",
+       "rcon.password": "{{server.build.env.RCON_PASSWORD}}",
+       "rcon.port": "25575"
+      },
+      "parser": "properties"
+     }
+    },
+    "password_var": "RCON_PASSWORD",
+    "port": 25575
+   },
+   "whitelist": {
+    "add": "whitelist add {name}",
+    "on": "whitelist on",
+    "remove": "whitelist remove {name}"
+   },
+   "world": [
+    "world",
+    "world_nether",
+    "world_the_end"
+   ]
+  },
+  "veloren": {
+   "memory_mib": 2048,
+   "ports": {
+    "SERVER_PORT": 14004
+   }
+  },
+  "vintage-story": {
+   "memory_mib": 3072,
+   "ports": {
+    "SERVER_PORT": 42420
+   }
+  },
+  "wreckfest": {
+   "game": 228380
+  },
+  "xonotic": {
+   "memory_mib": 1024,
+   "ports": {
+    "SERVER_PORT": 26000
+   }
+  }
+ },
+ "include": {
+  "games-standalone": [
+   "terraria/vanilla",
+   "terraria/tmodloader",
+   "terraria/tshock/egg-tshock.json",
+   "factorio/factorio",
+   "vintage_story",
+   "mindustry",
+   "openttd",
+   "veloren",
+   "minetest",
+   "xonotic",
+   "teeworlds",
+   "SuperTuxKart",
+   "thebattleforwesnoth",
+   "openra/openra_red_alert",
+   "among_us/impostor_server"
+  ],
+  "minecraft": [
+   "java/vanilla",
+   "java/paper",
+   "java/fabric",
+   "java/forge",
+   "java/neoforge",
+   "java/modrinth",
+   "bedrock/bedrock"
+  ]
+ }
+}

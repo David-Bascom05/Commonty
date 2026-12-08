@@ -27,6 +27,13 @@ Code, tests and OS use the same areas.
     `testing` (tests only: `commonty-test-agent`, answering for devices
     whose keys are in files).
     [Git](../design/git.md).
+  - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
+    `resolve.py` makes `core/src/catalogue.json` (every recipe) from Pelican's eggs and
+    `curated.json` (what eggs do not say: ports, memory, world folders, mods,
+    RCON, the game's commands), and the app's `app/web/screens/games/`
+    `library.json` and covers; run by hand, the result committed. `core`:
+    the pure rules (the catalogue's checks, the settings form, who may do
+    what, chipping in, auto-stop).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -102,6 +109,7 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `git`              | Git: the rules' property tests, stock git end to end, the box serving signed tips |
 | `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
+| `games`            | Game servers' rules: the catalogue, settings, access, chip in |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
