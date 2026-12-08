@@ -557,3 +557,65 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert_ne!(fresh, token, "a lock changes every picture's address");
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());
 }
+
+// Importing: the old system's Ente files with its records, with the master
+// key's albums, captions and places, and a Takeout folder; a wrong key
+// stops the import before anything is stored
+#[test]
+fn photos_import_ente_with_its_key_and_takeout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    ask(serde_json::json!({ "do": "session" }));
+    // the old system's files: a photo matched by its bytes, a video by its id
+    let src = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/photos/import/tests");
+    std::fs::create_dir_all(src.path().join("rescued")).unwrap();
+    std::fs::write(src.path().join("rescued/DSC_1.JPG"), b"photo one").unwrap();
+    std::fs::write(src.path().join("rescued/5002-clip.mp4"), b"video two").unwrap();
+    laptop.photos_import_picked("folders", vec![src.path().join("rescued")]);
+    laptop.photos_import_picked("records", vec![fixtures.join("ente-results.jsonl")]);
+    laptop.photos_import_picked("dump", vec![fixtures.join("ente-dump.sql")]);
+    let key = |k: [u8; 32]| Some(Zeroizing::new(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, k)));
+    assert!(laptop.photos_import_plan("ente", key([8; 32])).unwrap_err().contains("master key"));
+    let found = laptop.photos_import_plan("ente", key([9; 32])).unwrap();
+    laptop.photos_import_run(found);
+    let st = laptop.photos_import_state();
+    assert_eq!((st["running"].as_bool(), st["total"].as_u64(), st["done"].as_u64()), (Some(false), Some(2), Some(2)), "{st}");
+    let albums = ask(serde_json::json!({ "do": "albums" }));
+    assert_eq!((albums[0]["name"].as_str(), albums[0]["count"].as_u64()), (Some("Birthday 90"), Some(2)));
+    let months = ask(serde_json::json!({ "do": "summary" }));
+    let all: Vec<serde_json::Value> = months.as_array().unwrap().iter()
+        .flat_map(|m| ask(serde_json::json!({ "do": "month", "month": m["month"] })).as_array().unwrap().clone()).collect();
+    let details: Vec<serde_json::Value> = all.iter().map(|e| ask(serde_json::json!({ "do": "details", "id": e["id"] }))).collect();
+    let photo = details.iter().find(|d| d["name"] == "IMG_0001.JPG").unwrap();
+    assert_eq!((photo["taken"].as_i64(), photo["caption"].as_str(), photo["favourite"].as_bool()), (Some(1_665_117_712), Some("The long walk\twith a tab"), Some(true)));
+    assert_eq!((photo["place"]["lat"].as_f64(), photo["place"]["lon"].as_f64()), (Some(10.5), Some(20.25)));
+    assert!(details.iter().any(|d| d["name"] == "clip.mp4" && d["taken"] == 1_600_000_000));
+    // Takeout: the sidecar's date and description, the album folder
+    let t = src.path().join("Takeout");
+    std::fs::create_dir_all(t.join("Trip")).unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG"), b"nine").unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG.json"), br#"{"photoTakenTime":{"timestamp":"1500000000"},"description":"a day"}"#).unwrap();
+    std::fs::write(t.join("Trip/metadata.json"), br#"{"title":"Summer trip"}"#).unwrap();
+    laptop.photos_import_picked("takeout", vec![t]);
+    let found = laptop.photos_import_plan("takeout", None).unwrap();
+    laptop.photos_import_run(found);
+    let albums = ask(serde_json::json!({ "do": "albums" }));
+    assert!(albums.as_array().unwrap().iter().any(|a| a["name"] == "Summer trip" && a["count"] == 1));
+    // locked: nothing to plan
+    laptop.lock(Why::Asked);
+    assert!(laptop.photos_import_plan("takeout", None).is_err());
+}

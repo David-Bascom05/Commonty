@@ -47,6 +47,7 @@ commonty-storage = { path = "../../core/storage/store" }
 commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-photos-render = { path = "../../core/photos/render" }
+commonty-photos-import = { path = "../../core/photos/import" }
 # Git: the member's repositories mirrored from storage and read for the
 # window (core/git/remote, `commonty_git::app`)
 commonty-git = { path = "../../core/git/remote" }

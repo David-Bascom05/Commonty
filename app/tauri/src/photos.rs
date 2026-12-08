@@ -54,6 +54,9 @@ impl Blobs for Store<'_> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+    }
     fn age(&self) -> Option<i64> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| crate::device::now().saturating_sub(synced) as i64)
@@ -140,6 +143,32 @@ impl Device {
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
+    }
+
+    /// Uploads made by an import, added to the library.
+    pub(crate) fn photos_add_uploads(&self, ups: Vec<Upload>) -> Result<Vec<commonty_photos_store::Added>, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        lib.add(&Store(self), ups, crate::device::now() as i64)
+    }
+
+    /// A file too large to hold whole, streamed in (`Photos::add_big`).
+    pub(crate) fn photos_add_big(&self, open: &dyn Fn() -> std::io::Result<Box<dyn std::io::Read>>, up: Upload) -> Result<commonty_photos_store::Added, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        lib.add_big(&Store(self), open, up, crate::device::now() as i64)
+    }
+
+    /// Entries put in the album of this name, made if there is none.
+    pub(crate) fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        let b = Store(self);
+        let album = lib.album_named(&b, name, crate::device::now() as i64)?;
+        lib.album(&b, &album, |l| l.album_add(&album, ids))
     }
 
     /// Files the person picked, added to the library.

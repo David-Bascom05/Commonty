@@ -381,6 +381,39 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),
+        // importing (photos_import.rs): what to import is picked here, in
+        // the system's dialog; the Ente key, when given, comes as `pin` and
+        // is used once in memory
+        Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
+        Some("importClear") => { device.photos_unlocked()?; Ok(device.photos_import_clear()) }
+        #[cfg(not(target_os = "android"))]
+        Some("importPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let what = action["what"].as_str().unwrap_or_default().to_string();
+            let d = app.dialog().file();
+            let picked: Vec<std::path::PathBuf> = match what.as_str() {
+                "folders" => d.set_title("Folders with the Ente originals").blocking_pick_folders().unwrap_or_default(),
+                "takeout" => d.set_title("The Takeout folder").blocking_pick_folder().into_iter().collect(),
+                "records" => d.set_title("Ente's records (results.jsonl)").blocking_pick_file().into_iter().collect(),
+                "dump" => d.set_title("Ente's database dump").blocking_pick_file().into_iter().collect(),
+                _ => return Err("pick folders, takeout, records or dump".into()),
+            }.into_iter().filter_map(|p| p.into_path().ok()).collect();
+            Ok(device.photos_import_picked(&what, picked))
+        }
+        Some("importStart") => {
+            device.photos_unlocked()?;
+            let source = action["source"].as_str().unwrap_or_default().to_string();
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let device = tauri::Manager::state::<Device>(&app);
+                match device.photos_import_plan(&source, pin) {
+                    Ok(found) => device.photos_import_run(found),
+                    Err(e) => device.photos_import_failed(&e),
+                }
+            });
+            Ok(serde_json::json!({ "ok": true }))
+        }
         _ => device.photos(&action),
     }
 }
