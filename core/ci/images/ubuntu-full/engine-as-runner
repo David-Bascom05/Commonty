@@ -1,0 +1,18 @@
+#!/bin/sh
+# The engine as GitHub runs a job's steps: as `runner` (sudo without a
+# password), not root. Run from the job's workspace by the executor; what
+# the engine reads and writes there becomes runner's first.
+set -eu
+engine=$1; shift
+root=$(dirname "$PWD")
+chmod 711 "$root"
+chown -R runner:runner "$PWD" "$root/artifacts"
+[ -e "$root/execution.yml" ] && chown runner:runner "$root/execution.yml"
+# GitHub's runner gives steps the image's /etc/environment (the tool cache,
+# JAVA_HOME_*, ANDROID_HOME, its PATH); the executor's tools stay reachable
+nix=$PATH
+set -a
+. /etc/environment
+set +a
+PATH=$PATH:$nix
+exec runuser -p -u runner -- "$engine" "$@"
