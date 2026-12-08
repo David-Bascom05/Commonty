@@ -240,7 +240,18 @@ every alarm rewrote every box's record: 2,880 N rows, past the free limit at
 
 Public sites (git.<domain>) cost about one Durable Object request a minute
 per Worker isolate, not one per visit: the Worker keeps the ready instances
-for 60 seconds and reports the visits routed since as demand. Until
+for 60 seconds and reports the visits routed since as demand.
+
+The trade-off, availability against how late a revocation reaches routing:
+the Worker uses what it kept until the shorter of 60 seconds and the expiry
+the controller gives (its next reconcile, every 30 seconds), read at a state
+epoch. A box excluded, removed or banned is gone from the next answer, so it
+receives site traffic for at most 60 seconds after. With the controller
+unreachable (an outage, the quota), kept routes serve at most 10 minutes
+past their time, then the site answers 503: a removed box can receive
+traffic for up to 10 minutes during an outage, never longer, and a site
+stays up through a short one. Placement and every authorization stay with
+the controller; routing never grants anything. Until
 2026-12-08 every visit was a Durable Object request, and a stale
 forgejo-runner on the house network polling the old Forgejo's Actions API
 once a second ran the free plan's 100,000 a day out by evening: everything

@@ -83,7 +83,11 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 /// daily requests ran out on 2026-12-08 under a stale runner polling
 /// git.<domain> once a second): the instances, and visits not yet reported
 struct Routes {
-    at: u64,
+    /// until when they stand: the shorter of a minute and what the
+    /// controller said (its next reconcile)
+    until: u64,
+    /// the controller's state epoch they were read at
+    epoch: u64,
     list: Vec<(bool, String)>,
     readiness: crate::contracts::Readiness,
     unreported: u64,
@@ -93,10 +97,14 @@ thread_local! {
 }
 /// How long the Worker routes from what it has before asking again
 const ROUTES_SECONDS: u64 = 60;
+/// With the controller unreachable, how long past their time kept routes
+/// still serve before the site answers 503 (availability against how late
+/// a removed box stops receiving traffic: docs/internal/control-plane.md)
+const ROUTES_GRACE: u64 = 600;
 
 async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Response> {
     let now = Date::now().as_millis() / 1000;
-    let stale = ROUTES.with(|r| r.borrow().get(&service).is_none_or(|x| now >= x.at.saturating_add(ROUTES_SECONDS)));
+    let stale = ROUTES.with(|r| r.borrow().get(&service).is_none_or(|x| now >= x.until));
     if stale {
         let served = ROUTES.with(|r| r.borrow().get(&service).map_or(0, |x| x.unreported));
         let asked = env
@@ -110,17 +118,22 @@ async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Re
                 struct Answer {
                     list: Vec<(bool, String)>,
                     readiness: crate::contracts::Readiness,
+                    expires: u64,
+                    epoch: u64,
                 }
                 let a: Answer = r.json().await?;
+                let until = now.saturating_add(ROUTES_SECONDS).min(a.expires.max(now));
                 ROUTES.with(|m| {
-                    m.borrow_mut().insert(service, Routes { at: now, list: a.list, readiness: a.readiness, unreported: 0 });
+                    m.borrow_mut().insert(service, Routes { until, epoch: a.epoch, list: a.list, readiness: a.readiness, unreported: 0 });
                 });
             }
             Ok(r) if r.status_code() == 404 => return Response::error("no public route", 404),
-            // the controller away: route from what is kept, a while longer
+            // the controller away: route from what is kept, at most
+            // ROUTES_GRACE past its time, then not at all
             _ => {
-                let kept = ROUTES.with(|m| m.borrow().contains_key(&service));
-                if !kept {
+                let usable = ROUTES.with(|m| m.borrow().get(&service).is_some_and(|x| now < x.until.saturating_add(ROUTES_GRACE)));
+                if !usable {
+                    ROUTES.with(|m| m.borrow_mut().remove(&service));
                     return Response::error("no ready service endpoint", 503);
                 }
             }
@@ -770,15 +783,30 @@ impl Controller {
             let n = traffic.entry(service).or_insert(0);
             *n = n.saturating_add(served).min(100_000);
         }
+        // only boxes in placement now: one excluded, removed or banned is
+        // gone from the next answer, and so within a minute from the Worker
         let mut list: Vec<(bool, String)> = engine
             .state
             .assignments
             .values()
             .filter(|a| a.service == service && a.desired && a.applied)
-            .filter_map(|a| engine.state.nodes.get(&a.box_id).and_then(|n| n.origins.get(&service)).map(|o| (a.ready, o.clone())))
+            .filter_map(|a| {
+                engine.state.nodes.get(&a.box_id)
+                    .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && n.epoch == a.box_epoch)
+                    .and_then(|n| n.origins.get(&service))
+                    .map(|o| (a.ready, o.clone()))
+            })
             .collect();
         list.sort_by_key(|c| !c.0);
-        Response::from_json(&serde_json::json!({ "list": list, "readiness": s.contract.readiness }))
+        // they stand until the controller's next reconcile (its alarm, every
+        // 30 seconds), read at this state epoch
+        let now = Date::now().as_millis() / 1000;
+        Response::from_json(&serde_json::json!({
+            "list": list,
+            "readiness": s.contract.readiness,
+            "expires": now.saturating_add(30),
+            "epoch": engine.state.authority_revision.max(engine.state.generation),
+        }))
     }
     async fn route(&self, mut incoming: Request) -> Result<Response> {
         let path = incoming.path();
