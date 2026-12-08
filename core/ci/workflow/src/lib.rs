@@ -75,16 +75,6 @@ pub fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Until a step can be handed to the owner's hardware mid-job (the broker),
-/// a brokered job runs whole on the owner's hardware: the secret still never
-/// leaves it, the job just does not use other boxes.
-pub fn brokered_home(d: TriggerDecision) -> TriggerDecision {
-    match d {
-        TriggerDecision::Run(_, Secrets::Broker) => TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::Broker),
-        other => other,
-    }
-}
-
 /// Who caused the event, as the trigger rules need it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Who {
@@ -177,7 +167,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
                 reusable: job.reusable.clone(),
                 oidc: job.oidc,
                 audiences: job.audiences.clone(),
-                decision: brokered_home(decide(request)),
+                decision: decide(request),
                 context: context::context(facts.repo, &w, event, &run),
             });
         }

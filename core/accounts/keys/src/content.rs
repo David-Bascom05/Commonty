@@ -90,10 +90,56 @@ fn prefix(namespace: &Namespace) -> String {
     format!("s/{}/{}/{}/", namespace.record, namespace.service, namespace.thing)
 }
 
+/// What opening a namespace needs before any box is asked: the ring synced,
+/// the current key, and the reader key made from it, named at the Worker.
+pub struct Prepared {
+    namespace: Namespace,
+    chain: commonty_accounts_worker::orgs::Chain,
+    write: bool,
+    set: access::KeySet,
+    id: (u64, u64),
+    key: Zeroizing<Key>,
+    reader: Zeroizing<Key>,
+}
+impl Prepared {
+    /// The seed of the namespace's reader key: a box takes reads signed with
+    /// it (FileDeviceKey::from_secret), from whoever holds the current key.
+    pub fn reader(&self) -> &Zeroizing<Key> { &self.reader }
+}
+
+/// The reader key's seed for one content key: anyone holding that key makes
+/// the same one, and nobody else can.
+pub fn reader_seed(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Zeroizing<Key> {
+    let mut context = b"commonty shared content reader v1\0".to_vec();
+    context.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
+    context.extend(commonty_accounts_worker::mls::place_bytes(at));
+    context.extend(epoch.to_be_bytes());
+    context.extend(generation.to_be_bytes());
+    Zeroizing::new(*blake3::keyed_hash(key, &context).as_bytes())
+}
+pub fn reader_public(seed: &Key) -> Key {
+    use commonty_storage::keys::{FileDeviceKey, KeySigner};
+    FileDeviceKey::from_secret(*seed).public()
+}
+struct ReaderKey(commonty_storage::keys::FileDeviceKey);
+impl Speaker for ReaderKey {
+    fn public(&self) -> Key { commonty_storage::keys::KeySigner::public(&self.0) }
+    fn sign(&self, bytes: &[u8]) -> [u8; 64] { commonty_storage::keys::KeySigner::sign(&self.0, bytes) }
+}
+
 impl<'a> Content<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn open(users: &'a Users, transport: &dyn Transport, account: Key, way: &'a dyn Speaker,
         ring: &mut KeyRing, namespace: Namespace, boxes: &'a [BoxStore]) -> Result<Self, String> {
+        let prepared = Self::prepare(users, transport, account, way, ring, namespace)?;
+        Self::open_prepared(users, account, way, ring, prepared, boxes)
+    }
+
+    /// Sync the keys and name this namespace's reader key at the Worker if it
+    /// is not the current one yet. A device behind the reader the Worker
+    /// holds stops: it never names an older key.
+    pub fn prepare(users: &Users, transport: &dyn Transport, account: Key, way: &dyn Speaker,
+        ring: &mut KeyRing, namespace: Namespace) -> Result<Prepared, String> {
         let (record, service, thing) = namespace.parsed().map_err(|e| e.message())?;
         let synced = ring.sync(users, transport, &record)?;
         let chain = users.access_read(&record, &account, way)?;
@@ -103,8 +149,35 @@ impl<'a> Content<'a> {
             && matches!(state, SetState::Ready(epoch) if *epoch == set.epoch)) {
             return Err("the shared encryption keys are still synchronising".into());
         }
-        let (id, key) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
-        let key = Zeroizing::new(derived(&key, &namespace, &set.at, id.0, id.1));
+        let mut tries = 0;
+        let (id, raw, reader) = loop {
+            let (id, raw) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
+            let raw = Zeroizing::new(raw);
+            let reader = reader_seed(&raw, &namespace, &set.at, id.0, id.1);
+            let public = reader_public(&reader);
+            let gate = users.content_gate(&namespace)?;
+            if gate.reader() == Some(public) { break (id, raw, reader); }
+            if gate.reader.is_some() && gate.generation > id.1 { return Err("the shared encryption keys are still synchronising".into()); }
+            // only writers name the reader key; a reader waits for one
+            if !write { return Err("this shared item opens once someone who can change it has opened it since its keys changed".into()); }
+            let signer = ReaderKey(commonty_storage::keys::FileDeviceKey::from_secret(*reader));
+            let members = ring.members(&record, &set.at).ok_or("the shared encryption keys are still synchronising")?;
+            match users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &members, &signer) {
+                Ok(()) => break (id, raw, reader),
+                // a way in the group is gone and this key is the one it holds:
+                // sync, which commits its removal and starts the next key
+                Err(_) if tries == 0 => { tries += 1; ring.sync(users, transport, &record)?; }
+                Err(e) => return Err(e),
+            }
+        };
+        let key = Zeroizing::new(derived(&raw, &namespace, &set.at, id.0, id.1));
+        Ok(Prepared { namespace, chain, write, set, id, key, reader })
+    }
+
+    pub fn open_prepared(users: &'a Users, account: Key, way: &'a dyn Speaker, ring: &mut KeyRing,
+        prepared: Prepared, boxes: &'a [BoxStore]) -> Result<Self, String> {
+        let Prepared { namespace, chain, write, set, id, key, .. } = prepared;
+        let (record, _, _) = namespace.parsed().map_err(|e| e.message())?;
         let receipt = users.content_read(&namespace, &account, way)?;
         let head = Head { sequence: receipt.as_ref().map_or(0, |r| r.request.version.sequence.saturating_add(1)),
             ciphertext: [0; 32], blob_root: [0;32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,

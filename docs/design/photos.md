@@ -127,7 +127,7 @@ All three in version one:
   `#`), and optionally an expiry date and a password.
 - Removing a photo from a shared album does not delete it from anyone's
   library. Only the photo's owner deletes it everywhere.
-- Boxes do not learn who opens a shared album (shared-content.md, Who). They
+- Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
 ## Deleting
@@ -157,7 +157,8 @@ namespace must not learn which account reads or writes it.
   change was accepted in order without naming the writer. Devices still check
   the writer's signature inside the encrypted change.
 - Cloudflare's users Worker still learns who, as it does today.
-- Organisations stay switched off until this is built.
+- Organisations stayed switched off until this was built (on since
+  2026-12-07).
 
 ## Order
 
@@ -178,4 +179,11 @@ namespace must not learn which account reads or writes it.
 
 ## Built and not yet
 
-Nothing built yet.
+Built:
+
+- Boxes do not learn who reads or writes shared content: reader keys, write
+  tickets and the gate (shared-content.md, Who reads and writes).
+
+- Organisations switched on (shared-content.md, Completion checks).
+
+Not yet: everything from the library on.

@@ -1,0 +1,38 @@
+{
+  "system": "x86_64-linux",
+  "hostId": "ab66487a",
+  "disks": {
+    "system": [
+      "/dev/disk/by-partuuid/a76226a8-0340-406b-9af8-2bdad42fae54"
+    ],
+    "data": []
+  },
+  "initrdModules": [
+    "ahci",
+    "nvme",
+    "r8169",
+    "sd_mod",
+    "usb_storage",
+    "xhci_pci"
+  ],
+  "pcrBank": "sha256",
+  "timeZone": "America/New_York",
+  "storage": {
+    "repairRate": 5000000
+  },
+  "cpus": 24,
+  "memory": 32979365888,
+  "ci": {
+    "cpus": 12,
+    "memoryGiB": 16,
+    "scratchGiB": 128,
+    "images": [
+      "nixos",
+      "commonty",
+      "ubuntu-slim",
+      "android"
+    ],
+    "buildCpus": 4,
+    "buildMemoryGiB": 8
+  }
+}

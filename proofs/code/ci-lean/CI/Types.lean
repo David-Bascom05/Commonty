@@ -61,7 +61,7 @@ structure Placement where
   explicit_unrestricted : Bool
 
 /-- [commonty_ci_core::Phase]
-    Source: 'core/ci/core/src/lib.rs', lines 54:0-61:1
+    Source: 'core/ci/core/src/lib.rs', lines 56:0-63:1
     Visibility: public -/
 @[discriminant isize]
 inductive Phase where
@@ -73,7 +73,7 @@ inductive Phase where
 | Cancelled : Phase
 
 /-- [commonty_ci_core::Event]
-    Source: 'core/ci/core/src/lib.rs', lines 65:0-71:1
+    Source: 'core/ci/core/src/lib.rs', lines 67:0-73:1
     Visibility: public -/
 @[discriminant isize]
 inductive Event where
@@ -84,7 +84,7 @@ inductive Event where
 | Cancel : Event
 
 /-- [commonty_ci_core::Attempt]
-    Source: 'core/ci/core/src/lib.rs', lines 98:0-104:1
+    Source: 'core/ci/core/src/lib.rs', lines 100:0-106:1
     Visibility: public -/
 structure Attempt where
   job : Array Std.U8 32#usize
@@ -109,7 +109,7 @@ structure oidc.Facts where
   under_limit : Bool
 
 /-- [commonty_ci_core::trigger::SecretMode]
-    Source: 'core/ci/core/src/trigger.rs', lines 10:0-18:1
+    Source: 'core/ci/core/src/trigger.rs', lines 10:0-19:1
     Visibility: public -/
 @[discriminant isize]
 inductive trigger.SecretMode where
@@ -118,7 +118,7 @@ inductive trigger.SecretMode where
 | Unrestricted : trigger.SecretMode
 
 /-- [commonty_ci_core::trigger::Request]
-    Source: 'core/ci/core/src/trigger.rs', lines 22:0-40:1
+    Source: 'core/ci/core/src/trigger.rs', lines 23:0-41:1
     Visibility: public -/
 structure trigger.Request where
   visibility : Visibility
@@ -133,7 +133,7 @@ structure trigger.Request where
   allowance_left : Bool
 
 /-- [commonty_ci_core::trigger::RunsOn]
-    Source: 'core/ci/core/src/trigger.rs', lines 44:0-47:1
+    Source: 'core/ci/core/src/trigger.rs', lines 45:0-48:1
     Visibility: public -/
 @[discriminant isize]
 inductive trigger.RunsOn where
@@ -141,7 +141,7 @@ inductive trigger.RunsOn where
 | OwnerHardware : trigger.RunsOn
 
 /-- [commonty_ci_core::trigger::Secrets]
-    Source: 'core/ci/core/src/trigger.rs', lines 51:0-56:1
+    Source: 'core/ci/core/src/trigger.rs', lines 52:0-57:1
     Visibility: public -/
 @[discriminant isize]
 inductive trigger.Secrets where
@@ -151,7 +151,7 @@ inductive trigger.Secrets where
 | Unrestricted : trigger.Secrets
 
 /-- [commonty_ci_core::trigger::TriggerDecision]
-    Source: 'core/ci/core/src/trigger.rs', lines 60:0-64:1
+    Source: 'core/ci/core/src/trigger.rs', lines 61:0-65:1
     Visibility: public -/
 @[discriminant isize]
 inductive trigger.TriggerDecision where

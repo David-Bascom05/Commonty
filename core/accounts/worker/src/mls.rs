@@ -29,8 +29,8 @@
 
 use crate::orgs::Book;
 
-// the routes answer once the app opens organisations with the key ring
-pub const ROUTES: bool = cfg!(not(target_arch = "wasm32"));
+// the routes answer: the app opens organisations with the key ring
+pub const ROUTES: bool = true;
 use crate::service::{Failure, Reply, State, Writes};
 use crate::wire::{hex32, Malformed};
 use base64::engine::general_purpose::STANDARD as B64;
@@ -452,6 +452,11 @@ impl Store {
     #[doc(hidden)]
     pub fn set_group_keep(&mut self, n: usize) {
         self.keep = Some(n);
+    }
+
+    // the position after a group's newest bundle: no key's generation is past it
+    pub fn log_end(&self, group: &Key) -> u64 {
+        self.logs.get(group).map_or(0, |l| l.base.saturating_add(l.entries.len() as u64))
     }
 
     #[doc(hidden)]

@@ -197,11 +197,19 @@ Decided 2026-12-07 (David):
   policy for GitHub carries over, and swaps it at the cloud for a credential
   that lasts the job. No long-lived deploy keys needed.
 - Three modes, in Git settings:
-  - Broker (the default): a step that uses a secret runs on the owner's
-    hardware, and the secret never leaves it. The rest of the job runs where
-    it was placed.
+  - Broker (the default): a job that uses a secret runs whole on the
+    owner's hardware, and the secret never leaves it; the workflow's jobs
+    without secrets run where they are placed. Per job, not per step
+    (David's decision, 2026-12-08): handing one step to the owner's hardware
+    in the middle of a job placed elsewhere would run the secret with what
+    the stranger's box made (the workspace, its builds and scripts), so the
+    untrusted box would choose the code that runs with the secret, and
+    whatever that step wrote would go back to it. Proved as proof 2
+    (`brokered_home`), and the executor admits brokered material only on
+    the owner's hardware (`broker_material_home`).
   - Owner's hardware: any job that uses a secret runs entirely on the
-    owner's hardware.
+    owner's hardware. With the broker per job this places jobs as the broker
+    does.
   - No restrictions: secrets go wherever the job runs, strangers' boxes
     included. Clearly warned, every time it is turned on.
 - Secrets are kept encrypted in storage, opened only on the owner's
@@ -452,14 +460,13 @@ Decided 2026-12-07 (David):
 ## VM tests of this repository
 
 Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in
-the CI tests a job VM inside it) gate on the laptop (`lapbuild <worktree>
-<check>`, one VM test at a time): a VM check passes when it passes there at
-the same commit. The build PC was the gate until 2026-12-08, when it became
-a box (home3). On GitHub's runners they run as before,
+the CI tests a job VM inside it) gate on the laptop (bare-metal AMD, `lapbuild`,
+one VM test at a time): a VM check passes when it passes there at the same
+commit. The build PC was the gate until it became a Commonty box (2026-12-08). On GitHub's runners they run as before,
 but on an AMD runner the result is advisory only: the job says so in a
 warning titled `advisory` and in its summary, with the reason, and the job
-itself succeeds; `ghbuild` reports it as `ADVISORY`, and the laptop's run
-decides.
+itself succeeds; `ghbuild` reports it as `ADVISORY` and names the lapbuild
+command to run.
 
 The reason, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
 9V74) are Hyper-V guests, so the job VM is three levels of virtualization
@@ -468,8 +475,8 @@ bits, `kvm_amd` loads with nested virtualization on, and the box's clock is
 stable, yet the job VM runs at a crawl: its QEMU used 4 minutes 40 seconds
 of CPU in its 5-minute limit and its kernel was still in early boot after
 two minutes. The same test passes in about a minute on GitHub's Intel
-runners (Xeon 6975P-C), on the build PC (Intel, before it became a box) and
-on the AMD laptop (bare metal, two levels). The slowdown is in the runner's hypervisor, outside
+runners (Xeon 6975P-C), on the former build PC (Intel) and on the AMD laptop (bare
+metal, two levels). The slowdown is in the runner's hypervisor, outside
 anything the test or the executor sets; the CPU model QEMU gives the job
 made no difference.
 
@@ -624,7 +631,8 @@ Built (`core/ci`, `os/services/ci`):
   `ci-vm-ubuntu` runs the VM test's job in it, checking the tools are there
   (that job has 1.25 GiB, too little for the cloud CLIs). Left
   out: `p7zip-rar` (multiverse, non-free). None of the three is carried by
-  a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
+  a box yet. Proof 2 is proved (`brokered_home`, and `broker_material_home` for the
+  executor's check), 9 (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
@@ -695,7 +703,3 @@ Not yet:
   (the store below is the device's side); uploading release files from the
   app's page (the `commonty git release` command does); packages (the
   registries' protocols).
-- The broker: handing a step that needs a secret to the owner's hardware in
-  the middle of a job placed elsewhere. Until it exists a brokered job runs
-  whole on the owner's hardware (`brokered_home`): the secret still never
-  leaves it.

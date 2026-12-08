@@ -217,6 +217,7 @@ in
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
     shellcheck --shell=bash ${./git/site-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
+    shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
