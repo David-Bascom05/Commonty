@@ -217,6 +217,64 @@ mod tests {
         }
     }
 
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Ann").env("GIT_AUTHOR_EMAIL", "ann@example.org")
+            .env("GIT_COMMITTER_NAME", "Ann").env("GIT_COMMITTER_EMAIL", "ann@example.org")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    // A stranger's pull request from a fork waits, with no secret, until
+    // someone with Write approves that revision; then it runs on any box,
+    // still with no secret, though its workflow names one
+    #[test]
+    fn a_strangers_pull_request_waits_and_never_gets_a_secret() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let w = tmp.path().join("w");
+        std::fs::create_dir_all(w.join(".commonty/workflows")).unwrap();
+        git(&w, &["init", "-q", "-b", "main"]);
+        std::fs::write(
+            w.join(".commonty/workflows/ci.yml"),
+            "on: pull_request\njobs:\n  test:\n    runs-on: nixos\n    steps: [{run: 'echo ${{ secrets.TOKEN }}'}]\n",
+        )
+        .unwrap();
+        git(&w, &["add", "-A"]);
+        git(&w, &["commit", "-q", "-m", "one"]);
+        let head = git(&w, &["rev-parse", "HEAD"]);
+        let bare = tmp.path().join("bare.git");
+        git(tmp.path(), &["clone", "-q", "--bare", w.to_str().unwrap(), bare.to_str().unwrap()]);
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: true };
+        let fork = Repo { owner: "bob".into(), name: "tool".into(), default_branch: "x".into(), public: true };
+        let files = workflow_files(&bare, &head, ".commonty").unwrap();
+        let event = Event::pull_request(&repo, false, "opened", 3, "t", "main", &head, "x", &head, Some(&fork), false, "bob", "bob", None);
+        let settings = commonty_ci_workflow::Settings::default();
+        let queue = Queue::at(tmp.path());
+        let run = |approved: bool| {
+            let d = Dispatch {
+                repo: &repo, settings: &settings, account_mode: SecretMode::Unrestricted,
+                who: commonty_ci_workflow::Who { writer: false, approved }, allowance_left: true, now: 1_000, actions: None,
+            };
+            let (specs, _) = dispatch(&d, &files, &event, &queue).unwrap();
+            for s in &specs {
+                queue.take(&s.job).unwrap();
+            }
+            specs
+        };
+        let waiting = run(false);
+        assert_eq!(waiting.len(), 1);
+        assert_eq!((waiting[0].runs.as_str(), waiting[0].secrets.as_str()), ("wait", "none"));
+        assert!(waiting[0].fork);
+        let approved = run(true);
+        assert_eq!((approved[0].runs.as_str(), approved[0].secrets.as_str()), ("any-box", "none"));
+        assert!(approved[0].fork);
+    }
+
     // a revision is dispatched once; one that waited is dispatched again
     // once approved, and never again after it ran
     #[test]
