@@ -212,4 +212,14 @@ fn check_records_from_assigned_runs() {
     // when the rule wants checks off the author's machines, the author's own box does not count
     let own = checks::required(&mut c, "tool", "ann/tool", &commit, "ann", &machines, true).unwrap();
     assert!(!own[0].passed);
+    // what branch protection's required checks read, on the device and on a
+    // box alike: the held check of the commit, passed; the runner's owner
+    // unknown, so a rule wanting another's machine is never met by it
+    let signers = c.signers();
+    let held = checks::Held::from_area(commonty_git::repo::area(&mut c, "tool", false).as_mut(), &signers, "ann/tool".into());
+    assert_eq!(held.checks, vec![good]);
+    let runs = held.runs(&commit);
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].passed && runs[0].authors_machine && runs[0].name == b"test" && runs[0].workflow == b".commonty/workflows/ci.yml");
+    assert!(held.runs(&"0".repeat(40)).is_empty());
 }

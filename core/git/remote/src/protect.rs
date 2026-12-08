@@ -178,7 +178,8 @@ fn owner_match(pat: &str, path: &str) -> bool {
 // The facts of a pull request a push merges, from the fold: approvals from
 // people with Write, judged against its newest revision's change; requests
 // for changes not dismissed; conversations not resolved
-pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_to_date: bool, method: collab::Method, stacked: bool) -> Option<Pull> {
+#[allow(clippy::too_many_arguments)]
+pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_to_date: bool, method: collab::Method, stacked: bool, checks: &crate::checks::Held) -> Option<Pull> {
     let t = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull)?;
     let last = t.revisions.last()?;
     let patch_of = |rev: u64| t.revisions.iter().find(|r| r.n == rev).map(|r| r.patch.clone());
@@ -203,7 +204,8 @@ pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_
         approvals,
         changes_requested,
         unresolved,
-        checks: vec![],
+        // the held checks of its newest revision's head commit
+        checks: checks.runs(&crate::record::hex(&last.head)),
         up_to_date,
         deployed: vec![],
         method,
@@ -305,6 +307,7 @@ pub fn counts(
     id: &commonty_git_core::tips::Id,
     rec: &TipRecord,
     who: &dyn Fn(&str) -> Option<[u8; 32]>,
+    checks: &crate::checks::Held,
 ) -> bool {
     // the repository record's default branch, by its short name
     let default_branch = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
@@ -343,7 +346,7 @@ pub fn counts(
         let me = prs.iter().find(|p| p.number == rec.protection.pull);
         let stacked = me.is_some_and(|p| commonty_git_core::stack::stacked(&prs, p));
         let method = fold.threads.iter().find(|t| t.number == rec.protection.pull).and_then(|t| t.merged.as_ref()).map(|m| m.method).unwrap_or(collab::Method::Merge);
-        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked) {
+        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked, checks) {
             Some(p) => Some(p),
             None => return false,
         }

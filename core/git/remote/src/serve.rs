@@ -135,6 +135,36 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
             Ok(Reply::Json(Value::Null))
         }),
+        // what branch protection reads of one commit's checks
+        Request::GitChecks { repo, commit } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            let (meta, public) = repo::locate(c, &repo);
+            meta.ok_or("no such repository")?;
+            let signers = c.signers();
+            let held = crate::checks::Held::from_area(repo::area(c, &repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
+            let mine: Vec<Value> = held
+                .checks
+                .iter()
+                .filter(|k| k.assignment.commit == commit)
+                .map(|k| json!({
+                    "workflow": k.assignment.workflow,
+                    "name": k.assignment.name,
+                    "run": k.assignment.run_id,
+                    "attempt": k.assignment.attempt,
+                    "runner": k.assignment.runner,
+                    "event": k.event,
+                    "conclusion": k.conclusion,
+                }))
+                .collect();
+            let counted: Vec<Value> = held
+                .runs(&commit)
+                .into_iter()
+                .map(|r| json!({ "workflow": String::from_utf8_lossy(&r.workflow), "name": String::from_utf8_lossy(&r.name), "passed": r.passed }))
+                .collect();
+            Ok(Reply::Json(json!({ "checks": mine, "required": counted })))
+        }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
@@ -458,9 +488,10 @@ fn protected(c: &mut dyn Storage, local: &Local, repo: &str, l: &mut Loaded) {
     let fold = commonty_git_core::collab::fold(&acc, &recs);
     let rules = crate::protect::rules_of(&acc, &recs, &fold);
     let git = Git::at(&local.bare(repo));
+    let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));
     let mut drop = Vec::new();
     for (id, rec) in l.refs.values().flatten() {
-        if !crate::protect::counts(l, &git, &rules, &fold, &acc, id, rec, &|_| None) {
+        if !crate::protect::counts(l, &git, &rules, &fold, &acc, id, rec, &|_| None, &held) {
             drop.push(*id);
         }
     }

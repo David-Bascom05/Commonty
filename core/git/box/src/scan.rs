@@ -457,6 +457,8 @@ impl Scanner {
             let rules = commonty_git::protect::rules_of(&acc, &talk.recs, &fold);
             let names = &self.names;
             let who = |u: &str| names.root_of(u);
+            // the run checks the owner's devices assigned (ci.md, Checks)
+            let held = commonty_git::checks::Held::from_area(&mut live, signers, format!("{}/{repo}", meta.username));
             let judged = format!("{base}tips-judged/");
             // The rules this box held before this pass: a tip first seen now
             // must name each of them (a device that pushed after them saw
@@ -473,7 +475,7 @@ impl Scanner {
                     Ok(v) => v == b"ok",
                     Err(_) => {
                         let fresh = before.iter().all(|r| rec.protection.rules.contains(r));
-                        let ok = fresh && commonty_git::protect::counts(&l, &git, &rules, &fold, &acc, id, rec, &who);
+                        let ok = fresh && commonty_git::protect::counts(&l, &git, &rules, &fold, &acc, id, rec, &who, &held);
                         let _ = kept.put(&mark, if ok { b"ok" } else { b"no" });
                         ok
                     }

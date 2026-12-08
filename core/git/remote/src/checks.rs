@@ -87,3 +87,53 @@ pub fn required(
     let assigners: BTreeSet<String> = all.iter().map(|k| k.assignment.assigner.clone()).collect();
     Ok(for_commit(&all, full_name, commit, author, &assigners, machines, elsewhere))
 }
+
+/// The checks a repository holds, as branch protection reads them (git.md,
+/// Branch protection): each whose signatures hold and whose run one of the
+/// owner's devices assigned. Read the same way by the device and the box.
+pub struct Held {
+    pub checks: Vec<Check>,
+    pub assigners: BTreeSet<String>,
+    /// owner/name
+    pub repository: String,
+}
+
+impl Held {
+    pub fn none() -> Held {
+        Held { checks: vec![], assigners: BTreeSet::new(), repository: String::new() }
+    }
+
+    /// From the repository's records (`checks/`), against the owner's signers
+    pub fn from_area(area: &mut dyn crate::area::Area, signers: &commonty_storage::keys::Signers, repository: String) -> Held {
+        let mut checks = Vec::new();
+        for n in area.names("checks").into_iter().take(MOST_CHECKS) {
+            let Ok(b) = area.get(&format!("checks/{n}")) else { continue };
+            if hex(&id_of(&b)) != n {
+                continue;
+            }
+            if let Ok(c) = serde_json::from_slice::<Check>(&b) {
+                if c.signatures_hold() && key_of(&c.assignment.assigner).is_some_and(|k| signers.accepts(&k)) {
+                    checks.push(c);
+                }
+            }
+        }
+        let assigners = checks.iter().map(|k| k.assignment.assigner.clone()).collect();
+        Held { checks, assigners, repository }
+    }
+
+    /// What a required check reads for one commit: the newest held run of
+    /// each (workflow, name). Who owns each runner is not known here, so a
+    /// rule asking for a machine the author doesn't own is never met by one
+    /// (fails closed).
+    pub fn runs(&self, commit: &str) -> Vec<commonty_git_core::protect::CheckRun> {
+        for_commit(&self.checks, &self.repository, commit, "", &self.assigners, &BTreeMap::new(), false)
+            .into_iter()
+            .map(|c| commonty_git_core::protect::CheckRun {
+                name: c.name.into_bytes(),
+                workflow: c.workflow.into_bytes(),
+                passed: c.passed,
+                authors_machine: true,
+            })
+            .collect()
+    }
+}

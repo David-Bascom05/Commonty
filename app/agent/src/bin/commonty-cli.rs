@@ -147,6 +147,10 @@ fn git(args: &[String]) -> Result<(), String> {
         },
         "delete" => Request::GitDelete { repo: repo_arg(&plain)? },
         "runs" => return runs(&repo_arg(&plain)?),
+        "checks" => {
+            let [repo, commit] = plain.as_slice() else { return Err("commonty git checks REPO COMMIT".into()) };
+            return checks(repo, commit);
+        }
         "run-output" => {
             let (repo, run, name) = match plain.as_slice() {
                 [r, run] => (r, run.clone(), "log".to_string()),
@@ -383,6 +387,33 @@ fn caches(repo: &str) -> Result<(), String> {
             when(e["created"].as_u64().unwrap_or(0)),
             safe(e["scope"].as_str().unwrap_or("")),
             safe(e["key"].as_str().unwrap_or(""))
+        );
+    }
+    Ok(())
+}
+
+// one commit's checks (each run's, signed by its runner) and what branch
+// protection's required checks read of them
+fn checks(repo: &str, commit: &str) -> Result<(), String> {
+    let req = Request::GitChecks { repo: repo.to_string(), commit: commit.to_string() };
+    req.check()?;
+    let v = Client::connect(Service::Git)?.call(&req)?;
+    for c in v["checks"].as_array().into_iter().flatten() {
+        println!(
+            "{}  {}  {}  run {} attempt {}  runner {}",
+            c["conclusion"].as_str().unwrap_or(""),
+            c["workflow"].as_str().unwrap_or(""),
+            c["name"].as_str().unwrap_or(""),
+            c["run"],
+            c["attempt"],
+            c["runner"].as_str().unwrap_or("").get(..16).unwrap_or("")
+        );
+    }
+    for r in v["required"].as_array().into_iter().flatten() {
+        println!(
+            "required check {}: {}",
+            r["name"].as_str().unwrap_or(""),
+            if r["passed"] == true { "passes" } else { "does not pass" }
         );
     }
     Ok(())
