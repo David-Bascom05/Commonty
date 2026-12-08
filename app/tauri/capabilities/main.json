@@ -26,6 +26,7 @@
     "allow-git",
     "allow-scan-code",
     "allow-org",
-    "allow-agent"
+    "allow-agent",
+    "allow-photos"
   ]
 }

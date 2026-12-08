@@ -462,6 +462,7 @@ impl Device {
         inner.locked(why);
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
+        crate::photos::forget(self);
         self.locking.fetch_sub(1, Ordering::SeqCst);
     }
 

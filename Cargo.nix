@@ -333,6 +333,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-render" = rec {
+      packageId = "commonty-photos-render";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-render";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-photos-store" = rec {
+      packageId = "commonty-photos-store";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-store";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -2614,6 +2634,7 @@ rec {
           "nightly_portable_simd" = [ "rustversion" ];
           "rustversion" = [ "dep:rustversion" ];
         };
+        resolvedDefaultFeatures = [ "extern_crate_alloc" ];
       };
       "byteorder" = rec {
         crateName = "byteorder";
@@ -2623,6 +2644,17 @@ rec {
         authors = [
           "Andrew Gallant <jamslam@gmail.com>"
         ];
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "byteorder-lite" = rec {
+        crateName = "byteorder-lite";
+        version = "0.1.0";
+        edition = "2021";
+        sha256 = "15alafmz4b9az56z6x7glcbcb6a8bfgyd109qc3bvx07zx4fj7wg";
+        libName = "byteorder_lite";
         features = {
           "default" = [ "std" ];
         };
@@ -3478,6 +3510,16 @@ rec {
         ];
 
       };
+      "color_quant" = rec {
+        crateName = "color_quant";
+        version = "1.1.0";
+        edition = "2015";
+        sha256 = "12q1n427h2bbmmm1mnglr57jaz2dj9apk0plcxw7nwqiai7qjyrx";
+        authors = [
+          "nwin <nwin@users.noreply.github.com>"
+        ];
+
+      };
       "colorchoice" = rec {
         crateName = "colorchoice";
         version = "1.0.6";
@@ -4100,6 +4142,14 @@ rec {
             packageId = "commonty-mail-box";
           }
           {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-store";
+            packageId = "commonty-photos-store";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -4245,6 +4295,12 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
           }
           {
             name = "minisign";
@@ -5542,6 +5598,105 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-photos-render" = rec {
+        crateName = "commonty-photos-render";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/render; };
+        libName = "commonty_photos_render";
+        dependencies = [
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "fast_image_resize";
+            packageId = "fast_image_resize";
+          }
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" "webp" "gif" ];
+          }
+          {
+            name = "jpeg-encoder";
+            packageId = "jpeg-encoder";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" "png" ];
+          }
+          {
+            name = "jpeg-encoder";
+            packageId = "jpeg-encoder";
+          }
+        ];
+
+      };
+      "commonty-photos-store" = rec {
+        crateName = "commonty-photos-store";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/store; };
+        libName = "commonty_photos_store";
+        dependencies = [
+          {
+            name = "commonty-photos-codecs";
+            packageId = "commonty-photos-codecs";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-render";
+            packageId = "commonty-photos-render";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
+            name = "jpeg-encoder";
+            packageId = "jpeg-encoder";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -7987,6 +8142,27 @@ rec {
         ];
 
       };
+      "document-features" = rec {
+        crateName = "document-features";
+        version = "0.2.12";
+        edition = "2018";
+        sha256 = "0qcgpialq3zgvjmsvar9n6v10rfbv6mk6ajl46dd4pj5hn3aif6l";
+        procMacro = true;
+        libName = "document_features";
+        libPath = "lib.rs";
+        authors = [
+          "Slint Developers <info@slint.dev>"
+        ];
+        dependencies = [
+          {
+            name = "litrs";
+            packageId = "litrs";
+          }
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
       "dom_query" = rec {
         crateName = "dom_query";
         version = "0.30.0";
@@ -8812,6 +8988,46 @@ rec {
           "variable-lookbehinds" = [ "regex-automata/dfa-search" ];
         };
         resolvedDefaultFeatures = [ "default" "perf" "std" "unicode" "variable-lookbehinds" ];
+      };
+      "fast_image_resize" = rec {
+        crateName = "fast_image_resize";
+        version = "6.2.0";
+        edition = "2021";
+        sha256 = "04dmfhmgmn6lbd1lim3rrf2k580g2xwnag4ppw70x65ccswgcmph";
+        authors = [
+          "Kirill Kuzminykh <cykooz@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "document-features";
+            packageId = "document-features";
+            optional = true;
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "bytemuck" = [ "dep:bytemuck" ];
+          "default" = [ "std" ];
+          "for_testing" = [ "std" "image" "image/png" "bytemuck" ];
+          "image" = [ "std" "dep:image" "dep:bytemuck" ];
+          "no_std" = [ "num-traits/libm" "dep:cpufeatures" ];
+          "rayon" = [ "std" "dep:rayon" "resize/rayon" ];
+          "std" = [ "thiserror/std" "num-traits/std" "dep:document-features" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "fastcdc" = rec {
         crateName = "fastcdc";
@@ -10059,6 +10275,31 @@ rec {
         features = {
           "zeroize" = [ "polyval/zeroize" "dep:zeroize" ];
         };
+      };
+      "gif" = rec {
+        crateName = "gif";
+        version = "0.14.2";
+        edition = "2021";
+        sha256 = "0n81js7vlb9bwrjb765sicza3k0vrihjddrgm2mvpbfr272gr37f";
+        authors = [
+          "The image-rs Developers"
+        ];
+        dependencies = [
+          {
+            name = "color_quant";
+            packageId = "color_quant";
+            optional = true;
+          }
+          {
+            name = "weezl";
+            packageId = "weezl";
+          }
+        ];
+        features = {
+          "color_quant" = [ "dep:color_quant" ];
+          "default" = [ "raii_no_panic" "std" "color_quant" ];
+        };
+        resolvedDefaultFeatures = [ "color_quant" "default" "raii_no_panic" "std" ];
       };
       "gio" = rec {
         crateName = "gio";
@@ -15209,6 +15450,103 @@ rec {
         };
         resolvedDefaultFeatures = [ "compiled_data" ];
       };
+      "image" = rec {
+        crateName = "image";
+        version = "0.25.10";
+        edition = "2021";
+        sha256 = "0131b9fsd5grxf3lchfs2ci0rg8ga2mh1ygai7k2zh1k8cwq1aw5";
+        authors = [
+          "The image-rs Developers"
+        ];
+        dependencies = [
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+            features = [ "extern_crate_alloc" ];
+          }
+          {
+            name = "byteorder-lite";
+            packageId = "byteorder-lite";
+          }
+          {
+            name = "color_quant";
+            packageId = "color_quant";
+            optional = true;
+          }
+          {
+            name = "gif";
+            packageId = "gif";
+            optional = true;
+          }
+          {
+            name = "image-webp";
+            packageId = "image-webp";
+            optional = true;
+          }
+          {
+            name = "moxcms";
+            packageId = "moxcms";
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+          }
+          {
+            name = "png";
+            packageId = "png";
+            optional = true;
+          }
+          {
+            name = "zune-core";
+            packageId = "zune-core";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zune-jpeg";
+            packageId = "zune-jpeg";
+            optional = true;
+          }
+        ];
+        features = {
+          "avif" = [ "dep:ravif" "dep:rgb" ];
+          "avif-native" = [ "dep:mp4parse" "dep:dav1d" ];
+          "color_quant" = [ "dep:color_quant" ];
+          "default" = [ "rayon" "default-formats" ];
+          "default-formats" = [ "avif" "bmp" "dds" "exr" "ff" "gif" "hdr" "ico" "jpeg" "png" "pnm" "qoi" "tga" "tiff" "webp" ];
+          "exr" = [ "dep:exr" ];
+          "gif" = [ "dep:gif" "dep:color_quant" ];
+          "ico" = [ "bmp" "png" ];
+          "jpeg" = [ "dep:zune-core" "dep:zune-jpeg" ];
+          "nasm" = [ "ravif?/asm" ];
+          "png" = [ "dep:png" ];
+          "qoi" = [ "dep:qoi" ];
+          "rayon" = [ "dep:rayon" "ravif?/threading" "exr?/rayon" ];
+          "serde" = [ "dep:serde" ];
+          "tiff" = [ "dep:tiff" ];
+          "webp" = [ "dep:image-webp" ];
+        };
+        resolvedDefaultFeatures = [ "gif" "jpeg" "png" "webp" ];
+      };
+      "image-webp" = rec {
+        crateName = "image-webp";
+        version = "0.2.5";
+        edition = "2021";
+        sha256 = "0zswxdh5s3f0qr9v6lrwg822rwc8l9clj5k2mkp0d5zbycqji3bw";
+        libName = "image_webp";
+        dependencies = [
+          {
+            name = "byteorder-lite";
+            packageId = "byteorder-lite";
+          }
+          {
+            name = "quick-error";
+            packageId = "quick-error 2.0.1";
+          }
+        ];
+        features = {
+        };
+      };
       "indexmap 1.9.3" = rec {
         crateName = "indexmap";
         version = "1.9.3";
@@ -16102,6 +16440,21 @@ rec {
         ];
 
       };
+      "jpeg-encoder" = rec {
+        crateName = "jpeg-encoder";
+        version = "0.7.1";
+        edition = "2024";
+        sha256 = "19k7jkkw5fv0vmd8cgvgr3w276p6nn986aczdcawlzkgp1s0adx0";
+        libName = "jpeg_encoder";
+        authors = [
+          "Volker Ströbel <volkerstroebel@mysurdity.de>"
+        ];
+        features = {
+          "default" = [ "std" ];
+          "simd" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
       "js-sys" = rec {
         crateName = "js-sys";
         version = "0.3.98";
@@ -16325,9 +16678,9 @@ rec {
       };
       "lepton_jpeg" = rec {
         crateName = "lepton_jpeg";
-        version = "0.5.9";
+        version = "0.5.8";
         edition = "2024";
-        sha256 = "1aiwsc2ab6b76llqihxa2x9ylvidd0ird0cd5v31w5cnklh3n039";
+        sha256 = "0vp4ccl5zn93kp3s8cz14r0g6fcxnaqgzny7sv5g8a7ml0pk232l";
         authors = [
           "Kristof Roomp <kristofr@microsoft.com>"
         ];
@@ -17209,6 +17562,20 @@ rec {
           "yoke" = [ "dep:yoke" ];
         };
       };
+      "litrs" = rec {
+        crateName = "litrs";
+        version = "1.1.0";
+        edition = "2021";
+        sha256 = "0xc15nqb4hw0k9m0m4bdm55cj6gynbr7jrg6msgm5kj7isbi9dh2";
+        authors = [
+          "Lukas Kalbertodt <lukas.kalbertodt@gmail.com>"
+        ];
+        features = {
+          "check_suffix" = [ "unicode-xid" ];
+          "proc-macro2" = [ "dep:proc-macro2" ];
+          "unicode-xid" = [ "dep:unicode-xid" ];
+        };
+      };
       "lock_api 0.4.14" = rec {
         crateName = "lock_api";
         version = "0.4.14";
@@ -17644,6 +18011,45 @@ rec {
           "os-ext" = [ "os-poll" "windows-sys/Win32_System_Pipes" "windows-sys/Win32_Security" ];
         };
         resolvedDefaultFeatures = [ "net" "os-ext" "os-poll" ];
+      };
+      "moxcms" = rec {
+        crateName = "moxcms";
+        version = "0.8.1";
+        edition = "2024";
+        sha256 = "0jz4fd5f7pdn1rngqc96lxriqjkym1lswdhdbjr037s8p9ac31dv";
+        authors = [
+          "Radzivon Bartoshyk"
+        ];
+        dependencies = [
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+          }
+          {
+            name = "pxfm";
+            packageId = "pxfm";
+          }
+        ];
+        features = {
+          "any_to_any" = [ "lut" ];
+          "avx512_shaper_fixed_point_paths" = [ "avx512" ];
+          "avx512_shaper_optimized_paths" = [ "avx512" ];
+          "avx_luts" = [ "lut" "avx" ];
+          "avx_shaper_fixed_point_paths" = [ "avx" ];
+          "avx_shaper_optimized_paths" = [ "avx" ];
+          "avx_shaper_paths" = [ "avx" ];
+          "default" = [ "avx_shaper_paths" "sse_shaper_paths" "neon_shaper_paths" "avx_shaper_fixed_point_paths" "avx_luts" "sse_shaper_fixed_point_paths" "sse_luts" "neon_shaper_fixed_point_paths" "neon_luts" "lut" ];
+          "neon_luts" = [ "lut" "neon" ];
+          "neon_shaper_fixed_point_paths" = [ "neon" ];
+          "neon_shaper_optimized_paths" = [ "neon" ];
+          "neon_shaper_paths" = [ "neon" ];
+          "options" = [ "lut" ];
+          "sse_luts" = [ "lut" "sse" ];
+          "sse_shaper_fixed_point_paths" = [ "sse" ];
+          "sse_shaper_optimized_paths" = [ "sse" ];
+          "sse_shaper_paths" = [ "sse" ];
+        };
+        resolvedDefaultFeatures = [ "avx" "avx_luts" "avx_shaper_fixed_point_paths" "avx_shaper_paths" "default" "lut" "neon" "neon_luts" "neon_shaper_fixed_point_paths" "neon_shaper_paths" "sse" "sse_luts" "sse_shaper_fixed_point_paths" "sse_shaper_paths" ];
       };
       "muda" = rec {
         crateName = "muda";
@@ -22858,6 +23264,16 @@ rec {
         };
         resolvedDefaultFeatures = [ "bit-set" "default" "fork" "regex-syntax" "rusty-fork" "std" "tempfile" "timeout" ];
       };
+      "pxfm" = rec {
+        crateName = "pxfm";
+        version = "0.1.30";
+        edition = "2024";
+        sha256 = "1slrnbxd0nc96sny6x50ss1sm9ci0gig0fp1w8mw0pkgm5prapfm";
+        authors = [
+          "Radzivon Bartoshyk"
+        ];
+
+      };
       "qrcode" = rec {
         crateName = "qrcode";
         version = "0.14.1";
@@ -22872,11 +23288,23 @@ rec {
           "image" = [ "dep:image" ];
         };
       };
-      "quick-error" = rec {
+      "quick-error 1.2.3" = rec {
         crateName = "quick-error";
         version = "1.2.3";
         edition = "2015";
         sha256 = "1q6za3v78hsspisc197bg3g7rpc989qycy8ypr8ap8igv10ikl51";
+        libName = "quick_error";
+        authors = [
+          "Paul Colomiets <paul@colomiets.name>"
+          "Colin Kiegel <kiegel@gmx.de>"
+        ];
+
+      };
+      "quick-error 2.0.1" = rec {
+        crateName = "quick-error";
+        version = "2.0.1";
+        edition = "2018";
+        sha256 = "18z6r2rcjvvf8cn92xjhm2qc3jpd1ljvcbf12zv0k9p565gmb4x9";
         libName = "quick_error";
         authors = [
           "Paul Colomiets <paul@colomiets.name>"
@@ -24705,7 +25133,7 @@ rec {
           }
           {
             name = "quick-error";
-            packageId = "quick-error";
+            packageId = "quick-error 1.2.3";
           }
           {
             name = "tempfile";
@@ -24738,9 +25166,9 @@ rec {
       };
       "safe_arch" = rec {
         crateName = "safe_arch";
-        version = "1.2.0";
-        edition = "2024";
-        sha256 = "0przxg40043xxwgfgzx5qpx882x4q6qb07x6kjryrrkmb2hyzij2";
+        version = "0.9.3";
+        edition = "2018";
+        sha256 = "1pfz0zib1xrfzklksan08hyw9spi9h3z40zsf1vpbzi9bk41d5b2";
         authors = [
           "Lokathor <zefria@gmail.com>"
         ];
@@ -29462,9 +29890,9 @@ rec {
       };
       "thread-priority" = rec {
         crateName = "thread-priority";
-        version = "3.1.1";
-        edition = "2024";
-        sha256 = "0zxnaphzlam4vbpdrqfr03v185dgk0s68lmjdd812ldy954q6bld";
+        version = "1.2.0";
+        edition = "2021";
+        sha256 = "1x9byxzv6n6qplkdfkw40xi6wfwisjklx8qkajn63bix0pbpbq6g";
         libName = "thread_priority";
         authors = [
           "Victor Polevoy <fx@thefx.co>"
@@ -29502,10 +29930,10 @@ rec {
             packageId = "rustversion";
           }
           {
-            name = "windows";
-            packageId = "windows";
+            name = "winapi";
+            packageId = "winapi";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32" "Win32_System" "Win32_System_Threading" "Win32_System_WindowsProgramming" ];
+            features = [ "errhandlingapi" "processthreadsapi" "winnt" "minwindef" "winbase" ];
           }
         ];
 
@@ -32680,11 +33108,28 @@ rec {
         ];
 
       };
+      "weezl" = rec {
+        crateName = "weezl";
+        version = "0.1.12";
+        edition = "2018";
+        crateBin = [];
+        sha256 = "122a1dhha6cib5az4ihcqlh60ns2bi6rskdv875p94lbvj6wk2m2";
+        authors = [
+          "The image-rs Developers"
+        ];
+        features = {
+          "async" = [ "futures" "std" ];
+          "default" = [ "std" ];
+          "futures" = [ "dep:futures" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
       "wide" = rec {
         crateName = "wide";
-        version = "1.7.1";
-        edition = "2024";
-        sha256 = "0kycv850zdsmjcg5ps6w25h04vad6axpvl5q1h8wxvf8qfcsq86r";
+        version = "0.8.3";
+        edition = "2018";
+        sha256 = "1277lyj1q3sb3gf1fg7ys430xaq9xb0gdz4fqi4n2y744s6r1jhk";
         authors = [
           "Lokathor <zefria@gmail.com>"
         ];
@@ -32696,19 +33141,12 @@ rec {
           {
             name = "safe_arch";
             packageId = "safe_arch";
-            target = { target, features }: ("x86" == target."arch" or null);
-            features = [ "bytemuck" ];
-          }
-          {
-            name = "safe_arch";
-            packageId = "safe_arch";
-            target = { target, features }: ("x86_64" == target."arch" or null);
             features = [ "bytemuck" ];
           }
         ];
         features = {
           "default" = [ "std" ];
-          "serde" = [ "dep:serde_core" ];
+          "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
@@ -36782,6 +37220,40 @@ rec {
           "rust-backend" = [ "dep:libzstd-rs-sys" ];
         };
         resolvedDefaultFeatures = [ "std" ];
+      };
+      "zune-core" = rec {
+        crateName = "zune-core";
+        version = "0.5.4";
+        edition = "2021";
+        sha256 = "065cmk640gqh6wvaqqgfskg9a55byf58kg05n1bb877l8vhmx9n1";
+        libName = "zune_core";
+        features = {
+          "log" = [ "dep:log" ];
+          "serde" = [ "dep:serde" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "zune-jpeg" = rec {
+        crateName = "zune-jpeg";
+        version = "0.5.15";
+        edition = "2021";
+        sha256 = "15kjpn6pywxlwb8w5irfd68x31wi3mb4y1da8bqh7havh5drvg17";
+        libName = "zune_jpeg";
+        authors = [
+          "caleb <etemesicaleb@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "zune-core";
+            packageId = "zune-core";
+          }
+        ];
+        features = {
+          "default" = [ "x86" "neon" "std" ];
+          "log" = [ "zune-core/log" ];
+          "std" = [ "zune-core/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "neon" "std" "x86" ];
       };
       "zvariant" = rec {
         crateName = "zvariant";

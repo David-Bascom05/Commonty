@@ -1,0 +1,15 @@
+//! Photos on a device (docs/design/photos.md). The library lives in the
+//! account's storage under "photos/"; this device keeps a sealed copy of it
+//! and of the renditions on its own disk, and the ones near the screen in
+//! memory, so browsing never waits on the network (Browsing).
+//!
+//! In storage:
+//!   photos/lib/<month>     that month's entries (library::Item, JSON)
+//!   photos/albums          albums and the Trash setting (JSON)
+//!   photos/o/<content>     an original in its kept form (kept.rs)
+//!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
+//!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
+pub mod cache;
+pub mod library;
+
+pub use library::{Added, Blobs, Photos};

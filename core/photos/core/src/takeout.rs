@@ -52,7 +52,7 @@ pub fn parse(json: &[u8]) -> Option<Sidecar> {
 
 /// The sidecar for each media file, by path: the JSON beside it under any
 /// of the names Takeout gives it.
-pub fn pair<'a>(paths: &'a [String]) -> BTreeMap<&'a str, &'a str> {
+pub fn pair(paths: &[String]) -> BTreeMap<&str, &str> {
     let jsons: BTreeMap<&str, &str> = paths.iter().filter(|p| p.ends_with(".json")).map(|p| (p.as_str(), p.as_str())).collect();
     let mut out = BTreeMap::new();
     for media in paths.iter().filter(|p| !p.ends_with(".json")) {

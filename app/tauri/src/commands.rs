@@ -327,3 +327,38 @@ pub fn agent(
         }
     }
 }
+
+/// Photos (docs/design/photos.md): the library, its views and changes;
+/// pictures come by the `photo:` scheme, not through here
+#[tauri::command(async)]
+pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        // the person picks files in the system's dialog, here: the window
+        // never names a file to read
+        #[cfg(not(target_os = "android"))]
+        Some("add") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
+            let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
+            let files = paths.iter().map(|p| {
+                let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+                let modified = std::fs::metadata(p).and_then(|m| m.modified()).ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+                Ok((p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), bytes, modified))
+            }).collect::<Result<Vec<_>, String>>()?;
+            device.photos_add(files)
+        }
+        #[cfg(target_os = "android")]
+        Some("add") => {
+            let _ = &app;
+            device.photos_unlocked()?;
+            let files = crate::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
+            device.photos_add(files)
+        }
+        // the hidden folder opens with the device's own check (photos.md)
+        Some("openHidden") => device.photos_open_hidden(&pin),
+        _ => device.photos(&action),
+    }
+}

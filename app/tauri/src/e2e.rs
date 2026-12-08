@@ -434,3 +434,83 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     kiosk.save_locked("recovery-upload.txt", b"local only").unwrap();
     assert!(kiosk.view("recovery-upload.txt").is_err());
 }
+
+// Photos in the app (photos.rs): files come only from the person's own pick,
+// nothing answers while locked, and the hidden folder asks the device again
+#[test]
+fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+
+    // pictures the person picked (the dialog stands aside in a test)
+    let jpeg = |shade: u8| {
+        let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, shade]));
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut out).encode_image(&img).unwrap();
+        out
+    };
+    let added = laptop.photos_add(vec![("beach.jpg".into(), jpeg(60), 1_700_000_000), ("secret.jpg".into(), jpeg(200), 1_700_000_100)]).unwrap();
+    let (id, secret) = (added[0]["id"].as_str().unwrap().to_string(), added[1]["id"].as_str().unwrap().to_string());
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
+    assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
+    let (bytes, keep) = pic("g", &id).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]) && keep);
+    assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
+    // the window cannot name a file to read
+    assert!(ask(serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
+
+    // Hidden: with it closed, every action is walked and nothing of the
+    // hidden photo leaks: no id, no count, no byte
+    ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();
+    ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [id, secret] })).unwrap();
+    ask(serde_json::json!({ "do": "hide", "id": secret, "on": true })).unwrap();
+    let leaks = |v: &serde_json::Value| v.to_string().contains(&secret);
+    for view in ["timeline", "favourites", "trash"] {
+        let s = ask(serde_json::json!({ "do": "summary", "view": view })).unwrap();
+        assert!(!leaks(&s));
+        for m in s.as_array().unwrap() {
+            assert!(!leaks(&ask(serde_json::json!({ "do": "month", "view": view, "month": m["month"] })).unwrap()));
+        }
+    }
+    assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
+    assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
+    let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
+    assert!(!leaks(&albums) && albums[0]["count"] == 1);
+    for action in ["details", "favourite", "hide", "trash", "restore", "caption"] {
+        assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
+    }
+    assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
+    assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
+    assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
+    for size in ["g", "g2", "s"] { assert!(pic(size, &secret).is_err()); }
+    // open: there, never kept by the window's cache; Empty Trash with it in
+    // Trash asks for Hidden too
+    assert!(laptop.photos_open_hidden(&Some(Zeroizing::new("000000".into()))).is_err());
+    laptop.photos_open_hidden(&pin()).unwrap();
+    let (_, keep) = pic("s", &secret).unwrap();
+    assert!(!keep, "a hidden picture is no-store");
+    ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
+    laptop.lock(Why::Asked);
+    assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
+    assert!(pic("g", &id).is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");
+    let fresh = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    assert_ne!(fresh, token, "a lock changes every picture's address");
+    assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());
+}

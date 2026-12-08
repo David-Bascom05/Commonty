@@ -8,4 +8,5 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-photos-core = { path = "../core" }
-lepton_jpeg = { version = "0.5", default-features = false }
+# 0.5.9 asks a newer rustc than nixpkgs has
+lepton_jpeg = { version = "=0.5.8", default-features = false }

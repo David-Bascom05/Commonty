@@ -1,0 +1,93 @@
+//! Renditions made on the device at upload (photos.md, Browsing): the grid's
+//! square tile at 1x and 2x and the screen's picture, each the real image at
+//! the size it is shown, turned upright by its EXIF orientation. Raw files
+//! use their camera's embedded preview. Decoding and resizing use SIMD
+//! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
+use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size};
+use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
+use image::{DynamicImage, ImageReader, RgbImage};
+use std::io::Cursor;
+
+pub struct Renditions {
+    pub grid: Vec<u8>,
+    pub grid2x: Vec<u8>,
+    pub screen: Vec<u8>,
+    // the upright picture's size, as shot (or as its preview, for raw)
+    pub width: u32,
+    pub height: u32,
+}
+
+// the most pixels decoded: a crafted file cannot ask for gigabytes
+const MOST_PIXELS: u64 = 200_000_000;
+
+fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
+    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MOST_PIXELS * 4);
+    r.limits(limits);
+    let (w, h) = r.into_dimensions().map_err(|e| e.to_string())?;
+    if u64::from(w) * u64::from(h) > MOST_PIXELS { return Err("a picture too large to show".into()); }
+    let mut r = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MOST_PIXELS * 4);
+    r.limits(limits);
+    r.decode().map_err(|e| e.to_string())
+}
+
+fn upright(img: DynamicImage, orientation: u16) -> DynamicImage {
+    match orientation {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
+    }
+}
+
+fn resize(src: &RgbImage, w: u32, h: u32, crop: Option<(f64, f64, f64, f64)>) -> Result<RgbImage, String> {
+    let mut dst = Image::new(w, h, PixelType::U8x3);
+    let mut opts = ResizeOptions::new();
+    if let Some((l, t, cw, ch)) = crop { opts = opts.crop(l, t, cw, ch); }
+    let view = ImageRef::new(src.width(), src.height(), src.as_raw(), PixelType::U8x3).map_err(|e| e.to_string())?;
+    Resizer::new().resize(&view, &mut dst, &opts).map_err(|e| e.to_string())?;
+    RgbImage::from_raw(w, h, dst.into_vec()).ok_or_else(|| "resize".to_string())
+}
+
+fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let enc = jpeg_encoder::Encoder::new(&mut out, quality);
+    enc.encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The renditions of a photo, or an error for a file that is not one this
+/// device can draw (a video, HEIC): the caller keeps the original anyway.
+pub fn make(original: &[u8]) -> Result<Renditions, String> {
+    let kind = kept::sniff(original);
+    let details = exif::read(original);
+    let source: &[u8] = match kind {
+        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => original,
+        Kind::RawTiff => exif::raw_preview(original).ok_or("a raw file without a preview")?,
+        _ => return Err("not a picture this device draws".into()),
+    };
+    let orientation = details.orientation.or_else(|| exif::read(source).orientation).unwrap_or(1);
+    let img = upright(decode(source)?, orientation).into_rgb8();
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 { return Err("an empty picture".into()); }
+    let long = Size::Screen.pixels();
+    let screen = if w.max(h) > long {
+        let (sw, sh) = if w >= h { (long, (u64::from(h) * u64::from(long) / u64::from(w)).max(1) as u32) } else { ((u64::from(w) * u64::from(long) / u64::from(h)).max(1) as u32, long) };
+        resize(&img, sw, sh, None)?
+    } else { img };
+    // the grid's square, from the screen's picture: its middle
+    let side = screen.width().min(screen.height());
+    let crop = Some((f64::from((screen.width() - side) / 2), f64::from((screen.height() - side) / 2), f64::from(side), f64::from(side)));
+    let g2 = Size::Grid2x.pixels().min(side);
+    let grid2x = resize(&screen, g2, g2, crop)?;
+    let g = Size::Grid.pixels().min(side);
+    let grid = resize(&grid2x, g, g, None)?;
+    Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, width: w, height: h })
+}

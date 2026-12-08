@@ -40,7 +40,10 @@ pub fn build(thumbs: &[([u8; 32], &[u8])]) -> Vec<u8> {
 }
 
 /// A pack's table: each thumbnail's entry id and its bytes' place in the pack.
-pub fn table(pack: &[u8]) -> Result<Vec<([u8; 32], std::ops::Range<usize>)>, String> {
+/// Each thumbnail's entry id and where its bytes are in the pack.
+pub type Table = Vec<([u8; 32], std::ops::Range<usize>)>;
+
+pub fn table(pack: &[u8]) -> Result<Table, String> {
     if pack.get(..4) != Some(MAGIC) { return Err("not a thumbnail pack".into()); }
     let n = u32::from_be_bytes(pack.get(4..8).ok_or("short")?.try_into().map_err(|_| "short")?) as usize;
     let body = 8usize.checked_add(n.checked_mul(ROW).ok_or("too many")?).ok_or("too many")?;

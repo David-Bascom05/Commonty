@@ -13,6 +13,7 @@ mod git;
 mod gitworld;
 mod mail;
 mod org;
+mod photos;
 mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only
@@ -79,6 +80,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::org,
+        commands::photos,
         commands::agent,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -157,7 +159,27 @@ pub fn run() {
     // capability grants the window their commands
     let builder = background::plugins(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        // pictures for Photos' <img>, from memory or this device's sealed
+        // copy, off the window's thread (photos.rs)
+        .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
+            let handle = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            std::thread::spawn(move || {
+                let device = handle.state::<Device>();
+                let answer = match device.photo_bytes(&path) {
+                    Ok((bytes, keep)) => tauri::http::Response::builder()
+                        .header("content-type", "image/jpeg")
+                        // a picture's address is a random id under this
+                        // opening's token and never changes; hidden ones are
+                        // never kept
+                        .header("cache-control", if keep { "private, max-age=31536000, immutable" } else { "no-store" })
+                        .body(bytes),
+                    Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
+                };
+                if let Ok(a) = answer { responder.respond(a); }
+            });
+        });
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder

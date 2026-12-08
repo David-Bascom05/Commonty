@@ -19,10 +19,12 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-photos-core" "commonty-photos-codecs" ]
+    lib.getAttrs [ "commonty-photos-core" "commonty-photos-codecs" "commonty-photos-render" "commonty-photos-store" ]
       (rust.workspace {
         commonty-photos-core = crate ./core [ ./core/tests ];
         commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
+        commonty-photos-render = crate ./render [ ./render/tests ];
+        commonty-photos-store = crate ./store [ ];
       }).workspaceMembers;
 in
 if runTests then

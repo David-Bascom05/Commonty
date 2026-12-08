@@ -44,6 +44,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # the join code as a QR code, drawn by the window
 qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-photos-core = { path = "../../core/photos/core" }
+commonty-photos-store = { path = "../../core/photos/store" }
 # Git: the member's repositories mirrored from storage and read for the
 # window (core/git/remote, `commonty_git::app`)
 commonty-git = { path = "../../core/git/remote" }
@@ -107,6 +109,7 @@ objc2-foundation = { version = "0.3", features = [
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
 
 [dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
 # test release keys, made in each test: the real key stays offline
 minisign = "0.7"
