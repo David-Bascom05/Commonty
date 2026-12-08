@@ -603,7 +603,9 @@ impl Device {
         };
         let why = inner.lock.tick(now());
         inner.locked(why);
-        let s = (inner.lock.is_unlocked() && inner.client.is_some()).then(|| inner.lock.epoch());
+        // the client out on the network (after an unlock, a sync) is still
+        // this sitting's: a program's call waits for it, it is not locked out
+        let s = (inner.lock.is_unlocked() && (inner.client.is_some() || inner.away)).then(|| inner.lock.epoch());
         if self.locking.load(Ordering::SeqCst) > 0 {
             return None;
         }
@@ -1010,6 +1012,9 @@ mod tests {
         let t = Instant::now();
         assert!(d.status().unlocked);
         assert!(t.elapsed() < Duration::from_millis(100), "the status waited {:?}", t.elapsed());
+        // and the sitting is current: a program's call (Developer settings)
+        // goes on, waiting for the client, never told the app is locked
+        assert!(d.session().is_some(), "a sitting with its client away was taken as locked");
         assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
         behind.join().unwrap();
         assert!(d.status().unlocked);
