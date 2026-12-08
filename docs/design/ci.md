@@ -197,11 +197,19 @@ Decided 2026-12-07 (David):
   policy for GitHub carries over, and swaps it at the cloud for a credential
   that lasts the job. No long-lived deploy keys needed.
 - Three modes, in Git settings:
-  - Broker (the default): a step that uses a secret runs on the owner's
-    hardware, and the secret never leaves it. The rest of the job runs where
-    it was placed.
+  - Broker (the default): a job that uses a secret runs whole on the
+    owner's hardware, and the secret never leaves it; the workflow's jobs
+    without secrets run where they are placed. Per job, not per step
+    (David's decision, 2026-12-08): handing one step to the owner's hardware
+    in the middle of a job placed elsewhere would run the secret with what
+    the stranger's box made (the workspace, its builds and scripts), so the
+    untrusted box would choose the code that runs with the secret, and
+    whatever that step wrote would go back to it. Proved as proof 2
+    (`brokered_home`), and the executor admits brokered material only on
+    the owner's hardware (`broker_material_home`).
   - Owner's hardware: any job that uses a secret runs entirely on the
-    owner's hardware.
+    owner's hardware. With the broker per job this places jobs as the broker
+    does.
   - No restrictions: secrets go wherever the job runs, strangers' boxes
     included. Clearly warned, every time it is turned on.
 - Secrets are kept encrypted in storage, opened only on the owner's
@@ -617,7 +625,8 @@ Built (`core/ci`, `os/services/ci`):
   `ci-vm-ubuntu` runs the VM test's job in it, checking the tools are there
   (that job has 1.25 GiB, too little for the cloud CLIs). Left
   out: `p7zip-rar` (multiverse, non-free). None of the three is carried by
-  a box yet. Proof 9 is proved (`check_needs_assignment`), and 10
+  a box yet. Proof 2 is proved (`brokered_home`, and `broker_material_home` for the
+  executor's check), 9 (`check_needs_assignment`), and 10
   (`pin_moves_visibly`, `pin_never_dropped`, on `commonty_ci_core::pins`); 7 rests on the proved
   `publish_protected_cache`, and only a pull request's own
   `refs/pull/<n>/head` takes a pull request's (or fork's) cache.
@@ -688,7 +697,3 @@ Not yet:
   (the store below is the device's side); uploading release files from the
   app's page (the `commonty git release` command does); packages (the
   registries' protocols).
-- The broker: handing a step that needs a secret to the owner's hardware in
-  the middle of a job placed elsewhere. Until it exists a brokered job runs
-  whole on the owner's hardware (`brokered_home`): the secret still never
-  leaves it.
