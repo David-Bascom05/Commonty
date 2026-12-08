@@ -183,6 +183,11 @@ fn checks_and_where_they_ran() {
     pull.checks[0].authors_machine = false;
     p.pull = Some(pull.clone());
     assert!(allowed(&check(&rules, &p)));
+    // another run of the same name that failed blocks it too
+    pull.checks.push(CheckRun { name: b"test".to_vec(), workflow: b"other.yml".to_vec(), passed: false, authors_machine: false });
+    p.pull = Some(pull.clone());
+    assert!(!allowed(&check(&rules, &p)));
+    pull.checks.pop();
     pull.up_to_date = false;
     p.pull = Some(pull);
     assert!(!allowed(&check(&rules, &p)));

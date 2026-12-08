@@ -678,7 +678,9 @@ pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken> {
                 Rule::Checks { names, strict, elsewhere } if !p.deleted => {
                     let checks = p.pull.as_ref().map(|pr| pr.checks.as_slice()).unwrap_or(&[]);
                     for n in names {
-                        let ok = checks.iter().any(|c| c.name == *n && c.passed && !(*elsewhere && c.authors_machine));
+                        // every run of that name passes, and there is one
+                        let named: Vec<&CheckRun> = checks.iter().filter(|c| c.name == *n).collect();
+                        let ok = !named.is_empty() && named.iter().all(|c| c.passed && !(*elsewhere && c.authors_machine));
                         if !ok {
                             let place = if *elsewhere { " on a machine the author doesn't own" } else { "" };
                             broke(R_CHECKS, format!("the check \"{}\" must pass{place}", short(n)));

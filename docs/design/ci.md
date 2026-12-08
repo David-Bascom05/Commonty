@@ -385,7 +385,12 @@ Decided 2026-12-07 (David):
   `CheckRun`: name, workflow, passed, authors_machine).
 - Branch protection reads the checks held for the pull request's newest
   head commit (`commonty_git::checks::Held`, on the device and on the box
-  alike: both signatures hold, the assigner one of the owner's devices);
+  alike: both signatures hold, the assigner one of the owner's devices),
+  only when the push lands exactly what they checked (the head, or a merge
+  or squash with the head's tree on the head or the base), and only runs of
+  workflow files the base branch has as it has them, so a pull request
+  cannot bring its own workflow to stand for a required one
+  (`protect::judged_runs`); every run of a required name must pass;
   `commonty git checks <repo> <commit>` shows them and what the required
   checks read. Who owns each runner is not recorded yet, so a rule asking
   for a machine the author doesn't own is not met by any check (fails

@@ -179,7 +179,7 @@ fn owner_match(pat: &str, path: &str) -> bool {
 // people with Write, judged against its newest revision's change; requests
 // for changes not dismissed; conversations not resolved
 #[allow(clippy::too_many_arguments)]
-pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_to_date: bool, method: collab::Method, stacked: bool, checks: &crate::checks::Held) -> Option<Pull> {
+pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_to_date: bool, method: collab::Method, stacked: bool, checks: Vec<protect::CheckRun>) -> Option<Pull> {
     let t = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull)?;
     let last = t.revisions.last()?;
     let patch_of = |rev: u64| t.revisions.iter().find(|r| r.n == rev).map(|r| r.patch.clone());
@@ -204,8 +204,7 @@ pub fn pull_facts(fold: &Fold, acc: &Access, number: u64, pusher: &[u8; 32], up_
         approvals,
         changes_requested,
         unresolved,
-        // the held checks of its newest revision's head commit
-        checks: checks.runs(&crate::record::hex(&last.head)),
+        checks,
         up_to_date,
         deployed: vec![],
         method,
@@ -346,7 +345,18 @@ pub fn counts(
         let me = prs.iter().find(|p| p.number == rec.protection.pull);
         let stacked = me.is_some_and(|p| commonty_git_core::stack::stacked(&prs, p));
         let method = fold.threads.iter().find(|t| t.number == rec.protection.pull).and_then(|t| t.merged.as_ref()).map(|m| m.method).unwrap_or(collab::Method::Merge);
-        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked, checks) {
+        // the checks of exactly what this push lands (judged_runs)
+        let head = fold
+            .threads
+            .iter()
+            .find(|t| t.number == rec.protection.pull && t.kind == Kind::Pull)
+            .and_then(|t| t.revisions.last())
+            .map(|r| crate::record::hex(&r.head));
+        let runs = match &head {
+            Some(head) => judged_runs(git, &|c| checks.runs(c), head, rec.target.as_deref(), prev_target.as_deref()),
+            None => vec![],
+        };
+        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked, runs) {
             Some(p) => Some(p),
             None => return false,
         }
@@ -354,4 +364,108 @@ pub fn counts(
         None
     };
     tip_passes(git, rules, rec, prev_target.as_deref(), &default_branch, actor, rung, pull, who)
+}
+
+/// The check runs a merging push is judged by: the pull request head's, but
+/// only when the push lands exactly what they checked (the head itself, or a
+/// merge or squash with the head's tree whose first parent is the head or
+/// the base), and only those from workflow files the base branch has, as it
+/// has them (a pull request cannot bring its own workflow to stand for a
+/// required one). Anything else: no runs, so a required check fails closed.
+pub fn judged_runs(
+    git: &Git,
+    runs_of: &dyn Fn(&str) -> Vec<protect::CheckRun>,
+    head: &str,
+    target: Option<&str>,
+    base: Option<&str>,
+) -> Vec<protect::CheckRun> {
+    let (Some(target), Some(base)) = (target, base) else { return vec![] };
+    let at = |spec: String| git.rev_parse(&spec).ok();
+    let lands_head = target == head || {
+        let first_parent = at(format!("{target}^1"));
+        at(format!("{target}^{{tree}}")).is_some()
+            && at(format!("{target}^{{tree}}")) == at(format!("{head}^{{tree}}"))
+            && (first_parent.as_deref() == Some(head) || first_parent.as_deref() == Some(base))
+    };
+    if !lands_head {
+        return vec![];
+    }
+    runs_of(head)
+        .into_iter()
+        .filter(|r| {
+            let w = String::from_utf8_lossy(&r.workflow).into_owned();
+            let on_base = at(format!("{base}:{w}"));
+            on_base.is_some() && on_base == at(format!("{head}:{w}"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod judged {
+    use super::*;
+    use std::path::Path;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Ann").env("GIT_AUTHOR_EMAIL", "ann@example.org")
+            .env("GIT_COMMITTER_NAME", "Ann").env("GIT_COMMITTER_EMAIL", "ann@example.org")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn run(workflow: &str) -> protect::CheckRun {
+        protect::CheckRun { name: b"test".to_vec(), workflow: workflow.as_bytes().to_vec(), passed: true, authors_machine: false }
+    }
+
+    // A required check is judged by the runs of exactly what the push lands,
+    // from workflow files the base branch has as it has them
+    #[test]
+    fn a_push_is_judged_by_its_own_heads_checks_from_the_bases_workflows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let w = tmp.path();
+        std::fs::create_dir_all(w.join(".commonty/workflows")).unwrap();
+        git(w, &["init", "-q", "-b", "main"]);
+        std::fs::write(w.join(".commonty/workflows/ci.yml"), "on: pull_request\njobs: {test: {runs-on: nixos, steps: [{run: make}]}}\n").unwrap();
+        git(w, &["add", "-A"]);
+        git(w, &["commit", "-q", "-m", "base"]);
+        let base = git(w, &["rev-parse", "HEAD"]);
+        git(w, &["checkout", "-q", "-b", "pr"]);
+        std::fs::write(w.join("src.txt"), "change").unwrap();
+        // the pull request brings its own "test" that always passes
+        std::fs::write(w.join(".commonty/workflows/fake.yml"), "on: pull_request\njobs: {test: {runs-on: nixos, steps: [{run: 'true'}]}}\n").unwrap();
+        git(w, &["add", "-A"]);
+        git(w, &["commit", "-q", "-m", "change"]);
+        let head = git(w, &["rev-parse", "HEAD"]);
+        let g = Git::at(&w.join(".git"));
+        let runs = |_: &str| vec![run(".commonty/workflows/ci.yml"), run(".commonty/workflows/fake.yml")];
+        // the head itself: only the base's own workflow's run counts
+        let got = judged_runs(&g, &runs, &head, Some(&head), Some(&base));
+        assert_eq!(got, vec![run(".commonty/workflows/ci.yml")]);
+        // a squash: the head's tree on the base
+        git(w, &["checkout", "-q", "main"]);
+        git(w, &["merge", "-q", "--squash", "pr"]);
+        git(w, &["commit", "-q", "-m", "squashed"]);
+        let squash = git(w, &["rev-parse", "HEAD"]);
+        assert_eq!(judged_runs(&g, &runs, &head, Some(&squash), Some(&base)).len(), 1);
+        // a commit landing something else: nothing counts
+        std::fs::write(w.join("more.txt"), "unchecked").unwrap();
+        git(w, &["add", "-A"]);
+        git(w, &["commit", "-q", "-m", "more"]);
+        let other = git(w, &["rev-parse", "HEAD"]);
+        assert!(judged_runs(&g, &runs, &head, Some(&other), Some(&base)).is_empty());
+        // the pull request changed the base's workflow: its run does not count
+        git(w, &["checkout", "-q", "pr"]);
+        std::fs::write(w.join(".commonty/workflows/ci.yml"), "on: pull_request\njobs: {test: {runs-on: nixos, steps: [{run: 'true'}]}}\n").unwrap();
+        git(w, &["commit", "-q", "-am", "weaken"]);
+        let weakened = git(w, &["rev-parse", "HEAD"]);
+        assert!(judged_runs(&g, &runs, &weakened, Some(&weakened), Some(&base)).is_empty());
+        // no base (a new branch) or nothing landed: nothing counts
+        assert!(judged_runs(&g, &runs, &head, Some(&head), None).is_empty());
+        assert!(judged_runs(&g, &runs, &head, None, Some(&base)).is_empty());
+    }
 }
