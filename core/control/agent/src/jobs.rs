@@ -1,13 +1,32 @@
-//! The box's side of private jobs, each tick of the agent's connection
-//! (docs/design/ci.md, Carrying a private job): the box's CI key published
-//! for its owner, notices taken, jobs started from the store and polled, and
-//! their reports sent. Only a box added to an account takes any.
+//! The box's side of carried jobs, each tick of the agent's connection
+//! (docs/design/ci.md, Carrying a private job, Carrying a public job): the
+//! box's CI key published, notices taken, jobs started from the store and
+//! polled, and their reports sent. Only a box added to an account takes
+//! private jobs; any box the controller places work on takes public ones.
 use commonty_control_agent::{private, v2::{Config, Journal}};
-use commonty_control_worker::jobs::{JobNotice, JobReport};
+use commonty_control_worker::jobs::{JobNotice, JobReport, PublicNotice};
 use ed25519_dalek::{Signer, SigningKey};
 use std::{path::Path, sync::Arc};
 
 const EXECUTOR: &str = "/run/current-system/sw/bin/commonty-ci-executor";
+
+/// `commonty-git-box bundle`, named by the unit (os/services/control)
+struct GitBox(String, String);
+impl private::Bundler for GitBox {
+    fn bundle(&mut self, space: &str, repo: &str, commit: &str, out: &Path) -> Result<(), String> {
+        let o = std::process::Command::new(&self.0)
+            .arg("bundle")
+            .args([self.1.as_str(), space, repo, commit])
+            .arg(out)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&o.stderr).trim().chars().take(400).collect())
+        }
+    }
+}
 
 /// The images this box made ready (`images.json` beside its target key):
 /// SHA-256 to name. Only those whose name is a SHA-256 count
@@ -49,23 +68,41 @@ fn hand_to_storage(config: &Config) {
         .status();
 }
 
+fn soft(r: Result<(), String>) {
+    if let Err(e) = r {
+        eprintln!("public job report: {e}");
+    }
+}
+
 fn report(config: &Config, key: &SigningKey, r: &JobReport) -> Result<(), String> {
     super::enrollment::call(config, "job-report", serde_json::to_string(r).map_err(|e| e.to_string())?, key).map(|_| ())
 }
 
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
-    if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() || journal.owner.is_none() || journal.left {
+    if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() || journal.left {
         return Ok(());
     }
+    let claimed = journal.owner.is_some();
     let running_path = journal_path.with_file_name("private-jobs.json");
     let mut running: Vec<private::Running> = std::fs::read(&running_path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    let public_path = journal_path.with_file_name("public-jobs.json");
+    let mut public_running: Vec<private::PublicRunning> = std::fs::read(&public_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
     let mut exec = super::Installed(EXECUTOR.into());
     publish(config, journal, &journal_path.with_file_name("ci-transport.json"), key, &mut exec)?;
-    let waiting: Vec<JobNotice> =
-        serde_json::from_str(&super::enrollment::call(config, "job-take", "null".into(), key)?).map_err(|e| e.to_string())?;
+    let took: serde_json::Value =
+        serde_json::from_str(&super::enrollment::call(config, "job-take", "\"public\"".into(), key)?).map_err(|e| e.to_string())?;
+    let waiting: Vec<JobNotice> = if claimed {
+        serde_json::from_value(took["private"].clone()).unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let public: Vec<PublicNotice> = serde_json::from_value(took["public"].clone()).unwrap_or_default();
     // what a job may name: an image's hash, or the label of a current one
     let ready: std::collections::BTreeSet<String> = ready_images(&mut exec)
         .into_iter()
@@ -87,6 +124,31 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             }
         }
     }
+    let me = hex::encode(key.verifying_key().to_bytes());
+    let mut bundler = GitBox(
+        std::env::var("COMMONTY_GIT_BOX").unwrap_or_else(|_| "/run/current-system/sw/bin/commonty-git-box".into()),
+        config.storage_dir.clone(),
+    );
+    let work = journal_path.with_file_name("ci-bundles");
+    for notice in public.into_iter().filter(|n| n.box_key == me).take(4) {
+        if public_running.iter().any(|r| r.notice.job == notice.job) {
+            continue;
+        }
+        let now = super::now()?;
+        match store(config, &notice.space)
+            .and_then(|s| private::start_public(&notice, &s, &mut exec, &mut bundler, &work, Some(&ready), now))
+        {
+            Err(e) if e == private::IMAGE_NOT_READY => continue,
+            Ok(r) => {
+                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 }));
+                public_running.push(r);
+            }
+            Err(e) => {
+                eprintln!("public job {}: {e}", &notice.job[..12]);
+                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0 }));
+            }
+        }
+    }
     let mut still = Vec::new();
     for job in running {
         match store(config, &job.notice.space).and_then(|s| private::poll(&job, &s, &mut exec)) {
@@ -101,7 +163,24 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             }
         }
     }
-    commonty_control_agent::save_value(&running_path, &still)
+    commonty_control_agent::save_value(&running_path, &still)?;
+    let mut still = Vec::new();
+    for job in public_running {
+        let now = super::now()?;
+        match store(config, &job.notice.space).and_then(|s| private::poll_public(&job, &s, &mut exec, key, now)) {
+            Ok(Some(r)) => {
+                hand_to_storage(config);
+                // a job placed elsewhere since is refused: it goes either way
+                soft(report(config, key, &r));
+            }
+            Ok(None) => still.push(job),
+            Err(e) => {
+                eprintln!("public job {}: {e}", &job.notice.job[..12]);
+                still.push(job);
+            }
+        }
+    }
+    commonty_control_agent::save_value(&public_path, &still)
 }
 
 /// The box's CI transport record, signed with the box's key, for its owner's

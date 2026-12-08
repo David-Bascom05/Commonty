@@ -100,10 +100,22 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         store.cancel_prepared()?;
         return Ok(());
     }
-    let source = config.spool.join("inputs").join(&input.source);
+    // a public job's source is the bundle the box made (the guest checks the
+    // commit out by its hash); a private one's the sealed bytes delivered
+    let git = input.git_source();
+    let source = if git {
+        crate::transport::bundle_path(config, id)
+    } else {
+        config.spool.join("inputs").join(&input.source)
+    };
     let file = File::open(&source).map_err(|e| e.to_string())?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
-    if stage.source_length == 0
+    let source_length = if git { size } else { stage.source_length };
+    if git {
+        if size == 0 || size > input.requirements.scratch_bytes / 8 {
+            return Err("the job's bundle is missing or too large".into());
+        }
+    } else if stage.source_length == 0
         || stage.source_length > size
         || size - stage.source_length >= 512
         || guest::stream_hash(file.take(stage.source_length))? != input.source
@@ -143,7 +155,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         signed_input: stage.evidence.input.clone(),
         assignment: assignment.clone(),
         input_digest: store.journal().input_digest.clone(),
-        source_length: stage.source_length,
+        source_length,
         source_key: stage.source_key,
         output_key: stage.output_key,
         secrets,

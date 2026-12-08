@@ -105,6 +105,19 @@ pub struct Staged {
     pub id: String,
     pub job: String,
     pub source: String,
+    /// a public job's own words, from its signed input: the box's check of
+    /// the run must name these (docs/design/ci.md, Carrying a public job)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public: Option<PublicJob>,
+}
+#[derive(Serialize)]
+pub struct PublicJob {
+    pub revision: String,
+    pub workflow: String,
+    pub job_name: String,
+    pub event: String,
+    /// `owner/name`, from the signed context
+    pub repository: Option<String>,
 }
 pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String> {
     let delivery = transport::open(ciphertext, &key(config)?)?;
@@ -128,10 +141,14 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
     active(config, &id)?;
     let desired: JobAssignment =
         adapter::read_json(&config.spool.join("desired").join(format!("{id}.json")))?;
-    if desired != *a
-        || delivery.stage.source_length == 0
-        || delivery.stage.source_length > a.requirements.scratch_bytes / 8
-    {
+    // a public job's source is its commit, bundled by the box (local_bundle):
+    // nothing sealed is delivered for it
+    let sized = if input.git_source() {
+        delivery.stage.source_length == 0
+    } else {
+        delivery.stage.source_length != 0 && delivery.stage.source_length <= a.requirements.scratch_bytes / 8
+    };
+    if desired != *a || !sized {
         return Err("CI delivery lacks current placement or admitted input space".into());
     }
     let journal_path = config
@@ -158,8 +175,13 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         upload_until: now.saturating_add(24 * 3600),
         owner_key: authorized.owner_sequence().and(adapter::owner_key(config)),
     };
+    let mut record = record;
     if record_path.exists() {
         let old: Record = adapter::read_json(&record_path)?;
+        // the bundle the box made stays with the attempt
+        if input.git_source() {
+            record.length = old.length;
+        }
         if old.assignment != record.assignment
             || old.source != record.source
             || old.length != record.length
@@ -179,10 +201,18 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         &config.runtime.join("inbox").join(format!("{id}.json")),
         &bytes,
     )?;
+    let public = (!input.private).then(|| PublicJob {
+        revision: input.revision.clone(),
+        workflow: input.workflow.clone(),
+        job_name: input.job_name.clone(),
+        event: input.event.clone(),
+        repository: input.context.as_ref().and_then(|c| c.github["repository"].as_str().map(str::to_string)),
+    });
     Ok(Staged {
         id,
         job: a.job.clone(),
         source: record.source,
+        public,
     })
 }
 #[derive(Serialize)]
@@ -212,6 +242,9 @@ fn store_checked(config: &Config, request: &Chunk, now: u64, signed: bool) -> Re
         request.verify(&record.assignment.subject, now)?;
     }
     active(config, &request.attempt)?;
+    if !reference(&record.source) {
+        return Err("this attempt's source is not sealed bytes".into());
+    }
     if record.upload_until <= now {
         return Err("CI upload reservation expired".into());
     }
@@ -278,6 +311,61 @@ fn store_checked(config: &Config, request: &Chunk, now: u64, signed: bool) -> Re
         offset,
         complete: offset == record.length,
     })
+}
+/// A public job's source (docs/design/ci.md, Carrying a public job): the
+/// bundle the box's own agent (root) made from the public repository at the
+/// commit, for an attempt staged with a `git:` source of that commit. The
+/// guest checks the commit out by its hash, which is the source's integrity.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bundle {
+    pub attempt: String,
+    pub commit: String,
+    pub path: PathBuf,
+}
+pub fn bundle_path(config: &Config, attempt: &str) -> PathBuf {
+    config.spool.join("inputs").join(format!("{attempt}.bundle"))
+}
+pub fn local_bundle(config: &Config, request: &Bundle, now: u64) -> Result<Stored, String> {
+    let (path, lock_path) = paths(config, &request.attempt)?;
+    let _lock = lock(&lock_path)?;
+    let mut record: Record = adapter::read_json(&path)?;
+    active(config, &request.attempt)?;
+    if record.source.strip_prefix("git:") != Some(request.commit.as_str()) || record.upload_until <= now {
+        return Err("this attempt takes no bundle of that commit".into());
+    }
+    let a = &record.assignment;
+    let journal = config
+        .spool
+        .join(&a.job)
+        .join(format!("{}-{}-{}-{}", a.box_epoch, a.id, a.attempt, a.generation))
+        .join("journal.json");
+    if journal.exists() && adapter::read_json::<Journal>(&journal)?.state != crate::State::Prepared {
+        return Err("CI material delivery is only valid before execution".into());
+    }
+    let size = fs::metadata(&request.path).map_err(|e| e.to_string())?.len();
+    if size == 0 || size > a.requirements.scratch_bytes / 8 {
+        return Err("the bundle exceeds the admitted input space".into());
+    }
+    let directory = config.spool.join("inputs");
+    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let partial = directory.join(format!("{}.bundle.partial", request.attempt));
+    let copied = fs::copy(&request.path, &partial).map_err(|e| e.to_string())?;
+    if copied != size {
+        return Err("the bundle changed while it was taken".into());
+    }
+    File::open(&partial).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+    // read by the CI user's attempt unit, as a private job's ciphertext is
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&partial, fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&partial, bundle_path(config, &request.attempt)).map_err(|e| e.to_string())?;
+    File::open(&directory).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+    record.length = size;
+    atomic_write(&path, &serde_json::to_vec(&record).map_err(|e| e.to_string())?)?;
+    Ok(Stored { offset: size, complete: true })
 }
 #[derive(Serialize)]
 pub struct Part {

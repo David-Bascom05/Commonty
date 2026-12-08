@@ -137,6 +137,34 @@ let
     );
   agent = lib.getExe cfg.package;
   journal = "${cfg.stateDir}/journal.json";
+  # public CI jobs the controller places (docs/design/ci.md, Carrying a
+  # public job): a job may take at most what the box gives CI
+  ciContract = lib.optional (config.commonty.ci.enable or false) (
+    contract 4 "Ci" {
+      mode = "Job";
+      resources = {
+        cpu_millis = config.commonty.ci.installed.maximum_cpu_millis or 1000;
+        memory_bytes = config.commonty.ci.installed.maximum_memory_bytes or (1024 * mib);
+        scratch_bytes = config.commonty.ci.installed.maximum_scratch_bytes or 0;
+        named = [ ];
+      };
+      data = "PublicVerified";
+      verifier = "CiManifest";
+      scaling = {
+        minimum = 1;
+        maximum = 4;
+        demand_per_instance = 100;
+        trusted_ingress = true;
+      };
+      readiness = {
+        path = "/";
+        digest = null;
+        needs_data = false;
+      };
+      effect = "Pure";
+      required_features = [ "sandbox-no-network-v1" ];
+    }
+  );
 in
 {
   options.commonty.control = {
@@ -152,7 +180,7 @@ in
     };
     contracts = lib.mkOption {
       type = lib.types.listOf lib.types.attrs;
-      default = installedContracts;
+      default = installedContracts ++ ciContract;
       defaultText = lib.literalMD "a contract for each of git, storage and mail the box runs";
       description = "Repository-defined v2 service contracts bound by the signed release descriptor.";
     };
@@ -280,6 +308,13 @@ in
           wants = [ "network-online.target" ];
           unitConfig.RequiresMountsFor = [ cfg.stateDir ];
           path = [ pkgs.systemd ];
+          # a public job's source, bundled from the store by the box's scan
+          # of signed tips (docs/design/ci.md, Carrying a public job)
+          environment = lib.optionalAttrs ciOn {
+            COMMONTY_GIT_BOX = lib.getExe (
+              lib.attrByPath [ "commonty" "git" "package" ] (pkgs.callPackage ../../../core/git/package.nix { forBox = true; }) config
+            );
+          };
           serviceConfig = {
             RuntimeDirectory = "commonty-control";
             RuntimeDirectoryPreserve = true;

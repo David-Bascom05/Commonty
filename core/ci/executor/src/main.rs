@@ -17,7 +17,7 @@ fn run() -> Result<(), String> {
         [command]
             if matches!(
                 command.as_str(),
-                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read"
+                "transport-init" | "transport-info" | "secure-stage" | "blob-store" | "blob-read" | "local-store" | "local-read" | "local-bundle"
             ) =>
         {
             let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
@@ -52,6 +52,12 @@ fn run() -> Result<(), String> {
                     )?),
                     // the box's own agent (root): private jobs from storage
                     "local-store" => serde_json::to_value(transport::store_local(
+                        &config,
+                        &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                        now,
+                    )?),
+                    // a public job's source, bundled by the agent
+                    "local-bundle" => serde_json::to_value(transport::local_bundle(
                         &config,
                         &serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
                         now,

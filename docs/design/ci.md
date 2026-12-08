@@ -601,9 +601,11 @@ involved, so a box takes public jobs whether or not it has been claimed.
 ```
 PublicNotice { job, box_key, space: the submitter's storage space,
                delivery: ObjectRef, repo: the repository's name in that
-               space, commit, assignment: the run's signed check
-               assignment (Checks), source: the space and repository
-               to bundle when another (a pull request's fork), sent }
+               space, commit, assignment: the run's check assignment
+               signed by the submitter's device, and its event, as JSON
+               ({ assignment, event }, Checks), source: the space and
+               repository to bundle when another (a pull request's
+               fork), sent }
 
 ci-transport  box key      as for a private job, from any box taking part
                            or known to the controller; kept by box for
@@ -632,9 +634,11 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   exact commit, from the repository's records and packs in the
   submitter's space in its own store (every public repository is on every
   box), and only when that commit is reachable from a tip whose record one
-  of the space's signing devices signed. The executor stages a `git:`
-  source with no sealed source (`local-bundle`), and the guest checks the
-  commit out by its hash, which is the source's integrity.
+  of the space's signing devices signed (`commonty-git-box bundle`, run by
+  the box's agent; a repository shared through an access record is not
+  bundled yet). The executor stages a `git:` source with no sealed source
+  (`local-bundle`), and the guest checks the commit out by its hash, which
+  is the source's integrity (guest protocol 3).
 - The results: sealed with the delivery's output key, as for a private job,
   written by the box into the submitter's space in its own store, with the
   box's signed check beside them (`check`: the device's assignment, signed

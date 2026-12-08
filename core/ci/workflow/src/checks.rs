@@ -108,7 +108,7 @@ impl Assignment {
             && self.run_id > 0
     }
 
-    fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         self.shape() && verify_hex(&self.assigner, &self.message(), &self.sig)
     }
 }
