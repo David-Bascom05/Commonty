@@ -54,7 +54,7 @@ impl Helper {
         let git_dir = PathBuf::from(std::env::var_os("GIT_DIR").unwrap_or_else(|| ".git".into()));
         let state = git_dir
             .join("commonty")
-            .join(&hex(blake3::hash(format!("{owner}/{repo}").as_bytes()).as_bytes())[..16]);
+            .join(&hex(blake3::hash(format!("{owner}/{}", commonty_git_core::name::repo_key(&repo)).as_bytes()).as_bytes())[..16]);
         std::fs::create_dir_all(&state).map_err(|e| e.to_string())?;
         Ok(Helper { agent, repo, owner: (owner != username).then_some(owner), git: Git::default(), state, listed: BTreeMap::new() })
     }

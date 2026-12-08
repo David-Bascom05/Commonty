@@ -88,7 +88,7 @@ pub fn search(roots: &[(std::path::PathBuf, String, String)], action: crate::app
         Action::SearchCode { q, page, repo } => {
             let q = match repo { Some(repo) => format!("{q} repo:{repo}"), None => q };
             let open = |owner: &str, repo: &str| roots.iter().find(|(_, o, r)| o == owner && r == repo)
-                .and_then(|(dir, _, _)| Repo::open(&dir.join("repos").join(format!("{repo}.git"))).ok());
+                .and_then(|(dir, _, _)| Repo::open(&dir.join("repos").join(format!("{}.git", commonty_git_core::name::repo_key(repo)))).ok());
             serde_json::to_value(index.code(&q, page.unwrap_or(1), &open)).map_err(|e| e.to_string())
         }
         _ => Err("not a shared search".into()),

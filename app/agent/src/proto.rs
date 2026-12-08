@@ -844,7 +844,9 @@ mod tests {
     #[test]
     fn names_are_checked_at_the_edge() {
         assert!(p(json!({ "do": "git.list", "repo": "../x" })).is_err());
-        assert!(p(json!({ "do": "git.list", "repo": "Notes" })).is_err());
+        // names are shown as typed and found in any case
+        assert!(p(json!({ "do": "git.list", "repo": "Notes" })).is_ok());
+        assert!(p(json!({ "do": "git.list", "repo": "No tes" })).is_err());
         assert!(p(json!({ "do": "git.list", "repo": "notes" })).is_ok());
         assert!(p(json!({ "do": "git.fetch", "repo": "notes", "have": ["../a"] })).is_err());
         let push = |dst: &str, src: Option<&str>| {

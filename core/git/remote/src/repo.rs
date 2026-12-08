@@ -28,13 +28,16 @@ pub fn parse_url(url: &str) -> Result<(String, String), String> {
         .or_else(|| url.strip_prefix("commonty::"))
         .unwrap_or(url);
     let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let rest = match rest.len().checked_sub(4) {
+        Some(n) if rest.is_char_boundary(n) && rest[n..].eq_ignore_ascii_case(".git") => &rest[..n],
+        _ => rest,
+    };
     let (owner, repo) = rest
         .split_once('/')
         .ok_or_else(|| format!("{url}: an address is commonty://<owner>/<repo>"))?;
     if !crate::record::username_shape(owner) || !repo_ok(repo.as_bytes()) {
         return Err(format!(
-            "{url}: an address is commonty://<owner>/<repo>, the repository 1 to 100 of a-z 0-9 . _ -"
+            "{url}: an address is commonty://<owner>/<repo>, the repository 1 to 100 of A-Z a-z 0-9 . _ -"
         ));
     }
     Ok((owner.to_string(), repo.to_string()))
@@ -1029,10 +1032,11 @@ pub fn create(
     fresh: &Fresh,
 ) -> Result<Meta, String> {
     if !repo_ok(repo.as_bytes()) {
-        return Err("a repository is 1 to 100 of a-z 0-9 . _ -, starting with a letter or digit".into());
+        return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
-    if locate(c, repo).0.is_some() {
-        return Err(format!("{repo} is there already"));
+    // one name in any case: `myapp` cannot be made beside `MyApp`
+    if let (Some((_, m)), _) = locate(c, repo) {
+        return Err(format!("{} is there already", m.repo));
     }
     if public {
         fresh.may_publish(c, None)?;
@@ -1078,14 +1082,31 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
 // packs copied, and the old name's files deleted.
 pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Result<Meta, String> {
     if !repo_ok(to.as_bytes()) {
-        return Err("a repository is 1 to 100 of a-z 0-9 . _ -, starting with a letter or digit".into());
-    }
-    if locate(c, to).0.is_some() {
-        return Err(format!("{to} is there already"));
+        return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
     let owner = c.owner();
     let signers = c.signers();
     let signer = c.device_key();
+    // a new case for the same name: only its record changes, kept where it is
+    if commonty_git_core::name::same_repo(repo, to) {
+        let (meta, public) = locate(c, repo);
+        let (_, mut m) = meta.ok_or("no such repository")?;
+        if public {
+            fresh.may_publish(c, Some(&m))?;
+        }
+        m.repo = to.to_string();
+        m.seq += 1;
+        m.time = now();
+        let m = m.sign(signer.as_ref());
+        let b = m.encode();
+        let mut a = area(c, repo, public);
+        a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+        a.done()?;
+        return Ok(m);
+    }
+    if let (Some((_, m)), _) = locate(c, to) {
+        return Err(format!("{} is there already", m.repo));
+    }
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
     if public {

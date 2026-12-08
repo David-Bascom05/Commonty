@@ -9,18 +9,24 @@ fn lower_alnum(b: u8) -> bool {
     (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9')
 }
 
-// A repository: 1 to 100 of a-z, 0-9, '.', '_' and '-', beginning with a
-// letter or digit, with no ".." and not ending in ".git" (the clone address
-// adds it). Lowercase only, so two names never differ by case alone.
+fn alnum(b: u8) -> bool {
+    lower_alnum(b) || (b >= b'A' && b <= b'Z')
+}
+
+// A repository, as GitHub has them: 1 to 100 of A-Z, a-z, 0-9, '.', '_'
+// and '-', beginning with a letter or digit, with no ".." and not ending
+// in ".git" in any case (the clone address adds it). Shown as typed
+// (`MyApp`); one owner's names are unique without case, and a name in any
+// case finds its repository: everything is kept under `key` of the name.
 pub fn repo_ok(s: &[u8]) -> bool {
     let n = s.len();
-    if n == 0 || n > MOST_REPO || !lower_alnum(s[0]) {
+    if n == 0 || n > MOST_REPO || !alnum(s[0]) {
         return false;
     }
     let mut i = 0;
     while i < n {
         let b = s[i];
-        if !(lower_alnum(b) || b == b'.' || b == b'_' || b == b'-') {
+        if !(alnum(b) || b == b'.' || b == b'_' || b == b'-') {
             return false;
         }
         if b == b'.' && i + 1 < n && s[i + 1] == b'.' {
@@ -28,7 +34,23 @@ pub fn repo_ok(s: &[u8]) -> bool {
         }
         i += 1;
     }
-    !ends_with(s, b".git")
+    !ends_with(&key(s), b".git")
+}
+
+// What a repository is kept and found under: its name, lowercased (ASCII
+// only, as names are). Names that differ by case alone have one key
+pub fn key(s: &[u8]) -> Vec<u8> {
+    s.to_ascii_lowercase()
+}
+
+// `key` for a name held as text
+pub fn repo_key(s: &str) -> String {
+    s.to_ascii_lowercase()
+}
+
+// whether two names are one repository's
+pub fn same_repo(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
 }
 
 // A topic: 1 to 50 of a-z, 0-9 and '-', beginning with a letter or digit.

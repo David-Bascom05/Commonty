@@ -112,7 +112,8 @@ impl Shared {
 
     pub fn entry(&self, owner: &str, repo: &str) -> Option<Entry> {
         let s = self.served.read().unwrap_or_else(|e| e.into_inner());
-        s.repos.get(&(owner.to_string(), repo.to_string())).cloned()
+        // a name in any case finds its repository
+        s.repos.get(&(owner.to_string(), commonty_git_core::name::repo_key(repo))).cloned()
     }
 }
 
@@ -245,7 +246,7 @@ impl Scanner {
     // username takes down nothing of theirs. `dir`, the writer's own copy,
     // goes either way.
     fn unserve(&self, owner: Option<&Key>, username: &str, repo: &str, dir: Option<&Path>) {
-        let key = (username.to_string(), repo.to_string());
+        let key = (username.to_string(), commonty_git_core::name::repo_key(repo));
         let (theirs, removed) = {
             let mut s = self.shared.served.write().unwrap_or_else(|e| e.into_inner());
             let theirs = match (owner, s.repos.get(&key)) {
@@ -565,7 +566,8 @@ impl Scanner {
             .unwrap_or_else(|| meta.default_branch.clone());
         let card = Card {
             owner: meta.username.clone(),
-            name: repo.to_string(),
+            // as its owner typed it; served under the name without case
+            name: meta.repo.clone(),
             description: meta.description.clone(),
             topics: meta.topics.clone(),
             default_branch: default_branch.clone(),
@@ -573,12 +575,12 @@ impl Scanner {
             updated,
             branches: want.keys().filter(|r| r.starts_with("refs/heads/")).count(),
             tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
-            clone_url: format!("{}/{}/{repo}.git", self.shared.public_url, meta.username),
+            clone_url: format!("{}/{}/{}.git", self.shared.public_url, meta.username, meta.repo),
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
         };
-        let key = (meta.username.clone(), repo.to_string());
+        let key = (meta.username.clone(), commonty_git_core::name::repo_key(repo));
         // the search index, again when the default branch or the card moved;
         // it adds the card's language and commit count
         let head = want.get(&format!("refs/heads/{default_branch}")).cloned();

@@ -454,9 +454,17 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   works too). It is for the owner's own repositories, private or public, read
   and write. Anyone's public repository is cloned over HTTPS:
   `https://git.commonty.org/<owner>/<repo>.git`, no account.
-- Names: a repository is 1 to 100 of `a-z 0-9 . _ -`, starting with a letter
-  or digit, no `..`, not ending in `.git`; lowercase only, so two never differ
-  by case. Only branches (`refs/heads/`) and tags (`refs/tags/`) are kept,
+- Names: a repository is 1 to 100 of `A-Z a-z 0-9 . _ -`, starting with a
+  letter or digit, no `..`, not ending in `.git` in any case. As on GitHub
+  (David, 2026-12-07): shown as typed (`MyApp`), unique per owner without
+  case (`myapp` cannot be made beside it), and a name in any case finds it,
+  the page moving to the address in its owner's case. Everything of a
+  repository is kept under its name lowercased (storage, the device's copy,
+  the box's folder); its record holds the name as typed, and renaming to a
+  new case changes only that. Names made before were lowercase and keep
+  working as they were. `proofs/model/Git/Names.lean`: no two of an
+  owner's repositories fold to one name, and any case finds the one held.
+  Only branches (`refs/heads/`) and tags (`refs/tags/`) are kept,
   with git's own ref rules and no `@ " < > | \``.
 - A repository is packs and signed records, never a file rewritten. Packs come
   from `git pack-objects` (whole, never thin) and go in with `git

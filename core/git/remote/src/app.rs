@@ -294,13 +294,14 @@ impl Local {
     }
 
     pub fn bare(&self, repo: &str) -> PathBuf {
-        self.dir.join("repos").join(format!("{repo}.git"))
+        // one folder whatever case the name is asked in
+        self.dir.join("repos").join(format!("{}.git", commonty_git_core::name::repo_key(repo)))
     }
 
     // the folder of what this device kept of a repository: its records,
     // the packs taken in, the tips seen
     pub fn kept(&self, repo: &str) -> PathBuf {
-        self.dir.join("kept").join(repo)
+        self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
     // The repository brought up to date from storage or the boxes, as far
@@ -363,7 +364,7 @@ impl Local {
         let owner = c.owner();
         let signers = c.signers();
         let (_, public) = repo::locate(c, repo);
-        let kept = self.dir.join("kept").join(repo);
+        let kept = self.kept(repo);
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
         let git = Ops::at(&dir);
@@ -430,7 +431,8 @@ impl Local {
             .unwrap_or(meta.default_branch.clone());
         let card = Card {
             owner: self.username.clone(),
-            name: repo.to_string(),
+            // as its owner typed it, whatever case it was asked in
+            name: meta.repo.clone(),
             description: meta.description.clone(),
             topics: meta.topics.clone(),
             default_branch,
@@ -438,7 +440,7 @@ impl Local {
             updated: l.refs.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.time as i64).max().unwrap_or(meta.time as i64),
             branches: want.keys().filter(|r| r.starts_with("refs/heads/")).count(),
             tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
-            clone_url: format!("commonty://{}/{repo}", self.username),
+            clone_url: format!("commonty://{}/{}", self.username, meta.repo),
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
@@ -655,7 +657,7 @@ impl Local {
         };
         let owner = c.owner();
         let signers = c.signers();
-        let kept = self.dir.join("kept").join(repo);
+        let kept = self.kept(repo);
         let (_, public) = repo::locate(c, repo);
         let l = Loaded::load(repo::area(c, repo, public).as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
         let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
