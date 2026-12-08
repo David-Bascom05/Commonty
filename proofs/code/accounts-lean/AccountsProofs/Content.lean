@@ -129,6 +129,7 @@ theorem content.stale_predecessor_refused {a : access.Access} {account thing pre
       | (split at h <;> try simp at h)
 
 /-- A signed head cannot roll back the names-log position it commits to. -/
+set_option maxHeartbeats 2000000 in
 theorem content.names_position_monotonic {a : access.Access} {account thing previous : Key}
     {service : access.Service} {old next : content.Head} {op : content.Operation}
     (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
@@ -143,6 +144,7 @@ theorem content.names_position_monotonic {a : access.Access} {account thing prev
       | (split at h <;> try simp at h)
 
 /-- The ACL-log position cannot roll back either. -/
+set_option maxHeartbeats 2000000 in
 theorem content.access_position_monotonic {a : access.Access} {account thing previous : Key}
     {service : access.Service} {old next : content.Head} {op : content.Operation}
     (h : content.advance a account service thing (some old) previous next op = ok (.Ok ())) :
@@ -171,8 +173,10 @@ theorem content.reseal_preserves_logical {a : access.Access} {account thing prev
     old.logical = next.logical := by
   by_contra different
   have changed := same_key_false_of_ne different
-  have reseal : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Reseal = ok true := rfl
-  have deletion : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Delete = ok false := rfl
+  have reseal : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Reseal = ok true := by
+    simp [content.Operation.Insts.CoreCmpPartialEqOperation.eq, read_discriminant, content.Operation.read_discriminant]
+  have deletion : content.Operation.Insts.CoreCmpPartialEqOperation.eq .Reseal .Delete = ok false := by
+    simp [content.Operation.Insts.CoreCmpPartialEqOperation.eq, read_discriminant, content.Operation.read_discriminant]
   unfold content.advance at h
   simp only [bind_ok, reseal, deletion, changed, Bool.false_eq_true, ↓reduceIte] at h
   repeat' first
