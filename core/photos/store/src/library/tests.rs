@@ -282,3 +282,31 @@ fn an_imports_own_record_comes_first_and_its_albums_join_by_name() {
     p.album(&b, &trip, |l| l.album_add(&trip, &a)).unwrap();
     assert_eq!(p.library().albums[&trip].items.len(), 2);
 }
+
+#[test]
+fn a_file_too_large_to_hold_is_read_in_parts_and_kept_whole() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let bytes = jpeg(5);
+    let path = d.path().join("huge.jpg");
+    std::fs::write(&path, &bytes).unwrap();
+    let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::fs::File::open(&path)?)) };
+    let given = Given { taken: Some(T - 9), caption: Some("big".into()), ..Given::default() };
+    let added = p.add_big(&b, &open, Upload { given, ..up("huge.jpg", Vec::new(), T) }, T).unwrap();
+    let Added::Entry { id, shared } = added else { panic!("{added:?}") };
+    assert!(!shared);
+    assert_eq!(p.original(&b, &id, false).unwrap(), bytes, "kept byte for byte");
+    let e = p.library().get(&id).unwrap().clone();
+    assert_eq!((e.taken, e.caption.as_deref(), e.bytes), (T - 9, Some("big"), bytes.len() as u64));
+    // the same bytes again, the ordinary way: compared byte for byte, they
+    // share the big file's copy; two entries, both whole
+    let again = p.add(&b, vec![up("again.jpg", bytes.clone(), T)], T).unwrap();
+    assert!(matches!(again[0], Added::Entry { shared: true, .. }));
+    let again = ids(&again)[0];
+    assert_eq!(p.original(&b, &again, false).unwrap(), bytes);
+    // a file that cannot be read adds nothing
+    let gone = || -> std::io::Result<Box<dyn std::io::Read>> { Err(std::io::Error::other("unplugged")) };
+    assert!(p.add_big(&b, &gone, up("gone.mp4", Vec::new(), T), T).is_err());
+    assert_eq!(p.summary(View::Timeline, false).iter().map(|m| m.count).sum::<u32>(), 2);
+}
