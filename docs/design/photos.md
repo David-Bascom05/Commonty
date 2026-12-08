@@ -1,0 +1,181 @@
+# Photos
+
+Status: designed 2026-12-07 (David, in conversation), nothing built. Open
+questions are listed near the end.
+
+This page covers Photos: backing up, browsing, searching, editing and sharing
+a member's photos and videos, to replace Google Photos and the old system's
+Ente. It sits on storage (storage.md) for the bytes, shared content
+(shared-content.md) and accounts (accounts.md, organisations and grants) for
+sharing, and the app (app.md) for the screens.
+
+## Goals
+
+- Every photo and video from a member's phones and computers is kept, byte
+  for byte, without them thinking about it.
+- No box sees a photo, a thumbnail, a place, a face, an album name or who
+  shares with whom. Everything a photo app computes is computed on the
+  member's devices.
+- Scrolling years of photos is instant, on a phone and on a computer.
+- Families share a library and albums as easily as Google Photos.
+
+## Shape
+
+- Photos is its own app (a service on Home and in the space switcher),
+  separate from Files, on the same storage, keys, sharing and quota.
+- Files and Photos meet only at a bridge: "Add to Photos" in Files and "Save
+  to Files" in Photos copy a photo across (a copy is a reference to the same
+  stored chunks, so it costs nothing).
+- A library belongs to a space: the member's own, or an organisation's (the
+  family library). The space switcher picks which one Photos shows.
+
+## What is kept
+
+- Originals, always: the file as the camera wrote it, HEIC, JPEG, PNG, WebP,
+  GIF, RAW, Android motion photos and videos, with all their metadata.
+- Made smaller only without loss:
+  - JPEG is stored as JPEG XL's lossless JPEG recompression (about 20%
+    smaller) and rebuilt byte for byte when read or exported.
+  - PNG and other lossless images are recompressed losslessly.
+  - RAW is stored with lossless compression where the format allows (DNG's
+    lossless JPEG XL); otherwise as it is.
+  - HEIC and video are kept as they are: they are already compressed and
+    nothing worthwhile comes off them without loss.
+- Each original's fingerprint (a keyed hash of the original bytes, so a box
+  learns nothing from it) identifies it. The same photo arriving again, from
+  another device or an import, is stored once per account. Never across
+  accounts: that would tell one account that another has the same photo.
+- No lossy "storage saver" for now. It can come later as a per-device
+  option without changing anything stored.
+
+## Backup
+
+Version one backs up from Android and from computers. iPhone comes later.
+
+- Android: the app watches the phone's photos and uploads new ones in the
+  background, with the background service the app already has; it catches up
+  while charging and on Wi-Fi by default (both settings). Which folders are
+  backed up is chosen per folder; the camera is on by default.
+- Computers: watched folders (a camera import folder, a phone plugged in),
+  chosen in Photos' settings.
+- Backup goes one way. Deleting a photo on the phone never deletes it from
+  Commonty.
+- "Free up space" removes the phone's copies of photos already stored on at
+  least two disks.
+- Upload resumes where it stopped; nothing is half kept.
+
+## Import
+
+Version one imports:
+
+- The old system's Ente library: its rescued originals and its database dump,
+  so albums, dates and captions come across, not just files.
+- Google Takeout: Takeout puts dates, places and descriptions in a JSON file
+  beside each photo; the importer reads them and puts them back on the photo.
+- Duplicates by fingerprint are kept once, so overlapping exports do not
+  double up.
+
+## Browsing
+
+- A timeline of the library, newest first, fast at any size: thumbnails are
+  made on the device that uploads a photo, stored encrypted beside it, and
+  cached; the timeline's index is small and loaded first.
+- Full screen with swiping and pinch to zoom; videos stream from storage
+  without downloading the whole file.
+- Details: date, place, camera, size, albums.
+- Favourites, albums and a map of photos with places.
+- A hidden folder: photos kept out of the timeline, opened with the PIN or
+  fingerprint.
+
+## Search
+
+Everything is searched on the device; boxes only hold encrypted indexes.
+
+- Version one: date, place, album, camera, file type, videos and
+  screenshots, from the photos' own details.
+- Version two:
+  - Faces, automatically: faces are found and grouped into unnamed people
+    without anything to do; the member names a group if they want, and the
+    app suggests "Is this the same person?" for groups that look alike. Groups
+    and names sync encrypted between the member's devices.
+  - What is in a photo ("beach", "dog", "receipt") with a small on-device
+    model.
+  - Both run first on computers, which are faster, and share their results
+    encrypted with the member's phones.
+
+## Editing
+
+- Edits never touch the original. An edit is a small recipe applied when the
+  photo is shown; "Revert" always works and an edit costs almost no storage.
+- Version one: rotate, crop and straighten, brightness, contrast, warmth and
+  saturation, trimming videos, and markup: pen and highlighter drawing, text,
+  arrows and shapes, kept as layers in the recipe.
+- Exporting gives the edited photo, or the original if asked.
+- Later: filters, retouching, editing a motion photo's movement.
+
+## Sharing
+
+All three in version one:
+
+- Albums shared with members, to view or to add photos too. An album is a
+  shared-content namespace (shared-content.md); its members' devices get its
+  key.
+- A family library: a library in a family organisation's space, so everyone
+  in the family sees it.
+- Links for people without Commonty: "anyone with the link can view", with
+  the album's key in the part of the link that never reaches a server (after
+  `#`), and optionally an expiry date and a password.
+- Removing a photo from a shared album does not delete it from anyone's
+  library. Only the photo's owner deletes it everywhere.
+- Boxes do not learn who opens a shared album (shared-content.md, Who). They
+  can see that an album is busy, how much and when; hiding that is later.
+
+## Deleting
+
+- Deleting in Commonty moves a photo to Trash. Trash keeps it for a time the
+  member sets (30 days by default), then it is gone. Trash can be emptied at
+  any time.
+- Trash counts against storage until it is emptied.
+
+## Built on
+
+- storage.md: chunks, 2+1, the space's keys.
+- shared-content.md: albums, the family library, links' keys; its change so
+  boxes do not learn who reads (below) comes first.
+- accounts.md: organisations, grants, the space switcher.
+- app.md: the app and its kit; the Android background service.
+
+## Prerequisite: boxes do not learn who
+
+Decided with Photos, for all shared content: a box serving a shared
+namespace must not learn which account reads or writes it.
+
+- Reads are allowed with a token made from the namespace's current key, not
+  an account proof. Anyone who holds the key can make it; a member removed
+  cannot after the key changes.
+- Writes are accepted on the users Worker's ordering receipt, which says the
+  change was accepted in order without naming the writer. Devices still check
+  the writer's signature inside the encrypted change.
+- Cloudflare's users Worker still learns who, as it does today.
+- Organisations stay switched off until this is built.
+
+## Order
+
+1. Shared content: boxes do not learn who; then organisations switched on.
+2. The library: what is kept, fingerprints, thumbnails, the timeline index.
+3. Import: Ente and Google Takeout; then David's 4,748 rescued photos.
+4. Backup: computers, then Android.
+5. The app: timeline, viewer, details, albums, favourites, map, hidden,
+   Trash, search (version one), editing and markup.
+6. Sharing: albums, the family library, links.
+7. Version two: faces, search by what is in a photo, iPhone.
+
+## Open
+
+- Memories ("On this day") and other suggestions: later.
+- The iPhone app: later, with an Apple developer account.
+- A lossy storage saver: later, if anyone needs it.
+
+## Built and not yet
+
+Nothing built yet.
