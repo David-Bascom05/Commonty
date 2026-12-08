@@ -249,3 +249,54 @@ fn mail_over_the_members_budget_or_the_boxs_room_stays_in_the_hold() {
     let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &store, None).unwrap();
     assert_eq!((r.stored, r.acked), (1, 2));
 }
+
+// Mail moves between boxes (the controller places it: control-plane.md):
+// box1 and box2 fetch; box1 is stopped between keeping a message and
+// acknowledging it, and box3 takes its place. Nothing is lost (the hold drops
+// a message only once two boxes keep it, and box1's copy stays where it is)
+// and nothing is delivered twice (every copy has the message's id, which the
+// member's index takes once: commonty_mail::index::Index::add).
+#[test]
+fn mail_moved_to_another_box_loses_nothing_and_delivers_each_message_once() {
+    let pk = public_of(&[1; 32]).unwrap();
+    let hold = FakeHold::default();
+    let first = seal(&pk, 0, b"", b"before the move").unwrap();
+    hold.add(&first);
+    let (box1, box2, box3) = (MemStore::new(1 << 20), MemStore::new(1 << 20), MemStore::new(1 << 20));
+    // box1 keeps it, then is stopped before its ack lands
+    *hold.fail_acks.borrow_mut() = 1;
+    assert!(round(&As(&hold, "box1"), ACCOUNT, SPACE, &box1, None).is_err());
+    // the hold still has it: a kept copy alone never drops a message
+    assert_eq!(hold.messages.borrow().len(), 1);
+    // box2 takes it (one ack); a message arrives during the move
+    round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2, None).unwrap();
+    assert_eq!(hold.messages.borrow().len(), 1);
+    let during = seal(&pk, 0, b"", b"during the move").unwrap();
+    hold.add(&during);
+    // box3, placed in box1's stead, takes both: the first now has two acks
+    round(&As(&hold, "box3"), ACCOUNT, SPACE, &box3, None).unwrap();
+    assert_eq!(hold.messages.borrow().len(), 1);
+    round(&As(&hold, "box2"), ACCOUNT, SPACE, &box2, None).unwrap();
+    assert!(hold.messages.borrow().is_empty());
+    // every message is kept on two boxes or more before it left the hold
+    let ids = |s: &MemStore| -> std::collections::BTreeSet<String> {
+        s.list(&format!("o/{SPACE}/mail/")).unwrap().iter()
+            .map(|n| n.rsplit('/').next().unwrap().split('.').next().unwrap().to_string()).collect()
+    };
+    for m in [&first, &during] {
+        let id = hex(&m.head.id);
+        let holders = [&box1, &box2, &box3].iter().filter(|b| ids(b).contains(&id)).count();
+        assert!(holders >= 2, "{id} kept on {holders} boxes");
+    }
+    // the member's app sees each id once, however many boxes kept it
+    let all: Vec<String> = [&box1, &box2, &box3].iter().flat_map(|b| ids(b)).collect();
+    let once: std::collections::BTreeSet<_> = all.iter().cloned().collect();
+    assert_eq!(once.len(), 2);
+    assert!(all.len() > once.len());
+    // box1 back later only acknowledges what it already kept, fetching nothing
+    hold.add(&first);
+    hold.calls.borrow_mut().clear();
+    let r = round(&As(&hold, "box1"), ACCOUNT, SPACE, &box1, None).unwrap();
+    assert_eq!((r.stored, r.acked), (0, 1));
+    assert_eq!(*hold.calls.borrow(), vec!["list", "ack"]);
+}

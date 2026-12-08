@@ -112,14 +112,18 @@ let
       }
     )
     ++ lib.optional config.commonty.mail.enable (
+      # placed by the controller: two fetchers on different homes where it
+      # can, one when there is only one box; fetchers overlap safely (a take
+      # is kept before it is acknowledged, an acknowledgement is idempotent,
+      # the hold drops a message only once two boxes keep it)
       contract 3 "SealedMail" {
-        mode = "PerBox";
+        mode = "Replicated";
         resources = resources 200 (256 * mib);
         data = "Sealed";
         verifier = "DurableMailReceipt";
         scaling = {
           minimum = 1;
-          maximum = 64;
+          maximum = 4;
           demand_per_instance = 0;
           trusted_ingress = false;
         };
@@ -128,7 +132,7 @@ let
           digest = null;
           needs_data = false;
         };
-        safe_overlap = false;
+        safe_overlap = true;
       }
     );
   agent = lib.getExe cfg.package;
@@ -228,9 +232,9 @@ in
         map (c: {
           name = unit c.adapter;
           value = {
-            # Storage and mail are essential: they start at boot whatever the
-            # agent does. Git waits for its placement.
-            wantedBy = lib.mkIf (c.adapter == "PublicGit") (lib.mkForce [ ]);
+            # Storage runs on every box and starts at boot whatever the agent
+            # does. Git and mail wait for their placement.
+            wantedBy = lib.mkIf (c.adapter != "Storage") (lib.mkForce [ ]);
           };
         }) continuous
       ))

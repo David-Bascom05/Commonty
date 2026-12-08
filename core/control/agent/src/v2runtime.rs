@@ -21,10 +21,10 @@ impl Driver for Installed {
             Adapter::SealedMail => "commonty-mail.service",
             Adapter::Ci => return Err("CI must use exact attempt adapter".into()),
         };
-        // Storage and mail are essential: they start at boot and scheduling
-        // never stops them (storage owns retention, repair and downloads;
-        // mail holds what the Worker hands over). Placement only adds copies.
-        if !running && matches!(adapter, Adapter::Storage | Adapter::SealedMail) {
+        // Storage runs on every box: it starts at boot and scheduling never
+        // stops it (it owns retention, repair and downloads). Git and mail
+        // run where they are placed.
+        if !running && adapter == Adapter::Storage {
             return Ok(());
         }
         let status = Command::new("systemctl")
