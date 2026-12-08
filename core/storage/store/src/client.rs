@@ -1203,7 +1203,18 @@ impl Client {
 
     pub fn revoke(&mut self, name: &str) -> Result<RevokeReport, Error> {
         self.refresh_account()?;
-        let d = self.find_device(name)?;
+        // a way in another device added (a security key, a passkey) is in the
+        // account, not in this device's catalog: found there by its id
+        let d = match self.find_device(name) {
+            Err(Error::NotFound(_)) => self
+                .account
+                .devices()
+                .iter()
+                .find(|m| format!("{:x}", m.id) == name)
+                .map(|m| m.id)
+                .ok_or_else(|| Error::NotFound(format!("device {name}")))?,
+            r => r?,
+        };
         if d == self.cat.device {
             return Err(Error::Refused("a device cannot revoke itself".into()));
         }
