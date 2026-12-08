@@ -14,8 +14,9 @@ overlay=$work/overlay.qcow2
 [ -e "$overlay" ] && { echo "$overlay exists"; exit 1; }
 qemu-img create -q -f qcow2 -F qcow2 -b "$(readlink -f "$image")" "$overlay" 200G
 
-# repository, workflow file, job: each run whole, every matrix leg
-cat > "$work/jobs" <<'EOF'
+# repository, workflow file, job: each run whole, every matrix leg (JOBS:
+# a file of other lines)
+[ -n "${JOBS:-}" ] && cp "$JOBS" "$work/jobs" || cat > "$work/jobs" <<'EOF'
 sindresorhus/slugify .github/workflows/main.yml test
 pallets/markupsafe .github/workflows/tests.yaml tests
 spf13/cobra .github/workflows/test.yml lic-headers
@@ -40,7 +41,7 @@ while read -r repo workflow job; do
   start=$(date +%s)
   env -i PATH="$path" HOME=$root/workspace/.ci-home CI=true WRKFLW_FRESH_WORKSPACE=1 WRKFLW_EVERY_MATRIX_LEG=1 \
     "$engine" run --runtime emulation --fresh-workspace --every-matrix-leg --job "$job" --no-record \
-    --event push --branch main --no-strict-filter "$workflow" > /root/run.log 2>&1
+    --event push --branch main --changed-files "$(git ls-files | grep -v '^docs/' | head -1)" "$workflow" > /root/run.log 2>&1
   code=$?
   sed "s|^|$repo: |" /root/run.log | tail -400
   echo "COMMONTY-RESULT $repo $job exit $code in $(( $(date +%s) - start ))s"
