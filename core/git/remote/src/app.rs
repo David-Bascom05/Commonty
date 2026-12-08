@@ -214,6 +214,22 @@ pub enum Action {
         #[serde(default)]
         draft: bool,
     },
+    // what the member hears of (git.md, Notifications), newest first
+    Notifications {
+        #[serde(default)]
+        most: Option<usize>,
+    },
+    // read up to `upto` (seconds)
+    NotificationsRead { upto: u64 },
+    // how a repository is watched: "all", "participating" or "ignore";
+    // asked when `level` is left out
+    Watch {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        level: Option<String>,
+    },
     // another member's public repository, forked under this member's name
     // (`name`, the original's when left out; git.md, Forks)
     Fork {
@@ -594,6 +610,22 @@ impl Local {
     }
 
     pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
+        // written in someone else's repository: replies there are heard
+        let wrote_in = match &a {
+            Action::NewIssue { owner: Some(o), repo, .. }
+            | Action::Comment { owner: Some(o), repo, .. }
+            | Action::Review { owner: Some(o), repo, .. }
+            | Action::SetIssue { owner: Some(o), repo, .. } => Some((o.clone(), repo.clone())),
+            _ => None,
+        };
+        let out = self.run_one(c, a);
+        if let (Ok(_), Some((o, r))) = (&out, wrote_in) {
+            crate::notify::took_part(self, &o, &r);
+        }
+        out
+    }
+
+    fn run_one(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
         let open = |repo: &str| Repo::open(&self.bare(repo)).map_err(view);
         match a {
             Action::Repos | Action::Refresh { repo: None } => {
@@ -806,6 +838,16 @@ impl Local {
                 crate::collabapp::merge(c, self, &h, &repo, number, m)
             }
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
+            Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
+            Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),
+            Action::Watch { owner, repo, level } => {
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                if let Some(l) = level {
+                    let w: crate::notify::Watch = serde_json::from_value(json!(l)).map_err(|_| "watch all, participating or ignore".to_string())?;
+                    crate::notify::set_watch(self, &owner, &repo, w)?;
+                }
+                Ok(json!({ "level": crate::notify::watch_of(self, &owner, &repo) }))
+            }
             Action::Revise { repo, number } => {
                 let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
                 Ok(json!({ "revised": crate::collabapp::revise(c, self, &h, &repo, number)? }))
@@ -922,6 +964,7 @@ impl Local {
         let hexb = |s: &str| (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect::<Vec<u8>>();
         let rev = Body::Revision { thread: n, n: 1, head: hexb(&head_tip), base: hexb(&base_tip), patch };
         crate::collabapp::write(c, &h, &from.repo, &[Body::Open(op), rev])?;
+        crate::notify::took_part(self, &from.username, &from.repo);
         Ok(json!({ "number": n, "owner": from.username, "repo": from.repo }))
     }
 

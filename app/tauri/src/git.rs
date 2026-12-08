@@ -54,6 +54,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::Revise { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews
         Action::Issues { .. }
+        | Action::Notifications { .. }
+        | Action::NotificationsRead { .. }
+        | Action::Watch { .. }
         | Action::Issue { .. }
         | Action::NewIssue { .. }
         | Action::Comment { .. }

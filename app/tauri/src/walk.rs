@@ -823,6 +823,8 @@ fn desktop() -> Vec<Step> {
         s("GitMemberFork", "__w.click('.tools .gbtn', 'Fork')", "=!document.querySelector('.fork-pop').hidden && document.querySelector('.fork-pop .fork-name').value === 'garden-planner' && document.querySelector('.clone-pop').hidden"),
         s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
         s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
+        s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
+        s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone"),
         s("GitDelete", "__w.click('.danger-zone .gbtn', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm .gbtn')].find((b) => b.textContent === 'Delete forever').disabled"),

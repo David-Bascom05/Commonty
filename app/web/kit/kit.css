@@ -80,7 +80,7 @@ button { font: inherit; color: inherit; }
 .i-box { --i: url(icons/box.svg); } .i-passkey { --i: url(icons/passkey.svg); } .i-copy { --i: url(icons/copy.svg); }
 .i-clock { --i: url(icons/clock.svg); } .i-warn { --i: url(icons/warn.svg); } .i-ok { --i: url(icons/ok.svg); }
 .i-repo { --i: url(icons/repo.svg); } .i-branch { --i: url(icons/branch.svg); } .i-commit { --i: url(icons/commit.svg); }
-.i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); }
+.i-issue { --i: url(icons/issue.svg); } .i-pull { --i: url(icons/pull.svg); } .i-merge { --i: url(icons/merge.svg); } .i-fork { --i: url(icons/fork.svg); } .i-bell { --i: url(icons/bell.svg); }
 .i-globe { --i: url(icons/globe.svg); } .i-code { --i: url(icons/code.svg); } .i-trash { --i: url(icons/trash.svg); }
 
 /* c-logo */

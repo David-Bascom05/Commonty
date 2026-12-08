@@ -191,6 +191,19 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// what the member hears of (git.md, Notifications)
+    Notifications {
+        #[serde(default)]
+        most: Option<usize>,
+    },
+    NotificationsRead { upto: u64 },
+    Watch {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        #[serde(default)]
+        level: Option<String>,
+    },
     /// a pull request from this fork into its original
     NewForkPull {
         repo: String,
@@ -401,6 +414,12 @@ impl Git {
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Notifications { most } => if most.is_none_or(|m| (1..=500).contains(&m)) { Ok(()) } else { Err("at most 500".into()) },
+            Git::NotificationsRead { .. } => Ok(()),
+            Git::Watch { owner, repo: r, level } => owner_opt(owner).and(repo(r)).and(match level.as_deref() {
+                None | Some("all" | "participating" | "ignore") => Ok(()),
+                _ => Err("watch all, participating or ignore".into()),
+            }),
             Git::NewForkPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),
             Git::Fork { owner, repo: r, name } => (if owner_ok(owner) { Ok(()) } else { Err(format!("{owner} is not a username")) })
                 .and(repo(r))

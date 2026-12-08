@@ -318,6 +318,17 @@ almost nothing:
   mentions, ignore, or custom (releases only, and so on).
 - Email optional for each kind, off by default.
 - Made on the device from the signed records it syncs.
+- Built (2026-12-08), in the app: the bell on Git's home with what is
+  unread, the Notifications page (newest first, Mark all as read) and a
+  Watch choice on each repository (all activity, participating and
+  mentions, or ignore; the member's own repositories all by default,
+  others' participating). A member hears of their own repositories, the
+  threads they opened, commented in, reviewed or were asked to review or
+  assigned to wherever they are, and @mentions of them as a word; never of
+  what they did themselves. Others' repositories are looked in once the
+  member wrote in them or watches them. Read up to a time kept on the device
+  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (releases only and so on) and email.
 
 ### How the records are built
 
