@@ -79,10 +79,11 @@ fn report(config: &Config, key: &SigningKey, r: &JobReport) -> Result<(), String
 }
 
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
-    if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() || journal.left {
+    if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());
     }
-    let claimed = journal.owner.is_some();
+    // an unclaimed box (never joined, or left) takes public jobs only
+    let claimed = private::claimed(journal.owner.is_some(), journal.left);
     let running_path = journal_path.with_file_name("private-jobs.json");
     let mut running: Vec<private::Running> = std::fs::read(&running_path)
         .ok()
