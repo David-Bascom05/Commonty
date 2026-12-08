@@ -559,6 +559,59 @@ The Worker never sees a job's contents, its repository, secrets or outputs,
 and keeps no account-to-box list: only the box's owner key (from adding the
 box) says whose notices it takes.
 
+## Carrying a public job (interface)
+
+Agreed 2026-12-08 (the design's public placement, never wired before):
+a public repository's job without secrets runs on any box within the
+account's allowance, mirrored on Carrying a private job. The controller's
+start permit is the only authority; no owner key is involved, so a box
+takes public jobs whether or not it has been claimed.
+
+- Decided on the device: the dispatcher reads the account's minutes left
+  from the controller (`allowance`); a job that may go anywhere
+  (`runs: any-box`) is a public one.
+- Submitted by the device: a job key made for the job (the subject, as for
+  a private job), the Input signed with it, its `source` the commit
+  (`git:<commit>`, nothing sealed), and the controller's `submit` with the
+  job's requirements (its image as a capability) and minutes. The
+  controller places it (its public grant) and the placed box's plan carries
+  the assignment.
+- Started by the controller: the device asks the controller for the two
+  permits (`prepare`, then `start`: operation `client-v2`, the controller's
+  key and epoch, the public grant only), signs its grant bound to each, and
+  seals two Deliveries to the placed box's CI transport key (the box's
+  `TransportInfo`, given to the job's subject once the job is placed on
+  it). The executor refuses anything but the controller's permit for a job
+  staged under no owner (`start::verify`).
+- Carried through the controller: the deliveries are small (no source
+  inside), so they go in the notice itself:
+
+```
+job-placed  subject key  payload: job id -> { assignment, transport:
+                         TransportInfo } once the controller placed it
+job-public  subject key  payload: { job, deliveries (hex) } -> queued for
+                         the box the job is placed on; refused unless the
+                         subject submitted that job and it is placed there
+job-take    box key      -> the box's private notices and its public ones,
+                         claimed or not
+job-report  box key      payload: JobReport -> kept for the job's subject
+```
+
+- The source on the box: the box builds the bundle itself from the public
+  repository it serves, at the Input's exact commit, and only when that
+  commit is reachable from a tip whose record the repository's owner signed
+  (the box's scan of signed tips); the guest checks the commit out by its
+  hash, which is the source's integrity.
+- The results: sealed with the delivery's output key, as for a private job,
+  and served by the box at `/api/v1/ci/results/<job>/<name>` until the job's
+  subject took them (a day at most); `job-report` names them. The device
+  opens them (`private::open_results`), stores the run (Logs), and keeps the
+  box's check, which carries the controller's signed assignment
+  (Checks).
+- A pull request from someone without Write, or from a fork, is dispatched
+  with `runs: wait` and no secrets, and is submitted only once someone with
+  Write approved that revision (Who may trigger).
+
 ## Built and not yet
 
 Built (`core/ci`, `os/services/ci`):
