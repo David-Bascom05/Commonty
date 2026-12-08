@@ -5500,6 +5500,12 @@ rec {
             packageId = "serde_json";
           }
         ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
 
       };
       "commonty-storage" = rec {

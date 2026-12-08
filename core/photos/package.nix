@@ -21,7 +21,7 @@ let
   members =
     lib.getAttrs [ "commonty-photos-core" "commonty-photos-codecs" ]
       (rust.workspace {
-        commonty-photos-core = crate ./core [ ];
+        commonty-photos-core = crate ./core [ ./core/tests ];
         commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
       }).workspaceMembers;
 in

@@ -13,6 +13,7 @@ fn boxes(b: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while at < b.len() {
+        if out.len() >= MOST_BOXES { return None; }
         let size32 = u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?);
         let kind: [u8; 4] = b.get(at + 4..at + 8)?.try_into().ok()?;
         let len = match size32 {
@@ -27,17 +28,25 @@ fn boxes(b: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
     Some(out)
 }
 
+// how deep boxes nest (moov/trak/mdia/minf/stbl is 5), and how many a moov
+// may hold in all: a crafted file cannot run the stack or the clock out
+const MOST_DEPTH: usize = 8;
+const MOST_BOXES: usize = 1 << 16;
+
 // add `delta` to every chunk offset (stco, co64) inside a moov box, in place
 fn shift(moov: &mut [u8], delta: i64) -> Option<()> {
-    fn walk(b: &mut [u8], delta: i64) -> Option<()> {
+    fn walk(b: &mut [u8], delta: i64, depth: usize, seen: &mut usize) -> Option<()> {
+        if depth > MOST_DEPTH { return None; }
         let mut at = 0usize;
         while at + 8 <= b.len() {
+            *seen += 1;
+            if *seen > MOST_BOXES { return None; }
             let len = u32::from_be_bytes(b[at..at + 4].try_into().ok()?) as usize;
             if len < 8 || at + len > b.len() { return None; }
             let kind: [u8; 4] = b[at + 4..at + 8].try_into().ok()?;
             let body = at + 8;
             match &kind {
-                b"trak" | b"mdia" | b"minf" | b"stbl" | b"edts" => walk(&mut b[body..at + len], delta)?,
+                b"trak" | b"mdia" | b"minf" | b"stbl" | b"edts" => walk(&mut b[body..at + len], delta, depth + 1, seen)?,
                 b"stco" | b"co64" => {
                     let n = u32::from_be_bytes(b.get(body + 4..body + 8)?.try_into().ok()?) as usize;
                     let w = if &kind == b"stco" { 4 } else { 8 };
@@ -61,7 +70,7 @@ fn shift(moov: &mut [u8], delta: i64) -> Option<()> {
     }
     let len = moov.len();
     if len < 8 { return None; }
-    walk(&mut moov[8..len], delta)
+    walk(&mut moov[8..len], delta, 1, &mut 0)
 }
 
 /// Whether a file plays from its first bytes already.
@@ -163,6 +172,14 @@ pub(crate) mod tests {
         let last = broken.len() - 1;
         broken[last] ^= 1;
         assert!(restore(&broken, &[&Faststart]).is_err());
+    }
+
+    #[test]
+    fn deeply_nested_boxes_are_refused_not_a_crash() {
+        let mut inner = bx(b"stco", &[0u8; 8]);
+        for _ in 0..10_000 { inner = bx(b"trak", &inner); }
+        let file = [bx(b"ftyp", b"isom"), bx(b"mdat", &[1; 8]), bx(b"moov", &inner)].concat();
+        assert!(Faststart.shrink(&file).is_none());
     }
 
     #[test]
