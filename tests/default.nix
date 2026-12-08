@@ -547,6 +547,9 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
+  # a public job through the controller, from the device to a box no one
+  # claimed (docs/design/ci.md, Carrying a public job)
+  public-ci-vm = vm "ci" "public-ci-vm" { timeout = 1500; };
 
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };

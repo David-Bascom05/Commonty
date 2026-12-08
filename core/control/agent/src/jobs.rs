@@ -3,7 +3,7 @@
 //! box's CI key published, notices taken, jobs started from the store and
 //! polled, and their reports sent. Only a box added to an account takes
 //! private jobs; any box the controller places work on takes public ones.
-use commonty_control_agent::{private, v2::{Config, Journal}};
+use commonty_control_agent::{private, private::Executor as _, v2::{Config, Journal}};
 use commonty_control_worker::jobs::{JobNotice, JobReport, PublicNotice};
 use ed25519_dalek::{Signer, SigningKey};
 use std::{path::Path, sync::Arc};
@@ -222,4 +222,51 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
     }
     super::enrollment::call(config, "ci-transport", payload.clone(), key)?;
     commonty_control_agent::save_value(sent, &(payload, now))
+}
+
+/// One public job without the plan's connection (tests and recovery, as
+/// private-run is): the box's CI record published under `release`, the
+/// first public notice for this box taken, run, and reported; the report
+/// printed
+pub fn public_run(config: &Config, key: &SigningKey, release: &str) -> Result<JobReport, String> {
+    let mut exec = super::Installed(std::env::var("COMMONTY_CI_EXECUTOR").unwrap_or_else(|_| EXECUTOR.into()));
+    let info = exec.call("transport-info", b"")?;
+    let mut t = commonty_ci_client::transport::TransportInfo {
+        fleet: config.fleet.clone(),
+        box_key: hex::encode(key.verifying_key().to_bytes()),
+        box_epoch: config.box_epoch,
+        release: release.into(),
+        encryption_key: info["encryption_key"].as_str().ok_or("no CI key")?.into(),
+        protocol: info["protocol"].as_u64().unwrap_or(1) as u32,
+        signature: String::new(),
+    };
+    t.signature = hex::encode(key.sign(&t.bytes()?).to_bytes());
+    super::enrollment::call(config, "ci-transport", serde_json::json!({ "info": t, "images": [], "named": {} }).to_string(), key)?;
+    let me = hex::encode(key.verifying_key().to_bytes());
+    let mut bundler = GitBox(
+        std::env::var("COMMONTY_GIT_BOX").unwrap_or_else(|_| "/run/current-system/sw/bin/commonty-git-box".into()),
+        config.storage_dir.clone(),
+    );
+    let work = std::env::temp_dir().join("commonty-ci-bundles");
+    for _ in 0..120 {
+        let took: serde_json::Value =
+            serde_json::from_str(&super::enrollment::call(config, "job-take", "\"public\"".into(), key)?).map_err(|e| e.to_string())?;
+        let public: Vec<PublicNotice> = serde_json::from_value(took["public"].clone()).unwrap_or_default();
+        let Some(notice) = public.into_iter().find(|n| n.box_key == me) else {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            continue;
+        };
+        let s = store(config, &notice.space)?;
+        let running = private::start_public(&notice, &s, &mut exec, &mut bundler, &work, None, super::now()?)?;
+        report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 })?;
+        for _ in 0..720 {
+            if let Some(r) = private::poll_public(&running, &s, &mut exec, key, super::now()?)? {
+                report(config, key, &r)?;
+                return Ok(r);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        return Err("the job did not end within an hour".into());
+    }
+    Err("no public job came within ten minutes".into())
 }

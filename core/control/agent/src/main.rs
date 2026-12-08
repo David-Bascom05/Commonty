@@ -12,6 +12,10 @@ fn main() {
         // one private job from a notice, without the controller: what the
         // agent does with a notice it took (tests and recovery)
         private_run(&args[2], &args[3])
+    } else if args.len() == 5 && args[1] == "public-run" {
+        // one public job from the controller, without the plan's connection:
+        // CONFIG KEY_FILE RELEASE (tests/ci/public-ci-vm)
+        public_run(&args[2], &args[3], &args[4])
     } else if args.len() == 3 && args[1] == "public" {
         // the box's public key, which an admin pins it by
         std::fs::read_to_string(&args[2])
@@ -70,3 +74,15 @@ fn private_run(notice: &str, store: &str) -> Result<(), String> {
     Err("the job did not end within an hour".into())
 }
 mod v2runtime;
+
+fn public_run(config: &str, key: &str, release: &str) -> Result<(), String> {
+    let config: commonty_control_agent::v2::Config =
+        serde_json::from_slice(&std::fs::read(config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let seed = std::fs::read_to_string(key)
+        .map_err(|e| e.to_string())
+        .and_then(|s| commonty_control_worker::authority::key(s.trim()))?;
+    let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let report = jobs::public_run(&config, &key, release)?;
+    println!("{}", serde_json::to_string(&report).map_err(|e| e.to_string())?);
+    Ok(())
+}
