@@ -355,11 +355,39 @@ Decided 2026-12-07 (David):
   side and the engine as their Nix closure, run by Ubuntu's systemd, steps
   run as `runner` (uid 1001, passwordless sudo, docker) with the image's
   `/etc/environment`, cloud-init off, the build's user, unit and CA gone.
-  Its disk is 90 GiB, so its jobs ask for 176 GiB of scratch (the executor
-  gives a job's disk half its scratch); a box offers it only when its
-  facts give that much scratch and 6 GiB to build in (`images.nix`
-  asserts both). `ci-image-replay` checks the record, lock and replay
-  path offline. The slim image keeps the `ubuntu-slim` label.
+  Its disk is 90 GiB (GitHub's tools take about 70), so its jobs ask for
+  176 GiB of scratch (the executor gives a job's disk half its scratch);
+  a box offers it only when its facts give that much scratch and 5 GiB to
+  build in (a 3.5 GiB VM with swap; `images.nix` asserts both). Building
+  it downloads about 15.5 GiB from where each file came and the 1.3 GiB
+  bundle (published as the `ci-inputs-ubuntu-full-20261208` release
+  asset), and its layers take about 25 GiB. `ci-image-replay` checks the record, lock and replay
+  path offline; `ci-vm-ubuntu-full` runs the VM test's job in it through
+  the executor (the laptop, its store on the data disk). The slim image
+  keeps the `ubuntu-slim` label.
+- The full image, tried with real workflows (`tests/ci/ubuntu-full-workflows.sh`,
+  2026-12-08): sindresorhus/slugify (setup-node, Node 26 and 22), spf13/cobra
+  (`lic-headers`: docker run), google/gson (setup-java, Maven, JDK 11 to 25)
+  and rack/rack (setup-ruby, every Ruby from 2.7 to head, JRuby, TruffleRuby)
+  pass; pallets/markupsafe fails on the engine, not the image: wrkflw's
+  emulation runs no `setup-*` action it does not know (astral-sh/setup-uv),
+  so `uv` is not there. Where it differs from GitHub's:
+  - the recipe is runner-images' `main` at a pinned commit, not a release
+    tag: GitHub's scripts take the newest Swift, Kotlin and the rest when
+    they run, so an older tag no longer builds (Kotlin's latest release
+    broke 20261129's script; fixed on `main`);
+  - SSH host keys (`ssh-keyscan` in install-git.sh) are the ones taken when
+    the lock was recorded (`known_hosts`): SSH cannot be replayed;
+  - the build VM's disk is on SCSI as Azure's are (GitHub's tests look for
+    `sd*`); a job's disk is virtio (`vda`);
+  - no cloud-init at boot (no cloud to ask), no Azure agent, the hostname
+    `runnervm`;
+  - a job's VM has the memory and cores the box gives it (GitHub: 4 cores,
+    16 GiB), and its disk is the job's scratch;
+  - steps run as `runner` with `HOME=/home/runner` and the image's
+    `/etc/environment`, through the engine (wrkflw), not GitHub's runner:
+    its walls (Engine) apply, and a job asking for another OS in its matrix
+    is refused rather than run as Linux.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
   and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those and `android`. Jobs
   get at most 2 cores, 4 GiB and 32 GiB of scratch on home1, and 4 cores,
