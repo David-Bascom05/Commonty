@@ -32,9 +32,7 @@ const MOST_READY = 1200;
 function decoded(url) {
   let p = ready_.get(url);
   if (p) { ready_.delete(url); ready_.set(url, p); return p; }
-  const img = new Image();
-  img.decoding = "async";
-  img.src = url;
+  const img = el("img", { decoding: "async", src: url });
   p = img.decode().then(() => img, () => null);
   ready_.set(url, p);
   while (ready_.size > MOST_READY) ready_.delete(ready_.keys().next().value);
@@ -282,15 +280,13 @@ export const photoEdit = {
   service: "Photos",
   render(p) {
     const recipe = { turns: 0, flip: false, straighten: 0, brightness: 0, contrast: 0, warmth: 0, saturation: 0, markup: [] };
-    const img = el("img", { alt: "", className: "ph-edit-img" });
-    ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) img.src = i.src; });
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 1000 1000");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.classList.add("ph-mark");
-    const canvas = el("div", { className: "ph-edit-stage" }, img, svg);
+    const holder = el("div", { className: "ph-edit-img" });
+    ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
+    // markup is drawn on a canvas over the picture, from the recipe
+    const svg = el("canvas", { className: "ph-mark" });
+    const canvas = el("div", { className: "ph-edit-stage" }, holder, svg);
     const look = () => {
-      img.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      holder.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
       canvas.style.transform = `rotate(${recipe.turns * 90 + recipe.straighten}deg) scaleX(${recipe.flip ? -1 : 1})`;
     };
     const slider = (label, key, min = -100, max = 100) => el("label", { className: "ph-slider" }, el("span", { text: label }),
@@ -298,22 +294,34 @@ export const photoEdit = {
     let tool = "pen", colour = "#E0A21B", drawing = null;
     const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
     const tools = el("div", { className: "ph-tools" }, ...["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) =>
-      el("button", { type: "button", className: "ph-btn", text: t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; } })));
+      el("button", { type: "button", className: "ph-btn", text: t === "rect" ? "Rectangle" : t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; } })));
     const colours = el("div", { className: "ph-colours" }, ...["#E0A21B", "#B3401F", "#FFFFFF", "#1A1F1C", "#1D5C42", "#1D4470"].map((c) =>
       el("button", { type: "button", ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; } })));
     const at = (e) => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
     const drawMarks = () => {
-      svg.replaceChildren(...recipe.markup.map((m) => {
-        const n = (tag, attrs) => { const x = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) x.setAttribute(k, v); return x; };
-        const w = (m.width ?? 0.01) * 1000;
-        if (m.kind === "pen") return n("polyline", { points: m.points.map((p) => `${p.x * 1000},${p.y * 1000}`).join(" "), stroke: m.color, "stroke-width": w, fill: "none", "stroke-opacity": m.highlighter ? 0.45 : 1, "stroke-linecap": "round" });
-        if (m.kind === "arrow") return n("line", { x1: m.from.x * 1000, y1: m.from.y * 1000, x2: m.to.x * 1000, y2: m.to.y * 1000, stroke: m.color, "stroke-width": w, "marker-end": "url(#ah)" });
-        if (m.kind === "rect") return n("rect", { x: m.rect.x * 1000, y: m.rect.y * 1000, width: m.rect.w * 1000, height: m.rect.h * 1000, stroke: m.color, "stroke-width": w, fill: "none" });
-        if (m.kind === "ellipse") return n("ellipse", { cx: (m.rect.x + m.rect.w / 2) * 1000, cy: (m.rect.y + m.rect.h / 2) * 1000, rx: m.rect.w * 500, ry: m.rect.h * 500, stroke: m.color, "stroke-width": w, fill: "none" });
-        const t = n("text", { x: m.at.x * 1000, y: m.at.y * 1000, fill: m.color, "font-size": m.size * 1000, "font-weight": 700 });
-        t.textContent = m.text;
-        return t;
-      }));
+      const r = svg.getBoundingClientRect();
+      svg.width = Math.max(1, Math.round(r.width * devicePixelRatio));
+      svg.height = Math.max(1, Math.round(r.height * devicePixelRatio));
+      const g = svg.getContext("2d");
+      const W = svg.width, H = svg.height;
+      for (const m of recipe.markup) {
+        g.strokeStyle = g.fillStyle = m.color;
+        g.lineWidth = (m.width ?? 0.01) * W;
+        g.lineCap = g.lineJoin = "round";
+        g.globalAlpha = m.highlighter ? 0.45 : 1;
+        g.beginPath();
+        if (m.kind === "pen") { m.points.forEach((p, i) => (i ? g.lineTo(p.x * W, p.y * H) : g.moveTo(p.x * W, p.y * H))); g.stroke(); }
+        else if (m.kind === "arrow") {
+          const [x1, y1, x2, y2] = [m.from.x * W, m.from.y * H, m.to.x * W, m.to.y * H];
+          const a = Math.atan2(y2 - y1, x2 - x1), h = g.lineWidth * 4;
+          g.moveTo(x1, y1); g.lineTo(x2, y2);
+          g.moveTo(x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)); g.lineTo(x2, y2); g.lineTo(x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5));
+          g.stroke();
+        } else if (m.kind === "rect") { g.strokeRect(m.rect.x * W, m.rect.y * H, m.rect.w * W, m.rect.h * H); }
+        else if (m.kind === "ellipse") { g.ellipse((m.rect.x + m.rect.w / 2) * W, (m.rect.y + m.rect.h / 2) * H, m.rect.w * W / 2, m.rect.h * H / 2, 0, 0, 2 * Math.PI); g.stroke(); }
+        else { g.font = `700 ${m.size * W}px "Public Sans", sans-serif`; g.fillText(m.text, m.at.x * W, m.at.y * H); }
+      }
+      g.globalAlpha = 1;
     };
     svg.addEventListener("pointerdown", (e) => {
       const a = at(e);
