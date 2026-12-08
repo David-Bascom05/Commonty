@@ -590,8 +590,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
   Every box serves every member's space to that member's devices, so the
   device writes the deliveries object (`commonty_ci_client::objects`, the
   same parts as a private job's) into its own space on the placed box,
-  reached by the box's storage key (published with its CI transport record)
-  through the relay. It is sealed to that box, so storing it is safe. The
+  found in its storage catalog by the box's name (`job-placed` gives it).
+  It is sealed to that box, so storing it is safe. The
   box reads it from its own store, as it reads a private job's. Byte fields
   are base64 and the delivery does not carry the Input twice (the manifest
   has it), which keeps them smaller, but nothing relies on that.
@@ -605,12 +605,13 @@ PublicNotice { job, box_key, space: the submitter's storage space,
                assignment (Checks), sent }
 
 ci-transport  box key      as for a private job, from any box taking part
-                           or known to the controller, with the box's
-                           storage key; kept by box for public jobs too
-job-placed    subject key  payload: job id -> { assignment, box_key,
+                           or known to the controller; kept by box for
+                           public jobs too
+job-placed    subject key  payload: job id -> { assignment, box_key, name,
                            transport, report } once the controller placed
-                           it (null before); refused unless the subject
-                           submitted the job
+                           it (null before; the report only of that
+                           placement and attempt); refused unless the
+                           subject submitted the job
 job-public    subject key  payload: PublicNotice -> queued for the box the
                            job is placed on (at most 16 waiting, a day
                            each); refused unless the subject submitted
@@ -620,7 +621,8 @@ job-take      box key      payload "public" -> { private: [JobNotice],
                            gives the private list, as before)
 job-report    box key      payload: JobReport -> kept for the owner (a
                            private job) or for the job's subject (a public
-                           job placed on this box), the newest per job
+                           job placed on this box now, kept with that
+                           placement and attempt), the newest per job
 ```
 
 - The source on the box: the box builds the bundle itself, at the Input's

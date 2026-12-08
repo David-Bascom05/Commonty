@@ -1817,6 +1817,7 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     assert!(ask(&mut e, &c, 77, "ci-transport", "{}".into(), 100).is_err());
     let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 100).unwrap()).unwrap();
     assert_eq!(placed["box_key"], placed_on.as_str());
+    assert_eq!(placed["name"], format!("box{}", a.box_id).as_str());
     assert_eq!(placed["assignment"]["job"], hash(50).as_str());
     assert_eq!(placed["transport"], format!("{{\"box\":{n}}}").as_str());
     // nobody but the subject asks

@@ -401,6 +401,8 @@ impl Engine {
                         });
                         let answer = match placed {
                             Some((assignment, box_key)) => serde_json::json!({
+                                // the box's name: the device finds its storage by it
+                                "name": engine.state.nodes.values().find(|n| n.key == box_key).map(|n| n.name.clone()),
                                 "assignment": assignment,
                                 "transport": engine.jobs.public.get(&box_key).and_then(|m| m.transport.clone()),
                                 "box_key": box_key,
