@@ -43,8 +43,10 @@ pub fn allowed(p: Placement) -> bool {
         return false;
     }
     match p.material {
-        Material::None | Material::Broker => true,
-        Material::OwnerOnly => p.owner_hardware,
+        Material::None => true,
+        // the broker is per job: a job given a secret runs whole on the
+        // owner's hardware (docs/design/ci.md, Secrets)
+        Material::Broker | Material::OwnerOnly => p.owner_hardware,
         Material::Unrestricted => p.explicit_unrestricted,
     }
 }
