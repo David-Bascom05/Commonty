@@ -163,6 +163,19 @@ theorem outsider_waits (r : trigger.Request) (d : trigger.TriggerDecision) (h : 
   rw [decide_eq r true b h hb, hn] at hd
   exact from_stranger_waits _ _ _ _ hd
 
+/-- A stranger's code runs only after an approval of that exact content
+(docs/design/ci.md, Who may trigger): when the trigger rules let a
+stranger's revision run, an approving review was given, the revision's
+content is the one it was given on, and no other content was posted under
+its number; and it runs with no secret. -/
+theorem stranger_runs_only_approved_content (r c n a b u : Bool) (m : trigger.SecretMode)
+    (p : trigger.RunsOn) (x : trigger.Secrets)
+    (ha : trigger.approval_holds r c n = ok a)
+    (hd : trigger.decide_from true a b u m = ok (trigger.TriggerDecision.Run p x)) :
+    r = true ∧ c = true ∧ n = true ∧ x = trigger.Secrets.None := by
+  cases r <;> cases c <;> cases n <;> cases b <;> cases u <;> cases m <;>
+    simp_all [trigger.approval_holds, trigger.decide_from]
+
 /-- Proof 3: a private repository, a deploy, a repository kept on its own
 devices, or an account past its allowance runs only on the owner's hardware. -/
 theorem kept_home (r : trigger.Request) (d : trigger.TriggerDecision)

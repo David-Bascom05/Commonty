@@ -296,6 +296,7 @@ open StorageCore
 #print axioms CICore.unrestricted_only_by_mode
 #print axioms CICore.outsider_no_secrets
 #print axioms CICore.outsider_waits
+#print axioms CICore.stranger_runs_only_approved_content
 #print axioms CICore.kept_home
 #print axioms CICore.owner_mode_home
 #print axioms CICore.mint_only_live

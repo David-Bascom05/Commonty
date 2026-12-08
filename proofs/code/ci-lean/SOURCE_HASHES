@@ -2,4 +2,4 @@ eff5d6c4de0411bf80adc2ffd8f4bf4a8f9073f4595fa4c795a8345373dcc06d  core/ci/core/s
 b80ee971673aed7661a76a6a2af69c95a02a3ac93a10bc9a7b853c09e38ac5f1  core/ci/core/src/lib.rs
 78d65ff431871ef0fd1e6e351958de72a47c34f9919bba48738a44fc6bbd4bf4  core/ci/core/src/oidc.rs
 28a22c36bc2efb42b5dee88a17589785580e353039d1fdc6d9d4616cfa958b15  core/ci/core/src/pins.rs
-09d1102e76a29d83c9628c2480df15fb36896aea9d732f6617833f149a435168  core/ci/core/src/trigger.rs
+bc6cb508d350b0b1ae847ccd1755dd7da60f11849257a55163ee0e80666fdf0a  core/ci/core/src/trigger.rs

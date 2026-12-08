@@ -185,7 +185,8 @@ Decided 2026-12-07 (David):
   workflow follows the owner's secret mode (Secrets).
 - These rules are `commonty_ci_core::trigger`, proved on that code
   (proofs/code/ci-lean: `outsider_no_secrets`, `unrestricted_only_by_mode`,
-  `outsider_waits`, `kept_home`, `owner_mode_home`; that every decision passes
+  `outsider_waits`, `stranger_runs_only_approved_content`, `kept_home`,
+  `owner_mode_home`; that every decision passes
   the executor's placement check is tested over every request).
 
 ## Secrets
@@ -655,7 +656,17 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   and the repository it bundled.
 - A pull request from someone without Write, or from a fork, is dispatched
   with `runs: wait` and no secrets, and is submitted only once someone with
-  Write approved that revision (Who may trigger).
+  Write approved that revision (Who may trigger). The owner's app folds the
+  repository's records (`commonty_git::pulls`): each open pull request's
+  newest revision is dispatched once on its head commit; an approval holds
+  only for the content it was given on (a review after the revision was
+  posted, the revision's head, base and patch as first seen, no other
+  content ever posted under its number: `trigger::approval_holds`, proved
+  with the trigger rules as `stranger_runs_only_approved_content`), so code
+  pushed again after an approval waits again. A fork's branch is fetched
+  from the site into the pull request's own copy and must be exactly the
+  revision's head; the box bundles it from the fork's space and signed
+  tips. A pull request runs only actions already pinned.
 
 ## Built and not yet
 
