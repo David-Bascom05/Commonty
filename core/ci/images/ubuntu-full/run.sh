@@ -30,6 +30,7 @@ finish() {
 }
 
 trust_off() {
+  rm -f /usr/local/sbin/ssh-keyscan
   rm -f /usr/local/share/ca-certificates/commonty-image-build.crt /etc/sudoers.d/zz-commonty-build
   update-ca-certificates --fresh >/dev/null 2>&1 || true
   rm -rf /run/systemd/resolved.conf.d/commonty.conf
@@ -60,6 +61,9 @@ BUNDLE=/etc/ssl/certs/ca-certificates.crt
 export NODE_EXTRA_CA_CERTS=$CA REQUESTS_CA_BUNDLE=$BUNDLE
 printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE"\n' > /etc/sudoers.d/zz-commonty-build
 chmod 440 /etc/sudoers.d/zz-commonty-build
+
+# SSH host keys from the recording (keyscan.sh)
+install -m755 $P/keyscan.sh /usr/local/sbin/ssh-keyscan
 
 # Packer's ssh user
 if ! id packer >/dev/null 2>&1; then

@@ -330,6 +330,36 @@ Decided 2026-12-07 (David):
   registration times, or the boot loader's install times. A box's own
   catalog names its own files, so this costs nothing until images are
   published once for every box.
+- The full Ubuntu image (`ubuntu-latest`, `ubuntu-24.04`;
+  `core/ci/images/ubuntu-full`) is GitHub's own build of ubuntu-24.04:
+  runner-images' Packer template and its install scripts, unchanged, at a
+  pinned tag (`source.json`), on Canonical's dated Ubuntu 24.04 cloud image,
+  in a VM booted with systemd as Packer's is. The internet those scripts
+  reach is a lock: `record.sh` runs the build once with the internet through
+  `replay.py`, which keeps every request and response; `lock.py` turns that
+  into `lock.json`. Inside the Nix build the VM resolves every name to
+  `replay.py`, which answers from the lock alone, behind a CA made for the
+  stage whose key is never written and which the guest drops again. A body
+  is fetched again from where it came, checked by its SHA-256, only when
+  that URL always gives the same bytes (a dated snapshot, a versioned
+  release file, a package version, a registry blob by digest; the Ubuntu
+  archive's files from the snapshot of the moment they were fetched);
+  everything else (API answers, moving links such as aka.ms or `latest`,
+  indexes, git packs) comes from one bundle, published once and pinned by
+  its hash in the lock. A request the recording never saw is answered 404
+  and listed with the stage's results (PowerShell Gallery's speculative
+  paging and telemetry posts so far). The disk is a chain of qcow2 layers,
+  one per stage of the template (`plan.sh`), each compressed and over the
+  one before, so a change late in the template rebuilds only the stages
+  from there; the last stage is ours (`commonty.sh`): the executor's guest
+  side and the engine as their Nix closure, run by Ubuntu's systemd, steps
+  run as `runner` (uid 1001, passwordless sudo, docker) with the image's
+  `/etc/environment`, cloud-init off, the build's user, unit and CA gone.
+  Its disk is 90 GiB, so its jobs ask for 176 GiB of scratch (the executor
+  gives a job's disk half its scratch); a box offers it only when its
+  facts give that much scratch and 6 GiB to build in (`images.nix`
+  asserts both). `ci-image-replay` checks the record, lock and replay
+  path offline. The slim image keeps the `ubuntu-slim` label.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
   and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those and `android`. Jobs
   get at most 2 cores, 4 GiB and 32 GiB of scratch on home1, and 4 cores,
@@ -767,8 +797,8 @@ Built (`core/ci`, `os/services/ci`):
   Nix, Rust, Node, Python and the app's libraries) and the Android emulator
   image (`android.nix`), built by the `ci-image-commonty` and
   `ci-image-android` checks; `ci-vm-commonty` runs the VM test's job in the
-  Commonty image. The Ubuntu image (`ubuntu.nix`, `ubuntu-latest`,
-  `ubuntu-24.04`, `ubuntu-slim`) is GitHub's ubuntu-slim recipe
+  Commonty image. The slim Ubuntu image (`ubuntu.nix`, `ubuntu-slim`)
+  is GitHub's ubuntu-slim recipe
   (runner-images, `images/ubuntu-slim`) as an Ubuntu 24.04 root: its apt list
   from a dated Ubuntu snapshot (nixpkgs' `vmTools`), Node 24, gh, yq,
   PowerShell, AzCopy, Bicep and the AWS, Azure and Google Cloud CLIs from

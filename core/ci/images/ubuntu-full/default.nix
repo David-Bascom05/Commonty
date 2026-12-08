@@ -61,6 +61,8 @@ let
     install -m755 ${./run.sh} $out/run.sh
     install -m644 ${./plan.sh} $out/plan.sh
     install -m644 ${./dns.py} $out/dns.py
+    install -m755 ${./keyscan.sh} $out/keyscan.sh
+    install -m644 ${./known_hosts} $out/known_hosts
     echo ${source.image_version} > $out/image-version
     echo ${source.apt_snapshot} > $out/apt-snapshot
   '';
