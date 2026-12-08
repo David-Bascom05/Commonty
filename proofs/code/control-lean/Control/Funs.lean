@@ -724,4 +724,67 @@ def use_allowed
          else ok false
     else ok false
 
+/-- [commonty_control_core::pin_claim_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 342:0-344:1
+    Visibility: public -/
+def pin_claim_allowed
+  (fleet_owner : Bool) (speaks : Bool) (record_current : Bool) (pinned : Bool)
+  (unowned : Bool) :
+  Result Bool
+  := do
+  if fleet_owner
+  then
+    if speaks
+    then
+      if record_current
+      then if pinned
+           then ok unowned
+           else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_control_core::ticket_offer_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 349:0-351:1
+    Visibility: public -/
+def ticket_offer_allowed
+  (signed : Bool) (member : Bool) (unexpired : Bool) (unused : Bool)
+  (unjoined : Bool) :
+  Result Bool
+  := do
+  if signed
+  then
+    if member
+    then
+      if unexpired
+      then if unused
+           then ok unjoined
+           else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_control_core::ticket_complete_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 356:0-358:1
+    Visibility: public -/
+def ticket_complete_allowed
+  (pending : Bool) (same_ticket : Bool) (same_device : Bool)
+  (same_account : Bool) (record_current : Bool) (unexpired : Bool) :
+  Result Bool
+  := do
+  if pending
+  then
+    if same_ticket
+    then
+      if same_device
+      then
+        if same_account
+        then if record_current
+             then ok unexpired
+             else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
 end ControlCore

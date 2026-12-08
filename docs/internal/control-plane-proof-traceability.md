@@ -22,10 +22,12 @@ not a replacement of source verification by a similar model.
 | `admin_gate`, `admin_once`, `admin_replay_refused` | `admin.rs` `Engine::admin` | an admin order is taken only with the names log read, a current admin, a speaking device with grant power, a fresh order for this action and a sequence above the admin's floor; the same or an older order is refused |
 | `owner_gate` | `owner.rs` `Engine::owner_check` | an owner request needs the per-box key, a proof signed for this request by a device that speaks for the account now, the account's standing and its own tag; refused with the names log away |
 | `use_gate` | scheduler `fits` | a placed use of a named resource is granted to the job, or the box's own observed device or slot added for a typed requirement |
+| `pin_claim_gate` | engine `pin-claim` | a pinned box is claimed only by the fleet owner's own speaking device, with a current record, while nobody owns it |
+| `ticket_offer_gate`, `ticket_complete_gate` | engine `ticket-offer`, `ticket-claim` | a ticket is taken once, signed, by a member's device, unexpired, for a box nobody owns; completed only by the device and account it names, before it expires |
 
 The preexisting extracted reservation, generation, eligibility, retry,
 first-result acceptance, replay, incident and timeout theorems remain intact.
-The standalone extracted audit now contains 30 headline theorems. Every one
+The standalone extracted audit now contains 33 headline theorems. Every one
 was compiled against Lean 4.36.0; its exact `#print axioms` output contains
 only `propext`, `Classical.choice` and/or `Quot.sound`.
 

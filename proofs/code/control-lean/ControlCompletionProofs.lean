@@ -157,4 +157,22 @@ theorem owner_gate (l b p s a t : Bool) :
 theorem use_gate (g o b n : Bool) : use_allowed g o b n = ok (g || (o && b && n)) := by
   cases g <;> cases o <;> cases b <;> cases n <;> rfl
 
+/-- A pinned box is claimed only by the fleet owner's own speaking device,
+    with a current record, and only while nobody owns it. -/
+theorem pin_claim_gate (a b c d e : Bool) :
+    pin_claim_allowed a b c d e = ok (a && b && c && d && e) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> rfl
+
+/-- A box's ticket is taken only when signed, by a member's device,
+    unexpired, never offered before, and the box nobody's. -/
+theorem ticket_offer_gate (a b c d e : Bool) :
+    ticket_offer_allowed a b c d e = ok (a && b && c && d && e) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> rfl
+
+/-- A claim completes only for the pending ticket, by the device and for the
+    account it names, with a current record, before it expires. -/
+theorem ticket_complete_gate (a b c d e f : Bool) :
+    ticket_complete_allowed a b c d e f = ok (a && b && c && d && e && f) := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> cases f <;> rfl
+
 end ControlCore
