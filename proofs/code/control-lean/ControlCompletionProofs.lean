@@ -123,4 +123,38 @@ theorem pair_claim (code unexpired unclaimed member : Bool) :
       step as ⟨ remainder, hr ⟩
       split <;> step*
 
+/-- The admin bridge's gate: an order is taken only when the names log was
+    read, the signer is a current admin with a device that still speaks, the
+    order is fresh and for this action, and its sequence is above the floor. -/
+theorem admin_gate (l c sp f sc : Bool) (floor sequence : Std.U64) :
+    admin_admits l c sp f sc floor sequence =
+      ok (l && c && sp && f && sc && decide (floor < sequence)) := by
+  unfold admin_admits
+  cases l <;> cases c <;> cases sp <;> cases f <;> cases sc <;> simp
+
+/-- A taken order lifts the floor past itself: the same or an older order of
+    that admin is never taken again, and nothing is taken with the log away. -/
+theorem admin_once (l c sp f sc : Bool) (floor sequence : Std.U64)
+    (h : admin_admits l c sp f sc floor sequence = ok true) :
+    l = true ∧ c = true ∧ sp = true ∧ f = true ∧ sc = true ∧ floor < sequence := by
+  rw [admin_gate] at h
+  simpa [and_assoc] using h
+
+theorem admin_replay_refused (l c sp f sc : Bool) (floor sequence : Std.U64)
+    (h : ¬ floor < sequence) : admin_admits l c sp f sc floor sequence = ok false := by
+  rw [admin_gate]
+  simp [h]
+
+/-- Owner standing is checked fresh at every request: the per-box key alone,
+    a device that no longer speaks, an account out of standing or another
+    account's tag, or the names log away, are each refused. -/
+theorem owner_gate (l b p s a t : Bool) :
+    owner_admits l b p s a t = ok (l && b && p && s && a && t) := by
+  cases l <;> cases b <;> cases p <;> cases s <;> cases a <;> cases t <;> rfl
+
+/-- A placed use of a named resource is granted to the job, or the box's own
+    observed device or slot added for a typed requirement. -/
+theorem use_gate (g o b n : Bool) : use_allowed g o b n = ok (g || (o && b && n)) := by
+  cases g <;> cases o <;> cases b <;> cases n <;> rfl
+
 end ControlCore
