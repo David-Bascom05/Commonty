@@ -4297,6 +4297,12 @@ rec {
             packageId = "ed25519-dalek";
           }
           {
+            name = "image";
+            packageId = "image";
+            usesDefaultFeatures = false;
+            features = [ "jpeg" ];
+          }
+          {
             name = "minisign";
             packageId = "minisign";
           }
@@ -16672,9 +16678,9 @@ rec {
       };
       "lepton_jpeg" = rec {
         crateName = "lepton_jpeg";
-        version = "0.5.9";
+        version = "0.5.8";
         edition = "2024";
-        sha256 = "1aiwsc2ab6b76llqihxa2x9ylvidd0ird0cd5v31w5cnklh3n039";
+        sha256 = "0vp4ccl5zn93kp3s8cz14r0g6fcxnaqgzny7sv5g8a7ml0pk232l";
         authors = [
           "Kristof Roomp <kristofr@microsoft.com>"
         ];
@@ -25160,9 +25166,9 @@ rec {
       };
       "safe_arch" = rec {
         crateName = "safe_arch";
-        version = "1.2.0";
-        edition = "2024";
-        sha256 = "0przxg40043xxwgfgzx5qpx882x4q6qb07x6kjryrrkmb2hyzij2";
+        version = "0.9.3";
+        edition = "2018";
+        sha256 = "1pfz0zib1xrfzklksan08hyw9spi9h3z40zsf1vpbzi9bk41d5b2";
         authors = [
           "Lokathor <zefria@gmail.com>"
         ];
@@ -29884,9 +29890,9 @@ rec {
       };
       "thread-priority" = rec {
         crateName = "thread-priority";
-        version = "3.1.1";
-        edition = "2024";
-        sha256 = "0zxnaphzlam4vbpdrqfr03v185dgk0s68lmjdd812ldy954q6bld";
+        version = "1.2.0";
+        edition = "2021";
+        sha256 = "1x9byxzv6n6qplkdfkw40xi6wfwisjklx8qkajn63bix0pbpbq6g";
         libName = "thread_priority";
         authors = [
           "Victor Polevoy <fx@thefx.co>"
@@ -29924,10 +29930,10 @@ rec {
             packageId = "rustversion";
           }
           {
-            name = "windows";
-            packageId = "windows";
+            name = "winapi";
+            packageId = "winapi";
             target = { target, features }: (target."windows" or false);
-            features = [ "Win32" "Win32_System" "Win32_System_Threading" "Win32_System_WindowsProgramming" ];
+            features = [ "errhandlingapi" "processthreadsapi" "winnt" "minwindef" "winbase" ];
           }
         ];
 
@@ -33121,9 +33127,9 @@ rec {
       };
       "wide" = rec {
         crateName = "wide";
-        version = "1.7.1";
-        edition = "2024";
-        sha256 = "0kycv850zdsmjcg5ps6w25h04vad6axpvl5q1h8wxvf8qfcsq86r";
+        version = "0.8.3";
+        edition = "2018";
+        sha256 = "1277lyj1q3sb3gf1fg7ys430xaq9xb0gdz4fqi4n2y744s6r1jhk";
         authors = [
           "Lokathor <zefria@gmail.com>"
         ];
@@ -33135,19 +33141,12 @@ rec {
           {
             name = "safe_arch";
             packageId = "safe_arch";
-            target = { target, features }: ("x86" == target."arch" or null);
-            features = [ "bytemuck" ];
-          }
-          {
-            name = "safe_arch";
-            packageId = "safe_arch";
-            target = { target, features }: ("x86_64" == target."arch" or null);
             features = [ "bytemuck" ];
           }
         ];
         features = {
           "default" = [ "std" ];
-          "serde" = [ "dep:serde_core" ];
+          "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
