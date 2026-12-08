@@ -97,9 +97,10 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
 pub const MOST_FIT: u32 = 8192;
 
 /// A picture fitted inside `box_w` x `box_h` device pixels (never made
-/// larger), as an uncompressed bitmap: what opening a photo draws. Made from
-/// the screen rendition here, off the window's thread, so the window only
-/// copies pixels it shows one for one (photos.md, Browsing).
+/// larger): what opening a photo draws, one for one. Made from the screen
+/// rendition on the device, off the window's thread, as a small JPEG of high
+/// quality so the window receives and decodes it in a few milliseconds
+/// (photos.md, Browsing).
 pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     if box_w == 0 || box_h == 0 || box_w > MOST_FIT || box_h > MOST_FIT { return Err("no such size".into()); }
     let img = decode(picture)?.into_rgb8();
@@ -108,31 +109,7 @@ pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
     let scale = (f64::from(box_w) / f64::from(w)).min(f64::from(box_h) / f64::from(h)).min(1.0);
     let (fw, fh) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
     let fitted = if (fw, fh) == (w, h) { img } else { resize(&img, fw, fh, None)? };
-    Ok(bmp(&fitted))
-}
-
-// 24-bit, rows top first: every window engine reads it without decoding work
-fn bmp(img: &RgbImage) -> Vec<u8> {
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    let stride = (w * 3).div_ceil(4) * 4;
-    let size = 54 + stride * h;
-    let mut out = Vec::with_capacity(size);
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&(size as u32).to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&54u32.to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&(w as i32).to_le_bytes());
-    out.extend_from_slice(&(-(h as i32)).to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&24u16.to_le_bytes());
-    out.extend_from_slice(&[0; 24]);
-    let pad = stride - w * 3;
-    for row in img.as_raw().chunks_exact(w * 3) {
-        for px in row.chunks_exact(3) { out.extend_from_slice(&[px[2], px[1], px[0]]); }
-        out.extend_from_slice(&[0; 3][..pad]);
-    }
-    out
+    jpeg(&fitted, 92)
 }
 
 /// A made-up picture, for tests and the UI walk: a gradient in one shade,

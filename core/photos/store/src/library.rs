@@ -313,6 +313,15 @@ impl Photos {
         }
     }
 
+    /// A screen picture this device already holds (memory or its own
+    /// disk), never a hidden photo's and never from the network: what
+    /// fitting ahead works from.
+    pub fn screen_local(&self, id: &[u8; 32]) -> Option<Arc<Vec<u8>>> {
+        self.get(id, false)?;
+        let name = screen_name(id);
+        self.screens.get(&name).or_else(|| self.disk.get(&name).map(Arc::new))
+    }
+
     pub fn prefetch(&self, b: &dyn Blobs, size: Size, month: u32) {
         for name in self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default() {
             let _ = self.pack_bytes(b, &name);

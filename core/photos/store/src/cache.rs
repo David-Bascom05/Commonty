@@ -68,6 +68,8 @@ impl Memory {
             if let Some(gone) = map.remove(&first) { *used -= gone.len(); }
         }
     }
+    /// Whether it is held, without counting as a use.
+    pub fn has(&self, name: &str) -> bool { self.inner.lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(name) }
     pub fn forget(&self, name: &str) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(gone) = g.0.remove(name) { g.2 -= gone.len(); g.1.retain(|n| n != name); }

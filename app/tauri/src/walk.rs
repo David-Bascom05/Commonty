@@ -6,7 +6,8 @@
 //! error or rejected promise, nothing written to its console as an error or
 //! warning, no content policy refusal, and the fonts loaded. With
 //! `WALK_SHOT` set, it runs `sh -c "$WALK_SHOT <step>"` after each step (a
-//! screenshot). Run under Xvfb (app/package.nix, the app check).
+//! screenshot); with `WALK_UNTIL=<step>`, it stops there without a verdict.
+//! Run under Xvfb (app/package.nix, the app check).
 use commonty_app_core::message;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1033,6 +1034,11 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
+                // a shorter walk while working on one screen: no verdict
+                if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
+                    eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
+                    std::process::exit(2);
+                }
             }
         };
         #[cfg(not(target_os = "android"))]
@@ -1088,6 +1094,11 @@ fn photos(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
         "session" => Ok(json!({ "token": "walk" })),
         "openHidden" => Ok(json!({ "ok": true })),
+        "ahead" => {
+            let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
+            Ok(json!({ "ok": true }))
+        }
         "summary" => Ok(json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": PER_MONTH })).collect::<Vec<_>>())),
         "month" => {
             let m = action["month"].as_u64().unwrap_or(0) as u32;
@@ -1102,29 +1113,38 @@ fn photos(action: &Value) -> Result<Value, String> {
     }
 }
 
+fn walk_screen() -> &'static Vec<u8> {
+    static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120))
+}
+
+// the walk's fitted pictures, made as the device makes them (photos_fit.rs)
+fn walk_fitted() -> &'static std::sync::Arc<crate::photos_fit::Fitted> {
+    static F: std::sync::OnceLock<std::sync::Arc<crate::photos_fit::Fitted>> = std::sync::OnceLock::new();
+    F.get_or_init(|| crate::photos_fit::Fitted::new(192 << 20, Box::new(|_| Some(std::sync::Arc::new(walk_screen().clone())))))
+}
+
 /// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
 /// from a few made once, as the device's own `photo_bytes` answers.
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     static PICS: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
     static PICS2: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
-    static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if parts.next() != Some("walk") { return Err("no such picture".into()); }
     let size = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("");
     let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
-    let screen = || SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120));
     match size {
         "g" | "g2" => {
             let (px, lock) = if size == "g" { (256, &PICS) } else { (512, &PICS2) };
             let pics = lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
-        "s" => Ok((screen().clone(), "image/jpeg", true)),
+        "s" => Ok((walk_screen().clone(), "image/jpeg", true)),
         "v" => {
-            let (w, h) = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
-            Ok((commonty_photos_render::fit(screen(), w, h)?, "image/bmp", true))
+            let size = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
+            Ok((walk_fitted().get(id, size, || Ok(walk_screen().clone()))?.to_vec(), "image/jpeg", true))
         }
         _ => Err("no such picture".into()),
     }

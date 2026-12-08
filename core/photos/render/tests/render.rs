@@ -55,36 +55,24 @@ fn not_a_picture_is_an_error_not_a_crash() {
     assert!(make(b"\xff\xd8\xff garbage").is_err());
 }
 
-// a bitmap's size and its pixel at (x, y), as red, green, blue
-fn bmp_at(b: &[u8], x: usize, y: usize) -> ((u32, u32), [u8; 3]) {
-    assert_eq!(&b[..2], b"BM");
-    let w = i32::from_le_bytes(b[18..22].try_into().unwrap());
-    let h = i32::from_le_bytes(b[22..26].try_into().unwrap());
-    assert!(h < 0, "rows top first");
-    let stride = (w as usize * 3).div_ceil(4) * 4;
-    assert_eq!(b.len(), 54 + stride * (-h) as usize);
-    let o = 54 + y * stride + x * 3;
-    ((w as u32, (-h) as u32), [b[o + 2], b[o + 1], b[o]])
+// a fitted picture's size and its pixel at (x, y)
+fn at(j: &[u8], x: u32, y: u32) -> ((u32, u32), [u8; 3]) {
+    let i = image::load_from_memory(j).unwrap().into_rgb8();
+    ((i.width(), i.height()), i.get_pixel(x, y).0)
 }
 
 #[test]
 fn a_fitted_picture_fills_its_box_without_growing() {
     let screen = make(&jpeg(4000, 3000, None)).unwrap().screen;
-    let ((w, h), _) = bmp_at(&fit(&screen, 900, 600).unwrap(), 0, 0);
-    assert_eq!((w, h), (800, 600));
-    let ((w, h), _) = bmp_at(&fit(&screen, 1001, 4000).unwrap(), 0, 0);
-    assert_eq!((w, h), (1001, 751));
-    // an odd width keeps its rows padded
-    let ((w, _), _) = bmp_at(&fit(&screen, 333, 4000).unwrap(), 332, 0);
-    assert_eq!(w, 333);
+    assert_eq!(at(&fit(&screen, 900, 600).unwrap(), 0, 0).0, (800, 600));
+    assert_eq!(at(&fit(&screen, 1001, 4000).unwrap(), 0, 0).0, (1001, 751));
     // never larger than the picture
-    let ((w, h), _) = bmp_at(&fit(&jpeg(640, 480, None), 3000, 3000).unwrap(), 0, 0);
-    assert_eq!((w, h), (640, 480));
+    assert_eq!(at(&fit(&jpeg(640, 480, None), 3000, 3000).unwrap(), 0, 0).0, (640, 480));
     // the colours where they were: red grows left to right, green top to bottom
     let b = fit(&screen, 800, 600).unwrap();
-    let (_, tl) = bmp_at(&b, 2, 2);
-    let (_, br) = bmp_at(&b, 797, 597);
-    assert!(tl[0] < 20 && tl[1] < 20 && br[0] > 230 && br[1] > 230 && (85..=95).contains(&tl[2]), "{tl:?} {br:?}");
+    let (_, tl) = at(&b, 2, 2);
+    let (_, br) = at(&b, 797, 597);
+    assert!(tl[0] < 20 && tl[1] < 20 && br[0] > 230 && br[1] > 230 && (80..=100).contains(&tl[2]), "{tl:?} {br:?}");
 }
 
 #[test]

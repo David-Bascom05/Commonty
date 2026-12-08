@@ -10,6 +10,7 @@ use commonty_photos_store::{library::Upload, Blobs, Photos};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use crate::photos_fit::Fitted;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 // the hidden folder stays open this long after the device's own check, and
@@ -22,9 +23,17 @@ fn hidden_until() -> &'static Mutex<HashMap<PathBuf, u64>> {
 
 // the open library per device directory, dropped when the device locks
 // with the token picture addresses carry: new each time the library opens,
-// so a lock makes every address the window's cache holds useless. Pictures
-// and queries read it together; only changes wait for each other
-type Opened = (Arc<RwLock<Photos>>, String);
+// so a lock makes every address the window's cache holds useless; and the
+// pictures fitted to the viewer (photos_fit.rs), gone with it. Pictures and
+// queries read the library together; only changes wait for each other
+#[derive(Clone)]
+struct Opened {
+    lib: Arc<RwLock<Photos>>,
+    token: String,
+    fitted: Arc<Fitted>,
+}
+// fitted pictures this device keeps in memory
+const MOST_FITTED: usize = 192 << 20;
 fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
     OPEN.get_or_init(Default::default)
@@ -51,7 +60,7 @@ impl Blobs for Store<'_> {
     }
 }
 
-fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.0) }
+fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
 
 fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
@@ -76,8 +85,16 @@ fn opened(device: &Device) -> Result<Opened, String> {
     })?;
     let p = Arc::new(RwLock::new(Photos::open(&dir.join("cache"), key, fp_key)?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), (p.clone(), token.clone()));
-    Ok((p, token))
+    let weak = Arc::downgrade(&p);
+    let fitted = Fitted::new(MOST_FITTED, Box::new(move |id| {
+        let lib = weak.upgrade()?;
+        let i = commonty_photos_core::fingerprint::parse(id)?;
+        let shown = lib.read().unwrap_or_else(|e| e.into_inner()).screen_local(&i);
+        shown
+    }));
+    let o = Opened { lib: p, token, fitted };
+    open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
+    Ok(o)
 }
 
 fn view(v: &Value) -> Result<View, String> {
@@ -137,11 +154,19 @@ impl Device {
             return Ok(json!({ "ok": true }));
         }
         let shown = self.hidden_open();
+        if what == "ahead" {
+            // the photos on screen and near it, to fit to the viewer first
+            let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str())
+                .filter(|x| commonty_photos_core::fingerprint::parse(x).is_some()).map(str::to_string).take(200).collect()).unwrap_or_default();
+            let size = action["fit"].as_str().and_then(fit_size);
+            opened(self)?.fitted.ahead(&ids, size);
+            return Ok(json!({ "ok": true }));
+        }
         if matches!(what, "session" | "summary" | "month" | "details" | "albums") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
-                "session" => Ok(json!({ "token": opened(self)?.1 })),
+                "session" => Ok(json!({ "token": opened(self)?.token })),
                 "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
@@ -203,14 +228,14 @@ impl Device {
 
     /// A picture for the `photo:` scheme: "/<token>/g/<id>", ".../g2/<id>",
     /// ".../s/<id>", or ".../v/<w>x<h>/<id>" (the screen picture fitted in
-    /// that many device pixels, a bitmap), with its type and whether the
+    /// that many device pixels), with its type and whether the
     /// window may keep it (never a hidden photo's). The token is this
     /// opening's: after a lock no address works.
     pub(crate) fn photo_bytes(&self, path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
         self.photos_unlocked()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
-        let (p, token) = opened(self)?;
-        if parts.next() != Some(token.as_str()) { return Err("no such picture".into()); }
+        let o = opened(self)?;
+        if parts.next() != Some(o.token.as_str()) { return Err("no such picture".into()); }
         let kind = parts.next().unwrap_or_default();
         let rest = parts.next().unwrap_or_default();
         let (size, fitted, id) = match kind {
@@ -224,14 +249,18 @@ impl Device {
             _ => return Err("no such picture".into()),
         };
         let i = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
-        let (bytes, keep) = {
-            let lib = p.read().unwrap_or_else(|e| e.into_inner());
-            (lib.image(&Store(self), size, &i, self.hidden_open())?, lib.cacheable(&i))
+        let shown = self.hidden_open();
+        let keep = {
+            let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            lib.check(&[i], shown)?;
+            lib.cacheable(&i)
         };
-        // fitted with the library free for the next picture
+        let screen = || o.lib.read().unwrap_or_else(|e| e.into_inner()).image(&Store(self), size, &i, shown);
         match fitted {
-            Some((w, h)) => Ok((commonty_photos_render::fit(&bytes, w, h)?, "image/bmp", keep)),
-            None => Ok((bytes, "image/jpeg", keep)),
+            // a hidden photo's fitted picture is made each time, never kept
+            Some(fit) if keep => Ok((o.fitted.get(id, fit, screen)?.to_vec(), "image/jpeg", keep)),
+            Some(fit) => Ok((commonty_photos_render::fit(&screen()?, fit.0, fit.1)?, "image/jpeg", keep)),
+            None => Ok((screen()?, "image/jpeg", keep)),
         }
     }
 }

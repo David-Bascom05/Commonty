@@ -14,6 +14,7 @@ mod gitworld;
 mod mail;
 mod org;
 mod photos;
+mod photos_fit;
 mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only

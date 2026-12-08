@@ -37,6 +37,13 @@ function stageBox() {
   return [Math.max(1, Math.round(w * devicePixelRatio)), Math.max(1, Math.round(h * devicePixelRatio))];
 }
 const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
+// the device fits these to the viewer next, on its own threads, before
+// anything asked earlier (photos_fit.rs)
+function fitAhead(ids) {
+  if (!ids.length) return;
+  const [w, h] = stageBox();
+  invoke("photos", { action: { do: "ahead", ids: ids.slice(0, 200), fit: `${w}x${h}` } }).catch(() => {});
+}
 // decoded pictures kept ready, the newest in, the oldest out
 const ready_ = new Map();
 const MOST_READY = 1200;
@@ -251,11 +258,11 @@ export const photos = {
       }
     }
 
-    // When the grid stops, or moves slowly enough to look at, the screen
-    // pictures of what is on it are decoded, nearest the middle first, then
-    // a row either side; while it flies, nothing waits in line
-    let settle = 0;
-    function onScreen() {
+    // What is on screen, nearest the middle first, then a row either side.
+    // While the grid moves the device fits them to the viewer; when it stops,
+    // or moves slowly enough to look at, the window decodes them too
+    let settle = 0, told = 0;
+    function near(then) {
       const top = scroller.scrollTop, h = scroller.clientHeight, mid = top + h / 2;
       const from = find(Math.max(0, top - tile)), to = find(top + h + tile);
       const rowsNear = layout.slice(from, to + 1).filter((r) => r.kind === "row");
@@ -267,11 +274,13 @@ export const photos = {
           list.push({ id: e.id, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
         }));
         list.sort((a, b) => a.d - b.d);
-        ahead(list.map((x) => x.id));
+        then(list.map((x) => x.id));
       });
     }
+    const onScreen = () => near((ids) => { fitAhead(ids); ahead(ids); });
     scroller.addEventListener("scroll", () => {
       requestAnimationFrame(draw);
+      if (performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
       clearTimeout(settle);
       if (speed > 0.3) wanted = [];
       settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
@@ -323,7 +332,9 @@ export const photo = {
         stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
         if (img) shownNow();
       });
-      ahead([i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id));
+      const next = [i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id);
+      fitAhead(next);
+      ahead(next);
       details(e);
     };
     const act = (label, ic, f) => el("button", { type: "button", className: "ph-act", ariaLabel: label, title: label, onclick: f }, icon(ic, 20));

@@ -133,7 +133,11 @@ at the size it is shown. It is met by making loading and drawing fast:
   a photo shows, not a preview. Computers keep all of them (tens of GB per
   100,000 photos); phones keep recent ones, favourites, albums and those
   near the scroll position, fetched ahead. The original is fetched only to
-  zoom past screen resolution or to export.
+  zoom past screen resolution or to export. The device fits it to the
+  viewer's size (a small, high-quality JPEG) ahead of time on its own
+  threads for the photos on screen and near it, kept in memory within a
+  budget, and the window decodes those on screen within its own budget, so
+  a tap or click only draws (`app/tauri/src/photos_fit.rs`).
 - Videos are kept streamable (the file's index first, `mp4.rs`, rebuilt to
   the original byte for byte), with their first seconds at full quality
   kept on the device for recent and visible videos. Playback starts from
