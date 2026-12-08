@@ -854,3 +854,14 @@ The transition model assumes the agent executes its rules. It does not constrain
 a hostile server that rewrites local state or ignores an order; admin-owned
 servers have no special trust, and external participation fencing is not proved
 by these local update invariants.
+
+## Photos: dedup never loses an original (`Photos/Dedup.lean`; photos.md, Duplicates)
+
+A library's entries each point at a stored original. Sharing stored bytes with a new upload
+needs them read back equal (`upload_same_good`); a new copy goes to a key nothing uses, so a
+fingerprint collision keeps both (`upload_new_good`); entries leaving Trash take nothing of
+another's (`purge_good`); bytes are freed only when no entry refers to them, counted from the
+entries (`free_good`), and freeing stopped after any number of keys keeps the rest
+(`frees_good`). So any run of uploads, purges and frees leaves every remaining entry its own
+original (`step_good`, `never_loses`). The rules are `Library::place`, `add`, `purge` and
+`unreferenced` in `core/photos/core/src/library.rs`.

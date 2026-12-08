@@ -389,6 +389,8 @@ in
 
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
+  # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
+  photos = pkgs.callPackage ../core/photos/package.nix { runTests = true; };
 
   # git: the rules' property tests, the records, stock git end to end
   git = pkgs.callPackage ../core/git/package.nix { runTests = true; };

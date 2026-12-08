@@ -34,19 +34,47 @@ sharing, and the app (app.md) for the screens.
 - Originals, always: the file as the camera wrote it, HEIC, JPEG, PNG, WebP,
   GIF, RAW, Android motion photos and videos, with all their metadata.
 - Made smaller only without loss:
-  - JPEG is stored as JPEG XL's lossless JPEG recompression (about 20%
-    smaller) and rebuilt byte for byte when read or exported.
+  - JPEG is stored in Lepton's form (Microsoft's lossless JPEG
+    recompression, its Rust implementation `lepton_jpeg`; about 22%
+    smaller), decided by David 2026-12-08 over JPEG XL: pure Rust on every
+    platform. The Lepton form is kept only if it decodes back to the exact
+    original bytes; a JPEG Lepton refuses (progressive or unusual ones) is
+    kept as it came.
   - PNG and other lossless images are recompressed losslessly.
   - RAW is stored with lossless compression where the format allows (DNG's
     lossless JPEG XL); otherwise as it is.
   - HEIC and video are kept as they are: they are already compressed and
     nothing worthwhile comes off them without loss.
+  - Reading checks the rebuilt original against its hash; a mismatch is an
+    error, never a near copy.
 - Each original's fingerprint (a keyed hash of the original bytes, so a box
-  learns nothing from it) identifies it. The same photo arriving again, from
-  another device or an import, is stored once per account. Never across
-  accounts: that would tell one account that another has the same photo.
+  learns nothing from it) finds possible duplicates. Never across accounts:
+  that would tell one account that another has the same photo.
 - No lossy "storage saver" for now. It can come later as a per-device
   option without changing anything stored.
+
+## Duplicates
+
+David's rule (2026-12-08): duplicates never delete anything. Nothing is to be
+lost to a bug.
+
+- Dedup only ever skips storing a new upload's bytes, and only when an
+  original already stored is read back and compared byte for byte and found
+  identical. A fingerprint alone never decides.
+- Dedup never deletes, replaces or merges anything already stored and never
+  removes a library entry. Two uploads of the same photo are two entries,
+  each with its own dates, albums and edits, pointing at the same bytes.
+- Near-duplicates (different bytes: a re-saved or resized copy) are never
+  merged; at most they are suggested to the member.
+- Stored bytes are freed only when no entry refers to them, after Trash's
+  retention, with the references counted again from the library just before
+  freeing, never from a kept counter alone. Any doubt keeps them.
+- Imports and backup store a new copy whenever a check fails or is unsure:
+  extra space is better than a lost photo.
+- Checked by tests (a forced fingerprint collision keeps both, deleting one
+  of two duplicates keeps the other, a crash anywhere in freeing keeps every
+  original still referred to) and by the model `proofs/model/Photos/Dedup.lean`
+  (dedup never loses an original).
 
 ## Backup
 
@@ -72,16 +100,45 @@ Version one imports:
   so albums, dates and captions come across, not just files.
 - Google Takeout: Takeout puts dates, places and descriptions in a JSON file
   beside each photo; the importer reads them and puts them back on the photo.
-- Duplicates by fingerprint are kept once, so overlapping exports do not
-  double up.
+- Overlapping exports share stored bytes where they are identical
+  (Duplicates); every photo imported stays in the library.
 
 ## Browsing
 
-- A timeline of the library, newest first, fast at any size: thumbnails are
-  made on the device that uploads a photo, stored encrypted beside it, and
-  cached; the timeline's index is small and loaded first.
-- Full screen with swiping and pinch to zoom; videos stream from storage
-  without downloading the whole file.
+David's requirement (2026-12-08): photos and videos load instantly, with no
+lag when scrolling or opening anything, and no tricks: no placeholder tiles,
+no blurry picture swapped for a sharp one. Every frame shows the real image
+at the size it is shown. It is met by making loading and drawing fast:
+
+- The timeline's index loads first, from the device's disk: the first screen
+  is instant, offline too.
+- Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi
+  screens, made at upload and packed per month into a few encrypted pack
+  files, never one object a picture. Every device keeps the whole library's
+  grid thumbnails (they are small). They are decoded off the main thread
+  with SIMD or hardware decoders and kept decoded in memory around the
+  viewport, with a prefetch window that grows with scroll speed. A tile not
+  decoded by the time it is on screen is a bug to fix, never something to
+  mask.
+- Open: a screen-resolution rendition (2560 pixels on the long side, good
+  quality) made at upload and stored beside the original. It is what opening
+  a photo shows, not a preview. Computers keep all of them (tens of GB per
+  100,000 photos); phones keep recent ones, favourites, albums and those
+  near the scroll position, fetched ahead. The original is fetched only to
+  zoom past screen resolution or to export.
+- Videos are kept streamable (the file's index first, `mp4.rs`, rebuilt to
+  the original byte for byte), with their first seconds at full quality
+  kept on the device for recent and visible videos. Playback starts from
+  local data at full quality while the rest streams; seeks fetch ranges in
+  parallel.
+- Decoding, caching and drawing are profiled and made fast: the GPU draws,
+  copies are avoided, and the UI thread only draws.
+- Hard, failing targets in the UI walk and on a real phone (Pixel 4a),
+  with a slow, high-latency fake network: the first timeline paint under
+  100 ms; no frame over 16 ms, and no undecoded tile flinging at 50 photos a
+  second; opening a photo shows the screen-resolution image under 50 ms; a
+  video starts under 300 ms.
+- Full screen with swiping and pinch to zoom.
 - Details: date, place, camera, size, albums.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or

@@ -18,6 +18,8 @@ members = [
     "core/accounts/mailtest",
     "core/accounts/keys",
     "core/mail/core",
+    "core/photos/core",
+    "core/photos/codecs",
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",

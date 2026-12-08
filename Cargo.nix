@@ -313,6 +313,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-codecs" = rec {
+      packageId = "commonty-photos-codecs";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-codecs";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-photos-core" = rec {
+      packageId = "commonty-photos-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -5436,6 +5456,58 @@ rec {
         ];
 
       };
+      "commonty-photos-codecs" = rec {
+        crateName = "commonty-photos-codecs";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/codecs; };
+        libName = "commonty_photos_codecs";
+        dependencies = [
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "lepton_jpeg";
+            packageId = "lepton_jpeg";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "commonty-photos-core" = rec {
+        crateName = "commonty-photos-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/core; };
+        libName = "commonty_photos_core";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -5950,6 +6022,30 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "default" ];
+      };
+      "cpu-time" = rec {
+        crateName = "cpu-time";
+        version = "1.0.0";
+        edition = "2015";
+        sha256 = "1vbxidyahd3vc91qz1ny9q5h10qqg1nbi1ah0z9zmqcgcskr7qz9";
+        libName = "cpu_time";
+        authors = [
+          "Paul Colomiets <paul@colomiets.name>"
+        ];
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "winapi";
+            packageId = "winapi";
+            target = { target, features }: (target."windows" or false);
+            features = [ "processthreadsapi" "minwindef" ];
+          }
+        ];
+
       };
       "cpubits" = rec {
         crateName = "cpubits";
@@ -7077,6 +7173,51 @@ rec {
           "futures-util" = [ "dep:futures-util" ];
           "vendored" = [ "libdbus-sys/vendored" ];
         };
+      };
+      "default-boxed" = rec {
+        crateName = "default-boxed";
+        version = "0.2.0";
+        edition = "2018";
+        sha256 = "0c8wgbjs3m6iwf3fnzd6axg7qnabixgy89pbwp78mk9v1g5wg35l";
+        libName = "default_boxed";
+        authors = [
+          "Xidorn Quan <me@upsuper.org>"
+        ];
+        dependencies = [
+          {
+            name = "default-boxed-derive";
+            packageId = "default-boxed-derive";
+          }
+        ];
+
+      };
+      "default-boxed-derive" = rec {
+        crateName = "default-boxed-derive";
+        version = "0.2.0";
+        edition = "2018";
+        sha256 = "0phg7aiqzrfi5jpj4bxf3s0fwzapnmz3flz0y0x7wvwrg2hddfwl";
+        procMacro = true;
+        libName = "default_boxed_derive";
+        libPath = "lib.rs";
+        authors = [
+          "Xidorn Quan <me@upsuper.org>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 1.0.109";
+            features = [ "derive" "parsing" "printing" ];
+          }
+        ];
+
       };
       "defmt 0.3.101" = rec {
         crateName = "defmt";
@@ -10015,6 +10156,54 @@ rec {
           "v2_92" = [ "v2_90" ];
         };
         resolvedDefaultFeatures = [ "v2_58" "v2_60" "v2_62" "v2_64" "v2_66" "v2_68" "v2_70" ];
+      };
+      "git-version" = rec {
+        crateName = "git-version";
+        version = "0.3.9";
+        edition = "2021";
+        sha256 = "06ddi3px6l2ip0srn8512bsh8wrx4rzi65piya0vrz5h7nm6im8s";
+        libName = "git_version";
+        authors = [
+          "Mara Bos <m-ou.se@m-ou.se>"
+          "Maarten de Vries <maarten@de-vri.es>"
+          "David Roundy <daveroundy@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "git-version-macro";
+            packageId = "git-version-macro";
+          }
+        ];
+
+      };
+      "git-version-macro" = rec {
+        crateName = "git-version-macro";
+        version = "0.3.9";
+        edition = "2021";
+        sha256 = "1h1s08fgh9bkwnc2hmjxcldv69hlxpq7a09cqdxsd5hb235hq0ak";
+        procMacro = true;
+        libName = "git_version_macro";
+        authors = [
+          "David Roundy <daveroundy@gmail.com>"
+          "Maarten de Vries <maarten@de-vri.es>"
+          "Mara Bos <m-ou.se@m-ou.se>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+          }
+        ];
+        features = {
+        };
       };
       "gix" = rec {
         crateName = "gix";
@@ -16095,6 +16284,62 @@ rec {
           "spin_no_std" = [ "spin" ];
         };
         resolvedDefaultFeatures = [ "spin" "spin_no_std" ];
+      };
+      "lepton_jpeg" = rec {
+        crateName = "lepton_jpeg";
+        version = "0.5.9";
+        edition = "2024";
+        sha256 = "1aiwsc2ab6b76llqihxa2x9ylvidd0ird0cd5v31w5cnklh3n039";
+        authors = [
+          "Kristof Roomp <kristofr@microsoft.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+          }
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+          }
+          {
+            name = "cpu-time";
+            packageId = "cpu-time";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "default-boxed";
+            packageId = "default-boxed";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
+            name = "git-version";
+            packageId = "git-version";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "thread-priority";
+            packageId = "thread-priority";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "thread-priority";
+            packageId = "thread-priority";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wide";
+            packageId = "wide";
+          }
+        ];
+        features = {
+        };
       };
       "libappindicator" = rec {
         crateName = "libappindicator";
@@ -24453,6 +24698,26 @@ rec {
           "no-panic" = [ "dep:no-panic" ];
         };
       };
+      "safe_arch" = rec {
+        crateName = "safe_arch";
+        version = "1.2.0";
+        edition = "2024";
+        sha256 = "0przxg40043xxwgfgzx5qpx882x4q6qb07x6kjryrrkmb2hyzij2";
+        authors = [
+          "Lokathor <zefria@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+            optional = true;
+          }
+        ];
+        features = {
+          "bytemuck" = [ "dep:bytemuck" ];
+        };
+        resolvedDefaultFeatures = [ "bytemuck" "default" ];
+      };
       "salsa20" = rec {
         crateName = "salsa20";
         version = "0.10.2";
@@ -26861,6 +27126,40 @@ rec {
         };
         resolvedDefaultFeatures = [ "build" "default" "serde" "serde_json" ];
       };
+      "syn 1.0.109" = rec {
+        crateName = "syn";
+        version = "1.0.109";
+        edition = "2018";
+        sha256 = "0ds2if4600bd59wsv7jjgfkayfzy3hnazs394kz6zdkmna8l3dkj";
+        authors = [
+          "David Tolnay <dtolnay@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-ident";
+            packageId = "unicode-ident";
+          }
+        ];
+        features = {
+          "default" = [ "derive" "parsing" "printing" "clone-impls" "proc-macro" ];
+          "printing" = [ "quote" ];
+          "proc-macro" = [ "proc-macro2/proc-macro" "quote/proc-macro" ];
+          "quote" = [ "dep:quote" ];
+          "test" = [ "syn-test-suite/all-features" ];
+        };
+        resolvedDefaultFeatures = [ "clone-impls" "default" "derive" "parsing" "printing" "proc-macro" "quote" ];
+      };
       "syn 2.0.119" = rec {
         crateName = "syn";
         version = "2.0.119";
@@ -29119,6 +29418,56 @@ rec {
           {
             name = "syn";
             packageId = "syn 3.0.10";
+          }
+        ];
+
+      };
+      "thread-priority" = rec {
+        crateName = "thread-priority";
+        version = "3.1.1";
+        edition = "2024";
+        sha256 = "0zxnaphzlam4vbpdrqfr03v185dgk0s68lmjdd812ldy954q6bld";
+        libName = "thread_priority";
+        authors = [
+          "Victor Polevoy <fx@thefx.co>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null) || ("macos" == target."os" or null) || ("ios" == target."os" or null) || ("dragonfly" == target."os" or null) || ("freebsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("netbsd" == target."os" or null));
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: ("vxworks" == target."os" or null);
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "rustversion";
+            packageId = "rustversion";
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32" "Win32_System" "Win32_System_Threading" "Win32_System_WindowsProgramming" ];
           }
         ];
 
@@ -32292,6 +32641,38 @@ rec {
           }
         ];
 
+      };
+      "wide" = rec {
+        crateName = "wide";
+        version = "1.7.1";
+        edition = "2024";
+        sha256 = "0kycv850zdsmjcg5ps6w25h04vad6axpvl5q1h8wxvf8qfcsq86r";
+        authors = [
+          "Lokathor <zefria@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+          }
+          {
+            name = "safe_arch";
+            packageId = "safe_arch";
+            target = { target, features }: ("x86" == target."arch" or null);
+            features = [ "bytemuck" ];
+          }
+          {
+            name = "safe_arch";
+            packageId = "safe_arch";
+            target = { target, features }: ("x86_64" == target."arch" or null);
+            features = [ "bytemuck" ];
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "serde" = [ "dep:serde_core" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "winapi" = rec {
         crateName = "winapi";

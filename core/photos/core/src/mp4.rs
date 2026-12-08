@@ -1,0 +1,195 @@
+//! Videos kept streamable (photos.md, Browsing): an MP4 or MOV whose index
+//! (`moov`) comes after its media (`mdat`) is kept with the index first, so
+//! playback starts from the first bytes and a seek reads only what it needs.
+//! This is a lossless kept form (`kept::Codec`): moving `moov` changes only
+//! where it sits and the chunk offsets inside it, and the original is
+//! rebuilt byte for byte, which `kept::keep` checks before keeping it.
+use crate::kept::{Codec, Kind};
+
+pub const ID: u8 = 2;
+
+// (type, start, length) of each top-level box
+fn boxes(b: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < b.len() {
+        if out.len() >= MOST_BOXES { return None; }
+        let size32 = u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?);
+        let kind: [u8; 4] = b.get(at + 4..at + 8)?.try_into().ok()?;
+        let len = match size32 {
+            0 => b.len() - at,
+            1 => usize::try_from(u64::from_be_bytes(b.get(at + 8..at + 16)?.try_into().ok()?)).ok()?,
+            n => n as usize,
+        };
+        if len < 8 || at.checked_add(len)? > b.len() { return None; }
+        out.push((kind, at, len));
+        at += len;
+    }
+    Some(out)
+}
+
+// how deep boxes nest (moov/trak/mdia/minf/stbl is 5), and how many a moov
+// may hold in all: a crafted file cannot run the stack or the clock out
+const MOST_DEPTH: usize = 8;
+const MOST_BOXES: usize = 1 << 16;
+
+// add `delta` to every chunk offset (stco, co64) inside a moov box, in place
+fn shift(moov: &mut [u8], delta: i64) -> Option<()> {
+    fn walk(b: &mut [u8], delta: i64, depth: usize, seen: &mut usize) -> Option<()> {
+        if depth > MOST_DEPTH { return None; }
+        let mut at = 0usize;
+        while at + 8 <= b.len() {
+            *seen += 1;
+            if *seen > MOST_BOXES { return None; }
+            let len = u32::from_be_bytes(b[at..at + 4].try_into().ok()?) as usize;
+            if len < 8 || at + len > b.len() { return None; }
+            let kind: [u8; 4] = b[at + 4..at + 8].try_into().ok()?;
+            let body = at + 8;
+            match &kind {
+                b"trak" | b"mdia" | b"minf" | b"stbl" | b"edts" => walk(&mut b[body..at + len], delta, depth + 1, seen)?,
+                b"stco" | b"co64" => {
+                    let n = u32::from_be_bytes(b.get(body + 4..body + 8)?.try_into().ok()?) as usize;
+                    let w = if &kind == b"stco" { 4 } else { 8 };
+                    if body + 8 + n.checked_mul(w)? > at + len { return None; }
+                    for i in 0..n {
+                        let p = body + 8 + i * w;
+                        if w == 4 {
+                            let v = i64::from(u32::from_be_bytes(b[p..p + 4].try_into().ok()?)) + delta;
+                            b[p..p + 4].copy_from_slice(&u32::try_from(v).ok()?.to_be_bytes());
+                        } else {
+                            let v = i64::try_from(u64::from_be_bytes(b[p..p + 8].try_into().ok()?)).ok()? + delta;
+                            b[p..p + 8].copy_from_slice(&u64::try_from(v).ok()?.to_be_bytes());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            at += len;
+        }
+        Some(())
+    }
+    let len = moov.len();
+    if len < 8 { return None; }
+    walk(&mut moov[8..len], delta, 1, &mut 0)
+}
+
+/// Whether a file plays from its first bytes already.
+pub fn streamable(b: &[u8]) -> bool {
+    let Some(bx) = boxes(b) else { return false };
+    let moov = bx.iter().position(|x| &x.0 == b"moov");
+    let mdat = bx.iter().position(|x| &x.0 == b"mdat");
+    matches!((moov, mdat), (Some(m), Some(d)) if m < d)
+}
+
+pub struct Faststart;
+
+impl Codec for Faststart {
+    fn id(&self) -> u8 { ID }
+    fn kind(&self) -> Kind { Kind::Video }
+    fn shrink(&self, original: &[u8]) -> Option<Vec<u8>> {
+        let bx = boxes(original)?;
+        let mi = bx.iter().position(|x| &x.0 == b"moov")?;
+        let di = bx.iter().position(|x| &x.0 == b"mdat")?;
+        if bx.iter().filter(|x| &x.0 == b"moov").count() != 1 || mi < di { return None; }
+        let (_, ms, ml) = bx[mi];
+        let (_, ds, _) = bx[di];
+        // a 64-bit moov header stays as it is; only 32-bit sizes are walked
+        if u32::from_be_bytes(original[ms..ms + 4].try_into().ok()?) as usize != ml { return None; }
+        let mut moov = original[ms..ms + ml].to_vec();
+        shift(&mut moov, i64::try_from(ml).ok()?)?;
+        let mut out = Vec::with_capacity(original.len() + 8);
+        out.extend_from_slice(&(ms as u64).to_be_bytes());
+        out.extend_from_slice(&original[..ds]);
+        out.extend_from_slice(&moov);
+        out.extend_from_slice(&original[ds..ms]);
+        out.extend_from_slice(&original[ms + ml..]);
+        Some(out)
+    }
+    fn restore(&self, kept: &[u8]) -> Result<Vec<u8>, String> {
+        let bad = || "a damaged streamable video".to_string();
+        let ms = usize::try_from(u64::from_be_bytes(kept.get(..8).ok_or_else(bad)?.try_into().map_err(|_| bad())?)).map_err(|_| bad())?;
+        let body = &kept[8..];
+        let bx = boxes(body).ok_or_else(bad)?;
+        let mi = bx.iter().position(|x| &x.0 == b"moov").ok_or_else(bad)?;
+        let (_, s, l) = bx[mi];
+        let mut moov = body[s..s + l].to_vec();
+        shift(&mut moov, -i64::try_from(l).map_err(|_| bad())?).ok_or_else(bad)?;
+        let rest: Vec<u8> = [&body[..s], &body[s + l..]].concat();
+        if ms < s || ms > rest.len() { return Err(bad()); }
+        Ok([&rest[..ms], &moov[..], &rest[ms..]].concat())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::kept::{head, restore};
+
+    fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        [&((body.len() + 8) as u32).to_be_bytes()[..], kind, body].concat()
+    }
+    // ftyp, mdat (two chunks), then moov with one trak's stco pointing at them
+    pub fn sample() -> Vec<u8> {
+        let ftyp = bx(b"ftyp", b"isom\0\0\x02\0isomiso2mp41");
+        let mdat = bx(b"mdat", &[7u8; 100]);
+        let chunk0 = (ftyp.len() + 8) as u32;
+        let stco = bx(b"stco", &[&[0u8; 4][..], &2u32.to_be_bytes(), &chunk0.to_be_bytes(), &(chunk0 + 50).to_be_bytes()].concat());
+        let moov = bx(b"moov", &bx(b"trak", &bx(b"mdia", &bx(b"minf", &bx(b"stbl", &stco)))));
+        [ftyp, mdat, moov].concat()
+    }
+
+    fn offsets(file: &[u8]) -> Vec<u32> {
+        let i = file.windows(4).position(|w| w == b"stco").unwrap() + 4;
+        let n = u32::from_be_bytes(file[i + 4..i + 8].try_into().unwrap()) as usize;
+        (0..n).map(|k| u32::from_be_bytes(file[i + 8 + 4 * k..i + 12 + 4 * k].try_into().unwrap())).collect()
+    }
+
+    #[test]
+    fn a_video_is_kept_index_first_and_rebuilt_byte_for_byte() {
+        let original = sample();
+        assert!(!streamable(&original));
+        let fast = Faststart.shrink(&original).unwrap();
+        let body = &fast[8..];
+        assert!(streamable(body));
+        // every chunk offset still points at the same media bytes
+        for (a, b) in offsets(&original).iter().zip(offsets(body)) {
+            assert_eq!(original[*a as usize..*a as usize + 4], body[b as usize..b as usize + 4]);
+        }
+        assert_eq!(Faststart.restore(&fast).unwrap(), original);
+        // already streamable: nothing to do
+        assert!(Faststart.shrink(body).is_none());
+    }
+
+    #[test]
+    fn kept_streamable_through_keep_and_restore() {
+        let original = sample();
+        // `keep` takes a kept form only when smaller; videos go through
+        // `kept::keep_streamable`, which takes it when it rebuilds exactly
+        let k = crate::kept::keep_streamable(&original, &Faststart);
+        assert_eq!(head(&k).unwrap().0, ID);
+        assert_eq!(restore(&k, &[&Faststart]).unwrap(), original);
+        let mut broken = k.clone();
+        let last = broken.len() - 1;
+        broken[last] ^= 1;
+        assert!(restore(&broken, &[&Faststart]).is_err());
+    }
+
+    #[test]
+    fn deeply_nested_boxes_are_refused_not_a_crash() {
+        let mut inner = bx(b"stco", &[0u8; 8]);
+        for _ in 0..10_000 { inner = bx(b"trak", &inner); }
+        let file = [bx(b"ftyp", b"isom"), bx(b"mdat", &[1; 8]), bx(b"moov", &inner)].concat();
+        assert!(Faststart.shrink(&file).is_none());
+    }
+
+    #[test]
+    fn junk_is_refused_never_mangled() {
+        assert!(Faststart.shrink(b"not a video at all").is_none());
+        let mut s = sample();
+        let n = s.len();
+        s[n - 9] = 0xff; // an stco offset past 4 GB after the shift
+        s[n - 10] = 0xff; s[n - 11] = 0xff; s[n - 12] = 0xff;
+        assert!(Faststart.shrink(&s).is_none());
+        assert!(Faststart.restore(&[0; 4]).is_err());
+    }
+}
