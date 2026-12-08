@@ -350,6 +350,16 @@ import Fleet
 #print axioms Accounts.Order.takes_keep
 #print axioms Accounts.Order.takings_agree
 #print axioms Accounts.Order.two_words
+#print axioms Accounts.WhoHidden.blind
+#print axioms Accounts.WhoHidden.read_needs_current_reader
+#print axioms Accounts.WhoHidden.reader_named_by_current_writer
+#print axioms Accounts.WhoHidden.never_back_a_generation
+#print axioms Accounts.WhoHidden.removed_reads_nothing
+#print axioms Accounts.WhoHidden.write_needs_bound_ticket
+#print axioms Accounts.WhoHidden.ticket_from_writer
+#print axioms Accounts.WhoHidden.removed_writes_nothing
+#print axioms Accounts.WhoHidden.delete_needs_owner
+#print axioms Accounts.WhoHidden.registers_once
 #print axioms Agent.Edge.edge_spec
 #print axioms Agent.Edge.parse_listed
 #print axioms Agent.Edge.edge_runs_listed

@@ -60,26 +60,64 @@ copies; an accepted content head is published after the needed blobs are
 stored. A failed compare-and-swap leaves unreferenced ciphertext, not a partial
 accepted update. Such ciphertext belongs to the cleanup/repair accounting.
 
-Storage boxes accept shared paths separately from personal root ownership.
-They verify the signed names/access proof themselves and obtain a fresh nonce
-challenge from the users Worker before using that proof. The response must
-name exactly the proof's current names/access lengths. Each request then runs
-the same operation-aware account policy and ACL rung check. An old cached proof
-does not retain authority after a names/access change. Plaintext filenames,
-Git packs and encryption keys never go to boxes.
-
-This is not metadata anonymity. A serving box can learn the requesting way,
-account, namespace and authorization relationships, as well as traffic sizes
-and timing. Authorization to use shared storage is never evidence that the
-requester owns the serving box. The private account-to-owned-box/place mapping
-is a different protocol in Accounts; shared ACL proofs must never populate it.
-Relays must not append origin-IP or private home-location hints to requests.
+Storage boxes accept shared paths separately from personal root ownership,
+and do not learn who reads or writes them (Who reads and writes, below).
+Plaintext filenames, Git packs and encryption keys never go to boxes.
+Authorization to use shared storage is never evidence that the requester owns
+the serving box. The private account-to-owned-box/place mapping is a
+different protocol in Accounts. Relays must not append origin-IP or private
+home-location hints to requests.
 
 Namespace discovery is an authenticated, bounded page of opaque IDs for a
 service-wide reader. A narrower reader gets IDs from the checked grant keysets
 and learns no directory of other namespaces. Content heads and index pages are
 loaded lazily; the Worker does not load every manifest or content head at cold
 start. Boxes store the ciphertext, not the Worker.
+
+## Who reads and writes
+
+Decided with Photos (photos.md, Prerequisite): a box serving a shared
+namespace does not learn which account or device reads or writes it.
+
+- Reads are signed with the namespace's reader key: an Ed25519 key whose seed
+  is derived from the current content key (the MLS exporter key of the
+  namespace's key set, epoch and generation, scoped to the namespace). Everyone
+  holding that key signs as the same reader; nobody else can.
+- A current writer's device names the reader key's public half at the users
+  Worker (`content/reader`), signed by its way and by the reader key itself.
+  The Worker keeps one per namespace for the key set's current epoch, takes a
+  later generation or the same one again, never an earlier one, and never a
+  generation past the key set's MLS log. Readers name nothing; after a key
+  change a reader's device waits until a writer has opened the namespace.
+- A box asks the Worker for the namespace's gate (`content/gate`) with a fresh
+  challenge and nothing about the requester: the current reader key, the key
+  set epoch and whether the namespace was deleted, signed with the names key.
+  It keeps the answer 30 seconds. A read signed by any other key is refused.
+- Writes carry a ticket from the Worker (`content/ticket`). The device asks
+  with its way, naming a one-off key and the box; the Worker checks Write
+  (Owner for a delete ticket), account policy and that the namespace is not
+  deleted, and signs a ticket naming the namespace, key set epoch, the one-off
+  key, the box and an expiry ten minutes on. The ticket names no account or
+  way. The box registers it once, from that key only, and takes puts from that
+  key while the ticket is unexpired and its epoch is the gate's.
+- Removing a member, or a device, moves the key set to a new epoch or
+  generation. The gate then shows no reader key until a remaining writer names
+  the new one, and the old epoch's tickets stop: within 30 seconds a removed
+  member's reads and writes are refused at every box.
+- The ordered head (Authority and ordering) still carries the writer's
+  signed request; only devices and the Worker see it, and devices still
+  check the writer's signature and permissions.
+- Cloudflare's users Worker still learns who, as it does today. A box can
+  link everything signed with one reader key (one namespace's readers) or one
+  ticket (one write session), and sees sizes, timing and network addresses:
+  this is not traffic anonymity, which is later.
+- A writer could name a reader key not made from the content key and spoil
+  reads, as it could already spoil content. Committing the reader key in the
+  MLS log, so devices and boxes check it, is later.
+
+The model is `proofs/model/Accounts/WhoHidden.lean`; the test from end to end
+is `boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves`
+(`core/accounts/keys/tests/keys.rs`).
 
 ## Device persistence and recovery
 

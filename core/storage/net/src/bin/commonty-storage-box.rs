@@ -162,7 +162,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     cfg.staged_limit,
                 )
                 .with_removed(repairer.removed.clone());
-                let s = match cfg.shared_gate()? {
+                let s = match cfg.shared_gate(key.verifying_key().to_bytes())? {
                     Some(gate) => s.with_shared(Arc::new(gate)),
                     None => s,
                 };

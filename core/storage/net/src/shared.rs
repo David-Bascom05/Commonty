@@ -1,26 +1,37 @@
-//! Shared namespaces are not personal account roots. Every box checks the
-//! signed access history and the current way, and challenges the names Worker
-//! before each operation. Cloudflare outages fail new shared authorization
-//! closed; clients retain their previously checked encrypted local cache.
+//! Shared namespaces are not personal account roots, and a box serving one
+//! does not learn who reads or writes it (shared-content.md, Who reads and
+//! writes). Reads are signed with the namespace's reader key, made from its
+//! current content key; writes carry the users Worker's ticket, which names
+//! nobody. The box asks the Worker, without saying for whom, which reader
+//! key and key set epoch are current. Cloudflare outages fail new shared
+//! authorization closed; clients keep their checked encrypted local cache.
 use crate::wire::{Answer, Key, Op, Request, Status};
 use commonty_accounts::{transport::Transport, Speaker, Users};
-use commonty_accounts_core::{access::{self, Rung, Where}, policy::Purpose, signin};
-use commonty_accounts_worker::{content::{Check, Namespace, Proof, View}, orgs::Checker, service::{check_log, State}};
+use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Ticket};
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::keys::{FileDeviceKey, KeySigner};
 use std::{collections::BTreeMap, io, sync::{Arc, Mutex}};
 
-#[derive(Clone)]
-struct Checked {
-    proof: Proof,
-    state: State,
-    access: access::Access,
-}
+// how long a box trusts the Worker's answer for a namespace: a removed
+// member's reader key stops working at most this long after the key moves on
+pub const GATE_FOR: u64 = 30;
+// tickets one box keeps registered, oldest dropped first
+const MOST_TICKETS: usize = 4096;
+const MOST_GATES: usize = 4096;
+
 pub struct SharedGate {
+    // this box's key: tickets name the box they are good at
+    me: Key,
     owner: Key,
     names_key: Key,
-    admins: Vec<String>,
     transport: Arc<dyn Transport>,
-    checked: Mutex<BTreeMap<(String, Key), Checked>>,
+    gates: Mutex<BTreeMap<String, (Gate, u64)>>,
+    // (namespace prefix, the ephemeral key that registered it) -> ticket
+    tickets: Mutex<BTreeMap<(String, Key), Ticket>>,
+    // ticket nonces already registered, until each ticket expires: one
+    // registration a ticket
+    spent: Mutex<BTreeMap<String, u64>>,
+    gate_for: u64,
 }
 fn denied(e: impl std::fmt::Display) -> io::Error { io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()) }
 fn prefix(n: &Namespace) -> String { format!("s/{}/{}/{}/", n.record, n.service, n.thing) }
@@ -31,59 +42,78 @@ fn parts(name: &str) -> Option<(Namespace, &str)> {
     n.parsed().ok()?;
     Some((n, p.next()?))
 }
-impl SharedGate {
-    pub fn new(owner: Key, names_key: Key, admins: Vec<String>, transport: Arc<dyn Transport>) -> Self {
-        Self { owner, names_key, admins, transport, checked: Mutex::new(BTreeMap::new()) }
+fn bound<K: Ord + Clone, V>(map: &mut BTreeMap<K, V>, most: usize) {
+    while map.len() >= most {
+        let Some(first) = map.keys().next().cloned() else { break };
+        map.remove(&first);
     }
-    fn fresh(&self, proof: &Proof, now: u64) -> io::Result<View> {
+}
+impl SharedGate {
+    pub fn new(me: Key, owner: Key, names_key: Key, transport: Arc<dyn Transport>) -> Self {
+        Self { me, owner, names_key, transport, gates: Mutex::new(BTreeMap::new()), tickets: Mutex::new(BTreeMap::new()),
+            spent: Mutex::new(BTreeMap::new()), gate_for: GATE_FOR }
+    }
+    /// How long the Worker's answer is kept (tests: 0, asked every time).
+    pub fn remembering_for(mut self, seconds: u64) -> Self {
+        self.gate_for = seconds.min(GATE_FOR);
+        self
+    }
+    // The Worker's current word on a namespace, asked with a fresh challenge
+    // and kept GATE_FOR seconds. The question carries no requester.
+    fn gate(&self, namespace: &Namespace, now: u64) -> io::Result<Gate> {
+        let key = prefix(namespace);
+        if let Some((gate, when)) = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            if now >= *when && now - when < self.gate_for { return Ok(gate.clone()); }
+        }
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(denied)?;
-        let challenge = hex::encode(nonce);
-        let check = Check { read: proof.read.clone(), challenge: challenge.clone() };
-        let body = serde_json::to_vec(&check).map_err(denied)?;
-        let answer = self.transport.call("POST", "/v1/content/check", &body).map_err(denied)?;
-        if answer.status != 200 { return Err(denied("shared authorization is unavailable or no longer valid")); }
-        let view: View = serde_json::from_slice(&answer.body).map_err(denied)?;
-        view.verify_challenged(&self.owner, &self.names_key, &proof.read, &challenge).map_err(|e| denied(e.message()))?;
-        if view.at.abs_diff(now) > 120 || view.names != proof.names.len() as u64 || view.access != proof.access.len() as u64 {
-            return Err(denied("refresh the shared access proof"));
-        }
-        Ok(view)
+        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce) };
+        let body = serde_json::to_vec(&query).map_err(denied)?;
+        let answer = self.transport.call("POST", "/v1/content/gate", &body).map_err(denied)?;
+        if answer.status != 200 { return Err(denied("shared authorization is unavailable")); }
+        let gate: Gate = serde_json::from_slice(&answer.body).map_err(denied)?;
+        gate.verify(&self.owner, &self.names_key, &query, now).map_err(|e| denied(e.message()))?;
+        let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
+        bound(&mut gates, MOST_GATES);
+        gates.insert(key, (gate.clone(), now));
+        Ok(gate)
     }
     fn register(&self, namespace: &Namespace, from: &Key, body: &[u8], now: u64) -> io::Result<()> {
-        let proof: Proof = serde_json::from_slice(body).map_err(denied)?;
-        if &proof.read.namespace != namespace || proof.read.by != hex::encode(from) { return Err(denied("a shared proof belongs to another request")); }
-        // Check live membership before spending work replaying an offered log.
-        self.fresh(&proof, now)?;
-        let state = check_log(self.owner, &self.admins, &proof.names).map_err(|e| denied(e.message()))?;
-        let (record, _, _) = namespace.parsed().map_err(|e| denied(e.message()))?;
-        let mut checker = Checker::new(&self.owner, Some(&self.admins), &record).attested_by(Some(self.names_key));
-        for change in &proof.access { checker.feed(&proof.names, change, now).map_err(|e| denied(e.message()))?; }
-        let access = checker.access().cloned().ok_or_else(|| denied("empty shared access history"))?;
-        let mut kept = self.checked.lock().unwrap_or_else(|e| e.into_inner());
-        while kept.len() >= 256 {
-            let Some(first) = kept.keys().next().cloned() else { break };
-            kept.remove(&first);
+        let ticket: Ticket = serde_json::from_slice(body).map_err(denied)?;
+        if &ticket.namespace != namespace { return Err(denied("a ticket for another namespace")); }
+        ticket.verify(&self.owner, &self.names_key).map_err(|e| denied(e.message()))?;
+        if ticket.until <= now { return Err(denied("the write ticket has expired")); }
+        if ticket.key != hex::encode(from) || ticket.to != hex::encode(self.me) {
+            return Err(denied("a ticket for another key or box"));
         }
-        kept.insert((prefix(namespace), *from), Checked { proof, state, access });
+        {
+            let mut spent = self.spent.lock().unwrap_or_else(|e| e.into_inner());
+            spent.retain(|_, until| *until > now);
+            if spent.contains_key(&ticket.nonce) { return Err(denied("this ticket was registered already")); }
+            if spent.len() >= MOST_TICKETS { return Err(denied("too many write tickets at once")); }
+            spent.insert(ticket.nonce.clone(), ticket.until);
+        }
+        let mut tickets = self.tickets.lock().unwrap_or_else(|e| e.into_inner());
+        tickets.retain(|_, t| t.until > now);
+        bound(&mut tickets, MOST_TICKETS);
+        tickets.insert((prefix(namespace), *from), ticket);
         Ok(())
     }
     fn authorize(&self, namespace: &Namespace, from: &Key, op: Op, now: u64) -> io::Result<()> {
-        let checked = self.checked.lock().unwrap_or_else(|e| e.into_inner()).get(&(prefix(namespace), *from)).cloned()
-            .ok_or_else(|| denied("offer the shared access proof first"))?;
-        self.fresh(&checked.proof, now)?;
-        let account = commonty_accounts_worker::wire::hex32(&checked.proof.read.account).map_err(|_| denied("bad account"))?;
-        let i = signin::find(&checked.state.signin, &account).ok_or_else(|| denied("not a current account"))?;
-        if !signin::listed(&checked.state.signin.accounts[i].ways, from) { return Err(denied("not a current way")); }
-        let (_, service, thing) = namespace.parsed().map_err(|e| denied(e.message()))?;
-        let (rung, purpose) = match op {
-            Op::Get | Op::Range | Op::Exists => (Rung::Read, Purpose::ReadExisting),
-            Op::Put => (Rung::Write, Purpose::ContentWrite),
-            Op::Delete => (Rung::Owner, Purpose::ManageContent),
+        let gate = self.gate(namespace, now)?;
+        match op {
+            Op::Get | Op::Range | Op::Exists => {
+                if gate.reader() != Some(*from) { return Err(denied("not signed with the current reader key")); }
+            }
+            Op::Put | Op::Delete => {
+                let ticket = self.tickets.lock().unwrap_or_else(|e| e.into_inner()).get(&(prefix(namespace), *from)).cloned()
+                    .ok_or_else(|| denied("offer a write ticket first"))?;
+                if ticket.until <= now || gate.deleted || ticket.keyset != gate.keyset || ticket.epoch != gate.epoch {
+                    return Err(denied("the write ticket is no longer current"));
+                }
+                if op == Op::Delete && !ticket.delete { return Err(denied("the ticket does not allow deleting")); }
+            }
             _ => return Err(denied("not a shared content operation")),
-        };
-        if !checked.state.access(&account, purpose, now) || !access::allows(&checked.access, &account, &Where::Thing(service, thing), rung) {
-            return Err(denied("shared content access refused"));
         }
         Ok(())
     }
@@ -95,7 +125,7 @@ impl SharedGate {
     }
     fn perform(&self, req: &Request, store: &dyn PieceStore, now: u64) -> io::Result<Vec<u8>> {
         let (namespace, rest) = parts(&req.name).ok_or_else(|| denied("not a shared content path"))?;
-        if rest == "auth" && req.op == Op::Put {
+        if rest == "ticket" && req.op == Op::Put {
             self.register(&namespace, &req.from, &req.body, now)?;
             return Ok(Vec::new());
         }
@@ -119,40 +149,64 @@ impl SharedGate {
     }
 }
 
-/// The ordinary signed PieceStore transport with an access-proof registration.
-/// Retry once with a fresh proof if account/access state changed meanwhile.
+/// A box's store, opened by the key that signs requests to it.
+pub type Opener = Arc<dyn Fn(Arc<dyn KeySigner>) -> Arc<dyn PieceStore> + Send + Sync>;
+
+/// A device's view of one box for one shared namespace. Reads go signed with
+/// the namespace's reader key; writes with a fresh key of their own carrying
+/// a write ticket. Neither is the device's or the account's key.
 pub struct SharedStore {
-    inner: Arc<dyn PieceStore>,
+    // the box this store reaches: tickets are asked for it
+    to: Key,
+    reads: Arc<dyn PieceStore>,
+    open: Opener,
     users: Arc<Users>,
     account: Key,
     way: Arc<dyn Speaker>,
     namespace: Namespace,
-    registered: Mutex<bool>,
+    // the write side: the ticket's own key and its store, and its expiry
+    writes: Mutex<Option<(Arc<dyn PieceStore>, u64, bool)>>,
 }
 impl SharedStore {
-    pub fn new(inner: Arc<dyn PieceStore>, users: Arc<Users>, account: Key, way: Arc<dyn Speaker>, namespace: Namespace) -> Self {
-        Self { inner, users, account, way, namespace, registered: Mutex::new(false) }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(to: Key, open: Opener, reader: &[u8; 32], users: Arc<Users>, account: Key, way: Arc<dyn Speaker>, namespace: Namespace) -> Self {
+        let reads = open(Arc::new(FileDeviceKey::from_secret(*reader)));
+        Self { to, reads, open, users, account, way, namespace, writes: Mutex::new(None) }
     }
-    fn register(&self) -> io::Result<()> {
-        let proof = self.users.content_proof(&self.namespace, &self.account, self.way.as_ref()).map_err(denied)?;
-        self.inner.put(&format!("{}auth", prefix(&self.namespace)), &serde_json::to_vec(&proof).map_err(denied)?)
+    fn writer(&self, delete: bool, fresh: bool) -> io::Result<Arc<dyn PieceStore>> {
+        let now = crate::wire::now();
+        let mut writes = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((store, until, may_delete)) = writes.as_ref() {
+            if !fresh && *until > now + 30 && (*may_delete || !delete) { return Ok(store.clone()); }
+        }
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).map_err(denied)?;
+        let key = Arc::new(FileDeviceKey::from_secret(seed));
+        let ticket = self.users.content_ticket(&self.namespace, &self.account, self.way.as_ref(), delete, &key.public(), &self.to).map_err(denied)?;
+        let store = (self.open)(key);
+        store.put(&format!("{}ticket", prefix(&self.namespace)), &serde_json::to_vec(&ticket).map_err(denied)?)?;
+        // the box's clock decides; leave room for skew
+        let until = ticket.until.min(now + commonty_accounts_worker::content::TICKET_FOR);
+        *writes = Some((store.clone(), until, ticket.delete));
+        Ok(store)
     }
-    fn call<T>(&self, name: &str, f: impl Fn(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
-        if !name.starts_with(&prefix(&self.namespace)) { return Err(denied("another shared namespace")); }
-        let mut registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
-        if !*registered { self.register()?; *registered = true; }
-        match f(self.inner.as_ref()) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => { self.register()?; f(self.inner.as_ref()) }
+    fn check(&self, name: &str) -> io::Result<()> {
+        if name.starts_with(&prefix(&self.namespace)) { Ok(()) } else { Err(denied("another shared namespace")) }
+    }
+    fn write<T>(&self, name: &str, delete: bool, f: impl Fn(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
+        self.check(name)?;
+        match f(self.writer(delete, false)?.as_ref()) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => f(self.writer(delete, true)?.as_ref()),
             result => result,
         }
     }
 }
 impl PieceStore for SharedStore {
-    fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.call(name, |s| s.get(name)) }
-    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.call(name, |s| s.put(name, bytes)) }
-    fn get_range(&self, name: &str, at: u64, len: u64) -> io::Result<Vec<u8>> { self.call(name, |s| s.get_range(name, at, len)) }
-    fn exists(&self, name: &str) -> io::Result<bool> { self.call(name, |s| s.exists(name)) }
-    fn delete(&self, name: &str) -> io::Result<()> { self.call(name, |s| s.delete(name)) }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get(name) }
+    fn get_range(&self, name: &str, at: u64, len: u64) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get_range(name, at, len) }
+    fn exists(&self, name: &str) -> io::Result<bool> { self.check(name)?; self.reads.exists(name) }
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.write(name, false, |s| s.put(name, bytes)) }
+    fn delete(&self, name: &str) -> io::Result<()> { self.write(name, true, |s| s.delete(name)) }
     fn list(&self, _: &str) -> io::Result<Vec<String>> { Err(denied("shared names are in the encrypted manifest")) }
-    fn free(&self) -> io::Result<u64> { self.inner.free() }
+    fn free(&self) -> io::Result<u64> { self.reads.free() }
 }
