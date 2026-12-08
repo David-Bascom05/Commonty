@@ -1,0 +1,13 @@
+[package]
+name = "commonty-photos-core"
+description = "The pure rules of Commonty Photos: keyed fingerprints, kept originals, the timeline index, the library's state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blake3 = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

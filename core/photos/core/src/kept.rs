@@ -1,0 +1,167 @@
+//! How an original is kept (photos.md, What is kept): as it came, or made
+//! smaller without loss by a codec that rebuilds it byte for byte. Keeping
+//! proves the rebuild before it trusts the smaller form, and reading proves
+//! it again against the original's hash.
+
+const MAGIC: &[u8; 4] = b"CPK1";
+const HEAD: usize = 4 + 1 + 8 + 32;
+
+/// What a file is, from its first bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Jpeg,
+    Png,
+    Heic,
+    Webp,
+    Gif,
+    // camera raw in a TIFF container (DNG, CR2, NEF, ARW and others)
+    RawTiff,
+    Video,
+    Other,
+}
+
+pub fn sniff(b: &[u8]) -> Kind {
+    let at = |i: usize, s: &[u8]| b.get(i..i + s.len()) == Some(s);
+    if at(0, &[0xff, 0xd8, 0xff]) { return Kind::Jpeg; }
+    if at(0, b"\x89PNG\r\n\x1a\n") { return Kind::Png; }
+    if at(0, b"GIF87a") || at(0, b"GIF89a") { return Kind::Gif; }
+    if at(0, b"RIFF") && at(8, b"WEBP") { return Kind::Webp; }
+    if at(0, b"II*\0") || at(0, b"MM\0*") { return Kind::RawTiff; }
+    if at(4, b"ftyp") {
+        let brand = b.get(8..12).unwrap_or_default();
+        return match brand {
+            b"heic" | b"heix" | b"mif1" | b"msf1" | b"heim" | b"heis" | b"avif" => Kind::Heic,
+            _ => Kind::Video,
+        };
+    }
+    if at(0, &[0x1a, 0x45, 0xdf, 0xa3]) || (at(0, b"RIFF") && at(8, b"AVI ")) { return Kind::Video; }
+    Kind::Other
+}
+
+/// A lossless codec for one kind of file. `shrink` may decline (None).
+pub trait Codec: Send + Sync {
+    fn id(&self) -> u8;
+    fn kind(&self) -> Kind;
+    fn shrink(&self, original: &[u8]) -> Option<Vec<u8>>;
+    fn restore(&self, shrunk: &[u8]) -> Result<Vec<u8>, String>;
+}
+
+pub const STORED: u8 = 0;
+
+/// The kept form of `original`: the smallest a codec for its kind makes
+/// whose rebuild is the original byte for byte, else the original itself.
+pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8> {
+    let kind = sniff(original);
+    let hash = *blake3::hash(original).as_bytes();
+    let mut best: Option<(u8, Vec<u8>)> = None;
+    for c in codecs.iter().filter(|c| c.kind() == kind && c.id() != STORED) {
+        let Some(small) = c.shrink(original) else { continue };
+        if small.len() >= best.as_ref().map_or(original.len(), |(_, b)| b.len()) { continue; }
+        // trust nothing the rebuild does not give back exactly
+        if c.restore(&small).is_ok_and(|back| back == original) { best = Some((c.id(), small)); }
+    }
+    let (id, body) = best.unwrap_or((STORED, original.to_vec()));
+    let mut out = Vec::with_capacity(HEAD + body.len());
+    out.extend_from_slice(MAGIC);
+    out.push(id);
+    out.extend_from_slice(&(original.len() as u64).to_be_bytes());
+    out.extend_from_slice(&hash);
+    out.extend_from_slice(&body);
+    out
+}
+
+/// The codec a kept form uses, and the original's length.
+pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
+    if kept.len() < HEAD || &kept[..4] != MAGIC { return Err("not a kept photo".into()); }
+    let len = u64::from_be_bytes(kept[5..13].try_into().map_err(|_| "short")?);
+    Ok((kept[4], len))
+}
+
+/// The original, byte for byte, or an error: never a near copy.
+pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8>, String> {
+    let (id, len) = head(kept)?;
+    let body = &kept[HEAD..];
+    let original = if id == STORED {
+        body.to_vec()
+    } else {
+        codecs.iter().find(|c| c.id() == id).ok_or("this device cannot open that kept form yet")?.restore(body)?
+    };
+    if original.len() as u64 != len || blake3::hash(&original).as_bytes() != &kept[13..45] {
+        return Err("the kept photo does not rebuild its original".into());
+    }
+    Ok(original)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a toy codec: drops a run of zeros it puts back
+    struct Zeros;
+    impl Codec for Zeros {
+        fn id(&self) -> u8 { 9 }
+        fn kind(&self) -> Kind { Kind::Png }
+        fn shrink(&self, o: &[u8]) -> Option<Vec<u8>> {
+            let n = o.iter().rev().take_while(|b| **b == 0).count();
+            (n > 0).then(|| { let mut v = o[..o.len() - n].to_vec(); v.extend_from_slice(&(n as u32).to_be_bytes()); v })
+        }
+        fn restore(&self, s: &[u8]) -> Result<Vec<u8>, String> {
+            let (body, n) = s.split_at(s.len().checked_sub(4).ok_or("short")?);
+            let mut v = body.to_vec();
+            v.resize(v.len() + u32::from_be_bytes(n.try_into().unwrap()) as usize, 0);
+            Ok(v)
+        }
+    }
+    // a codec that lies: its rebuild is not the original
+    struct Liar;
+    impl Codec for Liar {
+        fn id(&self) -> u8 { 8 }
+        fn kind(&self) -> Kind { Kind::Png }
+        fn shrink(&self, _: &[u8]) -> Option<Vec<u8>> { Some(vec![1]) }
+        fn restore(&self, _: &[u8]) -> Result<Vec<u8>, String> { Ok(vec![1, 2]) }
+    }
+
+    fn png(tail: usize) -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\nIHDR....".to_vec();
+        v.resize(v.len() + tail, 0);
+        v
+    }
+
+    #[test]
+    fn a_smaller_form_is_kept_only_when_it_rebuilds_exactly() {
+        let original = png(1000);
+        let kept = keep(&original, &[&Liar, &Zeros]);
+        assert_eq!(head(&kept).unwrap(), (9, original.len() as u64));
+        assert!(kept.len() < original.len());
+        assert_eq!(restore(&kept, &[&Zeros]).unwrap(), original);
+        // with only the liar, it is kept as it came
+        let kept = keep(&original, &[&Liar]);
+        assert_eq!(head(&kept).unwrap().0, STORED);
+        assert_eq!(restore(&kept, &[]).unwrap(), original);
+        // a codec for another kind is never tried
+        let jpeg = [&[0xff, 0xd8, 0xff][..], &[0; 100]].concat();
+        assert_eq!(head(&keep(&jpeg, &[&Zeros])).unwrap().0, STORED);
+    }
+
+    #[test]
+    fn a_damaged_kept_form_never_reads_as_a_photo() {
+        let original = png(10);
+        let mut kept = keep(&original, &[]);
+        let last = kept.len() - 1;
+        kept[last] ^= 1;
+        assert!(restore(&kept, &[]).is_err());
+        assert!(restore(b"nope", &[]).is_err());
+        let kept = keep(&png(1000), &[&Zeros]);
+        assert!(restore(&kept, &[]).is_err(), "a device without the codec says so");
+    }
+
+    #[test]
+    fn kinds_by_their_first_bytes() {
+        assert_eq!(sniff(&[0xff, 0xd8, 0xff, 0xe1]), Kind::Jpeg);
+        assert_eq!(sniff(b"\0\0\0\x18ftypheic"), Kind::Heic);
+        assert_eq!(sniff(b"\0\0\0\x18ftypmp42"), Kind::Video);
+        assert_eq!(sniff(b"II*\0rest"), Kind::RawTiff);
+        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Kind::Webp);
+        assert_eq!(sniff(b"hello"), Kind::Other);
+    }
+}

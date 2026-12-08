@@ -1,0 +1,156 @@
+//! An edit is a small recipe applied when a photo is shown (photos.md,
+//! Editing): the original is never touched, and no recipe is Revert.
+//! Positions are fractions of the picture after rotating and cropping, so a
+//! recipe fits any size the photo is shown at.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    // quarter turns clockwise, 0 to 3
+    #[serde(default)]
+    pub turns: u8,
+    #[serde(default)]
+    pub flip: bool,
+    // degrees, -45 to 45
+    #[serde(default)]
+    pub straighten: f32,
+    #[serde(default)]
+    pub crop: Option<Rect>,
+    // each -1 to 1, 0 unchanged
+    #[serde(default)]
+    pub brightness: f32,
+    #[serde(default)]
+    pub contrast: f32,
+    #[serde(default)]
+    pub warmth: f32,
+    #[serde(default)]
+    pub saturation: f32,
+    // a video's kept part, in milliseconds
+    #[serde(default)]
+    pub trim: Option<(u32, u32)>,
+    #[serde(default)]
+    pub markup: Vec<Mark>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// A layer of markup, drawn in order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Mark {
+    Pen { points: Vec<Point>, color: String, width: f32, #[serde(default)] highlighter: bool },
+    Text { at: Point, text: String, color: String, size: f32 },
+    Arrow { from: Point, to: Point, color: String, width: f32 },
+    Rect { rect: Rect, color: String, width: f32 },
+    Ellipse { rect: Rect, color: String, width: f32 },
+}
+
+const MOST_MARKS: usize = 500;
+const MOST_POINTS: usize = 20_000;
+
+fn unit(v: f32) -> bool { v.is_finite() && (0.0..=1.0).contains(&v) }
+fn colour(c: &str) -> bool { c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit()) }
+fn size(v: f32) -> bool { v.is_finite() && v > 0.0 && v <= 0.5 }
+
+impl Recipe {
+    pub fn is_empty(&self) -> bool { *self == Recipe::default() }
+
+    /// A recipe from the window is checked before it is kept.
+    pub fn check(&self) -> Result<(), String> {
+        let bad = |what: &str| Err(format!("an edit with a bad {what}"));
+        if self.turns > 3 { return bad("turn"); }
+        if !self.straighten.is_finite() || self.straighten.abs() > 45.0 { return bad("straightening"); }
+        for v in [self.brightness, self.contrast, self.warmth, self.saturation] {
+            if !v.is_finite() || v.abs() > 1.0 { return bad("adjustment"); }
+        }
+        if let Some(r) = self.crop {
+            if ![r.x, r.y, r.w, r.h].into_iter().all(unit) || r.w <= 0.0 || r.h <= 0.0 || r.x + r.w > 1.0001 || r.y + r.h > 1.0001 {
+                return bad("crop");
+            }
+        }
+        if let Some((a, b)) = self.trim { if a >= b { return bad("trim"); } }
+        if self.markup.len() > MOST_MARKS { return bad("markup"); }
+        let mut points = 0;
+        for m in &self.markup {
+            let ok = match m {
+                Mark::Pen { points: p, color, width, .. } => { points += p.len(); !p.is_empty() && p.iter().all(|p| unit(p.x) && unit(p.y)) && colour(color) && size(*width) }
+                Mark::Text { at, text, color, size: s } => unit(at.x) && unit(at.y) && !text.is_empty() && text.len() <= 1000 && colour(color) && size(*s),
+                Mark::Arrow { from, to, color, width } => [from.x, from.y, to.x, to.y].into_iter().all(unit) && colour(color) && size(*width),
+                Mark::Rect { rect, color, width } | Mark::Ellipse { rect, color, width } =>
+                    [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && colour(color) && size(*width),
+            };
+            if !ok { return bad("markup"); }
+        }
+        if points > MOST_POINTS { return bad("markup"); }
+        Ok(())
+    }
+
+    /// The colour adjustments on RGBA pixels, as the viewer shows them and
+    /// an export writes them. Geometry and markup are drawn by the window.
+    pub fn adjust(&self, rgba: &mut [u8]) {
+        if self.brightness == 0.0 && self.contrast == 0.0 && self.warmth == 0.0 && self.saturation == 0.0 { return; }
+        let (b, c, w, s) = (self.brightness, 1.0 + self.contrast, self.warmth * 0.12, 1.0 + self.saturation);
+        for px in rgba.chunks_exact_mut(4) {
+            let mut v = [px[0], px[1], px[2]].map(|x| f32::from(x) / 255.0);
+            for x in v.iter_mut() { *x = (*x - 0.5) * c + 0.5 + b * 0.5; }
+            v[0] += w;
+            v[2] -= w;
+            let grey = 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+            for (i, x) in v.iter().enumerate() { px[i] = ((grey + (x - grey) * s).clamp(0.0, 1.0) * 255.0).round() as u8; }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipes_are_checked_and_revert_is_no_recipe() {
+        assert!(Recipe::default().is_empty());
+        let mut r = Recipe { turns: 1, crop: Some(Rect { x: 0.1, y: 0.1, w: 0.8, h: 0.5 }), brightness: 0.2, ..Default::default() };
+        r.markup.push(Mark::Arrow { from: Point { x: 0.1, y: 0.2 }, to: Point { x: 0.5, y: 0.5 }, color: "#ff3b30".into(), width: 0.01 });
+        r.markup.push(Mark::Text { at: Point { x: 0.2, y: 0.8 }, text: "here".into(), color: "#ffffff".into(), size: 0.05 });
+        r.check().unwrap();
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains("\"kind\":\"arrow\""));
+        assert_eq!(serde_json::from_str::<Recipe>(&json).unwrap(), r);
+        for bad in [Recipe { turns: 4, ..Default::default() }, Recipe { brightness: f32::NAN, ..Default::default() },
+            Recipe { crop: Some(Rect { x: 0.5, y: 0.0, w: 0.6, h: 1.0 }), ..Default::default() },
+            Recipe { trim: Some((5, 5)), ..Default::default() },
+            Recipe { markup: vec![Mark::Pen { points: vec![], color: "#000000".into(), width: 0.01, highlighter: true }], ..Default::default() },
+            Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, color: "red".into(), width: 0.01 }], ..Default::default() }] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn adjustments_move_pixels_the_right_way_and_none_leave_them() {
+        let px = [100u8, 120, 140, 255];
+        let mut same = px;
+        Recipe::default().adjust(&mut same);
+        assert_eq!(same, px);
+        let mut bright = px;
+        Recipe { brightness: 0.5, ..Default::default() }.adjust(&mut bright);
+        assert!(bright[..3].iter().zip(&px[..3]).all(|(a, b)| a > b));
+        let mut warm = px;
+        Recipe { warmth: 1.0, ..Default::default() }.adjust(&mut warm);
+        assert!(warm[0] > px[0] && warm[2] < px[2]);
+        let mut grey = px;
+        Recipe { saturation: -1.0, ..Default::default() }.adjust(&mut grey);
+        assert!(grey[0].abs_diff(grey[2]) <= 1);
+        assert_eq!(grey[3], 255);
+    }
+}
