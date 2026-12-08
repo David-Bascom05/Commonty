@@ -1,0 +1,383 @@
+# Remote computers and hosting
+
+Status: designed 2026-12-08 (David, in conversation), nothing built. Open
+questions are listed near the end.
+
+This page covers members running their own code on the fleet: remote
+computers (a persistent Linux machine of their own, reached over SSH) and
+sites (hosting like Vercel: a repository built into a server and static
+files, with previews and custom domains), and the databases beside them. It
+sits on the control plane (control-plane.md) for placement, CI/CD (ci.md) for
+builds and deploys, storage (storage.md) for disks, files and logs, and
+accounts (accounts.md) for grants, organisations and moderation.
+
+## Goals
+
+- Anything a member would put on a small VPS or on Vercel, they can run
+  here.
+- Unlimited on your own hardware; a fixed, fair allowance on other people's.
+- The member chooses where each computer, site and database runs.
+- Nobody can use Commonty to run malicious code on someone else's box: the
+  box owner's home is protected, and mining and abuse are stopped.
+- $0 spend: nothing here needs a paid Cloudflare plan.
+- Each limit is a number in the fleet settings, not in code.
+
+## Remote computers
+
+- A remote computer is a persistent Linux machine of the member's own, with
+  saved settings: cores, memory, disk, access rules. Never called an
+  "instance".
+- The member picks an OS image (Ubuntu, Debian, Fedora, NixOS) and installs
+  software with its normal package manager. A devcontainer.json is optional.
+- Reaching it (decided 2026-12-08):
+  - SSH through the app, in Developer settings. The key stays in the app,
+    and the connection goes through the controller's relay, so no port is
+    open on any box.
+  - A terminal in the app.
+  - VS Code over the same SSH.
+  - An optional public web port per computer, on the sites addressing
+    (Addresses and domains). Off by default.
+  - Port forwarding through the app: `commonty computer forward`, and VS
+    Code's own forwarding.
+- Its disk lives in storage: changed parts are saved continuously as
+  encrypted chunks, and restoring uses storage's version history (storage.md,
+  History). There is no separate snapshot system.
+- Save now: a quiesced, consistent save. Also made periodically.
+- Clone: a copy-on-write copy of the disk.
+- Stop and start. A stopped computer uses storage only. Optional idle
+  auto-stop in metered mode (Allowance).
+- Resize. A disk only grows.
+- Rebuild, keeping /home, or wipe everything.
+- A rescue console.
+- Delete moves it to Trash.
+- Docker works inside it. Nested virtualisation only on boxes that support
+  it, as a placement requirement.
+- Templates: from a devcontainer.json or from a saved computer.
+- An optional dotfiles folder in Files, applied to each new computer.
+- Boxes report the largest computer they can hold. A computer moves only
+  when its box fails or leaves.
+- No GPU or vGPU access yet.
+
+## Sites (hosting)
+
+- One foundation (David's choice, 2026-12-08): a site is built from its
+  repository into a server plus static files.
+- The framework is detected from the repository, as Railpack and buildpacks
+  do. A Dockerfile is optional and wins when present.
+- Static files are served from storage.
+- The server sleeps when idle and wakes on a request. Always-on sites never
+  sleep.
+- Every pull request gets a preview address (Environments and previews).
+- Sites can have persistent disks.
+- Hosted code gets the open internet, with the limits in Isolation and
+  abuse.
+
+## Databases
+
+- One-click add-ons: Postgres, MySQL and Valkey.
+- Each runs in its own VM on an encrypted disk.
+- Frequent encrypted backups to storage, with point-in-time restore.
+- A primary and a standby for always-on.
+- The same placement choice as sites and computers. The UI recommends My
+  hardware only for databases.
+- Placement keeps a site and its database in one home, the standby in
+  another.
+- No separate database limits: a database draws from the member's one
+  allowance. In metered mode it can sleep with its site. The standby is not
+  charged to the member.
+- A connection pooler in front of each, for scaling (Scaling).
+- No queue service of our own: Valkey or Postgres with normal libraries
+  (Background work).
+
+## Where things run
+
+- Each computer, site and database has a placement choice, the member's own
+  (decided 2026-12-08). It is shown as a positive option, not a warning:
+  - Any box: the default.
+  - My hardware only, "for your most secure projects".
+- Unlike CI and storage, nothing forces own hardware here; the member
+  decides. Secrets have their own rules (Secrets).
+- For an organisation, My hardware only means the organisation's boxes.
+- Always-on uses the control plane's existing placement: at least two
+  copies on different homes, replaced on loss (control-plane.md, Agreed
+  behavior). No separate failover.
+- Placement knows each box's measured upload speed and places by spare
+  upload, under the owner's upload cap (default about 20%).
+- Box owners can opt out of hosting for others (The box owner's view).
+- The 60% rule (decided 2026-12-08): an owner may pin at most 60% of each of
+  their boxes with My hardware only services. Past that, they cannot create
+  more pinned services there. Every box keeps at least 40% for the fleet.
+  The percentage is a fleet setting.
+
+## Allowance
+
+- On your own hardware: unlimited.
+- On other people's boxes, each member picks one of two modes, for now:
+  - Always on, best for web hosting: a reserved 2 cores and 4 GB, and "we
+    promise this will not go down" (copies in different homes, automatic
+    failover).
+  - Metered: the same value as vCPU-minutes and memory per month, to spend
+    flexibly, with a cap on how much runs at once.
+- No open fair share: one member could swallow it whole.
+- Computers, sites, previews, workers and databases all draw from the same
+  allowance.
+- An organisation's own boxes are unlimited for it. On other people's boxes
+  its pool is the allowance its members contribute; creating organisations
+  gives no extra allowance.
+- Every number (cores, memory, the metered value, the at-once cap) is in the
+  fleet settings, an admin-signed config, easy to change as the network
+  grows.
+
+## Isolation and abuse
+
+- One VM per workload: each site copy, database, worker and computer in its
+  own VM, as CI's jobs (ci.md, Job isolation). The VM is the security
+  boundary.
+- Network rules for hosted code: the open internet, except
+  - the box owner's home network and the box itself,
+  - port 25,
+  - scanning, held down by scan and rate limits.
+- Crypto mining is forbidden, stopped three ways (decided 2026-12-08):
+  - mining pools' domains, addresses and protocol ports are blocked;
+  - detection flags suspected mining to admins, who suspend or ban;
+  - the terms of use forbid it.
+  There is no burstable-CPU throttling.
+- Video and large files: a site cannot serve video, or any file over
+  25 MiB. Site traffic goes through Cloudflare's tunnel, under its CDN
+  terms, which restrict a Free plan used to "serve video or a
+  disproportionate percentage of pictures, audio files, or other large
+  files", and put the whole account at risk. 25 MiB is Cloudflare's own
+  per-file limit for its free hosting (Pages and Workers static assets). A
+  refused file says so, in Cloudflare's terms.
+- Terms of use for hosting, accepted the first time a member hosts.
+- Reports: commonty.org/report and abuse@commonty.org, both to the admins.
+- One-tap admin suspend: the site shows a suspended page, its owner is
+  notified, and a ban follows the account rules (accounts.md, Bans and
+  download access). Abuse is attributed to the member who submitted the
+  workload, not to the box's owner (accounts.md, Ownership and moderation).
+- Automatic checks: Google Safe Browsing and a phishing-kit scan; a hit
+  suspends the site until an admin reviews it.
+- A notice-and-takedown process.
+- Not done for now, while Commonty is invite-only: registering a DMCA agent
+  ($6 for three years). Accepted for now: the domain's reputation risk
+  (Safe Browsing listings, mail).
+
+## Secrets
+
+Per secret or per site, one of three tiers (decided 2026-12-08). The UI
+says plainly what each protects.
+
+- Allowed on other hardware: the raw secret goes only to boxes that prove
+  with their TPM they run genuine Commonty. Each box gets its own variant
+  of a credential where the provider allows it, decoy keys sit beside the
+  real ones, and rotating is easy.
+  - Protects against software attacks on the box: a tampered OS gets
+    nothing.
+  - Does not protect against a determined owner with physical access: AMD
+    firmware TPMs fall to about $200 of glitching gear (faulTPM), and a
+    discrete TPM's bus can be sniffed. Variants and decoys then say which
+    box leaked it.
+  - It protects keys, not data in flight: the box still sees what the site
+    handles.
+- Allowed with broker: the key is on no box. An egress broker in the
+  controller Worker swaps placeholders for the real credential on outbound
+  calls. Where the provider supports it, short-lived logins through OIDC
+  instead (AWS, GCP, Azure, OpenAI, Postgres 18), from the CI issuer
+  (ci.md, Secrets). Stripe webhooks, session signing and OAuth code exchange
+  are done off-box.
+  - Protects the secret itself: it cannot be copied and used later or
+    elsewhere, and leaving or being evicted ends access at once.
+  - Does not stop the box using what the broker allows while the site is
+    placed there, or seeing the responses.
+- Only my hardware: the secret, and so the site, runs only on the member's
+  own boxes. Protects against other owners entirely.
+- Secrets are per environment: production's never reach previews unless the
+  member chooses (Environments and previews).
+
+## Files, buckets and Git
+
+- Computers and sites are limited devices with granted access: the ladder
+  and grants (accounts.md, Access). They reach only what they are granted.
+- Nothing is stored unencrypted. A public bucket is still encrypted at
+  rest; public means anyone may get its key.
+- S3 is an API on top of Files, not a separate store: a bucket is a Files
+  folder.
+- Granted Files folders and Git repositories follow the three secret tiers
+  (Secrets).
+
+## Deploying
+
+- Deploying is CD. Site deploys, previews and deploys to remote computers
+  are CI/CD workflows (ci.md), not a separate mechanism.
+- A site gets a default deploy workflow, which the member can change.
+
+## Environments and previews
+
+- Production is the repository's default branch, whatever its name, and can
+  be changed. No branch name is ever assumed.
+- Any branch can map to any environment.
+- Every pull request gets a preview: members-only by default, optionally
+  public or behind a password.
+- Secrets are per environment; production's never reach previews unless
+  chosen.
+- A preview's database starts from a backup or empty.
+- Deploys have no downtime: the new version takes traffic only once its
+  health checks pass.
+- Instant rollback to any of the last 10 deploys.
+- Idle previews sleep.
+
+## Scaling
+
+- Load-driven: copies are added in seconds from snapshots, and removed after
+  about 10 quiet minutes. Metered sites can go to zero.
+- Per site: minimum, maximum and size of copies.
+- Autoscaling can be turned off per site, for a fixed number of copies.
+- Priority when room is short: always-on, then metered, then previews.
+- Copies spread across homes by spare upload.
+- Sites are stateless, with optional sticky sessions. Managed databases get
+  a pooler.
+- Remote computers only resize; they do not scale out.
+
+## Background work
+
+- Scheduled jobs, a platform feature: they wake a sleeping site.
+- Extra process types, as in a Procfile. A worker never sleeps and has no
+  web port.
+- No queue service of our own: Valkey or Postgres add-ons with normal
+  libraries.
+
+## Addresses and domains
+
+- Sites live one level under commonty.org for now:
+  `name--member.commonty.org`; previews `pr-N--name--member.commonty.org`.
+- The sites domain is a fleet setting, so David can move sites to a separate
+  domain later without breaking anything: old addresses redirect.
+- One wildcard DNS record, `*.commonty.org`.
+- Before any site goes live on commonty.org:
+  - Commonty's passkeys move to their own RP ID (such as
+    accounts.commonty.org), since a sibling subdomain could otherwise phish
+    commonty.org passkeys. Existing test passkeys are made again, once.
+  - No domain-wide cookies anywhere, enforced by a test.
+  - Official-looking names are reserved.
+  - Abuse reports, takedown and phishing scanning work (Isolation and
+    abuse).
+- Members' own domains through Cloudflare for SaaS custom hostnames: 100
+  free on the Free plan, then $0.10 each, so 100 is a hard cap and nothing
+  is spent.
+  - The 100 are shared fleet-wide, with a per-member cap (3 to start); both
+    numbers are fleet settings.
+  - The member is shown one DNS record, which is checked; the certificate is
+    automatic.
+  - An apex domain uses CNAME flattening or ALIAS where the member's DNS
+    has it; otherwise `www` plus a redirect.
+- Email on custom domains is a separate topic, later.
+
+## Networking
+
+- Site traffic comes in through Cloudflare Tunnel, with Cloudflare's cache
+  in front. A site on several boxes uses free Tunnel replicas; credentials
+  are rotated when a copy moves.
+- No box opens a port for a site or a computer.
+- A private network per member, and per organisation: a WireGuard mesh
+  joining their computers, sites, databases and devices, through the app.
+  - Names under `.internal`.
+  - Not reachable from the internet or by other members.
+  - NAT traversal, with an encrypted relay through boxes, not Cloudflare.
+- Outbound: Isolation and abuse.
+
+## Logs and monitoring
+
+Every feature here is on by default, and each can be turned off.
+
+- Live logs, encrypted in storage, kept as long as the member sets.
+- Request logs and metrics.
+- Uptime checks, alerting through notifications.
+- Error grouping.
+- Visitor analytics, without cookies.
+
+## Organisations
+
+- An organisation owns sites, computers and databases in its space, reached
+  through grants (accounts.md, Organisations).
+- Its own boxes are unlimited for it, and are what My hardware only means
+  for it.
+- On other people's boxes, its pool is what its members contribute
+  (Allowance).
+
+## The box owner's view
+
+- One number: the box's total contribution. No breakdown by type.
+- Opting out of hosting for others is phrased as the reason, such as "My
+  internet plan doesn't allow servers".
+- An upload cap, default about 20%.
+- The 60% rule (Where things run). David rejected a 50/50 split and a
+  reward for contributing.
+
+## CLI, API and import
+
+- The `commonty` command: `site`, `computer` and `db` commands.
+- The same API the app uses, authorised through the app. No long-lived
+  keys.
+- Import reads `vercel.json` and `netlify.toml` (redirects, headers, crons)
+  and takes an uploaded `.env`.
+
+## Cloudflare free-plan limits relied on
+
+Checked 2026-12-08.
+
+- Custom hostnames for SaaS: 100 included on Free, $0.10 each after
+  ([plans](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/plans/)).
+- Per-file limit for Cloudflare's own free hosting: 25 MiB, for a Pages asset
+  ([Pages limits](https://developers.cloudflare.com/pages/platform/limits/))
+  and a Workers static asset
+  ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)).
+- CDN terms on Free: "serve video or a disproportionate percentage of
+  pictures, audio files, or other large files" may be restricted
+  ([service-specific terms](https://www.cloudflare.com/service-specific-terms-application-services/),
+  Content Delivery Network). Tunnel public hostnames are under these terms.
+- Workers Free: 100,000 requests a day
+  ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)).
+- Tunnel: 1,000 tunnels per account and 25 replicas per tunnel
+  ([account limits](https://developers.cloudflare.com/cloudflare-one/account-limits/)).
+- DNS records per Free zone: 1,000 for zones made before 2024-09-01, 200
+  after ([DNS records](https://developers.cloudflare.com/dns/manage-dns-records/)).
+  Sites use one wildcard record.
+- Google Safe Browsing: no cost, non-commercial use only
+  ([usage limits](https://developers.google.com/safe-browsing/v4/usage-limits)).
+
+## Order of building
+
+1. Prerequisites: passkeys on their own RP ID; the test that no cookie is
+   set for the whole domain.
+2. Remote computers.
+3. Sites, with the abuse controls they need before going live (reserved
+   names, reports, takedown, phishing scanning).
+4. Databases.
+5. The rest: scaling, background work, custom domains, monitoring, the
+   private network, import.
+
+## Open
+
+Inferred while writing this page, not yet decided with David:
+
+- What always-on's promise means for a remote computer, which is one VM and
+  cannot run as two copies: a restart elsewhere from its disk's last save?
+- The metered numbers and the at-once cap.
+- How a member contributes to an organisation's pool, and whether it comes
+  out of their own allowance.
+- Which secret tier is the default.
+- Whether a computer's disk counts against the member's storage limit, as
+  the earlier remote-computer design said.
+- CI runs deploys only on the repository owner's hardware (ci.md, Where jobs
+  run). For a member with no box of their own, how a site's deploy workflow
+  runs, and where its build runs.
+- SSH goes through the controller's relay, while the private network relays
+  through boxes, not Cloudflare: whether SSH should ride the private network
+  instead.
+- Whether Safe Browsing's non-commercial terms fit Commonty, or Web Risk is
+  needed.
+- Mining detection: what it measures.
+
+## Built and not yet
+
+Not yet: everything.
