@@ -48,6 +48,13 @@ IMMUTABLE = [re.compile(p) for p in (
     r"^https://(dl\.google\.com/linux/chrome|packages\.mozilla\.org)/.+/pool/",
     r"^https://julialang-s3\.julialang\.org/bin/linux/x64/\d",
     r"^https://download\.swift\.org/swift-\d",
+    r"^https://builds\.dotnet\.microsoft\.com/dotnet/[^/]+/\d",
+    r"^https://releases\.bazel\.build/\d",
+    r"^https://get\.pulumi\.com/releases/sdk/pulumi-v\d",
+    r"^https://snapshot\.ppa\.launchpadcontent\.net/.+/\d{8}T\d{6}Z/",
+    r"^https://packages\.cloud\.google\.com/apt/pool/",
+    r"^https://storage\.googleapis\.com/chrome-for-testing-public/\d",
+    r"^https://www\.googleapis\.com/download/storage/v1/b/chromium-browser-snapshots/o/Linux_x64%2F\d+%2F",
 )]
 # the Ubuntu archive's own files, at the snapshot instead (same bytes; the
 # archive drops them, the snapshot keeps them)
