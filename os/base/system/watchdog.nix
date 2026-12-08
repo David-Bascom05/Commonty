@@ -64,18 +64,18 @@ let
           [ -e "$s" ] && [ $(($(cat "$s") & 0x20)) != 0 ] && why=watchdog
         done
         if [ "$why" = clean ] && [ -n "$before" ] && [ "$before" != clean ]; then why=unclean; fi
-        # a kernel that crashed left its log in the firmware, kept by
-        # systemd-pstore: the newest one since the last boot began
+        # a kernel that crashed left its log in the firmware, in parts, kept by
+        # systemd-pstore: put together in time order, with a line saying what
         crash=
         if [ "$why" != clean ] && [ -e "$dir/running" ]; then
-          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null | sort | tail -n 1)
+          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null)
         fi
         if [ -n "$crash" ]; then
           why=crashed
-          grep -aE 'BUG:|Oops|Kernel panic|RIP:|Comm:' "$crash" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
-            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash.new"
-          echo "$crash" >>"$dir/crash.new"
-          mv "$dir/crash.new" "$dir/crash"
+          # shellcheck disable=SC2086
+          cat $crash | grep -a '^<[0-9]*>\[' | sort -t '[' -k 2 -n -u >"$dir/crash.log"
+          grep -aE 'BUG:|Oops:|Kernel panic|RIP:|Comm:' "$dir/crash.log" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
+            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash"
         fi
         echo "$why $(date +%s) $boot" >"$dir/last.new"
         mv "$dir/last.new" "$dir/last"
@@ -87,6 +87,8 @@ let
 in
 {
   systemd.settings.Manager = {
+    # systemd itself crashing restarts the box rather than freeze it
+    CrashAction = "reboot";
     RuntimeWatchdogSec = "${toString feed}s";
     # a shutdown or restart that hangs is forced after this
     RebootWatchdogSec = "10min";
@@ -113,7 +115,10 @@ in
     ForwardToKMsg=yes
     MaxLevelKMsg=info
   '';
-  boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = "${toString feed}s";
+  boot.initrd.systemd.settings.Manager = {
+    CrashAction = "reboot";
+    RuntimeWatchdogSec = "${toString feed}s";
+  };
   boot.initrd.systemd.services.commonty-watchdog = {
     description = "Arm the watchdog";
     wantedBy = [ "sysinit.target" ];

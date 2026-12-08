@@ -96,7 +96,7 @@ restart() {
   if [ "${boot:-}" != "$(cat /proc/sys/kernel/random/boot_id)" ] || [ "$(cut -d. -f1 /proc/uptime)" -ge 3600 ]; then
     check restart true
   elif [ "$why" = crashed ]; then
-    check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC after the kernel crashed: $(head -n 1 /var/lib/commonty/watchdog/crash 2>/dev/null) (log: $(sed -n 2p /var/lib/commonty/watchdog/crash 2>/dev/null))"
+    check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC after the kernel crashed: $(cat /var/lib/commonty/watchdog/crash 2>/dev/null) (its log: /var/lib/commonty/watchdog/crash.log)"
   elif [ "$why" = watchdog ]; then
     check restart false "restarted by the watchdog at $(date -u -d "@$at" '+%F %T') UTC: it had hung"
   elif [ "$why" = unclean ]; then
