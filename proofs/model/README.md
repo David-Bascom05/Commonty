@@ -876,3 +876,10 @@ entries (`free_good`), and freeing stopped after any number of keys keeps the re
 (`frees_good`). So any run of uploads, purges and frees leaves every remaining entry its own
 original (`step_good`, `never_loses`). The rules are `Library::place`, `add`, `purge` and
 `unreferenced` in `core/photos/core/src/library.rs`.
+
+Several devices with stale views (`Photos/Devices.lean`): a device writes an entry referring to
+an original only while it sees no freeing mark on it, and its view is at most `lag` old, so such
+an entry was written less than `lag` after the mark (`written_before_seen`). The freeing pass
+re-reads storage and frees only `grace` after the mark; with `grace` at least twice `lag` it
+sees every such entry (`seen_by_the_freer`), so no original any entry refers to is freed
+(`never_freed_while_referred`). The code uses LAG one day and GRACE seven.

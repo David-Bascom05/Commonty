@@ -71,6 +71,14 @@ lost to a bug.
   freeing, never from a kept counter alone. Any doubt keeps them.
 - Imports and backup store a new copy whenever a check fails or is unsure:
   extra space is better than a lost photo.
+- Several devices: every entry is its own object in storage, written only
+  when that entry changes, so no device writes others' entries from a stale
+  view. Emptying Trash re-reads each entry and only marks originals nothing
+  refers to; a separate pass frees a marked original only a week after the
+  mark, after reading the whole library from storage again, and uploads and
+  restores never lean on a marked original. A device writes only when its
+  view of storage is under a day old (`proofs/model/Photos/Devices.lean`).
+- Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
   original still referred to) and by the model `proofs/model/Photos/Dedup.lean`
