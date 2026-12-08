@@ -6,16 +6,16 @@ fn now() -> Result<u64, String> {
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let result = if args.len() == 5 {
+    let result = if args.len() == 5 && args[1] == "public-run" {
+        // one public job from the controller, without the plan's connection:
+        // CONFIG KEY_FILE RELEASE (tests/ci/public-ci-vm)
+        public_run(&args[2], &args[3], &args[4])
+    } else if args.len() == 5 {
         v2runtime::run(&args)
     } else if args.len() == 4 && args[1] == "private-run" {
         // one private job from a notice, without the controller: what the
         // agent does with a notice it took (tests and recovery)
         private_run(&args[2], &args[3])
-    } else if args.len() == 5 && args[1] == "public-run" {
-        // one public job from the controller, without the plan's connection:
-        // CONFIG KEY_FILE RELEASE (tests/ci/public-ci-vm)
-        public_run(&args[2], &args[3], &args[4])
     } else if args.len() == 3 && args[1] == "public" {
         // the box's public key, which an admin pins it by
         std::fs::read_to_string(&args[2])
