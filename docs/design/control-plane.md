@@ -269,9 +269,12 @@ These are implementation constraints, not a universal replica policy:
   is not a ready replica until it has the required data and valid signed
   repository state. The current implementation can serve older tips on a
   box that missed a push ([git.md](git.md)).
-- Mail fetchers take sealed messages from the Worker's hold. Placement must
-  preserve the durable-receipt conditions before the hold acknowledges and
-  drops a message ([email.md](email.md)).
+- Mail is placed by the controller (David, 2026-12-07): at least two
+  fetchers on different homes where possible, one when only one box exists,
+  reported as reduced redundancy, moved on box loss. Fetchers take sealed
+  messages from the Worker's hold; placement preserves the durable-receipt
+  conditions before the hold acknowledges and drops a message
+  ([email.md](email.md)).
 - CI jobs have finite lifetimes, per-job authority and sometimes external
   side effects. A lease alone does not prove execution happens exactly once;
   distinguish attempts, accepting a result once and safe retry of effects.

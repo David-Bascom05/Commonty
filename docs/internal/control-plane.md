@@ -37,8 +37,8 @@ fleet.json names a controller and the box stores. Its first start makes its key
 (`/data/control/box-key`) and journal; a journal lost later is not made again
 (the box needs a new epoch). It keeps one outbound WebSocket, reports every 30
 seconds, verifies each signed plan against its installed contracts and release,
-and starts or stops the fixed units (`commonty-git`; storage and mail are
-essential and never stopped). With the controller away it applies its last plan.
+and starts or stops the fixed units (`commonty-git`, `commonty-mail`; storage runs
+on every box, starts at boot and is never stopped). With the controller away it applies its last plan.
 
 Public sites: `DEPLOYMENT.sites` maps a host name to a service. `git.<domain>`
 is a custom domain of the controller Worker, and its requests go to the ready
@@ -86,6 +86,28 @@ Any of the owner's devices can act, not only the one that added the box. No
 proof, a device that does not speak for the account, another account, or the
 names log away: refused (400 `proof-required`, 403 `not-speaker`,
 `not-owner`, `not-allowed`, 503 `names-log-unavailable`).
+
+## Mail
+
+Mail is placed (David, 2026-12-07): the SealedMail contract is `Replicated`,
+1 to 4 instances, two by default on different homes where it can, one when
+only one box carries it. `commonty-mail` waits for its placement like Git;
+when a box is lost its fetcher is placed on another box with the mail
+service. The handover is safe by the hold's rules, not by timing: a box
+keeps a message before acknowledging it, an acknowledgement is idempotent,
+and the hold drops a message only once two of the member's named fetchers
+acknowledged it, so a fetcher stopped between keeping and acknowledging
+leaves a copy and the message stays in the hold; the member's index takes
+each message id once, however many boxes kept it
+(`core/mail/box/tests/round.rs`,
+`mail_moved_to_another_box_loses_nothing_and_delivers_each_message_once`). A
+box placed for mail fetches only for the members its `mail-accounts` secret
+names and only once a member's hold names its key among the fetchers.
+
+A replicated service on fewer boxes, or homes, than it should says so in its
+queued reason (`reduced redundancy: 1 of 2 instances (...)`, `reduced
+redundancy: every instance in one home`); admins read every service's
+instances, homes and reasons with the admin order `Status`.
 
 ## Requirements
 

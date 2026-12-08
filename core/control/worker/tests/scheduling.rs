@@ -1465,3 +1465,64 @@ fn naming_another_members_phone_gets_no_placement() {
     assert!(e.state.admit_job(s, scope, 100).is_err());
     assert!(e.state.assignments.values().all(|a| a.resources.named.iter().all(|u| u.id != device)));
 }
+
+// Mail is placed (David, 2026-12-07): two fetchers on different homes where
+// it can, one when there is one box, reported honestly, and it moves when a
+// box is lost.
+fn with_mail(e: &mut Engine) {
+    let mut c = contract(1);
+    c.id = 3;
+    c.adapter = Adapter::SealedMail;
+    c.data = DataClass::Sealed;
+    c.verifier = OutputVerifier::DurableMailReceipt;
+    c.scaling = Scaling { minimum: 1, maximum: 4, demand_per_instance: 0, trusted_ingress: false };
+    c.effect = EffectClass::Idempotent;
+    c.required_features = vec![];
+    c.validate().unwrap();
+    e.state.services.insert(3, Service {
+        contract: c, digest: hash(3), release: hash(9), release_counter: 1, desired: 2, demand: 0,
+        window_start: 100, window_count: 0, low_since: None, paused: false, bounds: None,
+    });
+    for n in e.state.nodes.values_mut() {
+        n.installed.insert(3, hash(3));
+    }
+}
+fn mail_on(e: &Engine) -> Vec<u64> {
+    e.state.assignments.values().filter(|a| a.service == 3 && a.desired).map(|a| a.box_id).collect()
+}
+
+#[test]
+fn mail_runs_twice_on_different_homes_and_moves_when_a_box_is_lost() {
+    let (mut e, _) = setup();
+    with_mail(&mut e);
+    // boxes 1 and 2 share a home: the two fetchers go to two homes
+    e.state.nodes.get_mut(&2).unwrap().home = "home1".into();
+    e.reconcile(100).unwrap();
+    let on = mail_on(&e);
+    assert_eq!(on.len(), 2);
+    let homes: std::collections::BTreeSet<_> = on.iter().map(|b| e.state.nodes[b].home.clone()).collect();
+    assert_eq!(homes.len(), 2);
+    assert!(!e.state.queued.contains_key(&3));
+    // the box on home3 is lost: its fetcher stops, another box takes over,
+    // and the service says it is down to one home
+    for n in e.state.nodes.values_mut() {
+        n.seen = if n.id == 3 { 1 } else { 400 };
+    }
+    e.reconcile(400).unwrap();
+    let on = mail_on(&e);
+    assert_eq!(on.len(), 2);
+    assert!(!on.contains(&3));
+    assert_eq!(e.state.queued[&3], "reduced redundancy: every instance in one home");
+    assert!(e.state.outbox.iter().any(|ev| matches!(ev.kind, commonty_control_worker::scheduler::EventKind::Stop { box_id: 3, .. })));
+}
+
+#[test]
+fn with_one_box_mail_runs_once_and_says_so() {
+    let (mut e, _) = setup();
+    with_mail(&mut e);
+    e.state.nodes.retain(|id, _| *id == 1);
+    e.state.assignments.clear();
+    e.reconcile(100).unwrap();
+    assert_eq!(mail_on(&e), vec![1]);
+    assert!(e.state.queued[&3].starts_with("reduced redundancy: 1 of 2 instances"), "{}", e.state.queued[&3]);
+}

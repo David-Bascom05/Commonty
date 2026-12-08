@@ -37,6 +37,8 @@ pub enum Action {
     Resource(resources::Action),
     /// read the orders taken so far
     Log,
+    /// read each service's instances, homes and what it waits for
+    Status,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,7 +121,7 @@ impl Engine {
             e.accounts_count = count;
             e.admin_floor.insert(admin.clone(), order.command.sequence);
             let answer = e.apply_admin(&order.action, now)?;
-            if order.action != Action::Log {
+            if !matches!(order.action, Action::Log | Action::Status) {
                 e.admin_log.push(Entry { admin, sequence: order.command.sequence, at: now, action: order.action.clone() });
                 let extra = e.admin_log.len().saturating_sub(LOG_MAX);
                 e.admin_log.drain(..extra);
@@ -136,6 +138,7 @@ impl Engine {
     ) -> Result<serde_json::Value, String> {
         match action {
             Action::Log => return serde_json::to_value(&self.admin_log).map_err(|e| e.to_string()),
+            Action::Status => return Ok(self.status()),
             Action::PauseRollout { counter } => {
                 if *counter == 0 || *counter > self.releases.high_water {
                     return Err(refuse(404, "no-such-release", "no such release"));
@@ -211,3 +214,38 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Each service as placed now: instances wanted and placed, how many
+    /// homes they are in, and what it waits for or lacks. Boxes appear by
+    /// number only.
+    pub fn status(&self) -> serde_json::Value {
+        let services: Vec<_> = self
+            .state
+            .services
+            .values()
+            .map(|s| {
+                let on: Vec<_> = self
+                    .state
+                    .assignments
+                    .values()
+                    .filter(|a| a.service == s.contract.id && a.desired)
+                    .collect();
+                let homes: std::collections::BTreeSet<_> = on
+                    .iter()
+                    .filter_map(|a| self.state.nodes.get(&a.box_id).map(|n| n.home.clone()))
+                    .collect();
+                serde_json::json!({
+                    "service": s.contract.id,
+                    "mode": s.contract.mode,
+                    "desired": s.desired,
+                    "placed": on.iter().map(|a| a.box_id).collect::<Vec<_>>(),
+                    "ready": on.iter().filter(|a| a.ready).count(),
+                    "homes": homes.len(),
+                    "waiting": self.state.queued.get(&s.contract.id),
+                    "paused": s.paused,
+                })
+            })
+            .collect();
+        serde_json::json!({ "services": services, "boxes": self.state.nodes.len() })
+    }
+}

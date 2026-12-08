@@ -1159,6 +1159,29 @@ impl State {
                     }
                 }
             }
+            // a service that runs more than once says so when it runs on
+            // fewer boxes, or fewer homes, than it should (control-plane.md:
+            // two boxes in one home are not two homes' independence)
+            if service.contract.mode == Mode::Replicated && wanted >= 2 {
+                let on: Vec<&Assignment> = self
+                    .assignments
+                    .values()
+                    .filter(|a| a.service == id && a.desired)
+                    .collect();
+                let homes: BTreeSet<_> = on
+                    .iter()
+                    .filter_map(|a| self.nodes.get(&a.box_id).map(|n| n.home.clone()))
+                    .collect();
+                if (on.len() as u64) < wanted {
+                    let why = self.queued.get(&id).cloned().unwrap_or_default();
+                    self.queued.insert(
+                        id,
+                        format!("reduced redundancy: {} of {wanted} instances ({why})", on.len()),
+                    );
+                } else if homes.len() < 2 {
+                    self.queued.insert(id, "reduced redundancy: every instance in one home".into());
+                }
+            }
         }
         if !pending.is_empty() {
             return Err("invalid dependency graph".into());

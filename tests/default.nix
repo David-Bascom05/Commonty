@@ -292,6 +292,15 @@ in
       both = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nmail-accounts: ENC[AES256_GCM,data:y,type:str]\nsops:\n    age: []\n";
       storesOnly = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
       box = storageOf service place both;
+      placed = storageOf (
+        service
+        // {
+          controlUrl = "https://control.invalid";
+          controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+          usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+          usersUrl = "https://users.invalid";
+        }
+      ) (place // { cpus = 4; memory = 8 * 1024 * 1024 * 1024; }) both;
       settings = builtins.fromJSON box.environment.etc."commonty-mail/box.json".source.text;
     in
     assert box.commonty.mail.enable;
@@ -302,6 +311,15 @@ in
     assert box.sops.secrets.mail-accounts.owner == "commonty-storage";
     assert settings.worker == "https://mail.invalid" && settings.data == "/data/storage";
     assert box.systemd.services.commonty-mail.serviceConfig.User == "commonty-storage";
+    # with the control agent on, mail runs where the controller places it
+    # (two fetchers, on different homes where it can): not at boot
+    assert builtins.elem "multi-user.target" box.systemd.services.commonty-mail.wantedBy;
+    assert placed.commonty.control.enable;
+    assert placed.systemd.services.commonty-mail.wantedBy == [ ];
+    assert placed.systemd.services.commonty-storage.wantedBy != [ ];
+    assert
+      (builtins.head (builtins.filter (c: c.adapter == "SealedMail") placed.commonty.control.contracts)).mode
+      == "Replicated";
     pkgs.writeText "mail-config" "ok";
 
   # the installer's look for newer firmware, against a stand-in for fwupd
