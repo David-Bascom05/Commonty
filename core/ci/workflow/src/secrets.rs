@@ -216,8 +216,9 @@ pub fn for_job<'a>(records: &'a [SecretRecord], repo: &str, environment: Option<
     for r in current(records) {
         let rank = match &r.scope {
             Scope::Account => 0,
-            Scope::Repository(n) if n == repo => 1,
-            Scope::Environment(n, e) if n == repo && Some(e.as_str()) == environment => 2,
+            // a repository is one whatever case its name is given in (git.md, Names)
+            Scope::Repository(n) if n.eq_ignore_ascii_case(repo) => 1,
+            Scope::Environment(n, e) if n.eq_ignore_ascii_case(repo) && Some(e.as_str()) == environment => 2,
             _ => continue,
         };
         if out.get(&r.name).is_none_or(|(have, _)| *have < rank) {
@@ -368,6 +369,9 @@ mod tests {
         assert_eq!(open(for_job(&all, "tool", Some("prod"))), vec!["env"]);
         assert_eq!(open(for_job(&all, "tool", None)), vec!["repo2"]);
         assert_eq!(open(for_job(&all, "other", None)), vec!["account"]);
+        // the repository in any case is the one repository
+        assert_eq!(open(for_job(&all, "TOOL", Some("prod"))), vec!["env"]);
+        assert_eq!(open(for_job(&all, "Tool", None)), vec!["repo2"]);
         let mut gone = all.clone();
         gone.push(SecretRecord::deletion([7; 32], Scope::Repository("tool".into()), "TOKEN", 3, &d));
         assert_eq!(open(for_job(&gone, "tool", None)), vec!["account"]);

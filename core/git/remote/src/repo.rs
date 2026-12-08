@@ -1017,7 +1017,8 @@ pub fn list(c: &mut dyn Storage) -> Vec<Meta> {
     }
     names
         .into_iter()
-        .filter(|r| repo_ok(r.as_bytes()))
+        // only folders under a key are repositories (git.md, Names)
+        .filter(|r| repo_ok(r.as_bytes()) && *r == commonty_git_core::name::repo_key(r))
         .filter_map(|r| locate(c, &r).0.map(|(_, m)| m))
         .collect()
 }

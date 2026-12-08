@@ -143,7 +143,10 @@ fn repos_in(space: &dyn PieceStore) -> BTreeSet<String> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|n| n.strip_prefix("git/pub/").and_then(|r| r.split('/').next()).map(str::to_string))
-        .filter(|r| repo_ok(r.as_bytes()))
+        // kept only under its key: a folder spelled otherwise (written by
+        // hand or by an old device) is no repository, so two spellings are
+        // never two repositories with their own records
+        .filter(|r| repo_ok(r.as_bytes()) && *r == commonty_git_core::name::repo_key(r))
         .collect()
 }
 
