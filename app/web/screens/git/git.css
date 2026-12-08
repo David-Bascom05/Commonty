@@ -321,3 +321,5 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
   .new-form .owner-name { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1.4fr); }
   .git .set.inline { flex-direction: column; align-items: flex-start; }
 }
+
+.git .saving c-badge { height: 24px; padding: 0 10px; }

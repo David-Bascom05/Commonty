@@ -550,6 +550,7 @@ pub fn push(
         l.refs.entry(rec.refname.clone()).or_default().push((id, rec));
     }
     l.keep(kept);
+    crate::app::moved(&owner, repo);
     (answers, l)
 }
 
