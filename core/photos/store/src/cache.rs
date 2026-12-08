@@ -38,11 +38,14 @@ impl Disk {
     pub fn remove(&self, name: &str) { let _ = std::fs::remove_file(self.path(name)); }
 }
 
+// what memory holds, the order it was used in, and its bytes in all
+type Kept = (BTreeMap<String, Arc<Vec<u8>>>, VecDeque<String>, usize);
+
 /// Decrypted files near the screen, least recently used out first, bounded
 /// in bytes.
 pub struct Memory {
     most: usize,
-    inner: Mutex<(BTreeMap<String, Arc<Vec<u8>>>, VecDeque<String>, usize)>,
+    inner: Mutex<Kept>,
 }
 
 impl Memory {

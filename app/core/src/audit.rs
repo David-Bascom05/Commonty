@@ -32,6 +32,8 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// No frame-src: frames fall back to default-src, which Tauri extends with
 /// its own isolation frame's origin (a scheme new in every build, so it
 /// cannot be written here). `frame-src 'none'` would block that frame.
+/// `img-src photo:`: Photos' pictures, served by the app itself from this
+/// device (photos.rs); nothing remote.
 /// `img-src data:`: a message's own images, which the app decodes and hands
 /// the mail frame as data (crate::message); nothing remote. The mail frame's
 /// one script by its hash, as the frame inherits this policy and must be
@@ -43,7 +45,7 @@ pub fn expected_csp(fleet: &Value) -> Result<String, String> {
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data:; object-src 'none'",
+        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
         crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
@@ -294,7 +296,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
+                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
@@ -335,15 +337,15 @@ mod tests {
     #[test]
     fn a_looser_content_policy_fails() {
         for csp in [
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https:; img-src 'self' data:; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; frame-src https:",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; child-src *",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https:; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'; frame-src https:",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'; child-src *",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src * data:; object-src 'none'",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https:; object-src 'none'",
-            "default-src *; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'",
-            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; script-src 'unsafe-eval'",
+            "default-src *; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'; script-src 'unsafe-eval'",
         ] {
             let p = problems(|c, _| c["app"]["security"]["csp"] = json!(csp));
             assert!(!p.is_empty(), "{csp}");
@@ -351,7 +353,7 @@ mod tests {
         // the frame's script by its hash, and no other
         let hash = crate::message::FRAME_SCRIPT_HASH;
         for script in ["'self'".to_string(), format!("'self' {hash} 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='"), format!("'self' {hash} 'unsafe-inline'")] {
-            let csp = format!("default-src 'self'; script-src {script}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'");
+            let csp = format!("default-src 'self'; script-src {script}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'");
             assert!(!problems(|c, _| c["app"]["security"]["csp"] = json!(csp)).is_empty(), "{csp}");
         }
         assert!(!problems(|c, _| c["app"]["security"]["csp"] = Value::Null).is_empty());

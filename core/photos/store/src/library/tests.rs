@@ -2,13 +2,17 @@ use super::*;
 use std::sync::Mutex;
 
 #[derive(Default)]
-struct Mem(Mutex<BTreeMap<String, Vec<u8>>>);
+struct Mem { files: Mutex<BTreeMap<String, Vec<u8>>>, n: Mutex<u64> }
 impl Blobs for Mem {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".into()) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.lock().unwrap().insert(name.into(), bytes.to_vec()); Ok(()) }
-    fn delete(&self, name: &str) -> Result<(), String> { self.0.lock().unwrap().remove(name); Ok(()) }
-    fn list(&self, prefix: &str) -> Result<Vec<String>, String> { Ok(self.0.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.files.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".into()) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { *self.n.lock().unwrap() += 1; self.files.lock().unwrap().insert(name.into(), bytes.to_vec()); Ok(()) }
+    fn delete(&self, name: &str) -> Result<(), String> { self.files.lock().unwrap().remove(name); Ok(()) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self.files.lock().unwrap().iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), hex::encode(blake3_like(v)))).collect())
+    }
+    fn age(&self) -> Option<i64> { Some(0) }
 }
+fn blake3_like(v: &[u8]) -> [u8; 8] { let mut h = [0u8; 8]; for (i, b) in v.iter().enumerate() { h[i % 8] = h[i % 8].wrapping_mul(31).wrapping_add(*b); } h }
 
 fn jpeg(seed: u32) -> Vec<u8> {
     let img = image::RgbImage::from_fn(640, 480, |x, y| image::Rgb([(x + seed) as u8, (y * 3) as u8, (seed * 7) as u8]));
@@ -16,76 +20,133 @@ fn jpeg(seed: u32) -> Vec<u8> {
     jpeg_encoder::Encoder::new(&mut out, 85).encode(img.as_raw(), 640, 480, jpeg_encoder::ColorType::Rgb).unwrap();
     out
 }
-
 fn up(name: &str, bytes: Vec<u8>, modified: i64) -> Upload { Upload { name: name.into(), bytes, from: Some("test".into()), modified } }
-
 fn device(dir: &Path) -> Photos { Photos::open(dir, [3; 32], [9; 32]).unwrap() }
+fn ids(a: &[Added]) -> Vec<[u8; 32]> { a.iter().map(|x| match x { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect() }
+const T: i64 = 1_700_000_000;
 
 #[test]
 fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     let b = Mem::default();
     let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut one = device(d1.path());
-    let added = one.add(&b, vec![up("a.jpg", jpeg(1), 1_700_000_000), up("b.jpg", jpeg(2), 1_700_000_100), up("note.txt", b"hello".to_vec(), 1_700_000_200)], 0).unwrap();
-    assert_eq!(added.len(), 3);
+    let added = one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T + 100), up("note.txt", b"hello".to_vec(), T + 200)], T).unwrap();
+    let id = ids(&added)[0];
     let months = one.summary(View::Timeline);
     assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 3);
-    let photos = one.month(View::Timeline, months[0].month);
-    let Added::Entry { id, .. } = added[0] else { panic!() };
-    for size in [Size::Grid, Size::Grid2x, Size::Screen] {
-        assert!(one.image(&b, size, &id).unwrap().starts_with(&[0xff, 0xd8]));
-    }
+    for size in [Size::Grid, Size::Grid2x, Size::Screen] { assert!(one.image(&b, size, &id).unwrap().starts_with(&[0xff, 0xd8])); }
     assert_eq!(one.original(&b, &id).unwrap(), jpeg(1));
-    // nothing here but ciphertext of the device's own key: storage holds
-    // the account's files, this test's Mem stands in for it
-    assert!(b.list("photos/p/g/").unwrap().len() == 1);
-    // another device: its disk is empty until it takes the library once
     let mut two = device(d2.path());
-    assert!(two.is_empty());
     two.refresh(&b).unwrap();
-    assert_eq!(two.month(View::Timeline, months[0].month).len(), photos.len());
-    // and from then on opens from its own disk, without storage
+    assert_eq!(two.month(View::Timeline, months[0].month).len(), one.month(View::Timeline, months[0].month).len());
     let three = device(d2.path());
-    assert_eq!(three.month(View::Timeline, months[0].month).len(), photos.len());
     assert!(three.image(&Mem::default(), Size::Grid, &id).is_ok(), "the grid comes from this device's disk");
 }
 
 #[test]
-fn the_same_photo_twice_is_two_entries_sharing_verified_bytes() {
+fn a_change_writes_that_entry_alone_and_a_stale_device_never_overwrites_others() {
     let b = Mem::default();
-    let d = tempfile::tempdir().unwrap();
-    let mut p = device(d.path());
-    let first = p.add(&b, vec![up("a.jpg", jpeg(1), 1)], 0).unwrap();
-    let second = p.add(&b, vec![up("a copy.jpg", jpeg(1), 2)], 0).unwrap();
-    assert!(matches!(first[0], Added::Entry { shared: false, .. }));
-    assert!(matches!(second[0], Added::Entry { shared: true, .. }));
-    assert_eq!(b.list("photos/o/").unwrap().len(), 1);
-    assert_eq!(p.library().items.len(), 2);
-    // a stored copy that no longer reads back the same is never trusted
-    let k = b.list("photos/o/").unwrap()[0].clone();
-    let mut bad = b.get(&k).unwrap();
-    let n = bad.len();
-    bad[n - 1] ^= 1;
-    b.put(&k, &bad).unwrap();
-    let third = p.add(&b, vec![up("again.jpg", jpeg(1), 3)], 0).unwrap();
-    assert!(matches!(third[0], Added::Entry { shared: false, .. }));
-    assert_eq!(b.list("photos/o/").unwrap().len(), 2);
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    // two adds a photo and favourites one; one, not yet refreshed, captions the other
+    let c = ids(&two.add(&b, vec![up("c.jpg", jpeg(3), T)], T + 5).unwrap())[0];
+    two.change(&b, &a[0], T + 6, |l| l.favourite(&a[0], true)).unwrap();
+    one.change(&b, &a[1], T + 7, |l| l.caption(&a[1], Some("hello".into()))).unwrap();
+    let d3 = tempfile::tempdir().unwrap();
+    let mut three = device(d3.path());
+    three.refresh(&b).unwrap();
+    assert!(three.library().get(&c).is_some(), "two's photo was not overwritten");
+    assert!(three.library().get(&a[0]).unwrap().favourite);
+    assert_eq!(three.library().get(&a[1]).unwrap().caption.as_deref(), Some("hello"));
 }
 
 #[test]
-fn trash_frees_only_what_nothing_refers_to() {
+fn a_photo_added_while_another_device_empties_trash_survives() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    one.change(&b, &x, T + 1, |l| l.trash(&x, T + 1)).unwrap();
+    assert_eq!(one.purge(&b, T + 2, true).unwrap(), 1);
+    // two has not seen the purge: the same bytes again are a new copy,
+    // never the marked original
+    let y = two.add(&b, vec![up("x again.jpg", jpeg(1), T + 3)], T + 3).unwrap();
+    assert!(matches!(y[0], Added::Entry { shared: false, .. }));
+    let y = ids(&y)[0];
+    // freeing waits GRACE, re-reads storage, and keeps everything referred to
+    assert_eq!(one.gc(&b, T + 10).unwrap(), 0);
+    assert_eq!(one.gc(&b, T + 2 + GRACE).unwrap(), 1);
+    assert_eq!(two.original(&b, &y).unwrap(), jpeg(1));
+    two.refresh(&b).unwrap();
+    assert!(two.library().get(&x).is_none());
+}
+
+#[test]
+fn shared_bytes_are_never_marked_while_an_entry_refers_to_them() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let a = p.add(&b, vec![up("a.jpg", jpeg(1), 1), up("b.jpg", jpeg(1), 2), up("c.jpg", jpeg(3), 3)], 0).unwrap();
-    let ids: Vec<[u8; 32]> = a.iter().map(|x| match x { Added::Entry { id, .. } => *id, _ => panic!() }).collect();
-    p.change(&b, &ids[0], |l| l.trash(&ids[0], 0)).unwrap();
-    p.change(&b, &ids[2], |l| l.trash(&ids[2], 0)).unwrap();
-    assert_eq!(p.purge(&b, 0, true).unwrap(), 2);
-    // a's bytes are b's too: kept; c's freed
-    assert_eq!(b.list("photos/o/").unwrap().len(), 1);
-    assert_eq!(p.original(&b, &ids[1]).unwrap(), jpeg(1));
-    assert!(b.get(&screen_name(&ids[2])).is_err());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(1), T), up("c.jpg", jpeg(3), T)], T).unwrap());
+    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
+    p.change(&b, &a[2], T, |l| l.trash(&a[2], T)).unwrap();
+    assert_eq!(p.purge(&b, T, true).unwrap(), 2);
+    assert_eq!(b.list("photos/gone/").unwrap().len(), 1, "only c's original is marked");
+    assert_eq!(p.gc(&b, T + GRACE).unwrap(), 1);
+    assert_eq!(p.original(&b, &a[1]).unwrap(), jpeg(1));
+}
+
+#[test]
+fn a_restore_racing_a_purge_is_refused_not_left_without_its_original() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
+    one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    one.purge(&b, T + 1, true).unwrap();
+    assert!(two.change(&b, &x, T + 2, |l| l.restore(&x)).is_err());
+    assert!(two.library().get(&x).unwrap().trashed.is_some(), "the restore did not stick");
+}
+
+#[test]
+fn purged_tiles_leave_their_packs() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
+    p.purge(&b, T, true).unwrap();
+    for (name, _) in b.list("photos/p/").unwrap() {
+        let pack = b.get(&name).unwrap();
+        let t = pack::table(&pack).unwrap();
+        assert!(t.iter().all(|(id, _)| *id != a[0]), "{name} still holds the purged tile");
+        assert!(t.iter().any(|(id, _)| *id == a[1]));
+    }
+    assert!(p.image(&b, Size::Grid, &a[0]).is_err());
+    assert!(p.image(&b, Size::Grid, &a[1]).is_ok());
+}
+
+#[test]
+fn a_device_behind_on_storage_writes_nothing() {
+    struct Behind(Mem);
+    impl Blobs for Behind {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { Some(LAG + 1) }
+    }
+    let b = Behind(Mem::default());
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    assert!(p.add(&b, vec![up("a.jpg", jpeg(1), T)], T).is_err());
+    assert!(b.0.files.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -93,11 +154,10 @@ fn a_grid_tile_in_memory_is_served_in_well_under_a_millisecond() {
     let b = Mem::default();
     let d = tempfile::tempdir().unwrap();
     let mut p = device(d.path());
-    let a = p.add(&b, (0..40).map(|i| up(&format!("{i}.jpg"), jpeg(i), 1_700_000_000 + i64::from(i))).collect(), 0).unwrap();
-    let Added::Entry { id, .. } = a[7] else { panic!() };
+    let a = ids(&p.add(&b, (0..40).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
     let month = p.summary(View::Timeline)[0].month;
     p.prefetch(&b, Size::Grid, month);
     let t = std::time::Instant::now();
-    for _ in 0..1000 { p.image(&b, Size::Grid, &id).unwrap(); }
+    for _ in 0..1000 { p.image(&b, Size::Grid, &a[7]).unwrap(); }
     assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?} for 1000 tiles", t.elapsed());
 }

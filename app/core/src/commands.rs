@@ -31,6 +31,7 @@ pub const COMMANDS: &[&str] = &[
     "scan_code",
     "org",
     "agent",
+    "photos",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -456,7 +457,7 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 23);
+        assert_eq!(COMMANDS.len(), 24);
         assert!(COMMANDS.contains(&"control"));
         assert!(COMMANDS.contains(&"org"));
         assert!(COMMANDS.contains(&"agent"));

@@ -327,3 +327,11 @@ pub fn agent(
         }
     }
 }
+
+/// Photos (docs/design/photos.md): the library, its views and changes;
+/// pictures come by the `photo:` scheme, not through here
+#[tauri::command(async)]
+pub fn photos(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.photos(&action)
+}

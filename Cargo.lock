@@ -1200,6 +1200,8 @@ dependencies = [
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-photos-core",
+ "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
  "crypto_box",

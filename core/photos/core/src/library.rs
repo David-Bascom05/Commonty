@@ -67,6 +67,10 @@ pub struct Item {
     // where it came from: a device's folder, an import
     #[serde(default)]
     pub from: Option<String>,
+    // when this entry was last changed, on the device that changed it: of
+    // two copies made at once on two devices, the later wins
+    #[serde(default)]
+    pub changed: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -120,22 +124,36 @@ impl Library {
     /// found every byte the same; a fingerprint alone is never enough, and
     /// an error or a "no" stores a new copy under a key of its own.
     pub fn place(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>) -> Keep {
+        self.place_with(fp, bytes, identical, |_| false)
+    }
+
+    /// The same, where `taken(key)` says stored bytes or a freeing mark are
+    /// already at that key in storage: a new copy never goes there.
+    pub fn place_with(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>,
+        taken: impl Fn(&str) -> bool) -> Keep {
         let mut seen: Vec<&str> = self.items.values().filter(|i| i.fp == *fp && i.bytes == bytes).map(|i| i.content.as_str()).collect();
         seen.sort_unstable();
         seen.dedup();
         for content in seen {
             if identical(content) == Ok(true) { return Keep::Same(content.to_string()); }
         }
-        Keep::New(self.fresh_content(fp))
+        Keep::New(self.fresh_content(fp, &taken))
     }
 
-    // a content key no entry uses: the fingerprint, else it with "-1", "-2"..
-    fn fresh_content(&self, fp: &Fingerprint) -> String {
+    // a content key no entry uses and nothing is stored at: the
+    // fingerprint, else it with "-1", "-2"..
+    fn fresh_content(&self, fp: &Fingerprint, taken: &dyn Fn(&str) -> bool) -> String {
         let used: std::collections::BTreeSet<&str> = self.items.values().map(|i| i.content.as_str()).collect();
         let base = key(fp);
-        if !used.contains(base.as_str()) { return base; }
-        (1u64..).map(|n| format!("{base}-{n}")).find(|k| !used.contains(k.as_str())).unwrap_or(base)
+        let free = |k: &str| !used.contains(k) && !taken(k);
+        if free(&base) { return base; }
+        (1u64..).map(|n| format!("{base}-{n}")).find(|k| free(k)).unwrap_or(base)
     }
+
+    /// Put in an entry as stored, replacing this device's copy of it.
+    pub fn take(&mut self, item: Item) { self.items.insert(key(&item.id), item); }
+    /// Drop this device's copy of an entry (it left storage).
+    pub fn drop_entry(&mut self, id: &[u8; 32]) -> Option<Item> { self.items.remove(&key(id)) }
 
     /// Add an entry. It never changes, merges with or removes another, even
     /// one of the same photo: each keeps its own dates, albums and edits.
@@ -267,7 +285,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0 }
 }
 
 #[cfg(test)]
