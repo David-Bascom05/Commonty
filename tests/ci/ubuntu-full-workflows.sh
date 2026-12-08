@@ -40,7 +40,7 @@ while read -r repo workflow job; do
   start=$(date +%s)
   env -i PATH="$path" HOME=$root/workspace/.ci-home CI=true WRKFLW_FRESH_WORKSPACE=1 WRKFLW_EVERY_MATRIX_LEG=1 \
     "$engine" run --runtime emulation --fresh-workspace --every-matrix-leg --job "$job" --no-record \
-    --event push --branch main "$workflow" > /root/run.log 2>&1
+    --event push --branch main --no-strict-filter "$workflow" > /root/run.log 2>&1
   code=$?
   sed "s|^|$repo: |" /root/run.log | tail -400
   echo "COMMONTY-RESULT $repo $job exit $code in $(( $(date +%s) - start ))s"
