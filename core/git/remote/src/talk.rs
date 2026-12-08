@@ -273,7 +273,7 @@ pub fn store(c: &mut dyn crate::storage::Storage, repo: &str, place: &Place, byt
         }
         Place::Theirs { owner } => {
             let stores = crate::area::Public::of(c, repo).stores;
-            let mut a = crate::area::Public::at(stores, &format!("git/talk/{}/{repo}/", hex(owner)));
+            let mut a = crate::area::Public::at(stores, &format!("git/talk/{}/{}/", hex(owner), commonty_git_core::name::repo_key(repo)));
             let id = put(&mut a, bytes)?;
             if a.missed == a.stores.len() {
                 return Err("no box took it".into());

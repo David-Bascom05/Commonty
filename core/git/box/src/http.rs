@@ -94,7 +94,10 @@ fn from_view(e: Error) -> Response {
 }
 
 fn repo_name(r: &str) -> &str {
-    r.strip_suffix(".git").unwrap_or(r)
+    match r.len().checked_sub(4) {
+        Some(n) if r.is_char_boundary(n) && r[n..].eq_ignore_ascii_case(".git") => &r[..n],
+        _ => r,
+    }
 }
 
 fn served(app: &App, owner: &str, repo: &str) -> Result<Entry, Response> {
@@ -169,7 +172,7 @@ async fn talk_batch(State(app): State<App>, Path((o, r, id)): Path<(String, Stri
     if !e.talk.batches.contains(&id) {
         return err(StatusCode::NOT_FOUND, "no such batch");
     }
-    let name = format!("git/pub/{}/talk/{id}", repo_name(&r));
+    let name = format!("git/pub/{}/talk/{id}", commonty_git_core::name::repo_key(repo_name(&r)));
     match e.kept.0.get(&name) {
         Ok(b) => bytes_out(b),
         Err(_) => err(StatusCode::NOT_FOUND, "no such batch"),
@@ -818,7 +821,8 @@ async fn backend(e: &Entry, repo: &str, rest: &str, method: Method, query: &str,
         .env("HOME", "/nonexistent")
         .env("GIT_PROJECT_ROOT", &root)
         .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("PATH_INFO", format!("/{repo}.git/{rest}"))
+        // the repository's own folder, whatever case it was asked in
+        .env("PATH_INFO", format!("/{}/{rest}", e.dir.file_name().and_then(|n| n.to_str()).unwrap_or(repo)))
         .env("REQUEST_METHOD", method.as_str())
         .env("QUERY_STRING", query)
         .env("REMOTE_ADDR", "127.0.0.1")

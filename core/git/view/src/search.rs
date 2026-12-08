@@ -155,7 +155,8 @@ impl RepoIndex {
     }
 
     pub fn key(&self) -> (String, String) {
-        (self.card.owner.clone(), self.card.name.clone())
+        // a repository's name without case: one index whatever case it shows in
+        (self.card.owner.clone(), self.card.name.to_ascii_lowercase())
     }
 }
 
@@ -317,12 +318,12 @@ impl Index {
     }
 
     pub fn remove(&mut self, owner: &str, name: &str) {
-        self.repos.remove(&(owner.to_string(), name.to_string()));
+        self.repos.remove(&(owner.to_string(), name.to_ascii_lowercase()));
     }
 
     // each repository's index as a file of its own in `dir`
     pub fn save(ix: &RepoIndex, dir: &Path) -> std::io::Result<()> {
-        let name = format!("{}--{}.json", ix.card.owner, ix.card.name);
+        let name = format!("{}--{}.json", ix.card.owner, ix.card.name.to_ascii_lowercase());
         let tmp = dir.join(format!(".{name}.tmp"));
         std::fs::create_dir_all(dir)?;
         std::fs::write(&tmp, serde_json::to_vec(ix).map_err(std::io::Error::other)?)?;
@@ -330,11 +331,11 @@ impl Index {
     }
 
     pub fn forget(owner: &str, name: &str, dir: &Path) {
-        let _ = std::fs::remove_file(dir.join(format!("{owner}--{name}.json")));
+        let _ = std::fs::remove_file(dir.join(format!("{owner}--{}.json", name.to_ascii_lowercase())));
     }
 
     pub fn load_one(dir: &Path, owner: &str, name: &str) -> Option<RepoIndex> {
-        let b = std::fs::read(dir.join(format!("{owner}--{name}.json"))).ok()?;
+        let b = std::fs::read(dir.join(format!("{owner}--{}.json", name.to_ascii_lowercase()))).ok()?;
         serde_json::from_slice(&b).ok()
     }
 
@@ -360,7 +361,7 @@ impl Index {
         for r in self.repos.values() {
             let c = &r.card;
             if q.owner.as_ref().is_some_and(|o| &c.owner != o)
-                || q.repo.as_ref().is_some_and(|n| &c.name != n)
+                || q.repo.as_ref().is_some_and(|n| !c.name.eq_ignore_ascii_case(n))
                 || q.topic.as_ref().is_some_and(|t| !c.topics.contains(t))
             {
                 continue;
@@ -368,6 +369,7 @@ impl Index {
             if q.lang.as_ref().is_some_and(|l| !r.paths.iter().any(|p| has_lang(p, l))) {
                 continue;
             }
+            let lname = c.name.to_ascii_lowercase();
             let name_terms: BTreeSet<String> = tokens(&c.name).into_iter().collect();
             let desc_terms: BTreeSet<String> = tokens(&c.description).into_iter().collect();
             let topic_terms: BTreeSet<String> = c.topics.iter().flat_map(|t| tokens(t)).collect();
@@ -376,11 +378,11 @@ impl Index {
             let mut all = true;
             for w in &q.words {
                 let mut s: f64 = 0.0;
-                if c.name == *w {
+                if lname == *w {
                     s += 20.0;
                 } else if name_terms.contains(w) {
                     s += 10.0;
-                } else if c.name.contains(w.as_str()) {
+                } else if lname.contains(w.as_str()) {
                     s += 6.0;
                 }
                 if topic_terms.contains(w) || c.topics.contains(w) {
@@ -457,7 +459,7 @@ impl Index {
         for r in self.repos.values() {
             let c = &r.card;
             if q.owner.as_ref().is_some_and(|o| &c.owner != o)
-                || q.repo.as_ref().is_some_and(|n| &c.name != n)
+                || q.repo.as_ref().is_some_and(|n| !c.name.eq_ignore_ascii_case(n))
                 || q.topic.as_ref().is_some_and(|t| !c.topics.contains(t))
             {
                 continue;

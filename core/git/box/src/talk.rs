@@ -63,7 +63,7 @@ pub fn found(spaces: &[(Key, Arc<dyn PieceStore>)]) -> BTreeMap<(Key, String), V
             let mut parts = n.strip_prefix("git/talk/").unwrap_or("").split('/');
             let (Some(o), Some(r), Some("talk"), Some(id), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
             let (Some(owner), Some(_)) = (unhex32(o), unhex32(id)) else { continue };
-            if owner == *writer || !commonty_git_core::name::repo_ok(r.as_bytes()) {
+            if owner == *writer || !commonty_git_core::name::repo_ok(r.as_bytes()) || r != commonty_git_core::name::repo_key(r) {
                 continue;
             }
             out.entry((owner, r.to_string())).or_default().push((*writer, id.to_string()));

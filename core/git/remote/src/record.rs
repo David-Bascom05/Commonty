@@ -226,7 +226,7 @@ impl TipRecord {
         let mut m = TIP_CONTEXT.to_vec();
         m.extend_from_slice(&self.body());
         self.owner == *owner
-            && self.repo == repo
+            && commonty_git_core::name::same_repo(&self.repo, repo)
             && repo_ok(repo.as_bytes())
             && ref_ok(self.refname.as_bytes())
             && self.seq > 0
@@ -370,7 +370,7 @@ impl Meta {
         let mut m = META_CONTEXT.to_vec();
         m.extend_from_slice(&self.body());
         self.owner == *owner
-            && self.repo == repo
+            && commonty_git_core::name::same_repo(&self.repo, repo)
             && repo_ok(repo.as_bytes())
             && username_shape(&self.username)
             && self.description.chars().count() <= MOST_DESCRIPTION
@@ -547,7 +547,7 @@ impl RunRecord {
         let text = |s: &str| s.len() <= MOST_RUN_TEXT && !s.chars().any(|c| c.is_control());
         let mut names = BTreeSet::new();
         self.owner == *owner
-            && self.repo == repo
+            && commonty_git_core::name::same_repo(&self.repo, repo)
             && repo_ok(repo.as_bytes())
             && run_id_ok(&self.run)
             && self.seq > 0

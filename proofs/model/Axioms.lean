@@ -289,6 +289,10 @@ import Photos
 #print axioms Git.Tips.box_signed
 #print axioms Git.Tips.reader_monotone
 #print axioms Git.Tips.conflict_not_winner
+#print axioms Git.Names.unique
+#print axioms Git.Names.find_any_case
+#print axioms Git.Names.run_find
+#print axioms Git.Names.create_refused
 #print axioms Git.Lfs.accept_spec
 #print axioms Git.Lfs.accept_original
 #print axioms Git.Lfs.serve_spec

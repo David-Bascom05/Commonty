@@ -141,16 +141,17 @@ pub enum Git {
 /// Most a description may be, in bytes
 pub const MOST_DESCRIPTION: usize = 350;
 
-/// A repository: 1 to 100 of a-z, 0-9, '.', '_' and '-', starting with a
-/// letter or digit, no "..", not ending in ".git" (git.md, Decided)
+/// A repository: 1 to 100 of A-Z, a-z, 0-9, '.', '_' and '-', starting
+/// with a letter or digit, no "..", not ending in ".git" in any case
+/// (git.md, Decided; core/git/core name.rs)
 pub fn repo_ok(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
         && b.len() <= 100
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
+        && b[0].is_ascii_alphanumeric()
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
         && !s.contains("..")
-        && !s.ends_with(".git")
+        && !s.to_ascii_lowercase().ends_with(".git")
 }
 
 /// An owner: a username (lowercase letters, digits and single hyphens, 2 to 39)
@@ -340,7 +341,8 @@ mod tests {
     #[test]
     fn names_refs_and_paths() {
         assert!(repo_ok("commonty") && repo_ok("a.b_c-d") && repo_ok("9"));
-        for bad in ["", "Commonty", "-a", ".a", "a..b", "a.git", "a/b", "a b", &"a".repeat(101)] {
+        assert!(repo_ok("Commonty") && repo_ok("MyApp"));
+        for bad in ["", "-a", ".a", "a..b", "a.git", "a.GIT", "a/b", "a b", "é", &"a".repeat(101)] {
             assert!(!repo_ok(bad), "{bad}");
         }
         assert!(owner_ok("david") && owner_ok("ann-b") && !owner_ok("a") && !owner_ok("-a") && !owner_ok("a--b") && !owner_ok("A1"));
@@ -363,7 +365,8 @@ mod tests {
         assert!(check(r#"{"do":"blob","repo":"garden","path":"../../etc/passwd"}"#).is_err());
         assert!(check(r#"{"do":"commits","repo":"garden","ref":"--output=/tmp/x"}"#).is_err());
         assert!(check(r#"{"do":"newBranch","repo":"garden","name":"-f","from":"main"}"#).is_err());
-        assert!(check(r#"{"do":"rename","repo":"garden","to":"Garden"}"#).is_err());
+        assert!(check(r#"{"do":"rename","repo":"garden","to":"Garden"}"#).is_ok());
+        assert!(check(r#"{"do":"rename","repo":"garden","to":"Gar den"}"#).is_err());
         assert!(check(r#"{"do":"public","path":"repos/ann/x/raw","query":{}}"#).is_err());
         assert!(check(r#"{"do":"create","repo":"garden","description":"Where and when to plant."}"#).is_ok());
     }
