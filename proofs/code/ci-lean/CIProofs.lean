@@ -195,9 +195,10 @@ theorem brokered_home (r : trigger.Request) (p : trigger.RunsOn)
   exact from_broker _ _ _ _ _ _ hd
 
 theorem broker_material_home (visibility : Visibility) (deployment fork unrestricted : Bool) :
-    allowed { visibility, owner_hardware := false, deployment, fork, material := Material.Broker,
-      explicit_unrestricted := unrestricted } = ok false := by
-  cases visibility <;> cases deployment <;> cases fork <;> cases unrestricted <;> simp [allowed] <;> rfl
+    allowed ⟨visibility, false, deployment, fork, Material.Broker, unrestricted⟩ = ok false := by
+  cases visibility <;> cases deployment <;> cases fork <;> cases unrestricted <;> simp_all [allowed,
+    Visibility.Insts.CoreCmpPartialEqVisibility.eq, Material.Insts.CoreCmpPartialEqMaterial.eq,
+    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default, read_discriminant, Visibility.read_discriminant, Material.read_discriminant]
 
 /-- Secrets go anywhere only in the no-restrictions mode. -/
 theorem unrestricted_only_by_mode (r : trigger.Request) (p : trigger.RunsOn)
