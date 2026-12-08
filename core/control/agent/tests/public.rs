@@ -84,7 +84,7 @@ fn notice(store: &dyn PieceStore, job: &str, runner: &str) -> PublicNotice {
     let delivery = objects::put(&[store], &serde_json::to_vec(&d).unwrap()).unwrap();
     PublicNotice {
         job: "11".repeat(32), box_key: runner.into(), space: "22".repeat(32), delivery,
-        repo: "tool".into(), commit: "c".repeat(40), assignment: check_stub(runner, &"c".repeat(40)), sent: 1,
+        repo: "tool".into(), commit: "c".repeat(40), assignment: check_stub(runner, &"c".repeat(40)), source: None, sent: 1,
     }
 }
 

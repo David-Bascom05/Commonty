@@ -1830,11 +1830,15 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
         repo: "tool".into(),
         commit: "a".repeat(40),
         assignment: serde_json::json!({ "assignment": { "runner": box_key, "commit": "a".repeat(40), "repository": "david/tool" }, "event": "push" }).to_string(),
+        source: None,
         sent: 0,
     };
     // only to the box it is placed on, and only by its subject
     assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&public(other))).unwrap(), 100).is_err());
     assert!(ask(&mut e, &c, 4, "job-public", serde_json::to_string(&notice(&placed_on)).unwrap(), 100).is_err());
+    let mut bad = notice(&placed_on);
+    bad.source = Some(commonty_control_worker::jobs::Source { space: hash(63), repo: "../fork".into() });
+    assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&bad).unwrap(), 100).is_err());
     let mut bad = notice(&placed_on);
     bad.repo = "../x".into();
     assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&bad).unwrap(), 100).is_err());
