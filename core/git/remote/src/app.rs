@@ -203,9 +203,32 @@ impl Ops {
 // each repository's card and conflict branches as last mirrored, by its
 // copy's folder: reads answer from the copy at once (`known`), and the
 // window asks for `Refresh` behind them
-type Mirrored = (Card, BTreeMap<String, String>);
+type Mirrored = (Card, BTreeMap<String, String>, u64);
 type CopyRead<'a> = dyn Fn(&Card, &BTreeMap<String, String>) -> Result<Value, String> + 'a;
 static MIRRORED: std::sync::Mutex<BTreeMap<PathBuf, Mirrored>> = std::sync::Mutex::new(BTreeMap::new());
+// pushes made in this process, by owner and repository
+static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+// a push to the repository went through this process: its kept card is old
+pub fn moved(owner: &crate::record::Key, repo: &str) {
+    *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, repo.to_string())).or_insert(0) += 1;
+}
+
+// What says the copy may be behind, without asking any box: this device's
+// own list of the repository's files (a push by git through another
+// process lands there) and the pushes made in this process
+fn stamp(c: &dyn Storage, repo: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let prefix = format!("git/{repo}/");
+    for l in c.list() {
+        if l.path.starts_with(&prefix) {
+            (&l.path, l.size, l.time).hash(&mut h);
+        }
+    }
+    PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), repo.to_string())).hash(&mut h);
+    h.finish()
+}
 
 // the app's git folder: repos/<repo>.git, kept/<repo>/, index/
 pub struct Local {
@@ -284,14 +307,15 @@ impl Local {
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
         let dir = self.bare(repo);
+        let stamped = stamp(c, repo);
         let got = self.fill(c, repo).and_then(|(l, want)| {
             let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
             self.card(repo, &dir, &l, &want, meta)
         });
         let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
         match &got {
-            Ok(k) => {
-                m.insert(dir, k.clone());
+            Ok((card, conflicts)) => {
+                m.insert(dir, (card.clone(), conflicts.clone(), stamped));
             }
             Err(_) => {
                 m.remove(&dir);
@@ -306,7 +330,7 @@ impl Local {
         let dir = self.bare(repo);
         let hit = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned();
         match hit {
-            Some(k) if dir.join("HEAD").exists() => Ok(k),
+            Some((card, conflicts, s)) if dir.join("HEAD").exists() && s == stamp(c, repo) => Ok((card, conflicts)),
             _ => self.mirror(c, repo),
         }
     }
@@ -448,7 +472,7 @@ impl Local {
                 } else {
                     // the cards of the copies this app has, at once
                     let m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-                    m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _))| card.clone()).collect()
+                    m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()
                 };
                 if cards.is_empty() {
                     let listed = repo::list(c);

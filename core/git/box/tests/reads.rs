@@ -148,6 +148,10 @@ fn a_page_reads_from_the_copy_and_never_waits_on_the_boxes() {
     g(&w, &["push", "-q", "commonty://ann/demo", "main", "side"]);
     // git pushes through the app's own storage client, which then knows it
     far.c = Client::open(&storage).unwrap();
+    // the card shows it at once, with no fresh look: the device's own list
+    // of the repository's files moved
+    let card = app.run(&mut far, Action::Repo { repo: "demo".into() }).unwrap();
+    assert_eq!(card["branches"], 2, "{card}");
     let side = app.run(&mut far, Action::Tree { repo: "demo".into(), reference: Some("side".into()), path: None }).unwrap();
     assert!(side.to_string().contains("NEW.md"), "{side}");
     app.run(&mut far, Action::Refresh { repo: Some("demo".into()) }).unwrap();
