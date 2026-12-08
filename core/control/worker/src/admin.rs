@@ -96,24 +96,27 @@ impl Engine {
         let admin = hex::encode(c.account);
         let floor = self.admin_floor.get(&admin).copied().unwrap_or(0);
         let scope = key(&scope(fleet, &order.action)?)?;
-        // each reason told apart before the one check that decides
-        if c.fleet != key(fleet)? || c.scope != scope {
-            return Err(refuse(400, "wrong-action", "the order was signed for another fleet or action"));
-        }
-        if c.names_count > count {
-            return Err(refuse(409, "names-log-ahead", "the order names more of the names log than the controller has read; try again"));
-        }
-        if c.sequence <= floor {
-            return Err(refuse(409, "stale-sequence", "an order with this number or a later one was already taken"));
-        }
-        if !commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_worker::fleet::FRESH_SECONDS) {
-            return Err(refuse(409, "expired", "the order is not current; sign it again"));
-        }
-        if !accounts.current_admin(&c.account) {
-            return Err(refuse(403, "not-admin", "the signer is not a current admin"));
-        }
-        if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &c.account, &c.by) {
-            return Err(refuse(403, "not-speaker", "the signing device does not speak for this admin"));
+        // the proved gate decides (ControlCore.admin_gate); the reason told
+        // apart for the asker is the first check that failed
+        let scope_ok = c.fleet == key(fleet)? && c.scope == scope && c.names_count <= count;
+        let fresh = commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_worker::fleet::FRESH_SECONDS);
+        let current = accounts.current_admin(&c.account);
+        let speaks = commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &c.account, &c.by)
+            && commonty_accounts_core::signin::may_in(&accounts.signin, &c.account, &[], &c.by, commonty_accounts_core::signin::Power::Grant).is_ok();
+        if !commonty_control_core::admin_admits(true, current, speaks, fresh, scope_ok, floor, c.sequence) {
+            return Err(if c.fleet != key(fleet)? || c.scope != scope {
+                refuse(400, "wrong-action", "the order was signed for another fleet or action")
+            } else if c.names_count > count {
+                refuse(409, "names-log-ahead", "the order names more of the names log than the controller has read; try again")
+            } else if c.sequence <= floor {
+                refuse(409, "stale-sequence", "an order with this number or a later one was already taken")
+            } else if !fresh {
+                refuse(409, "expired", "the order is not current; sign it again")
+            } else if !current {
+                refuse(403, "not-admin", "the signer is not a current admin")
+            } else {
+                refuse(403, "not-speaker", "the signing device does not speak for this admin")
+            });
         }
         verify_admin(accounts, c, &key(fleet)?, count, &scope, now, floor)
             .map_err(|e| refuse(403, "refused", &e))?;

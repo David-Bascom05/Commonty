@@ -66,19 +66,28 @@ impl Engine {
             .ok_or_else(|| refuse(404, "no-such-box", "no such box of yours"))?;
         let accounts = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
         let (account, device) = (key(&proof.account)?, key(&proof.device)?);
-        let sig = Signature::from_slice(&hex::decode(&proof.signature).map_err(|_| refuse(400, "bad-proof", "proof encoding"))?)
-            .map_err(|_| refuse(400, "bad-proof", "proof signature size"))?;
-        VerifyingKey::from_bytes(&device)
-            .and_then(|k| k.verify_strict(&proof_bytes(fleet, box_key, owner_key, &proof.account, nonce), &sig))
-            .map_err(|_| refuse(403, "bad-proof", "the proof is not signed by that device for this request"))?;
-        if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device) {
-            return Err(refuse(403, "not-speaker", "the device no longer speaks for the account"));
-        }
-        if !accounts.access(&account, purpose, now) {
-            return Err(refuse(403, "not-allowed", "the account may not do that now"));
-        }
-        if tag.tag(box_key, &account) != joined.owner_tag {
-            return Err(refuse(403, "not-owner", "the account does not own that box"));
+        let signed = Signature::from_slice(&hex::decode(&proof.signature).map_err(|_| refuse(400, "bad-proof", "proof encoding"))?)
+            .ok()
+            .is_some_and(|sig| {
+                VerifyingKey::from_bytes(&device)
+                    .and_then(|k| k.verify_strict(&proof_bytes(fleet, box_key, owner_key, &proof.account, nonce), &sig))
+                    .is_ok()
+            });
+        let speaks = commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &account, &device);
+        let allowed = accounts.access(&account, purpose, now);
+        let tag_matches = tag.tag(box_key, &account) == joined.owner_tag;
+        // the request's own signature by the per-box key was checked before
+        // the engine took it; the proved gate decides (ControlCore.owner_gate)
+        if !commonty_control_core::owner_admits(true, true, signed, speaks, allowed, tag_matches) {
+            return Err(if !signed {
+                refuse(403, "bad-proof", "the proof is not signed by that device for this request")
+            } else if !speaks {
+                refuse(403, "not-speaker", "the device no longer speaks for the account")
+            } else if !allowed {
+                refuse(403, "not-allowed", "the account may not do that now")
+            } else {
+                refuse(403, "not-owner", "the account does not own that box")
+            });
         }
         Ok(())
     }

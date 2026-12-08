@@ -16,6 +16,10 @@ use std::collections::BTreeMap;
 
 /// How long a controller reply stands
 pub const REPLY_SECONDS: u64 = 90;
+/// Durable reports one box may send a minute. The agent sends one every 30
+/// seconds and one per plan change; heartbeats on its socket are not counted
+/// (they write nothing). A reconnecting agent backs off from 1 to 60 seconds.
+pub const REPORTS_PER_MINUTE: u64 = 20;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub fleet: String,
@@ -933,6 +937,11 @@ impl Engine {
         if req.sequence <= node.sequence {
             return Err("replayed box report".into());
         }
+        // a box that floods the controller with reports is refused for the
+        // rest of the minute; its assignments stand, others are not slowed
+        if now / 60 == node.report_minute && node.reports >= REPORTS_PER_MINUTE {
+            return Err(crate::admin::refuse(429, "report-budget", "too many reports this minute"));
+        }
         let report: Report = serde_json::from_str(&req.payload).map_err(|_| "invalid report")?;
         if report.failed.len() > 32
             || report.applied.len() > 64
@@ -945,6 +954,11 @@ impl Engine {
         self.transaction(|engine| {
             let node = engine.state.nodes.get_mut(&req.sender).ok_or("box missing")?;
             node.sequence = req.sequence; node.seen = now;
+            if node.report_minute != now / 60 {
+                node.report_minute = now / 60;
+                node.reports = 0;
+            }
+            node.reports = node.reports.saturating_add(1);
             if let Some(observed) = report.observed.clone() {
                 engine.state.observe(req.sender, observed)?;
             }
@@ -1110,6 +1124,25 @@ impl Engine {
         self.state.resources.retain(|_, r| r.observed);
         for (id, r) in &self.resources.resources {
             self.state.resources.entry(id.clone()).or_insert_with(|| r.clone());
+        }
+    }
+}
+
+impl Engine {
+    /// Before an alarm saves: a box with a live socket keeps its `seen` and
+    /// `sequence` in the socket's attachment, which every load merges in, so
+    /// they are not written again for it here. An idle fleet then writes
+    /// nothing per box per alarm; closing a socket writes its last values
+    /// (glue.rs, websocket_close). Decisions this alarm already took used the
+    /// merged values.
+    pub fn keep_volatile(&mut self, stored: &Engine, live: &std::collections::BTreeSet<u64>) {
+        for id in live {
+            if let (Some(n), Some(s)) = (self.state.nodes.get_mut(id), stored.state.nodes.get(id)) {
+                if n.epoch == s.epoch {
+                    n.seen = s.seen;
+                    n.sequence = s.sequence;
+                }
+            }
         }
     }
 }

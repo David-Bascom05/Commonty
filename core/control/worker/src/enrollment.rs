@@ -162,6 +162,9 @@ impl Engine {
                     seen: now,
                     admission_backoff: 0,
                     observed: previous.as_ref().map(|n| n.observed.clone()).unwrap_or_default(),
+                    // registering again never resets the report budget
+                    report_minute: previous.as_ref().map_or(0, |n| n.report_minute),
+                    reports: previous.as_ref().map_or(0, |n| n.reports),
                 },
             );
             crate::deployment::admit(e, &deployment.release_keys, installed, m.id, now)?;

@@ -207,6 +207,25 @@ impl Controller {
         }
         Ok(engine)
     }
+    /// What only a closing socket's attachment knew (seen, sequence), written
+    fn persist_attachment(&self, socket: &WebSocket) -> Result<()> {
+        if let Some(c) = socket.deserialize_attachment::<Connection>()? {
+            let config = self.config()?;
+            let mut engine = self.load(&config, Date::now().as_millis() / 1000)?;
+            if let Some(node) = engine.state.nodes.get_mut(&c.box_id) {
+                if node.epoch == c.epoch && (node.seen < c.seen || node.sequence < c.sequence) {
+                    node.seen = node.seen.max(c.seen);
+                    node.sequence = node.sequence.max(c.sequence);
+                    self.save(&engine)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// The engine as last saved, without the sockets' attachments merged
+    fn load_stored(&self) -> Result<Option<Engine>> {
+        durable::load(&SqlStore(&self.state)).map_err(fault)
+    }
     fn save(&self, engine: &Engine) -> Result<()> {
         let mut store = SqlStore(&self.state);
         durable::save(&mut store, engine).map_err(fault)?;
@@ -1064,6 +1083,18 @@ impl DurableObject for Controller {
             }
         }
         engine.reconcile(now).map_err(fault)?;
+        // boxes on a live socket keep seen/sequence there: not rewritten each
+        // alarm (the budget in docs/internal/control-plane.md)
+        if let Some(stored) = self.load_stored()? {
+            let live: std::collections::BTreeSet<u64> = self
+                .state
+                .get_websockets()
+                .iter()
+                .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
+                .map(|c| c.box_id)
+                .collect();
+            engine.keep_volatile(&stored, &live);
+        }
         self.save(&engine)?;
         // A wakeup is only a hint. The box sends a fresh signed report before
         // receiving a plan; hibernation attachments carry no authority.
@@ -1133,9 +1164,11 @@ impl DurableObject for Controller {
         _reason: String,
         _clean: bool,
     ) -> Result<()> {
+        self.persist_attachment(&socket)?;
         socket.close(Some(if code == 1000 { 1000 } else { 1001 }), Some("closed"))
     }
     async fn websocket_error(&self, socket: WebSocket, _error: Error) -> Result<()> {
+        self.persist_attachment(&socket)?;
         socket.close(Some(1011), Some("connection error"))
     }
 }

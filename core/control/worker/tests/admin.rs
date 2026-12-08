@@ -102,7 +102,7 @@ fn engine(t: u64) -> Engine {
             origins: BTreeMap::new(), home: format!("home{id}"), architecture: "x86_64".into(),
             capabilities: vec![], capacity: resources(1000), headroom: resources(100),
             installed: BTreeMap::from([(1, hex::encode([1; 32]))]), release: hex::encode([9; 32]),
-            release_counter: 3, lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0, observed: Default::default(),
+            release_counter: 3, lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         });
     }
     e.reconcile(t).unwrap();

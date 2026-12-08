@@ -44,6 +44,12 @@ pub struct Node {
     pub sequence: u64,
     pub seen: u64,
     pub admission_backoff: u64,
+    /// durable reports taken from this box in the current minute (engine.rs,
+    /// REPORTS_PER_MINUTE): a flooding box is refused, others are not slowed
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub report_minute: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reports: u64,
     /// what the box last reported seeing on itself (protocol::Observed)
     #[serde(default, skip_serializing_if = "crate::protocol::Observed::is_empty")]
     pub observed: crate::protocol::Observed,
@@ -331,8 +337,8 @@ impl State {
             // resource needs its grant in the job's scope
             // only a use satisfies() added itself from a typed requirement,
             // never an id the submitter named
-            let own = own.contains(&use_.id) && resource.observed && resource.box_id == Some(node.id);
-            if !own && !scope.is_some_and(|s| s.expires > now && s.resource_targets.contains(&node.id)) {
+            let granted = scope.is_some_and(|s| s.expires > now && s.resource_targets.contains(&node.id));
+            if !core::use_allowed(granted, resource.observed, resource.box_id == Some(node.id), own.contains(&use_.id)) {
                 return Err("named resource grant absent, expired or outside job scope".into());
             }
             let mut free = resource.units;
@@ -693,6 +699,9 @@ impl State {
         );
         Ok(())
     }
+}
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 fn scalar(resources: &ResourceRequest) -> core::Resources {
     core::Resources {

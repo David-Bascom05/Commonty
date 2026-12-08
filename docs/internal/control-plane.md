@@ -146,6 +146,68 @@ table's presence (never the key), the edition the CI executor writes to
 phones as digests of the box key and serial. A report whose observations
 changed takes the durable path; unchanged ones stay heartbeats.
 
+## Budget
+
+Cloudflare's free plan per day: 100,000 Durable Object requests (incoming
+WebSocket messages count 1 in 20), 100,000 SQLite rows written, 5 million
+rows read, 13,000 GB-s of duration. What the controller spends, for a fleet
+of N boxes on hibernated sockets:
+
+```
+alarm, every 30 s                2,880 requests   ~2 rows written each (manifest, outbox)   ~5,800 rows
+cron re-arm, every 5 min           288 requests
+box heartbeats, every 30 s      2,880 messages a box = 144 requests a box       0 rows (attachment only)
+durable reports (plan changes)  a few a box a day, ~5 rows each
+probes                          8 subrequests an alarm, not requests
+rows read                       each load reads the manifest and its records: ~(N + 30) an alarm
+```
+
+So requests ~3,200 + 144 N (N = 2: ~3,500; N = 100: ~17,600; the free
+limit at N ~ 670) and rows written ~6,000 a day plus durable reports, not
+growing with N: an idle alarm keeps the seen/sequence of boxes on live
+sockets in the attachments (`Engine::keep_volatile`) and a closing socket
+writes its last values (`an_idle_alarm_writes_no_box_record`). Before this
+every alarm rewrote every box's record: 2,880 N rows, past the free limit at
+35 boxes. Rows read ~2,880 (N + 30), 5 million at N ~ 1,700.
+
+A box past `REPORTS_PER_MINUTE` (20) durable reports a minute is refused
+(429 `report-budget`, its socket closed) for the rest of the minute; its
+assignments stand and no other box is slowed. A reconnect storm of 200
+boxes' full reports costs well under 150 ms of CPU a report in a debug build
+(`a_reconnect_storm_of_many_boxes_stays_inside_the_controllers_budget`).
+Quota exhaustion is an outage to the boxes: they keep their last plan.
+
+## The checks
+
+`core/control/worker/tests/` and `core/control/agent/tests/`, run by the
+`control` check:
+
+- placement constraints, home separation, one-box operation, missing devices
+  and entitlements, contention, revocation: `scheduling.rs` (requirement,
+  mail and phone tests), `admin.rs`, `fleet.rs`
+- partitions and a controller or names-log outage: `fleet_wide_silence_...`,
+  `with_the_names_log_away_...`, `lifecycle_expiry_...`
+- stale plans, duplicate attempts, departing boxes, return after
+  replacement: `plans.rs`, `lost_attempt_...`, `departed_box_...`,
+  `a_box_back_after_its_work_was_replaced_...`
+- hostile boxes: false health and results, self-assigned trust, a copied
+  key, command replay, stale commits, tampering:
+  `a_box_claiming_others_work_...`, `reports_replayed_altered_...`,
+  `fixed_recipient_fences_...`, `naming_another_members_phone_...`,
+  `only_a_fresh_plan_from_the_pinned_controller_...`
+- storms, load and budget: `a_reconnect_storm_...`,
+  `a_box_flooding_reports_...`, `an_idle_alarm_writes_no_box_record`,
+  `stable_placement_and_routine_scaling_never_interrupt_jobs`
+
+The Lean model `proofs/model/Control/Placement.lean` states the invariants
+these rely on: admin orders only from current admins and each once, owner
+requests only with current standing and never on the per-box key alone,
+names-log outages failing closed, placed uses granted or the box's own,
+needs met, devices never overcommitted, Windows only with a checked
+attestation and a known edition no higher, replicated instances on distinct
+boxes, reduced redundancy reported, and a mail message dropped only when two
+boxes keep it, acknowledgements idempotent and each id indexed once.
+
 ## Deploying
 
 `nix build .#control-worker`, then `core/control/worker/deploy.sh <account>
@@ -194,9 +256,6 @@ verification remains the existing storage/Git protocol's responsibility.
 
 Still required before full protocol completion:
 
-- Fleet-budget enforcement: sessions hibernate and idle heartbeats cost no
-  state write, but no maximum supported fleet has been measured, and report
-  floods from an admitted box need per-box rate budgets.
 - Joined boxes' origins: registration expects
   `https://<key half>.<key half>.<box domain>`, two labels under the domain, which
   the free plan's certificate does not cover, and nothing makes their tunnels
