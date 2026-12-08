@@ -238,6 +238,25 @@ writes its last values (`an_idle_alarm_writes_no_box_record`). Before this
 every alarm rewrote every box's record: 2,880 N rows, past the free limit at
 35 boxes. Rows read ~2,880 (N + 30), 5 million at N ~ 1,700.
 
+Public sites (git.<domain>) cost about one Durable Object request a minute
+per Worker isolate, not one per visit: the Worker keeps the ready instances
+for 60 seconds and reports the visits routed since as demand.
+
+The trade-off, availability against how late a revocation reaches routing:
+the Worker uses what it kept until the shorter of 60 seconds and the expiry
+the controller gives (its next reconcile, every 30 seconds), read at a state
+epoch. A box excluded, removed or banned is gone from the next answer, so it
+receives site traffic for at most 60 seconds after. With the controller
+unreachable (an outage, the quota), kept routes serve at most 10 minutes
+past their time, then the site answers 503: a removed box can receive
+traffic for up to 10 minutes during an outage, never longer, and a site
+stays up through a short one. Placement and every authorization stay with
+the controller; routing never grants anything. Until
+2026-12-08 every visit was a Durable Object request, and a stale
+forgejo-runner on the house network polling the old Forgejo's Actions API
+once a second ran the free plan's 100,000 a day out by evening: everything
+on the controller answered 500 until the daily reset.
+
 A box past `REPORTS_PER_MINUTE` (20) durable reports a minute is refused
 (429 `report-budget`, its socket closed) for the rest of the minute; its
 assignments stand and no other box is slowed. A reconnect storm of 200
