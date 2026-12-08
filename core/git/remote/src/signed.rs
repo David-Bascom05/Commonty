@@ -62,7 +62,7 @@ pub fn decode<R: Record>(bytes: &[u8], owner: &Key, repo: &str, signers: &Signer
     let signer: Key = hex_bytes(&e.signer)?.try_into().ok()?;
     let sig: [u8; 64] = hex_bytes(&e.sig)?.try_into().ok()?;
     let ok = r.owner() == *owner
-        && r.repo() == repo
+        && commonty_git_core::name::same_repo(r.repo(), repo)
         && r.shape_ok()
         && signers.accepts(&signer)
         && VerifyingKey::from_bytes(&signer)
