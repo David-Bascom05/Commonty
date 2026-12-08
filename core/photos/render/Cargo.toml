@@ -1,0 +1,17 @@
+[package]
+name = "commonty-photos-render"
+description = "Photos' renditions, made on the device at upload: the grid's tiles (1x, 2x) and the screen's picture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-photos-core = { path = "../core" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+fast_image_resize = "6"
+jpeg-encoder = "0.7"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+jpeg-encoder = "0.7"

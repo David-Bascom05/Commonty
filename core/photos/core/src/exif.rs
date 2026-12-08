@@ -13,6 +13,8 @@ pub struct Details {
     pub lon: Option<f64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    // EXIF orientation, 1 to 8 (1: as stored)
+    pub orientation: Option<u16>,
 }
 
 /// The details of a JPEG, or of a TIFF-based raw file.
@@ -84,6 +86,7 @@ fn tiff(b: &[u8]) -> Option<Details> {
             0x010f => make = t.text(place, count),
             0x0110 => model = t.text(place, count),
             0x0132 if when.is_none() => when = t.text(place, count),
+            0x0112 => d.orientation = t.u16(place).filter(|o| (1..=8).contains(o)),
             0x8769 => exif = t.number(kind, place),
             0x8825 => gps = t.number(kind, place),
             _ => {}

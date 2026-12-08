@@ -1,0 +1,56 @@
+use commonty_photos_render::make;
+
+fn jpeg(w: u32, h: u32, orientation: Option<u16>) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]));
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 90).encode(img.as_raw(), w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+    if let Some(o) = orientation {
+        // an APP1 EXIF block with IFD0's orientation, after the SOI
+        let mut tiff = b"II*\0\x08\0\0\0\x01\0".to_vec();
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&u32::from(o).to_le_bytes());
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        let mut app1 = vec![0xff, 0xe1];
+        app1.extend_from_slice(&((tiff.len() + 8) as u16).to_be_bytes());
+        app1.extend_from_slice(b"Exif\0\0");
+        app1.extend_from_slice(&tiff);
+        out.splice(2..2, app1);
+    }
+    out
+}
+
+fn size(j: &[u8]) -> (u32, u32) {
+    let i = image::load_from_memory(j).unwrap();
+    (i.width(), i.height())
+}
+
+#[test]
+fn the_grid_is_square_and_the_screen_is_the_long_edge() {
+    let r = make(&jpeg(4000, 3000, None)).unwrap();
+    assert_eq!((r.width, r.height), (4000, 3000));
+    assert_eq!(size(&r.screen), (2560, 1920));
+    assert_eq!(size(&r.grid2x), (512, 512));
+    assert_eq!(size(&r.grid), (256, 256));
+    // smaller than the screen: never made larger
+    let r = make(&jpeg(800, 600, None)).unwrap();
+    assert_eq!(size(&r.screen), (800, 600));
+}
+
+#[test]
+fn upright_by_its_orientation() {
+    // stored landscape, shot portrait (orientation 6: turn clockwise)
+    let r = make(&jpeg(3000, 2000, Some(6))).unwrap();
+    assert_eq!((r.width, r.height), (2000, 3000));
+    assert_eq!(size(&r.screen), (1706, 2560));
+}
+
+#[test]
+fn not_a_picture_is_an_error_not_a_crash() {
+    assert!(make(b"\0\0\0\x18ftypmp42 a video").is_err());
+    let j = jpeg(100, 100, None);
+    // cut short: drawn as far as it goes, or refused; never a crash
+    let _ = make(&j[..j.len() / 3]);
+    assert!(make(b"\xff\xd8\xff garbage").is_err());
+}
