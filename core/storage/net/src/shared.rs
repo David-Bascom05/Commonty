@@ -181,9 +181,11 @@ pub struct SharedStore {
     account: Key,
     way: Arc<dyn Speaker>,
     namespace: Namespace,
-    // the write side: the ticket's own key and its store, and its expiry
-    writes: Mutex<Option<(Arc<dyn PieceStore>, u64, bool)>>,
+    writes: Mutex<Option<Writer>>,
 }
+// the write side: the store opened with the ticket's own key, when the
+// ticket expires, and whether it deletes too
+type Writer = (Arc<dyn PieceStore>, u64, bool);
 impl SharedStore {
     #[allow(clippy::too_many_arguments)]
     pub fn new(to: Key, open: Opener, reader: &[u8; 32], users: Arc<Users>, account: Key, way: Arc<dyn Speaker>, namespace: Namespace) -> Self {
