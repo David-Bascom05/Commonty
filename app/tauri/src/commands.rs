@@ -190,6 +190,8 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
         "runJob" => json(device.run_private_job(&text("repo")?, &text("branch")?, &text("workflow")?, &text("job")?, &text("key")?)),
         "collectJobs" => device.collect_private_jobs(),
+        "claimTicket" => json(device.make_claim_ticket()),
+        "completeClaims" => json(device.complete_claims()),
         other => Err(format!("{other:?}: not a control action")),
     }
 }

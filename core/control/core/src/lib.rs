@@ -335,3 +335,24 @@ pub fn owner_admits(
 pub fn use_allowed(granted: bool, observed: bool, on_this_box: bool, from_need: bool) -> bool {
     granted || (observed && on_this_box && from_need)
 }
+
+/// A box the fleet owner's admin pinned by its key, and nobody owns yet,
+/// becomes the fleet owner's when the fleet owner's own device claims it with
+/// a current ownership record. No other account, and no owned or unpinned box.
+pub fn pin_claim_allowed(fleet_owner: bool, speaks: bool, record_current: bool, pinned: bool, unowned: bool) -> bool {
+    fleet_owner && speaks && record_current && pinned && unowned
+}
+
+/// A box offers the claim ticket its stick carried: signed by the device it
+/// names, that device speaking for a member who may take part, unexpired,
+/// never offered before, and the box not anyone's yet.
+pub fn ticket_offer_allowed(signed: bool, member: bool, unexpired: bool, unused: bool, unjoined: bool) -> bool {
+    signed && member && unexpired && unused && unjoined
+}
+
+/// The app completes a claim: the ticket is the one the box offered and still
+/// pending, the completing device is the one the ticket names, the ownership
+/// record is that ticket's account's and current, and the ticket unexpired.
+pub fn ticket_complete_allowed(pending: bool, same_ticket: bool, same_device: bool, same_account: bool, record_current: bool, unexpired: bool) -> bool {
+    pending && same_ticket && same_device && same_account && record_current && unexpired
+}

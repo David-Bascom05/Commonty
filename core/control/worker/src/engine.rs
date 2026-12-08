@@ -70,6 +70,10 @@ pub struct Engine {
     /// the admin orders taken, newest last, bounded (admin::LOG_MAX)
     #[serde(default)]
     pub admin_log: Vec<crate::admin::Entry>,
+    /// claims by stick waiting for the device that signed their ticket, and
+    /// spent tickets until they expire (ticket.rs)
+    #[serde(default)]
+    pub tickets: crate::ticket::Tickets,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +147,7 @@ impl Engine {
             jobs: Default::default(),
             admin_floor: BTreeMap::new(),
             admin_log: Vec::new(),
+            tickets: BTreeMap::new(),
         })
     }
     pub fn transaction<T>(
@@ -475,6 +480,117 @@ impl Engine {
                             "placed": engine.state.assignments.values()
                                 .filter(|a| a.desired && node.is_some_and(|n| n.id == a.box_id)).count(),
                         })).map_err(|e| e.to_string())?
+                    }
+                    // a box offers the claim ticket its install stick carried
+                    "ticket-offer" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let o: crate::ticket::Offer = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-ticket", "the ticket does not read"))?;
+                        let t = &o.ticket;
+                        engine.tickets.retain(|_, p| p.expires > now);
+                        // the same box offering its ticket again: as before
+                        if engine.tickets.get(&t.id).is_some_and(|p| p.box_key == req.subject && p.digest == t.digest() && !p.used) {
+                            "\"waiting\"".into()
+                        } else {
+                            // signed, and this box holds the stick's secret
+                            // (and is the box it is bound to, when bound)
+                            let signed = t.signed(&config.fleet) && t.held_by(&req.subject, &o.secret);
+                            let member = signed && authority::member(accounts, &t.account, &t.device, Purpose::FleetParticipation, now).is_ok();
+                            let unexpired = t.expires > now && t.expires <= now.saturating_add(crate::ticket::MOST_SECONDS);
+                            let unused = !engine.tickets.contains_key(&t.id);
+                            let unjoined = !engine.fleet.boxes.contains_key(&req.subject)
+                                && !engine.tickets.values().any(|p| p.box_key == req.subject && !p.used);
+                            if !commonty_control_core::ticket_offer_allowed(signed, member, unexpired, unused, unjoined) {
+                                return Err(refuse(403, "ticket-refused", "this ticket adds no box: forged, not this box's, expired, already used, or the box is someone's"));
+                            }
+                            // one member's tickets never crowd others out: at
+                            // most as many waiting or spent as boxes it may still add
+                            // (spent tickets are boxes already, counted there)
+                            let account = authority::key(&t.account)?;
+                            let account_tag = tagger(signer).tag("claim tickets", &account);
+                            let allowance = crate::fleet::BOXES_PER_ACCOUNT.saturating_sub(engine.fleet.boxes_of(&account, now, &tagger(signer)));
+                            let waiting = |f: &dyn Fn(&crate::ticket::Pending) -> bool| engine.tickets.values().filter(|p| !p.used && f(p)).count();
+                            if waiting(&|p| p.account_tag == account_tag) >= allowance
+                                || waiting(&|p| p.device == t.device) >= crate::ticket::PER_DEVICE
+                            {
+                                return Err(refuse(429, "tickets-allowance", "this account has as many boxes waiting as it may add"));
+                            }
+                            if engine.tickets.len() >= crate::ticket::MOST_PENDING {
+                                return Err(refuse(503, "tickets-full", "too many boxes waiting to be added; try again later"));
+                            }
+                            engine.tickets.insert(t.id.clone(), crate::ticket::Pending {
+                                box_key: req.subject.clone(), device: t.device.clone(), digest: t.digest(), expires: t.expires,
+                                used: false, bound: t.bound.is_some(), account_tag,
+                            });
+                            "\"waiting\"".into()
+                        }
+                    }
+                    // a member's app asks for the claims waiting for this device
+                    "ticket-pending" => {
+                        let (accounts, _) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let waiting: Vec<_> = engine.tickets.iter()
+                            .filter(|(_, p)| p.device == req.subject && !p.used && p.expires > now)
+                            .map(|(id, p)| serde_json::json!({ "ticket": id, "box_key": p.box_key, "bound": p.bound }))
+                            .collect();
+                        let admin_keys: Vec<_> = engine.fleet.admin_keys.values()
+                            .filter(|k| k.check(accounts, &fleet).is_ok()).cloned().collect();
+                        serde_json::to_string(&serde_json::json!({ "claims": waiting, "admin_keys": admin_keys }))
+                            .map_err(|e| e.to_string())?
+                    }
+                    // the app that signed the ticket completes the claim
+                    "ticket-claim" => {
+                        use crate::admin::refuse;
+                        let (accounts, count) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let c: crate::ticket::Completion = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-claim", "the claim does not read"))?;
+                        let p = engine.tickets.get(&c.ticket.id).cloned();
+                        let pending = p.as_ref().is_some_and(|p| !p.used && p.box_key == c.box_key);
+                        let same_ticket = p.as_ref().is_some_and(|p| p.digest == c.ticket.digest()) && c.ticket.signed(&config.fleet);
+                        let same_device = c.ticket.device == req.subject && p.as_ref().is_some_and(|p| p.device == req.subject);
+                        let same_account = c.record.account == c.ticket.account;
+                        let record_current = authority::key(&c.record.device).ok() == authority::key(&req.subject).ok()
+                            && authority::key(&c.box_key).is_ok_and(|b| c.record.check_current(accounts, count, &fleet, &b).is_ok())
+                            && authority::member(accounts, &c.ticket.account, &req.subject, Purpose::FleetParticipation, now).is_ok();
+                        let unexpired = c.ticket.expires > now;
+                        if !commonty_control_core::ticket_complete_allowed(pending, same_ticket, same_device, same_account, record_current, unexpired) {
+                            return Err(refuse(403, "claim-refused", "only the device that signed the ticket completes its claim, once, before it expires"));
+                        }
+                        engine.fleet.take(&c.box_key, &c.owner_key, &c.record, &c.sealed, accounts, count, &fleet, now, &tagger(signer))
+                            .map_err(|e| refuse(409, "not-taken", &e))?;
+                        if let Some(p) = engine.tickets.get_mut(&c.ticket.id) {
+                            p.used = true;
+                        }
+                        "\"joined\"".into()
+                    }
+                    // the fleet owner's app asks which pinned boxes have no
+                    // owner yet, to claim them (no screen, no code)
+                    "pin-unowned" => {
+                        let (accounts, _) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let account: String = serde_json::from_str(&req.payload).map_err(|_| crate::admin::refuse(400, "bad-request", "account encoding"))?;
+                        engine.fleet_owner_check(accounts, &account, &req.subject, now)?;
+                        let unowned: Vec<&String> = engine.pinned.iter().filter(|k| !engine.fleet.boxes.contains_key(*k)).collect();
+                        let admin_keys: Vec<_> = engine.fleet.admin_keys.values()
+                            .filter(|k| k.check(accounts, &fleet).is_ok()).cloned().collect();
+                        serde_json::to_string(&serde_json::json!({ "boxes": unowned, "admin_keys": admin_keys }))
+                            .map_err(|e| e.to_string())?
+                    }
+                    // the fleet owner's device claims a pinned box nobody owns
+                    "pin-claim" => {
+                        let (accounts, count) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let claim: PinClaim = serde_json::from_str(&req.payload).map_err(|_| crate::admin::refuse(400, "bad-request", "claim encoding"))?;
+                        let speaks = engine.fleet_owner_check(accounts, &claim.record.account, &req.subject, now).is_ok();
+                        let box_key = authority::key(&claim.box_key)?;
+                        let record_current = authority::key(&claim.record.device)? == authority::key(&req.subject)?
+                            && claim.record.check_current(accounts, count, &fleet, &box_key).is_ok();
+                        let fleet_owner = authority::key(&claim.record.account).is_ok_and(|a| accounts.names.owner == a);
+                        let pinned = engine.pinned.contains(&claim.box_key);
+                        let unowned = !engine.fleet.boxes.contains_key(&claim.box_key);
+                        if !commonty_control_core::pin_claim_allowed(fleet_owner, speaks, record_current, pinned, unowned) {
+                            return Err(crate::admin::refuse(403, "not-claimable",
+                                "only the fleet owner's own device claims a pinned box nobody owns, with a current record"));
+                        }
+                        engine.fleet.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, accounts, count, &fleet, now, &tagger(signer))
+                            .map_err(|e| crate::admin::refuse(409, "not-taken", &e))?;
+                        "\"joined\"".into()
                     }
                     // a member's device claims the code a box shows
                     "pair-claim" => {
@@ -816,6 +932,9 @@ impl Engine {
         self.tombstone();
         self.state.nodes.retain(|id, n| n.lifecycle == crate::scheduler::Lifecycle::Active || used.contains(id));
         self.fleet.forget(now);
+        // spent and waiting tickets go once they expire: an expired one adds
+        // nothing however often it is offered
+        self.tickets.retain(|_, p| p.expires > now);
         // a box's jobs mail is its ownership's: gone when the box leaves or
         // is added again (a new ownership has a new mailbox)
         let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()
@@ -1251,6 +1370,28 @@ impl Engine {
         reported.len()==report.applied.len() && reported==current
             && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
             && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
+    }
+}
+
+/// The fleet owner's app claims a pinned box nobody owns
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinClaim {
+    pub box_key: String,
+    pub owner_key: String,
+    pub record: commonty_accounts_worker::ownership::Record,
+    pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>,
+}
+impl Engine {
+    /// `device` speaks for `account` now, and `account` is the fleet owner
+    /// (the names log's owner) in good standing
+    pub fn fleet_owner_check(&self, accounts: &Accounts, account: &str, device: &str, now: u64) -> Result<(), String> {
+        authority::member(accounts, account, device, Purpose::FleetParticipation, now)
+            .map_err(|e| crate::admin::refuse(403, "not-member", &e))?;
+        if accounts.names.owner != authority::key(account)? {
+            return Err(crate::admin::refuse(403, "not-fleet-owner", "only the fleet owner claims pinned boxes"));
+        }
+        Ok(())
     }
 }
 

@@ -328,6 +328,18 @@ impl Device {
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        // the fleet owner's app takes the pinned boxes nobody owns yet
+        match self.claim_pinned() {
+            Ok(claimed) if !claimed.is_empty() => eprintln!("claimed {} pinned boxes", claimed.len()),
+            Ok(_) => {}
+            Err(e) => eprintln!("pinned boxes not claimed yet: {e}"),
+        }
+        // boxes installed from this device's sticks, waiting for it
+        match self.complete_claims() {
+            Ok(added) if !added.is_empty() => eprintln!("added {} boxes from install sticks", added.len()),
+            Ok(_) => {}
+            Err(e) => eprintln!("boxes from install sticks not added yet: {e}"),
+        }
         if crate::org::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
         }

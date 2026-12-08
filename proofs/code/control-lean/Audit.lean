@@ -29,3 +29,6 @@ import ControlProofs
 #print axioms ControlCore.admin_replay_refused
 #print axioms ControlCore.owner_gate
 #print axioms ControlCore.use_gate
+#print axioms ControlCore.pin_claim_gate
+#print axioms ControlCore.ticket_offer_gate
+#print axioms ControlCore.ticket_complete_gate

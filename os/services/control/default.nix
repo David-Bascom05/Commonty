@@ -327,6 +327,8 @@ in
             ProtectHome = true;
             ReadWritePaths = [
               cfg.stateDir
+              # the install stick's claim ticket, removed once the box is claimed
+              "-/var/lib/commonty-claim"
             ]
             ++ lib.optional (config.commonty.storage.enable or false) config.commonty.storage.dataDir
             ++ lib.optionals ciOn [

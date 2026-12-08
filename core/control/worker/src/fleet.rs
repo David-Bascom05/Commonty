@@ -247,14 +247,27 @@ impl Registry {
         if !commonty_control_core::pair_claim_allowed(code_matches, unexpired, unclaimed, member) {
             return Err("this code does not add that box".into());
         }
+        self.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, state, count, fleet, now, tag)?;
+        self.codes.remove(&claim.code);
+        Ok(())
+    }
+
+    /// A box becomes its owner's: the record (already checked by the caller
+    /// against the names log) sealed to every current admin, the owner's tag
+    /// and per-box key kept, the account itself not.
+    #[allow(clippy::too_many_arguments)]
+    pub fn take(&mut self, box_key: &str, owner_key: &str, record: &Record, sealed: &[Sealed], state: &State, count: u64, fleet: &Key, now: u64, tag: &Tagger) -> Result<(), String> {
+        key(owner_key)?;
+        let account = key(&record.account)?;
         let current = self.current_admins(state, fleet);
-        let sealed_for = sorted_keys(&claim.sealed)?;
-        if current.is_empty() || sealed_for != current || claim.sealed.len() > SEALED_MAX {
+        let sealed_for = sorted_keys(sealed)?;
+        if current.is_empty() || sealed_for != current || sealed.len() > SEALED_MAX {
             return Err("the ownership record must be sealed to every current admin".into());
         }
-        if claim.sealed.iter().any(|s| s.ciphertext.len() > 2 * commonty_accounts_worker::ownership::SEALED_MAX) {
+        if sealed.iter().any(|s| s.ciphertext.len() > 2 * commonty_accounts_worker::ownership::SEALED_MAX) {
             return Err("sealed ownership record bounds".into());
         }
+        if self.boxes.contains_key(box_key) { return Err("that box already has an owner".into()); }
         if self.boxes.len() >= BOXES_MAX { return Err("fleet box capacity".into()); }
         // boxes it has, and boxes it added in the last day whatever became of
         // them: joining and retiring in a loop cannot fill the fleet
@@ -263,12 +276,11 @@ impl Registry {
             .filter(|(b, j)| tag.tag(b, &account) == j.owner_tag)
             .count();
         if theirs >= BOXES_PER_ACCOUNT { return Err("this account has as many boxes as one may".into()); }
-        self.codes.remove(&claim.code);
-        self.boxes.insert(claim.box_key.clone(), Joined {
-            owner_key: claim.owner_key.clone(),
-            record_digest: record_digest(&claim.record)?,
-            owner_tag: tag.tag(&claim.box_key, &account),
-            sealed: claim.sealed.clone(),
+        self.boxes.insert(box_key.to_string(), Joined {
+            owner_key: owner_key.to_string(),
+            record_digest: record_digest(record)?,
+            owner_tag: tag.tag(box_key, &account),
+            sealed: sealed.to_vec(),
             sealed_for,
             lifecycle: Lifecycle::Active,
             joined_at: now,
@@ -276,6 +288,15 @@ impl Registry {
             left_at: 0,
         });
         Ok(())
+    }
+
+    /// The boxes `account` has, and those it added in the last day whatever
+    /// became of them (what BOXES_PER_ACCOUNT counts)
+    pub fn boxes_of(&self, account: &Key, now: u64, tag: &Tagger) -> usize {
+        self.boxes.iter()
+            .filter(|(_, j)| matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) || j.joined_at.saturating_add(86400) > now)
+            .filter(|(b, j)| tag.tag(b, account) == j.owner_tag)
+            .count()
     }
 
     /// The owner's app pauses, resumes or retires its box with the key it

@@ -121,6 +121,10 @@ struct Added {
     box_key: String,
     seed: String,
     added: u64,
+    /// added from one of this device's sticks without its key known in
+    /// advance: shown until the member keeps or removes it
+    #[serde(default)]
+    from_stick: bool,
 }
 
 /// What Settings shows of a box this device added
@@ -135,6 +139,9 @@ pub struct JoinedBox {
     pub seen: u64,
     pub release: u64,
     pub placed: u64,
+    /// "joined from your stick": a box added by a stick's ticket whose key
+    /// nobody saw before; the member keeps it or retires it
+    pub notice: Option<String>,
 }
 
 /// What an admin sees of a joined box: whose, from the record sealed to them
@@ -149,6 +156,8 @@ pub struct AdminBox {
 }
 
 const ADDED: &str = "control-boxes";
+/// the claim tickets this device signed for install sticks
+const TICKETS: &str = "control-tickets";
 const ADMIN_SECRET: &str = "control-admin-key";
 
 fn lifecycle(v: &serde_json::Value) -> String {
@@ -242,11 +251,185 @@ impl Device {
         // kept before the claim: a claim whose answer is lost still has its key
         let mut list = self.added()?;
         list.retain(|a| a.box_key != found.box_key);
-        list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now() });
+        list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now(), from_stick: false });
         self.save_added(&list)?;
         let claim = Claim { code, box_key: found.box_key.clone(), owner_key, record, sealed };
         control.call(&sign, &subject, "pair-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
         self.joined_box(&control, list.last().ok_or("lost")?)
+    }
+
+    /// The fleet owner's app, unlocked, claims the pinned boxes nobody owns
+    /// yet (the admin's boxes, pinned by their keys before owners existed):
+    /// for each, an ownership record sealed to every current admin and a key
+    /// made for it, as for a box added by its code, with no screen, code or
+    /// tap. Any other account does nothing here. Returns the boxes claimed
+    pub fn claim_pinned(&self) -> Result<Vec<String>, String> {
+        let account = self.account_key()?;
+        let st = self.fresh_state()?;
+        if st.names.owner != account {
+            return Ok(vec![]);
+        }
+        let control = Control::from_fleet()?;
+        let count = self.users()?.count();
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let (me, subject) = self.device_signer()?;
+        let sign = |m: &[u8]| me.sign(m);
+        #[derive(Deserialize)]
+        struct Unowned {
+            boxes: Vec<String>,
+            admin_keys: Vec<ownership::AdminKey>,
+        }
+        let found: Unowned = serde_json::from_str(&control.call(&sign, &subject, "pin-unowned",
+            serde_json::to_string(&hex::encode(account)).map_err(|e| e.to_string())?)?)
+            .map_err(|_| "the control service answered oddly")?;
+        if found.boxes.is_empty() {
+            return Ok(vec![]);
+        }
+        let admins = ownership::current_admin_keys(&found.admin_keys, &st, &fleet);
+        if admins.is_empty() {
+            return Err("no admin has published a key for box records yet: open Settings, Admin".into());
+        }
+        let mut claimed = Vec::new();
+        for box_hex in found.boxes {
+            let box_key = commonty_accounts::users::hex32(&box_hex)?;
+            let record = ownership::sign_record(&fleet, &box_key, &account, &Speak(me.as_ref()), count);
+            let sealed = ownership::seal(&record, &admins)?;
+            // kept before the claim: a claim whose answer was lost is made
+            // again with the same key
+            let mut list = self.added()?;
+            let owner_key = match list.iter().find(|a| a.box_key == box_hex) {
+                Some(a) => seed_signer(&commonty_accounts::users::hex32(&a.seed)?).1,
+                None => {
+                    let mut seed = Zeroizing::new([0u8; 32]);
+                    getrandom::getrandom(seed.as_mut()).map_err(|e| e.to_string())?;
+                    list.push(Added { box_key: box_hex.clone(), seed: hex::encode(*seed), added: now(), from_stick: false });
+                    self.save_added(&list)?;
+                    seed_signer(&seed).1
+                }
+            };
+            let claim = commonty_control_worker::engine::PinClaim { box_key: box_hex.clone(), owner_key, record, sealed };
+            control.call(&sign, &subject, "pin-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
+            claimed.push(box_hex);
+        }
+        Ok(claimed)
+    }
+
+    /// A claim ticket for an install stick (core/control/worker/src/ticket.rs):
+    /// signed by this device for this account, single use, three days. Kept
+    /// here (the app completes the claim with it) and written beside the
+    /// user's files for `commonty stick --claim`. Returns where it went
+    pub fn make_claim_ticket(&self) -> Result<String, String> {
+        let control = Control::from_fleet()?;
+        let account = hex::encode(self.account_key()?);
+        let (me, device) = self.device_signer()?;
+        let mut id = [0u8; 32];
+        getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        // the stick's one-time secret: the box shows it when it offers the
+        // ticket; only its digest is signed into the ticket
+        let mut secret = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(secret.as_mut()).map_err(|e| e.to_string())?;
+        let secret = hex::encode(*secret);
+        let mut ticket = commonty_control_worker::ticket::Ticket {
+            fleet: control.fleet.clone(),
+            account,
+            device,
+            id: hex::encode(id),
+            expires: now() + 3 * 24 * 60 * 60,
+            secret: commonty_control_worker::wire::digest(secret.as_bytes()),
+            bound: None,
+            signature: String::new(),
+        };
+        ticket.signature = hex::encode(me.sign(&ticket.bytes()));
+        let mut list = self.tickets()?;
+        list.retain(|t| t.expires > now());
+        list.push(ticket.clone());
+        let bytes = Zeroizing::new(serde_json::to_vec(&list).map_err(|e| e.to_string())?);
+        self.ownership_save(me.as_ref(), TICKETS, &bytes)?;
+        // in the member's own home, never a shared temporary directory:
+        // created new, readable by the member alone
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or("no home directory to write the ticket to")?;
+        let path = home.join(format!("commonty-claim-{}.json", &ticket.id[..8]));
+        let offer = commonty_control_worker::ticket::Offer { ticket, secret };
+        let mut file = {
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            o.open(&path).map_err(|e| e.to_string())?
+        };
+        std::io::Write::write_all(&mut file, &Zeroizing::new(serde_json::to_vec(&offer).map_err(|e| e.to_string())?))
+            .map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    fn tickets(&self) -> Result<Vec<commonty_control_worker::ticket::Ticket>, String> {
+        let (key, _) = self.device_signer()?;
+        match self.ownership_open(key.as_ref(), TICKETS)? {
+            Some(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// After unlocking: the boxes installed from this device's sticks and
+    /// waiting for it are added to this account, each with an ownership
+    /// record sealed to every current admin and a key made for it. Returns
+    /// the boxes added
+    pub fn complete_claims(&self) -> Result<Vec<String>, String> {
+        let tickets = self.tickets()?;
+        if tickets.iter().all(|t| t.expires <= now()) {
+            return Ok(vec![]);
+        }
+        let control = Control::from_fleet()?;
+        let account = self.account_key()?;
+        let st = self.fresh_state()?;
+        let count = self.users()?.count();
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let (me, subject) = self.device_signer()?;
+        let sign = |m: &[u8]| me.sign(m);
+        #[derive(Deserialize)]
+        struct Waiting {
+            ticket: String,
+            box_key: String,
+            #[serde(default)]
+            bound: bool,
+        }
+        #[derive(Deserialize)]
+        struct Pending {
+            claims: Vec<Waiting>,
+            admin_keys: Vec<ownership::AdminKey>,
+        }
+        let found: Pending = serde_json::from_str(&control.call(&sign, &subject, "ticket-pending", "null".into())?)
+            .map_err(|_| "the control service answered oddly")?;
+        let admins = ownership::current_admin_keys(&found.admin_keys, &st, &fleet);
+        let mut added = Vec::new();
+        for w in found.claims {
+            // only a ticket this device made, for this account
+            let Some(ticket) = tickets.iter().find(|t| t.id == w.ticket && t.account == hex::encode(account)) else { continue };
+            if admins.is_empty() {
+                return Err("no admin has published a key for box records yet".into());
+            }
+            let box_key = commonty_accounts::users::hex32(&w.box_key)?;
+            let record = ownership::sign_record(&fleet, &box_key, &account, &Speak(me.as_ref()), count);
+            let sealed = ownership::seal(&record, &admins)?;
+            let mut list = self.added()?;
+            let owner_key = match list.iter().find(|a| a.box_key == w.box_key) {
+                Some(a) => seed_signer(&commonty_accounts::users::hex32(&a.seed)?).1,
+                None => {
+                    let mut seed = Zeroizing::new([0u8; 32]);
+                    getrandom::getrandom(seed.as_mut()).map_err(|e| e.to_string())?;
+                    // a box whose key nobody saw before is shown with a notice
+                    list.push(Added { box_key: w.box_key.clone(), seed: hex::encode(*seed), added: now(), from_stick: !w.bound });
+                    self.save_added(&list)?;
+                    seed_signer(&seed).1
+                }
+            };
+            let completion = commonty_control_worker::ticket::Completion {
+                ticket: ticket.clone(), box_key: w.box_key.clone(), owner_key, record, sealed,
+            };
+            control.call(&sign, &subject, "ticket-claim", serde_json::to_string(&completion).map_err(|e| e.to_string())?)?;
+            added.push(w.box_key);
+        }
+        Ok(added)
     }
 
     fn joined_box(&self, control: &Control, a: &Added) -> Result<JoinedBox, String> {
@@ -259,6 +442,7 @@ impl Device {
             seen: v["seen"].as_u64().unwrap_or(0),
             release: v["release"].as_u64().unwrap_or(0),
             placed: v["placed"].as_u64().unwrap_or(0),
+            notice: a.from_stick.then(|| format!("Joined from your stick: box {}… (its key). Retire it if it is not yours.", &a.box_key[..16])),
         })
     }
 
@@ -266,7 +450,7 @@ impl Device {
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
         Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
-            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0,
+            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, notice: None,
         })).collect())
     }
 

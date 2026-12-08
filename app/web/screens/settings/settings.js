@@ -233,6 +233,8 @@ function fleetBoxes() {
         meta: b.owner ? `Added by ${b.owner}` : b.problem,
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
+      // added by a stick's ticket from a box nobody saw before: said plainly
+      if (b.notice) row.update({ meta: b.notice });
       if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {
         r.update({ action: "Remove", danger: true, confirm: "Take this box out of the fleet for good? Its work moves to other boxes." });
         r.onaction = async () => {
@@ -412,8 +414,18 @@ function developer() {
   };
   devRedraw = draw;
   draw();
+  // a claim ticket for `commonty stick --claim`: the box installed from
+  // that stick is added to this account when this app is next unlocked
+  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
+  ticket.onaction = async () => {
+    try {
+      const path = await invoke("control", { action: { do: "claimTicket" } });
+      toast(`Saved ${path}: commonty stick --claim ${path}`);
+    } catch (e) { fail(e); }
+  };
   return el("div", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    section("Install sticks", rows(ticket)),
     left, programs);
 }
 

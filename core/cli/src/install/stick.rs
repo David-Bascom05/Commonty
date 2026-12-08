@@ -21,6 +21,11 @@ pub struct Stick {
     /// Write the image to a file and stop
     #[arg(long)]
     image: Option<PathBuf>,
+    /// A claim ticket the Commonty app signed (Settings, Developer, Claim
+    /// ticket): the box installed from this stick is added to that account
+    /// by the app, with no code
+    #[arg(long)]
+    claim: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +103,10 @@ fn build(repo: &Path) -> Result<PathBuf> {
 }
 
 /// A copy of the image carrying a new ticket, bootable as before
-fn with_ticket(iso: &Path, out: &Path) -> Result<()> {
+fn with_ticket(iso: &Path, out: &Path, claim: Option<&Path>) -> Result<()> {
+    if let Some(claim) = claim {
+        check_claim(&fs::read_to_string(claim).with_context(|| format!("reading {}", claim.display()))?)?;
+    }
     let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let file = out.with_extension(format!("{at}.ticket"));
     use std::os::unix::fs::OpenOptionsExt;
@@ -116,7 +124,9 @@ fn with_ticket(iso: &Path, out: &Path) -> Result<()> {
         .arg(out)
         .arg("-map")
         .arg(&file)
-        .args(["/commonty-ticket", "-boot_image", "any", "replay"])
+        .arg("/commonty-ticket")
+        .args(claim.map(|c| vec!["-map".into(), c.as_os_str().to_owned(), "/commonty-claim".into()]).unwrap_or_default())
+        .args(["-boot_image", "any", "replay"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -124,6 +134,34 @@ fn with_ticket(iso: &Path, out: &Path) -> Result<()> {
     fs::remove_file(&file)?;
     if !status.success() {
         bail!("putting the ticket on the image failed");
+    }
+    Ok(())
+}
+
+/// A claim ticket as the app writes it (core/control/worker/src/ticket.rs):
+/// whole and unexpired; the controller checks its signature against the
+/// names log when the box offers it
+pub fn check_claim(text: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Ticket {
+        id: String,
+        expires: u64,
+        secret: String,
+        signature: String,
+    }
+    #[derive(Deserialize)]
+    struct Offer {
+        ticket: Ticket,
+        secret: String,
+    }
+    let o: Offer = serde_json::from_str(text).context("not a claim ticket")?;
+    let t = o.ticket;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    if t.signature.len() != 128 || t.id.len() != 64 || t.secret.len() != 64 || o.secret.len() != 64 {
+        bail!("not a whole claim ticket");
+    }
+    if t.expires <= now || t.expires > now + 7 * 24 * 60 * 60 {
+        bail!("the claim ticket has expired: make a new one in the app");
     }
     Ok(())
 }
@@ -151,7 +189,7 @@ pub fn run(args: &Stick) -> Result<()> {
         if image.exists() {
             bail!("{} is already there", image.display());
         }
-        with_ticket(&build(&args.repo)?, image)?;
+        with_ticket(&build(&args.repo)?, image, args.claim.as_deref())?;
         println!("wrote {}", image.display());
         return Ok(());
     }
@@ -187,7 +225,7 @@ pub fn run(args: &Stick) -> Result<()> {
     // a directory of this run's own, closed to others and gone afterwards
     let work = Scratch::new()?;
     let image = work.0.join("installer.iso");
-    with_ticket(&build(&args.repo)?, &image)?;
+    with_ticket(&build(&args.repo)?, &image, args.claim.as_deref())?;
     write(&image, &stick)?;
     println!("the stick is ready, and installs for 7 days");
     Ok(())

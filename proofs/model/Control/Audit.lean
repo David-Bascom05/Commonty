@@ -1,5 +1,6 @@
 import Control.Safety
 import Control.Placement
+import Control.Claim
 #print axioms Control.execution_conserved
 #print axioms Control.no_receipt_no_release
 #print axioms Control.no_eligibility_no_reservation
@@ -29,3 +30,17 @@ import Control.Placement
 #print axioms Control.Placement.ack_idempotent
 #print axioms Control.Placement.dropped_message_is_kept_twice
 #print axioms Control.Placement.index_once
+#print axioms Control.Claim.offered_only_unused
+#print axioms Control.Claim.expired_never_offered
+#print axioms Control.Claim.forged_never_offered
+#print axioms Control.Claim.only_the_signer_completes
+#print axioms Control.Claim.expired_never_completed
+#print axioms Control.Claim.spent_after_completion
+#print axioms Control.Claim.single_use
+#print axioms Control.Claim.spent_never_offered_again
+#print axioms Control.Claim.pin_claim_needs_all
+#print axioms Control.Claim.owned_box_never_pin_claimed
+#print axioms Control.Claim.other_account_never_pin_claims
+#print axioms Control.Claim.no_secret_no_claim
+#print axioms Control.Claim.bound_only_that_box
+#print axioms Control.Claim.pending_is_the_holders
