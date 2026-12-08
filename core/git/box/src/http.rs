@@ -49,6 +49,7 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/repos/{owner}/{repo}/runs", get(runs))
         .route("/api/v1/repos/{owner}/{repo}/releases", get(releases))
         .route("/api/v1/repos/{owner}/{repo}/talk", get(talk_list))
+        .route("/api/v1/repos/{owner}/{repo}/tips", get(tips))
         .route("/api/v1/repos/{owner}/{repo}/talk/{id}", get(talk_batch))
         .route("/api/v1/repos/{owner}/{repo}/account/{key}", get(talk_account))
         .route("/_/{*file}", get(site_file))
@@ -139,6 +140,23 @@ struct At {
 // Issues, pull requests and comments (git.md, Collaboration): the
 // repository's id, the batches taken in and their writers; readers fetch each
 // batch and check it all themselves (commonty_git::talk)
+// The owner's signed tip records of the branches served, and the owner's
+// account chain to check their signers against: a reader trusts none of
+// this box's word, only the owner's signatures
+async fn tips(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
+    match served(&app, &o, &r) {
+        Ok(e) => json_out(
+            StatusCode::OK,
+            json!({
+                "owner": commonty_git::record::hex(&e.owner),
+                "account": e.space.0.get(crate::talk::ACCOUNT).ok().map(|b| commonty_git::record::hex(&b)),
+                "tips": e.tips.iter().map(|t| commonty_git::record::hex(t)).collect::<Vec<_>>(),
+            }),
+        ),
+        Err(x) => x,
+    }
+}
+
 async fn talk_list(State(app): State<App>, Path((o, r)): Path<(String, String)>) -> Response {
     match served(&app, &o, &r) {
         Ok(e) => json_out(

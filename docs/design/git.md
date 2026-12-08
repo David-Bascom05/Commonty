@@ -272,13 +272,22 @@ almost nothing:
   app (Fork on its Code page, under the original's name or another). The
   fork's record (`CGM3`) names the original by its owner's storage key, as
   the names log gives it (never the site's word), with their username and
-  the repository's name, signed with the rest; the box serves it with
-  `forkOf`, and the page says "Forked from". Its branches are the
-  original's as they were, fetched over HTTPS and pushed as the fork's own:
-  for now a fork holds its own copy. Sharing the original's stored data
-  waits on David's choice of what happens to a fork when its original is
-  deleted or rewritten. Not yet: forks of private repositories, and pull
-  requests from a fork into its original.
+  the repository's name, signed with the rest. A box shows a record's
+  `forkOf` only when the names log gives that username the key it names and
+  that repository of theirs is served there, so no one claims to be anyone's
+  fork. Its branches are the original's as they were, fetched over HTTPS,
+  each taken only at the commit the owner's signed tip record names (a box
+  serves the records and the owner's account at `/api/v1/repos/<owner>/<repo>/tips`),
+  and pushed as the fork's own: for now a fork holds its own copy.
+- Pull requests from a fork into its original (New pull request on the
+  fork, into the original by default): the records go into the original's
+  talk as any member's do, its revisions the fork's branch against the
+  original's base as the site serves it, recorded by the author's app when
+  the branch moves. The original's owner merges it as any other, the fork's
+  branch fetched from the site as `refs/pull/<n>/head`.
+- Not yet: sharing the original's stored data (David's choice of what
+  happens to a fork when its original is deleted or rewritten), and forks of
+  private repositories.
 
 ### Branch protection
 

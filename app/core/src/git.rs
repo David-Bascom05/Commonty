@@ -191,6 +191,17 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// a pull request from this fork into its original
+    NewForkPull {
+        repo: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        base: String,
+        head: String,
+        #[serde(default)]
+        draft: bool,
+    },
     /// another member's public repository forked (git.md, Forks)
     Fork {
         owner: String,
@@ -390,6 +401,7 @@ impl Git {
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::NewForkPull { repo: r, title, body, base, head, .. } => repo(r).and(title_ok(title)).and(text_ok(body)).and(at(&Some(base.clone()))).and(at(&Some(head.clone()))),
             Git::Fork { owner, repo: r, name } => (if owner_ok(owner) { Ok(()) } else { Err(format!("{owner} is not a username")) })
                 .and(repo(r))
                 .and(name.as_deref().map_or(Ok(()), repo)),

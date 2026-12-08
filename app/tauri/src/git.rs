@@ -49,6 +49,7 @@ pub fn changes(a: &Action) -> bool {
         // merging and opening a pull request need git beside the app
         | Action::NewPull { .. }
         | Action::Fork { .. }
+        | Action::NewForkPull { .. }
         | Action::Merge { .. }
         | Action::Revise { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews

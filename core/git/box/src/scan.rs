@@ -48,6 +48,9 @@ pub struct Entry {
     // the repository's signed record, as served beside its talk: a reader
     // checks whose it is against the names log, not the box's word
     pub meta: Arc<Vec<u8>>,
+    // the owner's signed tip records of the branches served, as stored: a
+    // reader (a device forking) checks what it fetched against them
+    pub tips: Arc<Vec<Vec<u8>>>,
     pub talk: crate::talk::Talk,
     pub kept: Space,
 }
@@ -200,6 +203,21 @@ impl Scanner {
     }
 
     // one pass over every owner's public repositories
+    // a fork's record names an original: shown as one only when the names
+    // log gives that username the key it names, and that repository is one of
+    // theirs served here (otherwise anyone could claim anyone's)
+    fn fork_holds(&self, f: &commonty_git::record::ForkOf) -> bool {
+        self.names.root_of(&f.username) == Some(f.owner)
+            && self
+                .shared
+                .served
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .repos
+                .get(&(f.username.clone(), commonty_git_core::name::repo_key(&f.repo)))
+                .is_some_and(|e| e.owner == f.owner)
+    }
+
     pub fn scan(&mut self) {
         self.names.refresh();
         self.bad.retain(|_, t| t.elapsed().as_secs() < BAD_FOR);
@@ -587,7 +605,9 @@ impl Scanner {
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
-            fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
+            // shown only as a fork of what it names: that username's account
+            // in the names log, and a public repository of theirs served here
+            fork_of: meta.fork_of.as_ref().filter(|f| self.fork_holds(f)).map(|f| format!("{}/{}", f.username, f.repo)),
         };
         let key = (meta.username.clone(), commonty_git_core::name::repo_key(repo));
         // the search index, again when the default branch or the card moved;
@@ -629,6 +649,7 @@ impl Scanner {
                 space: Space(space.clone()),
                 rid: meta.rid,
                 meta: Arc::new(meta.encode()),
+                tips: Arc::new(want.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.encode()).collect()),
                 talk,
                 kept: Space(kept.clone()),
             },
