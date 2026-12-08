@@ -137,7 +137,9 @@ let
     ${common}
     export PAYLOAD=${payload'} MODE=replay STAGE=${toString n} BASE=${previous} WORK=$TMPDIR/work.qcow2
     export SIZE=${if n == 1 then source.disk else ""} MEM=3584 CPUS=$NIX_BUILD_CORES
-    export INDEX=${bundle}/index-${toString n}.json BLOBS="${bundle}/blobs ${downloads}"
+    # ours (the last stage) asks the network for nothing
+    export INDEX=${if n > source.stages then pkgs.writeText "no-requests.json" "{}" else "${bundle}/index-${toString n}.json"}
+    export BLOBS="${bundle}/blobs ${downloads}"
     export TIME=${toString (lock.time.${toString n} or 1765152000)} RESULTS=$out/results
     mkdir -p $out
     bash ${./stage-vm.sh}
