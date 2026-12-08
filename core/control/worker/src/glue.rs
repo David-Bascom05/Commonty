@@ -1016,7 +1016,7 @@ impl DurableObject for Controller {
             let accounts = if matches!(
                 request.operation.as_str(),
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
-                    | "box-status" | "box-owner" | "job-send" | "job-status"
+                    | "box-status" | "box-owner" | "job-send" | "job-status" | "job-public"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),

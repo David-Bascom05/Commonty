@@ -30,10 +30,12 @@ const TABLES: &[&str] = &[
     "resources.grants",
     "resources.admin_sequences",
     "jobs.mail",
+    "jobs.public",
+    "jobs.reports",
 ];
 /// Tables added after the first deploys: a manifest from before has none of
 /// them, and they start empty
-const ADDED: &[&str] = &["jobs.mail"];
+const ADDED: &[&str] = &["jobs.mail", "jobs.public", "jobs.reports"];
 pub trait Store {
     fn root(&self) -> Result<Option<String>, String>;
     fn read(&self, hash: &str) -> Result<Option<String>, String>;

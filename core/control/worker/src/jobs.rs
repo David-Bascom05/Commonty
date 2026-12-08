@@ -1,6 +1,6 @@
-//! Carrying a private job from the owner's app to one of the owner's boxes
-//! (docs/design/ci.md, Carrying a private job). The bytes go through storage;
-//! the controller keeps only small notices naming them, per box, bounded.
+//! Carrying a job from the app to a box (docs/design/ci.md, Carrying a
+//! private job, Carrying a public job). The bytes go through storage; the
+//! controller keeps only small notices naming them, per box, bounded.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -122,4 +122,154 @@ impl BoxMail {
 pub struct JobsMail {
     /// by box key
     pub mail: BTreeMap<String, BoxMail>,
+    /// public jobs' notices and the transport records, by box key, for every
+    /// box taking part, claimed or not
+    #[serde(default)]
+    pub public: BTreeMap<String, PublicMail>,
+    /// public jobs' reports, by job, for their subjects
+    #[serde(default)]
+    pub reports: BTreeMap<String, PublicReport>,
+}
+
+/// A public job's notice (docs/design/ci.md, Carrying a public job): the
+/// sealed deliveries are in the submitter's space on the placed box; the
+/// box builds the source itself from the repository at the commit
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicNotice {
+    pub job: String,
+    pub box_key: String,
+    /// the submitter's storage space on the box, where the delivery is
+    pub space: String,
+    pub delivery: ObjectRef,
+    /// the repository's name in that space
+    pub repo: String,
+    pub commit: String,
+    /// the run's check assignment, signed by the submitter's device: the
+    /// box signs its check carrying it (Checks)
+    pub assignment: String,
+    /// where the box bundles the source from when it is not `repo` in
+    /// `space`: a pull request's fork (another member's public repository)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+    /// set by the controller
+    #[serde(default)]
+    pub sent: u64,
+}
+/// A public repository in a member's storage space
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub space: String,
+    pub repo: String,
+}
+
+fn repo_name(r: &str) -> bool {
+    !r.is_empty() && r.len() <= 100 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && !r.starts_with('.')
+}
+
+/// A notice's check assignment, at most
+pub const MOST_ASSIGNMENT: usize = 4096;
+/// What job-take answers with at most, of public notices (the reply's
+/// payload is bounded by the wire)
+pub const MOST_TAKE: usize = 20 * 1024;
+/// Public jobs' reports kept, at most (the newest per job)
+pub const MOST_PUBLIC_REPORTS: usize = 4096;
+
+impl PublicNotice {
+    pub fn valid(&self) -> bool {
+        hex64(&self.job)
+            && hex64(&self.box_key)
+            && hex64(&self.space)
+            && self.delivery.valid()
+            && repo_name(&self.repo)
+            && self.source.as_ref().is_none_or(|s| hex64(&s.space) && repo_name(&s.repo))
+            && self.commit.len() == 40
+            && self.commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && !self.assignment.is_empty()
+            && self.assignment.len() <= MOST_ASSIGNMENT
+    }
+}
+
+/// What the controller keeps for one box taking public jobs, claimed or not
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PublicMail {
+    pub transport: Option<String>,
+    pub waiting: Vec<PublicNotice>,
+}
+
+impl PublicMail {
+    /// The job's subject sends a notice: the same job again replaces it
+    pub fn send(&mut self, mut notice: PublicNotice, now: u64) -> Result<(), String> {
+        if !notice.valid() {
+            return Err("job notice bounds".into());
+        }
+        self.expire(now);
+        notice.sent = now;
+        self.waiting.retain(|n| n.job != notice.job);
+        if self.waiting.len() >= MOST_WAITING {
+            return Err("this box has as many jobs waiting as it takes".into());
+        }
+        self.waiting.push(notice);
+        Ok(())
+    }
+    pub fn expire(&mut self, now: u64) {
+        self.waiting.retain(|n| n.sent.saturating_add(WAIT_SECONDS) > now);
+    }
+    /// The notices for job-take, oldest first, as many as fit its reply
+    pub fn take(&self) -> Vec<PublicNotice> {
+        let mut size = 0;
+        self.waiting
+            .iter()
+            .take_while(|n| {
+                size += serde_json::to_string(n).map_or(usize::MAX / 2, |s| s.len());
+                size <= MOST_TAKE
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// A public job's report and where it came from, as the controller placed
+/// the job when the box reported (set by the controller, never the box)
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicReport {
+    pub report: JobReport,
+    pub box_key: String,
+    pub assignment: u64,
+    pub attempt: u64,
+}
+
+/// Public jobs' reports, by job, for their subjects: the newest per job, the
+/// oldest going first past MOST_PUBLIC_REPORTS, none kept past a day
+pub fn keep_report(reports: &mut BTreeMap<String, PublicReport>, mut kept: PublicReport, now: u64) -> Result<(), String> {
+    if !kept.report.valid() {
+        return Err("job report bounds".into());
+    }
+    kept.report.at = now;
+    reports.insert(kept.report.job.clone(), kept);
+    reports.retain(|_, r| r.report.at.saturating_add(WAIT_SECONDS) > now);
+    while reports.len() > MOST_PUBLIC_REPORTS {
+        let oldest = reports.iter().min_by_key(|(_, r)| r.report.at).map(|(k, _)| k.clone());
+        match oldest {
+            Some(k) => reports.remove(&k),
+            None => break,
+        };
+    }
+    Ok(())
+}
+
+/// A notice's check assignment (`{ assignment, event }`) names the box the
+/// job is placed on as its runner, the notice's commit, and a repository of
+/// the submitting account (`username/repo`, the repository bundled); its
+/// signatures are the box's and the device's to check
+pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String> {
+    let stub: serde_json::Value = serde_json::from_str(&notice.assignment).map_err(|_| "check assignment encoding")?;
+    let a = &stub["assignment"];
+    let named = a["runner"].as_str() == Some(notice.box_key.as_str())
+        && a["commit"].as_str() == Some(notice.commit.as_str())
+        && a["repository"].as_str() == Some(format!("{username}/{}", notice.repo).as_str())
+        && stub["event"].as_str().is_some_and(|e| !e.is_empty() && e.len() <= 64);
+    if named { Ok(()) } else { Err("the check assignment names another run".into()) }
 }
