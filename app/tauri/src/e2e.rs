@@ -271,7 +271,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
         let s = commonty_accounts::ways::salt(&w.owner, commonty_accounts_core::signin::SECURITY_KEY);
         let out = w.key.unlock_at(commonty_app_authn::LEGACY_RP_ID, &s, Some("2468")).unwrap();
         let secret = commonty_accounts::ways::way_secret(commonty_accounts_core::signin::SECURITY_KEY, out.secret.as_ref());
-        commonty_storage::keys::FileDeviceKey::from_secret(*secret).public()
+        commonty_storage::keys::KeySigner::public(&commonty_storage::keys::FileDeviceKey::from_secret(*secret))
     };
     let den = w.device("den");
     let moved = den
