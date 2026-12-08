@@ -106,6 +106,7 @@ in
     "panic=30"
     "oops=panic"
     "softlockup_panic=1"
+    "nmi_watchdog=panic"
     # the early boot's journal, below, unthrottled
     "printk.devkmsg=on"
   ];
@@ -119,14 +120,21 @@ in
     CrashAction = "reboot";
     RuntimeWatchdogSec = "${toString feed}s";
   };
+  # as early as can be: systemd is told straight away, over its own socket
+  # (the bus is not up yet), instead of finding the device seconds later
   boot.initrd.systemd.services.commonty-watchdog = {
     description = "Arm the watchdog";
     wantedBy = [ "sysinit.target" ];
-    before = [ "sysinit.target" ];
-    after = [ "systemd-modules-load.service" ];
+    before = [
+      "sysinit.target"
+      "systemd-modules-load.service"
+    ];
     unitConfig.DefaultDependencies = false;
     serviceConfig.Type = "oneshot";
-    script = arm;
+    script = arm + ''
+      busctl --address=unix:path=/run/systemd/private set-property org.freedesktop.systemd1 \
+        /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t ${toString (feed * 1000000)}
+    '';
   };
 
   systemd.services.commonty-watchdog = {

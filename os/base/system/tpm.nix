@@ -18,6 +18,8 @@ let
   pinned = {
     serviceConfig.CPUAffinity = first;
   };
+  # and in the early boot, only once the GPU is up (below)
+  early = lib.recursiveUpdate pinned { after = [ "systemd-modules-load.service" ]; };
 in
 {
   options.commonty.tpm.run = lib.mkOption {
@@ -28,11 +30,19 @@ in
   };
 
   config = {
+    # On AMD's processors with a GPU built in (home2's Ryzen 5 7520U), the
+    # firmware TPM corrupts what runs on a core until the GPU driver has
+    # brought the GPU up: tpm2_createprimary on CPU 2 crashed again and again
+    # with amdgpu not loaded, and never in ~470 runs with it. The early boot
+    # uses the TPM to open the disks, so it brings the GPU up first: before
+    # anything, with its firmware
+    boot.initrd.kernelModules = lib.optional (lib.elem "amdgpu" config.commonty.initrdModules) "amdgpu";
+
     systemd.services = lib.genAttrs systemd (_: pinned) // {
       commonty-secrets-key = pinned;
     };
     boot.initrd.systemd.services =
-      lib.genAttrs initrd (_: pinned)
-      // lib.optionalAttrs (config.commonty.unlock.enable or false) { commonty-unlock = pinned; };
+      lib.genAttrs initrd (_: early)
+      // lib.optionalAttrs (config.commonty.unlock.enable or false) { commonty-unlock = early; };
   };
 }
