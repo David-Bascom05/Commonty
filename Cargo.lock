@@ -1589,6 +1589,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-store"
+version = "0.1.0"
+dependencies = [
+ "commonty-photos-codecs",
+ "commonty-photos-core",
+ "commonty-photos-render",
+ "commonty-storage",
+ "hex",
+ "image",
+ "jpeg-encoder",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [

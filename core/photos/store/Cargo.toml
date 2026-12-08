@@ -1,0 +1,22 @@
+[package]
+name = "commonty-photos-store"
+description = "Photos on a device: the library over the account's storage, renditions made at upload, and the local caches that make it instant"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-photos-core = { path = "../core" }
+commonty-photos-codecs = { path = "../codecs" }
+commonty-photos-render = { path = "../render" }
+commonty-storage = { path = "../../storage/store" }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+
+[dev-dependencies]
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+jpeg-encoder = "0.7"
