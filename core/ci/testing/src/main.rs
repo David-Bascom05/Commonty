@@ -306,7 +306,8 @@ fn verify(root: &Path) {
     assert!(output.matches(
         &saved.assignment,
         &saved.input,
-        &digest(&serde_json::to_vec(&input).unwrap())
+        &digest(&serde_json::to_vec(&input).unwrap()),
+        &output.image
     ));
     if output.verdict != Verdict::Verified {
         // the job's own log, so a failed job says why

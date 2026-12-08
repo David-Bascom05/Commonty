@@ -177,11 +177,11 @@ fn process_loss_never_reexecutes_the_same_attempt() {
     {
         let mut store = AttemptStore::open(dir.path(), &input).unwrap();
         assert!(AttemptStore::open(dir.path(), &input).is_err());
-        store.start(&input, 115).unwrap();
+        store.start(&input, &"55".repeat(32), 115).unwrap();
     }
     let mut recovered = AttemptStore::open(dir.path(), &input).unwrap();
     assert_eq!(recovered.journal().state, State::Unknown);
-    assert!(recovered.start(&input, 115).is_err());
+    assert!(recovered.start(&input, &"55".repeat(32), 115).is_err());
     assert!(recovered
         .candidate(output(&recovered, &input), &input)
         .is_err());
@@ -194,14 +194,14 @@ fn candidate_survives_restart_and_requires_matching_approval() {
     let candidate;
     {
         let mut store = AttemptStore::open(dir.path(), &input).unwrap();
-        store.start(&input, 115).unwrap();
+        store.start(&input, &"55".repeat(32), 115).unwrap();
         candidate = output(&store, &input);
         store.candidate(candidate.clone(), &input).unwrap();
     }
     let mut store = AttemptStore::open(dir.path(), &input).unwrap();
     assert_eq!(store.journal().state, State::Candidate);
     assert_eq!(store.journal().output.as_ref(), Some(&candidate));
-    assert!(store.start(&input, 115).is_err());
+    assert!(store.start(&input, &"55".repeat(32), 115).is_err());
     let mut wrong = candidate.clone();
     wrong.artifacts = "dd".repeat(32);
     let signed = commonty_ci_client::sign_approval(&wrong, &key).unwrap();
@@ -217,7 +217,7 @@ fn stale_attempt_and_wrong_os_cannot_be_reported_as_candidate() {
     let dir = tempfile::tempdir().unwrap();
     let (input, _) = fixture();
     let mut store = AttemptStore::open(dir.path(), &input).unwrap();
-    store.start(&input, 115).unwrap();
+    store.start(&input, &"55".repeat(32), 115).unwrap();
     let mut wrong = output(&store, &input);
     wrong.attempt += 1;
     assert!(store.candidate(wrong, &input).is_err());
@@ -226,12 +226,28 @@ fn stale_attempt_and_wrong_os_cannot_be_reported_as_candidate() {
     assert!(store.candidate(wrong, &input).is_err());
 }
 
+// the image in the result is the one the host chose and recorded at the
+// start, whatever the guest reports
+#[test]
+fn a_guest_naming_another_image_than_the_host_chose_is_not_a_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, _) = fixture();
+    let mut store = AttemptStore::open(dir.path(), &input).unwrap();
+    assert!(store.start(&input, "commonty", 115).is_err(), "an attempt starts on a hash, never a label");
+    store.start(&input, &"55".repeat(32), 115).unwrap();
+    assert_eq!(store.journal().image.as_deref(), Some("55".repeat(32).as_str()));
+    let mut lying = output(&store, &input);
+    lying.image = "56".repeat(32);
+    assert!(store.candidate(lying, &input).is_err());
+    store.candidate(output(&store, &input), &input).unwrap();
+}
+
 #[test]
 fn genuine_failure_is_terminal_without_becoming_a_pass() {
     let dir = tempfile::tempdir().unwrap();
     let (input, key) = fixture();
     let mut store = AttemptStore::open(dir.path(), &input).unwrap();
-    store.start(&input, 115).unwrap();
+    store.start(&input, &"55".repeat(32), 115).unwrap();
     let mut failed = output(&store, &input);
     failed.verdict = Verdict::Failed;
     store.candidate(failed.clone(), &input).unwrap();
@@ -287,7 +303,7 @@ fn status_recovers_a_dead_unit_without_mutating_a_live_supervisor() {
         installed_dir: None,
     };
     let mut store = AttemptStore::open(&config.spool, &input).unwrap();
-    store.start(&input, 115).unwrap();
+    store.start(&input, &"55".repeat(32), 115).unwrap();
     let a = store.journal().assignment.clone();
     let mut request = adapter::Request {
         subject: a.subject.clone(),
@@ -469,7 +485,7 @@ fn delivery_and_chunks_are_bound_to_the_assigned_subject_and_exact_bytes() {
     chunk.sign(&SigningKey::from_bytes(&[12; 32])).unwrap();
     assert!(transport::store(&config, &chunk, 115).is_err());
     let mut store = AttemptStore::open(&config.spool, &input).unwrap();
-    store.start(&input, 115).unwrap();
+    store.start(&input, &"55".repeat(32), 115).unwrap();
     assert!(transport::stage(&config, &sealed, 115).is_err());
 }
 

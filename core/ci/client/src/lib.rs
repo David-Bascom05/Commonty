@@ -352,7 +352,9 @@ pub enum Verdict {
 impl Output {
     /// Shape/binding validation is deliberately separate from trust in the
     /// bytes. Callers must independently verify output before signing it.
-    pub fn matches(&self, assignment: &JobAssignment, input: &Input, input_digest: &str) -> bool {
+    /// `image`: the SHA-256 of the image the host chose and booted (its
+    /// attempt journal's), never the guest's word for it
+    pub fn matches(&self, assignment: &JobAssignment, input: &Input, input_digest: &str, image: &str) -> bool {
         let attempt = |job: &str, assignment, attempt, generation, box_epoch| {
             let mut hash = [0u8; 32];
             hex::decode_to_slice(job, &mut hash).ok()?;
@@ -385,8 +387,9 @@ impl Output {
         commonty_ci_core::same_attempt(current, result)
             && self.job == input.job
             && self.target == input.target
-            && reference(&self.image)
-            && (image_label(&input.target.image) || self.image == input.target.image)
+            && reference(image)
+            && self.image == image
+            && (image_label(&input.target.image) || image == input.target.image)
             && self.input_digest == input_digest
             && self.engine_revision == ENGINE_REV
             && reference(&self.artifacts)
@@ -453,6 +456,51 @@ mod tests {
             assert!(!relative_path(path), "{path}");
         }
         assert!(relative_path(".commonty/workflows/test.yml"));
+    }
+    // the output names the image the host chose: for a labelled job any
+    // hash, for a pinned job only the pinned one; never the guest's other word
+    #[test]
+    fn the_output_names_the_image_the_host_chose() {
+        let input = |image: &str| -> Input {
+            serde_json::from_value(serde_json::json!({
+                "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+                "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+                "workflow_digest": "d".repeat(64), "job_name": "test",
+                "engine_revision": ENGINE_REV,
+                "target": {"os": "Linux", "architecture": "X86_64", "image": image, "entitlements": []},
+                "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+                "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+                "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "main",
+                "secrets": []
+            }))
+            .unwrap()
+        };
+        let assignment = |i: &Input| JobAssignment {
+            id: 1, job: i.job.clone(), attempt: 1, generation: 1, box_id: 1, box_epoch: 1,
+            contract: "6".repeat(64), release: "7".repeat(64), manifest: "8".repeat(64),
+            architecture: Some(i.architecture()), capabilities: i.capabilities(),
+            requirements: i.requirements.clone(), grants: vec![], effect: i.effect,
+            checkpoint: None, budget_minutes: 1, subject: "9".repeat(64),
+        };
+        let output = |i: &Input, image: &str| Output {
+            job: i.job.clone(), assignment: 1, attempt: 1, generation: 1, box_epoch: 1,
+            input_digest: "f".repeat(64), target: i.target.clone(), image: image.into(),
+            engine_revision: ENGINE_REV.into(), verdict: Verdict::Verified,
+            artifacts: "1".repeat(64), log: "2".repeat(64),
+        };
+        let (h1, h2) = ("3".repeat(64), "4".repeat(64));
+        let labelled = input("commonty");
+        let a = assignment(&labelled);
+        let d = "f".repeat(64);
+        assert!(output(&labelled, &h1).matches(&a, &labelled, &d, &h1));
+        // the guest names another image than the host booted
+        assert!(!output(&labelled, &h2).matches(&a, &labelled, &d, &h1));
+        // a pinned job runs only on its hash
+        let pinned = input(&h1);
+        let a = assignment(&pinned);
+        assert!(output(&pinned, &h1).matches(&a, &pinned, &d, &h1));
+        assert!(!output(&pinned, &h2).matches(&a, &pinned, &d, &h2));
+        assert!(image_label("ubuntu-slim") && !image_label(&h1) && !image_label("Ubuntu") && !image_label(""));
     }
     #[test]
     fn signatures_are_domain_separated() {

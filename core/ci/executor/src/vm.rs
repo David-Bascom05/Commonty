@@ -44,7 +44,7 @@ impl Installed {
     pub fn image(&self, input: &Input) -> Result<(&String, &Image), String> {
         input.validate()?;
         let wanted = &input.target.image;
-        let (hash, image) = if commonty_ci_client::image_label(wanted) {
+        let (hash, _) = if commonty_ci_client::image_label(wanted) {
             self.images
                 .iter()
                 .find(|(_, i)| i.name.as_deref() == Some(wanted.as_str()) && !i.previous)
@@ -52,6 +52,24 @@ impl Installed {
             self.images.get_key_value(wanted)
         }
         .ok_or("requested guest image is not installed")?;
+        Ok((hash, self.chosen(input, hash)?))
+    }
+
+    /// The image already chosen for the job, by its hash: still installed,
+    /// still the job's (its pinned hash, or one answering for its label,
+    /// current or previous), still fitting this host and the job's budget
+    pub fn chosen(&self, input: &Input, hash: &str) -> Result<&Image, String> {
+        input.validate()?;
+        let image = self.images.get(hash).ok_or("the chosen guest image is not installed")?;
+        let wanted = &input.target.image;
+        let theirs = if commonty_ci_client::image_label(wanted) {
+            image.name.as_deref() == Some(wanted.as_str())
+        } else {
+            wanted == hash
+        };
+        if !theirs {
+            return Err("the chosen guest image is not the job's".into());
+        }
         if image.os != input.target.os
             || image.architecture != input.target.architecture
             || image.architecture != self.host_architecture
@@ -63,17 +81,18 @@ impl Installed {
         {
             return Err("incompatible CI image, hardware or resource budget".into());
         }
-        Ok((hash, image))
+        Ok(image)
     }
 
     pub fn create_disk(
         &self,
         input: &Input,
+        image: &str,
         disk: &Path,
         key: &Path,
         virtual_size: u64,
     ) -> Result<Command, String> {
-        let (_, image) = self.image(input)?;
+        let image = self.chosen(input, image)?;
         if virtual_size < image.virtual_size || virtual_size > input.requirements.scratch_bytes {
             return Err("scratch reservation cannot hold requested guest image".into());
         }
@@ -96,16 +115,18 @@ impl Installed {
         Ok(command)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn launch(
         &self,
         input: &Input,
+        image: &str,
         disk: &Path,
         key: &Path,
         request: &Path,
         source: &Path,
         output: &Path,
     ) -> Result<Command, String> {
-        let (_, image) = self.image(input)?;
+        let image = self.chosen(input, image)?;
         for path in [disk, key, request, source, output] {
             safe_option_path(path)?;
         }
@@ -235,7 +256,7 @@ mod tests {
         };
         let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
         let command = installed
-            .launch(&input, &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"))
+            .launch(&input, &"e".repeat(64), &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"))
             .unwrap();
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");

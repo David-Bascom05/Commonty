@@ -161,7 +161,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         .map_err(|e| e.to_string())?;
     let status = config
         .installed
-        .create_disk(input, &disk, &key, virtual_size)?
+        .create_disk(input, &request.image, &disk, &key, virtual_size)?
         .stdout(Stdio::null())
         .status()
         .map_err(|e| e.to_string())?;
@@ -176,13 +176,14 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         store.cancel_prepared()?;
         return Ok(());
     }
-    store.start(&authorized, now()?)?;
+    store.start(&authorized, &request.image, now()?)?;
     let result = (|| {
         let mut machine = Machine(
             config
                 .installed
                 .launch(
                     authorized.input(),
+                    &request.image,
                     &disk,
                     &key,
                     &request_file,
