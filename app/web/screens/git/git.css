@@ -157,6 +157,10 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .clone-pop .u { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
 .clone-pop .sq { width: 30px; height: 28px; border: 0; background: transparent; }
 .files-pop { right: 0; top: 42px; width: 380px; padding: 8px; }
+.fork-pop { right: 0; width: 320px; padding: 16px; gap: 12px; }
+.fork-pop > b { font-size: 15px; }
+c-repohead .forked { margin: 2px 0 0 30px; font-size: 13px; color: var(--ink-2); }
+c-repohead .forked a { color: var(--link); }
 .git .crumbs { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: 15px; flex-wrap: wrap; }
 .git .crumbs .seg { color: var(--link); font-weight: 600; }
 .git .crumbs .seg:hover { text-decoration: underline; }
@@ -366,6 +370,25 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .git .tside.merge .why { color: var(--ink-2); }
 .git .tside.merge .row { display: flex; gap: 10px; }
 .git .tside.merge select { flex: 1; height: 36px; }
+
+/* notifications */
+.git .gbtn.bell { position: relative; padding: 0 10px; }
+.git .gbtn.bell .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--ink); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.git .notif-page { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.git .nrows { padding: 0; }
+.git .nrow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 12px; gap: 12px; align-items: start; padding: 14px 18px; color: var(--ink); font-size: 14px; }
+.git .nrow + .nrow { border-top: 1px solid var(--line-soft); }
+.git .nrow:hover { background: var(--bar); color: var(--ink); }
+.git .nrow .what { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.git .nrow .head { overflow-wrap: anywhere; }
+.git .nrow .ttl { font-weight: 600; }
+.git .nrow .num { color: var(--ink-3); }
+.git .nrow .snip { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git .nrow .by { display: flex; gap: 12px; color: var(--ink-2); font-size: 13px; }
+.git .nrow.unread .head { font-weight: 600; }
+.git .nrow .dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--link); }
+.git .watch-box { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; color: var(--ink-2); }
+.git .watch-box select.watch { height: 36px; padding: 0 8px; font-size: 14px; }
 
 .git .notfound { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px; text-align: center; color: var(--ink-3); }
 .git .notfound b { font-size: 18px; color: var(--ink); }

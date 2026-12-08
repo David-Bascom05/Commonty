@@ -268,6 +268,26 @@ almost nothing:
 - It shares the original's stored data, so a fork costs only what you add.
 - A fork of a private repository needs Read on it, stays under the
   original's keys, and is removed when that access ends.
+- Built (2026-12-08): forking another member's public repository from the
+  app (Fork on its Code page, under the original's name or another). The
+  fork's record (`CGM3`) names the original by its owner's storage key, as
+  the names log gives it (never the site's word), with their username and
+  the repository's name, signed with the rest. A box shows a record's
+  `forkOf` only when the names log gives that username the key it names and
+  that repository of theirs is served there, so no one claims to be anyone's
+  fork. Its branches are the original's as they were, fetched over HTTPS,
+  each taken only at the commit the owner's signed tip record names (a box
+  serves the records and the owner's account at `/api/v1/repos/<owner>/<repo>/tips`),
+  and pushed as the fork's own: for now a fork holds its own copy.
+- Pull requests from a fork into its original (New pull request on the
+  fork, into the original by default): the records go into the original's
+  talk as any member's do, its revisions the fork's branch against the
+  original's base as the site serves it, recorded by the author's app when
+  the branch moves. The original's owner merges it as any other, the fork's
+  branch fetched from the site as `refs/pull/<n>/head`.
+- Not yet: sharing the original's stored data (David's choice of what
+  happens to a fork when its original is deleted or rewritten), and forks of
+  private repositories.
 
 ### Branch protection
 
@@ -298,6 +318,17 @@ almost nothing:
   mentions, ignore, or custom (releases only, and so on).
 - Email optional for each kind, off by default.
 - Made on the device from the signed records it syncs.
+- Built (2026-12-08), in the app: the bell on Git's home with what is
+  unread, the Notifications page (newest first, Mark all as read) and a
+  Watch choice on each repository (all activity, participating and
+  mentions, or ignore; the member's own repositories all by default,
+  others' participating). A member hears of their own repositories, the
+  threads they opened, commented in, reviewed or were asked to review or
+  assigned to wherever they are, and @mentions of them as a word; never of
+  what they did themselves. Others' repositories are looked in once the
+  member wrote in them or watches them. Read up to a time kept on the device
+  (`notify.json`). Not yet: phone and desktop pop-ups, custom watching
+  (releases only and so on) and email.
 
 ### How the records are built
 

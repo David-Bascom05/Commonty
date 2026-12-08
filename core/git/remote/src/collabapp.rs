@@ -49,7 +49,7 @@ pub trait Names {
     fn name_of(&self, key: &Key) -> Option<String>;
 }
 
-fn site_get(site: &str, path: &str) -> Result<Value, String> {
+pub fn site_get(site: &str, path: &str) -> Result<Value, String> {
     let mut r = ureq::get(&format!("{site}/api/v1/{path}")).call().map_err(|e| e.to_string())?;
     let body = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())
@@ -166,6 +166,8 @@ pub fn summary(t: &collab::Thread, names: &BTreeMap<Key, String>) -> Value {
         "labels": t.labels.iter().map(|l| text(l)).collect::<Vec<_>>(),
         "base": text(&t.base),
         "head": t.head.as_ref().map(|h| text(&h.branch)),
+        // a fork's pull request: the fork, "owner/repo"
+        "headRepo": t.head.as_ref().and_then(|h| h.fork.as_ref()).map(|(k, r)| format!("{}/{}", who(names, k), text(r))),
         "locked": t.locked != 0,
     })
 }
@@ -299,13 +301,15 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     let (l, _) = local.fill(c, repo)?;
     let git = Git::at(&local.bare(repo));
     let head = t.head.as_ref().ok_or("not a pull request")?;
-    if head.fork.is_some() {
-        return Ok(json!({ "ready": false, "why": ["Pull requests from forks merge from the fork's branch once it is fetched"] }));
-    }
     let base_ref = format!("refs/heads/{}", text(&t.base));
-    let head_ref = format!("refs/heads/{}", text(&head.branch));
     let base_tip = l.target(&base_ref).ok_or("its base branch is gone")?;
-    let head_tip = l.target(&head_ref).ok_or("its branch is gone")?;
+    let head_tip = match head.fork {
+        Some(_) => fork_tip(local, &git, head, t.number)?,
+        None => l.target(&format!("refs/heads/{}", text(&head.branch))).ok_or("its branch is gone")?,
+    };
+    if head.fork.is_some() && t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
+        return Ok(json!({ "ready": false, "why": ["The fork's branch moved since its last revision: its author's app records the new one"] }));
+    }
     let (merged, conflict) = merge_commit(&git, &base_tip, &head_tip, Method::Merge, "probe", &local.username)?;
     let mut why = Vec::new();
     if conflict {
@@ -451,12 +455,41 @@ pub fn set(h: &Held, thread: u64, field: Field, key: Vec<u8>, value: Vec<u8>, me
     Ok(b)
 }
 
+// A branch of a public repository as the site serves it now, fetched into
+// the copy `git` (as `into`): the commit it is at
+pub fn fetch_branch(local: &Local, git: &Git, owner: &str, repo: &str, branch: &str, into: &str) -> Result<String, String> {
+    let site = local.site.as_ref().ok_or("this app knows no git site")?;
+    let url = format!("{site}/{owner}/{repo}.git");
+    let o = git.cmd().args(["fetch", "--quiet", "--no-tags", &url, &format!("+refs/heads/{branch}:{into}")]).output().map_err(|e| format!("git: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("{owner}/{repo}'s {branch} did not come: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    let r = git.cmd().args(["rev-parse", "--verify", "--quiet", into]).output().map_err(|e| format!("git: {e}"))?;
+    let id = String::from_utf8_lossy(&r.stdout).trim().to_string();
+    if !r.status.success() || id.len() < 40 {
+        return Err(format!("{owner}/{repo}'s {branch} is not there"));
+    }
+    Ok(id)
+}
+
+// Where a fork's pull request is now: the fork's branch, fetched from the
+// site into this copy as refs/pull/<n>/head. The fork's owner is the one the
+// names log gives its key
+fn fork_tip(local: &Local, git: &Git, head: &collab::Head, number: u64) -> Result<String, String> {
+    let (key, repo) = head.fork.as_ref().ok_or("not a fork's pull request")?;
+    let who = local.names.as_ref().and_then(|n| n.name_of(key)).ok_or("the fork's owner is not in the names log")?;
+    fetch_branch(local, git, &who, &text(repo), &text(&head.branch), &format!("refs/pull/{number}/head"))
+}
+
 // A new revision of a pull request whose branch moved: written by its
 // author or someone with Write, so reviews name what they saw
 pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String> {
     let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
     let head = t.head.as_ref().ok_or("not a pull request")?;
-    if head.fork.is_some() || !(h.mine || t.author == c.owner()) {
+    if head.fork.is_some() {
+        return revise_fork(c, local, h, repo, number);
+    }
+    if !(h.mine || t.author == c.owner()) {
         return Ok(false);
     }
     let (l, _) = local.fill(c, repo)?;
@@ -468,6 +501,30 @@ pub fn revise(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
     }
     let n = t.revisions.len() as u64 + 1;
     let patch = patch_id(&git, &base, &tip)?;
+    write(c, h, repo, &[Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])?;
+    Ok(true)
+}
+
+// A fork's pull request whose branch moved, revised by its author: the
+// fork is theirs, here; the base is the original's as the site serves it
+fn revise_fork(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64) -> Result<bool, String> {
+    let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+    let head = t.head.as_ref().ok_or("not a pull request")?;
+    let Some((key, fork)) = &head.fork else { return Ok(false) };
+    if t.author != c.owner() || *key != c.owner() {
+        return Ok(false);
+    }
+    let fork = text(fork);
+    let (l, _) = local.fill(c, &fork)?;
+    let Some(tip) = l.target(&format!("refs/heads/{}", text(&head.branch))) else { return Ok(false) };
+    if t.revisions.last().is_some_and(|r| hex(&r.head) == tip) {
+        return Ok(false);
+    }
+    let owner = local.names.as_ref().and_then(|n| n.name_of(&h.owner)).ok_or("the original's owner is not in the names log")?;
+    let git = Git::at(&local.bare(&fork));
+    let base = fetch_branch(local, &git, &owner, repo, &text(&t.base), "refs/forking/base")?;
+    let patch = patch_id(&git, &base, &tip)?;
+    let n = t.revisions.len() as u64 + 1;
     write(c, h, repo, &[Body::Revision { thread: number, n, head: oid_bytes(&tip), base: oid_bytes(&base), patch }])?;
     Ok(true)
 }
@@ -484,9 +541,6 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
         return Err("not an open pull request".into());
     }
     let head = t.head.clone().ok_or("not a pull request")?;
-    if head.fork.is_some() {
-        return Err("a fork's pull request is merged from its branch fetched here: not yet".into());
-    }
     let prs = stack_prs(c, local, h, repo);
     if prs.iter().find(|p| p.number == number).is_some_and(|p| commonty_git_core::stack::stacked(&prs, p)) {
         return Err("the pull request below this one in its stack must merge first".into());
@@ -496,8 +550,15 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
     let git = Git::at(&local.bare(repo));
     let base_ref = format!("refs/heads/{}", text(&t.base));
     let base_tip = l.target(&base_ref).ok_or("its base branch is gone")?;
-    let head_tip = l.target(&format!("refs/heads/{}", text(&head.branch))).ok_or("its branch is gone")?;
+    let head_tip = match head.fork {
+        // a fork's branch, fetched from the site; only its author revises it
+        Some(_) => fork_tip(local, &git, &head, number)?,
+        None => l.target(&format!("refs/heads/{}", text(&head.branch))).ok_or("its branch is gone")?,
+    };
     if t.revisions.last().is_none_or(|r| hex(&r.head) != head_tip) {
+        if head.fork.is_some() {
+            return Err("the fork's branch moved since its last revision: its author's app records the new one".into());
+        }
         revise(c, local, h, repo, number)?;
         return Err("its branch moved since: a new revision is recorded, review it and merge again".into());
     }

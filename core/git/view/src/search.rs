@@ -39,6 +39,9 @@ pub struct Card {
     pub language: Option<String>,
     #[serde(default)]
     pub commits: usize,
+    // a fork's original, "owner/repo" (git.md, Forks)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_of: Option<String>,
 }
 
 impl Card {

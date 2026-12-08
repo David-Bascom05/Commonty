@@ -29,6 +29,7 @@ export const to = {
   home: () => "/",
   search: (q, type = "repos", more = {}) => `/search${qs({ q, type: type === "repos" ? "" : type, ...more })}`,
   newRepo: () => "/new",
+  notifications: () => "/notifications",
   profile: (o) => `/${enc(o)}`,
   repo: (o, r) => `/${enc(o)}/${enc(r)}`,
   tree: (o, r, ref, path) => (path ? `/${enc(o)}/${enc(r)}/tree/${encPath(path)}${qs({ ref })}` : `/${enc(o)}/${enc(r)}${qs({ ref })}`),
@@ -63,6 +64,7 @@ export function parse(href) {
     return { view: "search", q: q.get("q") ?? "", type: q.get("type") === "code" ? "code" : "repos", owner: q.get("owner") ?? "", lang: q.get("lang") ?? "" };
   }
   if (segs[0] === "new" && segs.length === 1) return { view: "new" };
+  if (segs[0] === "notifications" && segs.length === 1) return { view: "notifications" };
   const owner = segs[0];
   if (segs.length === 1) return { view: "profile", owner };
   const repo = segs[1];
@@ -97,7 +99,7 @@ export function up(href) {
   const p = parse(href);
   switch (p.view) {
     case "home": case "missing": return null;
-    case "search": case "new": case "profile": return to.home();
+    case "search": case "new": case "profile": case "notifications": return to.home();
     case "code": {
       if (!p.path) return to.profile(p.owner);
       const cut = p.path.lastIndexOf("/");
@@ -119,6 +121,7 @@ export function title(href) {
     case "home": return "Git";
     case "search": return p.q ? `${p.q}: search` : "Search";
     case "new": return "New repository";
+    case "notifications": return "Notifications";
     case "profile": return p.owner;
     case "missing": return "Not found";
     case "file": return `${p.path.slice(p.path.lastIndexOf("/") + 1)} in ${p.owner}/${p.repo}`;
@@ -233,10 +236,10 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, threads, thread, newIssue, newPull };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, threads, thread, newIssue, newPull, notifications };
   const view = views[p.view];
   // issues and pull requests are the app's: the site has no reader of their records
-  const appOnly = ["threads", "thread", "newIssue", "newPull"].includes(p.view);
+  const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
   if (!view || ((host.web || host.readOnly) && (p.view === "new" || p.view === "settings" || p.view === "newPull")) || (host.web && appOnly)) {
     problem("Not found", root);
     return root;
@@ -265,6 +268,7 @@ function home(p, host, root) {
   const [find, input] = findField("Find a repository", () => redraw(), 240);
   const section = el("section", { className: "main-col" },
     el("div", { className: "head" }, el("h1", { text: host.web ? "Public repositories" : "Your repositories" }), find,
+      host.web ? null : bell(host),
       host.web || host.readOnly ? null : linkBtn(to.newRepo(), "New", "plus", "primary")),
     el("div", { className: "card" }, loading()));
   // the list redraws in place
@@ -493,6 +497,10 @@ function repoPage(p, host, root, active, fill) {
       if (at) { (host.redirect ?? host.go)(at); return; }
     }
     head.update({ about: r.description ?? "", public: r.public });
+    if (r.forkOf && !head.querySelector(".forked")) {
+      const [fo, fr] = r.forkOf.split("/");
+      head.querySelector(".name")?.after(el("p", { className: "forked" }, "Forked from ", link(to.repo(fo, fr), { text: r.forkOf })));
+    }
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
@@ -544,6 +552,72 @@ function cloneBox(p, host, repo) {
   return popup(button, panel);
 }
 
+// how closely the person follows a repository (git.md, Notifications)
+function watchBox(p, host) {
+  if (host.web) return null;
+  const pick = el("select", { className: "watch", ariaLabel: "Watch", title: "What you hear of" },
+    el("option", { value: "all", text: "All activity" }),
+    el("option", { value: "participating", text: "Participating and mentions" }),
+    el("option", { value: "ignore", text: "Ignore" }));
+  host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
+  pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
+  return el("label", { className: "watch-box" }, icon("bell", 16), pick);
+}
+
+// the bell: what the person has not read yet
+function bell(host) {
+  const count = el("span", { className: "count", hidden: true });
+  host.data.notifications().then((n) => { count.textContent = n.unread > 99 ? "99+" : String(n.unread); count.hidden = !n.unread; }).catch(() => {});
+  return link(to.notifications(), { className: "gbtn bell", ariaLabel: "Notifications", title: "Notifications" }, icon("bell", 16), count);
+}
+
+// What the person hears of, newest first: their repositories, the threads
+// they took part in, mentions of them, and repositories they watch
+function notifications(p, host, root) {
+  const list = el("div", { className: "card nrows" }, loading());
+  const read = btn("Mark all as read", "check", async () => {
+    try { await host.data.readNotifications(Math.floor(Date.now() / 1000)); host.toast("All read"); host.go(to.notifications()); } catch (e) { host.fail(e); }
+  });
+  root.append(el("main", { className: "git-page notif-page" }, el("div", { className: "tools" }, el("h1", { text: "Notifications" }), el("span", { className: "grow" }), read), list));
+  const WHY = { yours: "Yours", mention: "Mentioned", participating: "Participating", watching: "Watching" };
+  host.data.notifications().then((n) => {
+    read.hidden = !n.unread;
+    list.replaceChildren(...(n.items.length ? n.items.map((i) => link((i.pull ? to.pull : to.issue)(i.owner, i.repo, i.number), { className: `nrow${i.unread ? " unread" : ""}` },
+      el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
+      el("span", { className: "what" },
+        el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), el("span", { className: "num", text: ` #${i.number}` })),
+        i.text ? el("span", { className: "snip", text: i.text }) : null,
+        el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
+      i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
+      : [nothing("Nothing yet")]));
+  }).catch((e) => list.replaceChildren(nothing(String(e))));
+}
+
+// another member's public repository, forked under the person's own name
+// (git.md, Forks): the original's name unless they give another
+function forkBox(p, host, repo) {
+  if (host.web || host.readOnly || p.owner === host.me() || !repo.public) return null;
+  const button = el("button", { type: "button", className: "gbtn", ariaHasPopup: "dialog" }, icon("fork", 16), el("span", { text: "Fork" }));
+  const name = el("input", { className: "fork-name", ariaLabel: "Name", value: repo.name, autocomplete: "off", spellcheck: false });
+  const said = el("span", { className: "said", role: "alert" });
+  const go = el("button", { type: "submit", className: "gbtn primary", text: "Fork" });
+  const panel = el("form", { className: "pop fork-pop", role: "dialog", ariaLabel: "Fork", onsubmit: async (e) => {
+    e.preventDefault();
+    const n = name.value.trim();
+    const bad = nameProblem(n);
+    said.textContent = bad;
+    if (bad) return;
+    go.disabled = true;
+    try {
+      await host.data.fork(p.owner, p.repo, n);
+      host.toast(`Forked as ${host.me()}/${n}`);
+      host.go(to.repo(host.me(), n));
+    } catch (err) { said.textContent = String(err); go.disabled = false; }
+  } }, el("b", { text: `Fork ${p.owner}/${repo.name}` }),
+    el("label", {}, el("span", { className: "label", text: "Name" }), name), said, el("div", { className: "buttons" }, go));
+  return popup(button, panel);
+}
+
 function crumbs(p, ref, path, lastIsFile) {
   const parts = path ? path.split("/") : [];
   const out = [link(to.tree(p.owner, p.repo, p.ref, ""), { className: "seg", text: p.repo })];
@@ -571,7 +645,7 @@ function code(p, host, root) {
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
     if (path) tools.append(crumbs(p, ref, path));
     else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
-    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), cloneBox(p, host, repo));
+    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
     main.append(tools, files, readme);
@@ -1247,31 +1321,49 @@ function newPull(p, host, root) {
     const draft = el("input", { type: "checkbox" });
     const said = el("span", { className: "said", role: "alert" });
     const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open pull request" });
+    // a fork's pull request goes into its original by default (git.md, Forks)
+    const [fo, fr] = (repo.forkOf ?? "").split("/");
+    const target = repo.forkOf ? el("select", { id: "pull-target", ariaLabel: "Repository" },
+      el("option", { value: "original", text: repo.forkOf, selected: true }),
+      el("option", { value: "here", text: `${p.owner}/${repo.name}` })) : null;
+    const intoOriginal = () => target?.value === "original";
     let named = false;
     title.addEventListener("input", () => { named = true; });
     const fill = () => { if (!named && head.value) title.value = head.value.replace(/[-_/]+/g, " ").replace(/^./, (c) => c.toUpperCase()); };
     head.addEventListener("change", fill);
     main.append(el("form", { className: "card talk-form", onsubmit: async (e) => {
       e.preventDefault();
-      if (base.value === head.value) { said.textContent = "Pick two different branches"; return; }
+      if (!intoOriginal() && base.value === head.value) { said.textContent = "Pick two different branches"; return; }
       if (!title.value.trim()) { said.textContent = "Give it a title"; title.focus(); return; }
       go.disabled = true;
       try {
-        const r = await host.data.newPull(p.repo, title.value.trim(), body.value, base.value, head.value, draft.checked);
-        host.go(to.pull(p.owner, p.repo, r.number));
+        if (intoOriginal()) {
+          const r = await host.data.newForkPull(p.repo, title.value.trim(), body.value, base.value, head.value, draft.checked);
+          host.go(to.pull(r.owner, r.repo, r.number));
+        } else {
+          const r = await host.data.newPull(p.repo, title.value.trim(), body.value, base.value, head.value, draft.checked);
+          host.go(to.pull(p.owner, p.repo, r.number));
+        }
       } catch (err) { said.textContent = String(err); go.disabled = false; }
     } }, el("h1", { text: "New pull request" }),
-      el("div", { className: "compare" }, icon("pull", 16), el("label", {}, el("span", { className: "label", text: "Into" }), base),
+      el("div", { className: "compare" }, icon("pull", 16),
+        target ? el("label", {}, el("span", { className: "label", text: "Repository" }), target) : null,
+        el("label", {}, el("span", { className: "label", text: "Into" }), base),
         el("span", { className: "arrow", text: "←" }), el("label", {}, el("span", { className: "label", text: "From" }), head)),
       title, body,
       el("label", { className: "check" }, draft, el("span", { text: "Draft" })),
       said,
       el("div", { className: "buttons" }, go, linkBtn(to.pulls(p.owner, p.repo), "Cancel", "", "big"))));
-    host.data.branches(p.owner, p.repo).then((bs) => {
+    // the branches to merge into: this repository's, or the original's
+    const bases = () => (intoOriginal() ? host.data.branches(fo, fr, true) : host.data.branches(p.owner, p.repo, true)).then((bs) => {
       const names = bs.map((b) => b.name);
-      const into = repo.defaultBranch;
-      const from = p.head && names.includes(p.head) ? p.head : names.find((n) => n !== into) ?? into;
+      const into = names.includes(repo.defaultBranch) ? repo.defaultBranch : names[0];
       base.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === into })));
+    }).catch((e) => { said.textContent = String(e); });
+    target?.addEventListener("change", bases);
+    Promise.all([host.data.branches(p.owner, p.repo, true), bases()]).then(([bs]) => {
+      const names = bs.map((b) => b.name);
+      const from = p.head && names.includes(p.head) ? p.head : names.find((n) => n !== repo.defaultBranch) ?? repo.defaultBranch;
       head.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === from })));
       fill();
     }).catch((e) => { said.textContent = String(e); });
@@ -1317,7 +1409,9 @@ function thread(p, host, root) {
         t.verified === false ? unverified() : null,
         el("span", {}, el("b", { text: t.author }), ` opened this ${ago(t.created)}`),
         pull && t.head ? el("span", { className: "branches" }, "· ",
-          link(to.tree(p.owner, p.repo, t.head, ""), { className: "mono", text: t.head }), " into ",
+          t.headRepo
+            ? link(to.tree(t.headRepo.split("/")[0], t.headRepo.split("/")[1], t.head, ""), { className: "mono", text: `${t.headRepo}:${t.head}` })
+            : link(to.tree(p.owner, p.repo, t.head, ""), { className: "mono", text: t.head }), " into ",
           link(to.tree(p.owner, p.repo, t.base, ""), { className: "mono", text: t.base })) : null);
 
       const labels = el("div", { className: "tlabels" }, ...labelChips(t.labels, t.canManage ? (l) => set("label", "off", l, `Removed ${l}`) : null));
@@ -1678,6 +1772,11 @@ export function appData(call, me, onChange) {
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
     },
+    newForkPull: (r, title, body, base, head, draft) => wrote(call({ do: "newForkPull", repo: r, title, body, base, head, draft })),
+    notifications: () => call({ do: "notifications" }),
+    readNotifications: (upto) => call({ do: "notificationsRead", upto }),
+    watch: (o, r, level) => call({ do: "watch", owner: whose(o), repo: r, level: level ?? null }),
+    fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
