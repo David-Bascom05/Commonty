@@ -29,23 +29,48 @@ pub struct Ticket {
     pub device: String,
     pub id: String,
     pub expires: u64,
+    /// sha256 of the one-time secret the stick carries beside the ticket:
+    /// a box offering the ticket shows the secret
+    pub secret: String,
+    /// the box's key, when the member's device saw it at install: only that
+    /// box may offer the ticket
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<String>,
     pub signature: String,
+}
+
+/// What the stick carries, and a box offers: the signed ticket and its secret
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Offer {
+    pub ticket: Ticket,
+    pub secret: String,
 }
 
 impl Ticket {
     pub fn bytes(&self) -> Vec<u8> {
-        let mut b = b"commonty-control/claim-ticket/v1\0".to_vec();
-        for f in [&self.fleet, &self.account, &self.device, &self.id] {
+        let mut b = b"commonty-control/claim-ticket/v2\0".to_vec();
+        let bound = self.bound.clone().unwrap_or_default();
+        for f in [&self.fleet, &self.account, &self.device, &self.id, &self.secret, &bound] {
             b.extend_from_slice(&(f.len() as u64).to_be_bytes());
             b.extend_from_slice(f.as_bytes());
         }
         b.extend_from_slice(&self.expires.to_be_bytes());
         b
     }
+    /// The box holds the stick's secret, and is the box the ticket is bound
+    /// to when it is bound
+    pub fn held_by(&self, box_key: &str, secret: &str) -> bool {
+        crate::protocol::reference(secret)
+            && digest(secret.as_bytes()) == self.secret
+            && self.bound.as_deref().is_none_or(|b| b == box_key)
+    }
     /// The ticket's own signature by the device it names, for this fleet
     pub fn signed(&self, fleet: &str) -> bool {
         self.fleet == fleet
             && crate::protocol::reference(&self.id)
+            && crate::protocol::reference(&self.secret)
+            && self.bound.as_deref().is_none_or(|b| key(b).is_ok())
             && key(&self.account).is_ok()
             && key(&self.device).is_ok_and(|d| {
                 hex::decode(&self.signature)
@@ -71,6 +96,9 @@ pub struct Pending {
     /// completed: the ticket is spent, kept until it expires so it is never
     /// offered again
     pub used: bool,
+    /// the ticket named the box it was installed on (the device saw its key)
+    #[serde(default)]
+    pub bound: bool,
 }
 
 /// By ticket id

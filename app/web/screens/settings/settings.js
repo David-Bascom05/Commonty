@@ -233,6 +233,8 @@ function fleetBoxes() {
         meta: b.owner ? `Added by ${b.owner}` : b.problem,
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
+      // added by a stick's ticket from a box nobody saw before: said plainly
+      if (b.notice) row.update({ meta: b.notice });
       if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {
         r.update({ action: "Remove", danger: true, confirm: "Take this box out of the fleet for good? Its work moves to other boxes." });
         r.onaction = async () => {

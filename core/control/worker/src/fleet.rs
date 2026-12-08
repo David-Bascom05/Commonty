@@ -290,6 +290,15 @@ impl Registry {
         Ok(())
     }
 
+    /// The boxes `account` has, and those it added in the last day whatever
+    /// became of them (what BOXES_PER_ACCOUNT counts)
+    pub fn boxes_of(&self, account: &Key, now: u64, tag: &Tagger) -> usize {
+        self.boxes.iter()
+            .filter(|(_, j)| matches!(j.lifecycle, Lifecycle::Active | Lifecycle::Paused) || j.joined_at.saturating_add(86400) > now)
+            .filter(|(b, j)| tag.tag(b, account) == j.owner_tag)
+            .count()
+    }
+
     /// The owner's app pauses, resumes or retires its box with the key it
     /// made for that box (`signer`, who signed the request).
     pub fn owner(&mut self, order: &OwnerOrder, signer: &str) -> Result<Lifecycle, String> {

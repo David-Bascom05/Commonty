@@ -18,7 +18,17 @@ structure Ticket where
   account : Nat
   device : Nat
   expires : Nat
+  /-- the digest of the stick's one-time secret -/
+  secret : Nat
+  /-- the box the member's device saw at install, if any -/
+  bound : Option Nat
   deriving DecidableEq
+
+/-- The box holds the stick's secret, and is the bound box when bound. -/
+def holds (t : Ticket) (box shown : Nat) : Bool :=
+  decide (shown = t.secret) && match t.bound with
+    | some b => decide (b = box)
+    | none => true
 
 inductive Slot where
   | none
@@ -30,8 +40,8 @@ abbrev Tickets := Nat → Slot
 
 /-- A box offers a ticket: signed, by a member's device, unexpired, never
     seen, the box nobody's. -/
-def offer (s : Tickets) (now box : Nat) (t : Ticket) (signed member unjoined : Bool) : Tickets :=
-  if signed && member && decide (now < t.expires) && decide (s t.id = .none) && unjoined then
+def offer (s : Tickets) (now box shown : Nat) (t : Ticket) (signed member unjoined : Bool) : Tickets :=
+  if signed && holds t box shown && member && decide (now < t.expires) && decide (s t.id = .none) && unjoined then
     fun i => if i = t.id then .pending box t else s i
   else s
 
@@ -43,18 +53,38 @@ def complete (s : Tickets) (now box device account : Nat) (t : Ticket) : Option 
     some (fun i => if i = t.id then .spent t else s i)
   else none
 
-theorem offered_only_unused (s : Tickets) (now box : Nat) (t : Ticket) (sg m u : Bool)
-    (h : s t.id ≠ .none) : offer s now box t sg m u = s := by
+theorem offered_only_unused (s : Tickets) (now box shown : Nat) (t : Ticket) (sg m u : Bool)
+    (h : s t.id ≠ .none) : offer s now box shown t sg m u = s := by
   simp [offer, h]
 
-theorem expired_never_offered (s : Tickets) (now box : Nat) (t : Ticket) (sg m u : Bool)
-    (h : t.expires ≤ now) : offer s now box t sg m u = s := by
+theorem expired_never_offered (s : Tickets) (now box shown : Nat) (t : Ticket) (sg m u : Bool)
+    (h : t.expires ≤ now) : offer s now box shown t sg m u = s := by
   have : ¬ now < t.expires := by omega
   simp [offer, this]
 
-theorem forged_never_offered (s : Tickets) (now box : Nat) (t : Ticket) (m u : Bool) :
-    offer s now box t false m u = s := by
+theorem forged_never_offered (s : Tickets) (now box shown : Nat) (t : Ticket) (m u : Bool) :
+    offer s now box shown t false m u = s := by
   simp [offer]
+
+/-- A copied ticket without its stick's secret creates nothing. -/
+theorem no_secret_no_claim (s : Tickets) (now box shown : Nat) (t : Ticket) (sg m u : Bool)
+    (h : shown ≠ t.secret) : offer s now box shown t sg m u = s := by
+  simp [offer, holds, h]
+
+/-- A ticket bound at install is offered only by that box. -/
+theorem bound_only_that_box (s : Tickets) (now box shown b : Nat) (t : Ticket) (sg m u : Bool)
+    (hb : t.bound = some b) (h : b ≠ box) : offer s now box shown t sg m u = s := by
+  simp [offer, holds, hb, h]
+
+/-- Whatever is pending after an offer is the offering holder's. -/
+theorem pending_is_the_holders (s : Tickets) (now box shown : Nat) (t : Ticket) (sg m u : Bool)
+    (fresh : s t.id = .none) (h : offer s now box shown t sg m u t.id = .pending box t) :
+    holds t box shown = true := by
+  by_cases hh : holds t box shown = true
+  · exact hh
+  · have e : offer s now box shown t sg m u = s := by simp [offer, hh]
+    rw [e, fresh] at h
+    cases h
 
 /-- Only the device and account the ticket names complete it. -/
 theorem only_the_signer_completes (s s' : Tickets) (now box device account : Nat) (t : Ticket)
@@ -87,9 +117,9 @@ theorem single_use (s s' : Tickets) (now now' box box' device account : Nat) (t 
   have sp := spent_after_completion s s' now box device account t h
   simp [complete, sp]
 
-theorem spent_never_offered_again (s s' : Tickets) (now now' box box' device account : Nat) (t : Ticket)
+theorem spent_never_offered_again (s s' : Tickets) (now now' box box' shown device account : Nat) (t : Ticket)
     (sg m u : Bool) (h : complete s now box device account t = some s') :
-    offer s' now' box' t sg m u = s' := by
+    offer s' now' box' shown t sg m u = s' := by
   apply offered_only_unused
   rw [spent_after_completion s s' now box device account t h]
   simp

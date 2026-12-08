@@ -143,18 +143,21 @@ fn with_ticket(iso: &Path, out: &Path, claim: Option<&Path>) -> Result<()> {
 /// names log when the box offers it
 pub fn check_claim(text: &str) -> Result<()> {
     #[derive(Deserialize)]
-    #[allow(dead_code)]
     struct Ticket {
-        fleet: String,
-        account: String,
-        device: String,
         id: String,
         expires: u64,
+        secret: String,
         signature: String,
     }
-    let t: Ticket = serde_json::from_str(text).context("not a claim ticket")?;
+    #[derive(Deserialize)]
+    struct Offer {
+        ticket: Ticket,
+        secret: String,
+    }
+    let o: Offer = serde_json::from_str(text).context("not a claim ticket")?;
+    let t = o.ticket;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    if t.signature.len() != 128 || t.id.len() != 64 {
+    if t.signature.len() != 128 || t.id.len() != 64 || t.secret.len() != 64 || o.secret.len() != 64 {
         bail!("not a whole claim ticket");
     }
     if t.expires <= now || t.expires > now + 7 * 24 * 60 * 60 {

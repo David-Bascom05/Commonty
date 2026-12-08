@@ -519,3 +519,6 @@ import Photos
 #print axioms Control.Claim.pin_claim_needs_all
 #print axioms Control.Claim.owned_box_never_pin_claimed
 #print axioms Control.Claim.other_account_never_pin_claims
+#print axioms Control.Claim.no_secret_no_claim
+#print axioms Control.Claim.bound_only_that_box
+#print axioms Control.Claim.pending_is_the_holders

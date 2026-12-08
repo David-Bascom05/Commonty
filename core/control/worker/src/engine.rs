@@ -485,26 +485,38 @@ impl Engine {
                     "ticket-offer" => {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
-                        let t: crate::ticket::Ticket = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-ticket", "the ticket does not read"))?;
+                        let o: crate::ticket::Offer = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-ticket", "the ticket does not read"))?;
+                        let t = &o.ticket;
                         engine.tickets.retain(|_, p| p.expires > now);
                         // the same box offering its ticket again: as before
                         if engine.tickets.get(&t.id).is_some_and(|p| p.box_key == req.subject && p.digest == t.digest() && !p.used) {
                             "\"waiting\"".into()
                         } else {
-                            let signed = t.signed(&config.fleet);
+                            // signed, and this box holds the stick's secret
+                            // (and is the box it is bound to, when bound)
+                            let signed = t.signed(&config.fleet) && t.held_by(&req.subject, &o.secret);
                             let member = signed && authority::member(accounts, &t.account, &t.device, Purpose::FleetParticipation, now).is_ok();
                             let unexpired = t.expires > now && t.expires <= now.saturating_add(crate::ticket::MOST_SECONDS);
                             let unused = !engine.tickets.contains_key(&t.id);
                             let unjoined = !engine.fleet.boxes.contains_key(&req.subject)
                                 && !engine.tickets.values().any(|p| p.box_key == req.subject && !p.used);
                             if !commonty_control_core::ticket_offer_allowed(signed, member, unexpired, unused, unjoined) {
-                                return Err(refuse(403, "ticket-refused", "this ticket adds no box: forged, expired, already used, or the box is someone's"));
+                                return Err(refuse(403, "ticket-refused", "this ticket adds no box: forged, not this box's, expired, already used, or the box is someone's"));
+                            }
+                            // one member's tickets never crowd others out: at
+                            // most as many waiting or spent as boxes it may still add
+                            let account = authority::key(&t.account)?;
+                            let allowance = crate::fleet::BOXES_PER_ACCOUNT.saturating_sub(engine.fleet.boxes_of(&account, now, &tagger(signer)));
+                            let held = engine.tickets.values().filter(|p| p.device == t.device).count();
+                            if held >= allowance {
+                                return Err(refuse(429, "tickets-allowance", "this account has as many boxes waiting as it may add"));
                             }
                             if engine.tickets.len() >= crate::ticket::MOST_PENDING {
                                 return Err(refuse(503, "tickets-full", "too many boxes waiting to be added; try again later"));
                             }
                             engine.tickets.insert(t.id.clone(), crate::ticket::Pending {
-                                box_key: req.subject.clone(), device: t.device.clone(), digest: t.digest(), expires: t.expires, used: false,
+                                box_key: req.subject.clone(), device: t.device.clone(), digest: t.digest(), expires: t.expires,
+                                used: false, bound: t.bound.is_some(),
                             });
                             "\"waiting\"".into()
                         }
@@ -514,7 +526,7 @@ impl Engine {
                         let (accounts, _) = accounts.ok_or_else(|| crate::admin::refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let waiting: Vec<_> = engine.tickets.iter()
                             .filter(|(_, p)| p.device == req.subject && !p.used && p.expires > now)
-                            .map(|(id, p)| serde_json::json!({ "ticket": id, "box_key": p.box_key }))
+                            .map(|(id, p)| serde_json::json!({ "ticket": id, "box_key": p.box_key, "bound": p.bound }))
                             .collect();
                         let admin_keys: Vec<_> = engine.fleet.admin_keys.values()
                             .filter(|k| k.check(accounts, &fleet).is_ok()).cloned().collect();

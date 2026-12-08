@@ -121,6 +121,10 @@ struct Added {
     box_key: String,
     seed: String,
     added: u64,
+    /// added from one of this device's sticks without its key known in
+    /// advance: shown until the member keeps or removes it
+    #[serde(default)]
+    from_stick: bool,
 }
 
 /// What Settings shows of a box this device added
@@ -135,6 +139,9 @@ pub struct JoinedBox {
     pub seen: u64,
     pub release: u64,
     pub placed: u64,
+    /// "joined from your stick": a box added by a stick's ticket whose key
+    /// nobody saw before; the member keeps it or retires it
+    pub notice: Option<String>,
 }
 
 /// What an admin sees of a joined box: whose, from the record sealed to them
@@ -244,7 +251,7 @@ impl Device {
         // kept before the claim: a claim whose answer is lost still has its key
         let mut list = self.added()?;
         list.retain(|a| a.box_key != found.box_key);
-        list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now() });
+        list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now(), from_stick: false });
         self.save_added(&list)?;
         let claim = Claim { code, box_key: found.box_key.clone(), owner_key, record, sealed };
         control.call(&sign, &subject, "pair-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
@@ -295,7 +302,7 @@ impl Device {
                 None => {
                     let mut seed = Zeroizing::new([0u8; 32]);
                     getrandom::getrandom(seed.as_mut()).map_err(|e| e.to_string())?;
-                    list.push(Added { box_key: box_hex.clone(), seed: hex::encode(*seed), added: now() });
+                    list.push(Added { box_key: box_hex.clone(), seed: hex::encode(*seed), added: now(), from_stick: false });
                     self.save_added(&list)?;
                     seed_signer(&seed).1
                 }
@@ -317,12 +324,19 @@ impl Device {
         let (me, device) = self.device_signer()?;
         let mut id = [0u8; 32];
         getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
+        // the stick's one-time secret: the box shows it when it offers the
+        // ticket; only its digest is signed into the ticket
+        let mut secret = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(secret.as_mut()).map_err(|e| e.to_string())?;
+        let secret = hex::encode(*secret);
         let mut ticket = commonty_control_worker::ticket::Ticket {
             fleet: control.fleet.clone(),
             account,
             device,
             id: hex::encode(id),
             expires: now() + 3 * 24 * 60 * 60,
+            secret: commonty_control_worker::wire::digest(secret.as_bytes()),
+            bound: None,
             signature: String::new(),
         };
         ticket.signature = hex::encode(me.sign(&ticket.bytes()));
@@ -331,9 +345,20 @@ impl Device {
         list.push(ticket.clone());
         let bytes = Zeroizing::new(serde_json::to_vec(&list).map_err(|e| e.to_string())?);
         self.ownership_save(me.as_ref(), TICKETS, &bytes)?;
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        // in the member's own home, never a shared temporary directory:
+        // created new, readable by the member alone
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or("no home directory to write the ticket to")?;
         let path = home.join(format!("commonty-claim-{}.json", &ticket.id[..8]));
-        std::fs::write(&path, serde_json::to_vec(&ticket).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let offer = commonty_control_worker::ticket::Offer { ticket, secret };
+        let mut file = {
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            o.open(&path).map_err(|e| e.to_string())?
+        };
+        std::io::Write::write_all(&mut file, &Zeroizing::new(serde_json::to_vec(&offer).map_err(|e| e.to_string())?))
+            .map_err(|e| e.to_string())?;
         Ok(path.to_string_lossy().into_owned())
     }
 
@@ -365,6 +390,8 @@ impl Device {
         struct Waiting {
             ticket: String,
             box_key: String,
+            #[serde(default)]
+            bound: bool,
         }
         #[derive(Deserialize)]
         struct Pending {
@@ -390,7 +417,8 @@ impl Device {
                 None => {
                     let mut seed = Zeroizing::new([0u8; 32]);
                     getrandom::getrandom(seed.as_mut()).map_err(|e| e.to_string())?;
-                    list.push(Added { box_key: w.box_key.clone(), seed: hex::encode(*seed), added: now() });
+                    // a box whose key nobody saw before is shown with a notice
+                    list.push(Added { box_key: w.box_key.clone(), seed: hex::encode(*seed), added: now(), from_stick: !w.bound });
                     self.save_added(&list)?;
                     seed_signer(&seed).1
                 }
@@ -414,6 +442,7 @@ impl Device {
             seen: v["seen"].as_u64().unwrap_or(0),
             release: v["release"].as_u64().unwrap_or(0),
             placed: v["placed"].as_u64().unwrap_or(0),
+            notice: a.from_stick.then(|| format!("Joined from your stick: box {}… (its key). Retire it if it is not yours.", &a.box_key[..16])),
         })
     }
 
@@ -421,7 +450,7 @@ impl Device {
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
         Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
-            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0,
+            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, notice: None,
         })).collect())
     }
 

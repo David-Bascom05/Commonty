@@ -801,7 +801,7 @@ disk-data0-zfs 0c9e6a5e-1f6b-4d1e-9d7e-2a1b3c4d5e6f\n";
 /// The stick's claim ticket, if it carries one, into the installed system
 const CLAIM: &str = "set -e\n\
 if [ -r /iso/commonty-claim ]; then\n\
-  mkdir -p /mnt/var/lib/commonty-claim\n\
-  install -m 0644 /iso/commonty-claim /mnt/var/lib/commonty-claim/ticket.json\n\
+  install -d -m 0700 -o root -g root /mnt/var/lib/commonty-claim\n\
+  install -m 0600 -o root -g root /iso/commonty-claim /mnt/var/lib/commonty-claim/ticket.json\n\
   echo 'the claim ticket went with it' >&2\n\
 fi\n";

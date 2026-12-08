@@ -693,17 +693,30 @@ fn the_fleet_owner_claims_pinned_unowned_boxes_and_nobody_else_can() {
 // offers it, the app that signed it completes the claim. Once, before it
 // expires, and only by that device for that account (ticket.rs).
 fn ticket(w: &World, device: u8, account: [u8; 32], id: u8, expires: u64) -> commonty_control_worker::ticket::Ticket {
+    bound_ticket(w, device, account, id, expires, None)
+}
+// the stick's secret for ticket `id`
+fn secret(id: u8) -> String {
+    hex::encode([id.wrapping_add(100); 32])
+}
+fn bound_ticket(w: &World, device: u8, account: [u8; 32], id: u8, expires: u64, bound: Option<String>) -> commonty_control_worker::ticket::Ticket {
     let mut t = commonty_control_worker::ticket::Ticket {
         fleet: hex::encode(w.fleet), account: hex::encode(account), device: hexkey(device),
-        id: hex::encode([id; 32]), expires, signature: String::new(),
+        id: hex::encode([id; 32]), expires, secret: commonty_control_worker::wire::digest(secret(id).as_bytes()),
+        bound, signature: String::new(),
     };
     t.signature = hex::encode(Speaker::sign(&key(device), &t.bytes()));
     t
 }
 fn offer(w: &World, engine: &mut Engine, signer: &SigningKey, b: u8, t: &commonty_control_worker::ticket::Ticket) -> Result<String, String> {
+    let id = u8::from_str_radix(&t.id[..2], 16).unwrap();
+    offer_with(w, engine, signer, b, t, &secret(id))
+}
+fn offer_with(w: &World, engine: &mut Engine, signer: &SigningKey, b: u8, t: &commonty_control_worker::ticket::Ticket, secret: &str) -> Result<String, String> {
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    ask(engine, signer, &key(b), "ticket-offer", serde_json::to_string(t).unwrap(), Some((&st, count)), &w.fleet)
+    let o = commonty_control_worker::ticket::Offer { ticket: t.clone(), secret: secret.into() };
+    ask(engine, signer, &key(b), "ticket-offer", serde_json::to_string(&o).unwrap(), Some((&st, count)), &w.fleet)
 }
 fn complete(w: &World, engine: &mut Engine, signer: &SigningKey, device: u8, account: [u8; 32], b: u8, t: &commonty_control_worker::ticket::Ticket) -> Result<String, String> {
     let st = w.u.state().unwrap();
@@ -770,7 +783,8 @@ fn forged_expired_or_overlong_tickets_add_no_box() {
     assert!(offer(&w, &mut engine, &signer, 130, &ticket(&w, 4, w.ravi, 7, now() + 86400)).is_err());
     // the names log away
     let t = ticket(&w, 4, w.ravi, 8, now() + 86400);
-    assert!(ask(&mut engine, &signer, &key(131), "ticket-offer", serde_json::to_string(&t).unwrap(), None, &w.fleet).is_err());
+    let o = commonty_control_worker::ticket::Offer { ticket: t.clone(), secret: secret(8) };
+    assert!(ask(&mut engine, &signer, &key(131), "ticket-offer", serde_json::to_string(&o).unwrap(), None, &w.fleet).is_err());
     assert!(engine.tickets.is_empty());
     // a banned member's ticket adds nothing
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
@@ -795,4 +809,47 @@ fn a_ticket_that_expires_while_pending_cannot_be_completed() {
     lt.signature = hex::encode(Speaker::sign(&key(4), &lt.bytes()));
     assert!(complete(&w, &mut late, &signer, 4, w.ravi, 141, &lt).is_err());
     assert!(!late.fleet.boxes.contains_key(&hexkey(141)));
+}
+
+// A ticket copied without its stick's secret, or a ticket bound to the box the
+// member's device installed offered from another box, adds nothing; one
+// member cannot hold more tickets waiting than boxes it may add.
+#[test]
+fn a_copied_ticket_or_another_box_cannot_take_a_members_claim() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 150, &signer);
+    // the ticket alone (seen in the app, or its digest guessed): no secret, no box
+    let t = ticket(&w, 4, w.ravi, 20, now() + 86400);
+    assert!(offer_with(&w, &mut engine, &signer, 151, &t, &hex::encode([0u8; 32])).is_err());
+    assert!(offer_with(&w, &mut engine, &signer, 151, &t, "not hex").is_err());
+    // bound to box 152 at install: box 151 with the right secret is refused, 152 is taken
+    let b = bound_ticket(&w, 4, w.ravi, 21, now() + 86400, Some(hexkey(152)));
+    assert!(offer(&w, &mut engine, &signer, 151, &b).is_err());
+    offer(&w, &mut engine, &signer, 152, &b).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let pending: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(4), "ticket-pending", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(pending["claims"][0]["bound"], true);
+    // an unbound ticket offered by a box: shown as not bound (the app says so)
+    offer(&w, &mut engine, &signer, 153, &ticket(&w, 4, w.ravi, 22, now() + 86400)).unwrap();
+    let pending: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(4), "ticket-pending", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert!(pending["claims"].as_array().unwrap().iter().any(|c| c["bound"] == false));
+}
+
+#[test]
+fn one_member_holds_no_more_tickets_than_boxes_it_may_add() {
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 160, &signer); // ravi has one box
+    let allowance = commonty_control_worker::fleet::BOXES_PER_ACCOUNT - 1;
+    for i in 0..allowance as u8 {
+        offer(&w, &mut engine, &signer, 170 + i, &ticket(&w, 4, w.ravi, 30 + i, now() + 86400)).unwrap();
+    }
+    let over = offer(&w, &mut engine, &signer, 200, &ticket(&w, 4, w.ravi, 60, now() + 86400)).unwrap_err();
+    assert!(over.starts_with("refused 429 tickets-allowance"), "{over}");
+    // another member is not crowded out
+    assert!(engine.tickets.len() < commonty_control_worker::ticket::MOST_PENDING);
 }

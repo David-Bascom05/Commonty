@@ -70,7 +70,8 @@ pub fn call(config: &Config, operation: &str, payload: String, key: &SigningKey)
         .map_err(|e| e.to_string())?;
     Ok(client(config, operation, challenge.nonce, payload, key)?.payload)
 }
-/// The claim ticket the install stick carried (commonty install puts it here)
+/// The claim ticket and its secret the install stick carried (commonty
+/// install puts it here, root's alone, 0600; removed once the box is claimed)
 pub const TICKET: &str = "/var/lib/commonty-claim/ticket.json";
 /// Where the code to add this box is shown: the console's login screen
 /// (os/services/control, issue.d) reads it.
@@ -208,6 +209,12 @@ pub fn refresh(
             return Err("waiting to be added with the code on the screen".into());
         }
     } else {
+        // the claim ticket is spent once the box is someone's: gone from the box
+        if Path::new(TICKET).exists() {
+            if let Err(e) = fs::remove_file(TICKET) {
+                eprintln!("the spent claim ticket stays: {e}");
+            }
+        }
         show("This box is in the fleet.\n\n");
         if !status.pinned {
             tunnel(config, path, key)?;
