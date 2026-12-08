@@ -4495,6 +4495,10 @@ rec {
         libName = "commonty_ci_client";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -4809,6 +4813,10 @@ rec {
             packageId = "commonty-ci-client";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }
@@ -4847,6 +4855,12 @@ rec {
           {
             name = "ureq";
             packageId = "ureq";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

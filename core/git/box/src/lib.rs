@@ -5,6 +5,7 @@
 //! than the box has served.
 
 pub mod access;
+pub mod bundle;
 pub mod http;
 pub mod registry;
 pub mod names;

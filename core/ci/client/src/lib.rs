@@ -10,6 +10,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod b64;
 pub mod blob;
 pub mod objects;
 pub mod private;
@@ -125,6 +126,11 @@ impl Input {
         }
         .into()
     }
+    /// A public job's source: the commit itself (`git:<revision>`), which the
+    /// box bundles from the public repository; nothing is sealed
+    pub fn git_source(&self) -> bool {
+        self.source.strip_prefix("git:") == Some(self.revision.as_str())
+    }
     pub fn capabilities(&self) -> Vec<String> {
         vec![format!("ci-image:{}", self.target.image)]
     }
@@ -132,7 +138,7 @@ impl Input {
         self.requirements.validate()?;
         if self.version != 1
             || !reference(&self.job)
-            || !reference(&self.source)
+            || !(reference(&self.source) || (!self.private && self.git_source()))
             || !reference(&self.workflow_digest)
             || !(reference(&self.target.image) || image_label(&self.target.image))
             || self.engine_revision != ENGINE_REV
@@ -187,7 +193,9 @@ impl Input {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Signed {
+    #[serde(with = "b64")]
     pub payload: Vec<u8>,
+    #[serde(with = "b64")]
     pub signature: Vec<u8>,
 }
 

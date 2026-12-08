@@ -58,8 +58,32 @@ fn run(what: &str) -> Result<(), String> {
     }
 }
 
+// `bundle DATA OWNER REPO COMMIT OUT`: a public job's source, for the box's
+// control agent (commonty_git_box::bundle), with no configuration of its own
+fn bundle(args: &[String]) -> Result<(), String> {
+    let [data, owner, repo, commit, out] = args else {
+        return Err("commonty-git-box bundle DATA OWNER REPO COMMIT OUT".into());
+    };
+    let owner = commonty_git::record::unhex32(owner).ok_or("owner is not a key")?;
+    let work = std::path::PathBuf::from(format!("{out}.work"));
+    std::fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let r = commonty_git_box::bundle::bundle(std::path::Path::new(data), &owner, repo, commit, &work, std::path::Path::new(out));
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
 fn main() -> ExitCode {
     let what = std::env::args().nth(1).unwrap_or_default();
+    if what == "bundle" {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return match bundle(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("commonty-git-box: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&what) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

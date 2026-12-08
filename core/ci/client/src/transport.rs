@@ -25,6 +25,7 @@ impl Drop for Material {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stage {
+    #[serde(with = "crate::b64")]
     pub manifest: Vec<u8>,
     pub manifest_key: [u8; 32],
     pub evidence: Evidence,
@@ -135,7 +136,10 @@ pub fn seal(
         return Err("wrong delivery signer".into());
     }
     let public = info.verify(&pins.fleet, &pins.target, &delivery.assignment)?;
-    let signed = Zeroizing::new(crate::sign(DELIVERY, delivery, subject)?);
+    // the signed input is the manifest's; it is not sent twice (open puts it back)
+    let mut carried = serde_json::to_value(delivery).map_err(|e| e.to_string())?;
+    carried["stage"]["evidence"]["input"] = serde_json::to_value(Signed { payload: vec![], signature: vec![] }).map_err(|e| e.to_string())?;
+    let signed = Zeroizing::new(crate::sign(DELIVERY, &carried, subject)?);
     let plain = Zeroizing::new(serde_json::to_vec(&*signed).map_err(|e| e.to_string())?);
     crypto_box::PublicKey::from_bytes(public)
         .seal(&mut crypto_box::aead::OsRng, &plain)
@@ -154,7 +158,17 @@ pub fn open(ciphertext: &[u8], key: &crypto_box::SecretKey) -> Result<Delivery, 
     let untrusted: Delivery = serde_json::from_slice(&signed.payload).map_err(|e| e.to_string())?;
     let subject = VerifyingKey::from_bytes(&self::key(&untrusted.assignment.subject)?)
         .map_err(|e| e.to_string())?;
-    crate::verify(DELIVERY, &signed, &subject)
+    let mut delivery: Delivery = crate::verify(DELIVERY, &signed, &subject)?;
+    // the signed input, from the manifest it was committed in (its digest is
+    // the assignment's: verify_manifest checks it again)
+    if delivery.stage.evidence.input.payload.is_empty() {
+        if delivery.stage.manifest.len() > MAX_MANIFEST || crate::digest(&delivery.stage.manifest) != delivery.assignment.manifest {
+            return Err("CI manifest differs from submitted commitment".into());
+        }
+        let plain = Zeroizing::new(crate::open_input(&delivery.stage.manifest, &delivery.stage.manifest_key, &delivery.assignment.job)?);
+        delivery.stage.evidence.input = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
+    }
+    Ok(delivery)
 }
 
 #[derive(Clone, Serialize, Deserialize)]

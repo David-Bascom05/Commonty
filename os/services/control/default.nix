@@ -280,6 +280,13 @@ in
           wants = [ "network-online.target" ];
           unitConfig.RequiresMountsFor = [ cfg.stateDir ];
           path = [ pkgs.systemd ];
+          # a public job's source, bundled from the store by the box's scan
+          # of signed tips (docs/design/ci.md, Carrying a public job)
+          environment = lib.optionalAttrs ciOn {
+            COMMONTY_GIT_BOX = lib.getExe (
+              lib.attrByPath [ "commonty" "git" "package" ] (pkgs.callPackage ../../../core/git/package.nix { forBox = true; }) config
+            );
+          };
           serviceConfig = {
             RuntimeDirectory = "commonty-control";
             RuntimeDirectoryPreserve = true;

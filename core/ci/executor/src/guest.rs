@@ -152,24 +152,37 @@ pub fn execute(
     }
     let mut job = [0u8; 32];
     hex::decode_to_slice(&input.job, &mut job).map_err(|e| e.to_string())?;
-    if stream_hash(
-        File::open(source)
-            .map_err(|e| e.to_string())?
-            .take(request.source_length),
-    )? != input.source
-    {
-        return Err("encrypted source does not match signed manifest".into());
-    }
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let bundle = root.join("source.bundle");
-    blob::open(
-        File::open(source)
-            .map_err(|e| e.to_string())?
-            .take(request.source_length),
-        File::create(&bundle).map_err(|e| e.to_string())?,
-        &request.source_key,
-        &job,
-    )?;
+    if input.git_source() {
+        // a public job: the box's bundle of the public repository; the commit
+        // checked out by its hash is the source's integrity
+        let copied = std::io::copy(
+            &mut File::open(source).map_err(|e| e.to_string())?.take(request.source_length),
+            &mut File::create(&bundle).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if copied != request.source_length {
+            return Err("the job's bundle is short".into());
+        }
+    } else {
+        if stream_hash(
+            File::open(source)
+                .map_err(|e| e.to_string())?
+                .take(request.source_length),
+        )? != input.source
+        {
+            return Err("encrypted source does not match signed manifest".into());
+        }
+        blob::open(
+            File::open(source)
+                .map_err(|e| e.to_string())?
+                .take(request.source_length),
+            File::create(&bundle).map_err(|e| e.to_string())?,
+            &request.source_key,
+            &job,
+        )?;
+    }
     let workspace = root.join("workspace");
     fs::create_dir(&workspace).map_err(|e| e.to_string())?;
     git(tools, &workspace, &["init", "--quiet"])?;
@@ -188,6 +201,18 @@ pub fn execute(
         &workspace,
         &["checkout", "--quiet", "--detach", &input.revision],
     )?;
+    // what is checked out is the signed revision, whatever the bundle held
+    let head = Command::new(&tools.git)
+        .env_clear()
+        .env("PATH", &tools.path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(&workspace)
+        .args(["rev-parse", "--verify", "HEAD^{commit}"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !head.status.success() || String::from_utf8_lossy(&head.stdout).trim() != input.revision {
+        return Err("the checked-out commit is not the signed revision".into());
+    }
     // the engine names the repository from origin and the actor from
     // user.name (commonty_ci_workflow::context)
     if let Some(context) = &input.context {

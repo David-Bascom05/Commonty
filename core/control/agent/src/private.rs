@@ -129,3 +129,127 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.decode(s).map_err(|e| e.to_string())
 }
+
+/// A public job this box started (docs/design/ci.md, Carrying a public job)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PublicRunning {
+    pub notice: commonty_control_worker::jobs::PublicNotice,
+    pub assignment: JobAssignment,
+    pub started: u64,
+}
+
+/// What a public notice's `assignment` holds: the run's check assignment,
+/// signed by the submitter's device, and the event it ran for
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckStub {
+    pub assignment: commonty_ci_workflow::checks::Assignment,
+    pub event: String,
+}
+
+/// Makes a public job's source: `commonty-git-box bundle` (the box's scan of
+/// signed tips, docs/design/ci.md), given the space, repository, commit and
+/// the file to write
+pub trait Bundler {
+    fn bundle(&mut self, space: &str, repo: &str, commit: &str, out: &std::path::Path) -> Result<(), String>;
+}
+
+/// Stage and start a public job: its deliveries read from the submitter's
+/// space here, the preparation staged, the source bundled by the box from
+/// the public repository at the commit, the start staged, and the attempt
+/// started. The executor checks the controller's permits; this moves bytes.
+#[allow(clippy::too_many_arguments)]
+pub fn start_public(
+    notice: &commonty_control_worker::jobs::PublicNotice,
+    store: &dyn PieceStore,
+    exec: &mut impl Executor,
+    bundler: &mut impl Bundler,
+    work: &std::path::Path,
+    ready: Option<&std::collections::BTreeSet<String>>,
+    now: u64,
+) -> Result<PublicRunning, String> {
+    let deliveries: Deliveries =
+        serde_json::from_slice(&objects::get(store, &notice.delivery)?).map_err(|e| e.to_string())?;
+    let a = deliveries.assignment;
+    if a.job != notice.job {
+        return Err("the deliveries are for another job".into());
+    }
+    if let Some(ready) = ready {
+        let wanted = a.capabilities.iter().filter_map(|c| c.strip_prefix("ci-image:"));
+        if wanted.clone().count() == 0 || !wanted.into_iter().all(|i| ready.contains(i)) {
+            return Err(IMAGE_NOT_READY.into());
+        }
+    }
+    attempt(exec, &a, "ensure")?;
+    let prepare = hex::decode(&deliveries.prepare).map_err(|_| "delivery encoding")?;
+    let id = staged_id(exec.call("secure-stage", &prepare)?)?;
+    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    let out = work.join(format!("{id}.bundle"));
+    let made = bundler.bundle(&notice.space, &notice.repo, &notice.commit, &out).and_then(|()| {
+        let req = serde_json::json!({ "attempt": id, "commit": notice.commit, "path": out });
+        exec.call("local-bundle", &serde_json::to_vec(&req).map_err(|e| e.to_string())?)
+    });
+    let _ = std::fs::remove_file(&out);
+    made?;
+    let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
+    exec.call("secure-stage", &execute)?;
+    attempt(exec, &a, "ensure")?;
+    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now })
+}
+
+/// How a started public job is: None while it runs; its report once it
+/// ended, its sealed results and the box's signed check put in the
+/// submitter's space here
+pub fn poll_public(
+    job: &PublicRunning,
+    store: &dyn PieceStore,
+    exec: &mut impl Executor,
+    key: &ed25519_dalek::SigningKey,
+    now: u64,
+) -> Result<Option<JobReport>, String> {
+    let running = Running {
+        notice: JobNotice {
+            job: job.notice.job.clone(),
+            box_key: job.notice.box_key.clone(),
+            space: job.notice.space.clone(),
+            delivery: job.notice.delivery.clone(),
+            source: job.notice.delivery.clone(),
+            sent: job.notice.sent,
+        },
+        assignment: job.assignment.clone(),
+    };
+    let Some(mut report) = poll(&running, store, exec)? else { return Ok(None) };
+    if report.state == "candidate" {
+        let result = report.outputs.iter().find(|o| o.name == "result").ok_or("no result")?;
+        let output: commonty_ci_client::Output =
+            serde_json::from_slice(&objects::get(store, &result.object)?).map_err(|e| e.to_string())?;
+        if let Some(check) = check(job, &output, key, now) {
+            let bytes = serde_json::to_vec(&check).map_err(|e| e.to_string())?;
+            report.outputs.push(NamedObject { name: "check".into(), object: objects::put(&[store], &bytes)? });
+        }
+    }
+    Ok(Some(report))
+}
+
+/// The box's check of the run, signed with its key, carrying the
+/// submitter's assignment: only when the assignment names this box as its
+/// runner and the job's own commit
+fn check(
+    job: &PublicRunning,
+    output: &commonty_ci_client::Output,
+    key: &ed25519_dalek::SigningKey,
+    now: u64,
+) -> Option<commonty_ci_workflow::checks::Check> {
+    use commonty_ci_workflow::checks::{Check, Conclusion};
+    let stub: CheckStub = serde_json::from_str(&job.notice.assignment).ok()?;
+    if stub.assignment.commit != job.notice.commit || output.job != job.notice.job {
+        return None;
+    }
+    let conclusion = match output.verdict {
+        commonty_ci_client::Verdict::Verified => Conclusion::Success,
+        _ => Conclusion::Failure,
+    };
+    Check { assignment: stub.assignment, event: stub.event, conclusion, started: job.started, finished: now.max(job.started), sig: String::new() }
+        .sign(key)
+        .ok()
+}
