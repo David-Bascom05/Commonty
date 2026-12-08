@@ -446,11 +446,12 @@ Decided 2026-12-07 (David):
 ## VM tests of this repository
 
 Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in
-the CI tests a job VM inside it) gate on pcbuild: a VM check passes when it
-passes on pcbuild at the same commit. On GitHub's runners they run as before,
+the CI tests a job VM inside it) gate on the laptop (bare-metal AMD, `lapbuild`,
+one VM test at a time): a VM check passes when it passes there at the same
+commit. The build PC was the gate until it became a Commonty box (2026-12-08). On GitHub's runners they run as before,
 but on an AMD runner the result is advisory only: the job says so in a
 warning titled `advisory` and in its summary, with the reason, and the job
-itself succeeds; `ghbuild` reports it as `ADVISORY` and names the pcbuild
+itself succeeds; `ghbuild` reports it as `ADVISORY` and names the lapbuild
 command to run.
 
 The reason, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
@@ -460,7 +461,7 @@ bits, `kvm_amd` loads with nested virtualization on, and the box's clock is
 stable, yet the job VM runs at a crawl: its QEMU used 4 minutes 40 seconds
 of CPU in its 5-minute limit and its kernel was still in early boot after
 two minutes. The same test passes in about a minute on GitHub's Intel
-runners (Xeon 6975P-C), on pcbuild (Intel) and on the AMD laptop (bare
+runners (Xeon 6975P-C), on the former build PC (Intel) and on the AMD laptop (bare
 metal, two levels). The slowdown is in the runner's hypervisor, outside
 anything the test or the executor sets; the CPU model QEMU gives the job
 made no difference.
