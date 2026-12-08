@@ -31,7 +31,10 @@ impl Disk {
     pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let sealed = crypto::seal(&self.key, name.as_bytes(), bytes).map_err(|e| e.to_string())?;
         let path = self.path(name);
-        let tmp = path.with_extension("part");
+        // its own name while written: two readers filling the same file at
+        // once never write into one another's
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = path.with_extension(format!("part-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::write(&tmp, sealed).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
@@ -92,6 +95,17 @@ mod tests {
         assert!(Disk::new(dir.path(), [8; 32]).unwrap().get("photos/p/g/202510-0").is_none());
         std::fs::copy(dir.path().join("photos_p_g_202510-0"), dir.path().join("photos_p_g_202511-0")).unwrap();
         assert!(d.get("photos/p/g/202511-0").is_none());
+    }
+
+    #[test]
+    fn writers_of_one_file_at_once_leave_it_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = std::sync::Arc::new(Disk::new(dir.path(), [7; 32]).unwrap());
+        let body = vec![5u8; 1 << 20];
+        let threads: Vec<_> = (0..8).map(|_| { let (d, body) = (d.clone(), body.clone()); std::thread::spawn(move || d.put("photos/s/x", &body)) }).collect();
+        for t in threads { t.join().unwrap().unwrap(); }
+        assert_eq!(d.get("photos/s/x").unwrap(), body);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no part left behind");
     }
 
     #[test]
