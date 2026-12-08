@@ -89,8 +89,8 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let fitted = Fitted::new(MOST_FITTED, Box::new(move |id| {
         let lib = weak.upgrade()?;
         let i = commonty_photos_core::fingerprint::parse(id)?;
-        let shown = lib.read().unwrap_or_else(|e| e.into_inner()).screen_local(&i);
-        shown
+        let read = lib.read().unwrap_or_else(|e| e.into_inner());
+        read.screen_local(&i)
     }));
     let o = Opened { lib: p, token, fitted };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());

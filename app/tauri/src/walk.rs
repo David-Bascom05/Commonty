@@ -1090,7 +1090,7 @@ const PHOTO_MONTHS: u32 = 12;
 const PER_MONTH: u32 = 300;
 fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) }
 fn photos(action: &Value) -> Result<Value, String> {
-    let month_of = |k: u32| { let m = 202512 - (k / 12) * 100 - (k % 12); m };
+    let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
     match action["do"].as_str().unwrap_or("") {
         "session" => Ok(json!({ "token": "walk" })),
         "openHidden" => Ok(json!({ "ok": true })),
