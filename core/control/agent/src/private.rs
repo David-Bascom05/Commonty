@@ -136,6 +136,20 @@ pub struct PublicRunning {
     pub notice: commonty_control_worker::jobs::PublicNotice,
     pub assignment: JobAssignment,
     pub started: u64,
+    /// the job's own words, as the executor read them from its signed input
+    /// (`secure-stage`): the box's check must name them
+    #[serde(default)]
+    pub signed: Option<Signed>,
+}
+
+/// What the executor reports of a public job's signed input
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Signed {
+    pub revision: String,
+    pub workflow: String,
+    pub job_name: String,
+    pub event: String,
+    pub repository: Option<String>,
 }
 
 /// What a public notice's `assignment` holds: the run's check assignment,
@@ -182,7 +196,9 @@ pub fn start_public(
     }
     attempt(exec, &a, "ensure")?;
     let prepare = hex::decode(&deliveries.prepare).map_err(|_| "delivery encoding")?;
-    let id = staged_id(exec.call("secure-stage", &prepare)?)?;
+    let staged = exec.call("secure-stage", &prepare)?;
+    let signed: Option<Signed> = serde_json::from_value(staged["public"].clone()).ok();
+    let id = staged_id(staged)?;
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
     let out = work.join(format!("{id}.bundle"));
     let made = bundler.bundle(&notice.space, &notice.repo, &notice.commit, &out).and_then(|()| {
@@ -194,7 +210,7 @@ pub fn start_public(
     let execute = hex::decode(&deliveries.execute).map_err(|_| "delivery encoding")?;
     exec.call("secure-stage", &execute)?;
     attempt(exec, &a, "ensure")?;
-    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now })
+    Ok(PublicRunning { notice: notice.clone(), assignment: a, started: now, signed })
 }
 
 /// How a started public job is: None while it runs; its report once it
@@ -242,7 +258,21 @@ fn check(
 ) -> Option<commonty_ci_workflow::checks::Check> {
     use commonty_ci_workflow::checks::{Check, Conclusion};
     let stub: CheckStub = serde_json::from_str(&job.notice.assignment).ok()?;
-    if stub.assignment.commit != job.notice.commit || output.job != job.notice.job {
+    // the check names only what this box ran: the signed input's revision,
+    // workflow, job and event, and the repository it bundled
+    let signed = job.signed.as_ref()?;
+    let a = &stub.assignment;
+    let bundled = a.repository.split_once('/').is_some_and(|(_, r)| r == job.notice.repo);
+    if !a.valid()
+        || a.commit != signed.revision
+        || a.commit != job.notice.commit
+        || a.workflow != signed.workflow
+        || a.name != signed.job_name
+        || stub.event != signed.event
+        || signed.repository.as_deref() != Some(a.repository.as_str())
+        || !bundled
+        || output.job != job.notice.job
+    {
         return None;
     }
     let conclusion = match output.verdict {

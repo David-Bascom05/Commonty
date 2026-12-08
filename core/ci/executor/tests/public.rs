@@ -134,6 +134,9 @@ fn a_public_job_takes_the_box_bundle_of_its_commit_before_it_runs() {
     assert!(transport::stage(&config, &seal(false, 100), now).is_err());
     let staged = transport::stage(&config, &prepare, now).unwrap();
     assert_eq!(staged.source, format!("git:{}", "33".repeat(20)));
+    // the job's own words, for the box's check
+    let words = staged.public.as_ref().unwrap();
+    assert_eq!((words.revision.as_str(), words.workflow.as_str(), words.job_name.as_str(), words.event.as_str()), ("33".repeat(20).as_str(), ".commonty/workflows/check.yml", "test", "push"));
     let bundle = dir.path().join("made.bundle");
     std::fs::write(&bundle, b"a git bundle").unwrap();
     let hand = |commit: String, path: &std::path::Path| {

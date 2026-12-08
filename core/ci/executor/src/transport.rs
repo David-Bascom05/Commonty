@@ -105,6 +105,19 @@ pub struct Staged {
     pub id: String,
     pub job: String,
     pub source: String,
+    /// a public job's own words, from its signed input: the box's check of
+    /// the run must name these (docs/design/ci.md, Carrying a public job)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public: Option<PublicJob>,
+}
+#[derive(Serialize)]
+pub struct PublicJob {
+    pub revision: String,
+    pub workflow: String,
+    pub job_name: String,
+    pub event: String,
+    /// `owner/name`, from the signed context
+    pub repository: Option<String>,
 }
 pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String> {
     let delivery = transport::open(ciphertext, &key(config)?)?;
@@ -188,10 +201,18 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         &config.runtime.join("inbox").join(format!("{id}.json")),
         &bytes,
     )?;
+    let public = (!input.private).then(|| PublicJob {
+        revision: input.revision.clone(),
+        workflow: input.workflow.clone(),
+        job_name: input.job_name.clone(),
+        event: input.event.clone(),
+        repository: input.context.as_ref().and_then(|c| c.github["repository"].as_str().map(str::to_string)),
+    });
     Ok(Staged {
         id,
         job: a.job.clone(),
         source: record.source,
+        public,
     })
 }
 #[derive(Serialize)]

@@ -25,7 +25,10 @@ impl Executor for Exec {
         let v: serde_json::Value = serde_json::from_slice(input).unwrap_or(serde_json::Value::Null);
         self.calls.push((command.into(), v.clone()));
         Ok(match command {
-            "secure-stage" => serde_json::json!({ "id": ID, "job": "x", "source": "y" }),
+            "secure-stage" => serde_json::json!({ "id": ID, "job": "x", "source": "y", "public": {
+                "revision": "c".repeat(40), "workflow": ".commonty/workflows/ci.yml", "job_name": "test",
+                "event": "push", "repository": "ann/tool",
+            }}),
             "reconcile" => {
                 let result = self.blobs.iter().find(|(_, b)| b.starts_with(b"{")).map(|(d, _)| d.clone());
                 serde_json::json!({ "state": self.state, "candidate": { "result": result } })
@@ -60,16 +63,20 @@ fn assignment(job: &str) -> JobAssignment {
     }
 }
 
-fn check_stub(runner: &str, commit: &str) -> String {
+fn stub_of(runner: &str, commit: &str, repository: &str, workflow: &str, name: &str, event: &str) -> String {
     let device = SigningKey::from_bytes(&[21; 32]);
     let a = Assignment {
-        repository: "ann/tool".into(), commit: commit.into(), workflow: ".commonty/workflows/ci.yml".into(),
-        name: "test".into(), run_id: 9, attempt: 1, runner: runner.into(), issued: 100,
+        repository: repository.into(), commit: commit.into(), workflow: workflow.into(),
+        name: name.into(), run_id: 9, attempt: 1, runner: runner.into(), issued: 100,
         assigner: String::new(), sig: String::new(),
     }
     .sign(&device)
     .unwrap();
-    serde_json::to_string(&CheckStub { assignment: a, event: "push".into() }).unwrap()
+    serde_json::to_string(&CheckStub { assignment: a, event: event.into() }).unwrap()
+}
+
+fn check_stub(runner: &str, commit: &str) -> String {
+    stub_of(runner, commit, "ann/tool", ".commonty/workflows/ci.yml", "test", "push")
 }
 
 fn notice(store: &dyn PieceStore, job: &str, runner: &str) -> PublicNotice {
@@ -148,11 +155,30 @@ fn a_public_job_is_bundled_staged_and_checked_on_the_box() {
     assert_eq!(check.conclusion, Conclusion::Success);
     assert_eq!((check.started, check.finished), (100, 300));
 
-    // an assignment naming another runner, or another commit: no check
-    for stub in [check_stub(&"ee".repeat(32), &"c".repeat(40)), check_stub(&me_hex, &"d".repeat(40))] {
+    // an assignment naming another runner, commit, repository, workflow, job
+    // or event than the box ran, or one not signed: no check
+    let c = "c".repeat(40);
+    let w = ".commonty/workflows/ci.yml";
+    let mut unsigned: CheckStub = serde_json::from_str(&check_stub(&me_hex, &c)).unwrap();
+    unsigned.assignment.sig = "00".repeat(64);
+    for stub in [
+        check_stub(&"ee".repeat(32), &c),
+        check_stub(&me_hex, &"d".repeat(40)),
+        stub_of(&me_hex, &c, "ann/other", w, "test", "push"),
+        stub_of(&me_hex, &c, "bob/tool", w, "test", "push"),
+        stub_of(&me_hex, &c, "ann/tool", ".commonty/workflows/release.yml", "test", "push"),
+        stub_of(&me_hex, &c, "ann/tool", w, "deploy", "push"),
+        stub_of(&me_hex, &c, "ann/tool", w, "test", "pull_request"),
+        serde_json::to_string(&unsigned).unwrap(),
+    ] {
         let mut r = running.clone();
         r.notice.assignment = stub;
         let report = private::poll_public(&r, &store, &mut exec, &me, 300).unwrap().unwrap();
-        assert!(!report.outputs.iter().any(|o| o.name == "check"));
+        assert!(!report.outputs.iter().any(|o| o.name == "check"), "{}", r.notice.assignment);
     }
+    // nor without the signed input's words
+    let mut r = running.clone();
+    r.signed = None;
+    let report = private::poll_public(&r, &store, &mut exec, &me, 300).unwrap().unwrap();
+    assert!(!report.outputs.iter().any(|o| o.name == "check"));
 }
