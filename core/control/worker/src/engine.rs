@@ -384,16 +384,20 @@ impl Engine {
                         let (accounts, count) = accounts_now()?;
                         let order: crate::fleet::AdminOrder = serde_json::from_str(&req.payload).map_err(|_| "admin order encoding")?;
                         if hex::encode(order.command.by) != req.subject { return Err("admin order signed by another device".into()); }
-                        let answer = engine.fleet.admin(&order, accounts, count, &fleet, now)?;
+                        // refused orders say so as a 403, never as a fault
+                        let answer = engine.fleet.admin(&order, accounts, count, &fleet, now)
+                            .map_err(|e| crate::admin::refuse(403, "refused", &e))?;
                         for b in &order.remove { engine.apply_registry(b)?; }
                         serde_json::to_string(&answer).map_err(|e| e.to_string())?
                     }
                     // a current admin's order, checked against the names log
                     "admin" => {
-                        let (accounts, count) = accounts_now()?;
-                        let order: crate::admin::Order = serde_json::from_str(&req.payload).map_err(|_| "admin order encoding")?;
+                        use crate::admin::refuse;
+                        let (accounts, count) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let order: crate::admin::Order = serde_json::from_str(&req.payload)
+                            .map_err(|_| refuse(400, "bad-order", "the order does not read"))?;
                         if hex::encode(order.command.by) != req.subject {
-                            return Err("admin order signed by another device".into());
+                            return Err(refuse(403, "not-signer", "admin order signed by another device"));
                         }
                         let answer = engine.admin(&config.fleet, &order, accounts, count, now)?;
                         serde_json::to_string(&answer).map_err(|e| e.to_string())?

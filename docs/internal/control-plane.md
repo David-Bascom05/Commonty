@@ -62,6 +62,16 @@ narrow a replicated service's instance bounds inside its contract (a later
 contract that narrows them, or changes the mode, wins at once), named
 resources and their grants, and reading back the last 128 orders.
 
+A refused order answers a 4xx with a short reason code first: 400
+`bad-order` or `wrong-action`, 403 `not-admin`, `not-speaker`, `not-signer`
+or `refused`, 404 `no-such-release`, `no-such-box` or `no-such-service`, 409
+`stale-sequence`, `expired`, `names-log-ahead` or `not-paused`, 422
+`outside-contract` or `resource`; 503 `names-log-unavailable` or
+`names-log-behind` to try again. An unsigned or expired client request is a
+401. A 500 is a fault. The app's admin orders now stand 25 seconds: the
+names-log check takes orders of at most 30 (they stood 60, so every one was
+refused as stale).
+
 ## Deploying
 
 `nix build .#control-worker`, then `core/control/worker/deploy.sh <account>

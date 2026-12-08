@@ -301,7 +301,7 @@ impl Device {
             // each order a higher number than the last: milliseconds
             sequence: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64,
             issued_at: at,
-            expires_at: at + 60,
+            expires_at: at + 25,
             scope: order_scope(&fleet, action, &remove, &reseal),
             signature: String::new(),
         };

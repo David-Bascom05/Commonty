@@ -54,6 +54,19 @@ pub struct Entry {
     pub action: Action,
 }
 
+/// A refused order, as the Worker answers it: an HTTP status and a short
+/// reason code before the words ("refused 403 not-admin: ..."), so a 500
+/// only ever means a fault. `refusal` reads one back.
+pub fn refuse(status: u16, code: &str, words: &str) -> String {
+    format!("refused {status} {code}: {words}")
+}
+pub fn refusal(error: &str) -> Option<(u16, &str)> {
+    let rest = error.strip_prefix("refused ")?;
+    let (status, rest) = rest.split_once(' ')?;
+    let status: u16 = status.parse().ok().filter(|s| (400..500).contains(s) || *s == 503)?;
+    Some((status, rest))
+}
+
 /// What an admin's device signs into `AdminCommand.scope` for `action`
 pub fn scope(fleet: &str, action: &Action) -> Result<String, String> {
     let mut bytes = b"commonty-control/admin/v1\0".to_vec();
@@ -75,19 +88,33 @@ impl Engine {
         now: u64,
     ) -> Result<serde_json::Value, String> {
         if count < self.accounts_count {
-            return Err("the names log is behind what was already checked".into());
+            return Err(refuse(503, "names-log-behind", "the names log is behind what was already checked; try again"));
         }
-        let admin = hex::encode(order.command.account);
+        let c = &order.command;
+        let admin = hex::encode(c.account);
         let floor = self.admin_floor.get(&admin).copied().unwrap_or(0);
-        verify_admin(
-            accounts,
-            &order.command,
-            &key(fleet)?,
-            count,
-            &key(&scope(fleet, &order.action)?)?,
-            now,
-            floor,
-        )?;
+        let scope = key(&scope(fleet, &order.action)?)?;
+        // each reason told apart before the one check that decides
+        if c.fleet != key(fleet)? || c.scope != scope {
+            return Err(refuse(400, "wrong-action", "the order was signed for another fleet or action"));
+        }
+        if c.names_count > count {
+            return Err(refuse(409, "names-log-ahead", "the order names more of the names log than the controller has read; try again"));
+        }
+        if c.sequence <= floor {
+            return Err(refuse(409, "stale-sequence", "an order with this number or a later one was already taken"));
+        }
+        if !commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_worker::fleet::FRESH_SECONDS) {
+            return Err(refuse(409, "expired", "the order is not current; sign it again"));
+        }
+        if !accounts.current_admin(&c.account) {
+            return Err(refuse(403, "not-admin", "the signer is not a current admin"));
+        }
+        if !commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &c.account, &c.by) {
+            return Err(refuse(403, "not-speaker", "the signing device does not speak for this admin"));
+        }
+        verify_admin(accounts, c, &key(fleet)?, count, &scope, now, floor)
+            .map_err(|e| refuse(403, "refused", &e))?;
         self.transaction(|e| {
             e.accounts_count = count;
             e.admin_floor.insert(admin.clone(), order.command.sequence);
@@ -111,18 +138,18 @@ impl Engine {
             Action::Log => return serde_json::to_value(&self.admin_log).map_err(|e| e.to_string()),
             Action::PauseRollout { counter } => {
                 if *counter == 0 || *counter > self.releases.high_water {
-                    return Err("no such release".into());
+                    return Err(refuse(404, "no-such-release", "no such release"));
                 }
                 self.releases.paused.insert(*counter);
             }
             Action::ResumeRollout { counter } => {
                 if !self.releases.paused.remove(counter) {
-                    return Err("that release is not paused".into());
+                    return Err(refuse(409, "not-paused", "that release is not paused"));
                 }
             }
             Action::Withdraw { counter } => {
                 if *counter == 0 || *counter > self.releases.high_water {
-                    return Err("no such release".into());
+                    return Err(refuse(404, "no-such-release", "no such release"));
                 }
                 self.releases.withdrawn.insert(*counter);
                 self.releases.paused.remove(counter);
@@ -138,7 +165,7 @@ impl Engine {
                     .collect();
                 let joined = self.fleet.boxes.get_mut(box_key);
                 if nodes.is_empty() && joined.is_none() {
-                    return Err("no such box".into());
+                    return Err(refuse(404, "no-such-box", "no such box"));
                 }
                 if let Some(j) = joined {
                     j.lifecycle = crate::fleet::Lifecycle::Removed;
@@ -150,7 +177,7 @@ impl Engine {
                 self.tombstone();
             }
             Action::Scale { service, minimum, maximum } => {
-                let s = self.state.services.get_mut(service).ok_or("no such service")?;
+                let s = self.state.services.get_mut(service).ok_or_else(|| refuse(404, "no-such-service", "no such service"))?;
                 let c = &s.contract.scaling;
                 if *minimum == 0
                     || minimum > maximum
@@ -158,13 +185,13 @@ impl Engine {
                     || *maximum > c.maximum
                     || s.contract.mode != crate::contracts::Mode::Replicated
                 {
-                    return Err("bounds outside the service's contract".into());
+                    return Err(refuse(422, "outside-contract", "bounds outside the service's contract"));
                 }
                 s.bounds = Some((*minimum, *maximum));
                 s.desired = s.desired.clamp(*minimum, *maximum);
             }
             Action::Resource(resource) => {
-                self.resources.apply(resource.clone(), now)?;
+                self.resources.apply(resource.clone(), now).map_err(|e| refuse(422, "resource", &e))?;
                 self.state.resources = self.resources.resources.clone();
                 if let resources::Action::Revoke { grant } = resource {
                     let affected: Vec<_> = self
