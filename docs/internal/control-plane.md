@@ -72,6 +72,21 @@ or `refused`, 404 `no-such-release`, `no-such-box` or `no-such-service`, 409
 names-log check takes orders of at most 30 (they stood 60, so every one was
 refused as stale).
 
+## Owners' requests
+
+Joined boxes' owner requests (`box-status`, `box-owner`, `job-send`,
+`job-status`) are signed with the per-box key the app made at joining and
+carry a proof (`owner.rs`): one of the owning account's current devices
+signs the fleet, box, per-box key, account and this request's challenge.
+The controller checks the device against the names log it just read, that
+the account may still do it (sending jobs and resuming need good standing;
+reading and pausing or retiring only that the account exists), and that the
+tag it keeps beside the box is that account's; then forgets the account.
+Any of the owner's devices can act, not only the one that added the box. No
+proof, a device that does not speak for the account, another account, or the
+names log away: refused (400 `proof-required`, 403 `not-speaker`,
+`not-owner`, `not-allowed`, 503 `names-log-unavailable`).
+
 ## Deploying
 
 `nix build .#control-worker`, then `core/control/worker/deploy.sh <account>

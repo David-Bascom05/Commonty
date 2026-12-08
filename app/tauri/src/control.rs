@@ -78,11 +78,18 @@ impl Control {
     /// One operation under a fresh challenge, signed by `signer` (whose
     /// public key is `subject`): the answer's payload
     pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String> {
+        self.call_with(signer, subject, op, &|_| Ok(payload.clone()))
+    }
+
+    /// The same, the payload made once the challenge is known (an owner's
+    /// proof is bound to it)
+    pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
         let mut seed = [0u8; 32];
         getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
         let ask = self.signed(signer, subject, hex::encode(seed), "challenge", "null".into())?;
         let challenge: Challenge = serde_json::from_str(&self.post(&ask)?.payload).map_err(|e| e.to_string())?;
-        let req = self.signed(signer, subject, challenge.nonce, op, payload)?;
+        let body = payload(&challenge.nonce)?;
+        let req = self.signed(signer, subject, challenge.nonce, op, body)?;
         Ok(self.post(&req)?.payload)
     }
 }
@@ -151,6 +158,29 @@ impl Device {
         Ok((key, public))
     }
 
+    /// An owner request for box `a`: signed with the key made for it, with
+    /// a proof from this device that the account owning it still stands
+    /// (core/control/worker/src/owner.rs), bound to this one request
+    fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String> {
+        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
+        let (k, owner) = seed_signer(&seed);
+        let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
+        let account = hex::encode(self.account_key()?);
+        let (me, device) = self.device_signer()?;
+        control.call_with(&sign, &owner, op, &|nonce| {
+            let bytes = commonty_control_worker::owner::proof_bytes(&control.fleet, &a.box_key, &owner, &account, nonce);
+            serde_json::to_string(&commonty_control_worker::owner::Proven {
+                proof: commonty_control_worker::owner::Proof {
+                    account: account.clone(),
+                    device: device.clone(),
+                    signature: hex::encode(me.sign(&bytes)),
+                },
+                body: body.clone(),
+            })
+            .map_err(|e| e.to_string())
+        })
+    }
+
     fn added(&self) -> Result<Vec<Added>, String> {
         let (key, _) = self.device_signer()?;
         match self.ownership_open(key.as_ref(), ADDED)? {
@@ -210,10 +240,7 @@ impl Device {
     }
 
     fn joined_box(&self, control: &Control, a: &Added) -> Result<JoinedBox, String> {
-        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
-        let (k, public) = seed_signer(&seed);
-        let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
-        let v: serde_json::Value = serde_json::from_str(&control.call(&sign, &public, "box-status",
+        let v: serde_json::Value = serde_json::from_str(&self.owner_call(control, a, "box-status",
             serde_json::to_string(&a.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
         Ok(JoinedBox {
             key: a.box_key.clone(),
@@ -240,10 +267,7 @@ impl Device {
         }
         let control = Control::from_fleet()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
-        let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
-        let (k, public) = seed_signer(&seed);
-        let sign = |m: &[u8]| Signer::sign(&k, m).to_bytes();
-        control.call(&sign, &public, "box-owner",
+        self.owner_call(&control, &a, "box-owner",
             serde_json::json!({ "box_key": box_key, "change": change }).to_string())?;
         self.joined_box(&control, &a)
     }
@@ -412,10 +436,8 @@ impl Device {
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
         let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
         let owner = SigningKey::from_bytes(&seed);
-        let owner_hex = hex::encode(owner.verifying_key().to_bytes());
-        let sign = |m: &[u8]| Signer::sign(&owner, m).to_bytes();
         // the box's CI key and images, as it published them for its owner
-        let status: serde_json::Value = serde_json::from_str(&control.call(&sign, &owner_hex, "job-status",
+        let status: serde_json::Value = serde_json::from_str(&self.owner_call(&control, &a, "job-status",
             serde_json::to_string(box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
         let transport: serde_json::Value = serde_json::from_str(status["transport"].as_str().ok_or("the box has not published its CI key")?)
             .map_err(|e| e.to_string())?;
@@ -498,7 +520,7 @@ impl Device {
         let notice = commonty_control_worker::jobs::JobNotice {
             job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, sent: 0,
         };
-        control.call(&sign, &owner_hex, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
+        self.owner_call(&control, &a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
         let mut list = self.pending()?;
         list.push(Pending {
             kept: prepared.kept.clone(), repo: repo.into(), box_key: box_key.into(), revision,
@@ -517,11 +539,7 @@ impl Device {
         let mut done = Vec::new();
         for p in self.pending()? {
             let Some(a) = self.added()?.into_iter().find(|a| a.box_key == p.box_key) else { continue };
-            let seed: [u8; 32] = commonty_accounts::users::hex32(&a.seed)?;
-            let owner = SigningKey::from_bytes(&seed);
-            let owner_hex = hex::encode(owner.verifying_key().to_bytes());
-            let sign = |m: &[u8]| Signer::sign(&owner, m).to_bytes();
-            let status: serde_json::Value = serde_json::from_str(&control.call(&sign, &owner_hex, "job-status",
+            let status: serde_json::Value = serde_json::from_str(&self.owner_call(&control, &a, "job-status",
                 serde_json::to_string(&p.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
             let report = status["reports"].as_array().into_iter().flatten().find(|r| r["job"] == p.kept.job.as_str()).cloned();
             let Some(report) = report else { still.push(p); continue };

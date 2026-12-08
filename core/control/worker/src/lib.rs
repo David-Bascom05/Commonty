@@ -20,6 +20,7 @@ pub mod enrollment;
 pub mod fleet;
 pub mod jobs;
 pub mod oidc;
+pub mod owner;
 pub mod quota;
 pub mod receiver;
 pub mod resources;
