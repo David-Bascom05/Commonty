@@ -16,5 +16,23 @@
     "xhci_pci"
   ],
   "pcrBank": "sha256",
-  "timeZone": "America/New_York"
+  "timeZone": "America/New_York",
+  "storage": {
+    "repairRate": 5000000
+  },
+  "cpus": 24,
+  "memory": 32979365888,
+  "ci": {
+    "cpus": 12,
+    "memoryGiB": 16,
+    "scratchGiB": 128,
+    "images": [
+      "nixos",
+      "commonty",
+      "ubuntu-slim",
+      "android"
+    ],
+    "buildCpus": 4,
+    "buildMemoryGiB": 8
+  }
 }
