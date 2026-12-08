@@ -6,6 +6,7 @@ import Mail
 import Git
 import Agent
 import Fleet
+import Photos
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -495,3 +496,10 @@ import Fleet
 #print axioms Control.Placement.ack_idempotent
 #print axioms Control.Placement.dropped_message_is_kept_twice
 #print axioms Control.Placement.index_once
+#print axioms Photos.Dedup.upload_same_good
+#print axioms Photos.Dedup.upload_new_good
+#print axioms Photos.Dedup.purge_good
+#print axioms Photos.Dedup.free_good
+#print axioms Photos.Dedup.frees_good
+#print axioms Photos.Dedup.step_good
+#print axioms Photos.Dedup.never_loses
