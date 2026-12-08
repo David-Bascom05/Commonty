@@ -25,6 +25,7 @@ members = [
     "core/photos/codecs",
     "core/photos/render",
     "core/photos/store",
+    "core/photos/import",
     "core/games/core",
     "core/games/mods",
     "core/games/runner",
