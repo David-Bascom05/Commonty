@@ -35,6 +35,14 @@ people's homes, so private things open only in code installed on the device.
 - It opens on a home screen of your things. A new device offers sign-in or
   joining with an invite.
 - It unlocks once a sitting (accounts.md, Signing in).
+- An unlock waits only for the key store's own check (on the admin's
+  laptop a TPM unseal, about 0.75 s), the device's own files, and the users
+  service saying this device is still the account's (at most 1.5 s; a slower
+  answer comes behind Home and locks the app if it says removed). Home draws
+  from what the device holds; the boxes are tried, synced and learnt behind
+  it, and a device the boxes say was dropped locks as at any sync. The
+  window's calls that need the files wait for them meanwhile; its status
+  never does.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
   upload: new files are encrypted to the account's public key, which needs no
