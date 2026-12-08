@@ -1,5 +1,5 @@
 # One flake check at one commit, on a free runner: the GitHub lane beside the
-# build PC and the laptop (ghbuild <worktree> <check>). The commit comes as a
+# laptop (ghbuild <worktree> <check>). The commit comes as a
 # scratch branch ci/<rev>, deleted again when the run ends
 name: check
 run-name: check ${{ inputs.check }} ${{ inputs.rev }}
@@ -45,10 +45,10 @@ jobs:
           set -euo pipefail
           # VM tests on GitHub's AMD runners are advisory (docs/design/ci.md,
           # Checks of this repository): three levels of nested KVM under
-          # Hyper-V on AMD EPYC do not finish in time. pcbuild is their gate.
+          # Hyper-V on AMD EPYC do not finish in time. The laptop is their gate.
           if grep -q AuthenticAMD /proc/cpuinfo &&
             [[ "$(nix eval --raw ".#checks.x86_64-linux.$CHECK.name")" == vm-test-run-* ]]; then
-            reason="VM test on an AMD EPYC runner (nested KVM under Hyper-V); the gate is pcbuild on the same commit"
+            reason="VM test on an AMD EPYC runner (nested KVM under Hyper-V); the gate is the laptop (lapbuild) on the same commit"
             if timeout 3600 nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback; then
               result=passed
             else
