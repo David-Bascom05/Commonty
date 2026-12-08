@@ -415,11 +415,14 @@ function newRepo(p, host, root) {
     said.textContent = bad;
     if (bad) { name.focus(); return; }
     create.disabled = true;
-    try {
-      await host.data.create(n, about.value.trim(), pub);
-      host.toast(`Created ${me}/${n}`);
-      host.go(to.repo(me, n));
-    } catch (err) { said.textContent = String(err); create.disabled = false; }
+    // the repository shows at once, saving; a refusal brings this form back
+    // with the reason
+    const made = host.data.create(n, about.value.trim(), pub);
+    host.go(to.repo(me, n));
+    made.then(() => host.toast(`Created ${me}/${n}`), (err) => {
+      host.fail(`${me}/${n} was not created: ${err}`);
+      host.go(to.newRepo());
+    });
   } },
     el("h1", { text: "New repository" }),
     el("div", { className: "owner-name" },
@@ -453,7 +456,9 @@ function repoPage(p, host, root, active, fill) {
     head.update({ about: r.description ?? "", public: r.public });
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
+    if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
     fill(main, r, ref);
+    if (!r.saving) host.data.prefetch?.(p.owner, p.repo, ref);
   }).catch((e) => problem(e, root));
 }
 
@@ -477,7 +482,7 @@ function branchPicker(p, host, repo, ref, target) {
   wrap.addEventListener("open", () => {
     draw();
     if (names) return;
-    host.data.branches(p.owner, p.repo).then((b) => { names = b.map((x) => x.name); draw(); }).catch(() => { names = [repo.defaultBranch]; draw(); });
+    host.data.branches(p.owner, p.repo, true).then((b) => { names = b.map((x) => x.name); draw(); }).catch(() => { names = [repo.defaultBranch]; draw(); });
   });
   return wrap;
 }
@@ -1131,6 +1136,63 @@ function cached(key, get) {
 }
 const changes = (p) => p.finally(() => cards.clear());
 
+// Reads drawn from what was read before, at once, and read again behind
+// them: a page switches instantly and is drawn again in place when an
+// answer changed (docs/design/git.md, Pages)
+function kept(onChange) {
+  const all = new Map();
+  let queued = false;
+  const changed = () => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => { queued = false; onChange?.(); }, 0);
+  };
+  const fetch = (key, get) => {
+    const e = all.get(key) ?? { at: 0 };
+    if (e.flight) return e.flight;
+    all.set(key, e);
+    e.flight = get().then((v) => {
+      const had = "value" in e;
+      const same = had && JSON.stringify(e.value) === JSON.stringify(v);
+      e.value = v;
+      e.at = Date.now();
+      e.flight = null;
+      if (had && !same) changed();
+      return v;
+    }, (err) => {
+      e.flight = null;
+      if (!("value" in e)) all.delete(key);
+      throw err;
+    });
+    return e.flight;
+  };
+  return {
+    changed,
+    // the kept answer at once (read again if older than `again` ms), or the read
+    read(key, get, again = 3000) {
+      const e = all.get(key);
+      if (e && "value" in e) {
+        if (Date.now() - e.at > again) fetch(key, get).catch(() => {});
+        return Promise.resolve(e.value);
+      }
+      return fetch(key, get);
+    },
+    // the same for what is opened to pick from (a popup, a form's choices),
+    // which a page drawn again would close: an answer older than `again` is
+    // read again and waited for
+    readFresh(key, get, again = 3000) {
+      const e = all.get(key);
+      if (e && "value" in e && Date.now() - e.at <= again) return Promise.resolve(e.value);
+      return fetch(key, get);
+    },
+    peek: (key) => all.get(key)?.value,
+    put(key, value) { all.set(key, { value, at: Date.now() }); },
+    drop(key) { all.delete(key); },
+    // everything under a prefix read again the next time it is drawn
+    stale(prefix = "") { for (const [k, e] of all) if (k.startsWith(prefix)) e.at = 0; },
+  };
+}
+
 // The site: its own API, same origin
 export function webData() {
   const get = async (path, query = {}) => {
@@ -1183,7 +1245,25 @@ function withFacets(r) {
 // The app: the member's own repositories from the app's `git` command,
 // private ones included; other members' public ones from the site, which
 // the app reads for the page (the window talks to nothing else)
-export function appData(call, me) {
+export function appData(call, me, onChange) {
+  const k = kept(onChange);
+  const at = (o, r, what, ...args) => `${o}/${r}\n${what}\n${JSON.stringify(args)}`;
+  // a fresh look behind the kept card: storage synced and the copy brought
+  // up to date, once in a while; when anything moved, every page of the
+  // repository is read again behind what it shows
+  const looked = new Map();
+  const freshLook = (o, r) => {
+    if (o !== me() || Date.now() - (looked.get(r) ?? 0) < 30000) return;
+    looked.set(r, Date.now());
+    call({ do: "refresh", repo: r }).then((card) => {
+      const key = at(o, r, "repo");
+      const before = k.peek(key);
+      k.put(key, card);
+      if (JSON.stringify(before) !== JSON.stringify(card)) { k.stale(`${o}/${r}\n`); k.changed(); }
+    }).catch(() => {});
+  };
+  // a write: what it touched is read again
+  const wrote = (p) => p.finally(() => { cards.clear(); k.stale(); });
   const pub = publicData((path, query = {}) => call({ do: "public", path, query: Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => [k, String(v)])) }));
   const own = (o) => o === me();
   const pick = (o, mineFn, theirs) => (own(o) ? mineFn() : theirs());
@@ -1201,43 +1281,79 @@ export function appData(call, me) {
   };
   const empty = { total: 0, page: 1, hits: [] };
   return {
-    mine: () => call({ do: "repos" }),
-    repo: (o, r) => pick(o, () => cached(`${o}/${r}`, () => call({ do: "repo", repo: r })), () => pub.repo(o, r)),
-    branches: (o, r) => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r)),
-    tree: (o, r, ref, path) => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path)),
-    blob: (o, r, ref, path) => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path)),
-    readme: (o, r, ref) => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref)),
-    commits: (o, r, ref, path, limit, after) => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
-      () => pub.commits(o, r, ref, path, limit, after)),
-    commit: (o, r, id) => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)),
-    last: (o, r, ref, path) => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path)),
-    paths: (o, r, ref) => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref)),
-    userRepos: (o) => pick(o, () => call({ do: "repos" }), () => pub.userRepos(o)),
+    mine: () => {
+      const list = k.read("\nrepos", () => call({ do: "repos" }));
+      if (Date.now() - (looked.get("") ?? 0) > 30000) {
+        looked.set("", Date.now());
+        call({ do: "refresh" }).then((l) => {
+          const before = k.peek("\nrepos");
+          k.put("\nrepos", l);
+          if (JSON.stringify(before) !== JSON.stringify(l)) k.changed();
+        }).catch(() => {});
+      }
+      return list;
+    },
+    repo: (o, r) => {
+      const v = k.read(at(o, r, "repo"), () => pick(o, () => call({ do: "repo", repo: r }), () => pub.repo(o, r)));
+      freshLook(o, r);
+      return v;
+    },
+    branches: (o, r, fresh) => (fresh ? k.readFresh : k.read)(at(o, r, "branches"), () => pick(o, () => call({ do: "branches", repo: r }), () => pub.branches(o, r))),
+    tree: (o, r, ref, path) => k.read(at(o, r, "tree", ref, path), () => pick(o, () => call({ do: "tree", repo: r, ref: ref || null, path: path || null }), () => pub.tree(o, r, ref, path))),
+    blob: (o, r, ref, path) => k.read(at(o, r, "blob", ref, path), () => pick(o, () => call({ do: "blob", repo: r, ref: ref || null, path }), () => pub.blob(o, r, ref, path))),
+    readme: (o, r, ref) => k.read(at(o, r, "readme", ref), () => pick(o, () => call({ do: "readme", repo: r, ref: ref || null }), () => pub.readme(o, r, ref))),
+    commits: (o, r, ref, path, limit, after) => k.read(at(o, r, "commits", ref, path, limit, after), () => pick(o, () => call({ do: "commits", repo: r, ref: ref || null, path: path || null, limit: limit ?? null, after: after ?? null }),
+      () => pub.commits(o, r, ref, path, limit, after))),
+    commit: (o, r, id) => k.read(at(o, r, "commit", id), () => pick(o, () => call({ do: "commit", repo: r, id }), () => pub.commit(o, r, id)), Infinity),
+    last: (o, r, ref, path) => k.read(at(o, r, "last", ref, path), () => pick(o, () => call({ do: "last", repo: r, ref: ref || null, path: path || null }), () => pub.last(o, r, ref, path))),
+    paths: (o, r, ref) => k.read(at(o, r, "paths", ref), () => pick(o, () => call({ do: "paths", repo: r, ref: ref || null }), () => pub.paths(o, r, ref))),
+    userRepos: (o) => pick(o, () => k.read("\nrepos", () => call({ do: "repos" })), () => k.read(`${o}\nuserRepos`, () => pub.userRepos(o))),
     recent: () => pub.recent().catch(() => empty),
     searchRepos: (q, page) => Promise.all([call({ do: "search", q, page: page ?? 1 }), pub.searchRepos(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
     searchCode: (q, page) => Promise.all([call({ do: "searchCode", q, page: page ?? 1 }), pub.searchCode(q, page).catch(() => empty)]).then(([a, b]) => merge(a, b)),
-    create: (name, description, isPublic) => changes(call({ do: "create", repo: name, description, public: isPublic })),
-    rename: (r, toName) => changes(call({ do: "rename", repo: r, to: toName })),
-    remove: (r) => changes(call({ do: "delete", repo: r })),
-    setPublic: (r, isPublic) => changes(call({ do: "visibility", repo: r, public: isPublic })),
-    newBranch: (r, name, from) => changes(call({ do: "newBranch", repo: r, name, from })),
-    deleteBranch: (r, name) => changes(call({ do: "deleteBranch", repo: r, name })),
-    tags: (o, r) => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r)),
-    runs: (o, r) => pick(o, () => call({ do: "runs", repo: r }), () => pub.runs(o, r)),
-    releases: (o, r) => pick(o, () => call({ do: "releases", repo: r }), () => pub.releases(o, r)),
-    packages: (o, r) => pick(o, () => call({ do: "packages", repo: r }), () => pub.packages(o, r)),
-    deletePackage: (r, kind, name, version) => call({ do: "packageDelete", repo: r, kind, name, version }),
+    // shown at once as saving; the boxes' answers come behind it, and a
+    // refusal takes it away again (the page says why)
+    create: (name, description, isPublic) => {
+      const key = at(me(), name, "repo");
+      k.put(key, { owner: me(), name, description, topics: [], defaultBranch: "main", public: isPublic, updated: Math.floor(Date.now() / 1000),
+        branches: 0, tags: 0, commits: 0, cloneUrl: `commonty://${me()}/${name}`, conflicts: [], saving: true });
+      k.changed();
+      return wrote(call({ do: "create", repo: name, description, public: isPublic })).then((card) => {
+        k.put(key, card);
+        looked.set(name, Date.now());
+        k.changed();
+        return card;
+      }, (e) => { k.drop(key); k.changed(); throw e; });
+    },
+    rename: (r, toName) => wrote(call({ do: "rename", repo: r, to: toName })),
+    // gone from every list at once, not drawn from what was kept
+    remove: (r) => wrote(call({ do: "delete", repo: r })).then((v) => { k.drop("\nrepos"); k.stale(`${me()}/${r}\n`); return v; }),
+    setPublic: (r, isPublic) => wrote(call({ do: "visibility", repo: r, public: isPublic })),
+    newBranch: (r, name, from) => wrote(call({ do: "newBranch", repo: r, name, from })),
+    deleteBranch: (r, name) => wrote(call({ do: "deleteBranch", repo: r, name })),
+    tags: (o, r) => k.read(at(o, r, "tags"), () => pick(o, () => call({ do: "tags", repo: r }), () => pub.tags(o, r))),
+    runs: (o, r) => k.read(at(o, r, "runs"), () => pick(o, () => call({ do: "runs", repo: r }), () => pub.runs(o, r))),
+    releases: (o, r) => k.read(at(o, r, "releases"), () => pick(o, () => call({ do: "releases", repo: r }), () => pub.releases(o, r))),
+    packages: (o, r) => k.read(at(o, r, "packages"), () => pick(o, () => call({ do: "packages", repo: r }), () => pub.packages(o, r))),
+    deletePackage: (r, kind, name, version) => wrote(call({ do: "packageDelete", repo: r, kind, name, version })),
     savePackage: (r, kind, name, version, file) => call({ do: "packageSave", repo: r, kind, name, version, file }),
-    caches: (r) => call({ do: "caches", repo: r }),
-    deleteRun: (r, run) => call({ do: "runDelete", repo: r, run }),
+    caches: (r) => k.read(at(me(), r, "caches"), () => call({ do: "caches", repo: r })),
+    // what the repository's other tabs show, read behind the one open, so
+    // moving to them is instant
+    prefetch(o, r, ref) {
+      const quiet = (p) => p.catch(() => {});
+      for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r),
+        () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
+    },
+    deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
-    newRelease: (r, tag, name, notes, prerelease) => call({ do: "releaseNew", repo: r, tag, name, notes, prerelease }),
-    deleteRelease: (r, tag) => call({ do: "releaseDelete", repo: r, tag }),
+    newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),
+    deleteRelease: (r, tag) => wrote(call({ do: "releaseDelete", repo: r, tag })),
     saveRelease: (r, tag, name) => call({ do: "releaseSave", repo: r, tag, name }),
-    deleteCaches: (r, key) => call({ do: "cacheDelete", repo: r, key: key ?? null }),
+    deleteCaches: (r, key) => wrote(call({ do: "cacheDelete", repo: r, key: key ?? null })),
     actions: (r) => call({ do: "actions", repo: r }),
     actionUpdates: (r) => call({ do: "actionUpdates", repo: r }),
-    updateAction: (r, uses, toCommit) => call({ do: "actionUpdate", repo: r, uses, to: toCommit }),
-    addAction: (r, uses) => call({ do: "actionAdd", repo: r, uses }),
+    updateAction: (r, uses, toCommit) => wrote(call({ do: "actionUpdate", repo: r, uses, to: toCommit })),
+    addAction: (r, uses) => wrote(call({ do: "actionAdd", repo: r, uses })),
   };
 }

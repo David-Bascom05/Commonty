@@ -7,7 +7,7 @@ use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
 use commonty_storage::inbox;
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{DeviceKey, Keys};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -39,6 +39,9 @@ pub(crate) struct Inner {
     pub(crate) draft: Vec<commonty_app_core::message::Attached>,
     // the sitting as last read (0: locked), shared with Device::session
     seen: Arc<std::sync::atomic::AtomicU64>,
+    // the client is out for work on the network (`with_client_away`): calls
+    // that need it wait for it rather than finding the app locked
+    away: bool,
 }
 
 pub struct Device {
@@ -66,6 +69,8 @@ pub struct Device {
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
+    // the client is back from the network (`with_client_away`)
+    back: std::sync::Condvar,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
@@ -133,6 +138,7 @@ impl Device {
                 network: None,
                 draft: Vec::new(),
                 seen: seen.clone(),
+                away: false,
             }),
             cfg,
             users: Mutex::new(None),
@@ -145,6 +151,7 @@ impl Device {
             locking: Default::default(),
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
+            back: std::sync::Condvar::new(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
         }
@@ -238,43 +245,117 @@ impl Device {
         (offline, changed)
     }
 
-    /// Open the device key with the system's own check, then the files: the
-    /// boxes reached, what was saved while locked taken in, and a sync
+    /// Unlock and do everything an unlock does, the network included, before
+    /// answering: the tests, which look at what the sync brought
+    #[cfg(test)]
     pub fn unlock(&self, pin: Option<&str>) -> Result<(), String> {
+        self.unlock_now(pin, &|k| self.check_standing(k.as_ref()))?;
+        self.after_unlock();
+        Ok(())
+    }
+
+    /// What an unlock waits for, and nothing on the boxes: the device key
+    /// opened with the key store's own check (a TPM unseal, about 0.75 s on
+    /// the admin's laptop), the files opened from this device, and
+    /// `standing`: whether this device is still the account's, so a device
+    /// removed never shows Home. Home draws from what the device holds; the
+    /// boxes are reached behind it (`after_unlock`)
+    pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String> {
         if !self.set_up() {
             return Err("this device is not set up".into());
         }
         let pin = pin.filter(|p| !p.is_empty());
+        let began = std::time::Instant::now();
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
         let key = HeldKey::load(self.store.as_ref(), pin)?;
-        let mut client =
-            Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
-        self.learn_boxes(&mut client);
-        self.net.connect(&mut client);
-        self.net.locate(&mut client);
-        if self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok() {
-            if let Err(e) = client.take_inbox() { eprintln!("saved while locked, not taken in yet: {e}"); }
-        }
-        let network = crate::net::network_now();
-        self.sync_client(&mut client)?;
-        self.check_standing(client.device_key().as_ref())?;
-        self.publish_mail_key(&client);
+        let unsealed = began.elapsed().as_millis();
+        let client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        let opened = began.elapsed().as_millis();
+        standing(client.device_key())?;
+        let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
             // the client and its keys are dropped here
             return Err("locked again while unlocking".into());
         }
         inner.client = Some(client);
-        inner.synced = now();
-        inner.network = network;
+        // a sync is due at once, behind Home
+        inner.synced = 0;
         drop(inner);
+        eprintln!("unlock: key opened {unsealed} ms, files {opened} ms, standing {checked} ms");
+        Ok(())
+    }
+
+    /// Behind Home, after an unlock: the boxes tried side by side, then with
+    /// the client out of the state (the window's calls wait for it, its
+    /// status never does) the boxes learnt and reached, what was saved while
+    /// locked taken in, a sync, the mail key. A device the boxes say was
+    /// dropped from the account locks, as at any sync
+    pub fn after_unlock(&self) {
+        let began = std::time::Instant::now();
+        self.net.probe();
+        let probed = began.elapsed().as_millis();
+        let network = crate::net::network_now();
+        let content = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
+        let done = self.with_client_away(|client| {
+            self.learn_boxes(client);
+            self.net.connect(client);
+            self.net.locate(client);
+            if content {
+                if let Err(e) = client.take_inbox() {
+                    eprintln!("saved while locked, not taken in yet: {e}");
+                }
+            }
+            let synced = self.sync_client(client);
+            self.publish_mail_key(client);
+            synced
+        });
+        match done {
+            None => return,
+            Some(Err(e)) => {
+                eprintln!("{e}");
+                self.lock(Why::Asked);
+                return;
+            }
+            Some(Ok(())) => {}
+        }
+        {
+            let mut inner = self.inner();
+            inner.synced = now();
+            inner.network = network;
+        }
+        eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         if crate::org::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
         }
-        Ok(())
+    }
+
+    /// Work on the network with the client, without holding the state while
+    /// it goes on: the client is taken out, the window's calls that need it
+    /// wait for it, and it goes back unless the app locked meanwhile (then
+    /// it is dropped, with its keys). None when there was no client to take
+    pub(crate) fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
+        let mut client = {
+            let mut inner = self.inner();
+            if inner.away || !inner.lock.is_unlocked() {
+                return None;
+            }
+            let c = inner.client.take()?;
+            inner.away = true;
+            c
+        };
+        let out = f(&mut client);
+        let mut inner = self.inner();
+        inner.away = false;
+        if inner.lock.is_unlocked() {
+            inner.client = Some(client);
+        }
+        drop(inner);
+        self.back.notify_all();
+        Some(out)
     }
 
     /// A sync, with the boxes tried side by side first: offline is not an
@@ -328,23 +409,19 @@ impl Device {
         }
         // tried before the client is held: the window waits on no away box
         self.net.probe();
-        let mut inner = self.inner();
-        let Some(mut client) = inner.client.take() else {
+        // the client out while it syncs: the window's status never waits on it
+        let Some(result) = self.with_client_away(|client| self.sync_client(client)) else {
             return false;
         };
-        let result = self.sync_client(&mut client);
-        inner.synced = now();
-        inner.network = network;
-        match result {
-            Ok(()) if inner.lock.is_unlocked() => inner.client = Some(client),
-            Ok(()) => {}
-            Err(e) => {
-                eprintln!("{e}");
-                let why = inner.lock.lock(Why::Asked);
-                inner.locked(why);
-            }
+        {
+            let mut inner = self.inner();
+            inner.synced = now();
+            inner.network = network;
         }
-        drop(inner);
+        if let Err(e) = result {
+            eprintln!("{e}");
+            self.lock(Why::Asked);
+        }
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         // a removal of a vouched device asked without one: cancelled
@@ -419,6 +496,10 @@ impl Device {
             }
         }
         let mut inner = self.inner();
+        // the client out on the network: wait for it, not for a lock
+        while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
+            inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
         }
@@ -879,6 +960,60 @@ mod tests {
         assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
         d.lock(Why::Asked);
         assert!(!d.sync_if_due(Some("a third".into())), "locked: nothing");
+    }
+
+    // David found unlocking slow (2026-12-07): an unlock waited on every box.
+    // Now it waits on the key store and the device's own files; the boxes are
+    // tried behind Home, the status answers at once meanwhile, and a read of
+    // the files waits for the client rather than finding the app locked
+    #[test]
+    fn an_unlock_waits_on_no_box() {
+        use commonty_storage::catalog::BoxRec;
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        {
+            let d = tmp.path().join("storage");
+            let mut c = Client::open(&d).unwrap();
+            // boxes that never answer: each costs a connect timeout (3 s)
+            for i in 1..=4u8 {
+                let key = [i; 32];
+                let spec = commonty_storage_net::remote::spec(
+                    &key,
+                    &[commonty_storage_net::remote::Route::Direct(format!("http://10.255.255.{i}:9"))],
+                );
+                c.cat.boxes.push(BoxRec {
+                    place: commonty_storage_net::config::place_id(&key),
+                    path: spec,
+                    region: "r".into(),
+                    home: "h".into(),
+                    name: format!("away{i}"),
+                });
+            }
+            c.save().unwrap();
+        }
+        let d = Arc::new(device(tmp.path()));
+        // made once: the first unlock makes the device key
+        d.unlock(Some("654321")).unwrap();
+        d.lock(Why::Asked);
+        let started = Instant::now();
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        let opened = started.elapsed();
+        assert!(opened < Duration::from_millis(1500), "the unlock took {opened:?}");
+        assert!(d.status().unlocked);
+        // the boxes behind Home
+        let behind = {
+            let d = d.clone();
+            std::thread::spawn(move || d.after_unlock())
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        assert!(d.status().unlocked);
+        assert!(t.elapsed() < Duration::from_millis(100), "the status waited {:?}", t.elapsed());
+        assert_eq!(d.view("notes.txt").unwrap().text.as_deref(), Some("kept"));
+        behind.join().unwrap();
+        assert!(d.status().unlocked);
+        assert!(!d.sync_if_due(crate::net::network_now()), "synced behind Home");
     }
 
     #[test]
