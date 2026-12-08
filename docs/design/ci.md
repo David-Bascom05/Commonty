@@ -279,6 +279,28 @@ Decided 2026-12-07 (David):
 - Android: an emulator image (Linux, the Android SDK, KVM), and real phones
   plugged into a member's machine as runner devices, for that member's own
   jobs only, for now.
+- How a box gets them (decided 2026-12-07): runner images belong in the OS
+  release, published through Commonty's own releases (Git releases in
+  storage, which have no 2 GiB file limit), once the OS release moves onto
+  Commonty. Until then each box builds its own from its release's signed
+  revision (boxes do not share builds): `commonty-ci-images`
+  (`os/services/ci/images.nix`) builds the images the box's facts name
+  (`ci.images` in `fleet/boxes/<box>.json`) at idle priority under a CPU
+  and memory cap, every six hours and after each boot, never failing the
+  unit (a box building is not unhealthy). It builds one only if a quarter of
+  the disk stays free, and frees an image's old version once the new one is
+  ready.
+- The catalog (`/var/lib/commonty-ci-installed/images.json`, read by the
+  executor and the agent) is keyed by each image file's SHA-256 and records
+  its source: `built` (revision and attribute) or `release` (tag and file).
+  An image is in it only once its hash is taken from the finished file; a
+  job whose image is not there waits (the agent leaves its notice), never
+  runs on another. Fetching signed, hash-pinned images from a Commonty
+  release is a new source, nothing else.
+- What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
+  and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those and `android`. Jobs
+  get at most 2 cores, 4 GiB and 32 GiB of scratch on home1, and 4 cores,
+  8 GiB and 64 GiB on home2.
 
 ## Actions
 
@@ -633,9 +655,8 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- Private jobs on real boxes: the CI module (`commonty.ci`) is enabled on no
-  box yet, and a pinned box has no owner key to take a job with; a box
-  claimed by its console code has one.
+- Private jobs on a pinned box: it has no owner key to take a job with
+  until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's
   `runJob` and `collectJobs` do it); deleting a run's log by anyone with
   Write, not just the owner's devices.

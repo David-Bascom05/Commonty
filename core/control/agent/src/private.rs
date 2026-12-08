@@ -34,12 +34,29 @@ fn staged_id(staged: serde_json::Value) -> Result<String, String> {
 /// staged, the sealed source stored, the start delivery staged, and the
 /// attempt started. The executor checks the owner's permits and the source's
 /// digest; this only moves bytes.
-pub fn start(notice: &JobNotice, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Running, String> {
+/// What `start` says when the job's image is not ready on this box yet: the
+/// notice is left waiting, never failed and never run without it
+pub const IMAGE_NOT_READY: &str = "the job's image is not ready on this box";
+
+/// `ready`: the images this box has made ready (by SHA-256), when it says;
+/// a job needing another one waits
+pub fn start(
+    notice: &JobNotice,
+    store: &dyn PieceStore,
+    exec: &mut impl Executor,
+    ready: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Running, String> {
     let deliveries: Deliveries =
         serde_json::from_slice(&objects::get(store, &notice.delivery)?).map_err(|e| e.to_string())?;
     let a = deliveries.assignment;
     if a.job != notice.job {
         return Err("the deliveries are for another job".into());
+    }
+    if let Some(ready) = ready {
+        let wanted = a.capabilities.iter().filter_map(|c| c.strip_prefix("ci-image:"));
+        if wanted.clone().count() == 0 || !wanted.into_iter().all(|i| ready.contains(i)) {
+            return Err(IMAGE_NOT_READY.into());
+        }
     }
     attempt(exec, &a, "ensure")?;
     let prepare = hex::decode(&deliveries.prepare).map_err(|_| "delivery encoding")?;

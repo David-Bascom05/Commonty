@@ -274,10 +274,9 @@ member opening it).
 - Git collaboration (issues, pull requests, branch protection), designed in
   [../design/git.md](../design/git.md), Collaboration; and CI/CD, designed
   in [../design/ci.md](../design/ci.md) (built so far: its "Built" list).
-- Private CI on real boxes. The app, controller and box agent sides are
-  built and tested (ci.md, Carrying a private job), but no box enables the
-  CI module yet, and a box takes jobs only once claimed by its console code
-  (home1 and home2 are pinned, so they have no owner key until claimed).
+- Private CI on home1 and home2 waits for them to be claimed by their
+  console codes (pinned boxes have no owner key). They run the CI module and
+  build their runner images themselves (ci.md, Runner images).
 - Joined boxes' own service origins: registration expects two labels under
   a box domain, which the free plan's certificate does not cover, and
   nothing makes their tunnels yet (internal/control-plane.md).

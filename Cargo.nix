@@ -4059,6 +4059,10 @@ rec {
             packageId = "commonty-ci-client";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];

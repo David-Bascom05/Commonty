@@ -98,8 +98,10 @@ fn write_owner(record: &serde_json::Value) -> Result<(), String> {
 }
 
 /// Where the CI executor reads this box's own key, its target for jobs
-/// (core/ci/executor, adapter.rs, load_config)
-pub const CI_TARGET: &str = "/var/lib/commonty-ci-private/target-key";
+/// (core/ci/executor, adapter.rs, load_config): beside the ready images,
+/// readable by the CI user its attempts run as
+pub const CI_INSTALLED: &str = "/var/lib/commonty-ci-installed";
+pub const CI_TARGET: &str = "/var/lib/commonty-ci-installed/target-key";
 
 pub fn write_target(key: &SigningKey) {
     if Path::new(CI_TARGET).parent().is_some_and(|d| d.is_dir()) {

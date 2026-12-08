@@ -54,14 +54,66 @@ pub struct Config {
     pub executable: PathBuf,
     /// Service account subject to the installed egress firewall.
     pub user: String,
+    /// What the box adds at run time, readable by the CI user: its own key
+    /// (`target-key`, written by the control agent) and the images it has
+    /// made ready (`images.json`, see `Catalog`)
+    #[serde(default)]
+    pub installed_dir: Option<PathBuf>,
 }
 
-/// The installed settings, with the box's own key as the target when the
-/// control agent wrote it (`target-key` beside the owner record): the key is
-/// made on the box at its first start, so no image can carry it
+/// Where a ready image came from: built on this box from the release's
+/// signed revision, or (once the OS release is on Commonty) fetched from a
+/// release, pinned by its hash. Either way the image is named by its SHA-256
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+pub enum Source {
+    Built { revision: String, attribute: String },
+    Release { tag: String, file: String },
+}
+
+/// One ready image in `images.json`, by the SHA-256 of its file
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ready {
+    pub name: String,
+    pub path: PathBuf,
+    pub os: commonty_ci_client::Os,
+    pub architecture: commonty_ci_client::Architecture,
+    pub virtual_size: u64,
+    pub source: Source,
+}
+
+pub type Catalog = std::collections::BTreeMap<String, Ready>;
+
+/// The images a box has made ready, as the agent and executor read them;
+/// an entry whose name is not a SHA-256 is never taken
+pub fn ready_images(dir: &Path) -> Catalog {
+    std::fs::read(dir.join("images.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Catalog>(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(hash, r)| reference(hash) && r.path.is_absolute())
+        .collect()
+}
+
+/// The installed settings, with what the box added at run time: the images
+/// it has made ready, and its own key as the target once the control agent
+/// wrote it (the key is made on the box at its first start, so no release
+/// can carry it)
 pub fn load_config(path: &Path) -> Result<Config, String> {
     let mut config: Config = read_json(path)?;
-    if let Ok(text) = std::fs::read_to_string(config.private_dir.join("target-key")) {
+    let Some(dir) = config.installed_dir.clone() else { return Ok(config) };
+    for (hash, r) in ready_images(&dir) {
+        config.installed.images.entry(hash).or_insert(crate::vm::Image {
+            path: r.path,
+            os: r.os,
+            architecture: r.architecture,
+            firmware: None,
+            virtual_size: r.virtual_size,
+        });
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("target-key")) {
         let key = text.trim();
         if !reference(key) {
             return Err("the box's target key does not read".into());
@@ -476,4 +528,32 @@ pub fn owner_still_current(config: &Config, id: &str, box_epoch: u64) -> Result<
         return Err("the box's owner changed since this job was staged".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod installed_tests {
+    use super::*;
+
+    #[test]
+    fn ready_images_and_target_come_from_the_installed_dir() {
+        let dir = std::env::temp_dir().join(format!("ci-installed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = "a".repeat(64);
+        let catalog = serde_json::json!({
+            good.clone(): {"name": "commonty", "path": "/nix/store/x/disk.qcow2", "os": "Linux",
+                "architecture": "X86_64", "virtual_size": 12,
+                "source": {"built": {"revision": "r", "attribute": "checks.x.ci-image-commonty"}}},
+            "not-a-hash": {"name": "bad", "path": "/x", "os": "Linux", "architecture": "X86_64",
+                "virtual_size": 1, "source": {"release": {"tag": "v1", "file": "f"}}},
+            "b".repeat(64): {"name": "relative", "path": "x.qcow2", "os": "Linux", "architecture": "X86_64",
+                "virtual_size": 1, "source": {"release": {"tag": "v1", "file": "f"}}},
+        });
+        std::fs::write(dir.join("images.json"), catalog.to_string()).unwrap();
+        let ready = ready_images(&dir);
+        assert_eq!(ready.keys().collect::<Vec<_>>(), vec![&good]);
+        assert_eq!(ready[&good].source, Source::Built { revision: "r".into(), attribute: "checks.x.ci-image-commonty".into() });
+        // no catalog: nothing ready, never an error
+        assert!(ready_images(&dir.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

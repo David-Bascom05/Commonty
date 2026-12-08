@@ -1183,6 +1183,7 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-keystore",
  "commonty-ci-client",
+ "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-git",
  "commonty-mail",

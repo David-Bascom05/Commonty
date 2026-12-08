@@ -32,7 +32,10 @@ let
   settings = pkgs.writeText "commonty-control.json" (builtins.toJSON installed);
   contracts = pkgs.writeText "commonty-control-contracts.json" (builtins.toJSON cfg.contracts);
   has = adapter: builtins.any (c: c.adapter == adapter) cfg.contracts;
-  jobCaps = (config.commonty.storage.enable or false) || has "Ci";
+  # the box runs CI jobs: public ones it is placed, or private ones its
+  # owner sends (docs/design/ci.md)
+  ciOn = has "Ci" || (config.commonty.ci.enable or false);
+  jobCaps = (config.commonty.storage.enable or false) || ciOn;
   unit =
     adapter:
     {
@@ -287,9 +290,10 @@ in
               cfg.stateDir
             ]
             ++ lib.optional (config.commonty.storage.enable or false) config.commonty.storage.dataDir
-            ++ lib.optionals (has "Ci") [
+            ++ lib.optionals ciOn [
               (lib.attrByPath [ "commonty" "ci" "stateDir" ] "/var/lib/commonty-ci" config)
               (lib.attrByPath [ "commonty" "ci" "privateDir" ] "/var/lib/commonty-ci-private" config)
+              (lib.attrByPath [ "commonty" "ci" "images" "installedDir" ] "/var/lib/commonty-ci-installed" config)
               "/run/commonty-ci"
             ];
             PrivateTmp = true;

@@ -506,6 +506,8 @@ in
   # the same job in the Ubuntu image
   ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
   # the runner images, built
+  # the self-test guest (the ci-vm test's), as a box builds it
+  ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;
