@@ -647,15 +647,19 @@ pub fn cargo_index(all: &[Package], name: &str, served: &dyn Fn(&File) -> bool) 
     Some(vs.iter().map(|p| format!("{}\n", p.meta)).collect())
 }
 
-/// Where the sparse index keeps a crate's file.
-pub fn cargo_index_path(name: &str) -> String {
+/// Where the sparse index keeps a crate's file; none for a name a crate
+/// cannot have (a request's name is anyone's: never sliced unchecked).
+pub fn cargo_index_path(name: &str) -> Option<String> {
+    if !name_ok("cargo", name) {
+        return None;
+    }
     let n = name.to_ascii_lowercase();
-    match n.len() {
+    Some(match n.len() {
         1 => format!("1/{n}"),
         2 => format!("2/{n}"),
-        3 => format!("3/{}/{n}", &n[..1]),
-        _ => format!("{}/{}/{n}", &n[..2], &n[2..4]),
-    }
+        3 => format!("3/{}/{n}", n.get(..1)?),
+        _ => format!("{}/{}/{n}", n.get(..2)?, n.get(2..4)?),
+    })
 }
 
 /// An image's manifest by tag or digest: its media type and bytes.
@@ -710,11 +714,56 @@ mod tests {
         assert!(name_ok("cargo", "my_tool") && !name_ok("cargo", "1tool"));
         assert_eq!(pypi_normal("My.Tool__x"), "my-tool-x");
         assert!(version_ok("npm", "1.0.0-rc.1") && !version_ok("npm", "../1"));
-        assert_eq!(cargo_index_path("a"), "1/a");
-        assert_eq!(cargo_index_path("abc"), "3/a/abc");
-        assert_eq!(cargo_index_path("Serde"), "se/rd/serde");
+        assert_eq!(cargo_index_path("a").as_deref(), Some("1/a"));
+        assert_eq!(cargo_index_path("abc").as_deref(), Some("3/a/abc"));
+        assert_eq!(cargo_index_path("Serde").as_deref(), Some("se/rd/serde"));
+        assert_eq!(cargo_index_path("é"), None);
+        assert_eq!(cargo_index_path("aé"), None);
+        assert_eq!(cargo_index_path(""), None);
         assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
         assert!(manifest_type_ok("application/vnd.oci.image.manifest.v1+json") && !manifest_type_ok("text/html"));
         assert_eq!(rfc3339(1_796_674_758), "2026-12-07T20:19:18Z");
+    }
+
+    // whatever a request names, the registries' parsing never panics: every
+    // check and lookup a box runs on a request's names, versions and paths
+    #[test]
+    fn requests_never_panic() {
+        let pieces = ["a", "Z", "0", "-", "_", ".", "/", "@", "é", "ß", "日", "😀", "\u{0}", "%", "~", "+", "!", ":", "sha256:", " ", "\u{301}", "..", "a/b"];
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let file = File { name: "x.tgz".into(), oid: "0".repeat(64), size: 1 };
+        let mut all = Vec::new();
+        for kind in ["npm", "pypi", "cargo", "oci"] {
+            all.push(Package {
+                owner: [0; 32], repo: "r".into(), kind: kind.into(), name: "a".into(), version: "1.0.0".into(), files: vec![file.clone()],
+                meta: json!({ "manifests": [{ "mediaType": "application/json", "body": "{}", "digest": "sha256:0" }] }),
+                published: 1, seq: 1, deleted: false,
+            });
+        }
+        for _ in 0..20_000 {
+            let len = (next() % 9) as usize;
+            let s: String = (0..len).map(|_| pieces[(next() % pieces.len() as u64) as usize]).collect();
+            for kind in ["npm", "pypi", "cargo", "oci", "other"] {
+                let _ = name_ok(kind, &s);
+                let _ = version_ok(kind, &s);
+            }
+            let _ = manifest_type_ok(&s);
+            let _ = file_name_ok(&s);
+            let _ = pypi_normal(&s);
+            let _ = cargo_index_path(&s);
+            let _ = npm_packument(&all, &s, &|_| Some(String::new()));
+            let _ = pypi_project(&all, &s, &|_| Some(String::new()));
+            let _ = cargo_index(&all, &s, &|_| true);
+            let _ = oci_manifest(&all, "a", &s);
+            let _ = oci_manifest(&all, &s, "1.0.0");
+            let _ = oci_blob(&all, &s, &s);
+            let _ = rfc3339(next());
+        }
     }
 }

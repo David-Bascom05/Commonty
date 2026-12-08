@@ -211,7 +211,7 @@ async fn cargo_config(State(app): State<App>, Path((o, r)): Path<(String, String
 async fn cargo_index(State(app): State<App>, Path((o, r, path)): Path<(String, String, String)>) -> Response {
     let Some(e) = entry(&app, &o, &r) else { return missing() };
     let name = path.rsplit('/').next().unwrap_or_default();
-    if name.is_empty() || packages::cargo_index_path(name) != path.to_ascii_lowercase() {
+    if packages::cargo_index_path(name).is_none_or(|p| p != path.to_ascii_lowercase()) {
         return missing();
     }
     match packages::cargo_index(&e.packages, name, &|f| e.lfs.contains_key(&f.oid)) {
