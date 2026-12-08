@@ -205,21 +205,45 @@ fn check_records_from_assigned_runs() {
     changed.conclusion = Conclusion::Success;
     assert!(checks::store(&mut c, "tool", &changed, &fresh).is_err());
     assert_eq!(checks::list(&mut c, "tool").unwrap(), vec![good.clone()]);
-    let machines = std::collections::BTreeMap::from([(hex(home1.verifying_key().as_bytes()), "ann".to_string())]);
-    let read = checks::required(&mut c, "tool", "ann/tool", &commit, "sam", &machines, true).unwrap();
+    // who owns a runner is the controller's signed statement, asked by the
+    // device and kept beside the checks; ann (the owner) owns home1, sam not
+    let controller = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
+    let (ann, sam) = (hex(&[1; 32]), hex(&[2; 32]));
+    checks::pin_controller(&hex(controller.verifying_key().as_bytes()), "fleet");
+    let signer = controller.clone();
+    let ann_c = ann.clone();
+    checks::set_asker(Box::new(move |runner: &str, author: &str| {
+        use ed25519_dalek::Signer;
+        let mut o = commonty_ci_workflow::checks::Ownership {
+            fleet: "fleet".into(), runner: runner.into(), author: author.into(),
+            owned: author == ann_c, at: 10, signature: String::new(),
+        };
+        o.signature = hex(&signer.sign(&o.bytes()).to_bytes());
+        Ok(o)
+    }));
+    // before anything was asked: the rule is not met (fails closed)
+    let unknown = checks::required(&mut c, "tool", "ann/tool", &commit, &sam, true).unwrap();
+    assert!(!unknown[0].passed && unknown[0].authors_machine);
+    assert_eq!(checks::ask_owners(&mut c, "tool", &commit, &sam).unwrap(), 1);
+    assert_eq!(checks::ask_owners(&mut c, "tool", &commit, &sam).unwrap(), 0, "kept, not asked again");
+    checks::ask_owners(&mut c, "tool", &commit, &ann).unwrap();
+    let read = checks::required(&mut c, "tool", "ann/tool", &commit, &sam, true).unwrap();
     assert_eq!(read.len(), 1);
     assert!(read[0].passed && !read[0].authors_machine && read[0].name == "test");
     // when the rule wants checks off the author's machines, the author's own box does not count
-    let own = checks::required(&mut c, "tool", "ann/tool", &commit, "ann", &machines, true).unwrap();
+    let own = checks::required(&mut c, "tool", "ann/tool", &commit, &ann, true).unwrap();
     assert!(!own[0].passed);
     // what branch protection's required checks read, on the device and on a
-    // box alike: the held check of the commit, passed; the runner's owner
-    // unknown, so a rule wanting another's machine is never met by it
+    // box alike: the held check of the commit, passed; outside a pull
+    // request no author, so the runner counts as the author's
     let signers = c.signers();
     let held = checks::Held::from_area(commonty_git::repo::area(&mut c, "tool", false).as_mut(), &signers, "ann/tool".into());
     assert_eq!(held.checks, vec![good]);
-    let runs = held.runs(&commit);
+    let runs = held.runs(&commit, None);
     assert_eq!(runs.len(), 1);
     assert!(runs[0].passed && runs[0].authors_machine && runs[0].name == b"test" && runs[0].workflow == b".commonty/workflows/ci.yml");
-    assert!(held.runs(&"0".repeat(40)).is_empty());
+    // for sam's pull request, the kept statement says home1 is not his
+    assert!(!held.runs(&commit, Some(&sam))[0].authors_machine);
+    assert!(held.runs(&commit, Some(&ann))[0].authors_machine);
+    assert!(held.runs(&"0".repeat(40), None).is_empty());
 }

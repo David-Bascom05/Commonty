@@ -392,9 +392,15 @@ Decided 2026-12-07 (David):
   cannot bring its own workflow to stand for a required one
   (`protect::judged_runs`); every run of a required name must pass;
   `commonty git checks <repo> <commit>` shows them and what the required
-  checks read. Who owns each runner is not recorded yet, so a rule asking
-  for a machine the author doesn't own is not met by any check (fails
-  closed).
+  checks read. Who owns each runner is never recorded (accounts.md,
+  Ownership and moderation): for a pull request, the author's device asks
+  the controller "is runner B owned by author X" (`runner-owner`), which
+  answers from the keyed tag beside the box, signed, keeping nothing and
+  saying that one fact; the device keeps the statement beside the checks
+  (`owners/`), and every reader verifies it against the fleet's pinned
+  controller key. A runner with no statement, or one older than the run, is
+  taken as the author's, so the rule "a machine the author doesn't own"
+  fails closed. A requester asks at most 120 such questions an hour.
 - Required-check provenance: a per-rule setting, "checks must run on a
   machine the pull request's author doesn't own". Off by default: many
   setups have only the author's own machines.

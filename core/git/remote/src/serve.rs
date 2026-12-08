@@ -159,7 +159,7 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 }))
                 .collect();
             let counted: Vec<Value> = held
-                .runs(&commit)
+                .runs(&commit, None)
                 .into_iter()
                 .map(|r| json!({ "workflow": String::from_utf8_lossy(&r.workflow), "name": String::from_utf8_lossy(&r.name), "passed": r.passed }))
                 .collect();

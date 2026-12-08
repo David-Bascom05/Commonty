@@ -8,7 +8,12 @@ use std::sync::Arc;
 fn config() -> Result<Config, String> {
     let path = std::env::var("COMMONTY_GIT_BOX_CONFIG").unwrap_or_else(|_| "/etc/commonty-git/box.json".into());
     let b = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    serde_json::from_slice(&b).map_err(|e| format!("{path}: {e}"))
+    let config: Config = serde_json::from_slice(&b).map_err(|e| format!("{path}: {e}"))?;
+    // who owns a check's runner: the controller's statements, under its key
+    if let (Some(key), Some(fleet)) = (&config.control_key, &config.users_owner) {
+        commonty_git::checks::pin_controller(key, fleet);
+    }
+    Ok(config)
 }
 
 fn run(what: &str) -> Result<(), String> {

@@ -378,8 +378,11 @@ pub fn pull_of(
         .find(|t| t.number == number && t.kind == Kind::Pull)
         .and_then(|t| t.revisions.last())
         .map(|r| crate::record::hex(&r.head));
+    // who opened the pull request: its checks count under the rule "a
+    // machine the author doesn't own" by the controller's statements
+    let author = fold.threads.iter().find(|t| t.number == number && t.kind == Kind::Pull).map(|t| crate::record::hex(&t.author));
     let runs = match &head {
-        Some(head) => judged_runs(git, &|c| checks.runs(c), head, merged, base_tip),
+        Some(head) => judged_runs(git, &|c| checks.runs(c, author.as_deref()), head, merged, base_tip),
         None => vec![],
     };
     pull_facts(fold, acc, number, owner, up_to_date, method, stacked, runs)

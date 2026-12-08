@@ -8,10 +8,92 @@
 use crate::record::{hex, id_of};
 use crate::repo::{area, locate, Fresh};
 use crate::storage::Storage;
-use commonty_ci_workflow::checks::{for_commit, Check, Counted};
+use commonty_ci_workflow::checks::{for_commit, owners, Check, Counted, Ownership};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 const MOST_CHECKS: usize = 16_384;
+const MOST_OWNERS: usize = 4096;
+
+/// The fleet's controller key and fleet, pinned by the process at start (the
+/// app from fleet.json, the box from its configuration): statements of who
+/// owns a runner verify only against these. Unset, none verifies, and the
+/// rule "a machine the author doesn't own" is never met (fails closed).
+static PINS: OnceLock<(String, String)> = OnceLock::new();
+pub fn pin_controller(controller: &str, fleet: &str) {
+    let _ = PINS.set((controller.to_string(), fleet.to_string()));
+}
+
+/// How the device asks the controller "does this author own this runner"
+/// (the app sets it: core/control/worker, runner-owner). The box never asks.
+type Asker = dyn Fn(&str, &str) -> Result<Ownership, String> + Send + Sync;
+static ASK: OnceLock<Box<Asker>> = OnceLock::new();
+pub fn set_asker(ask: Box<Asker>) {
+    let _ = ASK.set(ask);
+}
+
+/// The controller's statements about the runners of `commit`'s checks and
+/// `author` (account hex), asked by the device where none newer than the
+/// run is kept, and kept beside the checks (`owners/`) for the box and
+/// other readers: each verifies against the pinned controller key wherever
+/// it is read.
+pub fn ask_owners(c: &mut dyn Storage, repo: &str, commit: &str, author: &str) -> Result<usize, String> {
+    let (Some(ask), Some((controller, fleet))) = (ASK.get(), PINS.get()) else { return Ok(0) };
+    let (meta, public) = locate(c, repo);
+    meta.ok_or("no such repository")?;
+    let held = list(c, repo)?;
+    let kept = owners(&list_owners(c, repo), controller, fleet, author);
+    let mut new = Vec::new();
+    let runners: BTreeSet<(String, u64)> = held.iter()
+        .filter(|k| k.assignment.commit == commit)
+        .map(|k| (k.assignment.runner.clone(), k.assignment.issued))
+        .collect();
+    for (runner, issued) in runners {
+        if kept.get(&runner).is_some_and(|(_, at)| *at >= issued) {
+            continue;
+        }
+        let o = ask(&runner, author)?;
+        if o.runner != runner || o.author != author || !o.verify(controller, fleet) {
+            return Err("the controller's answer about a runner does not verify".into());
+        }
+        let b = serde_json::to_vec(&o).map_err(|e| e.to_string())?;
+        new.push((format!("owners/{}", hex(&id_of(&b))), b));
+    }
+    if new.is_empty() {
+        return Ok(0);
+    }
+    let n = new.len();
+    let mut a = area(c, repo, public);
+    a.put_all(None, &new)?;
+    a.done()?;
+    Ok(n)
+}
+
+fn list_owners(c: &mut dyn Storage, repo: &str) -> Vec<Ownership> {
+    let (_, public) = locate(c, repo);
+    let mut a = area(c, repo, public);
+    read_owners(a.as_mut())
+}
+
+fn read_owners(a: &mut dyn crate::area::Area) -> Vec<Ownership> {
+    a.names("owners")
+        .into_iter()
+        .take(MOST_OWNERS)
+        .filter_map(|n| {
+            let b = a.get(&format!("owners/{n}")).ok()?;
+            (hex(&id_of(&b)) == n).then_some(())?;
+            serde_json::from_slice::<Ownership>(&b).ok()
+        })
+        .collect()
+}
+
+/// For `author`, each runner's owner as the pinned controller said
+fn verified(statements: &[Ownership], author: &str) -> BTreeMap<String, (bool, u64)> {
+    match PINS.get() {
+        Some((controller, fleet)) => owners(statements, controller, fleet, author),
+        None => BTreeMap::new(),
+    }
+}
 
 fn key_of(h: &str) -> Option<[u8; 32]> {
     if h.len() != 64 {
@@ -72,20 +154,21 @@ pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Check>, String> {
     Ok(out)
 }
 
-/// What branch protection's required checks read for one commit. `machines`:
-/// runner key -> the account owning it, as the fleet's records say.
+/// What branch protection's required checks read for one commit, for a pull
+/// request by `author` (account hex): who owns each runner is the
+/// controller's signed statements kept beside the checks.
 pub fn required(
     c: &mut dyn Storage,
     repo: &str,
     full_name: &str,
     commit: &str,
     author: &str,
-    machines: &BTreeMap<String, String>,
     elsewhere: bool,
 ) -> Result<Vec<Counted>, String> {
     let all = list(c, repo)?;
     let assigners: BTreeSet<String> = all.iter().map(|k| k.assignment.assigner.clone()).collect();
-    Ok(for_commit(&all, full_name, commit, author, &assigners, machines, elsewhere))
+    let said = verified(&list_owners(c, repo), author);
+    Ok(for_commit(&all, full_name, commit, author, &assigners, &said, elsewhere))
 }
 
 /// The checks a repository holds, as branch protection reads them (git.md,
@@ -96,11 +179,13 @@ pub struct Held {
     pub assigners: BTreeSet<String>,
     /// owner/name
     pub repository: String,
+    /// the controller's statements of who owns which runner (`owners/`)
+    pub owners: Vec<Ownership>,
 }
 
 impl Held {
     pub fn none() -> Held {
-        Held { checks: vec![], assigners: BTreeSet::new(), repository: String::new() }
+        Held { checks: vec![], assigners: BTreeSet::new(), repository: String::new(), owners: vec![] }
     }
 
     /// From the repository's records (`checks/`), against the owner's signers
@@ -118,21 +203,25 @@ impl Held {
             }
         }
         let assigners = checks.iter().map(|k| k.assignment.assigner.clone()).collect();
-        Held { checks, assigners, repository }
+        let owners = read_owners(area);
+        Held { checks, assigners, repository, owners }
     }
 
-    /// What a required check reads for one commit: the newest held run of
-    /// each (workflow, name). Who owns each runner is not known here, so a
-    /// rule asking for a machine the author doesn't own is never met by one
-    /// (fails closed).
-    pub fn runs(&self, commit: &str) -> Vec<commonty_git_core::protect::CheckRun> {
-        for_commit(&self.checks, &self.repository, commit, "", &self.assigners, &BTreeMap::new(), false)
+    /// What a required check reads for one commit of a pull request by
+    /// `author` (account hex; None outside a pull request): the newest held
+    /// run of each (workflow, name), and whether it ran on the author's
+    /// machine, as the pinned controller's statements say. A runner with no
+    /// statement, or one older than the run, counts as the author's (the
+    /// rule "a machine the author doesn't own" fails closed).
+    pub fn runs(&self, commit: &str, author: Option<&str>) -> Vec<commonty_git_core::protect::CheckRun> {
+        let said = author.map(|a| verified(&self.owners, a)).unwrap_or_default();
+        for_commit(&self.checks, &self.repository, commit, author.unwrap_or(""), &self.assigners, &said, false)
             .into_iter()
             .map(|c| commonty_git_core::protect::CheckRun {
                 name: c.name.into_bytes(),
                 workflow: c.workflow.into_bytes(),
                 passed: c.passed,
-                authors_machine: true,
+                authors_machine: c.authors_machine,
             })
             .collect()
     }

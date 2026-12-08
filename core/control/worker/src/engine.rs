@@ -74,6 +74,9 @@ pub struct Engine {
     /// spent tickets until they expire (ticket.rs)
     #[serde(default)]
     pub tickets: crate::ticket::Tickets,
+    /// runner-owner questions per requester in the current hour
+    #[serde(default)]
+    pub owner_asks: BTreeMap<String, (u64, u32)>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,6 +151,7 @@ impl Engine {
             admin_floor: BTreeMap::new(),
             admin_log: Vec::new(),
             tickets: BTreeMap::new(),
+            owner_asks: BTreeMap::new(),
         })
     }
     pub fn transaction<T>(
@@ -484,6 +488,40 @@ impl Engine {
                             "placed": engine.state.assignments.values()
                                 .filter(|a| a.desired && node.is_some_and(|n| n.id == a.box_id)).count(),
                         })).map_err(|e| e.to_string())?
+                    }
+                    // "is this runner owned by this author": a member's device
+                    // or a fleet box asks; the answer is signed and computed
+                    // from the keyed tag, nothing kept (ownership.rs)
+                    "runner-owner" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let member = accounts.signin.accounts.iter().any(|w| commonty_accounts_core::signin::speaks(w, &device)
+                            && accounts.access(&w.account, Purpose::ReadExisting, now));
+                        let a_box = engine.state.nodes.values().any(|n| n.key == req.subject) || engine.fleet.participating(&req.subject);
+                        if !member && !a_box {
+                            return Err(refuse(403, "not-member", "only members' devices and the fleet's boxes ask this"));
+                        }
+                        let hour = now / 3600;
+                        let asked = engine.owner_asks.entry(req.subject.clone()).or_insert((hour, 0));
+                        if asked.0 != hour { *asked = (hour, 0); }
+                        if asked.1 >= crate::ownership::PER_HOUR {
+                            return Err(refuse(429, "owner-asks", "too many questions this hour"));
+                        }
+                        asked.1 += 1;
+                        let ask: crate::ownership::Ask = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
+                        authority::key(&ask.runner)?;
+                        let author = authority::key(&ask.author)?;
+                        let owned = match engine.fleet.boxes.get(&ask.runner) {
+                            Some(j) => tagger(signer).tag(&ask.runner, &author) == j.owner_tag,
+                            // a pinned box nobody claimed yet is the fleet owner's
+                            None => engine.pinned.contains(&ask.runner) && accounts.names.owner == author,
+                        };
+                        let mut st = crate::ownership::Statement {
+                            fleet: config.fleet.clone(), runner: ask.runner, author: ask.author, owned, at: now, signature: String::new(),
+                        };
+                        st.signature = hex::encode(signer.sign(&st.bytes()).to_bytes());
+                        serde_json::to_string(&st).map_err(|e| e.to_string())?
                     }
                     // a box offers the claim ticket its install stick carried
                     "ticket-offer" => {
@@ -939,6 +977,7 @@ impl Engine {
         // spent and waiting tickets go once they expire: an expired one adds
         // nothing however often it is offered
         self.tickets.retain(|_, p| p.expires > now);
+        self.owner_asks.retain(|_, (h, _)| *h == now / 3600);
         // a box's jobs mail is its ownership's: gone when the box leaves or
         // is added again (a new ownership has a new mailbox)
         let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()

@@ -22,6 +22,7 @@ pub mod fleet;
 pub mod jobs;
 pub mod oidc;
 pub mod owner;
+pub mod ownership;
 pub mod quota;
 pub mod receiver;
 pub mod resources;

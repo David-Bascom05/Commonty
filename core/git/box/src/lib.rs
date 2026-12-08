@@ -41,6 +41,10 @@ pub struct Config {
     // the site's page and files: site/git.html is the page, the rest under /_/
     #[serde(default)]
     pub site: Option<PathBuf>,
+    // the controller's key (fleet.json controlKey): statements of who owns a
+    // check's runner verify only against it (commonty_git::checks)
+    #[serde(default)]
+    pub control_key: Option<String>,
 }
 
 fn default_url() -> String {
