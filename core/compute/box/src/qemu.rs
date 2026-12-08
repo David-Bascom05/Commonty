@@ -184,7 +184,9 @@ impl Installed {
         // disk mounted at /home, the guest agent; read-only
         cmd.arg("-drive").arg(format!("file={},format=raw,if=virtio,readonly=on", safe(&d.seed())?));
         // QEMU's user-mode network: outward only, every connection a socket
-        // of the service's user under the egress firewall; nothing forwarded in
+        // of the computer's user under the egress firewall; nothing forwarded
+        // in. Its DNS relay would ask the box's resolvers (loopback or the
+        // LAN, both refused), so the seed gives the guest public resolvers
         cmd.args(["-nic", "user,model=virtio-net-pci,restrict=off,ipv6=off"]);
         // the box reaches the guest's SSH over this VM's own vsock daemon
         // (sshd on AF_VSOCK in the guest), never over a port
