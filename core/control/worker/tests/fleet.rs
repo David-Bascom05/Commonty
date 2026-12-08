@@ -352,6 +352,34 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
 }
 
 #[test]
+fn a_box_claimed_by_its_code_is_then_read_with_the_owner_proof_as_the_app_does() {
+    // the app's order (app/tauri/src/control.rs, claim_box then joined_box):
+    // pair-lookup, pair-claim, then box-status through the owner proof
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 71, &signer);
+    let (code, _) = engine.fleet.code_for(&hexkey(72), "src-72", "net-r", now(), &[72; 8]).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let found: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(4), "pair-lookup",
+        json!({ "account": hex::encode(w.ravi), "code": code }).to_string(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(found["box_key"], hexkey(72));
+    let keys: Vec<ownership::AdminKey> = serde_json::from_value(found["admin_keys"].clone()).unwrap();
+    let admins = ownership::current_admin_keys(&keys, &st, &w.fleet);
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(72)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(72), owner_key: hexkey(60 + 72), sealed: ownership::seal(&record, &admins).unwrap(), record };
+    ask(&mut engine, &signer, &key(4), "pair-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 72), "box-status",
+        serde_json::to_string(&hexkey(72)).unwrap(), &w).unwrap()).unwrap();
+    assert_eq!(status["lifecycle"], "Active");
+    // without the proof (an app from before it, 0.7), the claim still stands
+    // but the status is refused
+    assert!(ask(&mut engine, &signer, &key(60 + 72), "box-status", serde_json::to_string(&hexkey(72)).unwrap(),
+        Some((&st, count)), &w.fleet).is_err());
+}
+
+#[test]
 fn a_box_that_leaves_loses_its_tunnel_and_its_name() {
     use commonty_control_worker::enrollment::{stale_box_resources, tunnel_keep};
     let w = world();
