@@ -109,6 +109,7 @@ objc2-foundation = { version = "0.3", features = [
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
 
 [dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon", "test"] }
 # test release keys, made in each test: the real key stays offline
 minisign = "0.7"

@@ -10,7 +10,16 @@ use commonty_photos_store::{library::Upload, Blobs, Photos};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+// the hidden folder stays open this long after the device's own check, and
+// closes when the device locks
+const HIDDEN_OPEN: u64 = 300;
+fn hidden_until() -> &'static Mutex<HashMap<PathBuf, u64>> {
+    static H: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
 
 // the open library per device directory, dropped when the device locks
 fn open() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<Photos>>>> {
@@ -21,6 +30,7 @@ fn open() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<Photos>>>> {
 /// Forget the open library (the device locked).
 pub(crate) fn forget(device: &Device) {
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
 struct Store<'a>(&'a Device);
@@ -79,9 +89,39 @@ fn entry(e: &index::Entry) -> Value {
 }
 
 impl Device {
+    /// Every Photos call first: refused while the device is locked.
+    pub(crate) fn photos_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
+
+    fn hidden_open(&self) -> bool {
+        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|t| crate::device::now() < *t)
+    }
+
+    /// The device's own check (its PIN, the phone's fingerprint or face),
+    /// then the hidden folder is open for HIDDEN_OPEN.
+    pub(crate) fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
+        self.photos_unlocked()?;
+        self.ask_again(pin)?;
+        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), crate::device::now() + HIDDEN_OPEN);
+        Ok(json!({ "ok": true, "for": HIDDEN_OPEN }))
+    }
+
+    /// Files the person picked, added to the library.
+    pub(crate) fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let mut lib = p.lock().unwrap_or_else(|e| e.into_inner());
+        let ups = files.into_iter().map(|(name, bytes, modified)| Upload { name, bytes, from: Some("added".into()), modified }).collect();
+        let added = lib.add(&Store(self), ups, crate::device::now() as i64)?;
+        Ok(json!(added.iter().map(|a| match a {
+            commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
+            commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
+        }).collect::<Vec<_>>()))
+    }
+
     /// The window's Photos requests. Hidden photos ask the device's own
     /// check first (photos.md, Browsing), as the window cannot.
     pub fn photos(&self, action: &Value) -> Result<Value, String> {
+        self.photos_unlocked()?;
         let p = photos(self)?;
         let b = Store(self);
         let what = action["do"].as_str().ok_or("say what to do")?;
@@ -91,6 +131,10 @@ impl Device {
             return Ok(json!({ "ok": true }));
         }
         let mut lib = p.lock().unwrap_or_else(|e| e.into_inner());
+        if action["view"].as_str() == Some("hidden") && !self.hidden_open() { return Err("open Hidden first".into()); }
+        if let Ok(i) = id(action) {
+            if lib.library().get(&i).is_some_and(|x| x.hidden) && !self.hidden_open() { return Err("open Hidden first".into()); }
+        }
         match what {
             "summary" => Ok(json!(lib.summary(view(action)?).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
             "month" => {
@@ -142,24 +186,6 @@ impl Device {
             }
             "albums" => Ok(json!(lib.library().albums.iter().map(|(k, a)| json!({ "id": k, "name": a.name, "count": a.items.len(),
                 "cover": a.items.first().map(hex::encode), "items": a.items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
-            "add" => {
-                // files the person chose in the system's dialog or dropped
-                let paths: Vec<PathBuf> = action["paths"].as_array().ok_or("say which files")?.iter()
-                    .filter_map(|p| p.as_str().map(PathBuf::from)).collect();
-                let mut ups = Vec::new();
-                for path in paths {
-                    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-                    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()
-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    ups.push(Upload { name, bytes, from: Some("added".into()), modified });
-                }
-                let added = lib.add(&b, ups, crate::device::now() as i64)?;
-                Ok(json!(added.iter().map(|a| match a {
-                    commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
-                    commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
-                }).collect::<Vec<_>>()))
-            }
             _ => Err("not a Photos request".into()),
         }
     }
@@ -169,8 +195,10 @@ impl Device {
         let mut parts = path.trim_start_matches('/').splitn(2, '/');
         let size = match parts.next() { Some("g") => Size::Grid, Some("g2") => Size::Grid2x, Some("s") => Size::Screen, _ => return Err("no such picture".into()) };
         let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such picture")?;
+        self.photos_unlocked()?;
         let p = photos(self)?;
         let lib = p.lock().unwrap_or_else(|e| e.into_inner());
+        if lib.library().get(&i).is_some_and(|x| x.hidden) && !self.hidden_open() { return Err("open Hidden first".into()); }
         lib.image(&Store(self), size, &i)
     }
 }

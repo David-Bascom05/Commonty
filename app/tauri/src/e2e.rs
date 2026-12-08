@@ -434,3 +434,52 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     kiosk.save_locked("recovery-upload.txt", b"local only").unwrap();
     assert!(kiosk.view("recovery-upload.txt").is_err());
 }
+
+// Photos in the app (photos.rs): files come only from the person's own pick,
+// nothing answers while locked, and the hidden folder asks the device again
+#[test]
+fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+
+    // a picture the person picked (the dialog stands aside in a test)
+    let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&img).unwrap();
+    let added = laptop.photos_add(vec![("beach.jpg".into(), jpeg, 1_700_000_000)]).unwrap();
+    let id = added[0]["id"].as_str().expect("added").to_string();
+    assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
+    assert!(laptop.photo_bytes(&format!("/g/{id}")).unwrap().starts_with(&[0xff, 0xd8]));
+    // the window cannot name a file to read
+    assert!(laptop.photos(&serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
+
+    // hidden: kept from the window until the device's own check
+    laptop.photos(&serde_json::json!({ "do": "hide", "id": id, "on": true })).unwrap();
+    assert!(laptop.photos(&serde_json::json!({ "do": "details", "id": id })).is_err());
+    assert!(laptop.photos(&serde_json::json!({ "do": "summary", "view": "hidden" })).is_err());
+    assert!(laptop.photo_bytes(&format!("/s/{id}")).is_err());
+    assert!(laptop.photos_open_hidden(&Some(Zeroizing::new("000000".into()))).is_err());
+    laptop.photos_open_hidden(&pin()).unwrap();
+    assert!(laptop.photos(&serde_json::json!({ "do": "details", "id": id })).is_ok());
+    assert!(laptop.photo_bytes(&format!("/s/{id}")).is_ok());
+
+    // locked: nothing, and the hidden folder closed with it
+    laptop.lock(Why::Asked);
+    assert!(laptop.photos(&serde_json::json!({ "do": "summary" })).is_err());
+    assert!(laptop.photo_bytes(&format!("/g/{id}")).is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    assert!(laptop.photos(&serde_json::json!({ "do": "details", "id": id })).is_err());
+}
