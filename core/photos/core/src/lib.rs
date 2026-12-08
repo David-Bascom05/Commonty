@@ -6,3 +6,4 @@ pub mod index;
 pub mod kept;
 pub mod library;
 pub mod recipe;
+pub mod takeout;
