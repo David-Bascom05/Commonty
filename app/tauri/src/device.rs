@@ -346,6 +346,8 @@ impl Device {
         if crate::org::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
         }
+        // Photos' weekly freeing pass, with storage just taken (photos.rs)
+        self.photos_weekly();
     }
 
     /// Work on the network with the client, without holding the state while

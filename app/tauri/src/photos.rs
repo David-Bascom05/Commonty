@@ -128,6 +128,20 @@ impl Device {
         Ok(json!({ "ok": true, "for": HIDDEN_OPEN }))
     }
 
+    /// The freeing pass, when a week has gone by since it last ran here
+    /// (`Photos::weekly`, its safety rules there): after an unlock has taken
+    /// storage's state, only for a person who has used Photos on this device.
+    pub(crate) fn photos_weekly(&self) {
+        if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        let Ok(p) = photos(self) else { return };
+        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
+        match lib.weekly(&Store(self), crate::device::now() as i64) {
+            Ok(Some(f)) => eprintln!("photos: weekly pass, {} left Trash, {} originals freed", f.left_trash, f.originals),
+            Ok(None) => {}
+            Err(e) => eprintln!("photos: weekly pass not run: {e}"),
+        }
+    }
+
     /// Files the person picked, added to the library.
     pub(crate) fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;

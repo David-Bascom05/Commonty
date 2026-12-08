@@ -189,3 +189,78 @@ fn hidden_photos_show_nowhere_until_hidden_is_open() {
     assert!(p.image(&b, Size::Grid, &a[1], true).is_ok());
     assert_eq!(p.purge(&b, T, true, true).unwrap(), 1);
 }
+
+#[test]
+fn the_weekly_pass_empties_trash_past_its_time_then_frees_after_grace() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
+    // first pass: Trash keeps it (30 days), nothing marked, nothing freed
+    assert_eq!(p.weekly(&b, T + 1).unwrap(), Some(Freed { left_trash: 0, originals: 0 }));
+    // not due again within the week
+    assert_eq!(p.weekly(&b, T + WEEK - 1).unwrap(), None);
+    // 30 days on, it leaves Trash and its original is marked, not freed
+    let month = T + 31 * 86_400;
+    assert_eq!(p.weekly(&b, month).unwrap(), Some(Freed { left_trash: 1, originals: 0 }));
+    assert_eq!(b.list("photos/gone/").unwrap().len(), 1);
+    // a week later it is freed; the other photo is untouched
+    assert_eq!(p.weekly(&b, month + WEEK).unwrap(), Some(Freed { left_trash: 0, originals: 1 }));
+    assert!(b.list("photos/gone/").unwrap().is_empty());
+    assert_eq!(p.original(&b, &a[1], false).unwrap(), jpeg(2));
+    // it remembers when it ran, across opening the library again
+    assert_eq!(device(d.path()).weekly(&b, month + WEEK + 10).unwrap(), None);
+}
+
+#[test]
+fn a_device_whose_clock_runs_ahead_frees_nothing_early() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let x = ids(&one.add(&b, vec![up("x.jpg", jpeg(1), T)], T).unwrap())[0];
+    one.change(&b, &x, T, |l| l.trash(&x, T)).unwrap();
+    one.purge(&b, T + 1, true, false).unwrap();
+    // two's clock is eight days ahead: the mark looks old enough by its date,
+    // but two has only just seen it
+    let mut two = device(d2.path());
+    let ahead = T + 1 + 8 * 86_400;
+    assert_eq!(two.gc(&b, ahead).unwrap(), 0);
+    assert_eq!(two.gc(&b, ahead + GRACE - 1).unwrap(), 0);
+    assert_eq!(two.gc(&b, ahead + GRACE).unwrap(), 1);
+}
+
+#[test]
+fn clocks_that_disagree_free_nothing() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    p.change(&b, &a[0], T, |l| l.trash(&a[0], T)).unwrap();
+    p.purge(&b, T, true, false).unwrap();
+    // another device marked b's original from a week in this one's future
+    b.put(&format!("photos/gone/{}", "f".repeat(64)), (T + GRACE * 3).to_string().as_bytes()).unwrap();
+    assert_eq!(p.gc(&b, T + GRACE + 10).unwrap(), 0, "a's mark is old enough, but the clocks disagree");
+    assert_eq!(b.list("photos/gone/").unwrap().len(), 2);
+}
+
+#[test]
+fn a_pass_that_fails_is_tried_again() {
+    struct Late(Mem, std::sync::atomic::AtomicBool);
+    impl Blobs for Late {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { if self.1.load(std::sync::atomic::Ordering::SeqCst) { Some(LAG + 1) } else { Some(0) } }
+    }
+    let b = Late(Mem::default(), std::sync::atomic::AtomicBool::new(false));
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    ids(&p.add(&b, vec![up("a.jpg", jpeg(1), T)], T).unwrap());
+    // behind on storage: it does nothing and stays due
+    b.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.weekly(&b, T + 1).is_err());
+    b.1.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(p.weekly(&b, T + 2).unwrap().is_some());
+}
