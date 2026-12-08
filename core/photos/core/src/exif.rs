@@ -130,6 +130,38 @@ fn tiff(b: &[u8]) -> Option<Details> {
     Some(d)
 }
 
+/// The largest JPEG preview a TIFF-based raw file carries (IFD0, its next
+/// IFDs and SubIFDs): what its thumbnail is made from, as cameras show it.
+pub fn raw_preview(file: &[u8]) -> Option<&[u8]> {
+    let le = match file.get(..4)? { b"II*\0" => true, b"MM\0*" => false, _ => return None };
+    let t = T { b: file, le };
+    let mut todo = vec![t.u32(4)? as usize];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut best: Option<&[u8]> = None;
+    while let Some(at) = todo.pop() {
+        if at == 0 || !seen.insert(at) || seen.len() > 64 { continue; }
+        let entries = t.ifd(at);
+        let (mut off, mut len) = (None, None);
+        for (tag, kind, count, place) in &entries {
+            match tag {
+                0x0201 => off = t.number(*kind, *place),
+                0x0202 => len = t.number(*kind, *place),
+                0x014a => for k in 0..(*count).min(16) as usize {
+                    if let Some(sub) = t.u32(place + 4 * k) { todo.push(sub as usize); }
+                },
+                _ => {}
+            }
+        }
+        if let (Some(o), Some(l)) = (off, len) {
+            if let Some(j) = file.get(o as usize..(o as usize).saturating_add(l as usize)) {
+                if j.starts_with(&[0xff, 0xd8]) && best.is_none_or(|b| j.len() > b.len()) { best = Some(j); }
+            }
+        }
+        if let Some(next) = t.u16(at).and_then(|n| t.u32(at + 2 + usize::from(n) * 12)) { todo.push(next as usize); }
+    }
+    best
+}
+
 /// "+05:30" to minutes.
 pub fn parse_offset(s: &str) -> Option<i16> {
     let (sign, rest) = match s.as_bytes().first()? { b'+' => (1, &s[1..]), b'-' => (-1, &s[1..]), _ => return None };
@@ -225,6 +257,33 @@ pub(crate) mod tests {
         let (lat, lon) = (d.lat.unwrap(), d.lon.unwrap());
         assert!((lat - 42.36).abs() < 0.001 && (lon + 71.06).abs() < 0.001, "{lat} {lon}");
         assert_eq!(read(&sample_tiff()), d);
+    }
+
+    #[test]
+    fn a_raw_files_largest_preview() {
+        // IFD0 with a small preview and a SubIFD with a larger one
+        let mut b = b"II*\0\x08\0\0\0".to_vec();
+        let entry = |b: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
+            b.extend_from_slice(&tag.to_le_bytes()); b.extend_from_slice(&kind.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes()); b.extend_from_slice(&value.to_le_bytes());
+        };
+        b.extend_from_slice(&3u16.to_le_bytes());
+        entry(&mut b, 0x0201, 4, 1, 100);
+        entry(&mut b, 0x0202, 4, 1, 4);
+        entry(&mut b, 0x014a, 4, 1, 60);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.resize(60, 0);
+        b.extend_from_slice(&2u16.to_le_bytes());
+        entry(&mut b, 0x0201, 4, 1, 120);
+        entry(&mut b, 0x0202, 4, 1, 8);
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.resize(100, 0);
+        b.extend_from_slice(&[0xff, 0xd8, 0xff, 0xd9]);
+        b.resize(120, 0);
+        b.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe0, 1, 2, 0xff, 0xd9]);
+        assert_eq!(raw_preview(&b), Some(&b[120..128]));
+        assert_eq!(raw_preview(&b[..110]), Some(&b[100..104]));
+        assert_eq!(raw_preview(b"not raw"), None);
     }
 
     #[test]
