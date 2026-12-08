@@ -49,7 +49,7 @@ pub trait Names {
     fn name_of(&self, key: &Key) -> Option<String>;
 }
 
-fn site_get(site: &str, path: &str) -> Result<Value, String> {
+pub fn site_get(site: &str, path: &str) -> Result<Value, String> {
     let mut r = ureq::get(&format!("{site}/api/v1/{path}")).call().map_err(|e| e.to_string())?;
     let body = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())

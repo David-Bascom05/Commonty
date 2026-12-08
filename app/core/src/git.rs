@@ -191,6 +191,13 @@ pub enum Git {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    /// another member's public repository forked (git.md, Forks)
+    Fork {
+        owner: String,
+        repo: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
     Revise { repo: String, number: u64 },
     /// a GET of the site's API (`/api/v1/<path>`), for other members' public
     /// repositories: the window talks only to the app
@@ -383,6 +390,9 @@ impl Git {
             ),
             Git::Merge { repo: r, number, method } => repo(r).and(number_ok(*number)).and(if matches!(method.as_str(), "merge" | "squash" | "rebase") { Ok(()) } else { Err("merge, squash or rebase".into()) }),
             Git::Revise { repo: r, number } => repo(r).and(number_ok(*number)),
+            Git::Fork { owner, repo: r, name } => (if owner_ok(owner) { Ok(()) } else { Err(format!("{owner} is not a username")) })
+                .and(repo(r))
+                .and(name.as_deref().map_or(Ok(()), repo)),
         }
     }
 }

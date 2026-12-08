@@ -1074,6 +1074,36 @@ pub fn create(
     public: bool,
     fresh: &Fresh,
 ) -> Result<Meta, String> {
+    create_from(c, repo, username, description, public, None, fresh)
+}
+
+// The same, a fork naming where it came from (git.md, Forks): public, as its
+// original is, with its default branch
+#[allow(clippy::too_many_arguments)]
+pub fn create_fork(
+    c: &mut dyn Storage,
+    repo: &str,
+    username: &str,
+    description: &str,
+    default_branch: &str,
+    from: crate::record::ForkOf,
+    fresh: &Fresh,
+) -> Result<Meta, String> {
+    if !ref_ok(format!("refs/heads/{default_branch}").as_bytes()) {
+        return Err("the original's default branch is not a branch name".into());
+    }
+    create_from(c, repo, username, description, true, Some((from, default_branch.to_string())), fresh)
+}
+
+fn create_from(
+    c: &mut dyn Storage,
+    repo: &str,
+    username: &str,
+    description: &str,
+    public: bool,
+    fork: Option<(crate::record::ForkOf, String)>,
+    fresh: &Fresh,
+) -> Result<Meta, String> {
     if !repo_ok(repo.as_bytes()) {
         return Err("a repository is 1 to 100 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into());
     }
@@ -1089,6 +1119,10 @@ pub fn create(
     let mut m = Meta::new(owner, repo, username);
     m.public = public;
     m.description = description.to_string();
+    if let Some((from, branch)) = fork {
+        m.fork_of = Some(from);
+        m.default_branch = branch;
+    }
     m.seq = 1;
     m.time = now();
     let m = m.sign(signer.as_ref());

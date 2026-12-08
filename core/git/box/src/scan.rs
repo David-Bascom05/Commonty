@@ -587,6 +587,7 @@ impl Scanner {
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
+            fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
         };
         let key = (meta.username.clone(), commonty_git_core::name::repo_key(repo));
         // the search index, again when the default branch or the card moved;

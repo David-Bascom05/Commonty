@@ -157,6 +157,10 @@ c-badge.vis { height: 22px; padding: 0 9px; border-radius: 11px; }
 .clone-pop .u { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all; }
 .clone-pop .sq { width: 30px; height: 28px; border: 0; background: transparent; }
 .files-pop { right: 0; top: 42px; width: 380px; padding: 8px; }
+.fork-pop { right: 0; width: 320px; padding: 16px; gap: 12px; }
+.fork-pop > b { font-size: 15px; }
+c-repohead .forked { margin: 2px 0 0 30px; font-size: 13px; color: var(--ink-2); }
+c-repohead .forked a { color: var(--link); }
 .git .crumbs { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: 15px; flex-wrap: wrap; }
 .git .crumbs .seg { color: var(--link); font-weight: 600; }
 .git .crumbs .seg:hover { text-decoration: underline; }

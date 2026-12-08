@@ -202,6 +202,14 @@ pub enum Action {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    // another member's public repository, forked under this member's name
+    // (`name`, the original's when left out; git.md, Forks)
+    Fork {
+        owner: String,
+        repo: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
     // a pull request's branch moved: record a new revision
     Revise { repo: String, number: u64 },
     // a GET of the site's API, made by the app for the page
@@ -532,6 +540,7 @@ impl Local {
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
+            fork_of: meta.fork_of.as_ref().map(|f| format!("{}/{}", f.username, f.repo)),
         };
         // private repositories are searched here, on the device
         let head = want.get(&format!("refs/heads/{}", card.default_branch)).cloned();
@@ -761,6 +770,7 @@ impl Local {
                 let m = crate::collabapp::method(&method)?;
                 crate::collabapp::merge(c, self, &h, &repo, number, m)
             }
+            Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Revise { repo, number } => {
                 let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
                 Ok(json!({ "revised": crate::collabapp::revise(c, self, &h, &repo, number)? }))
@@ -847,6 +857,60 @@ impl Local {
     }
 
     // a branch made or deleted: a signed tip record, as a push writes one
+    // A fork: the original is another member's, public on the site, and
+    // its owner's key is the one the names log gives (never the site's
+    // word). The fork's record names it; its branches are the original's as
+    // they are now, fetched over HTTPS and pushed as this member's own
+    fn fork(&self, c: &mut dyn Storage, owner: &str, repo: &str, name: Option<String>) -> Result<Value, String> {
+        if owner == self.username {
+            return Err("a fork is of another member's repository".into());
+        }
+        let site = self.site.as_ref().ok_or("this app knows no git site")?;
+        let names = self.names.as_ref().ok_or("the names log cannot be read now: try again")?;
+        let owner_key = names.key_of(owner).ok_or_else(|| format!("{owner} is not a member"))?;
+        let original: Card = serde_json::from_value(crate::collabapp::site_get(site, &format!("repos/{owner}/{repo}"))?)
+            .map_err(|_| "the site answered something else".to_string())?;
+        if !original.public || original.owner != owner || !commonty_git_core::name::same_repo(&original.name, repo) {
+            return Err("only another member's public repository is forked".into());
+        }
+        let name = name.unwrap_or_else(|| original.name.clone());
+        let fresh = Fresh::sync(c, Settings::seen(&self.dir, &name));
+        let from = crate::record::ForkOf { owner: owner_key, username: owner.to_string(), repo: original.name.clone() };
+        let m = repo::create_fork(c, &name, &self.username, &original.description, &original.default_branch, from, &fresh)?;
+        Settings::remember(&self.dir, &name, m.seq)?;
+        // the original's branches, into this copy, then pushed as the fork's
+        self.fill(c, &name)?;
+        let git = Git::at(&self.bare(&name));
+        let url = format!("{site}/{owner}/{}.git", original.name);
+        let o = git.cmd().args(["fetch", "--quiet", "--no-tags", &url, "+refs/heads/*:refs/forking/*"]).output().map_err(|e| format!("git: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("the original did not come: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        let listed = git.cmd().args(["for-each-ref", "--format=%(objectname) %(refname)", "refs/forking/"]).output().map_err(|e| format!("git: {e}"))?;
+        let mut updates = Vec::new();
+        for line in String::from_utf8_lossy(&listed.stdout).lines() {
+            let Some((id, r)) = line.split_once(' ') else { continue };
+            let Some(b) = r.strip_prefix("refs/forking/") else { continue };
+            let dst = format!("refs/heads/{b}");
+            if commonty_git_core::name::ref_ok(dst.as_bytes()) {
+                updates.push(repo::Update { src: Some(id.to_string()), dst, force: false });
+            }
+        }
+        let kept = self.kept(&name);
+        let (answers, _) = repo::push(c, &git, &name, &self.username, &updates, &BTreeMap::new(), &fresh, &kept, &|_, _: Option<u64>| true);
+        let _ = git.cmd().args(["for-each-ref", "--format=delete %(refname)", "refs/forking/"]).output().and_then(|o| {
+            let mut del = git.cmd();
+            del.args(["update-ref", "--stdin"]).stdin(std::process::Stdio::piped());
+            let mut child = del.spawn()?;
+            std::io::Write::write_all(child.stdin.as_mut().ok_or_else(|| std::io::Error::other("no stdin"))?, &o.stdout)?;
+            child.wait()
+        });
+        for (_, a) in answers {
+            a?;
+        }
+        serde_json::to_value(self.mirror(c, &name)?.0).map_err(|e| e.to_string())
+    }
+
     fn branch(&self, c: &mut dyn Storage, repo: &str, name: &str, from: Option<&str>) -> Result<Value, String> {
         let (card, _) = self.mirror(c, repo)?;
         let dst = format!("refs/heads/{name}");

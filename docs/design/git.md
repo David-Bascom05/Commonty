@@ -268,6 +268,17 @@ almost nothing:
 - It shares the original's stored data, so a fork costs only what you add.
 - A fork of a private repository needs Read on it, stays under the
   original's keys, and is removed when that access ends.
+- Built (2026-12-08): forking another member's public repository from the
+  app (Fork on its Code page, under the original's name or another). The
+  fork's record (`CGM3`) names the original by its owner's storage key, as
+  the names log gives it (never the site's word), with their username and
+  the repository's name, signed with the rest; the box serves it with
+  `forkOf`, and the page says "Forked from". Its branches are the
+  original's as they were, fetched over HTTPS and pushed as the fork's own:
+  for now a fork holds its own copy. Sharing the original's stored data
+  waits on David's choice of what happens to a fork when its original is
+  deleted or rewritten. Not yet: forks of private repositories, and pull
+  requests from a fork into its original.
 
 ### Branch protection
 

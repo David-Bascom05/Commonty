@@ -48,6 +48,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::PackageDelete { .. }
         // merging and opening a pull request need git beside the app
         | Action::NewPull { .. }
+        | Action::Fork { .. }
         | Action::Merge { .. }
         | Action::Revise { .. } => true,
         // talking needs no git: a phone opens issues, comments and reviews

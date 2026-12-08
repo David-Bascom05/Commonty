@@ -493,6 +493,10 @@ function repoPage(p, host, root, active, fill) {
       if (at) { (host.redirect ?? host.go)(at); return; }
     }
     head.update({ about: r.description ?? "", public: r.public });
+    if (r.forkOf && !head.querySelector(".forked")) {
+      const [fo, fr] = r.forkOf.split("/");
+      head.querySelector(".name")?.after(el("p", { className: "forked" }, "Forked from ", link(to.repo(fo, fr), { text: r.forkOf })));
+    }
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();
     if (r.saving) main.append(el("div", { className: "saving" }, el("c-badge", { text: "Saving to your boxes", tone: "amber", icon: "clock" })));
@@ -544,6 +548,31 @@ function cloneBox(p, host, repo) {
   return popup(button, panel);
 }
 
+// another member's public repository, forked under the person's own name
+// (git.md, Forks): the original's name unless they give another
+function forkBox(p, host, repo) {
+  if (host.web || host.readOnly || p.owner === host.me() || !repo.public) return null;
+  const button = el("button", { type: "button", className: "gbtn", ariaHasPopup: "dialog" }, icon("fork", 16), el("span", { text: "Fork" }));
+  const name = el("input", { className: "fork-name", ariaLabel: "Name", value: repo.name, autocomplete: "off", spellcheck: false });
+  const said = el("span", { className: "said", role: "alert" });
+  const go = el("button", { type: "submit", className: "gbtn primary", text: "Fork" });
+  const panel = el("form", { className: "pop fork-pop", role: "dialog", ariaLabel: "Fork", onsubmit: async (e) => {
+    e.preventDefault();
+    const n = name.value.trim();
+    const bad = nameProblem(n);
+    said.textContent = bad;
+    if (bad) return;
+    go.disabled = true;
+    try {
+      await host.data.fork(p.owner, p.repo, n);
+      host.toast(`Forked as ${host.me()}/${n}`);
+      host.go(to.repo(host.me(), n));
+    } catch (err) { said.textContent = String(err); go.disabled = false; }
+  } }, el("b", { text: `Fork ${p.owner}/${repo.name}` }),
+    el("label", {}, el("span", { className: "label", text: "Name" }), name), said, el("div", { className: "buttons" }, go));
+  return popup(button, panel);
+}
+
 function crumbs(p, ref, path, lastIsFile) {
   const parts = path ? path.split("/") : [];
   const out = [link(to.tree(p.owner, p.repo, p.ref, ""), { className: "seg", text: p.repo })];
@@ -571,7 +600,7 @@ function code(p, host, root) {
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
     if (path) tools.append(crumbs(p, ref, path));
     else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
-    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), cloneBox(p, host, repo));
+    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), forkBox(p, host, repo), cloneBox(p, host, repo));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
     main.append(tools, files, readme);
@@ -1678,6 +1707,7 @@ export function appData(call, me, onChange) {
       for (const get of [() => this.branches(o, r), () => this.tags(o, r), () => this.runs(o, r), () => this.releases(o, r), () => this.issues(o, r, "issue", "open"), () => this.issues(o, r, "pull", "open"),
         () => this.tree(o, r, ref, ""), () => this.commits(o, r, ref, "", 1), () => this.readme(o, r, ref), () => this.commits(o, r, ref, "", 30)]) quiet(get());
     },
+    fork: (o, r, name) => wrote(call({ do: "fork", owner: o, repo: r, name: name || null })),
     deleteRun: (r, run) => wrote(call({ do: "runDelete", repo: r, run })),
     saveRun: (r, run, name) => call({ do: "runSave", repo: r, run, name }),
     newRelease: (r, tag, name, notes, prerelease) => wrote(call({ do: "releaseNew", repo: r, tag, name, notes, prerelease })),

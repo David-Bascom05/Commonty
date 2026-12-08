@@ -22,6 +22,8 @@ const TIP_CONTEXT: &[u8] = b"commonty git tip v1\0";
 const META_MAGIC: &[u8; 4] = b"CGM1";
 // the same with the repository's opaque id (git.md, Numbers) after the default branch
 const META_MAGIC_RID: &[u8; 4] = b"CGM2";
+// a fork's record: whether it has an id, then where it was forked from
+const META_MAGIC_FORK: &[u8; 4] = b"CGM3";
 const META_CONTEXT: &[u8] = b"commonty git repository v1\0";
 pub const MOST_DESCRIPTION: usize = 350;
 pub const MOST_TOPICS: usize = 20;
@@ -260,10 +262,21 @@ pub struct Meta {
     // the repository's opaque id: random, made with its first issue or pull
     // request and kept through renames; the counter knows it by this alone
     pub rid: Option<[u8; 16]>,
+    // the repository this one is a fork of (git.md, Forks)
+    pub fork_of: Option<ForkOf>,
     pub seq: u64,
     pub time: u64,
     pub signer: Key,
     pub sig: [u8; 64],
+}
+
+// Where a fork came from: the original's owner (their storage key), their
+// username and the repository, as the fork's owner signed it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkOf {
+    pub owner: Key,
+    pub username: String,
+    pub repo: String,
 }
 
 impl Meta {
@@ -277,6 +290,7 @@ impl Meta {
             topics: vec![],
             default_branch: "main".into(),
             rid: None,
+            fork_of: None,
             seq: 0,
             time: 0,
             signer: [0; 32],
@@ -286,7 +300,11 @@ impl Meta {
 
     fn body(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(if self.rid.is_some() { META_MAGIC_RID } else { META_MAGIC });
+        w.raw(match (&self.fork_of, &self.rid) {
+            (Some(_), _) => META_MAGIC_FORK,
+            (None, Some(_)) => META_MAGIC_RID,
+            (None, None) => META_MAGIC,
+        });
         w.raw(&self.owner);
         w.str(&self.repo);
         w.str(&self.username);
@@ -297,7 +315,15 @@ impl Meta {
             w.str(t);
         }
         w.str(&self.default_branch);
-        if let Some(r) = &self.rid {
+        if let Some(f) = &self.fork_of {
+            w.bool(self.rid.is_some());
+            if let Some(r) = &self.rid {
+                w.raw(r);
+            }
+            w.raw(&f.owner);
+            w.str(&f.username);
+            w.str(&f.repo);
+        } else if let Some(r) = &self.rid {
             w.raw(r);
         }
         w.u64(self.seq);
@@ -323,8 +349,9 @@ impl Meta {
     pub fn decode(bytes: &[u8]) -> Option<Meta> {
         let mut r = Reader::new(bytes);
         let magic = r.raw(4).ok()?;
+        let fork = magic == META_MAGIC_FORK;
         let with_rid = magic == META_MAGIC_RID;
-        if magic != META_MAGIC && !with_rid {
+        if magic != META_MAGIC && !with_rid && !fork {
             return None;
         }
         let owner = r.hash().ok()?;
@@ -341,7 +368,15 @@ impl Meta {
             topics.push(r.string().ok()?);
         }
         let default_branch = r.string().ok()?;
-        let rid = if with_rid { Some(r.raw(16).ok()?.try_into().ok()?) } else { None };
+        let (rid, fork_of) = if fork {
+            let rid = if r.bool().ok()? { Some(r.raw(16).ok()?.try_into().ok()?) } else { None };
+            let owner = r.hash().ok()?;
+            let username = r.string().ok()?;
+            let repo = r.string().ok()?;
+            (rid, Some(ForkOf { owner, username, repo }))
+        } else {
+            (if with_rid { Some(r.raw(16).ok()?.try_into().ok()?) } else { None }, None)
+        };
         let seq = r.u64().ok()?;
         let time = r.u64().ok()?;
         let signer = r.hash().ok()?;
@@ -358,6 +393,7 @@ impl Meta {
             topics,
             default_branch,
             rid,
+            fork_of,
             seq,
             time,
             signer,
@@ -377,6 +413,8 @@ impl Meta {
             && !self.description.chars().any(|c| c.is_control())
             && self.topics.iter().all(|t| topic_ok(t.as_bytes()))
             && ref_ok(format!("refs/heads/{}", self.default_branch).as_bytes())
+            // a fork names another owner's repository, by a name it can have
+            && self.fork_of.as_ref().is_none_or(|f| f.owner != self.owner && repo_ok(f.repo.as_bytes()) && username_shape(&f.username))
             && self.seq > 0
             && signers.accepts(&self.signer)
             && verify(&self.signer, &m, &self.sig)
@@ -678,5 +716,44 @@ mod tests {
         bad.seq = 1;
         assert!(!bad.sign(&dev).valid(&owner, "demo", &s));
         assert!(username_shape("ann") && !username_shape("a") && !username_shape("a--b"));
+    }
+
+    // a fork's record names its original, signed with the rest; records
+    // without one keep their bytes (CGM1, CGM2)
+    #[test]
+    fn a_forks_record_names_its_original() {
+        let (root, dev) = (key(1), key(2));
+        let owner = root.verifying_key().to_bytes();
+        let s = signers(&root, &[&dev]);
+        let mut plain = Meta::new(owner, "demo", "ann");
+        plain.seq = 1;
+        assert_eq!(&plain.clone().sign(&dev).encode()[..4], b"CGM1");
+        plain.rid = Some([3; 16]);
+        assert_eq!(&plain.clone().sign(&dev).encode()[..4], b"CGM2");
+        for rid in [None, Some([4u8; 16])] {
+            let mut m = Meta::new(owner, "garden", "ann");
+            m.public = true;
+            m.seq = 1;
+            m.rid = rid;
+            m.fork_of = Some(ForkOf { owner: [9; 32], username: "bob".into(), repo: "Garden".into() });
+            let m = m.sign(&dev);
+            assert_eq!(&m.encode()[..4], b"CGM3");
+            let back = Meta::decode(&m.encode()).unwrap();
+            assert_eq!(back, m);
+            assert!(back.valid(&owner, "garden", &s));
+            // where it came from cannot be changed after signing
+            let mut moved = back.clone();
+            moved.fork_of.as_mut().unwrap().repo = "other".into();
+            assert!(!moved.valid(&owner, "garden", &s));
+        }
+        // not a fork of one's own, nor of a name a repository cannot have
+        let mut own = Meta::new(owner, "garden", "ann");
+        own.seq = 1;
+        own.fork_of = Some(ForkOf { owner, username: "ann".into(), repo: "garden".into() });
+        assert!(!own.sign(&dev).valid(&owner, "garden", &s));
+        let mut odd = Meta::new(owner, "garden", "ann");
+        odd.seq = 1;
+        odd.fork_of = Some(ForkOf { owner: [9; 32], username: "bob".into(), repo: "../x".into() });
+        assert!(!odd.sign(&dev).valid(&owner, "garden", &s));
     }
 }
