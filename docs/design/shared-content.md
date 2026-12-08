@@ -177,12 +177,32 @@ end. The existing root-only recovery waiting/contestation rules still apply.
 
 ## Completion checks
 
-Production organisation gates stay closed until app and stock Git paths use
-these namespaces, narrow folder/repository grants route correctly, offline
-conflicts and resumable rewrite/repair are exercised, and the affected extracted
-policy proofs and runtime security tests pass. The integration checks include
-cross-account reads, one-disk loss, founder departure, revoked-device refusal,
-read-versus-write-versus-Manage boundaries, and recovery without an old MLS
-provider. This document does not claim a proof of the cryptographic libraries,
+Organisations are on (2026-12-07). Each check and where it is exercised
+(`core/accounts/keys/tests/keys.rs` unless named):
+
+- App and stock Git paths use these namespaces: `app/tauri/src/shared.rs`,
+  `core/git/remote/src/shared.rs`; `an_organisation_founded_shared_with_git_only_and_left`
+  (`app/tauri/src/e2e_org.rs`).
+- Narrow folder and repository grants route correctly:
+  `narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_write_access`.
+- Offline conflicts: `durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently`.
+- Resumable rewrite and repair:
+  `an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down`.
+- Cross-account reads and one-disk loss:
+  `shared_files_are_independently_owned_sealed_and_revoked`.
+- Founder departure: `private_git_packs_and_settings_survive_founder_leaving`
+  (`core/git/remote/tests/shared.rs`).
+- Revoked-device refusal: `a_revoked_device_never_gets_the_key_new_data_is_sealed_under`,
+  `a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once`.
+- Read, Write and Manage boundaries:
+  `worker_attestation_cannot_authorize_an_unsigned_acl_privilege`,
+  `a_ticket_stops_when_its_writer_loses_write`, and the Worker's tests.
+- Recovery without an old MLS provider:
+  `recovered_key_archive_restarts_mls_after_all_old_devices_are_removed`.
+- Extracted policy proofs: `content::advance`
+  (`proofs/code/accounts-lean/AccountsProofs/Content.lean`); the who-hiding
+  rules in `proofs/model/Accounts/WhoHidden.lean`.
+
+This document does not claim a proof of the cryptographic libraries,
 physical erasure of a malicious box's old copies, or secrecy of already copied
 plaintext from a former reader.

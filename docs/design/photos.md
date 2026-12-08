@@ -157,7 +157,8 @@ namespace must not learn which account reads or writes it.
   change was accepted in order without naming the writer. Devices still check
   the writer's signature inside the encrypted change.
 - Cloudflare's users Worker still learns who, as it does today.
-- Organisations stay switched off until this is built.
+- Organisations stayed switched off until this was built (on since
+  2026-12-07).
 
 ## Order
 
@@ -183,4 +184,6 @@ Built:
 - Boxes do not learn who reads or writes shared content: reader keys, write
   tickets and the gate (shared-content.md, Who reads and writes).
 
-Not yet: organisations switched on, and everything from the library on.
+- Organisations switched on (shared-content.md, Completion checks).
+
+Not yet: everything from the library on.
