@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One stage of the full Ubuntu image: boots the disk so far (a qcow2 over
-# BASE) with the stage's payload, lets run.sh provision it (systemd up, as
+# BASE) with the stage's payload (the disk on SCSI, as Azure's are: GitHub's
+# tests look for sd* devices), lets run.sh provision it (systemd up, as
 # on Packer's VM), and keeps what the stage wrote. The VM's only network is
 # replay.py: recording from the real hosts (record) or answering from the
 # lock (replay, inside the Nix build). Environment:
@@ -45,7 +46,7 @@ fwd="guestfwd=tcp:10.0.2.100:443-cmd:$SOCAT - TCP:127.0.0.1:$port_https"
 fwd="$fwd,guestfwd=tcp:10.0.2.100:80-cmd:$SOCAT - TCP:127.0.0.1:$port_http"
 "$QEMU_DIR/qemu-system-x86_64" -machine q35,accel=kvm -cpu host -smp "${CPUS:-4}" -m "${MEM:-4608}" \
   -nodefaults -display none -no-reboot -serial stdio "${rtc[@]}" \
-  -drive "if=none,id=root,file=$WORK,format=qcow2,discard=unmap,detect-zeroes=unmap,cache=unsafe" -device virtio-blk-pci,drive=root,bootindex=0 \
+  -drive "if=none,id=root,file=$WORK,format=qcow2,discard=unmap,detect-zeroes=unmap,cache=unsafe" -device virtio-scsi-pci,id=scsi -device scsi-hd,drive=root,bootindex=0 \
   -drive "if=none,id=payload,file=$tmp/payload.tar,format=raw,readonly=on" -device virtio-blk-pci,drive=payload,serial=commonty-payload \
   -drive "if=none,id=status,file=$tmp/status,format=raw" -device virtio-blk-pci,drive=status,serial=commonty-status \
   -drive "if=none,id=results,file=$tmp/results,format=raw" -device virtio-blk-pci,drive=results,serial=commonty-results \
