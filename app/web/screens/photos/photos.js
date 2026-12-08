@@ -211,7 +211,7 @@ export const photos = {
           // the decoded picture itself, not a copy that would decode again
           img.alt = "";
           b.prepend(img);
-          if (window.__photos.first < 0) window.__photos.first = performance.now() - began;
+          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); }
           if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
@@ -249,6 +249,8 @@ export const photos = {
         sizer.append(rowEl);
         rows.set(i, rowEl);
       }
+      // the screen's own tiles go first: read ahead once it has drawn
+      if (window.__photos.first < 0) return;
       const ahead = h * (3 + Math.min(20, speed * 40));
       const lo = find(Math.max(0, top - ahead / 2)), hiRow = find(top + h + ahead);
       for (let i = lo; i <= hiRow; i++) {
