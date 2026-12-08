@@ -269,7 +269,36 @@ pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String>
     let a = &stub["assignment"];
     let named = a["runner"].as_str() == Some(notice.box_key.as_str())
         && a["commit"].as_str() == Some(notice.commit.as_str())
-        && a["repository"].as_str() == Some(format!("{username}/{}", notice.repo).as_str())
+        // the owner exactly, the repository in any case (one repository: git.md, Names)
+        && a["repository"].as_str().and_then(|r| r.split_once('/')).is_some_and(|(o, r)| o == username && r.eq_ignore_ascii_case(&notice.repo))
         && stub["event"].as_str().is_some_and(|e| !e.is_empty() && e.len() <= 64);
     if named { Ok(()) } else { Err("the check assignment names another run".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a check assignment names the repository in any case (git.md, Names),
+    // its owner exactly, and nothing else
+    #[test]
+    fn a_check_assignment_names_the_repository_in_any_case() {
+        let notice = |repo: &str, named: &str| PublicNotice {
+            job: "j".into(),
+            box_key: "b".into(),
+            space: "s".into(),
+            delivery: ObjectRef { oid: "0".repeat(64), size: 1 },
+            repo: repo.into(),
+            commit: "c".into(),
+            assignment: serde_json::json!({ "assignment": { "runner": "b", "commit": "c", "repository": named }, "event": "push" }).to_string(),
+            source: None,
+            sent: 0,
+        };
+        assert!(stub_matches(&notice("MyApp", "ann/MyApp"), "ann").is_ok());
+        assert!(stub_matches(&notice("myapp", "ann/MyApp"), "ann").is_ok());
+        assert!(stub_matches(&notice("MyApp", "Ann/MyApp"), "ann").is_err());
+        assert!(stub_matches(&notice("MyApp", "bob/MyApp"), "ann").is_err());
+        assert!(stub_matches(&notice("MyApp", "ann/MyApp2"), "ann").is_err());
+        assert!(stub_matches(&notice("MyApp", "ann"), "ann").is_err());
+    }
 }
