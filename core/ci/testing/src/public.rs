@@ -40,7 +40,8 @@ fn contract() -> ServiceContract {
         id: commonty_control_worker::protocol::CI_SERVICE,
         adapter: Adapter::Ci,
         mode: Mode::Job,
-        resources: ResourceRequest { cpu_millis: 100, memory_bytes: 100 << 20, scratch_bytes: 100 << 20, named: vec![] },
+        // what the box gives CI, as the box's release installs it
+        resources: ResourceRequest { cpu_millis: 2000, memory_bytes: 4 << 30, scratch_bytes: 64 << 30, named: vec![] },
         architectures: vec!["x86_64".into()],
         capabilities: vec![],
         dependencies: vec![],
