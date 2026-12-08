@@ -1,14 +1,14 @@
 {
   "runner_images": {
-    "tag": "ubuntu24/20261129.29",
-    "rev": "869a8c5bac4db14fb1aa56a3a3aa28db5b23e253",
-    "hash": "sha256-IXmbsKAyx4nQ/H+QtmUYIrZiY0dsTOswOhphPA+FLQk="
+    "branch": "main",
+    "rev": "fb760e6754e21454952fdfe402861e0d4ec54757",
+    "hash": "sha256-fD/hcLOa603kS8euSP/oSsJt3juiwCAJbZNLVQXMa/Y="
   },
   "base": {
     "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img",
     "hash": "sha256-BOjyRhoWpE54o3AoRHHylhbN2brxiT3yWAe3H5hbbJQ="
   },
-  "image_version": "20261129.29-commonty",
+  "image_version": "20261208-fb760e67-commonty",
   "apt_snapshot": "20261208T000000Z",
   "disk": "90G",
   "stages": 6
