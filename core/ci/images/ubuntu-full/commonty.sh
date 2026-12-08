@@ -12,7 +12,12 @@ install -d -m755 /etc/commonty-ci
 install -m644 $P/guest.json /etc/commonty-ci/guest.json
 install -D -m755 $P/engine-as-runner /usr/local/libexec/commonty-engine-as-runner
 
-# GitHub's runner user: uid 1001, passwordless sudo, docker
+# the build's users go first (Packer's took uid 1001; cloud-init made
+# its default `ubuntu`), then GitHub's runner user: uid 1001, passwordless
+# sudo, docker
+userdel -r packer 2>/dev/null || userdel packer
+userdel -r ubuntu 2>/dev/null || true
+rm -f /etc/sudoers.d/90-commonty-packer /etc/sudoers.d/90-cloud-init-users
 useradd -m -u 1001 -s /bin/bash -G adm,users,systemd-journal,docker runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 chmod 440 /etc/sudoers.d/runner
@@ -56,8 +61,7 @@ touch /etc/cloud/cloud-init.disabled
 
 # the build's own leftovers
 systemctl disable commonty-provision.service
-rm -f /etc/systemd/system/commonty-provision.service /etc/sudoers.d/90-commonty-packer
-userdel -r packer 2>/dev/null || userdel packer
+rm -f /etc/systemd/system/commonty-provision.service
 rm -rf /var/lib/cloud/instances /var/lib/cloud/instance /var/lib/cloud/data
 rm -f /etc/ssh/ssh_host_*
 truncate -s 0 /etc/machine-id
