@@ -26,7 +26,9 @@ EOF
 cat > "$work/inside.sh" <<'EOF'
 #!/bin/bash
 # in the image, as root at boot: each job as the executor runs it
-exec > /dev/ttyS0 2>&1
+# the console through systemd (a direct write to ttyS0 ends when its getty
+# starts), and a copy kept for after
+exec > >(tee -a /var/log/commonty-try.log) 2>&1
 engine=$(jq -r .engine /etc/commonty-ci/guest.json)
 path=$(jq -r .path /etc/commonty-ci/guest.json)
 root=/var/lib/commonty-ci
@@ -55,6 +57,8 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/bin/bash /opt/commonty-try/inside.sh
+StandardOutput=journal+console
+TimeoutStartSec=infinity
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -71,4 +75,5 @@ timeout "${TIMEOUT:-14400}" qemu-system-x86_64 -machine q35,accel=kvm -cpu host 
   -nodefaults -display none -no-reboot -serial "file:$work/console.log" \
   -drive "if=virtio,file=$overlay,format=qcow2,discard=unmap" \
   -nic user,model=virtio-net-pci,ipv6=off </dev/null || true
-grep -a 'COMMONTY-RESULT\|COMMONTY-DONE' "$work/console.log"
+guestfish --ro -a "$overlay" -i download /var/log/commonty-try.log "$work/try.log"
+grep -a 'COMMONTY-RESULT\|COMMONTY-DONE' "$work/try.log"
