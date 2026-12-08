@@ -101,7 +101,7 @@ fn read_all(exec: &mut impl Executor, id: &str, digest: &str) -> Result<Vec<u8>,
 pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String> {
     let status = attempt(exec, &job.assignment, "status")?;
     let state = status["state"].as_str().unwrap_or("unknown");
-    let report = |state: &str, outputs| JobReport { job: job.notice.job.clone(), state: state.into(), outputs, at: 0 };
+    let report = |state: &str, outputs| JobReport { job: job.notice.job.clone(), state: state.into(), outputs, at: 0, ran_seconds: None };
     match state {
         "candidate" | "accepted" => {
             let id = commonty_ci_client::attempt_id(&job.assignment);

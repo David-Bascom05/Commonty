@@ -273,7 +273,10 @@ fn lost_attempt_requires_fresh_scope_and_charges_once() {
     assert_eq!(e.state.jobs[&hash(31)].status, JobStatus::Queued);
     e.reconcile(231).unwrap();
     assert_eq!(e.state.jobs[&hash(31)].attempt, 1);
-    assert_eq!(e.quota.buckets.values().next().unwrap().spent, 10);
+    // lost without a report: the controller's own window, started at 100,
+    // lost at 231, three started minutes of the ten held (ci.md: charged
+    // wall time; a job that never reports pays the time it was seen)
+    assert_eq!(e.quota.buckets.values().next().unwrap().spent, 3);
     let nonce = challenge(&mut e, &c, 231);
     let r = request(
         &c,
@@ -1869,15 +1872,23 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     assert_eq!(take(&mut e, other)["public"], serde_json::json!([]));
     assert!(ask(&mut e, &c, n, "job-take", "null".into(), 101).is_err());
     assert!(ask(&mut e, &c, n, "job-take", "\"all\"".into(), 101).is_err());
+    // the subject's device starts it (as the app does at placement)
+    permit(&mut e, &c, &hash(50), "start", 100);
     // the other box cannot report on it; the placed one can, for the subject
     let report = JobReport {
         job: hash(50),
         state: "candidate".into(),
         outputs: vec![NamedObject { name: "result".into(), object: ObjectRef { oid: hash(62), size: 10 } }],
         at: 0,
+        ran_seconds: None,
     };
     assert!(ask(&mut e, &c, other, "job-report", serde_json::to_string(&report).unwrap(), 102).is_err());
     assert_eq!(ask(&mut e, &c, n, "job-report", serde_json::to_string(&report).unwrap(), 102).unwrap(), "\"kept\"");
+    // its final report ends the window it is charged: placed at 100 or
+    // after, ended at 102, one started minute of its hold, the rest back
+    let hold = e.quota.holds.values().find(|h| h.ended_at.is_some()).expect("the report ended the job's window").clone();
+    assert_eq!(hold.ended_at, Some(102));
+    assert_eq!(commonty_control_worker::quota::terminal_minutes(&hold, 100 + 3600).unwrap(), 1);
     // reported: no longer waiting; the subject reads the report
     assert_eq!(take(&mut e, n)["public"], serde_json::json!([]));
     let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 103).unwrap()).unwrap();

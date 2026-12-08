@@ -116,12 +116,12 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         match store(config, &notice.space).and_then(|s| private::start(&notice, &s, &mut exec, Some(&ready))) {
             Err(e) if e == private::IMAGE_NOT_READY => continue,
             Ok(r) => {
-                report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 })?;
+                report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None })?;
                 running.push(r);
             }
             Err(e) => {
                 eprintln!("private job {}: {e}", &notice.job[..12]);
-                report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0 })?;
+                report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None })?;
             }
         }
     }
@@ -141,12 +141,12 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         {
             Err(e) if e == private::IMAGE_NOT_READY => continue,
             Ok(r) => {
-                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 }));
+                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None }));
                 public_running.push(r);
             }
             Err(e) => {
                 eprintln!("public job {}: {e}", &notice.job[..12]);
-                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0 }));
+                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }));
             }
         }
     }
@@ -262,7 +262,7 @@ pub fn public_run(config: &Config, key: &SigningKey, release: &str) -> Result<Jo
         eprintln!("public-run: notice for {}", &notice.job[..12]);
         let s = store(config, &notice.space)?;
         let running = private::start_public(&notice, &s, &mut exec, &mut bundler, &work, None, super::now()?)?;
-        report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0 })?;
+        report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None })?;
         for _ in 0..720 {
             if let Some(r) = private::poll_public(&running, &s, &mut exec, key, super::now()?)? {
                 report(config, key, &r)?;
