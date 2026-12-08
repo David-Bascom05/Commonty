@@ -82,7 +82,7 @@ session() {
   runuser -u "$user" -- env -i HOME="/home/$user" USER="$user" LOGNAME="$user" SHELL=/bin/bash \
     PATH="${path:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}" LANG=C.UTF-8 \
     NODE_EXTRA_CA_CERTS="$NODE_EXTRA_CA_CERTS" REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE" \
-    bash -c "cd ~ && $*"
+    bash -c "set -a; . /etc/environment; set +a; cd ~ && $*"
 }
 
 upload() {
