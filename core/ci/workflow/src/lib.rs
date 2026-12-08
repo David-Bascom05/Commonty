@@ -15,7 +15,7 @@ pub mod release;
 pub mod secrets;
 pub mod workflow;
 
-use commonty_ci_core::trigger::{decide, Request, RunsOn, SecretMode, Secrets, TriggerDecision};
+use commonty_ci_core::trigger::{decide, Request, SecretMode, TriggerDecision};
 use commonty_ci_core::Visibility;
 use context::{Context, Run};
 use event::{Event, Repo};
@@ -178,6 +178,7 @@ pub fn plan(facts: &Facts, files: &[(String, Vec<u8>)], event: &Event) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use commonty_ci_core::trigger::{RunsOn, Secrets};
 
     fn repo(public: bool) -> Repo {
         Repo { owner: "david".into(), name: "tool".into(), default_branch: "main".into(), public }
