@@ -120,8 +120,8 @@ in
     CrashAction = "reboot";
     RuntimeWatchdogSec = "${toString feed}s";
   };
-  # as early as can be: systemd is told straight away, over its own socket
-  # (the bus is not up yet), instead of finding the device seconds later
+  # as early as can be: opened and let go without the word that stops it, the
+  # timer runs on its own until systemd finds the device seconds later
   boot.initrd.systemd.services.commonty-watchdog = {
     description = "Arm the watchdog";
     wantedBy = [ "sysinit.target" ];
@@ -132,8 +132,7 @@ in
     unitConfig.DefaultDependencies = false;
     serviceConfig.Type = "oneshot";
     script = arm + ''
-      busctl --address=unix:path=/run/systemd/private set-property org.freedesktop.systemd1 \
-        /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t ${toString (feed * 1000000)}
+      : >/dev/watchdog0 || true
     '';
   };
 
