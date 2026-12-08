@@ -647,7 +647,7 @@ const RESEND_SECONDS: u64 = 150;
 const GIVE_UP_SECONDS: u64 = 86_400;
 
 fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_client::Input> {
-    use commonty_ci_client::{Architecture, Input, Network, Os, Target};
+    use commonty_ci_client::{Architecture, Input, Os, Target};
     Some(Input {
         version: 1,
         job: String::new(),
@@ -845,6 +845,7 @@ impl Device {
             repo: p.spec.repo.clone(),
             commit: p.spec.commit.clone(),
             assignment: serde_json::json!({ "assignment": check, "event": p.spec.event }).to_string(),
+            source: None,
             sent: 0,
         };
         control.call(sign, subject, "job-public", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;

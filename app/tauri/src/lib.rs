@@ -231,7 +231,7 @@ pub fn run() {
                     new_mail(&handle, &device);
                 }
                 // public CI jobs sent and collected, off this loop
-                if device.is_unlocked() && control::ci_due(device::now()) {
+                if device.with_client(|_| Ok(())).is_ok() && control::ci_due(device::now()) {
                     let h = handle.clone();
                     std::thread::spawn(move || {
                         if let Err(e) = h.state::<Device>().ci_tick() {
