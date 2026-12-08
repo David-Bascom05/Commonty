@@ -18,12 +18,18 @@ let
   members =
     (rust.workspace {
       commonty-compute-core = crate ./core;
+      commonty-compute-box = crate ./box;
       commonty-accounts-core = crate ../accounts/core;
     }).workspaceMembers;
 in
-pkgs.linkFarm "commonty-compute-tests" [
-  {
-    name = "commonty-compute-core";
-    path = (rust.tested members.commonty-compute-core).test;
-  }
-]
+pkgs.linkFarm "commonty-compute-tests" (
+  map
+    (name: {
+      inherit name;
+      path = (rust.tested members.${name}).test;
+    })
+    [
+      "commonty-compute-core"
+      "commonty-compute-box"
+    ]
+)

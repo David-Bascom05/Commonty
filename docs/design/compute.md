@@ -126,6 +126,10 @@ accounts (accounts.md) for grants, organisations and moderation.
   a site or server that then falls short warns, then stops (a game server
   with its world saved). The owner sees who chipped in, others only the
   total. Guests cannot chip in (games.md, Chip in).
+  What is given leaves the giver's own allowance and never passes it; the
+  thing's pool is its owner's share plus every chip-in
+  (`placement::chip_in_allowed`, `kept`, `pool`; a guest's access never
+  counts as access for giving).
 - An organisation's own boxes are unlimited for it. On other people's boxes
   its pool is the allowance its members contribute; creating organisations
   gives no extra allowance.
@@ -406,4 +410,47 @@ Built:
   look-alike digits; at least 3 bytes, so no label has "--" at its 3rd and
   4th bytes; short enough for a preview's label.
 
-Not yet: everything else.
+- The placement and allowance rules (`core/compute/core`, placement):
+  where a computer, site or database may run (My hardware only never
+  leaves the member's boxes; another owner's box must be attested genuine
+  and hosting for others; a leaving box takes nothing), the 60% pin cap
+  per box, the two allowance modes and their charge (standby and own
+  hardware free), and chip-in. The numbers are fleet.json's `compute`.
+- The egress rules (`core/compute/core`, egress): the open internet minus
+  private, link-local, the fleet's 100.64/10, documentation and multicast
+  ranges, port 25 and stratum's ports, with the mining-pool address sets;
+  the box's nftables table is generated from the same lists.
+- Proved in Lean (`proofs/model/Compute`): My hardware only stays home;
+  others' boxes are genuine and willing; leaving boxes take nothing; pins
+  stay under the cap, so 40% of every box stays the fleet's; chip-ins stay
+  within the giver's allowance; one workload per VM and one VM per
+  workload on a box; a VM reaches only the public internet.
+- The VM (`core/compute/box`): a computer's saved settings, checked; its
+  LUKS-encrypted root disk on the chosen OS image and its own /home disk;
+  growing; the QEMU command (KVM, no display, no console file, one tap
+  behind the egress firewall, a QMP socket, the guest agent, the rescue
+  console as a socket, nested virtualisation only where offered); save
+  now's freeze, dirty-bitmap mark and thaw.
+
+Not yet: running VMs on boxes (the service, its tap devices and firewall,
+the disk chunks into storage, the relay for SSH, the console and
+forwarding), the app's pages, and everything after remote computers in the
+order above.
+
+## Interfaces for other services
+
+Game servers (games.md) and later services build on these; they are kept
+stable, and changes are noted here.
+
+- `commonty_compute_core::placement`: `may_run(Choice, BoxFacts)`,
+  `pinned`, `pin_allowed(capacity, pinned, request, pin_percent)`,
+  `admit(Mode, Allowance, running, used, request)`,
+  `charge(used, res, minutes, standby, ours)`,
+  `chip_in_allowed(may_access, own, given, more)`, `kept`, `pool`.
+- `commonty_compute_core::egress`: `verdict(ip, port, mining_listed)` and
+  `nft(table)`, the firewall for every hosted VM's tap (`vm-*`).
+- `commonty_compute_box::computer::Computer`: the saved settings
+  (`check`, `resize`, `needs`, `tap`); `qemu::Installed` (`make_root`,
+  `make_home`, `grow`, `launch`, `memory_max`) and `qemu::Dirs`, and
+  `qemu::save_now`. A game server is a `Computer` whose image is the
+  game's.

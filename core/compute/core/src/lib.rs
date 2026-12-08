@@ -3,3 +3,5 @@
 //! can translate them: bytes, `while` loops, no iterators.
 
 pub mod sites;
+pub mod egress;
+pub mod placement;
