@@ -21,11 +21,22 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { session = null; base = null; ready_.clear(); months.clear(); }
+export function forgetSession() { session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
 
+// What opening a photo shows: the screen picture fitted to the viewer's
+// stage in device pixels (photos.css, .ph-stage), made by the device as a
+// bitmap, so the window only copies pixels and draws them one for one.
+const INFO = 340, BAR = 60, PAD_X = 16, PAD_T = 8, PAD_B = 20;
+function stageBox() {
+  const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) || 0;
+  const w = innerWidth - (innerWidth > 720 ? INFO : 0) - 2 * PAD_X;
+  const h = innerHeight - header - BAR - PAD_T - PAD_B;
+  return [Math.max(1, Math.round(w * devicePixelRatio)), Math.max(1, Math.round(h * devicePixelRatio))];
+}
+const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
 // decoded pictures kept ready, the newest in, the oldest out
 const ready_ = new Map();
 const MOST_READY = 1200;
@@ -37,6 +48,53 @@ function decoded(url) {
   ready_.set(url, p);
   while (ready_.size > MOST_READY) ready_.delete(ready_.keys().next().value);
   return p;
+}
+
+// Screen pictures decoded ahead, within a budget in bytes of decoded
+// pixels: what is on screen and near it in the grid, the neighbours of the
+// open photo. The least recently wanted go first.
+const views = new Map(); // url -> { p, bytes }
+let viewBytes = 0;
+const MOST_VIEW_BYTES = Math.min(256, (navigator.deviceMemory ?? 8) * 32) * 2 ** 20;
+function picture(id) {
+  const url = viewUrl(id);
+  let v = views.get(url);
+  if (v) { views.delete(url); views.set(url, v); return v.p; }
+  const [w, h] = stageBox();
+  const img = el("img", { decoding: "async", src: url, alt: "" });
+  v = { bytes: w * h * 4 };
+  v.p = img.decode().then(() => img, () => { if (views.get(url) === v) { views.delete(url); viewBytes -= v.bytes; } return null; });
+  views.set(url, v);
+  viewBytes += v.bytes;
+  for (const [k, old] of views) {
+    if (viewBytes <= MOST_VIEW_BYTES || k === url) break;
+    views.delete(k);
+    viewBytes -= old.bytes;
+  }
+  return v.p;
+}
+// the photos to have ready, most wanted first: as many as the budget holds,
+// a few decoding at once; a new list replaces what still waits
+let wanted = [], decoding = 0;
+function ahead(ids) {
+  const [w, h] = stageBox();
+  const fit = ids.slice(0, Math.max(1, Math.floor(MOST_VIEW_BYTES / (w * h * 4))));
+  // those already decoded become the most recent, the most wanted last
+  for (const id of [...fit].reverse()) { const u = viewUrl(id); const v = views.get(u); if (v) { views.delete(u); views.set(u, v); } }
+  wanted = fit.filter((id) => !views.has(viewUrl(id)));
+  pump();
+}
+function pump() {
+  while (decoding < 4 && wanted.length) {
+    decoding++;
+    picture(wanted.shift()).finally(() => { decoding--; pump(); });
+  }
+}
+// a picture shown at its own size in device pixels
+function oneForOne(img) {
+  img.style.width = `${img.naturalWidth / devicePixelRatio}px`;
+  img.style.height = `${img.naturalHeight / devicePixelRatio}px`;
+  return img;
 }
 
 const months = new Map(); // view/month -> entries
@@ -136,8 +194,9 @@ export const photos = {
       const part = entries.slice(r.start, r.start + cols);
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
-          onpointerenter: () => decoded(screenUrl(e.id)), onpointerdown: () => decoded(screenUrl(e.id)),
-          onclick: () => go("photo", { view, id: e.id, month: r.month }) });
+          dataset: { id: e.id },
+          onpointerdown: () => picture(e.id),
+          onclick: () => go("photo", { view, id: e.id, month: r.month, tapped: performance.now() }) });
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
         decoded(tileUrl(e.id)).then((img) => {
@@ -192,7 +251,31 @@ export const photos = {
       }
     }
 
-    scroller.addEventListener("scroll", () => requestAnimationFrame(draw), { passive: true });
+    // When the grid stops, or moves slowly enough to look at, the screen
+    // pictures of what is on it are decoded, nearest the middle first, then
+    // a row either side; while it flies, nothing waits in line
+    let settle = 0;
+    function onScreen() {
+      const top = scroller.scrollTop, h = scroller.clientHeight, mid = top + h / 2;
+      const from = find(Math.max(0, top - tile)), to = find(top + h + tile);
+      const rowsNear = layout.slice(from, to + 1).filter((r) => r.kind === "row");
+      Promise.all(rowsNear.map((r) => month(view, r.month))).then((all) => {
+        const list = [];
+        rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + cols).forEach((e, c) => {
+          const y = r.top + tile / 2, x = c * (tile + GAP) + tile / 2;
+          const seen = y + tile / 2 > top && y - tile / 2 < top + h;
+          list.push({ id: e.id, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
+        }));
+        list.sort((a, b) => a.d - b.d);
+        ahead(list.map((x) => x.id));
+      });
+    }
+    scroller.addEventListener("scroll", () => {
+      requestAnimationFrame(draw);
+      clearTimeout(settle);
+      if (speed > 0.3) wanted = [];
+      settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
+    }, { passive: true });
     const ro = new ResizeObserver(() => build());
     ready().then(() => invoke("photos", { action: { do: "summary", view } })).then((s) => {
       summary = s;
@@ -201,10 +284,10 @@ export const photos = {
       if (!total) { scroller.replaceChildren(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
       ro.observe(scroller);
       build();
-      // the first screen's pictures, before anything else
       if (p.at) scroller.scrollTop = p.at;
+      setTimeout(onScreen, 0);
     }, fail);
-    photos.leave = () => { ro.disconnect(); photos.lastScroll = scroller.scrollTop; };
+    photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; };
     return page;
   },
 };
@@ -220,8 +303,10 @@ export const photo = {
   frame: "app",
   service: "Photos",
   render(p) {
-    const opened = performance.now();
+    // from the tap that opened it, to the frame that shows its picture
+    const opened = p.tapped ?? performance.now();
     window.__photoShown = -1;
+    const shownNow = () => { if (window.__photoShown < 0) requestAnimationFrame(() => setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; })); };
     const view = p.view ?? "timeline";
     const stage = el("div", { className: "ph-stage" });
     const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
@@ -232,14 +317,13 @@ export const photo = {
       at = i;
       const e = list[i];
       if (!e) return;
-      decoded(screenUrl(e.id)).then((img) => {
+      picture(e.id).then((img) => {
         if (list[at] !== e) return;
-        const shown = img ?? el("div", { className: "empty", text: "This photo has no picture on this device yet" });
-        if (img) img.alt = "";
-        stage.replaceChildren(shown);
-        if (img && window.__photoShown < 0) window.__photoShown = performance.now() - opened;
+        if (img && stage.firstChild === img) return;
+        stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
+        if (img) shownNow();
       });
-      for (const n of [i - 1, i + 1, i + 2, i - 2]) if (list[n]) decoded(screenUrl(list[n].id));
+      ahead([i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id));
       details(e);
     };
     const act = (label, ic, f) => el("button", { type: "button", className: "ph-act", ariaLabel: label, title: label, onclick: f }, icon(ic, 20));
@@ -267,7 +351,7 @@ export const photo = {
     stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     // the picture first, from what was decoded on the way here
-    ready().then(() => decoded(screenUrl(p.id))).then((img) => { if (img && !stage.firstChild) { img.alt = ""; stage.append(img); if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; } });
+    ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
     ready().then(() => month(view, p.month)).then((entries) => { list = entries; show(Math.max(0, entries.findIndex((e) => e.id === p.id))); });
     return wrap;
   },

@@ -667,6 +667,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk" {
         verdict(&value);
     }
+    // a step's measurement, for the log beside its name
+    if name == "walk-note" {
+        eprintln!("walk:   {}", value.as_str().unwrap_or_default());
+        return Ok(json!({}));
+    }
     if name == "walk-step" {
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
         *seen = value.as_str().map(String::from);
@@ -771,12 +776,13 @@ fn desktop() -> Vec<Step> {
         s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0"),
-        s("PhotosFirstPaint", "", "=window.__photos.first < 100"),
+        s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms`) && window.__photos.first < 100"),
         // a fling at 50 photos a second for two seconds: no tile on screen
         // without its picture, and drawing never takes a frame
-        s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
-        // as a person opens one: the pointer arrives, then the click
-        s("PhotoOpen", "(() => { const t = document.querySelector('.ph-tile'); t.dispatchEvent(new PointerEvent('pointerenter')); setTimeout(() => t.click(), 150); })()", "=window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
+        // a plain click on the photo on screen farthest from its middle, the
+        // last the grid gets ready: no hover, as on a phone
+        s("PhotoOpen", "(() => { const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms`) && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album').length === 2 && document.querySelector('.ph-cover img')"),
         s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
@@ -1017,7 +1023,7 @@ pub fn run(app: tauri::AppHandle) {
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
@@ -1096,22 +1102,30 @@ fn photos(action: &Value) -> Result<Value, String> {
     }
 }
 
-/// A picture for the walk: "/walk/<size>/<id>", one of a few made once.
-pub fn photo(path: &str) -> Result<Vec<u8>, String> {
+/// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
+/// from a few made once, as the device's own `photo_bytes` answers.
+pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     static PICS: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    static PICS2: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
     static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if parts.next() != Some("walk") { return Err("no such picture".into()); }
     let size = parts.next().unwrap_or("");
-    let id = parts.next().unwrap_or("");
+    let rest = parts.next().unwrap_or("");
+    let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let screen = || SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120));
     match size {
         "g" | "g2" => {
-            let px = if size == "g" { 256 } else { 512 };
-            let pics = PICS.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
-            Ok(pics[n % pics.len()].clone())
+            let (px, lock) = if size == "g" { (256, &PICS) } else { (512, &PICS2) };
+            let pics = lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
+            Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
-        "s" => Ok(SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120)).clone()),
+        "s" => Ok((screen().clone(), "image/jpeg", true)),
+        "v" => {
+            let (w, h) = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
+            Ok((commonty_photos_render::fit(screen(), w, h)?, "image/bmp", true))
+        }
         _ => Err("no such picture".into()),
     }
 }

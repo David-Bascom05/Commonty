@@ -1,4 +1,4 @@
-use commonty_photos_render::make;
+use commonty_photos_render::{fit, make};
 
 fn jpeg(w: u32, h: u32, orientation: Option<u16>) -> Vec<u8> {
     let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]));
@@ -53,4 +53,45 @@ fn not_a_picture_is_an_error_not_a_crash() {
     // cut short: drawn as far as it goes, or refused; never a crash
     let _ = make(&j[..j.len() / 3]);
     assert!(make(b"\xff\xd8\xff garbage").is_err());
+}
+
+// a bitmap's size and its pixel at (x, y), as red, green, blue
+fn bmp_at(b: &[u8], x: usize, y: usize) -> ((u32, u32), [u8; 3]) {
+    assert_eq!(&b[..2], b"BM");
+    let w = i32::from_le_bytes(b[18..22].try_into().unwrap());
+    let h = i32::from_le_bytes(b[22..26].try_into().unwrap());
+    assert!(h < 0, "rows top first");
+    let stride = (w as usize * 3).div_ceil(4) * 4;
+    assert_eq!(b.len(), 54 + stride * (-h) as usize);
+    let o = 54 + y * stride + x * 3;
+    ((w as u32, (-h) as u32), [b[o + 2], b[o + 1], b[o]])
+}
+
+#[test]
+fn a_fitted_picture_fills_its_box_without_growing() {
+    let screen = make(&jpeg(4000, 3000, None)).unwrap().screen;
+    let ((w, h), _) = bmp_at(&fit(&screen, 900, 600).unwrap(), 0, 0);
+    assert_eq!((w, h), (800, 600));
+    let ((w, h), _) = bmp_at(&fit(&screen, 1001, 4000).unwrap(), 0, 0);
+    assert_eq!((w, h), (1001, 751));
+    // an odd width keeps its rows padded
+    let ((w, _), _) = bmp_at(&fit(&screen, 333, 4000).unwrap(), 332, 0);
+    assert_eq!(w, 333);
+    // never larger than the picture
+    let ((w, h), _) = bmp_at(&fit(&jpeg(640, 480, None), 3000, 3000).unwrap(), 0, 0);
+    assert_eq!((w, h), (640, 480));
+    // the colours where they were: red grows left to right, green top to bottom
+    let b = fit(&screen, 800, 600).unwrap();
+    let (_, tl) = bmp_at(&b, 2, 2);
+    let (_, br) = bmp_at(&b, 797, 597);
+    assert!(tl[0] < 20 && tl[1] < 20 && br[0] > 230 && br[1] > 230 && (85..=95).contains(&tl[2]), "{tl:?} {br:?}");
+}
+
+#[test]
+fn a_fit_with_no_size_or_too_large_is_refused() {
+    let screen = make(&jpeg(400, 300, None)).unwrap().screen;
+    assert!(fit(&screen, 0, 100).is_err());
+    assert!(fit(&screen, 100, 0).is_err());
+    assert!(fit(&screen, 9000, 100).is_err());
+    assert!(fit(b"not a picture", 100, 100).is_err());
 }

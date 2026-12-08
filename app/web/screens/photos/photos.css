@@ -22,7 +22,7 @@
 .ph-act { width: 44px; height: 44px; border: 0; border-radius: var(--r); background: transparent; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .ph-act:hover { background: rgba(255, 255, 255, .12); }
 .ph-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px 16px 20px; }
-.ph-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ph-stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .ph-info { width: 340px; flex-shrink: 0; background: var(--paper); color: var(--ink); padding: 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
 .ph-info h2 { font-size: 18px; }
 .ph-fact { display: flex; gap: 12px; font-size: 14px; }
@@ -58,6 +58,9 @@
   .ph-nav { flex-basis: 100%; padding: 8px; border-right: 0; }
   .ph-main { padding: 12px 4px 0; }
   .ph-viewer, .ph-edit { flex-direction: column; }
+  /* the photo fills the screen; its details are below it */
+  .ph-viewer { overflow-y: auto; }
+  .ph-left { flex: none; height: calc(100vh - var(--header)); }
   .ph-info, .ph-edit-panel { width: auto; }
 }
 .ph-input { height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); min-width: 0; }
