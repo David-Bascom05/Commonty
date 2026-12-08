@@ -1,8 +1,10 @@
 # The box's CI runner images (docs/design/ci.md, Runner images). For now each
-# box builds its own from the release's signed revision: boxes do not share
-# builds. The catalog is keyed by each image file's SHA-256 and records where
-# the image came from, so taking signed, hash-pinned images from a Commonty
-# release later only changes the source.
+# box builds its own (boxes do not share builds), from the image revision
+# pinned in the signed release (core/ci/images/pin.json), so an OS release
+# that leaves the images alone rebuilds none. The catalog is keyed by each
+# image file's SHA-256 and records where the image came from, so taking
+# signed, hash-pinned images from a Commonty release later only changes the
+# source.
 { config, lib, pkgs, ... }:
 let
   cfg = config.commonty.ci;
@@ -23,12 +25,30 @@ let
     text = ''
       # never fails the unit: an image not ready leaves its jobs waiting
       rev=${img.revision}
+      pinned=${toString img.guestProtocol}
+      host=$(${lib.getExe cfg.package} guest-protocol)
       out=${img.installedDir}
       roots=${img.rootsDir}
       mkdir -p "$out" "$roots/hashes"
       catalog=$out/images.json
       keep="${lib.concatStringsSep " " img.build}"
       [ -s "$catalog" ] || echo '{}' > "$catalog"
+      put() {
+        chmod 0644 "$catalog.new"
+        mv "$catalog.new" "$catalog"
+      }
+      # a store path named by nothing any more: its disk goes back
+      release() {
+        unlink "$roots/hashes/$(basename "$1")" 2>/dev/null || true
+        NIX_REMOTE=local nix-store --delete "$1" || true
+      }
+      # images whose guest speaks another protocol than this host's go
+      jq --argjson g "$host" 'with_entries(select(.value.guest_protocol == $g))' "$catalog" > "$catalog.new"
+      put
+      if [ "$pinned" != "$host" ]; then
+        echo "the pinned images speak guest protocol $pinned, this host $host: none built"
+        exit 0
+      fi
       for entry in ${wanted}; do
         IFS=: read -r name attribute disk <<< "$entry"
         # keep a quarter of the store's disk free once the image is in
@@ -37,15 +57,19 @@ let
           echo "$name: not built, it would leave less than a quarter of the disk free"
           continue
         fi
-        # the version kept before, if any (readlink -f would name a link
-        # that is not there yet, and then the new image itself)
+        # the version ready now, if any (readlink -f would name a link that
+        # is not there yet, and then the new image itself)
         old=""
         [ -L "$roots/$name" ] && old=$(readlink "$roots/$name")
         # local store: the build runs here, under this unit's limits
         if ! new=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
-            --no-write-lock-file --print-out-paths --out-link "$roots/$name" \
+            --no-write-lock-file --print-out-paths --out-link "$roots/$name.next" \
             "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.$attribute"); then
-          echo "$name: the build failed; its jobs wait"
+          echo "$name: the build failed; the image ready before stays"
+          continue
+        fi
+        if [ "$new" = "$old" ]; then
+          unlink "$roots/$name.next"
           continue
         fi
         file=$(find -L "$new" -name '*.qcow2' | head -1)
@@ -55,30 +79,41 @@ let
         [ -s "$cache" ] || sha256sum "$file" | cut -d' ' -f1 > "$cache"
         hash=$(cat "$cache")
         vsize=$(qemu-img info --output=json "$file" | jq '."virtual-size"')
-        jq --arg h "$hash" --arg n "$name" --arg p "$file" --argjson v "$vsize" \
-           --arg rev "$rev" --arg a "checks.${system}.$attribute" '
-          with_entries(select(.value.name != $n)) + {($h): {
+        oldfile=""
+        [ -n "$old" ] && oldfile=$(find -L "$old" -name '*.qcow2' | head -1)
+        # the new one answers for the name; the one before stays, marked
+        # previous, until the next is ready, so jobs that took it find it
+        jq --arg h "$hash" --arg n "$name" --arg p "$file" --argjson v "$vsize" --arg old "$oldfile" \
+           --arg rev "$rev" --arg a "checks.${system}.$attribute" --argjson g "$pinned" '
+          with_entries(select(.value.name != $n or ($old != "" and .value.path == $old)))
+          | map_values(if .name == $n then .previous = true else . end)
+          + {($h): {
             name: $n, path: $p, os: "Linux", architecture: "X86_64", virtual_size: $v,
-            source: {built: {revision: $rev, attribute: $a}}}}' "$catalog" > "$catalog.new"
-        chmod 0644 "$catalog.new"
-        mv "$catalog.new" "$catalog"
+            source: {built: {revision: $rev, attribute: $a}}, guest_protocol: $g, previous: false}}' \
+          "$catalog" > "$catalog.new"
+        put
         echo "$name: ready, $hash"
-        # the version before is no longer named: its disk goes back
-        if [ -n "$old" ] && [ "$old" != "$new" ] && [ ! -L "$old" ]; then
-          rm -f "$roots/hashes/$(basename "$old")"
-          NIX_REMOTE=local nix-store --delete "$old" || true
+        # the version before the previous one is named by nothing now
+        if [ -L "$roots/$name.previous" ]; then
+          before=$(readlink "$roots/$name.previous")
+          if [ "$before" != "$old" ] && [ "$before" != "$new" ]; then release "$before"; fi
         fi
+        if [ -n "$old" ]; then ln -sfn "$old" "$roots/$name.previous"; fi
+        ln -sfn "$new" "$roots/$name"
+        unlink "$roots/$name.next"
       done
       # images no longer wanted leave the catalog and the store
       for link in "$roots"/*; do
         name=$(basename "$link")
         [ "$name" = hashes ] && continue
-        [[ " $keep " == *" $name "* ]] && continue
-        target=$(readlink -f "$link")
-        jq --arg n "$name" 'with_entries(select(.value.name != $n))' "$catalog" > "$catalog.new"
-        chmod 0644 "$catalog.new"; mv "$catalog.new" "$catalog"
-        rm -f "$link" "$roots/hashes/$(basename "$target")"
-        NIX_REMOTE=local nix-store --delete "$target" || true
+        base=''${name%.previous}
+        base=''${base%.next}
+        [[ " $keep " == *" $base "* ]] && continue
+        target=$(readlink "$link")
+        jq --arg n "$base" 'with_entries(select(.value.name != $n))' "$catalog" > "$catalog.new"
+        put
+        unlink "$link"
+        release "$target"
       done
     '';
   };
@@ -93,7 +128,12 @@ in
     revision = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "The release's signed revision the images are built from; none (a dirty build) builds none.";
+      description = "The revision the images are built from: the pin (core/ci/images/pin.json), so an OS release that leaves the images alone rebuilds none.";
+    };
+    guestProtocol = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "The guest protocol the pinned revision's images speak (core/ci/images/pin.json); a host takes only images of its own.";
     };
     installedDir = lib.mkOption {
       type = lib.types.str;
@@ -122,7 +162,7 @@ in
     (lib.mkIf (img.build != [ ] && img.revision != null) {
       systemd.tmpfiles.rules = [ "d ${img.rootsDir} 0700 root root -" ];
       systemd.services.commonty-ci-images = {
-        description = "Build this box's CI runner images from its release";
+        description = "Build this box's CI runner images from the pinned image revision";
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];
         restartIfChanged = false;

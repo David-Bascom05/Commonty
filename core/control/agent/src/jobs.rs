@@ -11,16 +11,29 @@ const EXECUTOR: &str = "/run/current-system/sw/bin/commonty-ci-executor";
 
 /// The images this box made ready (`images.json` beside its target key):
 /// SHA-256 to name. Only those whose name is a SHA-256 count
-fn ready_images() -> std::collections::BTreeMap<String, String> {
+fn ready_images(exec: &mut impl private::Executor) -> std::collections::BTreeMap<String, Ready> {
+    // only images whose guest speaks this host's protocol run here
+    let Ok(protocol) = exec.call("guest-protocol", b"") else { return Default::default() };
     let read: std::collections::BTreeMap<String, serde_json::Value> =
         std::fs::read(Path::new(super::enrollment::CI_INSTALLED).join("images.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
     read.into_iter()
-        .filter(|(h, _)| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
-        .map(|(h, v)| (h, v["name"].as_str().unwrap_or_default().to_string()))
+        .filter(|(h, v)| {
+            h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) && v["guest_protocol"] == protocol
+        })
+        .map(|(h, v)| {
+            let r = Ready { name: v["name"].as_str().unwrap_or_default().to_string(), previous: v["previous"] == true };
+            (h, r)
+        })
         .collect()
+}
+
+/// A ready image: its name, and whether a newer one answers for the name now
+struct Ready {
+    name: String,
+    previous: bool,
 }
 
 fn store(config: &Config, space: &str) -> Result<commonty_storage::boxes::Scoped, String> {
@@ -53,7 +66,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     publish(config, journal, &journal_path.with_file_name("ci-transport.json"), key, &mut exec)?;
     let waiting: Vec<JobNotice> =
         serde_json::from_str(&super::enrollment::call(config, "job-take", "null".into(), key)?).map_err(|e| e.to_string())?;
-    let ready: std::collections::BTreeSet<String> = ready_images().into_keys().collect();
+    let ready: std::collections::BTreeSet<String> = ready_images(&mut exec).into_keys().collect();
     for notice in waiting.into_iter().take(4) {
         if running.iter().any(|r| r.notice.job == notice.job) {
             continue;
@@ -111,7 +124,7 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
     t.signature = hex::encode(key.sign(&t.bytes()?).to_bytes());
     // the images ready here, by name (the app picks one by the job's runs-on)
     let named: std::collections::BTreeMap<String, String> =
-        ready_images().into_iter().map(|(hash, name)| (name, hash)).collect();
+        ready_images(exec).into_iter().filter(|(_, r)| !r.previous).map(|(hash, r)| (r.name, hash)).collect();
     let mut images: Vec<String> = named.values().cloned().collect();
     images.extend(config.capabilities.iter().filter_map(|c| c.strip_prefix("ci-image:").map(str::to_string)));
     images.sort();

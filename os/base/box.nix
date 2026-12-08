@@ -107,11 +107,17 @@
             commonty.ci = lib.mkIf (controls && facts ? ci) (
               let
                 gib = 1024 * 1024 * 1024;
+                pin = lib.importJSON ../../core/ci/images/pin.json;
+                # the pin's guests speak the protocol this release's executor does
+                protocol = lib.toInt (builtins.head (builtins.match ".*pub const GUEST_PROTOCOL: u32 = ([0-9]+);.*"
+                  (builtins.readFile ../../core/ci/executor/src/lib.rs)));
                 # the box's own key replaces these once its agent wrote it
                 unset = lib.fixedWidthString 64 "0" "";
               in
               {
-                enable = true;
+                enable = lib.throwIfNot (pin.guest_protocol == protocol)
+                  "core/ci/images/pin.json speaks guest protocol ${toString pin.guest_protocol}, the executor ${toString protocol}: move the pin"
+                  true;
                 settings = {
                   target_key = unset;
                   start_pins = {
@@ -132,7 +138,10 @@
                 };
                 images = {
                   build = facts.ci.images;
-                  revision = inputs.self.rev or null;
+                  # the images' own revision, not the release's: an OS
+                  # release that leaves them alone rebuilds none
+                  inherit (pin) revision;
+                  guestProtocol = pin.guest_protocol;
                   cpus = facts.ci.buildCpus or 1;
                   memoryGiB = facts.ci.buildMemoryGiB or 3;
                 };
