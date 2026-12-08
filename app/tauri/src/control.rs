@@ -279,11 +279,20 @@ impl Device {
             boxes: Vec<String>,
             admin_keys: Vec<ownership::AdminKey>,
         }
-        let found: Unowned = serde_json::from_str(&control.call(&sign, &subject, "pin-unowned",
-            serde_json::to_string(&hex::encode(account)).map_err(|e| e.to_string())?)?)
-            .map_err(|_| "the control service answered oddly")?;
+        let ask = || -> Result<Unowned, String> {
+            serde_json::from_str(&control.call(&sign, &subject, "pin-unowned",
+                serde_json::to_string(&hex::encode(account)).map_err(|e| e.to_string())?)?)
+                .map_err(|_| "the control service answered oddly".to_string())
+        };
+        let mut found = ask()?;
         if found.boxes.is_empty() {
             return Ok(vec![]);
+        }
+        // records are sealed to the admins' published keys: with none yet,
+        // the fleet owner (an admin) publishes this device's, no tap needed
+        if ownership::current_admin_keys(&found.admin_keys, &st, &fleet).is_empty() && st.current_admin(&account) {
+            self.publish_admin_key()?;
+            found = ask()?;
         }
         let admins = ownership::current_admin_keys(&found.admin_keys, &st, &fleet);
         if admins.is_empty() {
