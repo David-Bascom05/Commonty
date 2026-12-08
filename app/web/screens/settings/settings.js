@@ -412,8 +412,18 @@ function developer() {
   };
   devRedraw = draw;
   draw();
+  // a claim ticket for `commonty stick --claim`: the box installed from
+  // that stick is added to this account when this app is next unlocked
+  const ticket = el("c-row", { icon: "key", title: "Claim ticket for an install stick", meta: "Single use, three days", action: "Make" });
+  ticket.onaction = async () => {
+    try {
+      const path = await invoke("control", { action: { do: "claimTicket" } });
+      toast(`Saved ${path}: commonty stick --claim ${path}`);
+    } catch (e) { fail(e); }
+  };
   return el("div", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    section("Install sticks", rows(ticket)),
     left, programs);
 }
 

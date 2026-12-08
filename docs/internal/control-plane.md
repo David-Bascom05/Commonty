@@ -77,6 +77,43 @@ or `refused`, 404 `no-such-release`, `no-such-box` or `no-such-service`, 409
 names-log check takes orders of at most 30 (they stood 60, so every one was
 refused as stale).
 
+## Claiming boxes without a screen
+
+Two ways a box becomes a member's with nothing typed on it and no admin step
+(David, 2026-12-08); the code on the screen stays only as a fallback.
+
+- **Claim by stick** (`ticket.rs`): the app makes a claim ticket in
+  Settings, Developer settings, Install sticks (fleet, account, device, a
+  random id, three days, signed by this device; kept in the app's sealed
+  storage and written to `~/commonty-claim-<id>.json`). `commonty stick
+  --claim <file>` puts it on the stick (`/commonty-claim`); `commonty
+  install` copies it into the box (`/var/lib/commonty-claim/ticket.json`).
+  The box's agent offers it (`ticket-offer`): the controller checks the
+  signature, that the device speaks for a member who may take part, the
+  expiry (at most seven days), that the id was never offered and the box is
+  nobody's, and holds the claim for that device by id. The app, unlocked,
+  asks for its claims (`ticket-pending`) and completes each (`ticket-claim`)
+  with the ticket it signed, an ownership record sealed to every current
+  admin and a key made for the box. Only that device, for that account,
+  once, before the ticket expires. The controller keeps the ticket's digest,
+  box and device until it expires, not the account. The stick is a bearer
+  credential for its account's next box: whoever installs a box from it
+  first gets that box added, so keep it as a key.
+- **The fleet owner's pinned boxes**: the fleet owner's app (the names
+  log's owner), unlocked, lists the pinned boxes nobody owns (`pin-unowned`)
+  and claims each (`pin-claim`) the same way. Only the fleet owner's own
+  device, only a pinned box with no owner.
+
+Proved: `proofs/model/Control/Claim.lean` (single use, expiry, only the
+signing device and account complete; the pinned-box gate), and the gates
+`ticket_offer_allowed`, `ticket_complete_allowed`, `pin_claim_allowed` in the
+control core, extracted. Tested: `tests/fleet.rs` (claimed once by the app
+that signed it, forged, altered, expired, overlong, owned box, banned member,
+names log away, expiry while pending; the fleet owner's claim and nobody
+else's). The installer itself is still the admin's `commonty install`; a box
+installing itself from the stick waits for the generic installer (os.md,
+One image for every box).
+
 ## Owners' requests
 
 Joined boxes' owner requests (`box-status`, `box-owner`, `job-send`,

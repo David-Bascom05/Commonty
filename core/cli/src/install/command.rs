@@ -257,6 +257,9 @@ pub fn run(args: &Install) -> Result<()> {
     save_facts(&facts_file, &facts)?;
     // the pools leave the installer's throwaway keys for the box's own
     target.script("set -e\nnixos-enter --root /mnt -c commonty-install-key >&2\n")?;
+    // a claim ticket the stick carries goes to the box: its agent offers it
+    // and the app that signed it adds the box (no code)
+    target.script(CLAIM)?;
     keep_recovery_copy(args, &name, &target)?;
     keep_host_key(args, &name, &target)?;
     let boots = target.script(BOOT_FROM_DISK);
@@ -794,3 +797,11 @@ disk-data0-zfs 0c9e6a5e-1f6b-4d1e-9d7e-2a1b3c4d5e6f\n";
         }
     }
 }
+
+/// The stick's claim ticket, if it carries one, into the installed system
+const CLAIM: &str = "set -e\n\
+if [ -r /iso/commonty-claim ]; then\n\
+  mkdir -p /mnt/var/lib/commonty-claim\n\
+  install -m 0644 /iso/commonty-claim /mnt/var/lib/commonty-claim/ticket.json\n\
+  echo 'the claim ticket went with it' >&2\n\
+fi\n";

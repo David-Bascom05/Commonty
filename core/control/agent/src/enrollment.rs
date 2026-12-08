@@ -70,6 +70,8 @@ pub fn call(config: &Config, operation: &str, payload: String, key: &SigningKey)
         .map_err(|e| e.to_string())?;
     Ok(client(config, operation, challenge.nonce, payload, key)?.payload)
 }
+/// The claim ticket the install stick carried (commonty install puts it here)
+pub const TICKET: &str = "/var/lib/commonty-claim/ticket.json";
 /// Where the code to add this box is shown: the console's login screen
 /// (os/services/control, issue.d) reads it.
 pub const SCREEN: &str = "/run/commonty-control/pair.issue";
@@ -167,11 +169,31 @@ pub fn refresh(
     // a pinned one goes on working meanwhile, so its owner can add it later
     // without reinstalling it
     if !status.joined {
+        // a box installed from a stick its owner's app signed offers that
+        // claim ticket: the app completes it, no code needed (ticket.rs)
+        let offered = match fs::read_to_string(TICKET) {
+            Ok(ticket) => match call(config, "ticket-offer", ticket.trim().to_string(), key) {
+                Ok(_) => true,
+                Err(e) => {
+                    eprintln!("claim ticket not taken: {e}");
+                    false
+                }
+            },
+            Err(_) => false,
+        };
         #[derive(serde::Deserialize)]
         struct Code {
             code: String,
         }
-        match call(config, "pair-code", "null".into(), key)
+        if offered {
+            show("Waiting for the Commonty app that made this stick to finish adding this box.\nOpen it and unlock it.\n\n");
+            if !status.known {
+                return Err("waiting for the app that made the stick".into());
+            }
+        }
+        if offered {
+            // the code stays a fallback only for boxes without a ticket
+        } else { match call(config, "pair-code", "null".into(), key)
             .and_then(|c| serde_json::from_str::<Code>(&c).map_err(|e| e.to_string()))
         {
             Ok(code) => show(&format!(
@@ -181,7 +203,7 @@ pub fn refresh(
             )),
             Err(e) if status.known => eprintln!("no code to show: {e}"),
             Err(e) => return Err(e),
-        }
+        } }
         if !status.known {
             return Err("waiting to be added with the code on the screen".into());
         }
