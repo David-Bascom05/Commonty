@@ -328,6 +328,9 @@ impl Device {
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        // who owns a check's runner: the controller says, signed, when asked
+        // (branch protection's "a machine the author doesn't own")
+        self.ask_runner_owners();
         // the fleet owner's app takes the pinned boxes nobody owns yet
         match self.claim_pinned() {
             Ok(claimed) if !claimed.is_empty() => eprintln!("claimed {} pinned boxes", claimed.len()),

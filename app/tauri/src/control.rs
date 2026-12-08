@@ -258,6 +258,20 @@ impl Device {
         self.joined_box(&control, list.last().ok_or("lost")?)
     }
 
+    /// Pins the controller for statements of who owns a check's runner and
+    /// lets git ask it with this device's key (commonty_git::checks)
+    pub fn ask_runner_owners(&self) {
+        let Ok(control) = Control::from_fleet() else { return };
+        commonty_git::checks::pin_controller(&control.key, &control.fleet);
+        let Ok((me, subject)) = self.device_signer() else { return };
+        commonty_git::checks::set_asker(Box::new(move |runner: &str, author: &str| {
+            let control = Control::from_fleet()?;
+            let sign = |m: &[u8]| me.sign(m);
+            let ask = serde_json::json!({ "runner": runner, "author": author }).to_string();
+            serde_json::from_str(&control.call(&sign, &subject, "runner-owner", ask)?).map_err(|e| e.to_string())
+        }));
+    }
+
     /// The fleet owner's app, unlocked, claims the pinned boxes nobody owns
     /// yet (the admin's boxes, pinned by their keys before owners existed):
     /// for each, an ownership record sealed to every current admin and a key

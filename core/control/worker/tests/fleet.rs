@@ -879,3 +879,37 @@ fn one_member_holds_no_more_tickets_than_boxes_it_may_add() {
     let stored = serde_json::to_string(&engine.tickets).unwrap();
     assert!(!stored.contains(&hex::encode(w.ravi)));
 }
+
+// "Is runner B owned by author X": signed, computed from the tag, nothing
+// kept; only members' devices and the fleet's boxes ask, a few an hour.
+#[test]
+fn the_controller_says_whether_an_author_owns_a_runner_and_nothing_more() {
+    use ed25519_dalek::Verifier;
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 180, &signer); // ravi's box
+    engine.pinned = [hexkey(181)].into_iter().collect(); // pinned, nobody's: the fleet owner's
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let ask_by = |e: &mut Engine, by: u8, runner: u8, author: [u8; 32]| -> Result<commonty_control_worker::ownership::Statement, String> {
+        let a = commonty_control_worker::ownership::Ask { runner: hexkey(runner), author: hex::encode(author) };
+        Ok(serde_json::from_str(&ask(e, &signer, &key(by), "runner-owner", serde_json::to_string(&a).unwrap(), Some((&st, count)), &w.fleet)?).unwrap())
+    };
+    let s = ask_by(&mut engine, 2, 180, w.ravi).unwrap();
+    assert!(s.owned);
+    let sig = ed25519_dalek::Signature::from_slice(&hex::decode(&s.signature).unwrap()).unwrap();
+    signer.verifying_key().verify(&s.bytes(), &sig).unwrap();
+    assert!(!ask_by(&mut engine, 2, 180, w.david).unwrap().owned);
+    assert!(ask_by(&mut engine, 4, 181, w.david).unwrap().owned);
+    assert!(!ask_by(&mut engine, 4, 181, w.ravi).unwrap().owned);
+    // a key that is no member's device and no box: refused
+    assert!(ask_by(&mut engine, 77, 180, w.ravi).is_err());
+    // nothing about who owns which was kept
+    assert!(!serde_json::to_string(&engine.owner_asks).unwrap().contains(&hex::encode(w.ravi)));
+    // a member asking about everyone is stopped within the hour
+    engine.owner_asks.insert(hexkey(4), (now() / 3600, commonty_control_worker::ownership::PER_HOUR));
+    let over = ask_by(&mut engine, 4, 180, w.ravi).unwrap_err();
+    assert!(over.contains("owner-asks"), "{over}");
+    assert!(ask_by(&mut engine, 2, 180, w.ravi).is_ok(), "another asker is not stopped");
+}

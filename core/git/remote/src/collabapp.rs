@@ -320,6 +320,12 @@ fn merge_needs(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, t: &col
     let default = l.meta.as_ref().map(|(_, m)| m.default_branch.clone()).unwrap_or_else(|| "main".into());
     if let Some(m) = merged {
         let sets = rules.by(&rules.named()).unwrap_or_default();
+        // who owns the runners of the head's checks, asked of the controller
+        // for this author and kept beside the checks (the rule "a machine the
+        // author doesn't own"); unanswered, that rule stays unmet
+        if let Err(e) = crate::checks::ask_owners(c, repo, &head_tip, &crate::record::hex(&t.author)) {
+            eprintln!("git: who owns the runners not asked: {e}");
+        }
         let public = repo::locate(c, repo).1;
         let signers = c.signers();
         let held = crate::checks::Held::from_area(repo::area(c, repo, public).as_mut(), &signers, format!("{}/{repo}", local.username));

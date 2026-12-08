@@ -22,6 +22,7 @@ let
     public_url = cfg.publicUrl;
     users_url = cfg.usersUrl;
     users_owner = fleet.usersOwner or null;
+    control_key = fleet.controlKey or null;
     admin_keys = fleet.adminKeys or [ ];
     names_file = cfg.namesFile;
     site = cfg.site;
