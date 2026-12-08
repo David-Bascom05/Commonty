@@ -53,6 +53,13 @@ pub struct JobSpec {
     /// the job runs, pinned (actions.rs); the job's input carries it
     #[serde(default)]
     pub actions: Option<commonty_ci_workflow::actions::Lock>,
+    /// a pull request from a fork: no secret ever (pulls.rs)
+    #[serde(default)]
+    pub fork: bool,
+    /// where its source is when not this repository: the fork's storage
+    /// space (hex) and repository
+    #[serde(default)]
+    pub source: Option<(String, String)>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -170,7 +177,13 @@ pub fn allowance_left(app_dir: &Path, now: u64) -> bool {
 /// Whether a public job may still go to anyone's box: its repository public
 /// now (it may have gone private since the job was queued), and its commit
 /// reachable from the repository's tips as they are now
+/// (`on_tip` false: a fork's pull request, whose commit is on the fork's tips,
+/// which the box checks; here it need only be fetched)
 pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str) -> Result<bool, String> {
+    sendable_from(c, local, repo, commit, true)
+}
+
+pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str, on_tip: bool) -> Result<bool, String> {
     if !commit.bytes().all(|b| b.is_ascii_hexdigit()) || commit.len() != 40 {
         return Ok(false);
     }
@@ -186,6 +199,9 @@ pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, 
     let git = Git::at(&local.bare(repo));
     if !git.has(commit) {
         return Ok(false);
+    }
+    if !on_tip {
+        return Ok(true);
     }
     for tip in refs.values() {
         if git.is_ancestor(commit, tip).unwrap_or(false) {
@@ -302,6 +318,8 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         run_id,
         queued: d.now,
         actions: d.actions.cloned(),
+        fork: event.fork,
+        source: None,
     }
 }
 

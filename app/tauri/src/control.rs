@@ -664,7 +664,8 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
         timeout_seconds: PUBLIC_SECONDS,
         private: false,
         deployment: false,
-        fork: false,
+        // a fork's pull request: never a secret (the input refuses one)
+        fork: spec.fork,
         // public jobs reach the network outward (the job VM's rule); what they
         // did outside is not known, so the controller charges the whole hold
         network: commonty_ci_client::Network::Outbound,
@@ -718,12 +719,27 @@ impl Device {
         let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
             .map_err(|e| e.to_string())?;
         commonty_git::dispatch::save_allowance(&local.dir, left, at)?;
+        // pull requests and their approvals, from the collaboration records
+        let names = self.users().and_then(|u| u.state()).ok();
+        let name_of = |k: &[u8; 32]| -> Option<String> {
+            let st = names.as_ref()?;
+            st.names.accounts.iter().find(|a| {
+                commonty_accounts_core::signin::find(&st.signin, &a.key).is_some_and(|i| st.signin.accounts[i].storage == *k)
+                    && st.member_named(&String::from_utf8_lossy(a.name.bytes())) == Some(a.key)
+            }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+        };
+        let repos: Vec<String> = self.with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+        for repo in repos {
+            if let Err(e) = self.with_client_mut(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
+                eprintln!("pull requests of {repo}: {e}");
+            }
+        }
         let queue = commonty_git::dispatch::Queue::at(&local.dir);
         let mut list = self.public_pending()?;
         for spec in queue.list().into_iter().filter(goes_public) {
             let Some(input) = public_input(&spec) else { continue };
             // gone private, or its commit no longer on a tip: not sent
-            if !self.with_client_mut(|c| commonty_git::dispatch::sendable(c, &local, &spec.repo, &spec.commit))? {
+            if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.source.is_none()))? {
                 eprintln!("public job {}: the repository is not public now, or the commit is gone; not sent", spec.job_name);
                 queue.take(&spec.job)?;
                 continue;
@@ -783,7 +799,7 @@ impl Device {
         // checked again before anything more goes out: gone private since,
         // the job is cancelled and dropped
         let local = crate::git::local(&self.dir.join("git"), me);
-        if !self.with_client_mut(|c| commonty_git::dispatch::sendable(c, &local, &p.spec.repo, &p.spec.commit))? {
+        if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.source.is_none()))? {
             let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
             eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);
             return Ok(true);
@@ -845,6 +861,7 @@ impl Device {
             repo: p.spec.repo.clone(),
             commit: p.spec.commit.clone(),
             assignment: serde_json::json!({ "assignment": check, "event": p.spec.event }).to_string(),
+            source: p.spec.source.as_ref().map(|(space, repo)| commonty_control_worker::jobs::Source { space: space.clone(), repo: repo.clone() }),
             sent: 0,
         };
         control.call(sign, subject, "job-public", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
