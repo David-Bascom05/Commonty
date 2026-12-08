@@ -1230,8 +1230,21 @@ def trigger.decide_from
           ok (trigger.TriggerDecision.Run place trigger.Secrets.Unrestricted)
     else ok (trigger.TriggerDecision.Run place trigger.Secrets.None)
 
+/-- [commonty_ci_core::trigger::approval_holds]:
+    Source: 'core/ci/core/src/trigger.rs', lines 100:0-102:1
+    Visibility: public -/
+def trigger.approval_holds
+  (approved_review : Bool) (same_content : Bool) (never_replaced : Bool) :
+  Result Bool
+  := do
+  if approved_review
+  then if same_content
+       then ok never_replaced
+       else ok false
+  else ok false
+
 /-- [commonty_ci_core::trigger::decide]:
-    Source: 'core/ci/core/src/trigger.rs', lines 95:0-97:1
+    Source: 'core/ci/core/src/trigger.rs', lines 104:0-106:1
     Visibility: public -/
 def trigger.decide (r : trigger.Request) : Result trigger.TriggerDecision := do
   let b ← trigger.outsider r
@@ -1239,7 +1252,7 @@ def trigger.decide (r : trigger.Request) : Result trigger.TriggerDecision := do
   trigger.decide_from b r.approved b1 r.uses_secrets r.mode
 
 /-- [commonty_ci_core::trigger::placement]:
-    Source: 'core/ci/core/src/trigger.rs', lines 100:0-114:1
+    Source: 'core/ci/core/src/trigger.rs', lines 109:0-123:1
     Visibility: public -/
 def trigger.placement
   (r : trigger.Request) (place : trigger.RunsOn) (secrets : trigger.Secrets) :
@@ -1269,7 +1282,7 @@ def trigger.placement
     }
 
 /-- [commonty_ci_core::trigger::consistent]:
-    Source: 'core/ci/core/src/trigger.rs', lines 117:0-122:1
+    Source: 'core/ci/core/src/trigger.rs', lines 126:0-131:1
     Visibility: public -/
 def trigger.consistent (r : trigger.Request) : Result Bool := do
   let td ← trigger.decide r

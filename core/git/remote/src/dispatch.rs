@@ -53,6 +53,16 @@ pub struct JobSpec {
     /// the job runs, pinned (actions.rs); the job's input carries it
     #[serde(default)]
     pub actions: Option<commonty_ci_workflow::actions::Lock>,
+    /// a pull request from a fork: no secret ever (pulls.rs)
+    #[serde(default)]
+    pub fork: bool,
+    /// where its source is when not this repository: the fork's storage
+    /// space (hex) and repository
+    #[serde(default)]
+    pub source: Option<(String, String)>,
+    /// the pull request it is for
+    #[serde(default)]
+    pub pull: Option<u64>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -171,6 +181,13 @@ pub fn allowance_left(app_dir: &Path, now: u64) -> bool {
 /// now (it may have gone private since the job was queued), and its commit
 /// reachable from the repository's tips as they are now
 pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str) -> Result<bool, String> {
+    sendable_from(c, local, repo, commit, None)
+}
+
+/// The same for a job of a fork's pull request (`fork_pull`): the repository
+/// public now, and the commit exactly the fork branch's head as fetched for
+/// that pull request (pulls.rs); the box checks it is on the fork's tips
+pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str, fork_pull: Option<u64>) -> Result<bool, String> {
     if !commit.bytes().all(|b| b.is_ascii_hexdigit()) || commit.len() != 40 {
         return Ok(false);
     }
@@ -181,6 +198,9 @@ pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, 
     let (meta, public) = crate::repo::locate(c, repo);
     if meta.is_none() || !public {
         return Ok(false);
+    }
+    if let Some(n) = fork_pull {
+        return Ok(crate::pulls::fork_head_is(local, repo, n, commit));
     }
     let (_, refs) = local.fill(c, repo)?;
     let git = Git::at(&local.bare(repo));
@@ -302,6 +322,9 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         run_id,
         queued: d.now,
         actions: d.actions.cloned(),
+        fork: event.fork,
+        source: None,
+        pull: None,
     }
 }
 
