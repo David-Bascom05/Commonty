@@ -7,7 +7,7 @@
 set -euxo pipefail
 P=/run/commonty-payload
 
-tar -xf $P/closure.tar -C /
+curl -fsS http://closure.image-build.commonty.org/closure.tar | tar -x -C /
 install -d -m755 /etc/commonty-ci
 install -m644 $P/guest.json /etc/commonty-ci/guest.json
 install -m755 $P/engine-as-runner /usr/local/libexec/commonty-engine-as-runner

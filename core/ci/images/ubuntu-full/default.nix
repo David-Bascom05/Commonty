@@ -138,8 +138,8 @@ let
     export PAYLOAD=${payload'} MODE=replay STAGE=${toString n} BASE=${previous} WORK=$TMPDIR/work.qcow2
     export SIZE=${if n == 1 then source.disk else ""} MEM=3584 CPUS=$NIX_BUILD_CORES
     # ours (the last stage) asks the network for nothing
-    export INDEX=${if n > source.stages then pkgs.writeText "no-requests.json" "{}" else "${bundle}/index-${toString n}.json"}
-    export BLOBS="${bundle}/blobs ${downloads}"
+    export INDEX=${if n > source.stages then "${served}/index.json" else "${bundle}/index-${toString n}.json"}
+    export BLOBS="${bundle}/blobs ${downloads}${lib.optionalString (n > source.stages) " ${served}/blobs"}"
     export TIME=${toString (lock.time.${toString n} or 1765152000)} RESULTS=$out/results
     mkdir -p $out
     bash ${./stage-vm.sh}
@@ -170,8 +170,16 @@ let
     install -m644 ${./commonty.sh} $out/commonty.sh
     install -m755 ${./engine-as-runner} $out/engine-as-runner
     cp ${pkgs.writeText "guest.json" (builtins.toJSON guest)} $out/guest.json
+  '';
+  # the closure is too big for the payload (unpacked in /run): the last
+  # stage takes it from the replay server instead, the one thing it serves
+  served = pkgs.runCommand "ubuntu-full-closure-served" { } ''
+    mkdir -p $out/blobs
     sed 's|^/||' ${closure}/store-paths > paths
-    tar -cf $out/closure.tar -C / --owner=0 --group=0 --numeric-owner -T paths
+    tar -cf closure.tar -C / --owner=0 --group=0 --numeric-owner -T paths
+    sha=$(sha256sum closure.tar | cut -d' ' -f1)
+    mv closure.tar $out/blobs/$sha
+    printf '{"GET http://closure.image-build.commonty.org/closure.tar": [{"status": 200, "reason": "OK", "headers": [], "body": "%s"}]}' $sha > $out/index.json
   '';
   last = stage (source.stages + 1) github ours;
   image = pkgs.runCommand "commonty-ci-ubuntu-full" { } ''
