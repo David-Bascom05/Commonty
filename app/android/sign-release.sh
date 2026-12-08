@@ -27,8 +27,9 @@ want=$(tools openssl x509 -in "$repo/app/android/release.x509.pem" -outform DER 
 tools apksigner verify --print-certs "$apk" | grep -qi "SHA-256 digest: $want" \
   || { echo "$apk is not signed with app/android/release.x509.pem's key" >&2; exit 1; }
 
-# Tauri's key file is a minisign secret key in base64; minisign asks for its password
-tools minisign -S -s <(base64 -d "$keys/app-update") -m "$apk" -x "$apk.minisig" \
+# Tauri's key file is a minisign secret key in base64, with an empty
+# password: given on stdin, so the script runs without a terminal
+echo | tools minisign -S -s <(base64 -d "$keys/app-update") -m "$apk" -x "$apk.minisig" \
   -t "timestamp:$(date +%s)	file:$apk	version:$version.0"
 # checked against the update key the app holds
 pub=$(python3 -c 'import json,sys,base64; print(base64.b64decode(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"]).decode().splitlines()[1])' \
