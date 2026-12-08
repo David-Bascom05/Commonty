@@ -208,9 +208,10 @@ almost nothing:
 - A box takes another member's record into a public repository only after
   checking its signature, that the author is a member, the repository's
   rules and the author's rate.
-- Guests (accounts someone makes for themselves, to open issues and pull
-  requests only) come later. The design keeps room for them: the account
-  kind (accounts.md, Access) and a per-repository "allow guests" setting.
+- Guests (the guest account kind, games.md, Guests: here to open issues
+  and pull requests only) come later. The design keeps room for them: the
+  account kind (accounts.md, Access) and a per-repository "allow guests"
+  setting.
   Their records will count against the repository owner's storage.
 
 ### Who pays

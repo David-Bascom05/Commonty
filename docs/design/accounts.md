@@ -353,9 +353,10 @@ once; each service says what its rungs mean and checks them at its edge.
 - A personal account works like a one-person organisation, its owner the
   person: sharing your own repository, folder or album with someone is one
   grant on one thing, the same mechanism.
-- Each account has a kind: a person or an organisation. A guest kind (an
-  account someone makes for themselves, without an invite) is the next one
-  the field leaves room for; it is not built.
+- Each account has a kind: a person, an organisation, or a guest. A guest
+  is someone a member invites by link to particular things, game servers
+  first; it has no storage, creates nothing and invites nobody, and loses
+  access the moment it is revoked (games.md, Guests). Not built.
 
 ### The access record
 
