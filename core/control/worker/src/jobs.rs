@@ -148,10 +148,26 @@ pub struct PublicNotice {
     /// the run's check assignment, signed by the submitter's device: the
     /// box signs its check carrying it (Checks)
     pub assignment: String,
+    /// where the box bundles the source from when it is not `repo` in
+    /// `space`: a pull request's fork (another member's public repository)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
     /// set by the controller
     #[serde(default)]
     pub sent: u64,
 }
+/// A public repository in a member's storage space
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub space: String,
+    pub repo: String,
+}
+
+fn repo_name(r: &str) -> bool {
+    !r.is_empty() && r.len() <= 100 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && !r.starts_with('.')
+}
+
 /// A notice's check assignment, at most
 pub const MOST_ASSIGNMENT: usize = 4096;
 /// What job-take answers with at most, of public notices (the reply's
@@ -166,10 +182,8 @@ impl PublicNotice {
             && hex64(&self.box_key)
             && hex64(&self.space)
             && self.delivery.valid()
-            && !self.repo.is_empty()
-            && self.repo.len() <= 100
-            && self.repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-            && !self.repo.starts_with('.')
+            && repo_name(&self.repo)
+            && self.source.as_ref().is_none_or(|s| hex64(&s.space) && repo_name(&s.repo))
             && self.commit.len() == 40
             && self.commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             && !self.assignment.is_empty()
