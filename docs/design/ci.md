@@ -616,7 +616,9 @@ job-placed    subject key  payload: job id -> { assignment, box_key, name,
 job-public    subject key  payload: PublicNotice -> queued for the box the
                            job is placed on (at most 16 waiting, a day
                            each); refused unless the subject submitted
-                           that job and it is placed there
+                           that job, it is placed there, and its check
+                           assignment names that box, the commit and a
+                           repository of the account's name
 job-take      box key      payload "public" -> { private: [JobNotice],
                            public: [PublicNotice] }, claimed or not ("null"
                            gives the private list, as before)
@@ -643,7 +645,9 @@ job-report    box key      payload: JobReport -> kept for the owner (a
   the run (Logs), approves the attempt so the controller charges its
   minutes, and keeps the check (Checks): the device signs the run's
   assignment to the box the controller placed the job on, as it does for a
-  job sent to its own box.
+  job sent to its own box. The box signs a check only when the assignment
+  names what it ran: the signed Input's commit, workflow, job and event,
+  and the repository it bundled.
 - A pull request from someone without Write, or from a fork, is dispatched
   with `runs: wait` and no secrets, and is submitted only once someone with
   Write approved that revision (Who may trigger).
