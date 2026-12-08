@@ -1829,7 +1829,7 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
         delivery: ObjectRef { oid: hash(61), size: 300_000 },
         repo: "tool".into(),
         commit: "a".repeat(40),
-        assignment: "{\"signed\":true}".into(),
+        assignment: serde_json::json!({ "assignment": { "runner": box_key, "commit": "a".repeat(40), "repository": "david/tool" }, "event": "push" }).to_string(),
         sent: 0,
     };
     // only to the box it is placed on, and only by its subject
@@ -1838,6 +1838,19 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     let mut bad = notice(&placed_on);
     bad.repo = "../x".into();
     assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&bad).unwrap(), 100).is_err());
+    // its check assignment names this box, this commit and a repository of
+    // the account's own name
+    for stub in [
+        serde_json::json!({ "assignment": { "runner": public(other), "commit": "a".repeat(40), "repository": "david/tool" }, "event": "push" }),
+        serde_json::json!({ "assignment": { "runner": placed_on, "commit": "b".repeat(40), "repository": "david/tool" }, "event": "push" }),
+        serde_json::json!({ "assignment": { "runner": placed_on, "commit": "a".repeat(40), "repository": "ravi/tool" }, "event": "push" }),
+        serde_json::json!({ "assignment": { "runner": placed_on, "commit": "a".repeat(40), "repository": "david/other" }, "event": "push" }),
+        serde_json::json!({ "assignment": { "runner": placed_on, "commit": "a".repeat(40), "repository": "david/tool" } }),
+    ] {
+        let mut bad = notice(&placed_on);
+        bad.assignment = stub.to_string();
+        assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&bad).unwrap(), 100).is_err(), "{stub}");
+    }
     assert_eq!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&placed_on)).unwrap(), 100).unwrap(), "\"sent\"");
     // the placed box takes it, claimed or not; the other box has none; the
     // old form of job-take is for claimed boxes only

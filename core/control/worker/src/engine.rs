@@ -423,6 +423,13 @@ impl Engine {
                         if engine.placed(&notice.job).is_none_or(|(_, k)| k != notice.box_key) || !engine.takes_public(&notice.box_key) {
                             return Err("the job is not placed on that box".into());
                         }
+                        // the run's check assignment: for this box and commit,
+                        // and a repository of the submitting account's name
+                        let username = authority::key(&job.scope.account).ok()
+                            .and_then(|k| accounts.names.accounts.iter().find(|m| m.key == k))
+                            .map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
+                            .ok_or("the account has no name")?;
+                        crate::jobs::stub_matches(&notice, &username)?;
                         // placed again: what an earlier placement had goes
                         for (k, m) in engine.jobs.public.iter_mut() {
                             if *k != notice.box_key {

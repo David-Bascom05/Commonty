@@ -245,3 +245,17 @@ pub fn keep_report(reports: &mut BTreeMap<String, PublicReport>, mut kept: Publi
     }
     Ok(())
 }
+
+/// A notice's check assignment (`{ assignment, event }`) names the box the
+/// job is placed on as its runner, the notice's commit, and a repository of
+/// the submitting account (`username/repo`, the repository bundled); its
+/// signatures are the box's and the device's to check
+pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String> {
+    let stub: serde_json::Value = serde_json::from_str(&notice.assignment).map_err(|_| "check assignment encoding")?;
+    let a = &stub["assignment"];
+    let named = a["runner"].as_str() == Some(notice.box_key.as_str())
+        && a["commit"].as_str() == Some(notice.commit.as_str())
+        && a["repository"].as_str() == Some(format!("{username}/{}", notice.repo).as_str())
+        && stub["event"].as_str().is_some_and(|e| !e.is_empty() && e.len() <= 64);
+    if named { Ok(()) } else { Err("the check assignment names another run".into()) }
+}
