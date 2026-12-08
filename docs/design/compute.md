@@ -433,10 +433,9 @@ Built:
   console as a socket, nested virtualisation only where offered); save
   now's freeze, dirty-bitmap mark and thaw.
 
-Not yet: running VMs on boxes (the service,
-the firewall loaded, the disk chunks into storage, the relay for SSH, the console and
-forwarding), the app's pages, and everything after remote computers in the
-order above.
+Not yet: running VMs on boxes (the service, the firewall loaded, the disk
+chunks into storage, the relay for SSH, the console and forwarding), the
+app's pages, and everything after remote computers in the order above.
 
 ## Interfaces for other services
 
