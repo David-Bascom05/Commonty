@@ -46,9 +46,9 @@ pub const INDEX: &str = "R:";
 pub const MARK: &str = "~m:";
 // snapshots held in memory at once, at most
 pub const LOADED: usize = 256;
-// the routes answer, and organisations are founded, once the app opens
-// organisations (docs/design/accounts.md, Not yet): off on Cloudflare
-pub const ROUTES: bool = cfg!(not(target_arch = "wasm32"));
+// the routes answer, and organisations are founded: on since the app opens
+// organisations (2026-12-07, shared-content.md, Completion checks)
+pub const ROUTES: bool = true;
 // how far a change's own time may lag the Worker's; never ahead of it
 pub const AT_SLACK: u64 = 300;
 // changes one record takes in a day, take-backs aside (never refused), far

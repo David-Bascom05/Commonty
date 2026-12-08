@@ -170,12 +170,10 @@ fn world() -> World {
     }
 }
 
-// Open (security review 2026-12-05, docs/design/accounts.md Not yet): a
-// device that was away, shown the two newest commits swapped by a lying
-// Worker, ends with a key for an epoch that is not the others'; and a
-// revoked device keeps the key until the record's epoch moves. Organisations
-// stay hidden in the app (app/tauri/src/org.rs ORGANISATIONS) until both
-// are fixed and this passes again.
+// Keys follow grants: every holder of a set has its key, nobody else does,
+// and a device shown a reordered or withheld log by a lying Worker waits it
+// out (organisations are on in the app since this and the shared-content
+// completion checks pass).
 #[test]
 fn keys_follow_grants() {
     let w = world();

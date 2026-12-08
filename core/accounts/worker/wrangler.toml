@@ -1,6 +1,8 @@
 # The users Worker at users.commonty.org (docs/design/accounts.md, Names and
 # Signing in). Build: `nix build .#accounts-worker` (core/accounts/worker.nix),
 # then deploy from that output with this file beside it:
+#   core/accounts/worker/deploy.sh <account id> <token file> <build dir>
+# (keeps every binding and secret), or the first time
 #   wrangler deploy --config core/accounts/worker/wrangler.toml
 # Before the first deploy set FLEET_OWNER to the fleet's key: 32 random bytes
 # in hex that are no one's key (`openssl rand -hex 32`). Every signature names

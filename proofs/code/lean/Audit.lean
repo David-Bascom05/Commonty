@@ -119,6 +119,13 @@ open StorageCore
 #print axioms pad.pow2_spec
 #print axioms pad.padme_spec
 -- core/accounts/core (proofs/code/accounts-lean)
+#print axioms AccountsCore.content.advance_permission
+#print axioms AccountsCore.content.reseal_refused_without_write
+#print axioms AccountsCore.content.delete_requires_owner
+#print axioms AccountsCore.content.advance_head_binding
+#print axioms AccountsCore.content.tombstone_permanent
+#print axioms AccountsCore.content.sequence_never_wraps
+#print axioms AccountsCore.content.stale_predecessor_refused
 #print axioms AccountsCore.username.valid_spec
 #print axioms AccountsCore.username.well_formed_spec
 #print axioms AccountsCore.username.reserved_spec

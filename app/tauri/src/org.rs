@@ -529,10 +529,10 @@ pub(crate) fn change(
     Ok(id)
 }
 
-/// Organisations are shown only once someone added to a space opens its
-/// things on their devices (the key ring, `commonty-accounts-keys`): until
-/// then the app hides them and the window may not ask for them.
-pub(crate) const ORGANISATIONS: bool = false;
+/// Organisations are shown: someone added to a space opens its things on
+/// their devices (the key ring, `commonty-accounts-keys`), and boxes do not
+/// learn who (shared-content.md, Who reads and writes).
+pub(crate) const ORGANISATIONS: bool = true;
 
 /// Each organisation's record, as this device first saw it: whose -> record
 pub(crate) type Pins = std::collections::BTreeMap<Key, Key>;

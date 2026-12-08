@@ -697,19 +697,20 @@ Not yet:
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account.
-- Organisations in the app: built and hidden (`ORGANISATIONS` in
-  app/tauri/src/org.rs; the users Worker's access and /v1/mls routes off on
-  Cloudflare, `orgs::ROUTES`, `mls::ROUTES`) until someone added to a space
-  opens its things on their devices, which waits on organisations owning
-  storage (below). The key ring (`core/accounts/keys`) is built and tested
-  end to end: keys by record epoch and generation, a revoked device or a
-  removed account cut off from the next key, a Worker that reorders,
-  withholds or holds junk waited out or read past, a device too far behind
-  added again. Sharing and revokes use the same confirmation path:
-  the device PIN where the key store requires it, Windows Hello, Mac
+- Organisations in the app: on since 2026-12-07 (`ORGANISATIONS` in
+  app/tauri/src/org.rs; the users Worker's access, content and /v1/mls
+  routes, `orgs::ROUTES`, `mls::ROUTES`), once boxes stopped learning who
+  reads or writes shared content (shared-content.md, Who reads and writes)
+  and its completion checks passed. The key ring (`core/accounts/keys`) is
+  built and tested end to end: keys by record epoch and generation, a
+  revoked device or a removed account cut off from the next key, a Worker
+  that reorders, withholds or holds junk waited out or read past, a device
+  too far behind added again. Sharing and revokes use the same confirmation
+  path: the device PIN where the key store requires it, Windows Hello, Mac
   LocalAuthentication or Android's presence prompt. Linux's keyring fallback
   has no fresh presence check; real hardware still needs exercising, as
-  described above. Older data is not yet re-encrypted after a set moves on.
+  described above. Older data is re-encrypted in the background by a
+  writer's device after a set moves on (`shared_maintenance`).
 - The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
   counted per way in each group and per account across groups, for the
   account that posted, until they leave the window, and posts an hour per
@@ -726,17 +727,15 @@ Not yet:
   from the heaviest users. A post is refused only when nothing but groups'
   newest entries is left to evict. A device that reads past an evicted entry asks to
   be added again only when the next commit shows it missed a real one.
-- Organisations owning storage: where an organisation's files, albums and
-  private repositories live and how they are sealed under its key sets is
-  not designed yet, so no service holds an organisation's things and the
-  app's spaces show none. Git's edge check is wired for repositories in a
-  person's space that carry their access record beside the tips (devices
-  put it there from `access/` in the repository's folder; the box checks it
-  against the names log, counts each tip only if its signer may push that
-  ref and takes the repository's own record only from those who manage it;
-  of two histories it takes the one that goes on further, the one the users
-  Worker serves, and serves nothing while they are of one length); the app
-  does not write that folder yet.
+- Git's edge check for repositories in a person's space that carry their
+  access record beside the tips (devices put it there from `access/` in the
+  repository's folder; the box checks it against the names log, counts each
+  tip only if its signer may push that ref and takes the repository's own
+  record only from those who manage it; of two histories it takes the one
+  that goes on further, the one the users Worker serves, and serves nothing
+  while they are of one length): the app does not write that folder yet.
+  An organisation's things live in shared-content namespaces
+  (shared-content.md).
 - Renaming an organisation.
 - Upload tokens, which bound what each member stores; boxes serve every
   current member of the users log meanwhile, with no limit (storage.md).
