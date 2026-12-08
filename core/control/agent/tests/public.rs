@@ -182,3 +182,13 @@ fn a_public_job_is_bundled_staged_and_checked_on_the_box() {
     let report = private::poll_public(&r, &store, &mut exec, &me, 300).unwrap().unwrap();
     assert!(!report.outputs.iter().any(|o| o.name == "check"));
 }
+
+// a box no one claimed is "left" to the agent: it still takes public jobs,
+// never private ones
+#[test]
+fn only_a_claimed_box_takes_private_jobs() {
+    assert!(private::claimed(true, false));
+    assert!(!private::claimed(true, true));
+    assert!(!private::claimed(false, true));
+    assert!(!private::claimed(false, false));
+}

@@ -130,6 +130,13 @@ fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(s).map_err(|e| e.to_string())
 }
 
+/// Whether the box takes its owner's private jobs: added to an account and
+/// not seen leaving it since. Any box the controller places work on takes
+/// public jobs, claimed or not (the agent marks a box never joined as left)
+pub fn claimed(owner: bool, left: bool) -> bool {
+    owner && !left
+}
+
 /// A public job this box started (docs/design/ci.md, Carrying a public job)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PublicRunning {
