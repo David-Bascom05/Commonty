@@ -67,25 +67,30 @@ impl Fitted {
 
     fn work(&self) {
         loop {
-            let next = {
-                let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
-                let n = w.0.pop_front();
-                if let Some(k) = &n { w.1.remove(k); }
-                n
-            };
-            let Some(k) = next else { break };
-            let Some((dims, id)) = k.split_once('/') else { continue };
-            let Some(size) = crate::photos::fit_size(dims) else { continue };
-            if self.made.has(&k) { continue; }
-            if let Some(screen) = (self.source)(id) {
-                if let Ok(made) = commonty_photos_render::fit(&screen, size.0, size.1) { self.made.put(&k, Arc::new(made)); }
+            while let Some(k) = self.next() { self.make(&k); }
+            self.working.fetch_sub(1, Ordering::SeqCst);
+            // stay for an ask that came in as this thread was leaving
+            if self.waiting.lock().unwrap_or_else(|e| e.into_inner()).0.is_empty() { return; }
+            if self.working.fetch_add(1, Ordering::SeqCst) >= WORKERS {
+                self.working.fetch_sub(1, Ordering::SeqCst);
+                return;
             }
         }
-        self.working.fetch_sub(1, Ordering::SeqCst);
-        // an ask that came in as this thread was leaving
-        if !self.waiting.lock().unwrap_or_else(|e| e.into_inner()).0.is_empty() && self.working.load(Ordering::SeqCst) < WORKERS {
-            self.working.fetch_add(1, Ordering::SeqCst);
-            self.work();
+    }
+
+    fn next(&self) -> Option<String> {
+        let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        let n = w.0.pop_front();
+        if let Some(k) = &n { w.1.remove(k); }
+        n
+    }
+
+    fn make(&self, k: &str) {
+        let Some((dims, id)) = k.split_once('/') else { return };
+        let Some(size) = crate::photos::fit_size(dims) else { return };
+        if self.made.has(k) { return; }
+        if let Some(screen) = (self.source)(id) {
+            if let Ok(made) = commonty_photos_render::fit(&screen, size.0, size.1) { self.made.put(k, Arc::new(made)); }
         }
     }
 }
