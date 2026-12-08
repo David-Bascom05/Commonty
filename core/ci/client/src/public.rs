@@ -58,6 +58,7 @@ impl Made {
     /// are the controller's replies to those requests (its permits), each
     /// bound to a grant this subject signs; `info` is the box's transport
     /// record and `pins` the controller's and the box's keys
+    #[allow(clippy::too_many_arguments)]
     pub fn deliveries(
         &self,
         assignment: &JobAssignment,
