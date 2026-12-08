@@ -119,7 +119,8 @@ fn tiff(b: &[u8]) -> Option<Details> {
         }
     }
     d.camera = match (make, model) {
-        (Some(m), Some(n)) if n.starts_with(&m) => Some(n),
+        // "NIKON CORPORATION" + "NIKON Z 50" is a "NIKON Z 50"
+        (Some(m), Some(n)) if n.to_lowercase().starts_with(&m.split_whitespace().next().unwrap_or(&m).to_lowercase()) => Some(n),
         (Some(m), Some(n)) => Some(format!("{m} {n}")),
         (m, n) => m.or(n),
     };
