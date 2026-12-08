@@ -505,10 +505,14 @@ impl Engine {
                             }
                             // one member's tickets never crowd others out: at
                             // most as many waiting or spent as boxes it may still add
+                            // (spent tickets are boxes already, counted there)
                             let account = authority::key(&t.account)?;
+                            let account_tag = tagger(signer).tag("claim tickets", &account);
                             let allowance = crate::fleet::BOXES_PER_ACCOUNT.saturating_sub(engine.fleet.boxes_of(&account, now, &tagger(signer)));
-                            let held = engine.tickets.values().filter(|p| p.device == t.device).count();
-                            if held >= allowance {
+                            let waiting = |f: &dyn Fn(&crate::ticket::Pending) -> bool| engine.tickets.values().filter(|p| !p.used && f(p)).count();
+                            if waiting(&|p| p.account_tag == account_tag) >= allowance
+                                || waiting(&|p| p.device == t.device) >= crate::ticket::PER_DEVICE
+                            {
                                 return Err(refuse(429, "tickets-allowance", "this account has as many boxes waiting as it may add"));
                             }
                             if engine.tickets.len() >= crate::ticket::MOST_PENDING {
@@ -516,7 +520,7 @@ impl Engine {
                             }
                             engine.tickets.insert(t.id.clone(), crate::ticket::Pending {
                                 box_key: req.subject.clone(), device: t.device.clone(), digest: t.digest(), expires: t.expires,
-                                used: false, bound: t.bound.is_some(),
+                                used: false, bound: t.bound.is_some(), account_tag,
                             });
                             "\"waiting\"".into()
                         }

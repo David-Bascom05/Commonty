@@ -95,8 +95,9 @@ Two ways a box becomes a member's with nothing typed on it and no admin step
   signature, that the box holds the secret (and is the bound box when the
   ticket names one), that the device speaks for a member who may take part,
   the expiry (at most seven days), that the id was never offered and the box
-  is nobody's, and that the member holds no more tickets than boxes it may
-  still add; then it holds the claim for that device by id. The app,
+  is nobody's, and that the member holds no more waiting tickets than boxes
+  it may still add (counted per account by a tag only the controller can
+  make, and at most four a device); then it holds the claim for that device by id. The app,
   unlocked, asks for its claims (`ticket-pending`) and completes each
   (`ticket-claim`) with the ticket it signed, an ownership record sealed to
   every current admin and a key made for the box. Only that device, for that

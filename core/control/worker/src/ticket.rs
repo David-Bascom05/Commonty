@@ -99,7 +99,15 @@ pub struct Pending {
     /// the ticket named the box it was installed on (the device saw its key)
     #[serde(default)]
     pub bound: bool,
+    /// a tag of the ticket's account only this controller can make (as
+    /// beside joined boxes): one member's waiting tickets are counted
+    /// together, and the account itself is not kept
+    #[serde(default)]
+    pub account_tag: String,
 }
+
+/// Waiting tickets one device may hold, beside its account's allowance
+pub const PER_DEVICE: usize = 4;
 
 /// By ticket id
 pub type Tickets = BTreeMap<String, Pending>;

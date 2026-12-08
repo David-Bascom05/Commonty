@@ -844,12 +844,38 @@ fn one_member_holds_no_more_tickets_than_boxes_it_may_add() {
     let signer = key(250);
     let mut engine = Engine::new(1, now()).unwrap();
     join(&w, &mut engine.fleet, 160, &signer); // ravi has one box
+    // a second device of ravi's: the account's allowance is shared by both
+    w.u.add_way(&w.ravi, &key(4), &key(14), commonty_accounts_core::signin::DEVICE, None).unwrap();
     let allowance = commonty_control_worker::fleet::BOXES_PER_ACCOUNT - 1;
-    for i in 0..allowance as u8 {
-        offer(&w, &mut engine, &signer, 170 + i, &ticket(&w, 4, w.ravi, 30 + i, now() + 86400)).unwrap();
+    let per = commonty_control_worker::ticket::PER_DEVICE;
+    let mut n = 0u8;
+    // one device stops at its own cap
+    for _ in 0..per {
+        offer(&w, &mut engine, &signer, 170 + n, &ticket(&w, 4, w.ravi, 30 + n, now() + 86400)).unwrap();
+        n += 1;
     }
-    let over = offer(&w, &mut engine, &signer, 200, &ticket(&w, 4, w.ravi, 60, now() + 86400)).unwrap_err();
+    let over = offer(&w, &mut engine, &signer, 230, &ticket(&w, 4, w.ravi, 90, now() + 86400)).unwrap_err();
     assert!(over.starts_with("refused 429 tickets-allowance"), "{over}");
-    // another member is not crowded out
-    assert!(engine.tickets.len() < commonty_control_worker::ticket::MOST_PENDING);
+    // more devices of the same account never pass the account's allowance
+    let devices = [14u8, 15, 16, 17];
+    for d in &devices[1..] {
+        w.u.add_way(&w.ravi, &key(4), &key(*d), commonty_accounts_core::signin::DEVICE, None).unwrap();
+    }
+    let mut taken = per;
+    'all: for d in devices {
+        for _ in 0..per {
+            if taken >= allowance {
+                break 'all;
+            }
+            offer(&w, &mut engine, &signer, 170 + n, &ticket(&w, d, w.ravi, 30 + n, now() + 86400)).unwrap();
+            n += 1;
+            taken += 1;
+        }
+    }
+    assert_eq!(taken, allowance);
+    let over = offer(&w, &mut engine, &signer, 231, &ticket(&w, 17, w.ravi, 91, now() + 86400)).unwrap_err();
+    assert!(over.starts_with("refused 429 tickets-allowance"), "{over}");
+    // nothing stored names the account
+    let stored = serde_json::to_string(&engine.tickets).unwrap();
+    assert!(!stored.contains(&hex::encode(w.ravi)));
 }
