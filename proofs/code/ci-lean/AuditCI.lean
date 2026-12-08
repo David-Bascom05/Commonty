@@ -17,6 +17,8 @@ import CIProofs
 #print axioms CICore.outsider_waits
 #print axioms CICore.kept_home
 #print axioms CICore.owner_mode_home
+#print axioms CICore.brokered_home
+#print axioms CICore.broker_material_home
 #print axioms CICore.mint_only_live
 #print axioms CICore.pruned_mints_nothing
 #print axioms CICore.check_needs_assignment

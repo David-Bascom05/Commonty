@@ -138,6 +138,11 @@ theorem from_owner_mode (s a b u : Bool) (p : trigger.RunsOn)
       ok (trigger.TriggerDecision.Run p trigger.Secrets.OwnerHardware)) : p = trigger.RunsOn.OwnerHardware := by
   cases s <;> cases a <;> cases b <;> cases u <;> simp_all [trigger.decide_from]
 
+theorem from_broker (s a b u : Bool) (m : trigger.SecretMode) (p : trigger.RunsOn)
+    (h : trigger.decide_from s a b u m = ok (trigger.TriggerDecision.Run p trigger.Secrets.Broker)) :
+    p = trigger.RunsOn.OwnerHardware := by
+  cases s <;> cases a <;> cases b <;> cases u <;> cases m <;> simp_all [trigger.decide_from]
+
 theorem from_unrestricted (s a b u : Bool) (m : trigger.SecretMode) (p : trigger.RunsOn)
     (h : trigger.decide_from s a b u m = ok (trigger.TriggerDecision.Run p trigger.Secrets.Unrestricted)) :
     m = trigger.SecretMode.Unrestricted := by
@@ -176,6 +181,24 @@ theorem owner_mode_home (r : trigger.Request) (p : trigger.RunsOn)
   obtain ⟨b, hb⟩ := home_ok r
   rw [decide_eq r s b hs hb, h] at hd
   exact from_owner_mode _ _ _ _ _ hd
+
+/-- Proof 2: in broker mode a secret never leaves the owner's hardware. The
+broker is per job (David, 2026-12-08): a job given brokered secrets runs
+whole on the owner's hardware, and the executor admits brokered material
+nowhere else. -/
+theorem brokered_home (r : trigger.Request) (p : trigger.RunsOn)
+    (hd : trigger.decide r = ok (trigger.TriggerDecision.Run p trigger.Secrets.Broker)) :
+    p = trigger.RunsOn.OwnerHardware := by
+  obtain ⟨s, hs⟩ := outsider_ok r
+  obtain ⟨b, hb⟩ := home_ok r
+  rw [decide_eq r s b hs hb] at hd
+  exact from_broker _ _ _ _ _ _ hd
+
+theorem broker_material_home (visibility : Visibility) (deployment fork unrestricted : Bool) :
+    allowed ⟨visibility, false, deployment, fork, Material.Broker, unrestricted⟩ = ok false := by
+  cases visibility <;> cases deployment <;> cases fork <;> cases unrestricted <;> simp_all [allowed,
+    Visibility.Insts.CoreCmpPartialEqVisibility.eq, Material.Insts.CoreCmpPartialEqMaterial.eq,
+    core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default, read_discriminant, Visibility.read_discriminant, Material.read_discriminant]
 
 /-- Secrets go anywhere only in the no-restrictions mode. -/
 theorem unrestricted_only_by_mode (r : trigger.Request) (p : trigger.RunsOn)

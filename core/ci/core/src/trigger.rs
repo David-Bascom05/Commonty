@@ -8,8 +8,9 @@ use crate::{Material, Placement, Visibility};
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(test, derive(Debug))]
 pub enum SecretMode {
-    /// A step using a secret runs on the owner's hardware; the secret never
-    /// leaves it. The rest of the job runs where it was placed.
+    /// A job using a secret runs whole on the owner's hardware; the
+    /// workflow's jobs without secrets run where they are placed (per job,
+    /// David's decision 2026-12-08: docs/design/ci.md, Secrets).
     Broker,
     /// A job using a secret runs entirely on the owner's hardware.
     OwnerHardware,
@@ -85,7 +86,7 @@ pub fn decide_from(stranger: bool, approved: bool, home: bool, uses_secrets: boo
         return TriggerDecision::Run(place, Secrets::None);
     }
     match mode {
-        SecretMode::Broker => TriggerDecision::Run(place, Secrets::Broker),
+        SecretMode::Broker => TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::Broker),
         SecretMode::OwnerHardware => TriggerDecision::Run(RunsOn::OwnerHardware, Secrets::OwnerHardware),
         SecretMode::Unrestricted => TriggerDecision::Run(place, Secrets::Unrestricted),
     }
