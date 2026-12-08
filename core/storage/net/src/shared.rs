@@ -14,10 +14,14 @@ use std::{collections::BTreeMap, io, sync::{Arc, Mutex}};
 
 // how long a box trusts the Worker's answer for a namespace: a removed
 // member's reader key stops working at most this long after the key moves on
-pub const GATE_FOR: u64 = 30;
-// tickets one box keeps registered, oldest dropped first
-const MOST_TICKETS: usize = 4096;
-const MOST_GATES: usize = 4096;
+pub const GATE_FOR: u64 = 10;
+// per namespace, the tickets a box keeps registered and the nonces it
+// remembers, the soonest to expire dropped first; and the namespaces it
+// keeps any of this for, the least recent dropped first. A ticket is bound
+// to its one-off key and this box, so a nonce dropped early lets nobody else
+// use it; one account's tickets only push out tickets of its own namespaces.
+const MOST_TICKETS: usize = 1024;
+const MOST_NAMESPACES: usize = 4096;
 
 pub struct SharedGate {
     // this box's key: tickets name the box they are good at
@@ -26,12 +30,20 @@ pub struct SharedGate {
     names_key: Key,
     transport: Arc<dyn Transport>,
     gates: Mutex<BTreeMap<String, (Gate, u64)>>,
-    // (namespace prefix, the ephemeral key that registered it) -> ticket
-    tickets: Mutex<BTreeMap<(String, Key), Ticket>>,
-    // ticket nonces already registered, until each ticket expires: one
-    // registration a ticket
-    spent: Mutex<BTreeMap<String, u64>>,
+    // per namespace prefix: its tickets by the one-off key that registered
+    // each, and the nonces registered (until each ticket expires)
+    tickets: Mutex<BTreeMap<String, Registered>>,
     gate_for: u64,
+}
+#[derive(Default)]
+struct Registered {
+    by_key: BTreeMap<Key, Ticket>,
+    spent: BTreeMap<String, u64>,
+    used: u64,
+}
+// the entry of the map soonest to expire
+fn soonest<K: Ord + Clone, V>(map: &BTreeMap<K, V>, expires: impl Fn(&V) -> u64) -> Option<K> {
+    map.iter().min_by_key(|(_, v)| expires(v)).map(|(k, _)| k.clone())
 }
 fn denied(e: impl std::fmt::Display) -> io::Error { io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()) }
 fn prefix(n: &Namespace) -> String { format!("s/{}/{}/{}/", n.record, n.service, n.thing) }
@@ -42,16 +54,10 @@ fn parts(name: &str) -> Option<(Namespace, &str)> {
     n.parsed().ok()?;
     Some((n, p.next()?))
 }
-fn bound<K: Ord + Clone, V>(map: &mut BTreeMap<K, V>, most: usize) {
-    while map.len() >= most {
-        let Some(first) = map.keys().next().cloned() else { break };
-        map.remove(&first);
-    }
-}
 impl SharedGate {
     pub fn new(me: Key, owner: Key, names_key: Key, transport: Arc<dyn Transport>) -> Self {
         Self { me, owner, names_key, transport, gates: Mutex::new(BTreeMap::new()), tickets: Mutex::new(BTreeMap::new()),
-            spent: Mutex::new(BTreeMap::new()), gate_for: GATE_FOR }
+            gate_for: GATE_FOR }
     }
     /// How long the Worker's answer is kept (tests: 0, asked every time).
     pub fn remembering_for(mut self, seconds: u64) -> Self {
@@ -60,10 +66,10 @@ impl SharedGate {
     }
     // The Worker's current word on a namespace, asked with a fresh challenge
     // and kept GATE_FOR seconds. The question carries no requester.
-    fn gate(&self, namespace: &Namespace, now: u64) -> io::Result<Gate> {
+    fn gate(&self, namespace: &Namespace, now: u64, fresh: bool) -> io::Result<Gate> {
         let key = prefix(namespace);
         if let Some((gate, when)) = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            if now >= *when && now - when < self.gate_for { return Ok(gate.clone()); }
+            if !fresh && now >= *when && now - when < self.gate_for { return Ok(gate.clone()); }
         }
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(denied)?;
@@ -74,7 +80,9 @@ impl SharedGate {
         let gate: Gate = serde_json::from_slice(&answer.body).map_err(denied)?;
         gate.verify(&self.owner, &self.names_key, &query, now).map_err(|e| denied(e.message()))?;
         let mut gates = self.gates.lock().unwrap_or_else(|e| e.into_inner());
-        bound(&mut gates, MOST_GATES);
+        if !gates.contains_key(&key) && gates.len() >= MOST_NAMESPACES {
+            if let Some(old) = soonest(&gates, |(_, when)| *when) { gates.remove(&old); }
+        }
         gates.insert(key, (gate.clone(), now));
         Ok(gate)
     }
@@ -86,32 +94,41 @@ impl SharedGate {
         if ticket.key != hex::encode(from) || ticket.to != hex::encode(self.me) {
             return Err(denied("a ticket for another key or box"));
         }
-        {
-            let mut spent = self.spent.lock().unwrap_or_else(|e| e.into_inner());
-            spent.retain(|_, until| *until > now);
-            if spent.contains_key(&ticket.nonce) { return Err(denied("this ticket was registered already")); }
-            if spent.len() >= MOST_TICKETS { return Err(denied("too many write tickets at once")); }
-            spent.insert(ticket.nonce.clone(), ticket.until);
+        let mut all = self.tickets.lock().unwrap_or_else(|e| e.into_inner());
+        let key = prefix(namespace);
+        if !all.contains_key(&key) && all.len() >= MOST_NAMESPACES {
+            if let Some(old) = soonest(&all, |r| r.used) { all.remove(&old); }
         }
-        let mut tickets = self.tickets.lock().unwrap_or_else(|e| e.into_inner());
-        tickets.retain(|_, t| t.until > now);
-        bound(&mut tickets, MOST_TICKETS);
-        tickets.insert((prefix(namespace), *from), ticket);
+        let r = all.entry(key).or_default();
+        r.used = now;
+        r.spent.retain(|_, expires| *expires > now);
+        r.by_key.retain(|_, t| t.until > now);
+        if r.spent.contains_key(&ticket.nonce) { return Err(denied("this ticket was registered already")); }
+        if r.spent.len() >= MOST_TICKETS {
+            if let Some(old) = soonest(&r.spent, |e| *e) { r.spent.remove(&old); }
+        }
+        if !r.by_key.contains_key(from) && r.by_key.len() >= MOST_TICKETS {
+            if let Some(old) = soonest(&r.by_key, |t| t.until) { r.by_key.remove(&old); }
+        }
+        r.spent.insert(ticket.nonce.clone(), ticket.until);
+        r.by_key.insert(*from, ticket);
         Ok(())
     }
     fn authorize(&self, namespace: &Namespace, from: &Key, op: Op, now: u64) -> io::Result<()> {
-        let gate = self.gate(namespace, now)?;
         match op {
             Op::Get | Op::Range | Op::Exists => {
-                if gate.reader() != Some(*from) { return Err(denied("not signed with the current reader key")); }
+                if self.gate(namespace, now, false)?.reader() != Some(*from) { return Err(denied("not signed with the current reader key")); }
             }
             Op::Put | Op::Delete => {
-                let ticket = self.tickets.lock().unwrap_or_else(|e| e.into_inner()).get(&(prefix(namespace), *from)).cloned()
-                    .ok_or_else(|| denied("offer a write ticket first"))?;
-                if ticket.until <= now || gate.deleted || ticket.keyset != gate.keyset || ticket.epoch != gate.epoch {
+                let ticket = self.tickets.lock().unwrap_or_else(|e| e.into_inner()).get(&prefix(namespace))
+                    .and_then(|r| r.by_key.get(from)).cloned().ok_or_else(|| denied("offer a write ticket first"))?;
+                if ticket.until <= now { return Err(denied("the write ticket has expired")); }
+                if op == Op::Delete && !ticket.delete { return Err(denied("the ticket does not allow deleting")); }
+                let current = |g: &Gate| !g.deleted && ticket.keyset == g.keyset && ticket.epoch == g.epoch && ticket.writers == g.writers;
+                // a ticket newer than the remembered gate asks the Worker again
+                if !current(&self.gate(namespace, now, false)?) && !current(&self.gate(namespace, now, true)?) {
                     return Err(denied("the write ticket is no longer current"));
                 }
-                if op == Op::Delete && !ticket.delete { return Err(denied("the ticket does not allow deleting")); }
             }
             _ => return Err(denied("not a shared content operation")),
         }

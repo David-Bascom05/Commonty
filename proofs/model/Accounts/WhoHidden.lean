@@ -1,32 +1,37 @@
 /-!
 Boxes do not learn who reads or writes a shared namespace (shared-content.md, Who reads and
-writes; photos.md, Prerequisite). The code: the users Worker's `content/gate`, `content/reader`
-and `content/ticket` (`worker/src/content.rs`), the box's `SharedGate`
+writes, rules 1 to 8; photos.md, Prerequisite). The code: the users Worker's `content/gate`,
+`content/reader` and `content/ticket` (`worker/src/content.rs`), the box's `SharedGate`
 (`storage/net/src/shared.rs`) and the device's `Content::prepare` (`keys/src/content.rs`).
 
-What a box sees of a request is its wire part: the key that signed it, the namespace, the
-operation and, for writes, a ticket the Worker signed. It never sees an account or a way.
+A box sees of a request only its wire part: the key that signed it, the namespace, the operation
+and, for writes, the ticket registered by that key. It never sees an account or a way. Its answer
+uses the Worker's gate, which `gateOf` computes from the Worker's current state: which ways can
+read, write and delete now, the key set epoch, and the reader record a writer named.
 
-- `blind`: a box's answer is a function of the wire part and the Worker's word, so two
-  requests that differ only in who sent them are answered alike.
-- `read_needs_current_reader`: a box serves a read only when it is signed with the reader key
-  the Worker names for the current key set epoch.
-- `removed_reads_nothing`: once the epoch moved past every key a removed member holds, and the
-  reader key was named by a current writer from a current key, nothing that member can sign
-  reads.
-- `reader_named_by_current_writer`: the Worker names a reader key only from a current writer
-  that proved it holds the key's private half, at the current epoch, never going back a
-  generation.
-- `write_needs_bound_ticket`: a box takes a write only from the very key, at the very box, a
-  current-epoch ticket names; `ticket_from_writer`: such a ticket was asked by a current writer;
-  `removed_writes_nothing`: a ticket from before the epoch moved takes nothing afterwards.
+- `blind`: two requests differing only in who sent them are answered alike (rule 1).
+- `only_current_writers_write`: a write a box takes rests on a ticket issued to a way that can
+  write now (rules 5, 6); `only_owners_delete` likewise for deleting.
+- `only_current_members_read`: a read a box takes is signed with a reader key whose every
+  holder could read when it was named and every one of those can read now (rules 3, 4).
+- `revoked_way_loses_both`: a way that can no longer read or write gets no read and no write
+  taken, whatever keys and tickets it kept (rule 7).
+- `removed_reads_nothing`: a member holding only keys from before the epoch moved signs no read
+  a box takes.
+- `reader_named_by_current_writer`, `never_back_a_generation`, `lost_way_needs_next_generation`:
+  the Worker's rules for naming a reader key (rule 3, 4).
+- `removed_writes_nothing`: a ticket from before the epoch moved takes nothing.
 - `registers_once`: a ticket's nonce registers once at a box until the ticket expires.
+
+The box keeps a gate up to 10 seconds; the model takes the gate as the Worker's current one, so
+"now" here is within that.
 -/
 
 namespace Accounts.WhoHidden
 
--- an account, a signing key's public half, its seed, a content key, a namespace
-variable {Acct Pub Seed CKey Ns : Type}
+-- a way (a device's key), a signing key's public half, its seed, a content key, a namespace,
+-- and the Worker's keyed digest of who may write and delete
+variable {Way Pub Seed CKey Ns D : Type}
 
 /-- What a box sees of a request. -/
 structure Wire (Pub Ns : Type) where
@@ -35,154 +40,222 @@ structure Wire (Pub Ns : Type) where
   write : Bool
   deleting : Bool
 
-/-- A request as sent: who sent it, and what the box sees. -/
-structure Sent (Acct Pub Ns : Type) where
-  who : Acct
+/-- A request as sent: which way sent it, and what the box sees. -/
+structure Sent (Way Pub Ns : Type) where
+  who : Way
   wire : Wire Pub Ns
 
-/-- The Worker's word to a box (`Gate`): the reader key named for the current epoch, if any,
-and the current epoch. -/
-structure Gate (Pub : Type) where
+/-- The Worker's word to a box (`Gate`). -/
+structure Gate (Pub D : Type) where
   reader : Option Pub
   epoch : Nat
+  writers : D
   deleted : Bool
 
-/-- A write ticket as the box registered it (`Ticket`). -/
-structure Ticket (Pub Ns : Type) where
+/-- A write ticket (`Ticket`). -/
+structure Ticket (Pub Ns D : Type) where
   ns : Ns
   key : Pub
   box : Pub
   epoch : Nat
+  writers : D
   delete : Bool
   expires : Nat
 
 /-- The box's decision (`SharedGate::authorize`): `me` is the box, `now` its clock, `reg` the
-ticket registered by the request's signer, if any. -/
-def boxAccepts (me : Pub) (now : Nat) (g : Gate Pub) (reg : Option (Ticket Pub Ns))
+ticket the request's signer registered, if any. -/
+def boxAccepts (me : Pub) (now : Nat) (g : Gate Pub D) (reg : Option (Ticket Pub Ns D))
     (w : Wire Pub Ns) : Prop :=
   if w.write then
     ∃ t, reg = some t ∧ t.ns = w.ns ∧ t.key = w.signer ∧ t.box = me ∧ now < t.expires ∧
-      g.deleted = false ∧ t.epoch = g.epoch ∧ (w.deleting = true → t.delete = true)
+      g.deleted = false ∧ t.epoch = g.epoch ∧ t.writers = g.writers ∧
+      (w.deleting = true → t.delete = true)
   else g.reader = some w.signer
 
-/-- Two requests differing only in who sent them get the same answer. -/
-theorem blind (me : Pub) (now : Nat) (g : Gate Pub) (reg : Option (Ticket Pub Ns))
-    (a b : Sent Acct Pub Ns) (h : a.wire = b.wire) :
+theorem blind (me : Pub) (now : Nat) (g : Gate Pub D) (reg : Option (Ticket Pub Ns D))
+    (a b : Sent Way Pub Ns) (h : a.wire = b.wire) :
     boxAccepts me now g reg a.wire ↔ boxAccepts me now g reg b.wire := by
   rw [h]
 
-theorem read_needs_current_reader {me : Pub} {now : Nat} {g : Gate Pub}
-    {reg : Option (Ticket Pub Ns)} {w : Wire Pub Ns} (hr : w.write = false)
+theorem read_needs_current_reader {me : Pub} {now : Nat} {g : Gate Pub D}
+    {reg : Option (Ticket Pub Ns D)} {w : Wire Pub Ns} (hr : w.write = false)
     (h : boxAccepts me now g reg w) : g.reader = some w.signer := by
   unfold boxAccepts at h
   simp only [hr, Bool.false_eq_true, ite_false] at h
   exact h
 
-/-! The Worker's side. `epochOf k` is the key set epoch a content key belongs to;
-`pub`, `derive` make a reader key from a content key. A party can sign for a public key only
-holding a seed whose public half it is (signatures are not forged). -/
+theorem write_needs_bound_ticket {me : Pub} {now : Nat} {g : Gate Pub D}
+    {reg : Option (Ticket Pub Ns D)} {w : Wire Pub Ns} (hw : w.write = true)
+    (h : boxAccepts me now g reg w) :
+    ∃ t, reg = some t ∧ t.key = w.signer ∧ t.box = me ∧ t.epoch = g.epoch ∧
+      t.writers = g.writers ∧ now < t.expires ∧ (w.deleting = true → t.delete = true) := by
+  unfold boxAccepts at h
+  simp only [hw, ite_true] at h
+  obtain ⟨t, ht, -, hk, hb, hu, -, he, hwr, hd⟩ := h
+  exact ⟨t, ht, hk, hb, he, hwr, hu, hd⟩
 
-/-- What a party can sign for: the public half of a seed it holds. -/
-def CanSign (pub : Seed → Pub) (holds : Seed → Prop) (p : Pub) : Prop :=
-  ∃ s, holds s ∧ pub s = p
+/-! The Worker. -/
 
-/-- A reader post the Worker took (`content/reader`): from a current writer, at the current
-epoch, with the reader key's own signature, at no earlier generation than the one held. -/
-structure Post (Acct Pub : Type) where
-  by_ : Acct
+/-- A reader record (`ReaderRecord`): the reader key, its epoch and generation, and the ways
+that could read when a writer named it. -/
+structure Rec (Way Pub : Type) where
   reader : Pub
   epoch : Nat
   generation : Nat
+  ways : List Way
 
-def WorkerTakes (writer : Acct → Prop) (current : Nat) (proves : Acct → Pub → Prop)
-    (held : Option (Post Acct Pub)) (p : Post Acct Pub) : Prop :=
-  writer p.by_ ∧ p.epoch = current ∧ proves p.by_ p.reader ∧
-    ∀ old, held = some old → old.epoch = current → old.generation ≤ p.generation
+/-- What the Worker knows now: who can read, write and delete at the thing (every way of every
+current account at that rung, under account policy), the key set epoch, the reader record. -/
+structure World (Way Pub : Type) where
+  canRead : Way → Prop
+  canWrite : Way → Prop
+  canDelete : Way → Prop
+  epoch : Nat
+  named : Option (Rec Way Pub)
+  deleted : Bool
 
-theorem reader_named_by_current_writer {writer : Acct → Prop} {current : Nat}
-    {proves : Acct → Pub → Prop} {held : Option (Post Acct Pub)} {p : Post Acct Pub}
-    (h : WorkerTakes writer current proves held p) :
-    writer p.by_ ∧ p.epoch = current ∧ proves p.by_ p.reader := ⟨h.1, h.2.1, h.2.2.1⟩
+/-- The gate the Worker signs (`Store::gate`): the reader only while it is of this epoch and
+every way that could read when it was named still can. -/
+def gateOf (digest : (Way → Prop) → (Way → Prop) → D) (s : World Way Pub) (r : Option Pub) :
+    Prop × Gate Pub D :=
+  (∀ p, r = some p → ∃ q, s.named = some q ∧ q.reader = p ∧ q.epoch = s.epoch ∧
+      ∀ w ∈ q.ways, s.canRead w,
+   ⟨r, s.epoch, digest s.canWrite s.canDelete, s.deleted⟩)
 
-theorem never_back_a_generation {writer : Acct → Prop} {current : Nat}
-    {proves : Acct → Pub → Prop} {old p : Post Acct Pub}
-    (h : WorkerTakes writer current proves (some old) p) (he : old.epoch = current) :
-    old.generation ≤ p.generation := h.2.2.2 old rfl he
+/-- A gate as the Worker makes it from a world. -/
+def GateOf (digest : (Way → Prop) → (Way → Prop) → D) (s : World Way Pub) (g : Gate Pub D) :
+    Prop :=
+  ∃ r, (gateOf digest s r).1 ∧ g = (gateOf digest s r).2
 
-/-- The gate names a reader only from a post at the current epoch. -/
-def GateFrom (current : Nat) (posted : Option (Post Acct Pub)) (g : Gate Pub) : Prop :=
-  g.epoch = current ∧ ∀ p, g.reader = some p →
-    ∃ q, posted = some q ∧ q.reader = p ∧ q.epoch = current
+/-- A ticket the Worker signs (`Store::ticket`) for way `w` in world `s`. -/
+def Issued (digest : (Way → Prop) → (Way → Prop) → D) (s : World Way Pub) (w : Way)
+    (t : Ticket Pub Ns D) : Prop :=
+  s.canWrite w ∧ (t.delete = true → s.canDelete w) ∧ t.epoch = s.epoch ∧
+    t.writers = digest s.canWrite s.canDelete
+
+/-- The digest is keyed and collision-free: equal digests, equal holders. -/
+def Faithful (digest : (Way → Prop) → (Way → Prop) → D) : Prop :=
+  ∀ a b c d, digest a b = digest c d → a = c ∧ b = d
+
+/-- A write a box takes now rests on a ticket issued to a way that can write now, whenever and
+in whatever world it was issued. -/
+theorem only_current_writers_write {digest : (Way → Prop) → (Way → Prop) → D}
+    (hf : Faithful digest) {s0 s : World Way Pub} {who : Way} {t : Ticket Pub Ns D}
+    {g : Gate Pub D} {me : Pub} {now : Nat} {w : Wire Pub Ns}
+    (issued : Issued digest s0 who t) (hg : GateOf digest s g) (hw : w.write = true)
+    (h : boxAccepts me now g (some t) w) : s.canWrite who := by
+  obtain ⟨t', ht', -, -, -, hwr, -, -⟩ := write_needs_bound_ticket hw h
+  cases ht'
+  obtain ⟨r, -, rfl⟩ := hg
+  obtain ⟨hcw, -, -, hdig⟩ := issued
+  have hwr' : t.writers = digest s.canWrite s.canDelete := hwr
+  have := hf _ _ _ _ (hdig.symm.trans hwr')
+  rw [← this.1]
+  exact hcw
+
+theorem only_owners_delete {digest : (Way → Prop) → (Way → Prop) → D}
+    (hf : Faithful digest) {s0 s : World Way Pub} {who : Way} {t : Ticket Pub Ns D}
+    {g : Gate Pub D} {me : Pub} {now : Nat} {w : Wire Pub Ns}
+    (issued : Issued digest s0 who t) (hg : GateOf digest s g) (hw : w.write = true)
+    (hd : w.deleting = true) (h : boxAccepts me now g (some t) w) : s.canDelete who := by
+  obtain ⟨t', ht', -, -, -, hwr, -, hdel⟩ := write_needs_bound_ticket hw h
+  cases ht'
+  obtain ⟨r, -, rfl⟩ := hg
+  obtain ⟨-, hcd, -, hdig⟩ := issued
+  have hwr' : t.writers = digest s.canWrite s.canDelete := hwr
+  have := hf _ _ _ _ (hdig.symm.trans hwr')
+  rw [← this.2]
+  exact hcd (hdel hd)
+
+/-- A read a box takes now is signed with the named reader key, and every way that could read
+when it was named can read now. -/
+theorem only_current_members_read {digest : (Way → Prop) → (Way → Prop) → D}
+    {s : World Way Pub} {g : Gate Pub D} {me : Pub} {now : Nat}
+    {reg : Option (Ticket Pub Ns D)} {w : Wire Pub Ns}
+    (hg : GateOf digest s g) (hr : w.write = false) (h : boxAccepts me now g reg w) :
+    ∃ q, s.named = some q ∧ q.reader = w.signer ∧ q.epoch = s.epoch ∧ ∀ v ∈ q.ways, s.canRead v := by
+  have hreader := read_needs_current_reader hr h
+  obtain ⟨r, hok, rfl⟩ := hg
+  exact hok w.signer hreader
+
+/-- Who can sign for a public key: a way holding a seed whose public half it is. -/
+def CanSign (pub : Seed → Pub) (holds : Way → Seed → Prop) (v : Way) (p : Pub) : Prop :=
+  ∃ s, holds v s ∧ pub s = p
+
+/-- A way that can no longer read or write gets neither taken, whatever it kept: no read signed
+with a reader key only ways from its naming hold (MLS gives a generation's key only to the
+group's ways, all of whom could read), and no write on a ticket issued to it. -/
+theorem revoked_way_loses_both {digest : (Way → Prop) → (Way → Prop) → D}
+    (hf : Faithful digest) (pub : Seed → Pub) (holds : Way → Seed → Prop)
+    {s0 s : World Way Pub} {g : Gate Pub D} {me : Pub} {now : Nat} {v : Way}
+    (hg : GateOf digest s g)
+    (holders_named : ∀ q, s.named = some q → ∀ u, CanSign pub holds u q.reader → u ∈ q.ways)
+    (gone_r : ¬ s.canRead v) (gone_w : ¬ s.canWrite v) :
+    (∀ (reg : Option (Ticket Pub Ns D)) (w : Wire Pub Ns), w.write = false →
+        CanSign pub holds v w.signer → ¬ boxAccepts me now g reg w) ∧
+    (∀ (t : Ticket Pub Ns D) (w : Wire Pub Ns), w.write = true →
+        Issued digest s0 v t → ¬ boxAccepts me now g (some t) w) := by
+  constructor
+  · intro reg w hr hs h
+    obtain ⟨q, hq, hqr, -, hall⟩ := only_current_members_read hg hr h
+    exact gone_r (hall v (holders_named q hq v (hqr ▸ hs)))
+  · intro t w hw hi h
+    exact gone_w (only_current_writers_write hf hi hg hw h)
 
 /-- A removed member: every content key it holds is from before the current epoch, and every
-reader seed it holds was derived from one of them. The current reader key was derived from a
-current content key (an honest writer named it), and different content keys never give one
-reader key (no collisions). Then no read it signs is served. -/
-theorem removed_reads_nothing
+reader seed it holds was derived from one of them; the named reader key was derived from a key of
+its epoch, and different epochs' keys never give one reader key. Then no read it signs is taken. -/
+theorem removed_reads_nothing {digest : (Way → Prop) → (Way → Prop) → D}
     (pub : Seed → Pub) (derive : CKey → Seed) (epochOf : CKey → Nat)
     (holdsKey : CKey → Prop) (holdsSeed : Seed → Prop)
-    (current : Nat) (posted : Option (Post Acct Pub)) (g : Gate Pub)
-    (me : Pub) (now : Nat) (reg : Option (Ticket Pub Ns)) (w : Wire Pub Ns)
-    (hold_old : ∀ k, holdsKey k → epochOf k < current)
-    (seeds_from_keys : ∀ s, holdsSeed s → ∃ k, holdsKey k ∧ derive k = s)
-    (honest : ∀ q, posted = some q → ∃ k, epochOf k = q.epoch ∧ pub (derive k) = q.reader)
+    {s : World Way Pub} {g : Gate Pub D} {me : Pub} {now : Nat}
+    {reg : Option (Ticket Pub Ns D)} {w : Wire Pub Ns}
+    (hold_old : ∀ k, holdsKey k → epochOf k < s.epoch)
+    (seeds_from_keys : ∀ x, holdsSeed x → ∃ k, holdsKey k ∧ derive k = x)
+    (honest : ∀ q, s.named = some q → ∃ k, epochOf k = q.epoch ∧ pub (derive k) = q.reader)
     (no_collision : ∀ k k', pub (derive k) = pub (derive k') → epochOf k = epochOf k')
-    (hg : GateFrom current posted g) (hr : w.write = false)
-    (signs : CanSign pub holdsSeed w.signer) :
+    (hg : GateOf digest s g) (hr : w.write = false)
+    (signs : ∃ x, holdsSeed x ∧ pub x = w.signer) :
     ¬ boxAccepts me now g reg w := by
   intro hacc
-  have hreader := read_needs_current_reader hr hacc
-  obtain ⟨q, hq, hqr, hqe⟩ := hg.2 w.signer hreader
+  obtain ⟨q, hq, hqr, hqe, -⟩ := only_current_members_read hg hr hacc
   obtain ⟨k, hk, hkpub⟩ := honest q hq
-  obtain ⟨s, hs, hspub⟩ := signs
-  obtain ⟨k', hk', rfl⟩ := seeds_from_keys s hs
-  have hsame : epochOf k' = epochOf k := no_collision k' k (by rw [hspub, hkpub, hqr])
+  obtain ⟨x, hx, hxpub⟩ := signs
+  obtain ⟨k', hk', rfl⟩ := seeds_from_keys x hx
+  have hsame : epochOf k' = epochOf k := no_collision k' k (by rw [hxpub, hkpub, hqr])
   have hlt := hold_old k' hk'
   omega
 
-/-! Writes. -/
+/-- A reader naming the Worker takes (`Store::reader`): from a current writer proving it holds
+the key, at the current epoch; never an earlier generation; once a way that could read the held
+one cannot, only a later generation. -/
+def Takes (s : World Way Pub) (writer : Prop) (proves : Prop) (p : Rec Way Pub) : Prop :=
+  writer ∧ proves ∧ p.epoch = s.epoch ∧
+    ∀ old, s.named = some old → old.epoch = s.epoch →
+      old.generation ≤ p.generation ∧
+      ((∃ v ∈ old.ways, ¬ s.canRead v) → old.generation < p.generation)
 
-/-- A ticket the Worker signs (`content/ticket`): asked by a current writer (an owner, to
-delete), for the current epoch, naming the asker's one-off key and the box. -/
-def Issued (writer owner : Acct → Prop) (current : Nat) (asker : Acct) (t : Ticket Pub Ns) : Prop :=
-  writer asker ∧ t.epoch = current ∧ (t.delete = true → owner asker)
+theorem reader_named_by_current_writer {s : World Way Pub} {writer proves : Prop}
+    {p : Rec Way Pub} (h : Takes s writer proves p) : writer ∧ proves ∧ p.epoch = s.epoch :=
+  ⟨h.1, h.2.1, h.2.2.1⟩
 
-theorem write_needs_bound_ticket {me : Pub} {now : Nat} {g : Gate Pub}
-    {reg : Option (Ticket Pub Ns)} {w : Wire Pub Ns} (hw : w.write = true)
-    (h : boxAccepts me now g reg w) :
-    ∃ t, reg = some t ∧ t.key = w.signer ∧ t.box = me ∧ t.epoch = g.epoch ∧ now < t.expires := by
-  unfold boxAccepts at h
-  simp only [hw, ite_true] at h
-  obtain ⟨t, ht, -, hk, hb, hu, -, he, -⟩ := h
-  exact ⟨t, ht, hk, hb, he, hu⟩
+theorem never_back_a_generation {s : World Way Pub} {writer proves : Prop} {old p : Rec Way Pub}
+    (h : Takes s writer proves p) (ho : s.named = some old) (he : old.epoch = s.epoch) :
+    old.generation ≤ p.generation := (h.2.2.2 old ho he).1
 
-/-- Every ticket a box registered was signed by the Worker, so some current writer asked for
-it (at the epoch it names). -/
-theorem ticket_from_writer {writer owner : Acct → Prop} {current : Nat} {t : Ticket Pub Ns}
-    (signed : ∃ a, Issued writer owner current a t) : ∃ a, writer a ∧ t.epoch = current := by
-  obtain ⟨a, hw, he, -⟩ := signed
-  exact ⟨a, hw, he⟩
+theorem lost_way_needs_next_generation {s : World Way Pub} {writer proves : Prop}
+    {old p : Rec Way Pub} (h : Takes s writer proves p) (ho : s.named = some old)
+    (he : old.epoch = s.epoch) (lost : ∃ v ∈ old.ways, ¬ s.canRead v) :
+    old.generation < p.generation := (h.2.2.2 old ho he).2 lost
 
 /-- A ticket from an earlier epoch takes nothing once the gate's epoch moved on. -/
-theorem removed_writes_nothing {me : Pub} {now : Nat} {g : Gate Pub} {t : Ticket Pub Ns}
+theorem removed_writes_nothing {me : Pub} {now : Nat} {g : Gate Pub D} {t : Ticket Pub Ns D}
     {w : Wire Pub Ns} (hw : w.write = true) (old : t.epoch < g.epoch) :
     ¬ boxAccepts me now g (some t) w := by
   intro h
   obtain ⟨t', ht', -, -, he, -⟩ := write_needs_bound_ticket hw h
   cases ht'
   omega
-
-/-- Deleting needs a delete ticket, which only an owner is issued. -/
-theorem delete_needs_owner {writer owner : Acct → Prop} {current : Nat} {me : Pub} {now : Nat}
-    {g : Gate Pub} {t : Ticket Pub Ns} {w : Wire Pub Ns} (hw : w.write = true)
-    (hd : w.deleting = true) (h : boxAccepts me now g (some t) w)
-    (signed : ∃ a, Issued writer owner current a t) : ∃ a, owner a := by
-  unfold boxAccepts at h
-  simp only [hw, ite_true] at h
-  obtain ⟨t', ht', -, -, -, -, -, -, hdel⟩ := h
-  cases ht'
-  obtain ⟨a, -, -, ho⟩ := signed
-  exact ⟨a, ho (hdel hd)⟩
 
 /-- Registering: the box keeps each ticket's nonce until the ticket expires (`spent`). -/
 def register (spent : List (Nat × Nat)) (now nonce expires : Nat) : Option (List (Nat × Nat)) :=

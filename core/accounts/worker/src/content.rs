@@ -14,6 +14,8 @@ pub const INDEX: &str = "~ci:";
 pub const READERS: &str = "~cr:";
 // how long a write ticket lets a box take blobs into its namespace
 pub const TICKET_FOR: u64 = 600;
+// tickets and reader namings one account may ask for an hour
+pub const ASKS_AN_HOUR: u32 = 1200;
 pub const INDEX_PAGE: u64 = 128;
 const MAX_REQUEST: usize = 8192;
 #[cfg(target_arch = "wasm32")]
@@ -345,6 +347,9 @@ struct ReaderRecord {
     epoch: u64,
     generation: u64,
     reader: String,
+    // the ways that could read when it was named: once any of them cannot,
+    // the gate shows no reader until one is named at a later generation
+    ways: Vec<String>,
 }
 
 /// What a box asks the Worker about a namespace: nothing about who asks.
@@ -368,6 +373,9 @@ pub struct Gate {
     pub generation: u64,
     pub keyset: String,
     pub epoch: u64,
+    // a keyed digest of who may write and who may delete now (`holders`):
+    // any change to either, a rung, a way or account policy, changes it
+    pub writers: String,
     pub deleted: bool,
     pub at: u64,
     pub nonce: String,
@@ -432,6 +440,9 @@ pub struct Ticket {
     pub namespace: Namespace,
     pub keyset: String,
     pub epoch: u64,
+    // the gate's `writers` when the ticket was made: it is good only while
+    // they are the same
+    pub writers: String,
     pub delete: bool,
     pub key: String,
     #[serde(rename = "box")]
@@ -482,6 +493,31 @@ pub struct Store {
     // None means an authoritative storage read found no head. Malformed
     // stored values remain errors, never absence (which would reset CAS).
     cold: BTreeMap<String, Option<String>>,
+    // (account) -> (hour, asks): tickets and reader namings, in memory only
+    rate: BTreeMap<Key, (u64, u32)>,
+}
+
+/// The ways that hold `rung` at the namespace's thing now, under account
+/// policy for `purpose`: every listed way of every such current account.
+fn holders(st: &State, ch: &orgs::Held, service: Service, thing: &Key, rung: Rung, purpose: Purpose, now: u64) -> Vec<Key> {
+    let mut ways: Vec<Key> = st.signin.accounts.iter()
+        .filter(|a| commonty_accounts_core::log::is_member(&st.names, &a.account)
+            && access::allows(&ch.access, &a.account, &Where::Thing(service, *thing), rung) && st.access(&a.account, purpose, now))
+        .flat_map(|a| a.ways.iter().map(|w| w.key)).collect();
+    ways.sort();
+    ways.dedup();
+    ways
+}
+// A keyed digest, so a box that knows every way in the fleet cannot test
+// which ones are behind it.
+fn writers_digest(book: &orgs::Book, writers: &[Key], deleters: &[Key]) -> Result<String, Failure> {
+    let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
+    let key = blake3::derive_key("commonty shared content holders v1", &signer.to_bytes());
+    let mut h = blake3::Hasher::new_keyed(&key);
+    h.update(&(writers.len() as u64).to_be_bytes());
+    for w in writers { h.update(w); }
+    for d in deleters { h.update(d); }
+    Ok(h.finalize().to_hex().to_string())
 }
 impl Store {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
@@ -515,19 +551,34 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn handle(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, mls: &crate::mls::Store, names: u64, rest: &str, body: &[u8], now: u64) -> Reply {
         let got = match rest {
-            "gate" => self.gate(owner, book, body, now),
+            "gate" => self.gate(owner, st, book, body, now),
             "reader" => self.reader(owner, st, holds, book, mls, body, now),
             "ticket" => self.ticket(owner, st, holds, book, body, now),
             _ => self.handle_checked(owner, st, holds, book, names, rest, body, now),
         };
         got.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
     }
+    // tickets and reader namings an account may ask for: ASKS_AN_HOUR
+    fn ask(&mut self, account: &Key, now: u64) -> Result<(), Failure> {
+        let hour = now / 3600;
+        if self.rate.len() > 65_536 { self.rate.retain(|_, (h, _)| *h == hour); }
+        let e = self.rate.entry(*account).or_insert((hour, 0));
+        if e.0 != hour { *e = (hour, 0); }
+        if e.1 >= ASKS_AN_HOUR { return Err(Failure::Access("ContentAsksAnHour".into())); }
+        e.1 += 1;
+        Ok(())
+    }
+    fn writers_now(st: &State, book: &orgs::Book, ch: &orgs::Held, service: Service, thing: &Key, now: u64) -> Result<String, Failure> {
+        let writers = holders(st, ch, service, thing, Rung::Write, Purpose::ContentWrite, now);
+        let deleters = holders(st, ch, service, thing, Rung::Owner, Purpose::ManageContent, now);
+        writers_digest(book, &writers, &deleters)
+    }
     fn reader_record(&self, key: &str) -> Result<Option<ReaderRecord>, Failure> {
         self.cold.get(key).and_then(|x| x.as_ref()).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentReader".into()))).transpose()
     }
     // A box's question. Unauthenticated: thing IDs are random and the answer
     // holds only public keys and positions.
-    fn gate(&mut self, owner: &Key, book: &orgs::Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+    fn gate(&mut self, owner: &Key, st: &State, book: &orgs::Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
         if body.len() > MAX_REQUEST { return Err(bad()); }
         let q: GateQuery = serde_json::from_slice(body).map_err(|_| bad())?;
         hex32(&q.challenge).map_err(Failure::Malformed)?;
@@ -537,18 +588,23 @@ impl Store {
         if let Some(reply) = self.need(&[head.clone(), readers.clone()]) { return Ok(reply); }
         let set = access::keyset_of(&ch.access, service, &thing);
         let keyset = hex::encode(crate::mls::place_bytes(&set.at));
-        let current = self.reader_record(&readers)?.filter(|r| r.keyset == keyset && r.epoch == set.epoch);
+        let can_read: Vec<String> = holders(st, ch, service, &thing, Rung::Read, Purpose::ReadExisting, now).iter().map(hex::encode).collect();
+        let current = self.reader_record(&readers)?
+            .filter(|r| r.keyset == keyset && r.epoch == set.epoch && r.ways.iter().all(|w| can_read.contains(w)));
+        let writers = Self::writers_now(st, book, ch, service, &thing, now)?;
         let deleted = self.current(&head)?.is_some_and(|r| r.request.version.deleted);
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
         let mut gate = Gate { namespace: q.namespace, reader: current.as_ref().map(|r| r.reader.clone()),
-            generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, deleted, at: now, nonce: q.challenge, signature: String::new() };
+            generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, writers, deleted, at: now, nonce: q.challenge, signature: String::new() };
         gate.signature = hex::encode(signer.sign(&gate.bytes(owner)).to_bytes());
         Ok(Reply::json(json!(gate)))
     }
     // A current writer names the reader key made from the current content
     // key, proving it holds its private half: where none is for this epoch,
     // at the same generation (replacing) or a later one, never an earlier
-    // one, and never past the key set's MLS log. Readers name nothing: one
+    // one, and never past the key set's MLS log. Once a way that could read
+    // the old one no longer can, only a later generation replaces it: the
+    // key that way held is not named again. Readers name nothing: one
     // could otherwise park a key only it holds. The Worker cannot check the
     // key was derived from the content key; a writer, who can already spoil
     // content, could spoil reads too, and nobody else can.
@@ -571,12 +627,16 @@ impl Store {
         if r.generation > mls.log_end(&crate::mls::group_id(&record, &set.at)) { return Err(Failure::Access("ContentKeyset".into())); }
         let key = r.namespace.reader_key()?;
         if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
-        let next = ReaderRecord { keyset, epoch: set.epoch, generation: r.generation, reader: r.reader.clone() };
+        let ways: Vec<String> = holders(st, ch, service, &thing, Rung::Read, Purpose::ReadExisting, now).iter().map(hex::encode).collect();
+        let next = ReaderRecord { keyset, epoch: set.epoch, generation: r.generation, reader: r.reader.clone(), ways };
         match self.reader_record(&key)?.filter(|old| old.keyset == next.keyset && old.epoch == next.epoch) {
             Some(old) if old == next => return Ok(Reply::json(json!({"ok": true}))),
             Some(old) if next.generation < old.generation => return Err(Failure::Access("ContentReaderHeld".into())),
+            Some(old) if next.generation == old.generation && !old.ways.iter().all(|w| next.ways.contains(w)) =>
+                return Err(Failure::Access("ContentReaderHeld".into())),
             _ => {}
         }
+        self.ask(&account, now)?;
         let value = serde_json::to_string(&next).map_err(|_| bad())?;
         let mut reply = Reply::json(json!({"ok": true}));
         reply.writes.put.insert(key.clone(), value.clone());
@@ -602,9 +662,11 @@ impl Store {
         let head = r.namespace.storage_key()?;
         if let Some(reply) = self.need(std::slice::from_ref(&head)) { return Ok(reply); }
         if self.current(&head)?.is_some_and(|h| h.request.version.deleted) { return Err(Failure::Access("ContentDeleted".into())); }
+        self.ask(&account, now)?;
+        let writers = Self::writers_now(st, book, ch, service, &thing, now)?;
         let set = access::keyset_of(&ch.access, service, &thing);
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
-        let mut ticket = Ticket { namespace: r.namespace, keyset: hex::encode(crate::mls::place_bytes(&set.at)), epoch: set.epoch,
+        let mut ticket = Ticket { namespace: r.namespace, keyset: hex::encode(crate::mls::place_bytes(&set.at)), epoch: set.epoch, writers,
             delete: r.delete, key: r.key, to: r.to, until: now.saturating_add(TICKET_FOR), nonce: r.nonce, signature: String::new() };
         ticket.signature = hex::encode(signer.sign(&ticket.bytes(owner)).to_bytes());
         Ok(Reply::json(json!(ticket)))

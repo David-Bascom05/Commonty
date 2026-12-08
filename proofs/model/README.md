@@ -607,17 +607,19 @@ every message carrying an honest key was signed by it.
   index are the Worker's own two histories (`two_words`).
 - Boxes do not learn who reads or writes shared content (`Accounts/WhoHidden.lean`;
   shared-content.md, Who reads and writes). A box's answer depends only on what it sees of a
-  request, the signing key, namespace and operation, never on who sent it (`blind`). Reads are
-  served only signed with the reader key the users Worker names for the current key set epoch
-  (`read_needs_current_reader`), which only a current writer names, proving it holds the key,
-  never going back a generation (`reader_named_by_current_writer`, `never_back_a_generation`).
-  A removed member, holding only keys from before the epoch moved, signs no read a box serves
-  (`removed_reads_nothing`, given the reader key was made from a current content key and
-  reader keys do not collide). Writes need a Worker ticket naming the very one-off key and box,
-  at the current epoch (`write_needs_bound_ticket`), asked by a current writer
-  (`ticket_from_writer`); a ticket from before the epoch moved takes nothing
-  (`removed_writes_nothing`); deleting needs an owner's ticket (`delete_needs_owner`); a
-  ticket registers once at a box until it expires (`registers_once`).
+  request, never on who sent it (`blind`). With the gate the users Worker makes from its current
+  state: a write a box takes rests on a ticket issued to a way that can write now, whenever it
+  was issued (`only_current_writers_write`; `only_owners_delete`), given the Worker's keyed
+  digest of the writers is collision-free; a read a box takes is signed with a reader key whose
+  holders at its naming can all still read (`only_current_members_read`); so a way that can no
+  longer read or write gets neither taken, whatever keys and tickets it kept
+  (`revoked_way_loses_both`), and a removed member holding only old epochs' keys reads nothing
+  (`removed_reads_nothing`). The Worker names a reader key only from a current writer proving
+  it, never an earlier generation, and a later one once a way it reached is gone
+  (`reader_named_by_current_writer`, `never_back_a_generation`,
+  `lost_way_needs_next_generation`); an old epoch's ticket takes nothing
+  (`removed_writes_nothing`); a ticket registers once at a box until it expires
+  (`registers_once`).
 - Items 9 to 12, access (`Accounts/Access.lean`): the record of `access::act` (roles by
   `Accounts.Organisation`'s rules, teams, grants of a rung up to Manage on everything, a
   service or a thing, key sets with one epoch counter that only goes up), checked as `change`

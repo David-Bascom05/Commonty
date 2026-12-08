@@ -149,18 +149,26 @@ impl<'a> Content<'a> {
             && matches!(state, SetState::Ready(epoch) if *epoch == set.epoch)) {
             return Err("the shared encryption keys are still synchronising".into());
         }
-        let (id, raw) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
-        let raw = Zeroizing::new(raw);
-        let reader = reader_seed(&raw, &namespace, &set.at, id.0, id.1);
-        let public = reader_public(&reader);
-        let gate = users.content_gate(&namespace)?;
-        if gate.reader() != Some(public) {
+        let mut tries = 0;
+        let (id, raw, reader) = loop {
+            let (id, raw) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
+            let raw = Zeroizing::new(raw);
+            let reader = reader_seed(&raw, &namespace, &set.at, id.0, id.1);
+            let public = reader_public(&reader);
+            let gate = users.content_gate(&namespace)?;
+            if gate.reader() == Some(public) { break (id, raw, reader); }
             if gate.reader.is_some() && gate.generation > id.1 { return Err("the shared encryption keys are still synchronising".into()); }
             // only writers name the reader key; a reader waits for one
             if !write { return Err("this shared item opens once someone who can change it has opened it since its keys changed".into()); }
             let signer = ReaderKey(commonty_storage::keys::FileDeviceKey::from_secret(*reader));
-            users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &signer)?;
-        }
+            match users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &signer) {
+                Ok(()) => break (id, raw, reader),
+                // a way that could read is gone and this key is the one it
+                // held: take the next generation's (the sync commits it)
+                Err(_) if tries == 0 => { tries += 1; ring.sync(users, transport, &record)?; }
+                Err(e) => return Err(e),
+            }
+        };
         let key = Zeroizing::new(derived(&raw, &namespace, &set.at, id.0, id.1));
         Ok(Prepared { namespace, chain, write, set, id, key, reader })
     }

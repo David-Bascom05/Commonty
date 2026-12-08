@@ -1073,6 +1073,161 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     assert!(guest_stores[0].store.get(&piece).is_ok());
 }
 
+// Revoking a device takes its reads and writes at the boxes at once: the gate
+// shows no reader key the revoked way could read with, its ticket stops, and
+// the remaining device names a reader key of the next generation.
+#[test]
+fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
+    use commonty_accounts_keys::content::{reader_public, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    let w = world();
+    let (first_way, second_way) = (key(2), key(3));
+    let mut first = w.honest("first", w.david, key(2));
+    let mut second = w.honest("second", w.david, key(3));
+    settle(&mut [&mut first, &mut second], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([5;32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&first.users, first.t.as_ref(), w.david, &first_way, &mut first.ring, namespace.clone()).unwrap();
+    let before = reader_public(p.reader());
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&first.users, w.david, &first_way, &mut first.ring, p, &stores).unwrap();
+        c.put("before.txt", b"sealed before the revoke", 1).unwrap();
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&second.users, second.t.as_ref(), w.david, &second_way, &mut second.ring, namespace.clone()).unwrap();
+    let revoked = b.stores(&w, p.reader(), w.david, key(3), &namespace);
+    let piece = b.disks[0].list("s/").unwrap().into_iter().find(|n| n.contains("/pieces/")).unwrap();
+    let blob = format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(b"y"));
+    assert!(revoked[0].store.get(&piece).is_ok());
+    revoked[0].store.put(&blob, b"y").unwrap();
+
+    w.revoke_second();
+    // at once, before any device does anything: no reads, no writes
+    assert!(revoked[0].store.get(&piece).is_err());
+    assert!(revoked[0].store.put(&blob, b"y").is_err());
+    assert!(second.users.content_ticket(&namespace, &w.david, &second_way, false, &[7; 32], &[1; 32]).is_err());
+    settle(&mut [&mut first], &w.record);
+    let p = Content::prepare(&first.users, first.t.as_ref(), w.david, &first_way, &mut first.ring, namespace.clone()).unwrap();
+    assert_ne!(reader_public(p.reader()), before);
+    assert!(revoked[0].store.get(&piece).is_err());
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    let mut c = Content::open_prepared(&first.users, w.david, &first_way, &mut first.ring, p, &stores).unwrap();
+    assert_eq!(c.get("before.txt").unwrap(), b"sealed before the revoke");
+    c.put("after.txt", b"sealed after", 2).unwrap();
+    c.commit().unwrap();
+    for name in b.disks[0].list("s/").unwrap() { assert!(revoked[0].store.get(&name).is_err()); }
+}
+
+// a box that takes `left` more blobs, then refuses
+struct Flaky {
+    inner: Arc<commonty_storage::boxes::MemStore>,
+    left: std::sync::Mutex<usize>,
+}
+impl commonty_storage::boxes::PieceStore for Flaky {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let mut left = self.left.lock().unwrap();
+        if *left == 0 { return Err(std::io::Error::other("the box went away")); }
+        *left -= 1;
+        drop(left);
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.inner.get(name) }
+    fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.inner.get_range(name, at, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.inner.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+}
+
+// A rewrite after a member leaves is resumable: one cut short leaves the old
+// head whole, and the next attempt finishes, even with a disk down.
+#[test]
+fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let way = key(2);
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    settle(&mut [&mut owner], &w.record);
+    let disks: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(32 << 20))).collect();
+    let healthy: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32], store: d.clone() as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([6;32]) };
+    let big = vec![9u8; 3 * 1024 * 1024 + 7];
+    let first = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
+        c.put("album/big.raw", &big, 1).unwrap();
+        c.commit().unwrap()
+    };
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    // two boxes go away partway through the rewrite
+    let flaky: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32],
+        store: Arc::new(Flaky { inner: d.clone(), left: std::sync::Mutex::new(if i == 0 { usize::MAX } else { 2 }) }) as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &flaky).unwrap();
+        assert!(c.needs_reseal());
+        assert!(c.reseal().is_err());
+    }
+    {
+        let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
+        assert!(c.needs_reseal(), "the cut-short rewrite moved nothing");
+        assert_eq!(c.get("album/big.raw").unwrap(), big);
+    }
+    let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
+        c.reseal().unwrap()
+    };
+    assert_eq!(first.request.version.logical, next.request.version.logical);
+    assert_ne!(first.request.version.epoch, next.request.version.epoch);
+    let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace, &down).unwrap();
+    assert!(!c.needs_reseal());
+    assert_eq!(c.get("album/big.raw").unwrap(), big);
+}
+
+// A rung lowered without losing Read keeps the keys, but a write ticket from
+// before stops at once: tickets are good only while the namespace's writers
+// are those they were made for.
+#[test]
+fn a_ticket_stops_when_its_writer_loses_write() {
+    use commonty_accounts_keys::content::Content;
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    let w = world();
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([4;32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &key(12), &mut member.ring, namespace.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), ravi, key(12), &namespace);
+    let blob = |x: &[u8]| format!("s/{}/files/{}/pieces/{}", namespace.record, namespace.thing, blake3::hash(x));
+    stores[0].store.put(&blob(b"one"), b"one").unwrap();
+    let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Files, &[4;32]).at;
+    let epoch = w.epoch(&at);
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
+    assert_eq!(w.epoch(&at), epoch, "a guest still reads: no new keys");
+    assert!(stores[0].store.put(&blob(b"two"), b"two").is_err());
+    assert!(b.disks[0].get(&blob(b"two")).is_err());
+}
+
+// Tickets and reader namings are bounded per account an hour at the Worker.
+#[test]
+fn tickets_are_rationed_per_account() {
+    use commonty_accounts_worker::content::{Namespace, ASKS_AN_HOUR};
+    let w = world();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([3;32]) };
+    for _ in 0..ASKS_AN_HOUR { w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).unwrap(); }
+    assert!(w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).is_err());
+}
+
 #[test]
 fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
     use commonty_accounts_keys::content::{BoxStore, Content};

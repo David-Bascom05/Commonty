@@ -77,47 +77,75 @@ start. Boxes store the ciphertext, not the Worker.
 ## Who reads and writes
 
 Decided with Photos (photos.md, Prerequisite): a box serving a shared
-namespace does not learn which account or device reads or writes it.
+namespace does not learn which account or device reads or writes it. The
+rules, reviewed as a whole on 2026-12-07:
 
-- Reads are signed with the namespace's reader key: an Ed25519 key whose seed
-  is derived from the current content key (the MLS exporter key of the
-  namespace's key set, epoch and generation, scoped to the namespace). Everyone
-  holding that key signs as the same reader; nobody else can.
-- A current writer's device names the reader key's public half at the users
-  Worker (`content/reader`), signed by its way and by the reader key itself.
-  The Worker keeps one per namespace for the key set's current epoch, takes a
-  later generation or the same one again, never an earlier one, and never a
-  generation past the key set's MLS log. Readers name nothing; after a key
-  change a reader's device waits until a writer has opened the namespace.
-- A box asks the Worker for the namespace's gate (`content/gate`) with a fresh
-  challenge and nothing about the requester: the current reader key, the key
-  set epoch and whether the namespace was deleted, signed with the names key.
-  It keeps the answer 30 seconds. A read signed by any other key is refused.
-- Writes carry a ticket from the Worker (`content/ticket`). The device asks
-  with its way, naming a one-off key and the box; the Worker checks Write
-  (Owner for a delete ticket), account policy and that the namespace is not
-  deleted, and signs a ticket naming the namespace, key set epoch, the one-off
-  key, the box and an expiry ten minutes on. The ticket names no account or
-  way. The box registers it once, from that key only, and takes puts from that
-  key while the ticket is unexpired and its epoch is the gate's.
-- Removing a member, or a device, moves the key set to a new epoch or
-  generation. The gate then shows no reader key until a remaining writer names
-  the new one, and the old epoch's tickets stop: within 30 seconds a removed
-  member's reads and writes are refused at every box.
-- The ordered head (Authority and ordering) still carries the writer's
-  signed request; only devices and the Worker see it, and devices still
-  check the writer's signature and permissions.
-- Cloudflare's users Worker still learns who, as it does today. A box can
-  link everything signed with one reader key (one namespace's readers) or one
-  ticket (one write session), and sees sizes, timing and network addresses:
-  this is not traffic anonymity, which is later.
+1. A box sees, of a shared request, only the key that signed it, the
+   namespace, the operation and, for a write, a ticket. Its answer depends on
+   nothing else.
+2. Reads are signed with the namespace's reader key: an Ed25519 key whose seed
+   is derived from the current content key (the MLS exporter key of the
+   namespace's key set, epoch and generation, scoped to the namespace). All
+   holders of that key sign as one reader.
+3. Only a current writer names a reader key at the users Worker
+   (`content/reader`): signed by its way and by the reader key itself (so it
+   holds the private half), at the key set's current epoch, at a generation
+   no earlier than the one held and never past the key set's MLS log. The
+   Worker keeps, with it, the ways that could read when it was named.
+4. A box asks the Worker for the namespace's gate (`content/gate`), with a
+   fresh challenge and nothing about the requester, and keeps the answer 10
+   seconds. The gate names the reader key only while it is of the current
+   epoch and every way that could read when it was named still can (a way
+   removed, an account removed, banned past its download window or no longer
+   reaching the thing hides it). A hidden reader key is replaced only at a
+   later generation: the key the lost way held is never named again. The
+   remaining writers' devices take the next generation (MLS removes the way)
+   and name its reader when they next open the namespace; until then the
+   namespace reads nowhere.
+5. The gate also carries a digest of who may write and who may delete now:
+   every way of every current account with Write (Owner, for deleting) at the
+   thing under account policy. It is keyed with a secret of the Worker, so a
+   box that knows every way in the fleet cannot test who is behind it.
+6. Writes carry a ticket (`content/ticket`). The device asks with its way,
+   naming a one-off key and the box; the Worker checks Write (Owner for a
+   delete ticket), account policy and that the namespace is not deleted, and
+   signs a ticket naming the namespace, key set epoch, the writers digest,
+   the one-off key, the box and an expiry ten minutes on, and no account or
+   way. The box takes it once, only from that key, and takes writes from that
+   key while it is unexpired and its epoch and writers digest are the gate's
+   (a ticket newer than the box's remembered gate makes it ask again).
+7. So a removed account, a removed way and a lowered rung lose reads (rule
+   4) and writes (rule 6) together, at every box within the 10 seconds a box
+   keeps a gate. A rung lowered without losing Read keeps the keys and loses
+   only writes.
+8. Bounds: an account asks for at most 1200 tickets and reader namings an
+   hour. A box keeps, per namespace, at most 1024 tickets and registered
+   nonces, dropping the soonest to expire, and remembers at most 4096
+   namespaces, dropping the least recently used. A dropped nonce lets nobody
+   else use its ticket (rule 6 binds it to its key and box); one account's
+   tickets push out only tickets of namespaces it writes to.
+
+What it does not hide or prevent:
+
+- Cloudflare's users Worker still learns who, as it does today, and keeps
+  the ordered head with the writer's signed request; devices still check the
+  writer's signature and permissions (Authority and ordering).
+- A box can link everything signed with one reader key (one namespace's
+  readers) or one ticket (one write session), and sees sizes, timing and
+  network addresses: this is not traffic anonymity, which is later.
 - A writer could name a reader key not made from the content key and spoil
   reads, as it could already spoil content. Committing the reader key in the
   MLS log, so devices and boxes check it, is later.
+- Anyone who knows a namespace's (random) ID can ask its gate: whether it
+  exists, its epoch, and when its writers change.
 
-The model is `proofs/model/Accounts/WhoHidden.lean`; the test from end to end
-is `boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves`
-(`core/accounts/keys/tests/keys.rs`).
+The model is `proofs/model/Accounts/WhoHidden.lean`. The tests from end to
+end are in `core/accounts/keys/tests/keys.rs`:
+`boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves`,
+`a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once`,
+`a_ticket_stops_when_its_writer_loses_write`,
+`an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down` and
+`tickets_are_rationed_per_account`.
 
 ## Device persistence and recovery
 
