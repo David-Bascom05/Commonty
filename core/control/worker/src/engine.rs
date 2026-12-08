@@ -274,14 +274,21 @@ impl Engine {
                     }
                     // private jobs (docs/design/ci.md, Carrying a private job)
                     "ci-transport" => {
-                        if !engine.fleet.participating(&req.subject) {
+                        let private = engine.fleet.participating(&req.subject);
+                        if !private && !engine.takes_public(&req.subject) {
                             return Err("not a box taking part".into());
                         }
                         if req.payload.len() > crate::jobs::MOST_TRANSPORT {
                             return Err("transport record bounds".into());
                         }
-                        let mailbox = engine.mailbox(&req.subject)?;
-                        engine.jobs.mail.entry(mailbox).or_default().transport = Some(req.payload.clone());
+                        if private {
+                            let mailbox = engine.mailbox(&req.subject)?;
+                            engine.jobs.mail.entry(mailbox).or_default().transport = Some(req.payload.clone());
+                        }
+                        // a placed public job's subject reads it (job-placed)
+                        if engine.takes_public(&req.subject) {
+                            engine.jobs.public.entry(req.subject.clone()).or_default().transport = Some(req.payload.clone());
+                        }
                         "\"kept\"".into()
                     }
                     "job-send" => {
@@ -297,22 +304,55 @@ impl Engine {
                         engine.jobs.mail.entry(mailbox).or_default().send(notice, now)?;
                         "\"sent\"".into()
                     }
+                    // "null": the owner's notices (a claimed box); "public":
+                    // those and the public ones, claimed or not
                     "job-take" => {
-                        if !engine.fleet.participating(&req.subject) {
+                        let public = match req.payload.as_str() {
+                            "null" => false,
+                            "\"public\"" => true,
+                            _ => return Err("job-take payload".into()),
+                        };
+                        let private = engine.fleet.participating(&req.subject);
+                        if !private && !(public && engine.takes_public(&req.subject)) {
                             return Err("not a box taking part".into());
                         }
-                        let mailbox = engine.mailbox(&req.subject)?;
-                        let mail = engine.jobs.mail.entry(mailbox).or_default();
-                        mail.expire(now);
-                        serde_json::to_string(&mail.waiting).map_err(|e| e.to_string())?
+                        let waiting = if private {
+                            let mailbox = engine.mailbox(&req.subject)?;
+                            let mail = engine.jobs.mail.entry(mailbox).or_default();
+                            mail.expire(now);
+                            mail.waiting.clone()
+                        } else {
+                            vec![]
+                        };
+                        if !public {
+                            serde_json::to_string(&waiting).map_err(|e| e.to_string())?
+                        } else {
+                            let open = match engine.jobs.public.get_mut(&req.subject) {
+                                Some(m) if engine.state.nodes.values().any(|n| n.key == req.subject) => {
+                                    m.expire(now);
+                                    m.take()
+                                }
+                                _ => vec![],
+                            };
+                            serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open }))
+                                .map_err(|e| e.to_string())?
+                        }
                     }
                     "job-report" => {
-                        if !engine.fleet.boxes.contains_key(&req.subject) {
-                            return Err("not a box of this fleet".into());
-                        }
                         let report: crate::jobs::JobReport = serde_json::from_str(&req.payload).map_err(|_| "report encoding")?;
-                        let mailbox = engine.mailbox(&req.subject)?;
-                        engine.jobs.mail.entry(mailbox).or_default().report(report, now)?;
+                        if engine.public_job_on(&report.job, &req.subject) {
+                            // a public job placed on this box: for its subject
+                            if let Some(m) = engine.jobs.public.get_mut(&req.subject) {
+                                m.waiting.retain(|n| n.job != report.job);
+                            }
+                            crate::jobs::keep_report(&mut engine.jobs.reports, report, now)?;
+                        } else {
+                            if !engine.fleet.boxes.contains_key(&req.subject) {
+                                return Err("not a box of this fleet".into());
+                            }
+                            let mailbox = engine.mailbox(&req.subject)?;
+                            engine.jobs.mail.entry(mailbox).or_default().report(report, now)?;
+                        }
                         "\"kept\"".into()
                     }
                     "job-status" => {
@@ -328,6 +368,42 @@ impl Engine {
                         let mail = engine.jobs.mail.get(&mailbox).cloned().unwrap_or_default();
                         serde_json::to_string(&serde_json::json!({ "transport": mail.transport, "reports": mail.reports }))
                             .map_err(|e| e.to_string())?
+                    }
+                    // public jobs (docs/design/ci.md, Carrying a public job):
+                    // where the subject's job was placed, the box's transport
+                    // record and what the box last reported
+                    "job-placed" => {
+                        let id: String = serde_json::from_str(&req.payload).map_err(|_| "job id encoding")?;
+                        let job = engine.state.jobs.get(&id).ok_or("unknown job")?;
+                        if job.scope.result_key != req.subject {
+                            return Err("not this job's subject".into());
+                        }
+                        let report = engine.jobs.reports.get(&id).cloned();
+                        let placed = engine.placed(&id);
+                        let answer = match placed {
+                            Some((assignment, box_key)) => serde_json::json!({
+                                "assignment": assignment,
+                                "transport": engine.jobs.public.get(&box_key).and_then(|m| m.transport.clone()),
+                                "box_key": box_key,
+                                "report": report,
+                            }),
+                            None => serde_json::json!({ "assignment": null, "transport": null, "box_key": null, "report": report }),
+                        };
+                        serde_json::to_string(&answer).map_err(|e| e.to_string())?
+                    }
+                    "job-public" => {
+                        let (accounts, _) = accounts_now()?;
+                        let notice: crate::jobs::PublicNotice = serde_json::from_str(&req.payload).map_err(|_| "notice encoding")?;
+                        let job = engine.state.jobs.get(&notice.job).ok_or("unknown job")?;
+                        if job.scope.result_key != req.subject {
+                            return Err("not this job's subject".into());
+                        }
+                        authority::member(accounts, &job.scope.account, &req.subject, Purpose::JobSubmit, now)?;
+                        if engine.placed(&notice.job).is_none_or(|(_, k)| k != notice.box_key) || !engine.takes_public(&notice.box_key) {
+                            return Err("the job is not placed on that box".into());
+                        }
+                        engine.jobs.public.entry(notice.box_key.clone()).or_default().send(notice, now)?;
+                        "\"sent\"".into()
                     }
                     // a member's app turns the code a box shows into its key
                     "pair-lookup" => {
@@ -710,6 +786,30 @@ impl Engine {
             .filter_map(|(k, _)| self.mailbox(k).ok())
             .collect();
         self.jobs.mail.retain(|k, _| live.contains(k));
+        // public jobs' mail goes with the box's placement
+        let nodes: std::collections::BTreeSet<String> = self.state.nodes.values()
+            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active).map(|n| n.key.clone()).collect();
+        self.jobs.public.retain(|k, _| nodes.contains(k));
+        self.jobs.reports.retain(|_, r| r.at.saturating_add(crate::jobs::WAIT_SECONDS) > now);
+    }
+    /// A box takes public jobs while the controller places work on it,
+    /// claimed or not
+    pub fn takes_public(&self, box_key: &str) -> bool {
+        self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active)
+    }
+    /// Where a job is placed now: its assignment and the box's key
+    pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)> {
+        self.state.assignments.values().filter(|a| a.desired).find_map(|a| {
+            let j = a.job.as_ref().filter(|j| j.job == job)?;
+            let node = self.state.nodes.get(&a.box_id)?;
+            Some((j.clone(), node.key.clone()))
+        })
+    }
+    /// Whether `job` is a public job placed on this box (or was, while its
+    /// notice waits there)
+    pub fn public_job_on(&self, job: &str, box_key: &str) -> bool {
+        self.placed(job).is_some_and(|(_, k)| k == box_key)
+            || self.jobs.public.get(box_key).is_some_and(|m| m.waiting.iter().any(|n| n.job == job))
     }
     /// A joined box's jobs mailbox: its key and this ownership (when it was
     /// added, and by whom as the controller tags it), so mail under one

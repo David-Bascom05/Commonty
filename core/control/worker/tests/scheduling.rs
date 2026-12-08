@@ -1771,3 +1771,107 @@ fn a_request_from_a_box_slightly_ahead_still_stands() {
     assert!(ahead(90).verify(&c.fleet, 1000).is_err());
     assert!(ahead(0).verify(&c.fleet, 1031).is_err());
 }
+
+// one request of key(n) under a fresh challenge: the reply's payload
+fn ask(e: &mut Engine, c: &Config, n: u8, op: &str, payload: String, now: u64) -> Result<String, String> {
+    let sign = |nonce: &str, op: &str, payload: String| {
+        let mut r = ClientRequest {
+            subject: public(n),
+            nonce: nonce.into(),
+            expires: now + 30,
+            operation: op.into(),
+            payload,
+            signature: String::new(),
+        };
+        r.signature = hex::encode(key(n).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
+        r
+    };
+    let seed = hash((e.challenges.counter + 150) as u8);
+    // each from its own network: challenges are capped per source
+    let home = format!("net{}", e.challenges.counter);
+    let ch = e.client(c, &sign(&seed, "challenge", "null".into()), accounts(), &home, now, &key(1))?;
+    let nonce = serde_json::from_str::<Challenge>(&ch.payload).unwrap().nonce;
+    e.client(c, &sign(&nonce, op, payload), accounts(), &home, now, &key(1)).map(|r| r.payload)
+}
+
+// docs/design/ci.md, Carrying a public job: the subject learns where its job
+// was placed and the box's transport record; its notice goes only to that
+// box, which takes it although no one claimed it; the box's report is kept
+// for the subject
+#[test]
+fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
+    use commonty_control_worker::jobs::{JobReport, NamedObject, ObjectRef, PublicNotice};
+    let (mut e, c) = setup();
+    // before submitting, nothing of it is known
+    assert!(ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 100).is_err());
+    submit(&mut e, &c, 50, 100);
+    let a = e.state.assignments[&e.state.jobs[&hash(50)].assignment.unwrap()].clone();
+    let placed_on = e.state.nodes[&a.box_id].key.clone();
+    let n = e.state.nodes[&a.box_id].id as u8 + 10;
+    let other = (1..=3u8).map(|i| i + 10).find(|i| *i != n).unwrap();
+    // every box publishes its CI record, none of them claimed
+    for b in [n, other] {
+        assert_eq!(ask(&mut e, &c, b, "ci-transport", format!("{{\"box\":{b}}}"), 100).unwrap(), "\"kept\"");
+    }
+    // a key that is no box of the controller's publishes nothing
+    assert!(ask(&mut e, &c, 77, "ci-transport", "{}".into(), 100).is_err());
+    let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 100).unwrap()).unwrap();
+    assert_eq!(placed["box_key"], placed_on.as_str());
+    assert_eq!(placed["assignment"]["job"], hash(50).as_str());
+    assert_eq!(placed["transport"], format!("{{\"box\":{n}}}").as_str());
+    // nobody but the subject asks
+    assert!(ask(&mut e, &c, 4, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 100).is_err());
+    let notice = |box_key: &str| PublicNotice {
+        job: hash(50),
+        box_key: box_key.into(),
+        space: hash(60),
+        delivery: ObjectRef { oid: hash(61), size: 300_000 },
+        repo: "tool".into(),
+        commit: "a".repeat(40),
+        assignment: "{\"signed\":true}".into(),
+        sent: 0,
+    };
+    // only to the box it is placed on, and only by its subject
+    assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&public(other))).unwrap(), 100).is_err());
+    assert!(ask(&mut e, &c, 4, "job-public", serde_json::to_string(&notice(&placed_on)).unwrap(), 100).is_err());
+    let mut bad = notice(&placed_on);
+    bad.repo = "../x".into();
+    assert!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&bad).unwrap(), 100).is_err());
+    assert_eq!(ask(&mut e, &c, 3, "job-public", serde_json::to_string(&notice(&placed_on)).unwrap(), 100).unwrap(), "\"sent\"");
+    // the placed box takes it, claimed or not; the other box has none; the
+    // old form of job-take is for claimed boxes only
+    let take = |e: &mut Engine, b: u8| -> serde_json::Value {
+        serde_json::from_str(&ask(e, &c, b, "job-take", "\"public\"".into(), 101).unwrap()).unwrap()
+    };
+    let t = take(&mut e, n);
+    assert_eq!(t["private"], serde_json::json!([]));
+    let got: Vec<PublicNotice> = serde_json::from_value(t["public"].clone()).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].sent, 100);
+    assert_eq!(take(&mut e, other)["public"], serde_json::json!([]));
+    assert!(ask(&mut e, &c, n, "job-take", "null".into(), 101).is_err());
+    assert!(ask(&mut e, &c, n, "job-take", "\"all\"".into(), 101).is_err());
+    // the other box cannot report on it; the placed one can, for the subject
+    let report = JobReport {
+        job: hash(50),
+        state: "candidate".into(),
+        outputs: vec![NamedObject { name: "result".into(), object: ObjectRef { oid: hash(62), size: 10 } }],
+        at: 0,
+    };
+    assert!(ask(&mut e, &c, other, "job-report", serde_json::to_string(&report).unwrap(), 102).is_err());
+    assert_eq!(ask(&mut e, &c, n, "job-report", serde_json::to_string(&report).unwrap(), 102).unwrap(), "\"kept\"");
+    // reported: no longer waiting; the subject reads the report
+    assert_eq!(take(&mut e, n)["public"], serde_json::json!([]));
+    let placed: serde_json::Value = serde_json::from_str(&ask(&mut e, &c, 3, "job-placed", serde_json::to_string(&hash(50)).unwrap(), 103).unwrap()).unwrap();
+    assert_eq!(placed["report"]["state"], "candidate");
+    assert_eq!(placed["report"]["at"], 102);
+    // a box out of placement takes nothing more
+    e.state.nodes.get_mut(&a.box_id).unwrap().lifecycle = Lifecycle::Departing;
+    assert!(ask(&mut e, &c, n, "job-take", "\"public\"".into(), 104).is_err());
+    // what the controller keeps survives a save and a load
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    let back = durable::load(&store).unwrap().unwrap();
+    assert_eq!(back.jobs.reports.len(), 1);
+    assert_eq!(back.jobs.public.len(), e.jobs.public.len());
+}

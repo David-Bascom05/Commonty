@@ -1,6 +1,6 @@
-//! Carrying a private job from the owner's app to one of the owner's boxes
-//! (docs/design/ci.md, Carrying a private job). The bytes go through storage;
-//! the controller keeps only small notices naming them, per box, bounded.
+//! Carrying a job from the app to a box (docs/design/ci.md, Carrying a
+//! private job, Carrying a public job). The bytes go through storage; the
+//! controller keeps only small notices naming them, per box, bounded.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -122,4 +122,115 @@ impl BoxMail {
 pub struct JobsMail {
     /// by box key
     pub mail: BTreeMap<String, BoxMail>,
+    /// public jobs' notices and the transport records, by box key, for every
+    /// box taking part, claimed or not
+    #[serde(default)]
+    pub public: BTreeMap<String, PublicMail>,
+    /// public jobs' reports, by job, for their subjects
+    #[serde(default)]
+    pub reports: BTreeMap<String, JobReport>,
+}
+
+/// A public job's notice (docs/design/ci.md, Carrying a public job): the
+/// sealed deliveries are in the submitter's space on the placed box; the
+/// box builds the source itself from the repository at the commit
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PublicNotice {
+    pub job: String,
+    pub box_key: String,
+    /// the submitter's storage space on the box, where the delivery is
+    pub space: String,
+    pub delivery: ObjectRef,
+    /// the repository's name in that space
+    pub repo: String,
+    pub commit: String,
+    /// the run's check assignment, signed by the submitter's device: the
+    /// box signs its check carrying it (Checks)
+    pub assignment: String,
+    /// set by the controller
+    #[serde(default)]
+    pub sent: u64,
+}
+/// A notice's check assignment, at most
+pub const MOST_ASSIGNMENT: usize = 4096;
+/// What job-take answers with at most, of public notices (the reply's
+/// payload is bounded by the wire)
+pub const MOST_TAKE: usize = 20 * 1024;
+/// Public jobs' reports kept, at most (the newest per job)
+pub const MOST_PUBLIC_REPORTS: usize = 4096;
+
+impl PublicNotice {
+    pub fn valid(&self) -> bool {
+        hex64(&self.job)
+            && hex64(&self.box_key)
+            && hex64(&self.space)
+            && self.delivery.valid()
+            && !self.repo.is_empty()
+            && self.repo.len() <= 100
+            && self.repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            && !self.repo.starts_with('.')
+            && self.commit.len() == 40
+            && self.commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && !self.assignment.is_empty()
+            && self.assignment.len() <= MOST_ASSIGNMENT
+    }
+}
+
+/// What the controller keeps for one box taking public jobs, claimed or not
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct PublicMail {
+    pub transport: Option<String>,
+    pub waiting: Vec<PublicNotice>,
+}
+
+impl PublicMail {
+    /// The job's subject sends a notice: the same job again replaces it
+    pub fn send(&mut self, mut notice: PublicNotice, now: u64) -> Result<(), String> {
+        if !notice.valid() {
+            return Err("job notice bounds".into());
+        }
+        self.expire(now);
+        notice.sent = now;
+        self.waiting.retain(|n| n.job != notice.job);
+        if self.waiting.len() >= MOST_WAITING {
+            return Err("this box has as many jobs waiting as it takes".into());
+        }
+        self.waiting.push(notice);
+        Ok(())
+    }
+    pub fn expire(&mut self, now: u64) {
+        self.waiting.retain(|n| n.sent.saturating_add(WAIT_SECONDS) > now);
+    }
+    /// The notices for job-take, oldest first, as many as fit its reply
+    pub fn take(&self) -> Vec<PublicNotice> {
+        let mut size = 0;
+        self.waiting
+            .iter()
+            .take_while(|n| {
+                size += serde_json::to_string(n).map_or(usize::MAX / 2, |s| s.len());
+                size <= MOST_TAKE
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+/// Public jobs' reports, by job, for their subjects: the newest per job, the
+/// oldest going first past MOST_PUBLIC_REPORTS, none kept past a day
+pub fn keep_report(reports: &mut BTreeMap<String, JobReport>, mut report: JobReport, now: u64) -> Result<(), String> {
+    if !report.valid() {
+        return Err("job report bounds".into());
+    }
+    report.at = now;
+    reports.insert(report.job.clone(), report);
+    reports.retain(|_, r| r.at.saturating_add(WAIT_SECONDS) > now);
+    while reports.len() > MOST_PUBLIC_REPORTS {
+        let oldest = reports.iter().min_by_key(|(_, r)| r.at).map(|(k, _)| k.clone());
+        match oldest {
+            Some(k) => reports.remove(&k),
+            None => break,
+        };
+    }
+    Ok(())
 }
