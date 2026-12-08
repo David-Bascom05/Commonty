@@ -211,7 +211,7 @@ static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = s
 
 // a push to the repository went through this process: its kept card is old
 pub fn moved(owner: &crate::record::Key, repo: &str) {
-    *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, repo.to_string())).or_insert(0) += 1;
+    *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, commonty_git_core::name::repo_key(repo))).or_insert(0) += 1;
 }
 
 // What says the copy may be behind, without asking any box: this device's
@@ -220,13 +220,14 @@ pub fn moved(owner: &crate::record::Key, repo: &str) {
 fn stamp(c: &dyn Storage, repo: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let prefix = format!("git/{repo}/");
+    let key = commonty_git_core::name::repo_key(repo);
+    let prefix = format!("git/{key}/");
     for l in c.list() {
         if l.path.starts_with(&prefix) {
             (&l.path, l.size, l.time).hash(&mut h);
         }
     }
-    PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), repo.to_string())).hash(&mut h);
+    PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), key)).hash(&mut h);
     h.finish()
 }
 
