@@ -10,7 +10,6 @@ use commonty_photos_store::{library::Upload, Blobs, Photos};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 // the hidden folder stays open this long after the device's own check, and
