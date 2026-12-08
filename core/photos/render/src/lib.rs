@@ -91,3 +91,9 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let grid = resize(&grid2x, g, g, None)?;
     Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, width: w, height: h })
 }
+
+/// A made-up picture, for tests and the UI walk: a gradient in one shade.
+pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8> {
+    let img = RgbImage::from_fn(width, height, |x, y| image::Rgb([(x * 255 / width.max(1)) as u8, (y * 255 / height.max(1)) as u8, shade]));
+    jpeg(&img, 80).unwrap_or_default()
+}

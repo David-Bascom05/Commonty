@@ -167,7 +167,8 @@ pub fn run() {
             let path = request.uri().path().to_string();
             std::thread::spawn(move || {
                 let device = handle.state::<Device>();
-                let answer = match device.photo_bytes(&path) {
+                let found = if walk::on() { walk::photo(&path).map(|b| (b, true)) } else { device.photo_bytes(&path) };
+                let answer = match found {
                     Ok((bytes, keep)) => tauri::http::Response::builder()
                         .header("content-type", "image/jpeg")
                         // a picture's address is a random id under this

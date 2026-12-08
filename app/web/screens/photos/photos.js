@@ -1,0 +1,397 @@
+// Photos (docs/design/photos.md): the timeline, the viewer with details,
+// editing, albums, Hidden and Trash. Instant by construction (Browsing):
+// the index comes from this device, pictures from the `photo:` scheme (this
+// device's disk or memory), tiles drawn only when decoded, a prefetch window
+// ahead of the scroll that grows with its speed, and the screen picture of
+// what opens already decoded. Nothing on screen waits on the network.
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, go, fail, toast, when } from "../../app.js";
+
+// where the `photo:` scheme answers on this system (photo://localhost/ on
+// Linux and Mac, http://photo.localhost/ on Windows and Android), under this
+// unlocking's token: after a lock no old address shows anything
+const scheme = (() => {
+  try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
+})();
+let base = null;
+let session = null;
+export function ready() {
+  session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
+  return session;
+}
+export function forgetSession() { session = null; base = null; ready_.clear(); months.clear(); }
+const hi = devicePixelRatio > 1.5;
+export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
+export const screenUrl = (id) => `${base}s/${id}`;
+
+// decoded pictures kept ready, the newest in, the oldest out
+const ready_ = new Map();
+const MOST_READY = 1200;
+function decoded(url) {
+  let p = ready_.get(url);
+  if (p) { ready_.delete(url); ready_.set(url, p); return p; }
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  p = img.decode().then(() => img, () => null);
+  ready_.set(url, p);
+  while (ready_.size > MOST_READY) ready_.delete(ready_.keys().next().value);
+  return p;
+}
+
+const months = new Map(); // view/month -> entries
+async function month(view, m) {
+  const key = `${view}/${m}`;
+  if (!months.has(key)) months.set(key, invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } }));
+  return months.get(key);
+}
+export function forgetMonths() { months.clear(); }
+
+const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+
+const VIEWS = [
+  { key: "timeline", label: "Photos", icon: "photos" },
+  { key: "favourites", label: "Favourites", icon: "check" },
+  { key: "albums", label: "Albums", icon: "folder" },
+  { key: "hidden", label: "Hidden", icon: "lock" },
+  { key: "trash", label: "Trash", icon: "trash" },
+  { key: "settings", label: "Backup and Trash", icon: "upload" },
+];
+
+function side(at) {
+  const nav = el("c-sidenav", { className: "ph-nav" });
+  nav.tabs = VIEWS;
+  nav.active = at;
+  nav.addEventListener("change", async (e) => {
+    const v = e.detail;
+    if (v === "albums") return go("photoAlbums");
+    if (v === "settings") return go("photoSettings");
+    if (v === "hidden") {
+      try { await invoke("photos", { action: { do: "openHidden" }, pin: null }); } catch (err) { fail(err); nav.active = at; return; }
+    }
+    go("photos", { view: v });
+  });
+  return nav;
+}
+
+// The timeline: rows of square tiles, months as headers. Only rows near the
+// screen are in the page; tiles appear when their picture is decoded.
+export const photos = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    const view = p.view ?? "timeline";
+    const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
+    const sizer = el("div", { className: "ph-sizer" });
+    scroller.append(sizer);
+    const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
+    const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
+      try { const r = await invoke("photos", { action: { do: "add" } }); forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
+    } });
+    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", onclick: async () => {
+      try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
+    } }) : null;
+    const count = el("span", { className: "ph-count" });
+    const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
+    const page = el("div", { className: "ph-page" }, side(view), el("main", { className: "ph-main" }, head, scroller));
+
+    let layout = []; // { top, height, kind: "head"|"row", month, start, label }
+    let tile = 0, cols = 1;
+    const GAP = 4, HEAD = 44;
+    let summary = [];
+    const rows = new Map(); // index -> element
+    const began = performance.now();
+    window.__photos = { first: -1, drawMax: 0, blank: 0 };
+    let lastTop = 0, lastT = performance.now(), speed = 0;
+
+    function build() {
+      const w = scroller.clientWidth - 8;
+      cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
+      tile = Math.floor((w - GAP * (cols - 1)) / cols);
+      layout = [];
+      let y = 0;
+      for (const m of summary) {
+        layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
+        y += HEAD;
+        for (let i = 0; i < m.count; i += cols) {
+          layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, start: i });
+          y += tile + GAP;
+        }
+      }
+      sizer.style.height = `${y}px`;
+      for (const r of rows.values()) r.remove();
+      rows.clear();
+      draw();
+    }
+    const phoneish = () => scroller.clientWidth < 600;
+
+    function find(y) {
+      let lo = 0, hi = layout.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (layout[mid].top <= y) lo = mid; else hi = mid - 1; }
+      return lo;
+    }
+
+    async function fill(rowEl, r) {
+      const entries = await month(view, r.month);
+      const part = entries.slice(r.start, r.start + cols);
+      for (const e of part) {
+        const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
+          onpointerenter: () => decoded(screenUrl(e.id)), onpointerdown: () => decoded(screenUrl(e.id)),
+          onclick: () => go("photo", { view, id: e.id, month: r.month }) });
+        b.style.width = b.style.height = `${tile}px`;
+        rowEl.append(b);
+        decoded(tileUrl(e.id)).then((img) => {
+          if (!img) return;
+          // the decoded picture itself, not a copy that would decode again
+          img.alt = "";
+          b.prepend(img);
+          if (window.__photos.first < 0) window.__photos.first = performance.now() - began;
+          if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
+          if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
+        });
+      }
+    }
+
+    function draw() {
+      if (!layout.length) return;
+      const t0 = performance.now();
+      try { drawn(); } finally { window.__photos.drawMax = Math.max(window.__photos.drawMax, performance.now() - t0); }
+      // a tile on screen without its picture: counted, the walk fails on it
+      const view = scroller.getBoundingClientRect();
+      for (const t of sizer.querySelectorAll(".ph-tile")) {
+        const r = t.getBoundingClientRect();
+        if (r.bottom > view.top && r.top < view.bottom && !t.querySelector("img")) window.__photos.blank++;
+      }
+    }
+    function drawn() {
+      const top = scroller.scrollTop, h = scroller.clientHeight;
+      const now = performance.now();
+      speed = Math.abs(top - lastTop) / Math.max(1, now - lastT); // px per ms
+      lastTop = top; lastT = now;
+      // what is drawn: the screen and a screen either side; what is decoded
+      // ahead: more the faster it moves, in its direction
+      const from = find(Math.max(0, top - h)), to = find(top + 2 * h);
+      for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); }
+      for (let i = from; i <= to; i++) {
+        if (rows.has(i)) continue;
+        const r = layout[i];
+        const rowEl = el("div", { className: r.kind === "head" ? "ph-month" : "ph-row" });
+        rowEl.style.top = `${r.top}px`;
+        rowEl.style.height = `${r.height}px`;
+        if (r.kind === "head") rowEl.textContent = r.label;
+        else fill(rowEl, r);
+        sizer.append(rowEl);
+        rows.set(i, rowEl);
+      }
+      const ahead = h * (3 + Math.min(20, speed * 40));
+      const lo = find(Math.max(0, top - ahead / 2)), hiRow = find(top + h + ahead);
+      for (let i = lo; i <= hiRow; i++) {
+        const r = layout[i];
+        if (r.kind !== "row") continue;
+        month(view, r.month).then((entries) => { for (const e of entries.slice(r.start, r.start + cols)) decoded(tileUrl(e.id)); });
+      }
+    }
+
+    scroller.addEventListener("scroll", () => requestAnimationFrame(draw), { passive: true });
+    const ro = new ResizeObserver(() => build());
+    ready().then(() => invoke("photos", { action: { do: "summary", view } })).then((s) => {
+      summary = s;
+      const total = s.reduce((n, m) => n + m.count, 0);
+      count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
+      if (!total) { scroller.replaceChildren(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      ro.observe(scroller);
+      build();
+      // the first screen's pictures, before anything else
+      if (p.at) scroller.scrollTop = p.at;
+    }, fail);
+    photos.leave = () => { ro.disconnect(); photos.lastScroll = scroller.scrollTop; };
+    return page;
+  },
+};
+
+function duration(ms) {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// One photo: its screen picture, already decoded when it was opened from
+// the grid; the details beside it; neighbours decoded ahead.
+export const photo = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    const opened = performance.now();
+    window.__photoShown = -1;
+    const view = p.view ?? "timeline";
+    const stage = el("div", { className: "ph-stage" });
+    const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
+    const bar = el("div", { className: "ph-bar" });
+    const wrap = el("div", { className: "ph-viewer" }, el("div", { className: "ph-left" }, bar, stage), info);
+    let list = [], at = 0;
+    const show = (i) => {
+      at = i;
+      const e = list[i];
+      if (!e) return;
+      decoded(screenUrl(e.id)).then((img) => {
+        if (list[at] !== e) return;
+        const shown = img ?? el("div", { className: "empty", text: "This photo has no picture on this device yet" });
+        if (img) img.alt = "";
+        stage.replaceChildren(shown);
+        if (img && window.__photoShown < 0) window.__photoShown = performance.now() - opened;
+      });
+      for (const n of [i - 1, i + 1, i + 2, i - 2]) if (list[n]) decoded(screenUrl(list[n].id));
+      details(e);
+    };
+    const act = (label, ic, f) => el("button", { type: "button", className: "ph-act", ariaLabel: label, title: label, onclick: f }, icon(ic, 20));
+    const change = async (what, extra = {}) => {
+      try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
+    };
+    bar.append(
+      act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
+      el("span", { className: "grow" }),
+      act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
+      act("Edit", "code", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+      act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
+      view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
+        : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+    );
+    async function details(e) {
+      let d;
+      try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
+      const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
+      const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
+      info.replaceChildren(el("h2", { text: "Details" }), el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
+        row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
+        row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from));
+    }
+    stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
+    wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
+    // the picture first, from what was decoded on the way here
+    ready().then(() => decoded(screenUrl(p.id))).then((img) => { if (img && !stage.firstChild) { img.alt = ""; stage.append(img); if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; } });
+    ready().then(() => month(view, p.month)).then((entries) => { list = entries; show(Math.max(0, entries.findIndex((e) => e.id === p.id))); });
+    return wrap;
+  },
+};
+
+// Editing: rotate, crop and straighten, the four adjustments and markup,
+// kept as a recipe; the original is never touched.
+export const photoEdit = {
+  frame: "app",
+  service: "Photos",
+  render(p) {
+    const recipe = { turns: 0, flip: false, straighten: 0, brightness: 0, contrast: 0, warmth: 0, saturation: 0, markup: [] };
+    const img = el("img", { alt: "", className: "ph-edit-img" });
+    ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) img.src = i.src; });
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 1000 1000");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.classList.add("ph-mark");
+    const canvas = el("div", { className: "ph-edit-stage" }, img, svg);
+    const look = () => {
+      img.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      canvas.style.transform = `rotate(${recipe.turns * 90 + recipe.straighten}deg) scaleX(${recipe.flip ? -1 : 1})`;
+    };
+    const slider = (label, key, min = -100, max = 100) => el("label", { className: "ph-slider" }, el("span", { text: label }),
+      el("input", { type: "range", min, max, value: 0, oninput: (e) => { recipe[key] = key === "straighten" ? Number(e.target.value) : e.target.value / 100; look(); } }));
+    let tool = "pen", colour = "#E0A21B", drawing = null;
+    const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
+    const tools = el("div", { className: "ph-tools" }, ...["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) =>
+      el("button", { type: "button", className: "ph-btn", text: t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; } })));
+    const colours = el("div", { className: "ph-colours" }, ...["#E0A21B", "#B3401F", "#FFFFFF", "#1A1F1C", "#1D5C42", "#1D4470"].map((c) =>
+      el("button", { type: "button", ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; } })));
+    const at = (e) => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
+    const drawMarks = () => {
+      svg.replaceChildren(...recipe.markup.map((m) => {
+        const n = (tag, attrs) => { const x = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) x.setAttribute(k, v); return x; };
+        const w = (m.width ?? 0.01) * 1000;
+        if (m.kind === "pen") return n("polyline", { points: m.points.map((p) => `${p.x * 1000},${p.y * 1000}`).join(" "), stroke: m.color, "stroke-width": w, fill: "none", "stroke-opacity": m.highlighter ? 0.45 : 1, "stroke-linecap": "round" });
+        if (m.kind === "arrow") return n("line", { x1: m.from.x * 1000, y1: m.from.y * 1000, x2: m.to.x * 1000, y2: m.to.y * 1000, stroke: m.color, "stroke-width": w, "marker-end": "url(#ah)" });
+        if (m.kind === "rect") return n("rect", { x: m.rect.x * 1000, y: m.rect.y * 1000, width: m.rect.w * 1000, height: m.rect.h * 1000, stroke: m.color, "stroke-width": w, fill: "none" });
+        if (m.kind === "ellipse") return n("ellipse", { cx: (m.rect.x + m.rect.w / 2) * 1000, cy: (m.rect.y + m.rect.h / 2) * 1000, rx: m.rect.w * 500, ry: m.rect.h * 500, stroke: m.color, "stroke-width": w, fill: "none" });
+        const t = n("text", { x: m.at.x * 1000, y: m.at.y * 1000, fill: m.color, "font-size": m.size * 1000, "font-weight": 700 });
+        t.textContent = m.text;
+        return t;
+      }));
+    };
+    svg.addEventListener("pointerdown", (e) => {
+      const a = at(e);
+      if (tool === "text") { const text = words.value.trim(); if (text) { recipe.markup.push({ kind: "text", at: a, text, color: colour, size: 0.05 }); drawMarks(); } else words.focus(); return; }
+      drawing = tool === "pen" || tool === "highlighter" ? { kind: "pen", points: [a], color: colour, width: tool === "highlighter" ? 0.03 : 0.008, highlighter: tool === "highlighter" }
+        : tool === "arrow" ? { kind: "arrow", from: a, to: a, color: colour, width: 0.008 } : { kind: tool, rect: { x: a.x, y: a.y, w: 0.001, h: 0.001 }, color: colour, width: 0.008, start: a };
+      recipe.markup.push(drawing);
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (!drawing) return;
+      const a = at(e);
+      if (drawing.kind === "pen") drawing.points.push(a);
+      else if (drawing.kind === "arrow") drawing.to = a;
+      else { const s = drawing.start; drawing.rect = { x: Math.min(s.x, a.x), y: Math.min(s.y, a.y), w: Math.max(0.001, Math.abs(a.x - s.x)), h: Math.max(0.001, Math.abs(a.y - s.y)) }; }
+      drawMarks();
+    });
+    svg.addEventListener("pointerup", () => { if (drawing) delete drawing.start; drawing = null; });
+    const save = async () => {
+      const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+    };
+    const revert = async () => {
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: null } }); toast("Back to the original"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+    };
+    const panel = el("aside", { className: "ph-edit-panel" },
+      el("h2", { text: "Crop and rotate" }),
+      el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; look(); } }),
+        el("button", { type: "button", className: "ph-btn", text: "Flip", onclick: () => { recipe.flip = !recipe.flip; look(); } })),
+      slider("Straighten", "straighten", -45, 45),
+      el("h2", { text: "Adjust" }), slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"),
+      el("h2", { text: "Markup" }), tools, words, colours,
+      el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => { recipe.markup.pop(); drawMarks(); } }),
+      el("span", { className: "grow" }),
+      el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: revert }),
+      el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: save }));
+    return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, canvas), panel);
+  },
+};
+
+export const photoAlbums = {
+  frame: "app",
+  service: "Photos",
+  render() {
+    const grid = el("div", { className: "ph-albums" });
+    const nameField = el("input", { type: "text", className: "ph-input", placeholder: "New album's name", ariaLabel: "New album's name" });
+    const make = el("button", { type: "button", className: "ph-btn primary", text: "New album", onclick: async () => {
+      const name = nameField.value.trim();
+      if (!name) { nameField.focus(); return; }
+      const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      try { await invoke("photos", { action: { do: "albumNew", album: id, name } }); go("photoAlbums"); } catch (e) { fail(e); }
+    } });
+    ready().then(() => invoke("photos", { action: { do: "albums" } })).then((list) => {
+      if (!list.length) { grid.append(el("div", { className: "empty", text: "No albums yet" })); return; }
+      for (const a of list) {
+        const cover = el("span", { className: "ph-cover" });
+        if (a.cover) decoded(tileUrl(a.cover)).then((img) => { if (img) cover.append(img.isConnected ? img.cloneNode() : img); });
+        grid.append(el("button", { type: "button", className: "ph-album" }, cover, el("span", { className: "name", text: a.name }), el("span", { className: "meta", text: `${a.count} photos` })));
+      }
+    }, fail);
+    return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" }, el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), nameField, make), grid));
+  },
+};
+
+export const photoSettings = {
+  frame: "app",
+  service: "Photos",
+  render() {
+    const days = el("select", { id: "trash-days", onchange: async () => {
+      try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); toast("Saved"); } catch (e) { fail(e); }
+    } }, ...[7, 30, 90, 365].map((d) => el("option", { value: d, text: d === 365 ? "1 year" : `${d} days`, selected: d === 30 })));
+    const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
+    return el("div", { className: "ph-page" }, side("settings"), el("main", { className: "ph-main" },
+      el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
+        el("p", { text: "Photos in Trash count against your storage until they leave it." })),
+      card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." }))));
+  },
+};
+
+export const screens = { photos, photo, photoEdit, photoAlbums, photoSettings };

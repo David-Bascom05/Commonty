@@ -28,6 +28,7 @@ export const home = {
     const apps = el("div", { className: "apps" },
       status.account && !org ? app("mail", "Mail", "", "mail", count) : null,
       hasService("files") ? app("folder", "Files", "files", "files") : null,
+      status.account && !org ? app("photos", "Photos", "photos", "photos") : null,
       hasService("git") ? app("branch", "Git", "git", "git") : null);
     if (status.account && !org) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })

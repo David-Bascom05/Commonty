@@ -294,6 +294,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "git" => git(args["action"].clone(), args["space"].as_str()),
+        "photos" => photos(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -768,6 +769,16 @@ fn desktop() -> Vec<Step> {
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
         s("MailCompose", "__w.click('.cmd.new')", ".compose textarea"),
         s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
+        // Photos (photos.md, Browsing): David's targets, as failing checks
+        s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0"),
+        s("PhotosFirstPaint", "", "=window.__photos.first < 100"),
+        // a fling at 50 photos a second for two seconds: no tile on screen
+        // without its picture, and drawing never takes a frame
+        s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
+        s("PhotoOpen", "__w.click('.ph-tile')", "=window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
+        s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album').length === 2 && document.querySelector('.ph-cover img')"),
+        s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
@@ -1058,4 +1069,48 @@ fn verdict(value: &Value) {
         eprintln!("walk: {b}");
     }
     std::process::exit(1);
+}
+
+// Photos' made-up library: 12 months of 300 photos, enough to fling through,
+// and a few real pictures the `photo:` scheme answers with
+const PHOTO_MONTHS: u32 = 12;
+const PER_MONTH: u32 = 300;
+fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) }
+fn photos(action: &Value) -> Result<Value, String> {
+    let month_of = |k: u32| { let m = 202512 - (k / 12) * 100 - (k % 12); m };
+    match action["do"].as_str().unwrap_or("") {
+        "session" => Ok(json!({ "token": "walk" })),
+        "openHidden" => Ok(json!({ "ok": true })),
+        "summary" => Ok(json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": PER_MONTH })).collect::<Vec<_>>())),
+        "month" => {
+            let m = action["month"].as_u64().unwrap_or(0) as u32;
+            Ok(json!((0..PER_MONTH).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
+                "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5), "flags": u8::from(i % 11 == 0), "duration": 42_000 })).collect::<Vec<_>>()))
+        }
+        "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
+            "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
+        "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
+            { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
+        _ => Ok(json!({ "ok": true })),
+    }
+}
+
+/// A picture for the walk: "/walk/<size>/<id>", one of a few made once.
+pub fn photo(path: &str) -> Result<Vec<u8>, String> {
+    static PICS: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
+    if parts.next() != Some("walk") { return Err("no such picture".into()); }
+    let size = parts.next().unwrap_or("");
+    let id = parts.next().unwrap_or("");
+    let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    match size {
+        "g" | "g2" => {
+            let px = if size == "g" { 256 } else { 512 };
+            let pics = PICS.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
+            Ok(pics[n % pics.len()].clone())
+        }
+        "s" => Ok(SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120)).clone()),
+        _ => Err("no such picture".into()),
+    }
 }
