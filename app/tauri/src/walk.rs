@@ -72,6 +72,12 @@ struct World {
     password: bool,
     offline: bool,
     space: Option<String>,
+    // a slow network: each of the window's git calls waits this long first,
+    // as a far box would make it
+    git_slow_ms: u64,
+    // the same for every call that would reach a service (all but the
+    // device's own: status, unlock, lock, activity, settings)
+    net_slow_ms: u64,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -84,6 +90,8 @@ static WORLD: Mutex<World> = Mutex::new(World {
     empty: false,
     password: true,
     offline: false,
+    git_slow_ms: 0,
+    net_slow_ms: 0,
     space: None,
 });
 
@@ -242,6 +250,10 @@ pub(crate) fn signed_in() {
 /// A command answered from the made-up account
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
+    let slow = world().net_slow_ms;
+    if slow > 0 && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
+        std::thread::sleep(Duration::from_millis(slow));
+    }
     match command {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
@@ -488,10 +500,14 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
     let picked = world().space.clone();
     if space.or(picked.as_deref()).is_some_and(|s| !s.is_empty()) && !matches!(&a, commonty_git::app::Action::Public { .. }) {
         return match a {
-            commonty_git::app::Action::Repos => Ok(json!([])),
+            commonty_git::app::Action::Repos | commonty_git::app::Action::Refresh { repo: None } => Ok(json!([])),
             commonty_git::app::Action::Search { .. } | commonty_git::app::Action::SearchCode { .. } => Ok(json!({"total":0,"page":1,"hits":[],"facets":{}})),
             _ => Err("no such repository in this walk space".into()),
         };
+    }
+    let slow = world().git_slow_ms;
+    if slow > 0 {
+        std::thread::sleep(Duration::from_millis(slow));
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
@@ -669,6 +685,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
                 }
             }
         }
+        if let Some(ms) = value["gitSlow"].as_u64() {
+            w.git_slow_ms = ms;
+        }
+        if let Some(ms) = value["netSlow"].as_u64() {
+            w.net_slow_ms = ms;
+        }
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
         }
@@ -750,8 +772,10 @@ fn desktop() -> Vec<Step> {
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
         s("GitNewBadName", "__w.type('#repo-name', 'Garden'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.new-form .said').textContent === 'Lowercase letters only'"),
-        s("GitCreated", "__w.type('#repo-name', 'garden'); __w.type('#repo-about', 'Where and when to plant.'); __w.click('.new-form button[type=submit]')", "=document.querySelector('.empty-repo .push')?.textContent.includes('commonty://david/garden') && document.querySelector('c-repohead c-badge').textContent === 'Private'"),
-        s("GitPushed", "__w.world({ gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .cmsg').textContent === 'Beans, and watering'"),
+        // made on a slow network: the repository shows within 300 ms, saving, and is saved behind it
+        s("GitSlowNetwork", "__w.world({ gitSlow: 800 })", "#repo-name"),
+        s("GitCreated", "(() => { window.__made = -1; const t = performance.now(); __w.type('#repo-name', 'garden'); __w.type('#repo-about', 'Where and when to plant.'); __w.click('.new-form button[type=submit]'); setTimeout(() => { window.__made = document.querySelector('.empty-repo .push') && document.querySelector('.saving') ? performance.now() - t : -1; }, 0) })()", "=window.__made >= 0 && window.__made < 300 && !document.querySelector('.saving') && document.querySelector('.empty-repo .push')?.textContent.includes('commonty://david/garden') && document.querySelector('c-repohead c-badge').textContent === 'Private'"),
+        s("GitPushed", "__w.world({ gitSlow: 0, gitPush: 'garden' }).then(() => __w.click('c-repohead .tabs a', 'Code'))", "=[...document.querySelectorAll('.frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md' && document.querySelector('.readme .md h1')?.textContent === 'Garden planner' && !document.querySelector('.readme script') && document.title !== 'pwned' && document.querySelector('.last-bar .cmsg').textContent === 'Beans, and watering'"),
         s("GitLastCommits", "", "=[...document.querySelectorAll('.frow a.cmsg')].map((m) => m.textContent).join() === 'First planting,Beans, and watering,First planting'"),
         s("GitClone", "__w.click('.tools .gbtn.primary', 'Clone')", "=!document.querySelector('.clone-pop').hidden && document.querySelector('.clone-pop').textContent.includes('commonty://david/garden') && !document.querySelector('.clone-pop').textContent.includes('https://')"),
         s("GitBranchPicker", "__w.click('.tools .pop-wrap > .gbtn')", "=!document.querySelector('.branches-pop').hidden && document.querySelector('.branches-pop .item[aria-checked=true]')?.textContent === 'main'"),
@@ -764,6 +788,14 @@ fn desktop() -> Vec<Step> {
         s("GitNewBranch", "__w.click('.tools .gbtn', 'New branch'); __w.type('.new-branch input', 'winter'); __w.click('.new-branch button[type=submit]')", "=document.querySelectorAll('.brow').length === 2"),
         s("GitDeleteBranch", "__w.click('.brow .del')", ".brow .ask"),
         s("GitBranchDeleted", "__w.click('.brow .gbtn.danger', 'Delete')", "=document.querySelectorAll('.brow').length === 1"),
+        // tabs on a slow network: each drawn within 50 ms from what was read before or read behind
+        s("GitTabSlow", "__w.world({ gitSlow: 800 })", ".brow"),
+        s("GitTabSettings", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Settings'); setTimeout(() => { window.__tab = document.querySelector('.set input')?.value === 'garden' ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCode", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Code'); setTimeout(() => { window.__tab = document.querySelectorAll('.frow .fname').length === 3 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabCommits", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Commits'); setTimeout(() => { window.__tab = document.querySelectorAll('.crow').length === 2 ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabReleases", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Releases'); setTimeout(() => { window.__tab = (document.querySelector('.rels .rel') || document.querySelector('.rels .empty')?.textContent === 'No releases yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabActions", "(() => { window.__tab = -1; const t = performance.now(); __w.click('c-repohead .tabs a', 'Actions'); setTimeout(() => { window.__tab = (document.querySelector('.rrows .rrow') || document.querySelector('.rrows .empty')?.textContent === 'No runs yet') ? performance.now() - t : -1; }, 0) })()", "=window.__tab >= 0 && window.__tab < 50"),
+        s("GitTabFast", "__w.world({ gitSlow: 0 })", ".git"),
         s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden'"),
         s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
@@ -820,6 +852,12 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
+        // unlocked on a slow network: Home within 300 ms of pressing Unlock,
+        // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
+        s("UnlockSlowNetwork", "__w.world({ netSlow: 800 })", ".locked c-pin#pin"),
+        s("UnlockToHome", "(() => { window.__home = -1; const t = performance.now(); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); const look = () => { if (document.querySelector('.home-page .apps')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=window.__home >= 0 && window.__home < 300"),
+        s("UnlockFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
         s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".no-files"),

@@ -48,6 +48,7 @@ pub fn changes(a: &Action) -> bool {
         | Action::PackageDelete { .. } => true,
         Action::Repos
         | Action::Repo { .. }
+        | Action::Refresh { .. }
         | Action::Branches { .. }
         | Action::Tags { .. }
         | Action::Tree { .. }
@@ -72,10 +73,11 @@ pub fn changes(a: &Action) -> bool {
     }
 }
 
-/// The window's places to start from (the list, a repository's card) take
-/// in what other devices pushed first, as far as the boxes answer
+/// A fresh look takes in what other devices pushed first, as far as the
+/// boxes answer; every other read answers from the copy as it is, at once
+/// (the window asks for the fresh look behind them)
 pub fn wants_sync(a: &Action) -> bool {
-    matches!(a, Action::Repos | Action::Repo { .. })
+    matches!(a, Action::Refresh { .. })
 }
 
 impl Device {
