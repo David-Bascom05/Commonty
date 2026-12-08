@@ -37,7 +37,10 @@ let
           echo "$name: not built, it would leave less than a quarter of the disk free"
           continue
         fi
-        old=$(readlink -f "$roots/$name" 2>/dev/null || true)
+        # the version kept before, if any (readlink -f would name a link
+        # that is not there yet, and then the new image itself)
+        old=""
+        [ -L "$roots/$name" ] && old=$(readlink "$roots/$name")
         # local store: the build runs here, under this unit's limits
         if ! new=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
             --no-write-lock-file --print-out-paths --out-link "$roots/$name" \
@@ -61,7 +64,7 @@ let
         mv "$catalog.new" "$catalog"
         echo "$name: ready, $hash"
         # the version before is no longer named: its disk goes back
-        if [ -n "$old" ] && [ "$old" != "$new" ]; then
+        if [ -n "$old" ] && [ "$old" != "$new" ] && [ ! -L "$old" ]; then
           rm -f "$roots/hashes/$(basename "$old")"
           NIX_REMOTE=local nix-store --delete "$old" || true
         fi
