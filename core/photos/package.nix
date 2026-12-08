@@ -7,18 +7,22 @@
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   crate =
-    dir:
+    dir: extra:
     lib.fileset.toSource {
       root = dir;
-      fileset = lib.fileset.unions [
-        (dir + "/Cargo.toml")
-        (dir + "/src")
-      ];
+      fileset = lib.fileset.unions (
+        [
+          (dir + "/Cargo.toml")
+          (dir + "/src")
+        ]
+        ++ extra
+      );
     };
   members =
-    lib.getAttrs [ "commonty-photos-core" ]
+    lib.getAttrs [ "commonty-photos-core" "commonty-photos-codecs" ]
       (rust.workspace {
-        commonty-photos-core = crate ./core;
+        commonty-photos-core = crate ./core [ ];
+        commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
       }).workspaceMembers;
 in
 if runTests then
