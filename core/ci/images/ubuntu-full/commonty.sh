@@ -10,7 +10,7 @@ P=/run/commonty-payload
 curl -fsS http://closure.image-build.commonty.org/closure.tar | tar -x -C /
 install -d -m755 /etc/commonty-ci
 install -m644 $P/guest.json /etc/commonty-ci/guest.json
-install -m755 $P/engine-as-runner /usr/local/libexec/commonty-engine-as-runner
+install -D -m755 $P/engine-as-runner /usr/local/libexec/commonty-engine-as-runner
 
 # GitHub's runner user: uid 1001, passwordless sudo, docker
 useradd -m -u 1001 -s /bin/bash -G adm,users,systemd-journal,docker runner
