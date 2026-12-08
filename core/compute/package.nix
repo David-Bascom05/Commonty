@@ -1,7 +1,8 @@
-# The compute crates' tests (docs/design/compute.md)
+# The compute crates (docs/design/compute.md): the box's binary, or their tests
 {
   pkgs,
   lib,
+  runTests ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -22,14 +23,17 @@ let
       commonty-accounts-core = crate ../accounts/core;
     }).workspaceMembers;
 in
-pkgs.linkFarm "commonty-compute-tests" (
-  map
-    (name: {
-      inherit name;
-      path = (rust.tested members.${name}).test;
-    })
-    [
-      "commonty-compute-core"
-      "commonty-compute-box"
-    ]
-)
+if runTests then
+  pkgs.linkFarm "commonty-compute-tests" (
+    map
+      (name: {
+        inherit name;
+        path = (rust.tested members.${name}).test;
+      })
+      [
+        "commonty-compute-core"
+        "commonty-compute-box"
+      ]
+  )
+else
+  members.commonty-compute-box.build // { meta.mainProgram = "commonty-compute-box"; }

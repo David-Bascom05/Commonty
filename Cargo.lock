@@ -1441,6 +1441,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
  "proptest",
+ "serde_json",
 ]
 
 [[package]]

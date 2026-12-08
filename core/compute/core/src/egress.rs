@@ -121,11 +121,57 @@ pub fn verdict(to: IpAddr, port: u16, mining: bool) -> Verdict {
     Verdict::Allowed
 }
 
+/// The home's own networks, whatever addresses they use (a LAN on a public
+/// range, an IPv6 prefix the ISP delegated): every destination the box
+/// reaches without a gateway, read from `ip -j route` and `ip -j -6 route`.
+/// Those are what a home network is, so a VM is refused them even when the
+/// fixed lists above call them public. Returns (IPv4, IPv6) prefixes.
+pub fn on_link(routes4: &str, routes6: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    fn read(json: &str, v6: bool) -> Result<Vec<String>, String> {
+        let routes: Vec<serde_json::Value> = serde_json::from_str(json).map_err(|e| format!("ip -j route: {e}"))?;
+        let mut out = Vec::new();
+        for r in routes {
+            let dst = r["dst"].as_str().unwrap_or("default");
+            if dst == "default" || r.get("gateway").is_some() || r.get("via").is_some() {
+                continue;
+            }
+            let (addr, len) = match dst.split_once('/') {
+                Some((a, l)) => (a, l.parse::<u8>().map_err(|_| format!("an odd route: {dst}"))?),
+                None => (dst, if v6 { 128 } else { 32 }),
+            };
+            let ip: IpAddr = addr.parse().map_err(|_| format!("an odd route: {dst}"))?;
+            if ip.is_ipv6() != v6 || len > if v6 { 128 } else { 32 } {
+                return Err(format!("an odd route: {dst}"));
+            }
+            out.push(format!("{ip}/{len}"));
+        }
+        Ok(out)
+    }
+    Ok((read(routes4, false)?, read(routes6, true)?))
+}
+
+/// The nft commands that set the home's networks in `table`'s sets: run at
+/// start and whenever the box's routes change
+pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String {
+    let mut s = format!("flush set inet {table} lan4\nflush set inet {table} lan6\n");
+    if !lan4.is_empty() {
+        s += &format!("add element inet {table} lan4 {{ {} }}\n", lan4.join(", "));
+    }
+    if !lan6.is_empty() {
+        s += &format!("add element inet {table} lan6 {{ {} }}\n", lan6.join(", "));
+    }
+    s
+}
+
 /// The nftables table a box loads for its hosted VMs. A VM's network is
 /// QEMU's user-mode stack, as CI's jobs (ci.md, Job isolation): every
 /// connection it makes is a socket of the compute service's own user,
 /// `uid`, so the rules match that user's outgoing traffic. Nothing is
-/// forwarded into a VM; the box reaches a computer's SSH over vsock.
+/// forwarded into a VM (no tap, no bridge: nothing is routed through the
+/// box for a VM); the box reaches a computer's SSH over vsock. Refused: the
+/// box's own addresses, LAN and WAN (`fib daddr type local`); the home's
+/// networks (`lan4`, `lan6`, from `on_link`); broadcast, multicast and
+/// anycast; every range that is not public; port 25 and mining pools.
 /// `mining4` and `mining6` are the sets the box keeps filled from the fleet's
 /// mining-pool list.
 pub fn nft(table: &str, uid: u32) -> String {
@@ -142,9 +188,14 @@ pub fn nft(table: &str, uid: u32) -> String {
         "table inet {table} {{
   set mining4 {{ type ipv4_addr; flags interval; }}
   set mining6 {{ type ipv6_addr; flags interval; }}
+  set lan4 {{ type ipv4_addr; flags interval; }}
+  set lan6 {{ type ipv6_addr; flags interval; }}
   chain output {{
     type filter hook output priority filter - 1; policy accept;
     meta skuid {uid} fib daddr type local reject with icmpx admin-prohibited
+    meta skuid {uid} ip daddr @lan4 reject with icmpx admin-prohibited
+    meta skuid {uid} ip6 daddr @lan6 reject with icmpx admin-prohibited
+    meta skuid {uid} fib daddr type {{ broadcast, multicast, anycast }} reject with icmpx admin-prohibited
     meta skuid {uid} ip daddr {{ {v4} }} reject with icmpx admin-prohibited
     meta skuid {uid} ip6 daddr {{ {v6} }} reject with icmpx admin-prohibited
     meta skuid {uid} ip daddr @mining4 reject with icmpx admin-prohibited
@@ -206,6 +257,27 @@ mod tests {
         }
         assert!(t.contains("fc00::/7") && t.contains("fe80::/10") && t.contains("::ffff:0:0/96"));
         assert!(t.contains("meta skuid 62402 fib daddr type local reject"), "never the box itself");
-        assert_eq!(t.matches("meta skuid 62402").count(), 7, "every rule is the service's user's");
+        assert_eq!(t.matches("meta skuid 62402").count(), 10, "every rule is the service's user's");
+        assert!(t.contains("@lan4") && t.contains("@lan6"));
+    }
+
+    #[test]
+    fn the_homes_networks_are_whatever_is_on_link() {
+        // a LAN on a public-looking range and a delegated global IPv6 prefix
+        let r4 = r#"[{"dst":"default","gateway":"203.0.113.1","dev":"eth0"},
+                    {"dst":"44.10.0.0/16","dev":"eth0","protocol":"kernel","scope":"link","prefsrc":"44.10.0.5"},
+                    {"dst":"100.64.0.0/10","dev":"tailscale0"},
+                    {"dst":"8.8.8.0/24","gateway":"44.10.0.1","dev":"eth0"}]"#;
+        let r6 = r#"[{"dst":"2a02:1234:5678::/64","dev":"eth0","protocol":"ra"},
+                    {"dst":"fe80::/64","dev":"eth0"},
+                    {"dst":"default","gateway":"fe80::1","dev":"eth0"}]"#;
+        let (l4, l6) = on_link(r4, r6).unwrap();
+        assert_eq!(l4, ["44.10.0.0/16", "100.64.0.0/10"]);
+        assert_eq!(l6, ["2a02:1234:5678::/64", "fe80::/64"]);
+        let u = lan_update("t", &l4, &l6);
+        assert!(u.contains("add element inet t lan4 { 44.10.0.0/16, 100.64.0.0/10 }"));
+        assert!(u.starts_with("flush set inet t lan4"));
+        assert!(on_link(r#"[{"dst":"x/8"}]"#, "[]").is_err());
+        assert!(on_link(r#"[{"dst":"::/0"}]"#, "[]").is_err(), "a v6 route in the v4 table");
     }
 }

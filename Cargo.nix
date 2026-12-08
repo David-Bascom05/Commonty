@@ -5071,6 +5071,13 @@ rec {
         crateName = "commonty-compute-box";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-compute-box";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/compute/box; };
         libName = "commonty_compute_box";
         dependencies = [
@@ -5100,6 +5107,10 @@ rec {
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
         devDependencies = [
