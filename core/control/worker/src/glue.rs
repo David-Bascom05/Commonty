@@ -990,15 +990,20 @@ impl DurableObject for Controller {
                 return Response::from_json(&reply);
             }
             let config = self.config()?;
-            request
-                .verify(&config.control.fleet, Date::now().as_millis() / 1000)
-                .map_err(fault)?;
+            if request.verify(&config.control.fleet, Date::now().as_millis() / 1000).is_err() {
+                return Response::error("bad-request: unsigned, expired or for another fleet", 401);
+            }
             // members' and admins' requests are checked against the names log
             let accounts = if matches!(
                 request.operation.as_str(),
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
             ) {
-                Some(self.accounts().await?)
+                match self.accounts().await {
+                    Ok(a) => Some(a),
+                    // an admin order is refused for it in words (503), not as a fault
+                    Err(_) if request.operation == "admin" => None,
+                    Err(e) => return Err(e),
+                }
             } else {
                 None
             };
@@ -1008,9 +1013,15 @@ impl DurableObject for Controller {
             let home = observed_source(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
-            let reply = engine
-                .client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), &home, now, &signer)
-                .map_err(fault)?;
+            let reply = match engine.client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), &home, now, &signer) {
+                Ok(reply) => reply,
+                // a refusal is the asker's to read (4xx, or 503 to try
+                // again), with its reason code; anything else is a fault
+                Err(e) => match crate::admin::refusal(&e) {
+                    Some((status, reason)) => return Response::error(reason, status),
+                    None => return Err(fault(e)),
+                },
+            };
             self.save(&engine)?;
             reply
         };

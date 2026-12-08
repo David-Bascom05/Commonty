@@ -134,19 +134,22 @@ fn ask(e: &mut Engine, w: &World, device: &SigningKey, payload: String, accounts
     let config = Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
     let subject = hex::encode(Speaker::public(device));
     static N: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // a source per ask: challenges are capped at eight a source
+    let home = format!("home-{n}");
     let mut req = commonty_control_worker::authority::ClientRequest {
         subject: subject.clone(),
-        nonce: hex::encode([N.fetch_add(1, std::sync::atomic::Ordering::Relaxed); 32]),
+        nonce: hex::encode([n; 32]),
         expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
     };
     req.signature = hex::encode(Speaker::sign(device, &req.bytes(&config.fleet).unwrap()));
-    let reply = e.client(&config, &req, accounts, "home-a", now(), &signer)?;
+    let reply = e.client(&config, &req, accounts, &home, now(), &signer)?;
     let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
     let mut req = commonty_control_worker::authority::ClientRequest {
         subject, nonce: challenge.nonce, expires: now() + 30, operation: "admin".into(), payload, signature: String::new(),
     };
     req.signature = hex::encode(Speaker::sign(device, &req.bytes(&config.fleet).unwrap()));
-    Ok(e.client(&config, &req, accounts, "home-a", now(), &signer)?.payload)
+    Ok(e.client(&config, &req, accounts, &home, now(), &signer)?.payload)
 }
 fn send(e: &mut Engine, w: &World, device: &SigningKey, o: &Order) -> Result<String, String> {
     let (st, count) = state(w);
@@ -283,4 +286,36 @@ fn a_new_contract_narrower_than_an_admins_bounds_wins() {
     s.contract.scaling.maximum = 4;
     s.contract.mode = Mode::PerBox;
     assert_eq!(s.bounds(), (1, 4));
+}
+
+// each refusal says why, as a status and a short code the app shows
+fn code(r: Result<String, String>) -> (u16, String) {
+    let e = r.unwrap_err();
+    let (status, rest) = commonty_control_worker::admin::refusal(&e).unwrap_or_else(|| panic!("not a refusal: {e}"));
+    (status, rest.split(':').next().unwrap().to_string())
+}
+#[test]
+fn refusals_carry_a_status_and_a_reason() {
+    let w = world();
+    let mut e = engine(now());
+    let (st, count) = state(&w);
+    let pause = Action::PauseRollout { counter: 3 };
+    assert_eq!(code(send(&mut e, &w, &key(4), &order(&w, &key(4), w.ravi, pause.clone(), 1, count))), (403, "not-admin".into()));
+    assert_eq!(code(send(&mut e, &w, &key(77), &order(&w, &key(77), w.david, pause.clone(), 1, count))), (403, "not-speaker".into()));
+    assert_eq!(code(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, pause.clone(), 1, count + 5))), (409, "names-log-ahead".into()));
+    let mut swapped = order(&w, &key(2), w.david, pause.clone(), 1, count);
+    swapped.action = Action::Withdraw { counter: 3 };
+    assert_eq!(code(send(&mut e, &w, &key(2), &swapped)), (400, "wrong-action".into()));
+    send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, pause.clone(), 2, count)).unwrap();
+    assert_eq!(code(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, pause.clone(), 2, count))), (409, "stale-sequence".into()));
+    let mut old = order(&w, &key(2), w.david, pause.clone(), 3, count);
+    old.command.issued_at -= 100;
+    old.command.expires_at -= 100;
+    old.command.signature = hex::encode(Speaker::sign(&key(2), &admin_bytes(&old.command)));
+    assert_eq!(code(send(&mut e, &w, &key(2), &old)), (409, "expired".into()));
+    assert_eq!(code(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Withdraw { counter: 99 }, 4, count))), (404, "no-such-release".into()));
+    assert_eq!(code(send(&mut e, &w, &key(4), &order(&w, &key(2), w.david, pause.clone(), 5, count))), (403, "not-signer".into()));
+    let o = order(&w, &key(2), w.david, pause, 6, count);
+    assert_eq!(code(ask(&mut e, &w, &key(2), serde_json::to_string(&o).unwrap(), None)), (503, "names-log-unavailable".into()));
+    assert_eq!(code(ask(&mut e, &w, &key(2), "{}".into(), Some((&st, count)))), (400, "bad-order".into()));
 }
