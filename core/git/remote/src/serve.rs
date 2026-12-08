@@ -362,7 +362,7 @@ fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: 
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,
             who: commonty_ci_workflow::Who { writer: true, approved: false },
-            allowance_left: false,
+            allowance_left: crate::dispatch::allowance_left(&local.dir, crate::repo::now()),
             now: crate::repo::now(),
             actions: Some(&lock),
         };

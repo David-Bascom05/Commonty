@@ -124,7 +124,7 @@ pub fn verify_signature(bytes: &[u8], signature: &str, subject: &str) -> Result<
 }
 pub fn seal(
     delivery: &Delivery,
-    subject: &SigningKey,
+    subject: &dyn crate::subject::Subject,
     info: &TransportInfo,
     pins: &crate::start::Pins,
     owner: Option<&str>,
@@ -132,7 +132,7 @@ pub fn seal(
 ) -> Result<Vec<u8>, String> {
     delivery.stage.verify_manifest(&delivery.assignment)?;
     crate::start::verify_preparation(&delivery.stage.evidence, &delivery.assignment, pins, owner, now)?;
-    if hex::encode(subject.verifying_key().as_bytes()) != delivery.assignment.subject {
+    if hex::encode(subject.public()) != delivery.assignment.subject {
         return Err("wrong delivery signer".into());
     }
     let public = info.verify(&pins.fleet, &pins.target, &delivery.assignment)?;
