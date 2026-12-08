@@ -602,7 +602,8 @@ involved, so a box takes public jobs whether or not it has been claimed.
 PublicNotice { job, box_key, space: the submitter's storage space,
                delivery: ObjectRef, repo: the repository's name in that
                space, commit, assignment: the run's signed check
-               assignment (Checks), sent }
+               assignment (Checks), source: the space and repository
+               to bundle when another (a pull request's fork), sent }
 
 ci-transport  box key      as for a private job, from any box taking part
                            or known to the controller; kept by box for
