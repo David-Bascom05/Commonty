@@ -79,7 +79,9 @@ in {
   } // lib.optionalAttrs (options ? commonty.control.capabilities) {
     # Included in the release-signed descriptor; node self-report cannot add an
     # image or architecture that was not admitted by this installed release.
+    # the images built on the box by label too (images.nix): a job names
+    # one, and the controller places it only on a box that offers it
     commonty.control.capabilities = map (image: "ci-image:${image}")
-      (builtins.attrNames (cfg.installed.images or { }));
+      (builtins.attrNames (cfg.installed.images or { }) ++ cfg.images.build);
   });
 }
