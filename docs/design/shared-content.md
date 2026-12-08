@@ -92,7 +92,8 @@ rules, reviewed as a whole on 2026-12-07:
    holds the private half), at the key set's current epoch, at a generation
    no earlier than the one held and never past the key set's MLS log, with
    the ways in its MLS group for that key set (everyone holding the key the
-   reader key is made from; it is one of them). The Worker takes it only
+   reader key is made from; it is one of them; a group with any leaf that is
+   not a way's names no reader at all). The Worker takes it only
    while every one of those ways is a member now: a listed way of an account
    in the names log that reaches the thing with Read.
 4. A box asks the Worker for the namespace's gate (`content/gate`), with a

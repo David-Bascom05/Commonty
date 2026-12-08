@@ -88,6 +88,14 @@ fn context(record: &Key, at: &Where, id: KeyId) -> Vec<u8> {
 }
 
 // the way a leaf stands for: its credential, which must be its signature key
+// every leaf's way, sorted, or None if any leaf is not one: fail closed
+fn ways_of(leaves: impl Iterator<Item = Option<Key>>) -> Option<Vec<Key>> {
+    let mut ways = leaves.collect::<Option<Vec<Key>>>()?;
+    ways.sort();
+    ways.dedup();
+    Some(ways)
+}
+
 fn leaf_way(credential: &Credential, signature_key: &[u8]) -> Option<Key> {
     let b = BasicCredential::try_from(credential.clone()).ok()?;
     let id: Key = b.identity().try_into().ok()?;
@@ -222,12 +230,12 @@ impl KeyRing {
 
     /// The ways in this device's MLS group for a set now: everyone who holds
     /// its newest key (adds keep the key, removals start the next one).
+    /// None when the group is not here, or when any leaf is not a way (as
+    /// `members_ok` refuses): such a leaf still holds the key, and a list
+    /// without it could never be checked against who may read.
     pub fn members(&self, record: &Key, at: &Where) -> Option<Vec<Key>> {
         let group = self.load(&group_id(record, at))?;
-        let mut ways: Vec<Key> = group.members().filter_map(|m| leaf_way(&m.credential, &m.signature_key)).collect();
-        ways.sort();
-        ways.dedup();
-        Some(ways)
+        ways_of(group.members().map(|m| leaf_way(&m.credential, &m.signature_key)))
     }
 
     // the set's newest key for a record epoch, if this device holds it: the
@@ -1046,5 +1054,28 @@ impl KeyRing {
             );
         }
         Ok(ring)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leaf_that_is_not_a_way_fails_the_whole_list() {
+        assert_eq!(ways_of([Some([2; 32]), Some([1; 32]), Some([2; 32])].into_iter()), Some(vec![[1; 32], [2; 32]]));
+        assert_eq!(ways_of([Some([1; 32]), None, Some([2; 32])].into_iter()), None);
+    }
+
+    #[test]
+    fn a_malformed_credential_is_not_a_way() {
+        let id = [7u8; 32];
+        let good: Credential = BasicCredential::new(id.to_vec()).into();
+        assert_eq!(leaf_way(&good, &id), Some(id));
+        // an identity that is not a 32-byte key, or a leaf signing with another key
+        let short: Credential = BasicCredential::new(vec![1, 2, 3]).into();
+        assert_eq!(leaf_way(&short, &id), None);
+        assert_eq!(leaf_way(&good, &[8u8; 32]), None);
+        assert_eq!(ways_of([leaf_way(&good, &id), leaf_way(&short, &id)].into_iter()), None);
     }
 }
