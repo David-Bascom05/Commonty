@@ -88,7 +88,7 @@ pub fn save(c: &mut dyn Storage, repo: &str, next: &Lock, fresh: &Fresh) -> Resu
     unsigned.signer = [0; 32];
     unsigned.sig.clear();
     let r = ActionLock { owner: c.owner(), lock: unsigned };
-    if !r.shape_ok() || r.lock.repository != repo {
+    if !r.shape_ok() || !commonty_git_core::name::same_repo(&r.lock.repository, repo) {
         return Err("not an action lock for this repository".into());
     }
     let key = c.device_key();

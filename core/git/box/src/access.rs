@@ -155,12 +155,14 @@ pub fn repo_signers(a: &Access, si: &SignIn, owner: &Key, repo: &str, rung: Rung
     Signers { owner: *owner, root: None, devices }
 }
 
-// a repository's thing id in its owner's access record
+// a repository's thing id in its owner's access record: of its key, so
+// every spelling of the name is one thing with one set of grants (names made
+// before were lowercase, so their ids are as they were)
 pub fn repo_thing(owner: &Key, repo: &str) -> Thing {
     let mut h = blake3::Hasher::new();
     h.update(b"commonty git repo v1\0");
     h.update(owner);
-    h.update(repo.as_bytes());
+    h.update(commonty_git_core::name::repo_key(repo).as_bytes());
     *h.finalize().as_bytes()
 }
 

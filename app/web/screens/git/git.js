@@ -384,10 +384,9 @@ function profile(p, host, root) {
 export function nameProblem(name) {
   if (!name) return "Give it a name";
   if (name.length > 100) return "At most 100 characters";
-  if (/[A-Z]/.test(name)) return "Lowercase letters only";
-  if (!/^[a-z0-9][a-z0-9._-]*$/.test(name)) return "Letters, digits, '.', '_' and '-', starting with a letter or digit";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return "Letters, digits, '.', '_' and '-', starting with a letter or digit";
   if (name.includes("..")) return "No '..'";
-  if (name.endsWith(".git")) return "Not ending in .git";
+  if (name.toLowerCase().endsWith(".git")) return "Not ending in .git";
   return "";
 }
 
@@ -437,6 +436,16 @@ function newRepo(p, host, root) {
   root.append(el("main", { className: "git-page git-new" }, form));
 }
 
+// the same address with the repository's name as its owner gave it
+function canonical(href, p, name) {
+  let url;
+  try { url = new URL(href, "https://git.invalid"); } catch { return null; }
+  const segs = url.pathname.split("/");
+  if (segs.length < 3 || decodeURIComponent(segs[2]) !== p.repo) return null;
+  segs[2] = enc(name);
+  return segs.join("/") + url.search;
+}
+
 // what every repository page loads first: the repository, and its head
 function repoPage(p, host, root, active, fill) {
   const head = el("c-repohead", { owner: p.owner, repo: p.repo, active, about: "",
@@ -453,6 +462,11 @@ function repoPage(p, host, root, active, fill) {
   const main = el("main", { className: "git-page repo-main" }, loading());
   root.append(head, main);
   host.data.repo(p.owner, p.repo).then((r) => {
+    // asked in another case: the address its owner gave it, as GitHub does
+    if (r.name && r.name !== p.repo && r.name.toLowerCase() === p.repo.toLowerCase()) {
+      const at = canonical(location.pathname + location.search, p, r.name);
+      if (at) { (host.redirect ?? host.go)(at); return; }
+    }
     head.update({ about: r.description ?? "", public: r.public });
     const ref = p.ref || r.defaultBranch;
     main.replaceChildren();

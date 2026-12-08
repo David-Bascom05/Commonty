@@ -126,7 +126,7 @@ impl<'a> Private<'a> {
     pub fn new(c: &'a mut dyn Storage, repo: &str) -> Private<'a> {
         Private {
             c,
-            base: format!("git/{repo}/"),
+            base: format!("git/{}/", commonty_git_core::name::repo_key(repo)),
         }
     }
 }
@@ -252,7 +252,7 @@ impl Public {
     pub fn new(stores: Vec<Arc<dyn PieceStore>>, repo: &str) -> Public {
         Public {
             stores,
-            base: format!("git/pub/{repo}/"),
+            base: format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)),
             missed: 0,
         }
     }

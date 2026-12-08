@@ -211,7 +211,7 @@ static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = s
 
 // a push to the repository went through this process: its kept card is old
 pub fn moved(owner: &crate::record::Key, repo: &str) {
-    *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, repo.to_string())).or_insert(0) += 1;
+    *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, commonty_git_core::name::repo_key(repo))).or_insert(0) += 1;
 }
 
 // What says the copy may be behind, without asking any box: this device's
@@ -220,13 +220,14 @@ pub fn moved(owner: &crate::record::Key, repo: &str) {
 fn stamp(c: &dyn Storage, repo: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let prefix = format!("git/{repo}/");
+    let key = commonty_git_core::name::repo_key(repo);
+    let prefix = format!("git/{key}/");
     for l in c.list() {
         if l.path.starts_with(&prefix) {
             (&l.path, l.size, l.time).hash(&mut h);
         }
     }
-    PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), repo.to_string())).hash(&mut h);
+    PUSHES.lock().unwrap_or_else(|e| e.into_inner()).get(&(c.owner(), key)).hash(&mut h);
     h.finish()
 }
 
@@ -294,13 +295,14 @@ impl Local {
     }
 
     pub fn bare(&self, repo: &str) -> PathBuf {
-        self.dir.join("repos").join(format!("{repo}.git"))
+        // one folder whatever case the name is asked in
+        self.dir.join("repos").join(format!("{}.git", commonty_git_core::name::repo_key(repo)))
     }
 
     // the folder of what this device kept of a repository: its records,
     // the packs taken in, the tips seen
     pub fn kept(&self, repo: &str) -> PathBuf {
-        self.dir.join("kept").join(repo)
+        self.dir.join("kept").join(commonty_git_core::name::repo_key(repo))
     }
 
     // The repository brought up to date from storage or the boxes, as far
@@ -363,7 +365,7 @@ impl Local {
         let owner = c.owner();
         let signers = c.signers();
         let (_, public) = repo::locate(c, repo);
-        let kept = self.dir.join("kept").join(repo);
+        let kept = self.kept(repo);
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
         let git = Ops::at(&dir);
@@ -430,7 +432,8 @@ impl Local {
             .unwrap_or(meta.default_branch.clone());
         let card = Card {
             owner: self.username.clone(),
-            name: repo.to_string(),
+            // as its owner typed it, whatever case it was asked in
+            name: meta.repo.clone(),
             description: meta.description.clone(),
             topics: meta.topics.clone(),
             default_branch,
@@ -438,7 +441,7 @@ impl Local {
             updated: l.refs.keys().filter_map(|r| l.head(r)).map(|(_, t)| t.time as i64).max().unwrap_or(meta.time as i64),
             branches: want.keys().filter(|r| r.starts_with("refs/heads/")).count(),
             tags: want.keys().filter(|r| r.starts_with("refs/tags/")).count(),
-            clone_url: format!("commonty://{}/{repo}", self.username),
+            clone_url: format!("commonty://{}/{}", self.username, meta.repo),
             conflicts: conflicts.keys().cloned().collect(),
             language: None,
             commits: 0,
@@ -655,7 +658,7 @@ impl Local {
         };
         let owner = c.owner();
         let signers = c.signers();
-        let kept = self.dir.join("kept").join(repo);
+        let kept = self.kept(repo);
         let (_, public) = repo::locate(c, repo);
         let l = Loaded::load(repo::area(c, repo, public).as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
         let listed: BTreeMap<String, String> = l.listing().into_iter().collect();

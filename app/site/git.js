@@ -28,6 +28,8 @@ const host = {
   me: () => null,
   data: webData(),
   go: (href) => { history.pushState(null, "", href); draw(); },
+  // the same page at its canonical address, with no new history entry
+  redirect: (href) => { history.replaceState(null, "", href); draw(); },
   toast,
   fail: (e) => toast(String(e?.message ?? e), "error"),
   rawHref: (o, r, ref, path) => `/api/v1/repos/${encodeURIComponent(o)}/${encodeURIComponent(r)}/raw?${new URLSearchParams({ ref, path })}`,

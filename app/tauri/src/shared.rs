@@ -364,7 +364,7 @@ impl Device {
         let mut matches = Vec::new();
         for namespace in self.shared_namespaces(&hex::encode(record), Service::Git)? {
             let contains = self.with_shared(namespace.clone(), false, |content| Ok(content.entries().iter()
-                .any(|entry| entry.name.starts_with(&format!("git/{name}/meta/")))))?;
+                .any(|entry| entry.name.starts_with(&format!("git/{}/meta/", name.to_ascii_lowercase())))))?;
             if contains { matches.push(namespace); }
         }
         if matches.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
