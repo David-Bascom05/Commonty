@@ -161,10 +161,11 @@ impl<'a> Content<'a> {
             // only writers name the reader key; a reader waits for one
             if !write { return Err("this shared item opens once someone who can change it has opened it since its keys changed".into()); }
             let signer = ReaderKey(commonty_storage::keys::FileDeviceKey::from_secret(*reader));
-            match users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &signer) {
+            let members = ring.members(&record, &set.at).ok_or("the shared encryption keys are still synchronising")?;
+            match users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &members, &signer) {
                 Ok(()) => break (id, raw, reader),
-                // a way that could read is gone and this key is the one it
-                // held: take the next generation's (the sync commits it)
+                // a way in the group is gone and this key is the one it holds:
+                // sync, which commits its removal and starts the next key
                 Err(_) if tries == 0 => { tries += 1; ring.sync(users, transport, &record)?; }
                 Err(e) => return Err(e),
             }

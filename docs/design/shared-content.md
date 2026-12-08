@@ -90,18 +90,23 @@ rules, reviewed as a whole on 2026-12-07:
 3. Only a current writer names a reader key at the users Worker
    (`content/reader`): signed by its way and by the reader key itself (so it
    holds the private half), at the key set's current epoch, at a generation
-   no earlier than the one held and never past the key set's MLS log. The
-   Worker keeps, with it, the ways that could read when it was named.
+   no earlier than the one held and never past the key set's MLS log, with
+   the ways in its MLS group for that key set (everyone holding the key the
+   reader key is made from; it is one of them). The Worker takes it only
+   while every one of those ways is a member now: a listed way of an account
+   in the names log that reaches the thing with Read.
 4. A box asks the Worker for the namespace's gate (`content/gate`), with a
    fresh challenge and nothing about the requester, and keeps the answer 10
    seconds. The gate names the reader key only while it is of the current
-   epoch and every way that could read when it was named still can (a way
-   removed, an account removed, banned past its download window or no longer
-   reaching the thing hides it). A hidden reader key is replaced only at a
-   later generation: the key the lost way held is never named again. The
-   remaining writers' devices take the next generation (MLS removes the way)
-   and name its reader when they next open the namespace; until then the
-   namespace reads nowhere.
+   epoch and every way of its group is still a member. A way removed (or its
+   account removed, or no longer reaching the thing) hides it at once, and
+   rule 3 refuses that generation's key again, since the removed way holds
+   it: removal forces a new generation before any read. The remaining
+   writers' devices sync, which commits the way's removal in MLS and starts
+   the next generation, and name its reader when they next open the
+   namespace; until then the namespace reads nowhere. Account policy over
+   time (a ban's download window) does not change MLS membership and is not
+   part of this rule.
 5. The gate also carries a digest of who may write and who may delete now:
    every way of every current account with Write (Owner, for deleting) at the
    thing under account policy. It is keyed with a secret of the Worker, so a

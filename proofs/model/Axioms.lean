@@ -361,6 +361,7 @@ import Fleet
 #print axioms Accounts.WhoHidden.reader_named_by_current_writer
 #print axioms Accounts.WhoHidden.never_back_a_generation
 #print axioms Accounts.WhoHidden.lost_way_needs_next_generation
+#print axioms Accounts.WhoHidden.removal_forces_new_generation
 #print axioms Accounts.WhoHidden.removed_writes_nothing
 #print axioms Accounts.WhoHidden.registers_once
 #print axioms Agent.Edge.edge_spec

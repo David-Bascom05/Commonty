@@ -220,6 +220,16 @@ impl KeyRing {
         MlsGroup::load(self.provider.storage(), &GroupId::from_slice(gid)).ok().flatten()
     }
 
+    /// The ways in this device's MLS group for a set now: everyone who holds
+    /// its newest key (adds keep the key, removals start the next one).
+    pub fn members(&self, record: &Key, at: &Where) -> Option<Vec<Key>> {
+        let group = self.load(&group_id(record, at))?;
+        let mut ways: Vec<Key> = group.members().filter_map(|m| leaf_way(&m.credential, &m.signature_key)).collect();
+        ways.sort();
+        ways.dedup();
+        Some(ways)
+    }
+
     // the set's newest key for a record epoch, if this device holds it: the
     // one new data is sealed under
     pub fn key(&self, record: &Key, at: &Where, epoch: u64) -> Option<[u8; 32]> {

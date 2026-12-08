@@ -18,8 +18,9 @@ read, write and delete now, the key set epoch, and the reader record a writer na
   taken, whatever keys and tickets it kept (rule 7).
 - `removed_reads_nothing`: a member holding only keys from before the epoch moved signs no read
   a box takes.
-- `reader_named_by_current_writer`, `never_back_a_generation`, `lost_way_needs_next_generation`:
-  the Worker's rules for naming a reader key (rule 3, 4).
+- `reader_named_by_current_writer`, `never_back_a_generation`, `lost_way_needs_next_generation`,
+  `removal_forces_new_generation`: the Worker's rules for naming a reader key (rules 3, 4); with
+  key holders exactly the group's ways, a key a removed way holds is never named again.
 - `removed_writes_nothing`: a ticket from before the epoch moved takes nothing.
 - `registers_once`: a ticket's nonce registers once at a box until the ticket expires.
 
@@ -96,16 +97,17 @@ theorem write_needs_bound_ticket {me : Pub} {now : Nat} {g : Gate Pub D}
 
 /-! The Worker. -/
 
-/-- A reader record (`ReaderRecord`): the reader key, its epoch and generation, and the ways
-that could read when a writer named it. -/
+/-- A reader record (`ReaderRecord`): the reader key, its epoch and generation, and the ways in
+the naming writer's MLS group for that generation: everyone who holds the key it is made from. -/
 structure Rec (Way Pub : Type) where
   reader : Pub
   epoch : Nat
   generation : Nat
   ways : List Way
 
-/-- What the Worker knows now: who can read, write and delete at the thing (every way of every
-current account at that rung, under account policy), the key set epoch, the reader record. -/
+/-- What the Worker knows now: which ways are members of the thing's key set (every way of every
+account in the names log reaching it with Read: who MLS keeps in the group), who can write and
+delete (under account policy too), the key set epoch, the reader record. -/
 structure World (Way Pub : Type) where
   canRead : Way → Prop
   canWrite : Way → Prop
@@ -227,10 +229,11 @@ theorem removed_reads_nothing {digest : (Way → Prop) → (Way → Prop) → D}
   omega
 
 /-- A reader naming the Worker takes (`Store::reader`): from a current writer proving it holds
-the key, at the current epoch; never an earlier generation; once a way that could read the held
-one cannot, only a later generation. -/
+the key, at the current epoch, never an earlier generation, and only while every way in the
+group holding the key is a member now; at the held generation, only while the held record's
+ways are all members too. -/
 def Takes (s : World Way Pub) (writer : Prop) (proves : Prop) (p : Rec Way Pub) : Prop :=
-  writer ∧ proves ∧ p.epoch = s.epoch ∧
+  writer ∧ proves ∧ p.epoch = s.epoch ∧ (∀ v ∈ p.ways, s.canRead v) ∧
     ∀ old, s.named = some old → old.epoch = s.epoch →
       old.generation ≤ p.generation ∧
       ((∃ v ∈ old.ways, ¬ s.canRead v) → old.generation < p.generation)
@@ -241,12 +244,21 @@ theorem reader_named_by_current_writer {s : World Way Pub} {writer proves : Prop
 
 theorem never_back_a_generation {s : World Way Pub} {writer proves : Prop} {old p : Rec Way Pub}
     (h : Takes s writer proves p) (ho : s.named = some old) (he : old.epoch = s.epoch) :
-    old.generation ≤ p.generation := (h.2.2.2 old ho he).1
+    old.generation ≤ p.generation := (h.2.2.2.2 old ho he).1
 
 theorem lost_way_needs_next_generation {s : World Way Pub} {writer proves : Prop}
     {old p : Rec Way Pub} (h : Takes s writer proves p) (ho : s.named = some old)
     (he : old.epoch = s.epoch) (lost : ∃ v ∈ old.ways, ¬ s.canRead v) :
-    old.generation < p.generation := (h.2.2.2 old ho he).2 lost
+    old.generation < p.generation := (h.2.2.2.2 old ho he).2 lost
+
+/-- Removal forces a new generation before any read: when the ways that hold a key are exactly
+its group's ways (key derivation membership equals the readers named), a key still held by a way
+that is no longer a member is never named, whoever asks. -/
+theorem removal_forces_new_generation (pub : Seed → Pub) (holds : Way → Seed → Prop)
+    {s : World Way Pub} {writer proves : Prop} {p : Rec Way Pub} {v : Way}
+    (exact : ∀ u, CanSign pub holds u p.reader ↔ u ∈ p.ways)
+    (hv : CanSign pub holds v p.reader) (gone : ¬ s.canRead v) : ¬ Takes s writer proves p :=
+  fun h => gone (h.2.2.2.1 v ((exact v).1 hv))
 
 /-- A ticket from an earlier epoch takes nothing once the gate's epoch moved on. -/
 theorem removed_writes_nothing {me : Pub} {now : Nat} {g : Gate Pub D} {t : Ticket Pub Ns D}

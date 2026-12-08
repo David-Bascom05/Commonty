@@ -989,7 +989,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     let place = commonty_accounts_worker::mls::place_bytes(&at);
     let epoch = w.epoch(&at);
     let own = Reader(commonty_storage::keys::FileDeviceKey::from_secret([43; 32]));
-    assert!(guest.users.content_reader(&namespace, &gita, &key(22), &place, epoch, 0, &own).is_err());
+    assert!(guest.users.content_reader(&namespace, &gita, &key(22), &place, epoch, 0, &[Speaker::public(&key(22))], &own).is_err());
 
     // A ticket is good once, from the key it names, at the box it names.
     {
@@ -1035,7 +1035,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     assert!(member.users.content_ticket(&namespace, &ravi, &key(12), false, &[7; 32], &[1; 32]).is_err());
     let old = Reader(commonty_storage::keys::FileDeviceKey::from_secret(member_seed));
     for e in [epoch, epoch + 1] {
-        assert!(member.users.content_reader(&namespace, &ravi, &key(12), &place, e, 0, &old).is_err());
+        assert!(member.users.content_reader(&namespace, &ravi, &key(12), &place, e, 0, &[Speaker::public(&key(12))], &old).is_err());
     }
     // the guest, before any writer took the new key, opens nothing yet
     settle(&mut [&mut guest], &w.record);
@@ -1052,7 +1052,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
             fn public(&self) -> Key { [46; 32] }
             fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
         }
-        assert!(owner.users.content_reader(&namespace, &w.david, &key(2), &place, new_epoch, 0, &Liar).is_err());
+        assert!(owner.users.content_reader(&namespace, &w.david, &key(2), &place, new_epoch, 0, &[Speaker::public(&key(2))], &Liar).is_err());
     }
     let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
     assert_ne!(reader_public(p.reader()), first_reader);
@@ -1108,6 +1108,22 @@ fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
     assert!(revoked[0].store.get(&piece).is_err());
     assert!(revoked[0].store.put(&blob, b"y").is_err());
     assert!(second.users.content_ticket(&namespace, &w.david, &second_way, false, &[7; 32], &[1; 32]).is_err());
+    // The remaining device, before its ring takes the removal, still holds
+    // the key the revoked way holds: naming that generation's reader again,
+    // with the group as it is, is refused.
+    {
+        use commonty_accounts_keys::content::reader_seed;
+        let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Files, &[5;32]).at;
+        let e = w.epoch(&at);
+        let (id, raw) = first.ring.newest(&w.record, &at, e).unwrap();
+        let members = first.ring.members(&w.record, &at).unwrap();
+        assert!(members.contains(&Speaker::public(&key(3))), "the revoked way is still in the group");
+        let seed = reader_seed(&raw, &namespace, &at, id.0, id.1);
+        let signer = Reader(commonty_storage::keys::FileDeviceKey::from_secret(*seed));
+        let place = commonty_accounts_worker::mls::place_bytes(&at);
+        assert!(first.users.content_reader(&namespace, &w.david, &first_way, &place, id.0, id.1, &members, &signer).is_err());
+        assert!(revoked[0].store.get(&piece).is_err());
+    }
     settle(&mut [&mut first], &w.record);
     let p = Content::prepare(&first.users, first.t.as_ref(), w.david, &first_way, &mut first.ring, namespace.clone()).unwrap();
     assert_ne!(reader_public(p.reader()), before);

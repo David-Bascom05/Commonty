@@ -319,6 +319,9 @@ pub struct ReaderPost {
     pub epoch: u64,
     pub generation: u64,
     pub reader: String,
+    // the ways in the poster's MLS group for the key set at this generation:
+    // everyone who holds the key the reader key is made from
+    pub members: Vec<String>,
     // the reader key's own signature (`proof_bytes`): whoever names it holds it
     pub proof: String,
     pub signature: String,
@@ -327,7 +330,7 @@ impl ReaderPost {
     pub fn proof_bytes(&self, owner: &Key) -> Vec<u8> {
         let mut b = b"commonty shared content reader proof v1\0".to_vec();
         b.extend_from_slice(owner);
-        b.extend(serde_json::to_vec(&(&self.namespace, &self.keyset, self.epoch, self.generation, &self.account, self.at))
+        b.extend(serde_json::to_vec(&(&self.namespace, &self.keyset, self.epoch, self.generation, &self.account, self.at, &self.members))
             .expect("reader proof serialization"));
         b
     }
@@ -347,8 +350,9 @@ struct ReaderRecord {
     epoch: u64,
     generation: u64,
     reader: String,
-    // the ways that could read when it was named: once any of them cannot,
-    // the gate shows no reader until one is named at a later generation
+    // the MLS group's ways at its naming, everyone who holds its key: once
+    // any of them is no longer a member, the gate shows no reader and only a
+    // later generation, whose group no longer holds that way, is named
     ways: Vec<String>,
 }
 
@@ -497,6 +501,19 @@ pub struct Store {
     rate: BTreeMap<Key, (u64, u32)>,
 }
 
+/// The ways that are members of the thing's key set now: every listed way of
+/// every account in the names log that reaches the thing with Read. This is
+/// who MLS keeps in the group; account policy over time is not.
+fn members(st: &State, ch: &orgs::Held, service: Service, thing: &Key) -> Vec<String> {
+    let mut ways: Vec<String> = st.signin.accounts.iter()
+        .filter(|a| commonty_accounts_core::log::is_member(&st.names, &a.account)
+            && access::allows(&ch.access, &a.account, &Where::Thing(service, *thing), Rung::Read))
+        .flat_map(|a| a.ways.iter().map(|w| hex::encode(w.key))).collect();
+    ways.sort();
+    ways.dedup();
+    ways
+}
+
 /// The ways that hold `rung` at the namespace's thing now, under account
 /// policy for `purpose`: every listed way of every such current account.
 fn holders(st: &State, ch: &orgs::Held, service: Service, thing: &Key, rung: Rung, purpose: Purpose, now: u64) -> Vec<Key> {
@@ -588,9 +605,9 @@ impl Store {
         if let Some(reply) = self.need(&[head.clone(), readers.clone()]) { return Ok(reply); }
         let set = access::keyset_of(&ch.access, service, &thing);
         let keyset = hex::encode(crate::mls::place_bytes(&set.at));
-        let can_read: Vec<String> = holders(st, ch, service, &thing, Rung::Read, Purpose::ReadExisting, now).iter().map(hex::encode).collect();
+        let now_members = members(st, ch, service, &thing);
         let current = self.reader_record(&readers)?
-            .filter(|r| r.keyset == keyset && r.epoch == set.epoch && r.ways.iter().all(|w| can_read.contains(w)));
+            .filter(|r| r.keyset == keyset && r.epoch == set.epoch && r.ways.iter().all(|w| now_members.contains(w)));
         let writers = Self::writers_now(st, book, ch, service, &thing, now)?;
         let deleted = self.current(&head)?.is_some_and(|r| r.request.version.deleted);
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
@@ -600,11 +617,10 @@ impl Store {
         Ok(Reply::json(json!(gate)))
     }
     // A current writer names the reader key made from the current content
-    // key, proving it holds its private half: where none is for this epoch,
-    // at the same generation (replacing) or a later one, never an earlier
-    // one, and never past the key set's MLS log. Once a way that could read
-    // the old one no longer can, only a later generation replaces it: the
-    // key that way held is not named again. Readers name nothing: one
+    // key, proving it holds its private half, with its MLS group's ways (who
+    // holds that key): at the current epoch, never an earlier generation and
+    // never past the key set's MLS log, and only while every one of those
+    // ways is a member now. Readers name nothing: one
     // could otherwise park a key only it holds. The Worker cannot check the
     // key was derived from the content key; a writer, who can already spoil
     // content, could spoil reads too, and nobody else can.
@@ -627,12 +643,23 @@ impl Store {
         if r.generation > mls.log_end(&crate::mls::group_id(&record, &set.at)) { return Err(Failure::Access("ContentKeyset".into())); }
         let key = r.namespace.reader_key()?;
         if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
-        let ways: Vec<String> = holders(st, ch, service, &thing, Rung::Read, Purpose::ReadExisting, now).iter().map(hex::encode).collect();
+        // Everyone holding this generation's key must be a member now: a way
+        // removed since still holds it, so only a later generation, started
+        // by the commit that removed it, is named.
+        let now_members = members(st, ch, service, &thing);
+        let mut ways = r.members.clone();
+        ways.sort();
+        ways.dedup();
+        if ways.len() != r.members.len() || ways.iter().any(|w| hex32(w).is_err()) { return Err(bad()); }
+        if !ways.contains(&r.by) { return Err(Failure::Access("ContentReaderMembers".into())); }
+        if !ways.iter().all(|w| now_members.contains(w)) { return Err(Failure::Access("ContentReaderLostMember".into())); }
         let next = ReaderRecord { keyset, epoch: set.epoch, generation: r.generation, reader: r.reader.clone(), ways };
         match self.reader_record(&key)?.filter(|old| old.keyset == next.keyset && old.epoch == next.epoch) {
             Some(old) if old == next => return Ok(Reply::json(json!({"ok": true}))),
             Some(old) if next.generation < old.generation => return Err(Failure::Access("ContentReaderHeld".into())),
-            Some(old) if next.generation == old.generation && !old.ways.iter().all(|w| next.ways.contains(w)) =>
+            // the held one's group had a way that is gone: it was the key that
+            // way holds, and this one, at its generation, is too
+            Some(old) if next.generation == old.generation && !old.ways.iter().all(|w| now_members.contains(w)) =>
                 return Err(Failure::Access("ContentReaderHeld".into())),
             _ => {}
         }

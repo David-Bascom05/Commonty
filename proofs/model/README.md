@@ -617,7 +617,8 @@ every message carrying an honest key was signed by it.
   (`removed_reads_nothing`). The Worker names a reader key only from a current writer proving
   it, never an earlier generation, and a later one once a way it reached is gone
   (`reader_named_by_current_writer`, `never_back_a_generation`,
-  `lost_way_needs_next_generation`); an old epoch's ticket takes nothing
+  `lost_way_needs_next_generation`), and, with a key's holders exactly its MLS group's ways, a key
+  a removed way holds is never named again (`removal_forces_new_generation`); an old epoch's ticket takes nothing
   (`removed_writes_nothing`); a ticket registers once at a box until it expires
   (`registers_once`).
 - Items 9 to 12, access (`Accounts/Access.lean`): the record of `access::act` (roles by

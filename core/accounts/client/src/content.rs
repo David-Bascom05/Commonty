@@ -109,10 +109,10 @@ impl Users {
     /// Who reads and writes): boxes take reads signed with it and nothing else.
     #[allow(clippy::too_many_arguments)]
     pub fn content_reader(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, keyset: &[u8], epoch: u64,
-        generation: u64, reader: &dyn Speaker) -> Result<(), String> {
+        generation: u64, members: &[Key], reader: &dyn Speaker) -> Result<(), String> {
         let at = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
         let mut post = ReaderPost { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
-            keyset: hex::encode(keyset), epoch, generation, reader: hex::encode(reader.public()), proof: String::new(), signature: String::new() };
+            keyset: hex::encode(keyset), epoch, generation, reader: hex::encode(reader.public()), members: members.iter().map(hex::encode).collect(), proof: String::new(), signature: String::new() };
         post.proof = hex::encode(reader.sign(&post.proof_bytes(&self.owner())));
         post.signature = hex::encode(by.sign(&post.bytes(&self.owner())));
         self.raw("POST", "/v1/content/reader", json!(post).to_string().as_bytes())?;
