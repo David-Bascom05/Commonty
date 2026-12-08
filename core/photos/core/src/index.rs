@@ -4,8 +4,8 @@
 //! changed is the only shard written again.
 
 pub const ENTRY: usize = 64;
-const SUMMARY_MAGIC: &[u8; 4] = b"CPS1";
-const SHARD_MAGIC: &[u8; 4] = b"CPM1";
+const SUMMARY_MAGIC: &[u8; 4] = b"CPS2";
+const SHARD_MAGIC: &[u8; 4] = b"CPM2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Media {
@@ -196,6 +196,7 @@ mod tests {
             taken: 1_500_000_000 + i64::from(i) * 3_000, ..e(0, 0) }).collect();
         let (summary, shards) = build(&all);
         assert!(summary.len() < 8 * 1024, "the summary loads first: {} bytes", summary.len());
+        assert!(shards.iter().map(|(_, s)| s.len()).sum::<usize>() < 7 << 20, "the whole index in under 7 MB");
         assert_eq!(shards.iter().map(|(_, s)| s.len()).sum::<usize>(), shards.len() * 8 + 100_000 * ENTRY);
     }
 }

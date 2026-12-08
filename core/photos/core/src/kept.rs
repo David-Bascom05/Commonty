@@ -70,6 +70,23 @@ pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8> {
     out
 }
 
+/// A video kept streamable (mp4.rs): its index first, when that rebuilds the
+/// original byte for byte; else as it came. Not smaller, but faster to play.
+pub fn keep_streamable(original: &[u8], codec: &dyn Codec) -> Vec<u8> {
+    let hash = *blake3::hash(original).as_bytes();
+    let (id, body) = match codec.shrink(original) {
+        Some(s) if codec.restore(&s).is_ok_and(|back| back == original) => (codec.id(), s),
+        _ => (STORED, original.to_vec()),
+    };
+    let mut out = Vec::with_capacity(HEAD + body.len());
+    out.extend_from_slice(MAGIC);
+    out.push(id);
+    out.extend_from_slice(&(original.len() as u64).to_be_bytes());
+    out.extend_from_slice(&hash);
+    out.extend_from_slice(&body);
+    out
+}
+
 /// The codec a kept form uses, and the original's length.
 pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
     if kept.len() < HEAD || &kept[..4] != MAGIC { return Err("not a kept photo".into()); }

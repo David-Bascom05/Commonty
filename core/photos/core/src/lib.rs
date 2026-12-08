@@ -5,5 +5,7 @@ pub mod fingerprint;
 pub mod index;
 pub mod kept;
 pub mod library;
+pub mod mp4;
+pub mod pack;
 pub mod recipe;
 pub mod takeout;

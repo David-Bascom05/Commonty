@@ -106,30 +106,38 @@ Version one imports:
 ## Browsing
 
 David's requirement (2026-12-08): photos and videos load instantly, with no
-lag when scrolling or opening anything. The storage is built for it from the
-start:
+lag when scrolling or opening anything, and no tricks: no placeholder tiles,
+no blurry picture swapped for a sharp one. Every frame shows the real image
+at the size it is shown. It is met by making loading and drawing fast:
 
 - The timeline's index loads first, from the device's disk: the first screen
-  is instant, offline too. Each entry carries a tiny placeholder (a 3 by 3
-  grid of colours), so a tile is never a blank square.
-- Thumbnails are made at upload in two sizes (small for the grid, large for
-  opening), and packed per month into a few encrypted pack files, never one
-  object a thumbnail. Packs are fetched ahead of the scroll position in both
-  directions, decoded off the main thread, kept in a disk cache sized for
-  the whole library's small thumbnails (a few hundred MB for 100,000
-  photos), and in memory around what is on screen. Scrolling never waits on
-  the network or on decryption.
-- Opening a photo shows its cached large thumbnail at once, then the full
-  image when it is ready. The neighbours of what is open are fetched ahead.
-- Videos are stored streamable (the index of the file first, in chunks, so
-  a seek fetches only what it needs). A poster frame and the first seconds
-  of recent and visible videos are kept on the device, so playback starts
-  from local data while the rest streams; seeks fetch ranges in parallel.
-- Targets, held by the UI walk and a performance test on a slow,
-  high-latency fake network, and checked on a real phone (Pixel 4a): the
-  first timeline paint under 100 ms from the cache; no scroll frame over
-  16 ms, and no blank tile flinging at 50 photos a second; a photo shown
-  under 50 ms after opening it; a video started under 300 ms.
+  is instant, offline too.
+- Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi
+  screens, made at upload and packed per month into a few encrypted pack
+  files, never one object a picture. Every device keeps the whole library's
+  grid thumbnails (they are small). They are decoded off the main thread
+  with SIMD or hardware decoders and kept decoded in memory around the
+  viewport, with a prefetch window that grows with scroll speed. A tile not
+  decoded by the time it is on screen is a bug to fix, never something to
+  mask.
+- Open: a screen-resolution rendition (2560 pixels on the long side, good
+  quality) made at upload and stored beside the original. It is what opening
+  a photo shows, not a preview. Computers keep all of them (tens of GB per
+  100,000 photos); phones keep recent ones, favourites, albums and those
+  near the scroll position, fetched ahead. The original is fetched only to
+  zoom past screen resolution or to export.
+- Videos are kept streamable (the file's index first, `mp4.rs`, rebuilt to
+  the original byte for byte), with their first seconds at full quality
+  kept on the device for recent and visible videos. Playback starts from
+  local data at full quality while the rest streams; seeks fetch ranges in
+  parallel.
+- Decoding, caching and drawing are profiled and made fast: the GPU draws,
+  copies are avoided, and the UI thread only draws.
+- Hard, failing targets in the UI walk and on a real phone (Pixel 4a),
+  with a slow, high-latency fake network: the first timeline paint under
+  100 ms; no frame over 16 ms, and no undecoded tile flinging at 50 photos a
+  second; opening a photo shows the screen-resolution image under 50 ms; a
+  video starts under 300 ms.
 - Full screen with swiping and pinch to zoom.
 - Details: date, place, camera, size, albums.
 - Favourites, albums and a map of photos with places.
