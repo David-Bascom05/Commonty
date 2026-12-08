@@ -8,6 +8,11 @@ use std::{
 fn run() -> Result<(), String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.as_slice() {
+        // the guest protocol this host speaks: images of another are not used
+        [command] if command == "guest-protocol" => {
+            println!("{}", commonty_ci_executor::GUEST_PROTOCOL);
+            Ok(())
+        }
         #[cfg(unix)]
         [command]
             if matches!(

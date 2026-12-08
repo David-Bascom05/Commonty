@@ -9,6 +9,15 @@ pub mod host;
 pub mod transport;
 pub mod vm;
 
+/// What the guest and its host agree on: the request the host hands the
+/// guest (`guest::Request`, with the job's signed `Input` and
+/// `JobAssignment` inside) and the `Output` the guest sends back. Images are
+/// built from a pinned revision (`core/ci/images/pin.json`), not from each
+/// OS release, so a host runs guests older than itself: any change to what
+/// they exchange bumps this, and moves the pin (`tests/guest_protocol.rs`
+/// fails until both are done). A host takes only images of its own number.
+pub const GUEST_PROTOCOL: u32 = 1;
+
 use commonty_ci_client::{Grant, Input, Output, Signed};
 use commonty_ci_core::{transition, Event, Phase};
 use commonty_control_worker::protocol::JobAssignment;

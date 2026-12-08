@@ -282,14 +282,24 @@ Decided 2026-12-07 (David):
 - How a box gets them (decided 2026-12-07): runner images belong in the OS
   release, published through Commonty's own releases (Git releases in
   storage, which have no 2 GiB file limit), once the OS release moves onto
-  Commonty. Until then each box builds its own from its release's signed
-  revision (boxes do not share builds): `commonty-ci-images`
-  (`os/services/ci/images.nix`) builds the images the box's facts name
-  (`ci.images` in `fleet/boxes/<box>.json`) at idle priority under a CPU
-  and memory cap, every six hours and after each boot, never failing the
-  unit (a box building is not unhealthy). It builds one only if a quarter of
-  the disk stays free, and frees an image's old version once the new one is
-  ready.
+  Commonty. Until then each box builds its own (boxes do not share builds):
+  `commonty-ci-images` (`os/services/ci/images.nix`) builds the images the
+  box's facts name (`ci.images` in `fleet/boxes/<box>.json`) at idle
+  priority under a CPU and memory cap, every six hours and after each boot,
+  never failing the unit (a box building is not unhealthy). It builds one
+  only if a quarter of the disk stays free.
+- Images are built from their own pinned revision
+  (`core/ci/images/pin.json`), not the OS release's, so a release that
+  leaves the images alone rebuilds none; the pin moves when an image recipe
+  or the guest changes. A host runs guests older than itself, so what they
+  exchange (the guest request with the signed input and assignment inside,
+  and the output) is the guest protocol (`GUEST_PROTOCOL`): a change to it
+  fails `tests/guest_protocol.rs` until the number is bumped and the pin
+  moved, and an image whose guest speaks another protocol than its host is
+  not used. A release whose pin and executor disagree does not evaluate.
+- An image's version before the current one stays (marked `previous` in
+  the catalog) until the next is ready, so a job that took it still finds
+  it; the one before that is freed.
 - The catalog (`/var/lib/commonty-ci-installed/images.json`, read by the
   executor and the agent) is keyed by each image file's SHA-256 and records
   its source: `built` (revision and attribute) or `release` (tag and file).
@@ -297,6 +307,14 @@ Decided 2026-12-07 (David):
   job whose image is not there waits (the agent leaves its notice), never
   runs on another. Fetching signed, hash-pinned images from a Commonty
   release is a new source, nothing else.
+- Builds are not yet bit-for-bit the same on two boxes: the same image
+  store path hashed differently on home1 and home2. NixOS's disk-image
+  builder (deterministic mode, already on) fixes the file system's UUID
+  and last-check time but not mkfs's random directory hash seed, the times
+  cptofs and the build VM's mount give files, the Nix database's
+  registration times, or the boot loader's install times. A box's own
+  catalog names its own files, so this costs nothing until images are
+  published once for every box.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
   and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those and `android`. Jobs
   get at most 2 cores, 4 GiB and 32 GiB of scratch on home1, and 4 cores,

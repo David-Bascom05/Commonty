@@ -81,6 +81,13 @@ pub struct Ready {
     pub architecture: commonty_ci_client::Architecture,
     pub virtual_size: u64,
     pub source: Source,
+    /// the guest protocol the image's guest speaks (`crate::GUEST_PROTOCOL`)
+    #[serde(default)]
+    pub guest_protocol: u32,
+    /// the version before the one that answers for its name now, kept until
+    /// the next is ready so that jobs which took it still find it
+    #[serde(default)]
+    pub previous: bool,
 }
 
 pub type Catalog = std::collections::BTreeMap<String, Ready>;
@@ -93,7 +100,7 @@ pub fn ready_images(dir: &Path) -> Catalog {
         .and_then(|b| serde_json::from_slice::<Catalog>(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|(hash, r)| reference(hash) && r.path.is_absolute())
+        .filter(|(hash, r)| reference(hash) && r.path.is_absolute() && r.guest_protocol == crate::GUEST_PROTOCOL)
         .collect()
 }
 
@@ -542,7 +549,9 @@ mod installed_tests {
         let catalog = serde_json::json!({
             good.clone(): {"name": "commonty", "path": "/nix/store/x/disk.qcow2", "os": "Linux",
                 "architecture": "X86_64", "virtual_size": 12,
-                "source": {"built": {"revision": "r", "attribute": "checks.x.ci-image-commonty"}}},
+                "source": {"built": {"revision": "r", "attribute": "checks.x.ci-image-commonty"}}, "guest_protocol": 1},
+            "c".repeat(64): {"name": "older guest", "path": "/nix/store/y/disk.qcow2", "os": "Linux", "architecture": "X86_64",
+                "virtual_size": 1, "source": {"release": {"tag": "v1", "file": "f"}}, "guest_protocol": 0},
             "not-a-hash": {"name": "bad", "path": "/x", "os": "Linux", "architecture": "X86_64",
                 "virtual_size": 1, "source": {"release": {"tag": "v1", "file": "f"}}},
             "b".repeat(64): {"name": "relative", "path": "x.qcow2", "os": "Linux", "architecture": "X86_64",
