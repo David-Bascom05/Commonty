@@ -267,3 +267,242 @@ fn walk(d: &Path) -> Vec<String> {
     out
 }
 
+
+// A box in front of the real one that lies about whose the repository is:
+// its listing names `owner` and serves `meta` (hex, or none), and it adds
+// `extra` (a batch, and the account it names) to what it serves
+fn lying(real: String, owner: [u8; 32], meta: Option<Vec<u8>>, extra: Option<(Vec<u8>, [u8; 32], Vec<u8>)>) -> String {
+    use axum::{body::Bytes, http::Uri, routing::get};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    l.set_nonblocking(true).unwrap();
+    let answer = move |uri: Uri| -> (u16, Vec<u8>) {
+        let path = uri.path().to_string();
+        if let Some((b, k, acct)) = &extra {
+            if path.ends_with(&format!("/talk/{}", hex(&id_of(b)))) {
+                return (200, b.clone());
+            }
+            if path.ends_with(&format!("/account/{}", hex(k))) {
+                return (200, acct.clone());
+            }
+        }
+        let (code, body) = match ureq::get(&format!("{real}{path}")).call() {
+            Ok(mut r) => (r.status().as_u16(), r.body_mut().read_to_vec().unwrap()),
+            Err(ureq::Error::StatusCode(c)) => (c, vec![]),
+            Err(_) => (502, vec![]),
+        };
+        if code == 200 && path.ends_with("/talk") {
+            let mut v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            v["owner"] = hex(&owner).into();
+            v["meta"] = meta.as_ref().map(|m| serde_json::Value::from(hex(m))).unwrap_or(serde_json::Value::Null);
+            if let Some((b, _, _)) = &extra {
+                v["batches"].as_array_mut().unwrap().push(hex(&id_of(b)).into());
+            }
+            return (200, serde_json::to_vec(&v).unwrap());
+        }
+        (code, body)
+    };
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let l = tokio::net::TcpListener::from_std(l).unwrap();
+            let app = axum::Router::new().fallback(get(move |uri: Uri| {
+                let answer = answer.clone();
+                async move {
+                    let (c, b) = tokio::task::spawn_blocking(move || answer(uri)).await.unwrap();
+                    (axum::http::StatusCode::from_u16(c).unwrap(), Bytes::from(b))
+                }
+            }));
+            axum::serve(l, app).await.unwrap();
+        });
+    });
+    format!("http://{addr}")
+}
+
+struct NamesMap(std::collections::BTreeMap<String, [u8; 32]>);
+
+impl commonty_git::collabapp::Names for NamesMap {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        self.0.get(username).copied()
+    }
+    fn name_of(&self, key: &[u8; 32]) -> Option<String> {
+        self.0.iter().find(|(_, k)| *k == key).map(|(n, _)| n.clone())
+    }
+}
+
+// Another member reads ann's issues through a box. Whose the repository is
+// comes from the names log and ann's signed repository record, never the
+// box's word: a box naming its own key gets no Owner rung for it, its
+// "owner's" changes count for nothing, and the reader writes nothing there
+#[test]
+fn a_reader_takes_the_owner_from_the_names_log_not_the_box() {
+    use commonty_git::app::{Action, Local};
+    use commonty_git::talk::{self, Place};
+    use commonty_git_core::collab::{Body, Field, Kind, Set};
+    let t = tempfile::TempDir::new().unwrap();
+    let p = |s: &str| -> PathBuf { t.path().join(s) };
+    std::fs::create_dir_all(p("home")).unwrap();
+    let storage = p("laptop");
+    let (mut c, _) = Client::init(&storage, "laptop").unwrap();
+    c.add_box(&p("box"), "r", "h", "box").unwrap();
+    c.sync().unwrap();
+    let ann = c.owner();
+    drop(c);
+    let sh = |cwd: &Path, prog: &str, args: &[&str]| {
+        let (ok, out) = run(cwd, &p("home"), &storage, prog, args);
+        assert!(ok, "{prog} {args:?}: {out}");
+    };
+    sh(t.path(), "git", &["init", "-q", "-b", "main", "w"]);
+    let w = p("w");
+    std::fs::write(w.join("README.md"), "# Demo\n").unwrap();
+    sh(&w, "git", &["add", "-A"]);
+    sh(&w, "git", &["commit", "-q", "-m", "First"]);
+    sh(&w, "git", &["push", "-q", "commonty://ann/demo", "main"]);
+    commonty_git_testing::command(&storage, "ann", &["public", "demo"]).unwrap();
+
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    let counter = Counter(names_key.clone(), std::cell::Cell::new(0));
+    let mut c = Client::open(&storage).unwrap();
+    let fresh = commonty_git::repo::Fresh::sync(&mut c, 0);
+    let rid = talk::ensure_rid(&mut c, "demo", &fresh).unwrap();
+    let issue = talk::numbered(&counter, &rid, &ann, Kind::Issue, "Crash on start", "It crashes.", None).unwrap();
+    let b = talk::seal(&rid, &ann, true, c.device_key().as_ref(), 10, None, &[Body::Open(issue)]).unwrap();
+    talk::store(&mut c, "demo", &Place::Own { public: true }, &b).unwrap();
+
+    // bob reads; mallory runs a box
+    let (mut bc, _) = Client::init(&p("bob"), "phone").unwrap();
+    let bob_space = p("box").join("o").join(hex(&bc.owner()));
+    std::fs::create_dir_all(&bob_space).unwrap();
+    bc.add_box(&bob_space, "r", "h", "box").unwrap();
+    bc.sync().unwrap();
+    let bob = bc.owner();
+    let (mc, _) = Client::init(&p("mallory"), "laptop").unwrap();
+    let mallory = mc.owner();
+
+    let names = p("names");
+    std::fs::write(&names, format!("ann {}\nbob {}\n", hex(&ann), hex(&bob))).unwrap();
+    let shared = Arc::new(Shared::new(&p("state"), "https://git.example.org"));
+    let mut s = Scanner::new(&p("box"), shared.clone(), Box::new(NameFile::new(names.clone()))).unwrap();
+    s.scan();
+    let url = serve(shared.clone());
+
+    let log = Arc::new(NamesMap([("ann".to_string(), ann), ("bob".to_string(), bob)].into()));
+    let reader = |site: &str| Local::new(&p("bob-git"), "bob").with_site(site).with_names(log.clone()).with_counter(Arc::new(SendCounter(names_key.clone())), Some(names_key.verifying_key().to_bytes()));
+    let issues = |l: &Local, bc: &mut Client| l.run(bc, Action::Issues { owner: Some("ann".into()), repo: "demo".into(), kind: None, state: None }).unwrap();
+    let one = |l: &Local, bc: &mut Client| l.run(bc, Action::Issue { owner: Some("ann".into()), repo: "demo".into(), number: 1 }).unwrap();
+
+    // the real box: ann's, checked, and her name shown for her issue
+    let honest = reader(&url);
+    let v = issues(&honest, &mut bc);
+    assert_eq!(v["verified"], true, "{v}");
+    assert_eq!(v["items"][0]["author"], "ann");
+    assert_eq!(v["items"][0]["state"], "open");
+
+    // mallory's box names her key, with her own signed record for ann/demo,
+    // and serves a batch of hers closing the issue as the "owner"
+    let mut m = commonty_git::record::Meta::new(mallory, "demo", "ann");
+    m.public = true;
+    m.rid = Some(rid);
+    m.seq = 1;
+    m.default_branch = "main".into();
+    let mk = mc.device_key();
+    let fake_meta = m.sign(mk.as_ref()).encode();
+    let close = Body::Set(Set { thread: 1, field: Field::State, key: vec![], seq: 1, value: vec![1] });
+    let fake = talk::seal(&rid, &mallory, true, mk.as_ref(), 20, None, &[close]).unwrap();
+    let liar = lying(url.clone(), mallory, Some(fake_meta), Some((fake, mallory, mc.account().encode())));
+    let fooled = reader(&liar);
+    let v = issues(&fooled, &mut bc);
+    assert_eq!(v["verified"], false, "{v}");
+    assert_eq!(v["items"][0]["state"], "open", "mallory's close counted as the owner's: {v}");
+    let th = one(&fooled, &mut bc);
+    assert_eq!(th["verified"], false);
+    assert_eq!(th["canManage"], false);
+    let e = fooled.run(&mut bc, Action::Comment { owner: Some("ann".into()), repo: "demo".into(), number: 1, text: "hi".into() }).unwrap_err();
+    assert!(e.contains("could not be checked"), "{e}");
+    let e = fooled.run(&mut bc, Action::NewIssue { owner: Some("ann".into()), repo: "demo".into(), title: "x".into(), body: String::new() }).unwrap_err();
+    assert!(e.contains("could not be checked"), "{e}");
+
+    // the right owner named, but no signed record of hers: still unchecked
+    let bare = lying(url.clone(), ann, None, None);
+    assert_eq!(issues(&reader(&bare), &mut bc)["verified"], false);
+    // and with no names log at all, nobody is the owner
+    let blind = Local::new(&p("bob-git"), "bob").with_site(&url);
+    assert_eq!(issues(&blind, &mut bc)["verified"], false);
+
+    // the honest box again: bob comments, and it counts
+    honest.run(&mut bc, Action::Comment { owner: Some("ann".into()), repo: "demo".into(), number: 1, text: "Me too".into() }).unwrap();
+}
+
+struct SendCounter(ed25519_dalek::SigningKey);
+
+impl commonty_git::talk::Counter for SendCounter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        use ed25519_dalek::Signer;
+        Ok((2, self.0.sign(&commonty_git_core::collab::number_message(rid, 2, subject)).to_bytes()))
+    }
+}
+
+// The owner opens a pull request from a pushed branch and merges it on this
+// device, each way: the base moves to the merged commit, the merge is
+// recorded, and the branch's commit is in the base
+#[test]
+fn the_owner_merges_a_pull_request() {
+    use commonty_git::app::{Action, Local};
+    let t = tempfile::TempDir::new().unwrap();
+    let p = |s: &str| -> PathBuf { t.path().join(s) };
+    std::fs::create_dir_all(p("home")).unwrap();
+    let storage = p("laptop");
+    let (mut c, _) = Client::init(&storage, "laptop").unwrap();
+    c.add_box(&p("box"), "r", "h", "box").unwrap();
+    c.sync().unwrap();
+    drop(c);
+    let sh = |cwd: &Path, prog: &str, args: &[&str]| {
+        let (ok, out) = run(cwd, &p("home"), &storage, prog, args);
+        assert!(ok, "{prog} {args:?}: {out}");
+        out
+    };
+    sh(t.path(), "git", &["init", "-q", "-b", "main", "w"]);
+    let w = p("w");
+    std::fs::write(w.join("README.md"), "# Demo\n").unwrap();
+    sh(&w, "git", &["add", "-A"]);
+    sh(&w, "git", &["commit", "-q", "-m", "First"]);
+    sh(&w, "git", &["push", "-q", "commonty://ann/demo", "main"]);
+    let names_key = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+    let ann = Local::new(&p("ann-git"), "ann").with_counter(Arc::new(Numbers(names_key.clone(), std::sync::Mutex::new(0))), Some(names_key.verifying_key().to_bytes()));
+    for (i, method) in ["squash", "merge", "rebase"].iter().enumerate() {
+        let branch = format!("b{i}");
+        sh(&w, "git", &["checkout", "-q", "main"]);
+        sh(&w, "git", &["pull", "-q", "commonty://ann/demo", "main"]);
+        sh(&w, "git", &["checkout", "-q", "-b", &branch]);
+        std::fs::write(w.join(format!("{branch}.txt")), "more\n").unwrap();
+        sh(&w, "git", &["add", "-A"]);
+        sh(&w, "git", &["commit", "-q", "-m", &format!("Add {branch}")]);
+        sh(&w, "git", &["push", "-q", "commonty://ann/demo", &branch]);
+        let mut c = Client::open(&storage).unwrap();
+        let n = ann.run(&mut c, Action::NewPull { repo: "demo".into(), title: format!("Add {branch}"), body: String::new(), base: "main".into(), head: branch.clone(), draft: false }).unwrap()["number"].as_u64().unwrap();
+        let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        assert_eq!(v["merge"]["ready"], true, "{v}");
+        let m = ann.run(&mut c, Action::Merge { repo: "demo".into(), number: n, method: method.to_string() });
+        assert!(m.is_ok(), "{method}: {m:?}");
+        let v = ann.run(&mut c, Action::Issue { owner: None, repo: "demo".into(), number: n }).unwrap();
+        assert_eq!(v["state"], "merged", "{v}");
+        drop(c);
+        let out = sh(&w, "git", &["ls-remote", "commonty://ann/demo", "refs/heads/main"]);
+        let tip = out.split_whitespace().next().unwrap().to_string();
+        assert_eq!(tip, v["merged"]["commit"].as_str().unwrap(), "{method}");
+        sh(&w, "git", &["fetch", "-q", "commonty://ann/demo", "main"]);
+        assert!(sh(&w, "git", &["show", "FETCH_HEAD:", "--name-only"]).contains(&format!("{branch}.txt")), "{method}");
+    }
+}
+
+struct Numbers(ed25519_dalek::SigningKey, std::sync::Mutex<u64>);
+
+impl commonty_git::talk::Counter for Numbers {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        use ed25519_dalek::Signer;
+        let mut g = self.1.lock().unwrap();
+        *g += 1;
+        Ok((*g, self.0.sign(&commonty_git_core::collab::number_message(rid, *g, subject)).to_bytes()))
+    }
+}

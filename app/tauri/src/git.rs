@@ -45,7 +45,18 @@ pub fn changes(a: &Action) -> bool {
         | Action::CacheDelete { .. }
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
-        | Action::PackageDelete { .. } => true,
+        | Action::PackageDelete { .. }
+        // merging and opening a pull request need git beside the app
+        | Action::NewPull { .. }
+        | Action::Merge { .. }
+        | Action::Revise { .. } => true,
+        // talking needs no git: a phone opens issues, comments and reviews
+        Action::Issues { .. }
+        | Action::Issue { .. }
+        | Action::NewIssue { .. }
+        | Action::Comment { .. }
+        | Action::SetIssue { .. }
+        | Action::Review { .. } => false,
         Action::Repos
         | Action::Repo { .. }
         | Action::Refresh { .. }
@@ -100,14 +111,102 @@ impl Device {
             return local.public(path, query);
         }
         let sync = wants_sync(&action);
+        // the number counter, for a new issue or pull request: the users
+        // Worker, asked by this device for its account
+        let users = self.users().ok();
+        let account = self.account_key().ok();
+        let names_key = crate::signin::Config::from_fleet().names_key;
+        // whose another member's repository is, from the names log checked whole
+        let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
         self.with_client_mut(|c| {
             if sync {
                 if let Err(e) = c.sync() {
                     eprintln!("git: not synced first: {e}");
                 }
             }
+            let local = match (&users, account) {
+                (Some(u), Some(a)) => {
+                    let counter = Counter { users: u.clone(), account: a, device: c.device_key() };
+                    crate::git::local(&self.dir.join("git"), &me).with_counter(std::sync::Arc::new(counter), names_key)
+                }
+                // no counter: nothing new is opened, but what others opened
+                // still reads, checked against the counter's key
+                _ => {
+                    let mut l = crate::git::local(&self.dir.join("git"), &me);
+                    l.names_key = names_key;
+                    l
+                }
+            };
+            let local = match &names {
+                Some(n) => local.with_names(n.clone()),
+                None => local,
+            };
             local.run(c, action)
         })
     }
 }
 
+
+/// Issue and pull request numbers from the users Worker (docs/design/git.md,
+/// Numbers), asked with this device's key for its account
+struct Counter {
+    users: std::sync::Arc<commonty_accounts::Users>,
+    account: [u8; 32],
+    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+}
+
+struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);
+
+impl commonty_accounts::Speaker for Way<'_> {
+    fn public(&self) -> [u8; 32] {
+        self.0.public()
+    }
+    fn sign(&self, bytes: &[u8]) -> [u8; 64] {
+        self.0.sign(bytes)
+    }
+}
+
+impl commonty_git::talk::Counter for Counter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        self.users.git_number(&self.account, &Way(self.device.as_ref()), rid, subject)
+    }
+}
+
+/// Usernames and their storage keys as the names log has them, checked
+/// whole by the users client (a lying Worker cannot give a name to another
+/// key): members only, each name its own, as the box serves them
+/// (core/git/box/src/names.rs)
+struct NamesLog {
+    users: std::sync::Arc<commonty_accounts::Users>,
+    state: std::sync::OnceLock<Option<std::collections::BTreeMap<String, [u8; 32]>>>,
+}
+
+impl NamesLog {
+    fn roots(&self) -> Option<&std::collections::BTreeMap<String, [u8; 32]>> {
+        self.state
+            .get_or_init(|| {
+                let st = self.users.state().map_err(|e| eprintln!("git: the names log: {e}")).ok()?;
+                let mut roots = std::collections::BTreeMap::new();
+                for a in &st.names.accounts {
+                    let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
+                    if st.member_named(&name) != Some(a.key) {
+                        continue;
+                    }
+                    if let Some(i) = commonty_accounts_core::signin::find(&st.signin, &a.key) {
+                        roots.insert(name, st.signin.accounts[i].storage);
+                    }
+                }
+                Some(roots)
+            })
+            .as_ref()
+    }
+}
+
+impl commonty_git::collabapp::Names for NamesLog {
+    fn key_of(&self, username: &str) -> Option<[u8; 32]> {
+        self.roots()?.get(username).copied()
+    }
+    fn name_of(&self, key: &[u8; 32]) -> Option<String> {
+        self.roots()?.iter().find(|(_, k)| *k == key).map(|(n, _)| n.clone())
+    }
+}

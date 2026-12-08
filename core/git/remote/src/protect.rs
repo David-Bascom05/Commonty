@@ -324,39 +324,7 @@ pub fn counts(
     let actor = rec.owner;
     let rung = Rung::Owner;
     let pull = if rec.protection.pull != 0 {
-        let up_to_date = match (prev_target.as_deref(), rec.target.as_deref()) {
-            (Some(base), Some(head)) => git.is_ancestor(base, head).unwrap_or(false),
-            _ => true,
-        };
-        let prs: Vec<commonty_git_core::stack::Pr> = fold
-            .threads
-            .iter()
-            .filter(|t| t.kind == Kind::Pull && t.state == 0 && t.merged.is_none())
-            .map(|t| {
-                let head = t.head.as_ref().filter(|h| h.fork.is_none()).map(|h| h.branch.clone());
-                let ok = head.as_ref().is_some_and(|h| {
-                    let name = format!("refs/heads/{}", String::from_utf8_lossy(h));
-                    let protected = rules.current.values().filter_map(|r| rules.writes.get(r)).filter_map(|(_, s, _)| s.as_ref()).any(|s| s.covers(name.as_bytes(), default_branch.as_bytes()));
-                    commonty_git_core::stack::head_ok(h, &t.base, default_branch.as_bytes(), l.target(&name).is_some(), protected, t.author == rec.owner || acc.rung(&t.author) >= Rung::Write)
-                });
-                commonty_git_core::stack::Pr { number: t.number, base: t.base.clone(), head, head_ok: ok }
-            })
-            .collect();
-        let me = prs.iter().find(|p| p.number == rec.protection.pull);
-        let stacked = me.is_some_and(|p| commonty_git_core::stack::stacked(&prs, p));
-        let method = fold.threads.iter().find(|t| t.number == rec.protection.pull).and_then(|t| t.merged.as_ref()).map(|m| m.method).unwrap_or(collab::Method::Merge);
-        // the checks of exactly what this push lands (judged_runs)
-        let head = fold
-            .threads
-            .iter()
-            .find(|t| t.number == rec.protection.pull && t.kind == Kind::Pull)
-            .and_then(|t| t.revisions.last())
-            .map(|r| crate::record::hex(&r.head));
-        let runs = match &head {
-            Some(head) => judged_runs(git, &|c| checks.runs(c), head, rec.target.as_deref(), prev_target.as_deref()),
-            None => vec![],
-        };
-        match pull_facts(fold, acc, rec.protection.pull, &rec.signer, up_to_date, method, stacked, runs) {
+        match pull_of(l, git, rules, fold, acc, rec.protection.pull, &rec.owner, prev_target.as_deref(), rec.target.as_deref(), &default_branch, checks) {
             Some(p) => Some(p),
             None => return false,
         }
@@ -364,6 +332,57 @@ pub fn counts(
         None
     };
     tip_passes(git, rules, rec, prev_target.as_deref(), &default_branch, actor, rung, pull, who)
+}
+
+// The facts of pull request `number` merged by a move from `base_tip` to
+// `merged`: up to date when the merge holds the base as it was, stacked
+// when an open pull request below it holds it up
+#[allow(clippy::too_many_arguments)]
+pub fn pull_of(
+    l: &crate::repo::Loaded,
+    git: &Git,
+    rules: &Rules,
+    fold: &Fold,
+    acc: &Access,
+    number: u64,
+    owner: &[u8; 32],
+    base_tip: Option<&str>,
+    merged: Option<&str>,
+    default_branch: &str,
+    checks: &crate::checks::Held,
+) -> Option<Pull> {
+    let up_to_date = match (base_tip, merged) {
+        (Some(base), Some(head)) => git.is_ancestor(base, head).unwrap_or(false),
+        _ => true,
+    };
+    let prs: Vec<commonty_git_core::stack::Pr> = fold
+        .threads
+        .iter()
+        .filter(|t| t.kind == Kind::Pull && t.state == 0 && t.merged.is_none())
+        .map(|t| {
+            let head = t.head.as_ref().filter(|h| h.fork.is_none()).map(|h| h.branch.clone());
+            let ok = head.as_ref().is_some_and(|h| {
+                let name = format!("refs/heads/{}", String::from_utf8_lossy(h));
+                let protected = rules.current.values().filter_map(|r| rules.writes.get(r)).filter_map(|(_, s, _)| s.as_ref()).any(|s| s.covers(name.as_bytes(), default_branch.as_bytes()));
+                commonty_git_core::stack::head_ok(h, &t.base, default_branch.as_bytes(), l.target(&name).is_some(), protected, t.author == *owner || acc.rung(&t.author) >= Rung::Write)
+            });
+            commonty_git_core::stack::Pr { number: t.number, base: t.base.clone(), head, head_ok: ok }
+        })
+        .collect();
+    let stacked = prs.iter().find(|p| p.number == number).is_some_and(|p| commonty_git_core::stack::stacked(&prs, p));
+    let method = fold.threads.iter().find(|t| t.number == number).and_then(|t| t.merged.as_ref()).map(|m| m.method).unwrap_or(collab::Method::Merge);
+    // the checks of exactly what this push lands (judged_runs)
+    let head = fold
+        .threads
+        .iter()
+        .find(|t| t.number == number && t.kind == Kind::Pull)
+        .and_then(|t| t.revisions.last())
+        .map(|r| crate::record::hex(&r.head));
+    let runs = match &head {
+        Some(head) => judged_runs(git, &|c| checks.runs(c), head, merged, base_tip),
+        None => vec![],
+    };
+    pull_facts(fold, acc, number, owner, up_to_date, method, stacked, runs)
 }
 
 /// The check runs a merging push is judged by: the pull request head's, but

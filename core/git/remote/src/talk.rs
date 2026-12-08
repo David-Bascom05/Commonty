@@ -15,10 +15,12 @@
 use crate::area::Area;
 use crate::record::{hex, id_of, unhex32, Key, Meta};
 use commonty_git_core::collab::{
-    self, decode_records, encode_records, number_message, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
+    self, decode_records, encode_records, signed_message, split_batch, stamp_message, stamp_subject, ticket_subject, write_header, Body,
     Header, Open, Rec, Ref, MOST_PAYLOAD,
 };
 use commonty_git_core::wire::Out;
+// what the number counter signs, for a counter of the app's own tests
+pub use commonty_git_core::collab::number_message;
 use commonty_storage::keys::{KeySigner, Signers};
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -327,6 +329,16 @@ pub fn access(owner: &Key, public: bool) -> commonty_git_core::collab::Access {
 // its writer's account chain as the site serves it (checked against the
 // batch's signature by `open`; the chain itself by Account::signers)
 pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Signers)>, String> {
+    fetch_inner(site, username, repo, None)
+}
+
+// The same with the owner's own batches too (they leave their writer out):
+// for a reader of someone else's repository
+pub fn fetch_with_owner(site: &str, username: &str, repo: &str, owner: &Key) -> Result<Vec<(Vec<u8>, Signers)>, String> {
+    fetch_inner(site, username, repo, Some(owner))
+}
+
+fn fetch_inner(site: &str, username: &str, repo: &str, owner: Option<&Key>) -> Result<Vec<(Vec<u8>, Signers)>, String> {
     let get = |path: &str| -> Result<Vec<u8>, String> {
         let mut r = ureq::get(&format!("{site}/api/v1/repos/{username}/{repo}/{path}")).call().map_err(|e| e.to_string())?;
         r.body_mut().with_config().limit((collab::MOST_PAYLOAD + 4096) as u64).read_to_vec().map_err(|e| e.to_string())
@@ -343,7 +355,7 @@ pub fn fetch(site: &str, username: &str, repo: &str) -> Result<Vec<(Vec<u8>, Sig
             continue;
         }
         let Some((h, _, _)) = split_batch(&b) else { continue };
-        let Some(writer) = h.author else { continue };
+        let Some(writer) = h.author.or(owner.copied()) else { continue };
         let w = hex(&writer);
         if !accounts.contains_key(&w) {
             let Ok(raw) = get(&format!("account/{w}")) else { continue };
