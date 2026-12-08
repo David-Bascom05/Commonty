@@ -508,7 +508,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     let other: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(91), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
     assert!(other.is_empty());
     // it reports; the owner reads the report and the box's CI key
-    let report = JobReport { job: hex::encode([5u8; 32]), state: "candidate".into(), outputs: vec![NamedObject { name: "log".into(), object: obj(3) }], at: 0 };
+    let report = JobReport { job: hex::encode([5u8; 32]), state: "candidate".into(), outputs: vec![NamedObject { name: "log".into(), object: obj(3) }], at: 0, ran_seconds: None };
     ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&report).unwrap(), None, &w.fleet).unwrap();
     let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["reports"][0]["state"], "candidate");

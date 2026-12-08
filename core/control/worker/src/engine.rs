@@ -360,6 +360,10 @@ impl Engine {
                             if let Some(m) = engine.jobs.public.get_mut(&req.subject) {
                                 m.waiting.retain(|n| n.job != report.job);
                             }
+                            // its final report ends the window the job is charged
+                            if matches!(report.state.as_str(), "candidate" | "failed") {
+                                engine.quota.end(&quota::hold_id(&report.job, a.attempt), now, report.ran_seconds);
+                            }
                             let kept = crate::jobs::PublicReport { report, box_key, assignment: a.id, attempt: a.attempt };
                             crate::jobs::keep_report(&mut engine.jobs.reports, kept, now)?;
                         } else {
@@ -1091,8 +1095,11 @@ impl Engine {
         }
         for assignment in self.state.assignments.values().filter(|a| !a.desired) {
             if let Some(job) = &assignment.job {
-                self.quota
-                    .settle(&quota::hold_id(&job.job, job.attempt), None)?;
+                // the controller's own window, capped by the hold (a job that
+                // never reported pays the time it was placed, no more)
+                let id = quota::hold_id(&job.job, job.attempt);
+                let minutes = self.quota.holds.get(&id).and_then(|h| quota::terminal_minutes(h, self.state.last_clock).ok());
+                self.quota.settle(&id, minutes)?;
             }
         }
         Ok(())

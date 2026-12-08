@@ -201,6 +201,19 @@ table's presence (never the key), the edition the CI executor writes to
 phones as digests of the box key and serial. A report whose observations
 changed takes the durable path; unchanged ones stay heartbeats.
 
+## Public CI minutes
+
+A public job's minutes are reserved when it is placed (the hold, 30 by
+default) and charged wall time: the controller's own window from the
+execution start the subject's device asks for (`start`) to the box's final
+report (`candidate` or `failed`, `job-report`), in started minutes, capped by
+the hold; the box may report how long it ran (`ran_seconds`), which only
+lowers the charge. The rest of the hold goes back when the result is
+approved, or when the attempt ends without one: a job that never reports
+pays the controller's window up to its end, capped by the hold (it paid the
+whole hold before). Preparing never bills, and an attempt never started pays
+nothing.
+
 ## Budget
 
 Cloudflare's free plan per day: 100,000 Durable Object requests (incoming

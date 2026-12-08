@@ -64,6 +64,10 @@ pub struct JobReport {
     /// set by the controller
     #[serde(default)]
     pub at: u64,
+    /// how long the job ran on the box, in seconds, when it ended: it can
+    /// only lower the job's charge below the controller's own window
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_seconds: Option<u64>,
 }
 impl JobReport {
     pub fn valid(&self) -> bool {

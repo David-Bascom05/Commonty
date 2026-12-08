@@ -32,6 +32,13 @@ pub struct Hold {
     pub settled: bool,
     pub started_at: Option<u64>,
     pub charged_minutes: Option<u64>,
+    /// when the controller took the box's final report (candidate or failed)
+    #[serde(default)]
+    pub ended_at: Option<u64>,
+    /// how long the box says the job ran, in seconds: it may lower the
+    /// charge below what the controller saw, never raise it
+    #[serde(default)]
+    pub reported_seconds: Option<u64>,
 }
 pub fn hold_id(job: &str, attempt: u64) -> String {
     format!("{job}/{attempt}")
@@ -83,7 +90,7 @@ impl Ledger {
             .ok_or("this month's public CI minutes on other people's boxes are used; run it on your own hardware")?;
         self.holds.insert(
             id.into(),
-            Hold { bucket: key, minutes, started: false, settled: false, started_at: None, charged_minutes: None },
+            Hold { bucket: key, minutes, started: false, settled: false, started_at: None, charged_minutes: None, ended_at: None, reported_seconds: None },
         );
         Ok(())
     }
@@ -95,6 +102,16 @@ impl Ledger {
         hold.started = true;
         hold.started_at.get_or_insert(now);
         Ok(hold.minutes)
+    }
+    /// The box's final report: the controller's own time of it ends the
+    /// window it charges; the box's own count of seconds can only lower it.
+    pub fn end(&mut self, id: &str, now: u64, reported_seconds: Option<u64>) {
+        if let Some(hold) = self.holds.get_mut(id) {
+            if hold.started && !hold.settled && hold.ended_at.is_none() {
+                hold.ended_at = Some(now);
+                hold.reported_seconds = reported_seconds;
+            }
+        }
     }
     /// Only an accepted result settles below the full hold. Abandoned or
     /// canceled started attempts pass None and pay the full bound; attempts
@@ -126,12 +143,19 @@ impl Ledger {
     }
 }
 
-/// Controller wall time, never host-reported runtime. Only after an accepted
-/// result; loss and ambiguous outcomes settle in full.
+/// What a job is charged (ci.md, Where jobs run: "charged wall time"): the
+/// controller's own window, from placement to the box's final report (or to
+/// now when it never reported), in started minutes, capped by the hold; the
+/// box's own count of seconds lowers it when smaller, never raises it.
 pub fn terminal_minutes(hold: &Hold, now: u64) -> Result<u64, String> {
     let start = hold.started_at.ok_or("attempt has no accepted execution start")?;
-    commonty_control_core::wall_minutes(start, now, hold.minutes)
-        .ok_or_else(|| "invalid reservation or controller clock moved backwards".into())
+    let end = hold.ended_at.unwrap_or(now).max(start);
+    let seen = commonty_control_core::wall_minutes(start, end, hold.minutes)
+        .ok_or_else(|| "invalid reservation or controller clock moved backwards".to_string())?;
+    Ok(match hold.reported_seconds {
+        Some(s) => seen.min(s.div_ceil(60).max(1)),
+        None => seen,
+    })
 }
 
 #[cfg(test)]
@@ -163,6 +187,29 @@ mod tests {
         l.start("a/3", now).unwrap();
         l.settle("a/3", None).unwrap();
         assert_eq!(l.left("ann", now), 890);
+        // placed at now, finished seven minutes on, approved an hour later:
+        // seven minutes, the rest of the thirty back
+        l.reserve("a/4", "ann", 30, now).unwrap();
+        l.start("a/4", now).unwrap();
+        l.end("a/4", now + 7 * 60 - 5, None);
+        let m = terminal_minutes(&l.holds["a/4"], now + 3600).unwrap();
+        assert_eq!(m, 7);
+        l.settle("a/4", Some(m)).unwrap();
+        assert_eq!(l.left("ann", now), 883);
+        // the box says it ran less: that counts; more: it does not
+        l.reserve("a/5", "ann", 30, now).unwrap();
+        l.start("a/5", now).unwrap();
+        l.end("a/5", now + 600, Some(90));
+        assert_eq!(terminal_minutes(&l.holds["a/5"], now + 600).unwrap(), 2);
+        l.reserve("a/6", "ann", 30, now).unwrap();
+        l.start("a/6", now).unwrap();
+        l.end("a/6", now + 120, Some(99_999));
+        assert_eq!(terminal_minutes(&l.holds["a/6"], now + 120).unwrap(), 2);
+        // never reported: the controller's time so far, capped at the hold
+        l.reserve("a/7", "ann", 30, now).unwrap();
+        l.start("a/7", now).unwrap();
+        assert_eq!(terminal_minutes(&l.holds["a/7"], now + 11 * 60).unwrap(), 11);
+        assert_eq!(terminal_minutes(&l.holds["a/7"], now + 99 * 60).unwrap(), 30);
         // a new month starts again
         assert_eq!(l.left("ann", now + 31 * 86400), MONTHLY_MINUTES);
     }
