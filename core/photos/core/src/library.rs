@@ -1,6 +1,13 @@
-//! A library's state (photos.md): its photos by fingerprint, what the
-//! member said of each (favourite, hidden, caption, albums, edits), Trash
-//! with the retention the member sets, and the timeline built from it.
+//! A library's state (photos.md): its entries, what the member said of each
+//! (favourite, hidden, caption, albums, edits), Trash with the retention the
+//! member sets, and the timeline built from it.
+//!
+//! Dedup never loses an original (photos.md, Duplicates, David's rule): an
+//! entry is never merged into another, replaced or removed for being the
+//! same as another. Two entries may share stored bytes only when the bytes
+//! were compared and found identical; anything unsure stores a new copy.
+//! Stored bytes are freed only when no entry refers to them, counted again
+//! from the entries just before freeing.
 use crate::fingerprint::Fingerprint;
 use crate::index::{self, Entry, Media};
 use crate::recipe::Recipe;
@@ -20,8 +27,14 @@ pub struct Place {
 /// What is known of one photo or video, from its own details and the member.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
+    // this entry's own id: random, never derived from the photo
+    #[serde(with = "hex32")]
+    pub id: [u8; 32],
+    // the keyed fingerprint of its original, and where those bytes are kept
+    // (`content`): the fingerprint's text, or with "-n" after a collision
     #[serde(with = "hex32")]
     pub fp: Fingerprint,
+    pub content: String,
     pub taken: i64,
     #[serde(default)]
     pub offset_minutes: i16,
@@ -59,8 +72,9 @@ pub struct Item {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     pub name: String,
+    // entry ids
     #[serde(with = "hex32s")]
-    pub items: Vec<Fingerprint>,
+    pub items: Vec<[u8; 32]>,
     #[serde(default)]
     pub created: i64,
 }
@@ -78,12 +92,13 @@ impl Default for Library {
     fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
 }
 
-/// What adding a photo did.
+/// Where a new upload's original goes.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Added {
-    New,
-    // the same photo was there: kept once; details it lacked filled in
-    Already,
+pub enum Keep {
+    // bytes already kept here were read back and are identical: no new copy
+    Same(String),
+    // store a new copy here (nothing identical, a collision, or unsure)
+    New(String),
 }
 
 /// Which photos a view shows.
@@ -98,41 +113,62 @@ pub enum View {
 fn key(fp: &Fingerprint) -> String { hex::encode(fp) }
 
 impl Library {
-    pub fn get(&self, fp: &Fingerprint) -> Option<&Item> { self.items.get(&key(fp)) }
+    pub fn get(&self, id: &[u8; 32]) -> Option<&Item> { self.items.get(&key(id)) }
 
-    /// Add a photo; one already here is kept once (by its fingerprint), and
-    /// gets the place, caption or camera it lacked, never loses its own.
-    pub fn add(&mut self, item: Item) -> Added {
-        match self.items.get_mut(&key(&item.fp)) {
-            Some(old) => {
-                if old.place.is_none() { old.place = item.place; }
-                if old.caption.is_none() { old.caption = item.caption; }
-                if old.camera.is_none() { old.camera = item.camera; }
-                Added::Already
-            }
-            None => {
-                self.items.insert(key(&item.fp), item);
-                Added::New
-            }
+    /// Where a new upload's bytes go. A stored original with the same
+    /// fingerprint and size is reused only if `identical` read it back and
+    /// found every byte the same; a fingerprint alone is never enough, and
+    /// an error or a "no" stores a new copy under a key of its own.
+    pub fn place(&self, fp: &Fingerprint, bytes: u64, identical: impl Fn(&str) -> Result<bool, String>) -> Keep {
+        let mut seen: Vec<&str> = self.items.values().filter(|i| i.fp == *fp && i.bytes == bytes).map(|i| i.content.as_str()).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        for content in seen {
+            if identical(content) == Ok(true) { return Keep::Same(content.to_string()); }
         }
+        Keep::New(self.fresh_content(fp))
     }
 
-    fn with(&mut self, fp: &Fingerprint, f: impl FnOnce(&mut Item)) -> Result<(), String> {
-        f(self.items.get_mut(&key(fp)).ok_or("no such photo")?);
+    // a content key no entry uses: the fingerprint, else it with "-1", "-2"..
+    fn fresh_content(&self, fp: &Fingerprint) -> String {
+        let used: std::collections::BTreeSet<&str> = self.items.values().map(|i| i.content.as_str()).collect();
+        let base = key(fp);
+        if !used.contains(base.as_str()) { return base; }
+        (1u64..).map(|n| format!("{base}-{n}")).find(|k| !used.contains(k.as_str())).unwrap_or(base)
+    }
+
+    /// Add an entry. It never changes, merges with or removes another, even
+    /// one of the same photo: each keeps its own dates, albums and edits.
+    pub fn add(&mut self, item: Item) -> Result<(), String> {
+        if self.items.contains_key(&key(&item.id)) { return Err("an entry with that id is there already".into()); }
+        if item.content.is_empty() { return Err("an entry needs its stored original".into()); }
+        self.items.insert(key(&item.id), item);
         Ok(())
     }
-    pub fn favourite(&mut self, fp: &Fingerprint, on: bool) -> Result<(), String> { self.with(fp, |i| i.favourite = on) }
-    pub fn hide(&mut self, fp: &Fingerprint, on: bool) -> Result<(), String> { self.with(fp, |i| i.hidden = on) }
-    pub fn caption(&mut self, fp: &Fingerprint, text: Option<String>) -> Result<(), String> {
+
+    /// Other entries whose originals are identical bytes to this one's (they
+    /// share stored bytes): to suggest, never to merge.
+    pub fn identical_to(&self, id: &[u8; 32]) -> Vec<[u8; 32]> {
+        let Some(me) = self.get(id) else { return Vec::new() };
+        self.items.values().filter(|i| i.id != *id && i.content == me.content).map(|i| i.id).collect()
+    }
+
+    fn with(&mut self, id: &[u8; 32], f: impl FnOnce(&mut Item)) -> Result<(), String> {
+        f(self.items.get_mut(&key(id)).ok_or("no such photo")?);
+        Ok(())
+    }
+    pub fn favourite(&mut self, id: &[u8; 32], on: bool) -> Result<(), String> { self.with(id, |i| i.favourite = on) }
+    pub fn hide(&mut self, id: &[u8; 32], on: bool) -> Result<(), String> { self.with(id, |i| i.hidden = on) }
+    pub fn caption(&mut self, id: &[u8; 32], text: Option<String>) -> Result<(), String> {
         if text.as_ref().is_some_and(|t| t.len() > 4096) { return Err("a caption that long".into()); }
-        self.with(fp, |i| i.caption = text)
+        self.with(id, |i| i.caption = text)
     }
-    pub fn edit(&mut self, fp: &Fingerprint, recipe: Option<Recipe>) -> Result<(), String> {
+    pub fn edit(&mut self, id: &[u8; 32], recipe: Option<Recipe>) -> Result<(), String> {
         if let Some(r) = &recipe { r.check()?; }
-        self.with(fp, |i| i.edits = recipe.filter(|r| !r.is_empty()))
+        self.with(id, |i| i.edits = recipe.filter(|r| !r.is_empty()))
     }
-    pub fn trash(&mut self, fp: &Fingerprint, now: i64) -> Result<(), String> { self.with(fp, |i| { i.trashed.get_or_insert(now); }) }
-    pub fn restore(&mut self, fp: &Fingerprint) -> Result<(), String> { self.with(fp, |i| i.trashed = None) }
+    pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
+    pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }
 
     pub fn set_trash_days(&mut self, days: u32) -> Result<(), String> {
         if days == 0 || days > MOST_TRASH_DAYS { return Err(format!("keep Trash between 1 and {MOST_TRASH_DAYS} days")); }
@@ -140,18 +176,27 @@ impl Library {
         Ok(())
     }
 
-    /// What leaves Trash for good now: its time is up, or `all` (emptying it).
-    /// They leave the library and every album; the caller deletes their files.
-    pub fn purge(&mut self, now: i64, all: bool) -> Vec<Fingerprint> {
+    /// The entries that leave Trash for good now: their time is up, or `all`
+    /// (emptying it). Only entries in Trash ever leave; they leave every
+    /// album. Their stored bytes are not touched here: see `unreferenced`.
+    pub fn purge(&mut self, now: i64, all: bool) -> Vec<Item> {
         let keep = i64::from(self.trash_days) * DAY;
         let gone: Vec<String> = self.items.iter()
             .filter(|(_, i)| i.trashed.is_some_and(|t| all || now.saturating_sub(t) >= keep))
             .map(|(k, _)| k.clone()).collect();
-        let mut out = Vec::new();
-        for k in gone {
-            if let Some(i) = self.items.remove(&k) { out.push(i.fp); }
-        }
-        for a in self.albums.values_mut() { a.items.retain(|fp| !out.contains(fp)); }
+        let out: Vec<Item> = gone.iter().filter_map(|k| self.items.remove(k)).collect();
+        for a in self.albums.values_mut() { a.items.retain(|id| !out.iter().any(|i| i.id == *id)); }
+        out
+    }
+
+    /// Of these stored originals, the ones no entry refers to, counted from
+    /// the entries now (an entry in Trash still refers). Call it on the
+    /// library as saved, just before freeing; free only what it returns.
+    pub fn unreferenced(&self, contents: &[String]) -> Vec<String> {
+        let used: std::collections::BTreeSet<&str> = self.items.values().map(|i| i.content.as_str()).collect();
+        let mut out: Vec<String> = contents.iter().filter(|c| !c.is_empty() && !used.contains(c.as_str())).cloned().collect();
+        out.sort();
+        out.dedup();
         out
     }
 
@@ -161,15 +206,15 @@ impl Library {
         self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now });
         Ok(())
     }
-    pub fn album_add(&mut self, id: &str, fps: &[Fingerprint]) -> Result<(), String> {
-        for fp in fps { if self.get(fp).is_none() { return Err("no such photo".into()); } }
+    pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
+        for e in entries { if self.get(e).is_none() { return Err("no such photo".into()); } }
         let a = self.albums.get_mut(id).ok_or("no such album")?;
-        for fp in fps { if !a.items.contains(fp) { a.items.push(*fp); } }
+        for e in entries { if !a.items.contains(e) { a.items.push(*e); } }
         Ok(())
     }
     /// Taking a photo out of an album never deletes it (photos.md, Sharing).
-    pub fn album_remove(&mut self, id: &str, fps: &[Fingerprint]) -> Result<(), String> {
-        self.albums.get_mut(id).ok_or("no such album")?.items.retain(|x| !fps.contains(x));
+    pub fn album_remove(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
+        self.albums.get_mut(id).ok_or("no such album")?.items.retain(|x| !entries.contains(x));
         Ok(())
     }
 
@@ -197,7 +242,7 @@ pub fn entry(i: &Item) -> Entry {
     if i.place.is_some() { flags |= index::HAS_PLACE; }
     if i.edits.is_some() { flags |= index::EDITED; }
     let media = match i.media { 1 => Media::Video, 2 => Media::Raw, 3 => Media::Animated, 4 => Media::MotionPhoto, _ => Media::Photo };
-    Entry { fp: i.fp, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, duration_ms: i.duration_ms }
+    Entry { id: i.id, taken: i.taken, offset_minutes: i.offset_minutes, bytes: i.bytes, width: i.width, height: i.height, media, flags, duration_ms: i.duration_ms }
 }
 
 mod hex32 {
@@ -220,7 +265,7 @@ mod hex32s {
 
 #[cfg(test)]
 pub(crate) fn item(i: u8, taken: i64) -> Item {
-    Item { fp: [i; 32], taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
+    Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
         favourite: false, hidden: false, trashed: None, edits: None, from: None }
 }
@@ -228,34 +273,104 @@ pub(crate) fn item(i: u8, taken: i64) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap as Map;
+
+    // a library and the stored originals beside it, as the app keeps them
+    struct World { lib: Library, stored: Map<String, Vec<u8>> }
+    impl World {
+        fn new() -> Self { World { lib: Library::default(), stored: Map::new() } }
+        // an upload, with a fingerprint given (a test can force a collision)
+        fn upload(&mut self, id: u8, fp: Fingerprint, bytes: &[u8], taken: i64) -> Keep {
+            let stored = &self.stored;
+            let place = self.lib.place(&fp, bytes.len() as u64, |c| stored.get(c).map(|b| b == bytes).ok_or_else(|| "unreadable".to_string()));
+            let content = match &place { Keep::Same(c) => c.clone(), Keep::New(c) => { self.stored.insert(c.clone(), bytes.to_vec()); c.clone() } };
+            self.lib.add(Item { id: [id; 32], fp, content, bytes: bytes.len() as u64, ..item(id, taken) }).unwrap();
+            place
+        }
+        fn original(&self, id: u8) -> Option<&Vec<u8>> { self.stored.get(&self.lib.get(&[id; 32])?.content) }
+    }
 
     #[test]
-    fn the_same_photo_twice_is_kept_once_and_gains_what_it_lacked() {
-        let mut l = Library::default();
-        assert_eq!(l.add(item(1, 100)), Added::New);
-        let mut again = item(1, 999);
-        again.place = Some(Place { lat: 42.36, lon: -71.06 });
-        again.caption = Some("from Takeout".into());
-        assert_eq!(l.add(again), Added::Already);
-        let i = l.get(&[1; 32]).unwrap();
-        assert_eq!(i.taken, 100);
-        assert_eq!(i.caption.as_deref(), Some("from Takeout"));
-        assert!(i.place.is_some());
-        assert_eq!(l.items.len(), 1);
+    fn identical_bytes_share_storage_and_both_entries_stay_with_their_own_details() {
+        let mut w = World::new();
+        assert!(matches!(w.upload(1, [7; 32], b"same photo", 100), Keep::New(_)));
+        assert!(matches!(w.upload(2, [7; 32], b"same photo", 900), Keep::Same(_)));
+        assert_eq!(w.stored.len(), 1);
+        assert_eq!(w.lib.items.len(), 2, "never merged");
+        w.lib.caption(&[2; 32], Some("from Takeout".into())).unwrap();
+        w.lib.album_new("a", "Beach", 0).unwrap();
+        w.lib.album_add("a", &[[1; 32]]).unwrap();
+        assert_eq!(w.lib.get(&[1; 32]).unwrap().caption, None);
+        assert_eq!(w.lib.get(&[2; 32]).unwrap().taken, 900);
+        assert_eq!(w.lib.identical_to(&[1; 32]), [[2; 32]]);
+        assert!(w.lib.add(item(1, 5)).is_err(), "an entry is never replaced");
+    }
+
+    #[test]
+    fn a_fingerprint_collision_with_different_bytes_keeps_both() {
+        let mut w = World::new();
+        w.upload(1, [7; 32], b"first photo", 1);
+        // same fingerprint and size, different bytes
+        assert!(matches!(w.upload(2, [7; 32], b"other photo", 2), Keep::New(_)));
+        assert_eq!(w.original(1).unwrap(), b"first photo");
+        assert_eq!(w.original(2).unwrap(), b"other photo");
+        // a stored copy that cannot be read back is never trusted
+        w.stored.clear();
+        w.stored.insert(w.lib.get(&[1; 32]).unwrap().content.clone(), b"first photo".to_vec());
+        let place = w.lib.place(&[7; 32], 11, |_| Err("disk away".into()));
+        assert!(matches!(place, Keep::New(ref c) if c != &w.lib.get(&[1; 32]).unwrap().content));
+    }
+
+    #[test]
+    fn deleting_one_of_two_duplicates_keeps_the_other_and_its_bytes() {
+        let mut w = World::new();
+        w.upload(1, [7; 32], b"same photo", 1);
+        w.upload(2, [7; 32], b"same photo", 2);
+        w.lib.trash(&[1; 32], 0).unwrap();
+        let gone = w.lib.purge(0, true);
+        assert_eq!(gone.len(), 1);
+        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
+        assert!(w.lib.unreferenced(&contents).is_empty(), "the other still refers to the bytes");
+        assert_eq!(w.original(2).unwrap(), b"same photo");
+        // in Trash still counts as referring
+        w.lib.trash(&[2; 32], 0).unwrap();
+        assert!(w.lib.unreferenced(&contents).is_empty());
+    }
+
+    #[test]
+    fn a_crash_anywhere_in_freeing_keeps_every_original_still_referred_to() {
+        let mut w = World::new();
+        for i in 1..=4u8 { w.upload(i, [i; 32], &[i; 5], i64::from(i)); }
+        w.upload(5, [1; 32], &[1; 5], 9);
+        w.lib.trash(&[1; 32], 0).unwrap();
+        w.lib.trash(&[3; 32], 0).unwrap();
+        let saved = w.lib.clone();
+        let gone = w.lib.purge(0, true);
+        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
+        // crash before the purged library is saved: the old one, every original there
+        for i in saved.items.values() { assert!(w.stored.contains_key(&i.content)); }
+        // saved, then freeing stops after any number of deletes
+        let free = w.lib.unreferenced(&contents);
+        assert_eq!(free.len(), 1, "photo 1's bytes are still photo 5's");
+        for stop in 0..=free.len() {
+            let mut stored = w.stored.clone();
+            for c in &free[..stop] { stored.remove(c); }
+            for i in w.lib.items.values() { assert!(stored.contains_key(&i.content), "entry lost its original"); }
+        }
     }
 
     #[test]
     fn views_and_trash_with_its_own_retention() {
         let mut l = Library::default();
-        for i in 1..=4 { l.add(item(i, i64::from(i))); }
+        for i in 1..=4 { l.add(item(i, i64::from(i))).unwrap(); }
         l.favourite(&[1; 32], true).unwrap();
         l.hide(&[2; 32], true).unwrap();
         l.trash(&[3; 32], 1000).unwrap();
-        let fps = |v| l.entries(v).iter().map(|e| e.fp[0]).collect::<Vec<_>>();
-        assert_eq!(fps(View::Timeline), [1, 4]);
-        assert_eq!(fps(View::Favourites), [1]);
-        assert_eq!(fps(View::Hidden), [2]);
-        assert_eq!(fps(View::Trash), [3]);
+        let ids = |v| l.entries(v).iter().map(|e| e.id[0]).collect::<Vec<_>>();
+        assert_eq!(ids(View::Timeline), [1, 4]);
+        assert_eq!(ids(View::Favourites), [1]);
+        assert_eq!(ids(View::Hidden), [2]);
+        assert_eq!(ids(View::Trash), [3]);
         l.album_new("a", "Beach", 0).unwrap();
         l.album_add("a", &[[3; 32], [4; 32]]).unwrap();
         l.album_remove("a", &[[4; 32]]).unwrap();
@@ -263,12 +378,12 @@ mod tests {
         assert!(l.set_trash_days(0).is_err());
         l.set_trash_days(7).unwrap();
         assert!(l.purge(1000 + 6 * DAY, false).is_empty());
-        assert_eq!(l.purge(1000 + 7 * DAY, false), [[3; 32]]);
+        assert_eq!(l.purge(1000 + 7 * DAY, false).iter().map(|i| i.id).collect::<Vec<_>>(), [[3; 32]]);
         assert!(l.albums["a"].items.is_empty());
         l.trash(&[4; 32], 5).unwrap();
         l.restore(&[4; 32]).unwrap();
         l.trash(&[1; 32], 5).unwrap();
-        assert_eq!(l.purge(6, true), [[1; 32]], "emptying Trash takes it at once");
+        assert_eq!(l.purge(6, true).len(), 1, "emptying Trash takes it at once");
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<Library>(&json).unwrap(), l);
     }

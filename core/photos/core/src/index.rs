@@ -2,7 +2,6 @@
 //! one shard a month, newest first, and a summary of the months, loaded
 //! first. A screen of thumbnails needs only its months' shards, and a month
 //! changed is the only shard written again.
-use crate::fingerprint::Fingerprint;
 
 pub const ENTRY: usize = 64;
 const SUMMARY_MAGIC: &[u8; 4] = b"CPS1";
@@ -27,10 +26,10 @@ pub const SCREENSHOT: u8 = 2;
 pub const HAS_PLACE: u8 = 4;
 pub const EDITED: u8 = 8;
 
-/// One photo or video on the timeline.
+/// One photo or video on the timeline, by its entry's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
-    pub fp: Fingerprint,
+    pub id: [u8; 32],
     // when it was taken, seconds since 1970 UTC, and the offset of where
     pub taken: i64,
     pub offset_minutes: i16,
@@ -52,10 +51,10 @@ impl Entry {
     }
     // newest first; equal times by fingerprint, so every device orders alike
     fn order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
-        b.taken.cmp(&a.taken).then(a.fp.cmp(&b.fp))
+        b.taken.cmp(&a.taken).then(a.id.cmp(&b.id))
     }
     fn write(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.fp);
+        out.extend_from_slice(&self.id);
         out.extend_from_slice(&self.taken.to_be_bytes());
         out.extend_from_slice(&self.bytes.to_be_bytes());
         out.extend_from_slice(&self.width.to_be_bytes());
@@ -69,7 +68,7 @@ impl Entry {
         let n8 = |i: usize| b.get(i..i + 8).and_then(|x| x.try_into().ok());
         let n4 = |i: usize| b.get(i..i + 4).and_then(|x| x.try_into().ok());
         Some(Entry {
-            fp: b.get(..32)?.try_into().ok()?,
+            id: b.get(..32)?.try_into().ok()?,
             taken: i64::from_be_bytes(n8(32)?),
             bytes: u64::from_be_bytes(n8(40)?),
             width: u32::from_be_bytes(n4(48)?),
@@ -159,7 +158,7 @@ mod tests {
     use super::*;
 
     fn e(i: u8, taken: i64) -> Entry {
-        Entry { fp: [i; 32], taken, offset_minutes: -300, bytes: 1000 + u64::from(i), width: 4000, height: 3000,
+        Entry { id: [i; 32], taken, offset_minutes: -300, bytes: 1000 + u64::from(i), width: 4000, height: 3000,
             media: Media::Photo, flags: FAVOURITE, duration_ms: 0 }
     }
 
@@ -175,7 +174,7 @@ mod tests {
         let months = read_summary(&summary).unwrap();
         assert_eq!(months.iter().map(|m| (m.month, m.count)).collect::<Vec<_>>(), [(202612, 2), (202611, 1), (202609, 1)]);
         let dec = read_shard(&shards[0].1).unwrap();
-        assert_eq!(dec.iter().map(|x| x.fp[0]).collect::<Vec<_>>(), [2, 4]);
+        assert_eq!(dec.iter().map(|x| x.id[0]).collect::<Vec<_>>(), [2, 4]);
         assert_eq!(dec[0], all[1]);
         assert_eq!(months[0].hash, *blake3::hash(&shards[0].1).as_bytes());
     }
@@ -193,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_hundred_thousand_photos_index_in_a_few_megabytes() {
-        let all: Vec<Entry> = (0..100_000u32).map(|i| Entry { fp: *blake3::hash(&i.to_be_bytes()).as_bytes(),
+        let all: Vec<Entry> = (0..100_000u32).map(|i| Entry { id: *blake3::hash(&i.to_be_bytes()).as_bytes(),
             taken: 1_500_000_000 + i64::from(i) * 3_000, ..e(0, 0) }).collect();
         let (summary, shards) = build(&all);
         assert!(summary.len() < 8 * 1024, "the summary loads first: {} bytes", summary.len());
