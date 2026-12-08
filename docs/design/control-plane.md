@@ -262,8 +262,8 @@ need a separate repository contribution and design; it is not assumed here.
 
 These are implementation constraints, not a universal replica policy:
 
-- Storage runs on contributing boxes; its own layer already places and
-  repairs encrypted pieces. Starting another process does not create a
+- Storage runs on every box and is not placed (David, 2026-12-07): its
+  own layer already places and repairs encrypted pieces. Starting another process does not create a
   durable replacement for missing pieces ([storage.md](storage.md)).
 - Public Git serves local repository copies and a local index. A new process
   is not a ready replica until it has the required data and valid signed

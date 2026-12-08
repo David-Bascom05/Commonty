@@ -142,7 +142,7 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
     join(&w, &mut engine.fleet, 52, &signer);
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &signer).unwrap();
     assert_eq!(engine.fleet.boxes[&hexkey(50)].lifecycle, Lifecycle::Active, "not banned yet");
     // the stored tag alone says nothing: only the controller's key makes it,
     // and one owner's two boxes carry unrelated tags
@@ -152,7 +152,7 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &signer).unwrap();
     for b in [50, 52] {
         assert_eq!(engine.fleet.boxes[&hexkey(b)].lifecycle, Lifecycle::Removed);
         assert!(!engine.fleet.participating(&hexkey(b)));
@@ -206,7 +206,7 @@ fn boxes_after(change: impl Fn(&World)) -> Lifecycle {
     change(&w);
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &signer).unwrap();
     engine.fleet.boxes[&hexkey(50)].lifecycle
 }
 
@@ -381,7 +381,7 @@ fn a_box_that_leaves_loses_its_tunnel_and_its_name() {
     w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &signer).unwrap();
     let (t, r) = stale(&engine);
     // the ban took all of ravi's boxes (80 and 83 too)
     assert_eq!(t, vec!["t80", "t81", "t82", "t83", "ghost"]);
@@ -564,7 +564,7 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
     // and the old ownership's mailbox goes at the next forgetting
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
-    engine.accounts_changed(&st, count, now(), now() + 600, &signer).unwrap();
+    engine.accounts_changed(&hex::encode(w.fleet), &st, count, now(), now() + 600, &signer).unwrap();
     let nonce_owner = key(60 + 95);
     let _ = own(&mut engine, &signer, &nonce_owner, "job-status", serde_json::to_string(&hexkey(95)).unwrap(), &w);
     engine.reconcile(now()).unwrap();

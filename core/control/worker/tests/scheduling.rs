@@ -63,6 +63,7 @@ fn contract(id: u64) -> ServiceContract {
         state_format: 1,
         compatible_state: vec![1],
         required_features: vec!["sandbox-no-network-v1".into()],
+        requirements: vec![],
     }
 }
 fn setup() -> (Engine, Config) {
@@ -110,7 +111,7 @@ fn setup() -> (Engine, Config) {
                 lifecycle: Lifecycle::Active,
                 sequence: 0,
                 seen: 100,
-                admission_backoff: 0,
+                admission_backoff: 0, observed: Default::default(),
             },
         );
     }
@@ -186,6 +187,7 @@ fn submit(e: &mut Engine, c: &Config, id: u8, now: u64) -> JobSubmission {
         effect: EffectClass::Pure,
         account: acc().2.clone(),
         minutes: 10,
+        needs: vec![],
     };
     let r = request(c, &nonce, "submit", serde_json::to_string(&s).unwrap(), now);
     e.client(c, &r, accounts(), "home", now, &key(1)).unwrap();
@@ -400,6 +402,7 @@ fn named_uncertainty_blocks_reuse_without_recipient_release() {
             units: 1,
             box_id: None,
             receiver: Some("license-authority".into()),
+            observed: false,
         },
     );
     let s = submit(&mut e, &c, 34, 100); // Reserve using the exact production ledger after the ordinary job exists.
@@ -470,6 +473,7 @@ fn lost_unknown_effect_is_held_even_with_an_available_box() {
         effect: EffectClass::Unknown,
         account: acc().2.clone(),
         minutes: 10,
+        needs: vec![],
     };
     let req = request(
         &c,
@@ -546,6 +550,7 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
         effect: EffectClass::Fenced,
         account: acc().2.clone(),
         minutes: 10,
+        needs: vec![],
     };
     e.client(
         &c,
@@ -880,6 +885,7 @@ fn job_image_and_architecture_narrow_placement_without_becoming_exclusive_resour
         effect: EffectClass::Pure,
         account: acc().2.clone(),
         minutes: 10,
+        needs: vec![],
     };
     let r = request(
         &c,
@@ -977,7 +983,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
             lifecycle: Lifecycle::Active,
             sequence: 0,
             seen: 0,
-            admission_backoff: 0,
+            admission_backoff: 0, observed: Default::default(),
         },
         origins: BTreeMap::from([(1, format!("https://git-{name}.example.test"))]),
         release_box: String::new(),
@@ -1099,7 +1105,7 @@ fn pinned_fleet() -> (
             lifecycle: Lifecycle::Active,
             sequence: 0,
             seen: 0,
-            admission_backoff: 0,
+            admission_backoff: 0, observed: Default::default(),
         },
         origins: BTreeMap::new(),
         release_box: String::new(),
@@ -1284,4 +1290,178 @@ fn a_pinned_box_added_to_an_account_keeps_its_pinned_origins_and_others_get_one_
     let own = format!("https://{}", box_host(&public(11), "example.test").unwrap());
     register(&mut e, &d, own.clone(), 103).unwrap();
     assert_eq!(e.state.nodes[&1].origins[&1], own);
+}
+
+// The requirement model (control-plane.md, Requirement model): what a job or
+// a service needs of a box, met only by boxes that have it, devices and the
+// Windows slot reserved whole, entitlements an account's own.
+fn submit_needs(e: &mut Engine, c: &Config, id: u8, needs: Vec<Requirement>, now: u64) -> Result<JobSubmission, String> {
+    let nonce = challenge(e, c, now);
+    let mut needs = needs;
+    needs.sort();
+    let s = JobSubmission {
+        id: hash(id),
+        service: 4,
+        manifest: hash(20),
+        architecture: None,
+        capabilities: vec![],
+        requirements: resources(100),
+        effect: EffectClass::Pure,
+        account: acc().2.clone(),
+        minutes: 10,
+        needs,
+    };
+    let r = request(c, &nonce, "submit", serde_json::to_string(&s).unwrap(), now);
+    e.client(c, &r, accounts(), "home", now, &key(1))?;
+    Ok(s)
+}
+fn job_box(e: &Engine, id: u8) -> Option<u64> {
+    e.state.jobs[&hash(id)].assignment.map(|a| e.state.assignments[&a].box_id)
+}
+fn observe(e: &mut Engine, id: u64, o: Observed) {
+    e.state.observe(id, o).unwrap();
+}
+
+#[test]
+fn a_job_needing_kvm_or_a_gpu_goes_only_where_the_box_has_it_and_waits_saying_why() {
+    let (mut e, c) = setup();
+    submit_needs(&mut e, &c, 1, vec![Requirement::Capability("kvm".into())], 100).unwrap();
+    assert_eq!(job_box(&e, 1), None);
+    assert_eq!(e.state.jobs[&hash(1)].queued_reason, "needs kvm");
+    observe(&mut e, 3, Observed { kvm: true, ..Default::default() });
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 1), Some(3));
+    // the GPU vendor too
+    submit_needs(&mut e, &c, 2, vec![Requirement::Capability("gpu:nvidia".into())], 100).unwrap();
+    observe(&mut e, 2, Observed { gpus: vec!["amd".into()], ..Default::default() });
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 2), None);
+    observe(&mut e, 1, Observed { gpus: vec!["nvidia".into()], ..Default::default() });
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 2), Some(1));
+}
+
+#[test]
+fn observations_name_only_hardware_never_software_or_grants() {
+    // a box cannot report its way into software its release does not carry
+    let o = Observed { kvm: true, gpus: vec!["nvidia".into()], msdm: true, ..Default::default() };
+    assert!(o.capabilities().iter().all(|c| c == "kvm" || c == "windows-licence" || c.starts_with("gpu")));
+    assert!(Observed { gpus: vec!["ci-image:abc".into()], ..Default::default() }.validate().is_err());
+    assert!(Observed { android: vec!["serial".into()], ..Default::default() }.validate().is_err());
+    assert!(Observed { windows_edition: Some(Edition::Pro), ..Default::default() }.validate().is_err());
+    // and a service contract may not ask for a secret or an entitlement
+    let mut c = contract(1);
+    c.requirements = vec![Requirement::Credential(hash(5))];
+    assert!(c.validate().is_err());
+    c.requirements = vec![Requirement::Capability("kvm".into())];
+    c.validate().unwrap();
+}
+
+#[test]
+fn one_phone_runs_one_job_and_comes_free_on_its_boxs_stop() {
+    let (mut e, c) = setup();
+    let phone = hash(77);
+    observe(&mut e, 2, Observed { android: vec![phone.clone()], ..Default::default() });
+    submit_needs(&mut e, &c, 1, vec![Requirement::Device(DeviceKind::AndroidPhone)], 100).unwrap();
+    submit_needs(&mut e, &c, 2, vec![Requirement::Device(DeviceKind::AndroidPhone)], 100).unwrap();
+    assert_eq!(job_box(&e, 1), Some(2));
+    assert_eq!(job_box(&e, 2), None);
+    assert_eq!(e.state.jobs[&hash(2)].queued_reason, "needs an attached phone that is free");
+    let id = e.state.jobs[&hash(1)].assignment.unwrap();
+    let device = device_resource(&e.state.nodes[&2].key, &phone);
+    assert!(e.state.assignments[&id].resources.named.iter().any(|u| u.id == device));
+    // canceled and stopped by its box: the phone is free for the next job
+    e.state.cancel_job(&hash(1)).unwrap();
+    e.state.stopped(2, 1, id).unwrap();
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 2), Some(2));
+    // unplugged while held, it stays held; once free it goes
+    observe(&mut e, 2, Observed::default());
+    assert!(e.state.resources.contains_key(&device));
+}
+
+#[test]
+fn windows_needs_the_accounts_licence_the_boxs_edition_and_its_one_slot() {
+    let (mut e, c) = setup();
+    // the member confirms a Pro licence
+    let nonce = challenge(&mut e, &c, 100);
+    let mut att = commonty_control_worker::entitlement::Attestation {
+        account: acc().2.clone(), kind: "windows".into(), edition: Edition::Pro, at: 100, device: public(3), signature: String::new(),
+    };
+    att.signature = hex::encode(key(3).sign(&att.bytes(&c.fleet)).to_bytes());
+    let a = serde_json::to_string(&att).unwrap();
+    let r = request(&c, &nonce, "entitlement", a, 100);
+    let reference: String = serde_json::from_str(&e.client(&c, &r, accounts(), "home", 100, &key(1)).unwrap().payload).unwrap();
+    let win = vec![Requirement::Entitlement(reference.clone())];
+    // a reference that is not the account's is refused at submission
+    assert!(submit_needs(&mut e, &c, 9, vec![Requirement::Entitlement(hash(9))], 100).is_err());
+    submit_needs(&mut e, &c, 1, win.clone(), 100).unwrap();
+    assert_eq!(e.state.jobs[&hash(1)].queued_reason, "needs a box with its own Windows licence");
+    // a licensed box whose edition is not known yet, then an Enterprise one
+    observe(&mut e, 1, Observed { msdm: true, ..Default::default() });
+    observe(&mut e, 2, Observed { msdm: true, windows_edition: Some(Edition::Enterprise), ..Default::default() });
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 1), None);
+    // box 3: Pro, as the member's
+    observe(&mut e, 3, Observed { msdm: true, windows_edition: Some(Edition::Pro), ..Default::default() });
+    e.reconcile(100).unwrap();
+    assert_eq!(job_box(&e, 1), Some(3));
+    // a second Windows job waits for box 3's one slot
+    submit_needs(&mut e, &c, 2, win, 100).unwrap();
+    assert_eq!(job_box(&e, 2), None);
+    assert_eq!(e.state.jobs[&hash(2)].queued_reason, "the box's one Windows slot is in use");
+}
+
+#[test]
+fn a_service_with_a_requirement_is_placed_only_on_boxes_meeting_it() {
+    let (mut e, _) = setup();
+    e.state.assignments.clear();
+    let s = e.state.services.get_mut(&1).unwrap();
+    s.contract.requirements = vec![Requirement::Capability("kvm".into())];
+    e.reconcile(100).unwrap();
+    assert!(e.state.assignments.values().all(|a| a.service != 1));
+    assert!(e.state.queued[&1].contains("needs kvm"), "{}", e.state.queued[&1]);
+    observe(&mut e, 2, Observed { kvm: true, ..Default::default() });
+    e.reconcile(100).unwrap();
+    let on: Vec<u64> = e.state.assignments.values().filter(|a| a.service == 1 && a.desired).map(|a| a.box_id).collect();
+    assert_eq!(on, vec![2]);
+}
+
+
+// A job cannot reach another member's phone (or a box's Windows slot) by
+// naming its resource: observed resources come only from typed needs, and a
+// named resource needs its grant.
+#[test]
+fn naming_another_members_phone_gets_no_placement() {
+    let (mut e, c) = setup();
+    let phone = hash(78);
+    observe(&mut e, 2, Observed { android: vec![phone.clone()], ..Default::default() });
+    let device = device_resource(&e.state.nodes[&2].key, &phone);
+    let named = |grant: Option<String>| {
+        let mut r = resources(100);
+        r.named = vec![ResourceUse { id: device.clone(), units: 1, grant }];
+        r
+    };
+    for (id, grant) in [(1u8, None), (2u8, Some(hash(66)))] {
+        let nonce = challenge(&mut e, &c, 100);
+        let s = JobSubmission {
+            id: hash(id), service: 4, manifest: hash(20), architecture: None, capabilities: vec![],
+            requirements: named(grant), effect: EffectClass::Pure, account: acc().2.clone(), minutes: 10, needs: vec![],
+        };
+        let r = request(&c, &nonce, "submit", serde_json::to_string(&s).unwrap(), 100);
+        assert!(e.client(&c, &r, accounts(), "home", 100, &key(1)).is_err());
+        assert!(!e.state.jobs.contains_key(&hash(id)));
+    }
+    // and a job already queued with a forged grant is never placed on it
+    let s = JobSubmission {
+        id: hash(3), service: 4, manifest: hash(20), architecture: None, capabilities: vec![],
+        requirements: named(Some(hash(66))), effect: EffectClass::Pure, account: acc().2.clone(), minutes: 10, needs: vec![],
+    };
+    let scope = commonty_control_worker::scheduler::JobScope {
+        submission: s.scope_digest().unwrap(), targets: e.state.nodes.values().map(|n| (n.id, n.epoch)).collect(),
+        target_grants: Default::default(), expires: 1000, resource_targets: Default::default(), budget_minutes: 10,
+        grants: vec![], effect: EffectClass::Pure, result_key: public(3), account: acc().2.clone(),
+    };
+    assert!(e.state.admit_job(s, scope, 100).is_err());
+    assert!(e.state.assignments.values().all(|a| a.resources.named.iter().all(|u| u.id != device)));
 }

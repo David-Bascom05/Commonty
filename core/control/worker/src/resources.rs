@@ -171,6 +171,7 @@ impl Catalog {
                 effect: assignment.effect,
                 account: String::new(),
                 minutes: assignment.budget_minutes,
+                needs: vec![],
             },
             &assignment.contract,
             node,

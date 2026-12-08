@@ -385,6 +385,10 @@ pub fn report(
         acknowledged_events: journal.events.clone(),
         pressure,
         emergency,
+        observed: Some(crate::observe::observe(
+            Path::new("/"),
+            &hex::encode(key.verifying_key().to_bytes()),
+        )),
     };
     let req = Envelope {
         fleet: config.fleet.clone(),

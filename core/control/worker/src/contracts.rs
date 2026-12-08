@@ -46,6 +46,10 @@ pub struct NamedResource {
     /// An externally revocable resource is released only after its recipient
     /// durably fences it. Physical devices otherwise remain uncertain on loss.
     pub receiver: Option<String>,
+    /// made from what the box reports (an attached phone, its Windows
+    /// slot), not by an admin: it comes and goes with the observation
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub observed: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +89,10 @@ pub struct ServiceContract {
     pub state_format: u64,
     pub compatible_state: Vec<u64>,
     pub required_features: Vec<String>,
+    /// what the service needs of a box beyond CPU, memory and disk:
+    /// capabilities and devices only (placement never grants a secret)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<crate::protocol::Requirement>,
 }
 impl ServiceContract {
     pub fn validate(&self) -> Result<(), String> {
@@ -104,6 +112,7 @@ impl ServiceContract {
                 .architectures
                 .iter()
                 .any(|a| !matches!(a.as_str(), "x86_64" | "aarch64"))
+            || !crate::protocol::requirements_valid(&self.requirements, true)
             || self.capabilities.len() > MAX_ITEMS
             || self.dependencies.len() > MAX_ITEMS
             || self.compatible_state.len() > MAX_ITEMS
