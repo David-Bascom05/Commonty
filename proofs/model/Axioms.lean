@@ -459,3 +459,25 @@ import Fleet
 #print axioms Control.unknown_charges_full
 #print axioms Control.unused_charges_zero
 #print axioms Control.partial_conserved
+
+#print axioms Control.Placement.admitted_order_is_a_current_admins
+#print axioms Control.Placement.no_names_log_no_order
+#print axioms Control.Placement.no_replay
+#print axioms Control.Placement.floors_never_decrease
+#print axioms Control.Placement.owner_needs_current_standing
+#print axioms Control.Placement.owner_key_alone_is_not_enough
+#print axioms Control.Placement.owner_fails_closed
+#print axioms Control.Placement.placed_uses_are_granted_or_own
+#print axioms Control.Placement.named_observed_without_grant_is_refused
+#print axioms Control.Placement.submitted_use_is_not_own
+#print axioms Control.Placement.placed_meets_every_need
+#print axioms Control.Placement.device_never_overcommitted
+#print axioms Control.Placement.windows_needs_a_known_edition_no_higher
+#print axioms Control.Placement.removed_device_attestation_does_not_count
+#print axioms Control.Placement.placement_stays_on_distinct_boxes
+#print axioms Control.Placement.one_box_is_reported_reduced
+#print axioms Control.Placement.keep_sound
+#print axioms Control.Placement.ack_sound
+#print axioms Control.Placement.ack_idempotent
+#print axioms Control.Placement.dropped_message_is_kept_twice
+#print axioms Control.Placement.index_once

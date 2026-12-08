@@ -111,7 +111,7 @@ fn setup() -> (Engine, Config) {
                 lifecycle: Lifecycle::Active,
                 sequence: 0,
                 seen: 100,
-                admission_backoff: 0, observed: Default::default(),
+                admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
             },
         );
     }
@@ -983,7 +983,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
             lifecycle: Lifecycle::Active,
             sequence: 0,
             seen: 0,
-            admission_backoff: 0, observed: Default::default(),
+            admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         },
         origins: BTreeMap::from([(1, format!("https://git-{name}.example.test"))]),
         release_box: String::new(),
@@ -1105,7 +1105,7 @@ fn pinned_fleet() -> (
             lifecycle: Lifecycle::Active,
             sequence: 0,
             seen: 0,
-            admission_backoff: 0, observed: Default::default(),
+            admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         },
         origins: BTreeMap::new(),
         release_box: String::new(),
@@ -1525,4 +1525,237 @@ fn with_one_box_mail_runs_once_and_says_so() {
     e.reconcile(100).unwrap();
     assert_eq!(mail_on(&e), vec![1]);
     assert!(e.state.queued[&3].starts_with("reduced redundancy: 1 of 2 instances"), "{}", e.state.queued[&3]);
+}
+
+// ---- Checks required before relying on it (control-plane.md): hostile
+// boxes, partitions, outages, replacement, storms and budgets ----
+
+fn envelope(c: &Config, sender: u64, signer: u8, sequence: u64, now: u64, report: &commonty_control_worker::engine::Report) -> commonty_control_worker::wire::Envelope {
+    commonty_control_worker::wire::Envelope {
+        fleet: c.fleet.clone(),
+        audience: "control-v2".into(),
+        sender,
+        epoch: 1,
+        sequence,
+        expires: now + 90,
+        operation: "report-v2".into(),
+        payload: serde_json::to_string(report).unwrap(),
+        signature: String::new(),
+    }
+    .sign(&key(signer))
+    .unwrap()
+}
+fn quiet() -> commonty_control_worker::engine::Report {
+    commonty_control_worker::engine::Report::default()
+}
+
+#[test]
+fn a_box_flooding_reports_is_refused_for_the_minute_and_no_other_is_slowed() {
+    let (mut e, c) = setup();
+    let t = 600;
+    for n in 1..=commonty_control_worker::engine::REPORTS_PER_MINUTE {
+        e.report(&c, &envelope(&c, 1, 11, n, t, &quiet()), t, &key(1)).unwrap();
+    }
+    let over = e.report(&c, &envelope(&c, 1, 11, 100, t, &quiet()), t, &key(1)).unwrap_err();
+    assert!(over.starts_with("refused 429 report-budget"), "{over}");
+    // box 2 is untouched, and box 1 is heard again the next minute
+    e.report(&c, &envelope(&c, 2, 12, 1, t, &quiet()), t, &key(1)).unwrap();
+    e.report(&c, &envelope(&c, 1, 11, 101, t + 60, &quiet()), t + 60, &key(1)).unwrap();
+}
+
+#[test]
+fn reports_replayed_altered_or_sent_as_another_box_are_refused() {
+    let (mut e, c) = setup();
+    let first = envelope(&c, 1, 11, 5, 100, &quiet());
+    let reply = e.report(&c, &first, 100, &key(1)).unwrap();
+    // the same bytes again: the recorded reply, nothing new
+    let generation = e.state.generation;
+    assert_eq!(e.report(&c, &first, 100, &key(1)).unwrap(), reply);
+    assert_eq!(e.state.generation, generation);
+    // an older or equal sequence with other content: refused (command replay)
+    let mut other = quiet();
+    other.pressure = true;
+    assert!(e.report(&c, &envelope(&c, 1, 11, 5, 100, &other), 100, &key(1)).is_err());
+    assert!(e.report(&c, &envelope(&c, 1, 11, 4, 100, &other), 100, &key(1)).is_err());
+    // altered after signing (response tampering on the way): refused
+    let mut altered = envelope(&c, 1, 11, 6, 100, &quiet());
+    altered.payload = serde_json::to_string(&other).unwrap();
+    assert!(e.report(&c, &altered, 100, &key(1)).is_err());
+    // box 1's key (copied credential) speaking as box 2: refused
+    assert!(e.report(&c, &envelope(&c, 2, 11, 1, 100, &quiet()), 100, &key(1)).is_err());
+    // another incarnation, or another fleet: refused
+    let mut old = envelope(&c, 1, 11, 7, 100, &quiet());
+    old.epoch = 0;
+    let old = old.sign(&key(11)).unwrap();
+    assert!(e.report(&c, &old, 100, &key(1)).is_err());
+    let mut foreign = envelope(&c, 1, 11, 8, 100, &quiet());
+    foreign.fleet = hash(56);
+    let foreign = foreign.sign(&key(11)).unwrap();
+    assert!(e.report(&c, &foreign, 100, &key(1)).is_err());
+    // and no pressure from any of these was taken
+    assert_eq!(e.state.nodes[&1].admission_backoff, 0);
+}
+
+#[test]
+fn a_box_claiming_others_work_or_results_gains_nothing() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 1, 100);
+    let id = e.state.jobs[&hash(1)].assignment.unwrap();
+    let owner = e.state.assignments[&id].box_id;
+    let liar = if owner == 1 { 2 } else { 1 };
+    // claims to run another box's assignment (false health): refused
+    let mut r = quiet();
+    r.applied = vec![id];
+    assert!(e.report(&c, &envelope(&c, liar, liar as u8 + 10, 1, 100, &r), 100, &key(1)).is_err());
+    assert!(!e.state.assignments[&id].applied);
+    // submits a result for it (false result): refused, nothing kept
+    let job = e.state.assignments[&id].job.clone().unwrap();
+    let mut r = quiet();
+    r.candidates = vec![AttemptResult {
+        job: job.job.clone(), assignment: id, attempt: job.attempt, generation: job.generation,
+        result: hash(1), artifacts: hash(2), verification: vec![], effect_outcome: EffectOutcome::KnownSucceeded,
+    }];
+    assert!(e.report(&c, &envelope(&c, liar, liar as u8 + 10, 2, 100, &r), 100, &key(1)).is_err());
+    assert!(e.state.jobs[&hash(1)].candidate.is_none());
+    // claims capabilities its signed release does not name: observations
+    // give only fixed hardware names, never software or a trusted label
+    let mut r = quiet();
+    r.observed = Some(Observed { gpus: vec!["trusted".into()], ..Default::default() });
+    assert!(e.report(&c, &envelope(&c, liar, liar as u8 + 10, 3, 100, &r), 100, &key(1)).is_err());
+}
+
+#[test]
+fn fleet_wide_silence_replaces_nothing_and_one_silent_box_is_replaced() {
+    let (mut e, _) = setup();
+    e.reconcile(100).unwrap();
+    let before: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
+    assert_eq!(before.len(), 2);
+    // every box silent (a controller outage, a partition from Cloudflare):
+    // nothing is replaced, nothing is stopped
+    e.reconcile(1000).unwrap();
+    let during: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
+    assert_eq!(during, before);
+    // they come back; then one alone goes silent past the window: replaced
+    for n in e.state.nodes.values_mut() {
+        n.seen = 1200;
+    }
+    e.reconcile(1200).unwrap();
+    let lost = before[0];
+    for n in e.state.nodes.values_mut() {
+        n.seen = if n.id == lost { 1200 } else { 1500 };
+    }
+    e.reconcile(1500).unwrap();
+    let after: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
+    assert_eq!(after.len(), 2);
+    assert!(!after.contains(&lost));
+}
+
+#[test]
+fn a_box_back_after_its_work_was_replaced_is_told_to_stop_it() {
+    let (mut e, c) = setup();
+    e.reconcile(100).unwrap();
+    let old = e.state.assignments.values().find(|a| a.desired && a.service == 1).unwrap().clone();
+    for n in e.state.nodes.values_mut() {
+        n.seen = if n.id == old.box_id { 1 } else { 400 };
+    }
+    e.reconcile(400).unwrap();
+    assert!(!e.state.assignments[&old.id].desired);
+    // it returns, still claiming the old instance (a stale plan it kept)
+    let mut r = quiet();
+    r.applied = vec![old.id];
+    let reply = e.report(&c, &envelope(&c, old.box_id, old.box_id as u8 + 10, 1, 401, &r), 401, &key(1)).unwrap();
+    let plan: commonty_control_worker::engine::BoxPlan = serde_json::from_str(&reply.payload).unwrap();
+    assert!(plan.stops.contains(&old.id));
+    // never more instances than wanted, whatever it claims
+    e.reconcile(401).unwrap();
+    assert_eq!(e.state.assignments.values().filter(|a| a.desired && a.service == 1).count(), 2);
+}
+
+#[test]
+fn with_the_names_log_away_running_work_stays_and_nothing_new_is_placed() {
+    let (mut e, c) = setup();
+    submit(&mut e, &c, 1, 100);
+    let running = e.state.jobs[&hash(1)].assignment.unwrap();
+    // the authority window lapses (the users Worker unreachable)
+    e.state.authority_until = 150;
+    e.state.services.get_mut(&1).unwrap().desired = 3;
+    e.reconcile(200).unwrap();
+    assert!(e.state.assignments[&running].desired);
+    assert_eq!(e.state.assignments.values().filter(|a| a.desired && a.service == 1).count(), 2);
+}
+
+#[test]
+fn a_reconnect_storm_of_many_boxes_stays_inside_the_controllers_budget() {
+    let (mut e, c) = setup();
+    for id in 4..=200u64 {
+        let mut n = e.state.nodes[&1].clone();
+        n.id = id;
+        n.key = public((id % 200) as u8 + 30);
+        n.home = format!("home{id}");
+        e.state.nodes.insert(id, n);
+    }
+    e.reconcile(100).unwrap();
+    // every box reconnects at once with a full report
+    let start = std::time::Instant::now();
+    for id in 1..=200u64 {
+        let signer = if id <= 3 { id as u8 + 10 } else { (id % 200) as u8 + 30 };
+        if e.state.nodes[&id].key != public(signer) {
+            continue;
+        }
+        e.report(&c, &envelope(&c, id, signer, 1, 100, &quiet()), 100, &key(1)).unwrap();
+    }
+    let each = start.elapsed() / 200;
+    // a Durable Object request gets 30 s of CPU; a storm of 200 reports
+    // must not come near it even in a debug build
+    assert!(each < std::time::Duration::from_millis(150), "{each:?} a report");
+    // an unchanged report afterwards is a heartbeat: it writes nothing
+    let a = e.state.assignments.values().filter(|a| a.box_id == 1 && a.desired).map(|a| a.id).collect::<Vec<_>>();
+    for id in &a {
+        e.state.assignments.get_mut(id).unwrap().applied = true;
+    }
+    for ev in e.state.outbox.iter_mut() {
+        ev.acknowledged = true;
+    }
+    let mut r = quiet();
+    r.applied = a;
+    assert!(e.heartbeat_only(1, &serde_json::to_string(&r).unwrap()));
+}
+
+// The hosting budget (docs/internal/control-plane.md, Budget): an alarm over
+// an idle fleet whose boxes sit on live sockets writes the manifest and no
+// box record; written rows do not grow with the fleet.
+#[test]
+fn an_idle_alarm_writes_no_box_record() {
+    let (mut e, _) = setup();
+    for id in 4..=100u64 {
+        let mut n = e.state.nodes[&1].clone();
+        n.id = id;
+        n.key = public(id as u8 + 30);
+        e.state.nodes.insert(id, n);
+    }
+    e.reconcile(100).unwrap();
+    let mut store = Memory::default();
+    durable::save(&mut store, &e).unwrap();
+    let stored = durable::load(&store).unwrap().unwrap();
+    // thirty seconds on: every socket's attachment says seen now
+    let mut next = durable::load(&store).unwrap().unwrap();
+    for n in next.state.nodes.values_mut() {
+        n.seen = 130;
+        n.sequence += 1;
+    }
+    next.reconcile(130).unwrap();
+    let live = next.state.nodes.keys().copied().collect();
+    next.keep_volatile(&stored, &live);
+    let before: std::collections::BTreeSet<String> = store.records.keys().cloned().collect();
+    durable::save(&mut store, &next).unwrap();
+    let new: Vec<_> = store.records.keys().filter(|k| !before.contains(*k)).collect();
+    assert!(new.len() <= 2, "{} new records for an idle alarm", new.len());
+    // without it, every box would be a new record
+    let mut wasteful = durable::load(&store).unwrap().unwrap();
+    for n in wasteful.state.nodes.values_mut() {
+        n.seen = 160;
+    }
+    let before: std::collections::BTreeSet<String> = store.records.keys().cloned().collect();
+    durable::save(&mut store, &wasteful).unwrap();
+    assert!(store.records.keys().filter(|k| !before.contains(*k)).count() >= 100);
 }

@@ -297,3 +297,41 @@ pub fn wall_minutes(start: u64, now: u64, reserved: u64) -> Option<u64> {
         Some(rounded.max(1).min(reserved))
     }
 }
+
+/// An admin order is taken only when the names log was read, its signer is a
+/// current admin there, the signing device still speaks for it, the order is
+/// fresh and signed for this exact action, and its sequence is above the
+/// admin's last: so it is taken once, and never with the log away.
+pub fn admin_admits(
+    log_read: bool,
+    current_admin: bool,
+    speaks: bool,
+    fresh: bool,
+    scope_matches: bool,
+    floor: u64,
+    sequence: u64,
+) -> bool {
+    log_read && current_admin && speaks && fresh && scope_matches && floor < sequence
+}
+
+/// An owner request is taken only with the per-box key's signature and a
+/// proof from a device that speaks for the owning account now, the account
+/// still allowed the action and the box's keyed tag its own; never with the
+/// names log away.
+pub fn owner_admits(
+    log_read: bool,
+    box_key_signed: bool,
+    proof_signed: bool,
+    speaks: bool,
+    allowed: bool,
+    tag_matches: bool,
+) -> bool {
+    log_read && box_key_signed && proof_signed && speaks && allowed && tag_matches
+}
+
+/// A placed use of a named resource is granted to the job, or is the box's
+/// own observed device or slot that placement added for a typed requirement
+/// (never an id the submitter named).
+pub fn use_allowed(granted: bool, observed: bool, on_this_box: bool, from_need: bool) -> bool {
+    granted || (observed && on_this_box && from_need)
+}

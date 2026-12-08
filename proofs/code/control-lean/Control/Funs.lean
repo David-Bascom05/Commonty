@@ -662,4 +662,66 @@ def wall_minutes
       let i2 ← lift (core.cmp.impls.OrdU64.min i1 reserved)
       ok (some i2)
 
+/-- [commonty_control_core::admin_admits]:
+    Source: 'core/control/core/src/lib.rs', lines 305:0-315:1
+    Visibility: public -/
+def admin_admits
+  (log_read : Bool) (current_admin : Bool) (speaks : Bool) (fresh : Bool)
+  (scope_matches : Bool) (floor : Std.U64) (sequence : Std.U64) :
+  Result Bool
+  := do
+  if log_read
+  then
+    if current_admin
+    then
+      if speaks
+      then
+        if fresh
+        then if scope_matches
+             then ok (floor < sequence)
+             else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_control_core::owner_admits]:
+    Source: 'core/control/core/src/lib.rs', lines 321:0-330:1
+    Visibility: public -/
+def owner_admits
+  (log_read : Bool) (box_key_signed : Bool) (proof_signed : Bool)
+  (speaks : Bool) (allowed : Bool) (tag_matches : Bool) :
+  Result Bool
+  := do
+  if log_read
+  then
+    if box_key_signed
+    then
+      if proof_signed
+      then
+        if speaks
+        then if allowed
+             then ok tag_matches
+             else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [commonty_control_core::use_allowed]:
+    Source: 'core/control/core/src/lib.rs', lines 335:0-337:1
+    Visibility: public -/
+def use_allowed
+  (granted : Bool) (observed : Bool) (on_this_box : Bool) (from_need : Bool) :
+  Result Bool
+  := do
+  if granted
+  then ok true
+  else
+    if observed
+    then if on_this_box
+         then ok from_need
+         else ok false
+    else ok false
+
 end ControlCore

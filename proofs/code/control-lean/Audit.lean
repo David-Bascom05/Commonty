@@ -24,3 +24,8 @@ import ControlProofs
 #print axioms ControlCore.pair_claim
 #print axioms ControlCore.replica_bounds
 #print axioms ControlCore.charge_bounds
+#print axioms ControlCore.admin_gate
+#print axioms ControlCore.admin_once
+#print axioms ControlCore.admin_replay_refused
+#print axioms ControlCore.owner_gate
+#print axioms ControlCore.use_gate

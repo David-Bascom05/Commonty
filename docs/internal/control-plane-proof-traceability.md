@@ -19,10 +19,13 @@ not a replacement of source verification by a similar model.
 | `live_grant` | named grant/lifecycle fresh-placement gates | expired, revoked or differently scoped authority cannot pass |
 | `pair_claim` | joining `Registry::claim` | a box joins only by its own unexpired, unclaimed code, claimed by a device of a member allowed to take part |
 | `charge_bounds` | quota `terminal_minutes` | clock rollback and zero reservations fail; successful terminal charge is between one minute and the admitted ceiling |
+| `admin_gate`, `admin_once`, `admin_replay_refused` | `admin.rs` `Engine::admin` | an admin order is taken only with the names log read, a current admin, a speaking device with grant power, a fresh order for this action and a sequence above the admin's floor; the same or an older order is refused |
+| `owner_gate` | `owner.rs` `Engine::owner_check` | an owner request needs the per-box key, a proof signed for this request by a device that speaks for the account now, the account's standing and its own tag; refused with the names log away |
+| `use_gate` | scheduler `fits` | a placed use of a named resource is granted to the job, or the box's own observed device or slot added for a typed requirement |
 
 The preexisting extracted reservation, generation, eligibility, retry,
 first-result acceptance, replay, incident and timeout theorems remain intact.
-The standalone extracted audit now contains 25 headline theorems. Every one
+The standalone extracted audit now contains 30 headline theorems. Every one
 was compiled against Lean 4.36.0; its exact `#print axioms` output contains
 only `propext`, `Classical.choice` and/or `Quot.sound`.
 
@@ -54,3 +57,15 @@ copies; external effects require the destination's fencing/idempotency, while
 unknown outcomes remain held. Durable commit-before-reply and external
 recipient correctness are explicit IO assumptions tested by crash scenarios,
 not axioms inserted into the proofs.
+
+`proofs/model/Control/Placement.lean` (2026-12-07) models the same gates over
+whole schedules: floors never decrease and no order is taken twice, owner
+standing is needed at every request, placed uses are granted or the box's
+own and never a submitter-named observed resource, every need is met,
+devices are never overcommitted, Windows needs a checked attestation and a
+known edition no higher, replicated instances stay on distinct boxes, a
+reduced redundancy is reported, and a mail message leaves the hold only once
+two distinct boxes keep it, acknowledgements are idempotent and the member's
+index takes each id once. The Worker calls the extracted gates
+(`commonty_control_core::{admin_admits, owner_admits, use_allowed}`);
+signature checks, the names log replay and SQLite remain IO assumptions.
