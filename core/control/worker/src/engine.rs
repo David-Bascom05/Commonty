@@ -173,10 +173,14 @@ impl Engine {
         now: u64,
         signer: &SigningKey,
     ) -> Result<Envelope, String> {
+        // never below a thousand a second of the clock: a box takes only a
+        // sequence above the last it took, and a state that went back (a
+        // lost update) must not reissue ones it already gave out
         self.replies = self
             .replies
             .checked_add(1)
-            .ok_or("reply sequence exhausted")?;
+            .ok_or("reply sequence exhausted")?
+            .max(now.saturating_mul(1000));
         Envelope {
             fleet: config.fleet.clone(),
             audience,
@@ -481,6 +485,7 @@ impl Engine {
                             .ok_or("no such box of yours")?;
                         let node = engine.state.nodes.values().find(|n| n.key == box_key);
                         serde_json::to_string(&serde_json::json!({
+                            "name": node.map(|n| n.name.clone()),
                             "lifecycle": joined.lifecycle,
                             "joined_at": joined.joined_at,
                             "seen": node.map_or(0, |n| n.seen),
@@ -633,9 +638,12 @@ impl Engine {
                         let account: String = serde_json::from_str(&req.payload).map_err(|_| crate::admin::refuse(400, "bad-request", "account encoding"))?;
                         engine.fleet_owner_check(accounts, &account, &req.subject, now)?;
                         let unowned: Vec<&String> = engine.pinned.iter().filter(|k| !engine.fleet.boxes.contains_key(*k)).collect();
+                        // each pinned box's name (home1), for the owner's own list of boxes
+                        let names: BTreeMap<&String, &String> = engine.state.nodes.values()
+                            .filter(|n| engine.pinned.contains(&n.key)).map(|n| (&n.key, &n.name)).collect();
                         let admin_keys: Vec<_> = engine.fleet.admin_keys.values()
                             .filter(|k| k.check(accounts, &fleet).is_ok()).cloned().collect();
-                        serde_json::to_string(&serde_json::json!({ "boxes": unowned, "admin_keys": admin_keys }))
+                        serde_json::to_string(&serde_json::json!({ "boxes": unowned, "names": names, "admin_keys": admin_keys }))
                             .map_err(|e| e.to_string())?
                     }
                     // the fleet owner's device claims a pinned box nobody owns
@@ -1499,6 +1507,25 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+impl Engine {
+    /// Whether the controller has work in hand or a box may be going, so its
+    /// alarm should come back soon: jobs waiting, unacknowledged plans,
+    /// assignments not yet applied, a box between suspect and lost, a
+    /// recovery window, or the names log's window nearly over. Otherwise the
+    /// alarm comes back in ten to fifteen minutes; requests, reports and a
+    /// socket closing bring it back sooner.
+    pub fn busy(&self, now: u64) -> bool {
+        self.state.jobs.values().any(|j| j.status == JobStatus::Queued)
+            || self.state.outbox.iter().any(|e| !e.acknowledged)
+            || self.state.assignments.values().any(|a| a.desired && !a.applied)
+            || self.state.nodes.values().any(|n| {
+                n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) >= 300 && now.saturating_sub(n.seen) <= 900
+            })
+            || self.state.recovery_until > now
+            || self.state.authority_until <= now.saturating_add(300)
     }
 }
 

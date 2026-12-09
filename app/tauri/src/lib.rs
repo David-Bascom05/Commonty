@@ -34,6 +34,7 @@ mod signin;
 mod frametest;
 mod headless;
 mod smoke;
+mod testexit;
 mod titlebar;
 #[cfg(any(desktop, target_os = "android"))]
 mod updater;
@@ -41,6 +42,7 @@ mod updater;
 mod android;
 mod walk;
 mod walk_org;
+mod walk_games;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -82,6 +84,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::org,
+        commands::games,
         commands::photos,
         commands::apps,
         commands::agent,
@@ -233,6 +236,15 @@ pub fn run() {
             agenttest::run(app.handle().clone());
             #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
+            // a push through this app: the window's pages of it read again
+            {
+                let handle = app.handle().clone();
+                commonty_git::app::on_moved(Box::new(move |repo: &str| {
+                    if let (Some(w), Ok(name)) = (handle.get_webview_window("main"), serde_json::to_string(repo)) {
+                        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-git-moved', {{ detail: {name} }}));"));
+                    }
+                }));
+            }
             // the phone keeps the app running while it is unlocked, and no longer
             #[cfg(target_os = "android")]
             {
@@ -257,9 +269,14 @@ pub fn run() {
                     }
                 });
             }
+            testexit::set(app.handle());
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
+                // an ending app takes no new work here (testexit.rs)
+                if testexit::stopping() {
+                    return;
+                }
                 let device = handle.state::<Device>();
                 device.tick();
                 // a sync every ten minutes or so while in front, and at

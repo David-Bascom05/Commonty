@@ -415,6 +415,14 @@ pub fn spec_tpm(spec: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+// A fleet box's routes: each address it signed (FleetBox addrs, already
+// held to arbiter::addr_ok), tried first, then the relay
+pub fn fleet_routes(addrs: &[String], relay: &str) -> Vec<Route> {
+    let mut routes: Vec<Route> = addrs.iter().cloned().map(Route::Direct).collect();
+    routes.push(Route::Relay(relay.trim_end_matches('/').to_string()));
+    routes
+}
+
 pub fn spec(key: &Key, routes: &[Route]) -> String {
     let join = |relay: bool| {
         routes

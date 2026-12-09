@@ -634,7 +634,7 @@ impl Device {
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
         let mut all = self.cfg.boxes.clone();
         if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key) {
+            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
                 Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
                 Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
             }

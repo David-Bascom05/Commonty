@@ -314,6 +314,24 @@ static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = s
 // a push to the repository went through this process: its kept card is old
 pub fn moved(owner: &crate::record::Key, repo: &str) {
     *PUSHES.lock().unwrap_or_else(|e| e.into_inner()).entry((*owner, commonty_git_core::name::repo_key(repo))).or_insert(0) += 1;
+    tell_moved(repo);
+}
+
+// the window told the repository moved (a push through another process
+// tells it too: the walk's stock git)
+pub fn tell_moved(repo: &str) {
+    if let Some(tell) = MOVED_TOLD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        tell(repo);
+    }
+}
+
+type Told = Box<dyn Fn(&str) + Send>;
+static MOVED_TOLD: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
+
+// who is told of a push through this process at once (the app's window,
+// whose kept pages of the repository are then read again)
+pub fn on_moved(tell: Told) {
+    *MOVED_TOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some(tell);
 }
 
 // What says the copy may be behind, without asking any box: this device's

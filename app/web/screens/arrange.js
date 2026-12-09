@@ -14,8 +14,9 @@ export function arrange(row, done) {
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const said = document.createElement("span");
   said.className = "said";
-  said.setAttribute("aria-live", "polite");
-  row.after(said);
+  said.ariaLive = "polite";
+  // inside the row, which is not in the page yet when this runs (no tile)
+  row.append(said);
 
   // the tiles moved, each sliding from where it was
   const flip = (change, skip) => {
@@ -132,7 +133,9 @@ export function arrange(row, done) {
       all[to].focus();
       return;
     }
-    flip(() => row.insertBefore(tile, step < 0 ? all[to] : all[to].nextSibling), null);
+    // the neighbour moves, not the tile: a focused element taken out of the
+    // page loses its focus
+    flip(() => row.insertBefore(all[to], step < 0 ? tile.nextSibling : tile), null);
     tile.focus();
     said.textContent = `${tile.dataset.name}, ${to + 1} of ${all.length}`;
     done(keys());

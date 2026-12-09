@@ -102,6 +102,27 @@ const ROUTES_SECONDS: u64 = 60;
 /// a removed box stops receiving traffic: docs/internal/control-plane.md)
 const ROUTES_GRACE: u64 = 600;
 
+/// The site with the controller away and nothing usable kept: the snapshot
+/// the Durable Object keeps in KV (fallback.rs), against the pins this
+/// deploy names
+async fn route_static(incoming: Request, env: &Env, service: u64) -> Result<Response> {
+    let now = Date::now().as_millis() / 1000;
+    let Some(deployment) = env.var("DEPLOYMENT").ok().and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok()) else {
+        return Response::error("no ready service endpoint", 503);
+    };
+    let snapshot = match env.kv("ROUTES") {
+        Ok(kv) => kv.get(crate::fallback::KEY).json::<crate::fallback::Snapshot>().await.ok().flatten(),
+        Err(_) => None,
+    };
+    let Some(snapshot) = snapshot else {
+        return Response::error("no ready service endpoint", 503);
+    };
+    match crate::fallback::origins(&snapshot, &deployment, service, now) {
+        Ok((list, readiness)) => forward(incoming, list.into_iter().map(|o| (false, o)).collect(), readiness).await,
+        Err(why) => Response::error(why, 503),
+    }
+}
+
 async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Response> {
     let now = Date::now().as_millis() / 1000;
     let stale = ROUTES.with(|r| r.borrow().get(&service).is_none_or(|x| now >= x.until));
@@ -134,7 +155,10 @@ async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Re
                 let usable = ROUTES.with(|m| m.borrow().get(&service).is_some_and(|x| now < x.until.saturating_add(ROUTES_GRACE)));
                 if !usable {
                     ROUTES.with(|m| m.borrow_mut().remove(&service));
-                    return Response::error("no ready service endpoint", 503);
+                    // nothing kept: the admin's pinned boxes for this
+                    // service, as the deploy names them, each probed before
+                    // use, so the site survives any controller outage
+                    return route_static(incoming, env, service).await;
                 }
             }
         }
@@ -150,6 +174,12 @@ async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Re
         let turn = (Date::now().as_millis() as usize) % ready;
         candidates[..ready].rotate_left(turn);
     }
+    forward(incoming, candidates, readiness).await
+}
+
+/// One visit to the first of `candidates` that answers (a not-ready one is
+/// probed first); reads and heads move on past a failure, others do not
+async fn forward(mut incoming: Request, candidates: Vec<(bool, String)>, readiness: crate::contracts::Readiness) -> Result<Response> {
     let suffix = incoming.path().trim_start_matches('/').to_string();
     let method = incoming.method();
     let safe_retry = matches!(method, Method::Get | Method::Head);
@@ -224,6 +254,8 @@ impl SqlStore<'_> {
             None,
         )?;
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // the routes snapshot last written to KV (fallback.rs)
+        sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         Ok(())
     }
     fn gc(&self) -> Result<()> {
@@ -282,6 +314,12 @@ pub struct Controller {
     traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
     /// when joined boxes' tunnels were last checked against the fleet
     swept: std::cell::Cell<u64>,
+    /// the routes snapshot last written to KV (fallback.rs)
+    snapshot: std::cell::RefCell<Option<crate::fallback::Snapshot>>,
+    /// when unreferenced records were last collected
+    collected: std::cell::Cell<u64>,
+    /// when the names log was last read
+    accounts_read: std::cell::Cell<u64>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -340,7 +378,14 @@ impl Controller {
     fn save(&self, engine: &Engine) -> Result<()> {
         let mut store = SqlStore(&self.state);
         durable::save(&mut store, engine).map_err(fault)?;
-        store.gc()
+        // unreferenced records go once an hour, not on every save: the scan
+        // reads every row (the budget, docs/internal/control-plane.md)
+        let now = Date::now().as_millis() / 1000;
+        if now >= self.collected.get().saturating_add(3600) {
+            self.collected.set(now);
+            store.gc()?;
+        }
+        Ok(())
     }
     async fn report(&self, bytes: &[u8], attached: Option<(u64, u64)>) -> Result<Envelope> {
         if bytes.len() > MAX_WIRE {
@@ -372,11 +417,26 @@ impl Controller {
         self.save(&engine)?;
         Ok(reply)
     }
+    /// The alarm soon (30 s): after a request that may have left work
     async fn arm(&self) -> Result<()> {
-        self.state
-            .storage()
-            .set_alarm(std::time::Duration::from_secs(30))
-            .await
+        self.arm_in(30).await
+    }
+    /// The routes snapshot last written to KV, from this object's storage;
+    /// none after a restart without a record (then it is written once)
+    fn routes_written(&self) -> Option<crate::fallback::Snapshot> {
+        let rows = self.state.storage().sql().exec("SELECT value FROM routes_written WHERE id=1", None).ok()?;
+        let row = rows.to_array::<TextRow>().ok()?.into_iter().next()?;
+        serde_json::from_str(&row.value).ok()
+    }
+    /// The alarm in `seconds`, unless one is set sooner already
+    async fn arm_in(&self, seconds: u64) -> Result<()> {
+        let at = (Date::now().as_millis() as i64).saturating_add((seconds as i64).saturating_mul(1000));
+        if let Some(set) = self.state.storage().get_alarm().await? {
+            if set <= at && set > Date::now().as_millis() as i64 {
+                return Ok(());
+            }
+        }
+        self.state.storage().set_alarm(std::time::Duration::from_secs(seconds)).await
     }
     /// Reads the names log past what was checked before, checks it, and
     /// records the new position (it never goes back). Returns the replayed
@@ -401,8 +461,11 @@ impl Controller {
         struct Page {
             entries: Vec<Record>,
         }
+        // the names log read at most once a minute: requests in between use
+        // what was read (each read is a users Worker Durable Object request)
+        let fresh = Date::now().as_millis() / 1000 < self.accounts_read.get().saturating_add(60) && cache.count() >= engine.accounts_count;
         let users = self.env.service("USERS")?;
-        for _ in 0..64 {
+        for _ in 0..if fresh { 0 } else { 64 } {
             let mut response = users
                 .fetch(format!("https://users/v1/log?from={}&limit=128", cache.count()), None)
                 .await?;
@@ -417,6 +480,9 @@ impl Controller {
                 return Err(fault("names log page bounds"));
             }
             cache.append(&page.entries).map_err(fault)?;
+        }
+        if !fresh {
+            self.accounts_read.set(Date::now().as_millis() / 1000);
         }
         let state = cache.current().map_err(fault)?.clone();
         let count = cache.count();
@@ -709,55 +775,41 @@ impl Controller {
             None => Response::error("unknown admitted release", 404),
         }
     }
-    async fn probe_ready(&self) -> Result<()> {
-        let config = self.config()?;
-        let now = Date::now().as_millis() / 1000;
-        let engine = self.load(&config, now)?;
+    /// The ready flags of placed public services, probed (at most eight a
+    /// round), on the engine the alarm holds
+    /// Probes up to eight ready-checked instances (concurrent and bounded:
+    /// untrusted response delays do not serialize)
+    async fn probe_ready(engine: &Engine) -> Vec<(u64, u64, bool)> {
         let mut candidates: Vec<_> = engine
             .state
             .assignments
             .values()
             .filter(|a| a.desired && a.applied && a.job.is_none())
             .filter_map(|a| {
-                let origin = engine
-                    .state
-                    .nodes
-                    .get(&a.box_id)?
-                    .origins
-                    .get(&a.service)?
-                    .clone();
-                let readiness = engine
-                    .state
-                    .services
-                    .get(&a.service)?
-                    .contract
-                    .readiness
-                    .clone();
+                let origin = engine.state.nodes.get(&a.box_id)?.origins.get(&a.service)?.clone();
+                let readiness = engine.state.services.get(&a.service)?.contract.readiness.clone();
                 Some((a.id, a.generation, origin, readiness))
             })
             .collect();
         candidates.sort_by_key(|a| (a.0 <= engine.probe_cursor, a.0));
         candidates.truncate(8);
-        // Concurrent bounded probes do not serialize untrusted response delays.
-        let results = futures_util::future::join_all(candidates.iter().map(
+        futures_util::future::join_all(candidates.iter().map(
             |(id, generation, origin, readiness)| async move {
                 (*id, *generation, probe(origin, readiness).await)
             },
         ))
-        .await;
-        let mut current = self.load(&config, Date::now().as_millis() / 1000)?;
+        .await
+    }
+    /// The probes' answers, for assignments still at the generation probed
+    fn apply_probes(engine: &mut Engine, results: Vec<(u64, u64, bool)>) {
         for (id, generation, ready) in results {
-            current.probe_cursor = id;
-            if let Some(a) = current.state.assignments.get_mut(&id) {
+            engine.probe_cursor = id;
+            if let Some(a) = engine.state.assignments.get_mut(&id) {
                 if a.desired && a.generation == generation {
                     a.ready = ready;
                 }
             }
         }
-        current
-            .reconcile(Date::now().as_millis() / 1000)
-            .map_err(fault)?;
-        self.save(&current)
     }
     /// A public site's instances for the Worker to route by, a minute at a
     /// time, with the visits it routed since it last asked (demand)
@@ -1061,6 +1113,9 @@ impl DurableObject for Controller {
             accounts: std::cell::RefCell::new(None),
             traffic: std::cell::RefCell::new(Default::default()),
             swept: std::cell::Cell::new(0),
+            snapshot: std::cell::RefCell::new(None),
+            collected: std::cell::Cell::new(0),
+            accounts_read: std::cell::Cell::new(0),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1197,6 +1252,7 @@ impl DurableObject for Controller {
             let home = observed_source(&req, &signer)?;
             let now = Date::now().as_millis() / 1000;
             let mut engine = self.load(&config, now)?;
+            let hinted = hint_target(&request);
             let reply = match engine.client(&config.control, &request, accounts.as_ref().map(|(s, c)| (s, *c)), &home, now, &signer) {
                 Ok(reply) => reply,
                 // a refusal is the asker's to read (4xx, or 503 to try
@@ -1207,26 +1263,58 @@ impl DurableObject for Controller {
                 },
             };
             self.save(&engine)?;
+            // the box it concerns hears at once: a job for it waits, or its
+            // owner changed (agents poll no more than every ten minutes)
+            if let Some((box_key, what)) = hinted {
+                if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
+                    for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
+                        let _ = socket.send_with_str(what);
+                    }
+                }
+            }
             reply
         };
         self.arm().await?;
         Response::from_json(&reply)
     }
     async fn alarm(&self) -> Result<Response> {
-        // a users Worker outage never stops this: placement pauses at its window
-        let _ = self.accounts().await;
-        self.probe_ready().await?;
-        // every five minutes: a box that left loses its tunnel and its name
+        let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
-        if now >= self.swept.get().saturating_add(300) {
+        // the names log only when placement's window nears its end: a
+        // users Worker outage never stops this, placement pauses at its window
+        let stored = durable::load(&SqlStore(&self.state)).map_err(fault)?;
+        let due = stored.as_ref().is_none_or(|e| e.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2));
+        if due {
+            let _ = self.accounts().await;
+        }
+        // every hour: a box that left loses its tunnel and its name (a box
+        // removed is refused at once anyway; this only tidies Cloudflare)
+        if now >= self.swept.get().saturating_add(3600) {
             self.swept.set(now);
             if let Err(e) = self.sweep_tunnels().await {
                 console_log!("box tunnels not swept: {e}");
             }
         }
-        let config = self.config()?;
+        // readiness probes on what was read: they await the network, and
+        // nothing may await between the read below and its save (a report
+        // saved in between would be overwritten: its reply sequence reused,
+        // the box refusing every later plan as stale)
+        let probes = match stored.as_ref() {
+            Some(e) => Self::probe_ready(e).await,
+            None => Vec::new(),
+        };
         let now = Date::now().as_millis() / 1000;
-        let mut engine = self.load(&config, now)?;
+        let stored = durable::load(&SqlStore(&self.state)).map_err(fault)?;
+        let mut engine = match stored.clone() {
+            Some(e) => {
+                if e.state.epoch != config.control.epoch {
+                    return Err(fault("explicit authenticated epoch recovery required"));
+                }
+                e
+            }
+            None => config.initialize(now).map_err(fault)?,
+        };
+        config.pin(&mut engine, now).map_err(fault)?;
         // Verified idle heartbeats live in hibernatable socket attachments and
         // are checkpointed together, rather than rewriting SQLite per box.
         for socket in self.state.get_websockets() {
@@ -1239,6 +1327,7 @@ impl DurableObject for Controller {
                 }
             }
         }
+        Self::apply_probes(&mut engine, probes);
         for (service, n) in std::mem::take(&mut *self.traffic.borrow_mut()) {
             if engine.state.services.contains_key(&service) {
                 for _ in 0..n.min(10_000) {
@@ -1247,9 +1336,11 @@ impl DurableObject for Controller {
             }
         }
         engine.reconcile(now).map_err(fault)?;
+        // what the Worker routes public sites by when this object is away
+        let snapshot = crate::fallback::Snapshot::of(&engine, now);
         // boxes on a live socket keep seen/sequence there: not rewritten each
         // alarm (the budget in docs/internal/control-plane.md)
-        if let Some(stored) = self.load_stored()? {
+        if let Some(stored) = stored.as_ref() {
             let live: std::collections::BTreeSet<u64> = self
                 .state
                 .get_websockets()
@@ -1257,15 +1348,49 @@ impl DurableObject for Controller {
                 .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
                 .map(|c| c.box_id)
                 .collect();
-            engine.keep_volatile(&stored, &live);
+            engine.keep_volatile(stored, &live);
         }
         self.save(&engine)?;
+        // after the save: the KV write awaits
+        // the last one written is kept in this object's own storage (strongly
+        // consistent), never read back from KV (eventually consistent)
+        let mut kept = self.snapshot.borrow().clone();
+        if kept.is_none() {
+            kept = self.routes_written();
+            *self.snapshot.borrow_mut() = kept.clone();
+        }
+        let mut deferred = None;
+        match snapshot.decide(kept.as_ref()) {
+            crate::fallback::Write::Now => {
+                if let Ok(kv) = self.env.kv("ROUTES") {
+                    // as a JSON string: a value handed over as it is goes through
+                    // JavaScript, where a map with number keys is written as {}
+                    let text = serde_json::to_string(&snapshot).map_err(fault)?;
+                    if let Ok(put) = kv.put(crate::fallback::KEY, text.clone()) {
+                        if put.execute().await.is_ok() {
+                            self.state.storage().sql().exec(
+                                "INSERT INTO routes_written(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                                Some(vec![text.into()]),
+                            )?;
+                            *self.snapshot.borrow_mut() = Some(snapshot);
+                        }
+                    }
+                }
+            }
+            // held by the minute's gap: the alarm comes back when it ends
+            crate::fallback::Write::At(at) => deferred = Some(at.saturating_sub(now).max(1)),
+            crate::fallback::Write::No => {}
+        }
         // A wakeup is only a hint. The box sends a fresh signed report before
         // receiving a plan; hibernation attachments carry no authority.
         for socket in self.state.get_websockets() {
             let _ = socket.send_with_str("report-v2");
         }
-        self.arm().await?;
+        // soon while there is work or a box may be going; otherwise rarely,
+        // with jitter (requests a react; the budget is quiet-time alarms)
+        let wait = if engine.busy(Date::now().as_millis() / 1000) { 30 } else { 600 + (Date::now().as_millis() / 1000) % 300 };
+        let wait = deferred.map_or(wait, |d| wait.min(d));
+        self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
         Response::ok("ok")
     }
     async fn websocket_message(
@@ -1329,11 +1454,31 @@ impl DurableObject for Controller {
         _clean: bool,
     ) -> Result<()> {
         self.persist_attachment(&socket)?;
+        // a box went: look again when it would count as lost
+        self.arm_in(150).await?;
         socket.close(Some(if code == 1000 { 1000 } else { 1001 }), Some("closed"))
     }
     async fn websocket_error(&self, socket: WebSocket, _error: Error) -> Result<()> {
         self.persist_attachment(&socket)?;
         socket.close(Some(1011), Some("connection error"))
+    }
+}
+
+/// Which box a client request concerns, and what to tell it: a job sent to
+/// it, or its owner changed. Read from the request before the engine takes
+/// it; the hint carries no authority (the box asks the controller).
+fn hint_target(request: &ClientRequest) -> Option<(String, &'static str)> {
+    let v: serde_json::Value = serde_json::from_str(&request.payload).ok()?;
+    let body = |v: &serde_json::Value| -> Option<serde_json::Value> {
+        v.get("body").and_then(|b| b.as_str()).and_then(|b| serde_json::from_str(b).ok())
+    };
+    let key = |v: &serde_json::Value| v.get("box_key").and_then(|k| k.as_str()).map(str::to_string);
+    match request.operation.as_str() {
+        "job-send" => body(&v).as_ref().and_then(key).map(|k| (k, "job-v2")),
+        "job-public" => key(&v).map(|k| (k, "job-v2")),
+        "box-owner" => body(&v).as_ref().and_then(key).map(|k| (k, "owner-v2")),
+        "pin-claim" | "ticket-claim" => key(&v).map(|k| (k, "owner-v2")),
+        _ => None,
     }
 }
 

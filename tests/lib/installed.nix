@@ -12,17 +12,20 @@
   # machine; otherwise the box is handed its keys (test-key.nix)
   unlock ? false,
   fleet ? { },
+  # data disks, each a pool of its own: virtio-data, virtio-data1, ...
+  dataDisks ? 1,
 }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   system = pkgs.stdenv.hostPlatform.system;
+  serials = pkgs.lib.genList (i: if i == 0 then "data" else "data${toString i}") dataDisks;
 
   facts = {
     inherit system pcrBank;
     hostId = "8425e349";
     disks = {
       system = [ "/dev/disk/by-id/virtio-system" ];
-      data = [ "/dev/disk/by-id/virtio-data" ];
+      data = map (s: "/dev/disk/by-id/virtio-${s}") serials;
     };
     initrdModules = [
       "virtio_blk"
@@ -86,11 +89,15 @@ let
           }
           // pkgs.lib.optionalAttrs boots { bootindex = "1"; };
         }
-        {
-          size = 1024;
-          driveConfig.deviceExtraOpts.serial = "data";
-        }
-      ];
+      ]
+      # each with an id, so a test can pull it out (device_del)
+      ++ map (s: {
+        size = 1024;
+        driveConfig.deviceExtraOpts = {
+          serial = s;
+          id = "disk-${s}";
+        };
+      }) serials;
     };
   };
 in
@@ -155,7 +162,7 @@ in
     };
 
   scriptEnv = {
-    inherit toplevel;
+    inherit toplevel serials;
     disko = diskoScript;
     facts = facts;
   };

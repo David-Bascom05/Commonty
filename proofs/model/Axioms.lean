@@ -7,6 +7,7 @@ import Git
 import Agent
 import Fleet
 import Photos
+import Compute
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -545,3 +546,13 @@ import Photos
 #print axioms Photos.Devices.written_before_seen
 #print axioms Photos.Devices.seen_by_the_freer
 #print axioms Photos.Devices.never_freed_while_referred
+
+#print axioms Compute.Placement.mine_only_stays_home
+#print axioms Compute.Placement.others_genuine_and_willing
+#print axioms Compute.Placement.leaving_takes_nothing
+#print axioms Compute.Placement.pins_stay_under_cap
+#print axioms Compute.Placement.fleet_keeps_forty_percent
+#print axioms Compute.Isolation.always_isolated
+#print axioms Compute.Isolation.allowed_only_public
+#print axioms Compute.Placement.chip_ins_within_allowance
+#print axioms Compute.Placement.no_chip_in_without_access

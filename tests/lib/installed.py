@@ -9,6 +9,7 @@ INSTALL = (
 )
 SYSTEM = "/dev/disk/by-id/virtio-system"
 DATA = "/dev/disk/by-id/virtio-data"
+DATA_DISKS = " ".join(f"--data-disk /dev/disk/by-id/virtio-{s}" for s in nix.get("serials", ["data"]))
 
 
 def zfs_partition(installer, disk, label):
@@ -42,7 +43,7 @@ def ready(laptop, installer):
 def install(laptop, installer):
     laptop.succeed(
         f"cd /tmp && {INSTALL} --fingerprint {fingerprint(installer)} "
-        f"--system-disk {SYSTEM} --data-disk {DATA} --test-machine --yes "
+        f"--system-disk {SYSTEM} {DATA_DISKS} --test-machine --yes "
         f"--store-paths {nix['disko']} {nix['toplevel']} >&2",
         timeout=900,
     )
@@ -56,7 +57,7 @@ def move_to(installer, box):
 
 def carry(installer, box):
     """what a machine that is off keeps"""
-    for name in ["empty0.qcow2", "empty1.qcow2"]:
+    for name in [f"empty{i}.qcow2" for i in range(1 + len(nix.get("serials", ["data"])))]:
         shutil.copy(installer.state_dir / name, box.state_dir / name)
     shutil.copytree(
         installer.state_dir / "installer-swtpm",

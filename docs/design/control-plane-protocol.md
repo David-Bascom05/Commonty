@@ -174,9 +174,9 @@ Distinguish session reachability, process liveness, verified readiness,
 resource pressure and release-regression evidence. A box's claimed release
 is not attestation that it actually runs that release.
 
-Initial failure-detection defaults: a 30-second heartbeat on an established
-hibernatable connection; after three missed intervals mark the box suspect;
-after two minutes without contact allow replacement subject to overlap and
+Failure-detection defaults (since the 2026-12-09 budget audit): a 120-second
+report on an established hibernatable connection; after 300 seconds without
+one mark the box suspect; after 360 seconds without contact allow replacement subject to overlap and
 fencing rules. These are tunable engineering defaults, conditional on the
 traffic budget below. Immediately route around an endpoint whose actual
 service requests fail; do not wait for replacement to start using an already

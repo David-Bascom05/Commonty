@@ -862,6 +862,208 @@ def account.may_replace
         else ok false
       else ok false
 
+/-- [commonty_storage_core::disks::MAX_DISKS]
+    Source: 'core/storage/core/src/disks.rs', lines 6:0-6:30
+    Visibility: public -/
+@[global_simps, irreducible] def disks.MAX_DISKS : Std.U64 := 16#u64
+
+/-- [commonty_storage_core::disks::STEP]
+    Source: 'core/storage/core/src/disks.rs', lines 9:0-9:40 -/
+@[global_simps, irreducible]
+def disks.STEP : Std.U64 := 11400714819323198485#u64
+
+/-- [commonty_storage_core::disks::disk_place]:
+    Source: 'core/storage/core/src/disks.rs', lines 14:0-20:1
+    Visibility: public -/
+def disks.disk_place (base : Std.U64) (disk : Std.U64) : Result Std.U64 := do
+  if disk = 0#u64
+  then ok base
+  else
+    let i ← lift (core.num.U64.wrapping_mul disk disks.STEP)
+    ok (core.num.U64.wrapping_add base i)
+
+/-- [commonty_storage_core::disks::disk_of]: loop 0:
+    Source: 'core/storage/core/src/disks.rs', lines 25:4-32:1
+    Visibility: public -/
+@[rust_loop]
+def disks.disk_of_loop
+  (base : Std.U64) (id : Std.U64) (d : Std.U64) : Result (Option Std.U64) := do
+  if d < disks.MAX_DISKS
+  then
+    let i ← disks.disk_place base d
+    if i = id
+    then ok (some d)
+    else let d1 ← d + 1#u64
+         disks.disk_of_loop base id d1
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::disks::disk_of]:
+    Source: 'core/storage/core/src/disks.rs', lines 23:0-32:1
+    Visibility: public -/
+@[reducible]
+def disks.disk_of
+  (base : Std.U64) (id : Std.U64) : Result (Option Std.U64) := do
+  disks.disk_of_loop base id 0#u64
+
+/-- [commonty_storage_core::disks::box_of_place]: loop 0:
+    Source: 'core/storage/core/src/disks.rs', lines 38:4-46:1
+    Visibility: public -/
+@[rust_loop]
+def disks.box_of_place_loop
+  (bases : Slice Std.U64) (id : Std.U64) (i : Std.Usize) :
+  Result (Option (Std.Usize × Std.U64))
+  := do
+  let i1 := Slice.len bases
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bases i
+    let o ← disks.disk_of i2 id
+    match o with
+    | none => let i3 ← i + 1#usize
+              disks.box_of_place_loop bases id i3
+    | some d => ok (some (i, d))
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::disks::box_of_place]:
+    Source: 'core/storage/core/src/disks.rs', lines 36:0-46:1
+    Visibility: public -/
+@[reducible]
+def disks.box_of_place
+  (bases : Slice Std.U64) (id : Std.U64) :
+  Result (Option (Std.Usize × Std.U64))
+  := do
+  disks.box_of_place_loop bases id 0#usize
+
+/-- [commonty_storage_core::disks::{impl core::clone::Clone for commonty_storage_core::disks::DiskSpace}::clone]:
+    Source: 'core/storage/core/src/disks.rs', lines 49:9-49:14
+    Visibility: public -/
+def disks.DiskSpace.Insts.CoreCloneClone.clone
+  (self : disks.DiskSpace) : Result disks.DiskSpace := do
+  ok self
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::clone::Clone for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:9-49:14 -/
+@[reducible]
+def disks.DiskSpace.Insts.CoreCloneClone : core.clone.Clone disks.DiskSpace
+  := {
+  clone := disks.DiskSpace.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::marker::Copy for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:16-49:20 -/
+@[reducible]
+def disks.DiskSpace.Insts.CoreMarkerCopy : core.marker.Copy disks.DiskSpace
+  := {
+  cloneInst := disks.DiskSpace.Insts.CoreCloneClone
+}
+
+/-- [commonty_storage_core::disks::{impl core::fmt::Debug for commonty_storage_core::disks::DiskSpace}::fmt]:
+    Source: 'core/storage/core/src/disks.rs', lines 49:22-49:27
+    Visibility: public -/
+def disks.DiskSpace.Insts.CoreFmtDebug.fmt
+  (self : disks.DiskSpace) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.disk
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.free
+  let dyn2 := Dyn.mk _ core.fmt.DebugU64 self.total
+  let dyn3 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugBool) self.up
+  core.fmt.Formatter.debug_struct_field4_finish f (toStr
+    "DiskSpace disk free total up") dyn dyn1 dyn2 dyn3
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::fmt::Debug for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:22-49:27 -/
+@[reducible]
+def disks.DiskSpace.Insts.CoreFmtDebug : core.fmt.Debug disks.DiskSpace := {
+  fmt := disks.DiskSpace.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_storage_core::disks::{impl core::cmp::PartialEq<commonty_storage_core::disks::DiskSpace> for commonty_storage_core::disks::DiskSpace}::eq]:
+    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38
+    Visibility: public -/
+def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace.eq
+  (self : disks.DiskSpace) (other : disks.DiskSpace) : Result Bool := do
+  if self.disk = other.disk
+  then
+    if self.free = other.free
+    then if self.total = other.total
+         then ok (self.up = other.up)
+         else ok false
+    else ok false
+  else ok false
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::cmp::PartialEq<commonty_storage_core::disks::DiskSpace> for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38 -/
+@[reducible]
+impl_def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace : core.cmp.PartialEq
+  disks.DiskSpace disks.DiskSpace := {
+  eq := disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace
+}
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::marker::StructuralPartialEq for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38 -/
+@[reducible]
+def disks.DiskSpace.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq disks.DiskSpace := {
+}
+
+/-- [commonty_storage_core::disks::{impl core::cmp::Eq for commonty_storage_core::disks::DiskSpace}::assert_fields_are_eq]:
+    Source: 'core/storage/core/src/disks.rs', lines 49:40-49:42
+    Visibility: public -/
+def disks.DiskSpace.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : disks.DiskSpace) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_storage_core::disks::{impl core::cmp::Eq for commonty_storage_core::disks::DiskSpace}]
+    Source: 'core/storage/core/src/disks.rs', lines 49:40-49:42 -/
+@[reducible]
+def disks.DiskSpace.Insts.CoreCmpEq : core.cmp.Eq disks.DiskSpace := {
+  partialEqInst := disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace
+  assert_fields_are_eq := disks.DiskSpace.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_storage_core::disks::disks_or_one]: loop 0:
+    Source: 'core/storage/core/src/disks.rs', lines 65:12-68:13
+    Visibility: public -/
+@[rust_loop]
+def disks.disks_or_one_loop
+  (list : Slice disks.DiskSpace) (out : alloc.vec.Vec disks.DiskSpace)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec disks.DiskSpace)
+  := do
+  let i1 := Slice.len list
+  if i < i1
+  then
+    let i2 := alloc.vec.Vec.len out
+    let i3 ← lift (UScalar.cast .U64 i2)
+    if i3 < disks.MAX_DISKS
+    then
+      let ds ← Slice.index_usize list i
+      let out1 ← alloc.vec.Vec.push out ds
+      let i4 ← i + 1#usize
+      disks.disks_or_one_loop list out1 i4
+    else ok out
+  else ok out
+partial_fixpoint
+
+/-- [commonty_storage_core::disks::disks_or_one]:
+    Source: 'core/storage/core/src/disks.rs', lines 60:0-82:1
+    Visibility: public -/
+def disks.disks_or_one
+  (said : Option (Slice disks.DiskSpace)) (free : Std.U64) (total : Std.U64) :
+  Result (alloc.vec.Vec disks.DiskSpace)
+  := do
+  match said with
+  | none =>
+    alloc.vec.Vec.push (alloc.vec.Vec.new disks.DiskSpace)
+      ({ disk := 0#u64, free, total, up := true } : disks.DiskSpace)
+  | some list =>
+    disks.disks_or_one_loop list (alloc.vec.Vec.new disks.DiskSpace) 0#usize
+
 /-- [commonty_storage_core::durable::{impl core::clone::Clone for commonty_storage_core::durable::Holder}::clone]:
     Source: 'core/storage/core/src/durable.rs', lines 6:9-6:14
     Visibility: public -/
@@ -3788,66 +3990,82 @@ def place.find_place
   place.find_place_loop places id 0#usize
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Crowding}::clone]:
-    Source: 'core/storage/core/src/place.rs', lines 44:9-44:14
+    Source: 'core/storage/core/src/place.rs', lines 47:9-47:14
     Visibility: public -/
 def place.Crowding.Insts.CoreCloneClone.clone
   (self : place.Crowding) : Result place.Crowding := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:9-44:14 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:9-47:14 -/
 @[reducible]
 def place.Crowding.Insts.CoreCloneClone : core.clone.Clone place.Crowding := {
   clone := place.Crowding.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::Copy for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:16-44:20 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:16-47:20 -/
 @[reducible]
 def place.Crowding.Insts.CoreMarkerCopy : core.marker.Copy place.Crowding := {
   cloneInst := place.Crowding.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Crowding}::fmt]:
-    Source: 'core/storage/core/src/place.rs', lines 44:22-44:27
+    Source: 'core/storage/core/src/place.rs', lines 47:22-47:27
     Visibility: public -/
 def place.Crowding.Insts.CoreFmtDebug.fmt
   (self : place.Crowding) (f : core.fmt.Formatter) :
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
-  let dyn := Dyn.mk _ core.fmt.DebugU64 self.disk
-  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.region
-  let dyn2 := Dyn.mk _ core.fmt.DebugU64 self.home
-  let dyn3 := Dyn.mk _ core.fmt.DebugU64 self.box_id
-  let dyn4 := Dyn.mk _ core.fmt.DebugU64 self.free_left
-  let dyn5 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.id
+  let dyn := Dyn.mk _ core.fmt.DebugU64 self.region_used
+  let dyn1 := Dyn.mk _ core.fmt.DebugU64 self.home_used
+  let dyn2 := Dyn.mk _ core.fmt.DebugU64 self.box_used
+  let dyn3 := Dyn.mk _ core.fmt.DebugU64 self.disk
+  let dyn4 := Dyn.mk _ core.fmt.DebugU64 self.region
+  let dyn5 := Dyn.mk _ core.fmt.DebugU64 self.home
+  let dyn6 := Dyn.mk _ core.fmt.DebugU64 self.box_id
+  let dyn7 := Dyn.mk _ core.fmt.DebugU64 self.free_left
+  let dyn8 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.id
   let s :=
-    Array.to_slice (Array.make 6#usize [ dyn, dyn1, dyn2, dyn3, dyn4, dyn5 ])
+    Array.to_slice
+      (Array.make 9#usize [
+        dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7, dyn8
+        ])
   core.fmt.Formatter.debug_struct_fields_finish f (toStr
-    "Crowding disk region home box_id free_left id") s
+    "Crowding region_used home_used box_used disk region home box_id free_left id")
+    s
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:22-44:27 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:22-47:27 -/
 @[reducible]
 def place.Crowding.Insts.CoreFmtDebug : core.fmt.Debug place.Crowding := {
   fmt := place.Crowding.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Crowding> for commonty_storage_core::place::Crowding}::eq]:
-    Source: 'core/storage/core/src/place.rs', lines 44:29-44:38
+    Source: 'core/storage/core/src/place.rs', lines 47:29-47:38
     Visibility: public -/
 def place.Crowding.Insts.CoreCmpPartialEqCrowding.eq
   (self : place.Crowding) (other : place.Crowding) : Result Bool := do
-  if self.disk = other.disk
+  if self.region_used = other.region_used
   then
-    if self.region = other.region
+    if self.home_used = other.home_used
     then
-      if self.home = other.home
+      if self.box_used = other.box_used
       then
-        if self.box_id = other.box_id
+        if self.disk = other.disk
         then
-          if self.free_left = other.free_left
-          then ok (self.id = other.id)
+          if self.region = other.region
+          then
+            if self.home = other.home
+            then
+              if self.box_id = other.box_id
+              then
+                if self.free_left = other.free_left
+                then ok (self.id = other.id)
+                else ok false
+              else ok false
+            else ok false
           else ok false
         else ok false
       else ok false
@@ -3855,7 +4073,7 @@ def place.Crowding.Insts.CoreCmpPartialEqCrowding.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Crowding> for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:29-44:38 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:29-47:38 -/
 @[reducible]
 impl_def place.Crowding.Insts.CoreCmpPartialEqCrowding : core.cmp.PartialEq
   place.Crowding place.Crowding := {
@@ -3865,21 +4083,21 @@ impl_def place.Crowding.Insts.CoreCmpPartialEqCrowding : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::StructuralPartialEq for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:29-44:38 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:29-47:38 -/
 @[reducible]
 def place.Crowding.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq place.Crowding := {
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Crowding}::assert_fields_are_eq]:
-    Source: 'core/storage/core/src/place.rs', lines 44:40-44:42
+    Source: 'core/storage/core/src/place.rs', lines 47:40-47:42
     Visibility: public -/
 def place.Crowding.Insts.CoreCmpEq.assert_fields_are_eq
   (self : place.Crowding) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Crowding}]
-    Source: 'core/storage/core/src/place.rs', lines 44:40-44:42 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:40-47:42 -/
 @[reducible]
 def place.Crowding.Insts.CoreCmpEq : core.cmp.Eq place.Crowding := {
   partialEqInst := place.Crowding.Insts.CoreCmpPartialEqCrowding
@@ -3887,27 +4105,36 @@ def place.Crowding.Insts.CoreCmpEq : core.cmp.Eq place.Crowding := {
 }
 
 /-- [commonty_storage_core::place::less_crowded]:
-    Source: 'core/storage/core/src/place.rs', lines 54:0-71:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 60:0-86:1 -/
 def place.less_crowded
   (a : place.Crowding) (b : place.Crowding) : Result Bool := do
-  if a.region != b.region
-  then ok (a.region < b.region)
+  if a.region_used != b.region_used
+  then ok (a.region_used < b.region_used)
   else
-    if a.home != b.home
-    then ok (a.home < b.home)
+    if a.home_used != b.home_used
+    then ok (a.home_used < b.home_used)
     else
-      if a.box_id != b.box_id
-      then ok (a.box_id < b.box_id)
+      if a.box_used != b.box_used
+      then ok (a.box_used < b.box_used)
       else
-        if a.disk != b.disk
-        then ok (a.disk < b.disk)
+        if a.region != b.region
+        then ok (a.region < b.region)
         else
-          if a.free_left != b.free_left
-          then ok (a.free_left > b.free_left)
-          else ok (a.id < b.id)
+          if a.home != b.home
+          then ok (a.home < b.home)
+          else
+            if a.box_id != b.box_id
+            then ok (a.box_id < b.box_id)
+            else
+              if a.disk != b.disk
+              then ok (a.disk < b.disk)
+              else
+                if a.free_left != b.free_left
+                then ok (a.free_left > b.free_left)
+                else ok (a.id < b.id)
 
 /-- [commonty_storage_core::place::crowding]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 88:4-103:5 -/
+    Source: 'core/storage/core/src/place.rs', lines 106:4-121:5 -/
 @[rust_loop]
 def place.crowding_loop
   (used : Slice place.Place) (i : Std.U64) (i1 : Std.U64) (i2 : Std.U64)
@@ -3937,7 +4164,7 @@ def place.crowding_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::crowding]:
-    Source: 'core/storage/core/src/place.rs', lines 73:0-105:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 88:0-132:1 -/
 def place.crowding
   (used : Slice place.Place) (p : place.Place) (taken : Std.U64)
   (size : Std.U64) :
@@ -3952,18 +4179,42 @@ def place.crowding
   let (i1, i2, i3, i4) ←
     place.crowding_loop used p.id p.region p.home p.box_id 0#u64 0#u64 0#u64
       0#u64 0#usize
-  ok
-    {
-      disk := i1,
-      region := i2,
-      home := i3,
-      box_id := i4,
-      free_left := i,
-      id := p.id
-    }
+  let i5 ← if i2 > 0#u64
+             then ok 1#u64
+             else ok 0#u64
+  let i6 ← if i3 > 0#u64
+             then ok 1#u64
+             else ok 0#u64
+  if i4 > 0#u64
+  then
+    ok
+      {
+        region_used := i5,
+        home_used := i6,
+        box_used := 1#u64,
+        disk := i1,
+        region := i2,
+        home := i3,
+        box_id := i4,
+        free_left := i,
+        id := p.id
+      }
+  else
+    ok
+      {
+        region_used := i5,
+        home_used := i6,
+        box_used := 0#u64,
+        disk := i1,
+        region := i2,
+        home := i3,
+        box_id := i4,
+        free_left := i,
+        id := p.id
+      }
 
 /-- [commonty_storage_core::place::disk_used]:
-    Source: 'core/storage/core/src/place.rs', lines 108:0-113:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 135:0-140:1 -/
 def place.disk_used
   (existing : Slice Std.U64) (taken : Std.U64) (id : Std.U64) :
   Result Bool
@@ -3974,7 +4225,7 @@ def place.disk_used
   else ok (taken > 0#u64)
 
 /-- [commonty_storage_core::place::has_room]:
-    Source: 'core/storage/core/src/place.rs', lines 115:0-120:1
+    Source: 'core/storage/core/src/place.rs', lines 142:0-147:1
     Visibility: public -/
 def place.has_room
   (free : Std.U64) (taken : Std.U64) (size : Std.U64) : Result Bool := do
@@ -3984,7 +4235,7 @@ def place.has_room
        ok (taken < i)
 
 /-- [commonty_storage_core::place::choose]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 132:4-137:5
+    Source: 'core/storage/core/src/place.rs', lines 159:4-164:5
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop0
@@ -4010,7 +4261,7 @@ def place.choose_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]: loop 2:
-    Source: 'core/storage/core/src/place.rs', lines 150:8-165:9
+    Source: 'core/storage/core/src/place.rs', lines 180:8-195:9
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop1_loop0
@@ -4058,7 +4309,7 @@ def place.choose_loop1_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]: loop 1:
-    Source: 'core/storage/core/src/place.rs', lines 139:4-175:1
+    Source: 'core/storage/core/src/place.rs', lines 166:4-205:1
     Visibility: public -/
 @[rust_loop]
 def place.choose_loop1
@@ -4074,6 +4325,9 @@ def place.choose_loop1
     let best ←
       place.choose_loop1_loop0 places existing size used chosen none
         {
+          region_used := 0#u64,
+          home_used := 0#u64,
+          box_used := 0#u64,
           disk := 0#u64,
           region := 0#u64,
           home := 0#u64,
@@ -4092,7 +4346,7 @@ def place.choose_loop1
 partial_fixpoint
 
 /-- [commonty_storage_core::place::choose]:
-    Source: 'core/storage/core/src/place.rs', lines 126:0-175:1
+    Source: 'core/storage/core/src/place.rs', lines 153:0-205:1
     Visibility: public -/
 def place.choose
   (places : Slice place.Place) (existing : Slice Std.U64) (count : Std.U64)
@@ -4109,28 +4363,28 @@ def place.choose
       Std.U64)
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Spread}::clone]:
-    Source: 'core/storage/core/src/place.rs', lines 179:9-179:14
+    Source: 'core/storage/core/src/place.rs', lines 209:9-209:14
     Visibility: public -/
 def place.Spread.Insts.CoreCloneClone.clone
   (self : place.Spread) : Result place.Spread := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:9-179:14 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:9-209:14 -/
 @[reducible]
 def place.Spread.Insts.CoreCloneClone : core.clone.Clone place.Spread := {
   clone := place.Spread.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::Copy for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:16-179:20 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:16-209:20 -/
 @[reducible]
 def place.Spread.Insts.CoreMarkerCopy : core.marker.Copy place.Spread := {
   cloneInst := place.Spread.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Spread}::fmt]:
-    Source: 'core/storage/core/src/place.rs', lines 179:22-179:27
+    Source: 'core/storage/core/src/place.rs', lines 209:22-209:27
     Visibility: public -/
 def place.Spread.Insts.CoreFmtDebug.fmt
   (self : place.Spread) (f : core.fmt.Formatter) :
@@ -4156,14 +4410,14 @@ def place.Spread.Insts.CoreFmtDebug.fmt
     s
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::fmt::Debug for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:22-179:27 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:22-209:27 -/
 @[reducible]
 def place.Spread.Insts.CoreFmtDebug : core.fmt.Debug place.Spread := {
   fmt := place.Spread.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Spread> for commonty_storage_core::place::Spread}::eq]:
-    Source: 'core/storage/core/src/place.rs', lines 179:29-179:38
+    Source: 'core/storage/core/src/place.rs', lines 209:29-209:38
     Visibility: public -/
 def place.Spread.Insts.CoreCmpPartialEqSpread.eq
   (self : place.Spread) (other : place.Spread) : Result Bool := do
@@ -4193,7 +4447,7 @@ def place.Spread.Insts.CoreCmpPartialEqSpread.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::PartialEq<commonty_storage_core::place::Spread> for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:29-179:38 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:29-209:38 -/
 @[reducible]
 impl_def place.Spread.Insts.CoreCmpPartialEqSpread : core.cmp.PartialEq
   place.Spread place.Spread := {
@@ -4203,21 +4457,21 @@ impl_def place.Spread.Insts.CoreCmpPartialEqSpread : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::marker::StructuralPartialEq for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:29-179:38 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:29-209:38 -/
 @[reducible]
 def place.Spread.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq place.Spread := {
 }
 
 /-- [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Spread}::assert_fields_are_eq]:
-    Source: 'core/storage/core/src/place.rs', lines 179:40-179:42
+    Source: 'core/storage/core/src/place.rs', lines 209:40-209:42
     Visibility: public -/
 def place.Spread.Insts.CoreCmpEq.assert_fields_are_eq
   (self : place.Spread) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::place::{impl core::cmp::Eq for commonty_storage_core::place::Spread}]
-    Source: 'core/storage/core/src/place.rs', lines 179:40-179:42 -/
+    Source: 'core/storage/core/src/place.rs', lines 209:40-209:42 -/
 @[reducible]
 def place.Spread.Insts.CoreCmpEq : core.cmp.Eq place.Spread := {
   partialEqInst := place.Spread.Insts.CoreCmpPartialEqSpread
@@ -4225,23 +4479,23 @@ def place.Spread.Insts.CoreCmpEq : core.cmp.Eq place.Spread := {
 }
 
 /-- [commonty_storage_core::place::LEVEL_REGION]
-    Source: 'core/storage/core/src/place.rs', lines 192:0-192:27 -/
+    Source: 'core/storage/core/src/place.rs', lines 222:0-222:27 -/
 @[global_simps, irreducible] def place.LEVEL_REGION : Std.U8 := 0#u8
 
 /-- [commonty_storage_core::place::LEVEL_HOME]
-    Source: 'core/storage/core/src/place.rs', lines 193:0-193:25 -/
+    Source: 'core/storage/core/src/place.rs', lines 223:0-223:25 -/
 @[global_simps, irreducible] def place.LEVEL_HOME : Std.U8 := 1#u8
 
 /-- [commonty_storage_core::place::LEVEL_BOX]
-    Source: 'core/storage/core/src/place.rs', lines 194:0-194:24 -/
+    Source: 'core/storage/core/src/place.rs', lines 224:0-224:24 -/
 @[global_simps, irreducible] def place.LEVEL_BOX : Std.U8 := 2#u8
 
 /-- [commonty_storage_core::place::LEVEL_DISK]
-    Source: 'core/storage/core/src/place.rs', lines 195:0-195:25 -/
+    Source: 'core/storage/core/src/place.rs', lines 225:0-225:25 -/
 @[global_simps, irreducible] def place.LEVEL_DISK : Std.U8 := 3#u8
 
 /-- [commonty_storage_core::place::level_key]:
-    Source: 'core/storage/core/src/place.rs', lines 197:0-207:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 227:0-237:1 -/
 def place.level_key (p : place.Place) (level : Std.U8) : Result Std.U64 := do
   if level = place.LEVEL_REGION
   then ok p.region
@@ -4253,7 +4507,7 @@ def place.level_key (p : place.Place) (level : Std.U8) : Result Std.U64 := do
          else ok p.id
 
 /-- [commonty_storage_core::place::group_sizes]: loop 1:
-    Source: 'core/storage/core/src/place.rs', lines 218:8-224:9 -/
+    Source: 'core/storage/core/src/place.rs', lines 248:8-254:9 -/
 @[rust_loop]
 def place.group_sizes_loop0_loop0
   (keys : alloc.vec.Vec Std.U64) (sizes : alloc.vec.Vec Std.U64)
@@ -4283,7 +4537,7 @@ def place.group_sizes_loop0_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::group_sizes]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 214:4-230:5 -/
+    Source: 'core/storage/core/src/place.rs', lines 244:4-260:5 -/
 @[rust_loop]
 def place.group_sizes_loop0
   (used : Slice place.Place) (level : Std.U8) (keys : alloc.vec.Vec Std.U64)
@@ -4311,7 +4565,7 @@ def place.group_sizes_loop0
 partial_fixpoint
 
 /-- [commonty_storage_core::place::group_sizes]:
-    Source: 'core/storage/core/src/place.rs', lines 210:0-233:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 240:0-263:1 -/
 def place.group_sizes
   (used : Slice place.Place) (level : Std.U8) :
   Result (alloc.vec.Vec Std.U64)
@@ -4324,7 +4578,7 @@ def place.group_sizes
   ok (deref_mut_back s1)
 
 /-- [commonty_storage_core::place::survivable]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 239:4-243:5
+    Source: 'core/storage/core/src/place.rs', lines 269:4-273:5
     Visibility: public -/
 @[rust_loop]
 def place.survivable_loop
@@ -4350,7 +4604,7 @@ def place.survivable_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::survivable]:
-    Source: 'core/storage/core/src/place.rs', lines 236:0-245:1
+    Source: 'core/storage/core/src/place.rs', lines 266:0-275:1
     Visibility: public -/
 def place.survivable
   (sizes_descending : Slice Std.U64) (m : Std.U64) : Result Std.U64 := do
@@ -4358,7 +4612,7 @@ def place.survivable
   ok (UScalar.cast .U64 t)
 
 /-- [commonty_storage_core::place::spread]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 252:4-265:5
+    Source: 'core/storage/core/src/place.rs', lines 282:4-295:5
     Visibility: public -/
 @[rust_loop]
 def place.spread_loop
@@ -4397,7 +4651,7 @@ def place.spread_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::spread]:
-    Source: 'core/storage/core/src/place.rs', lines 249:0-281:1
+    Source: 'core/storage/core/src/place.rs', lines 279:0-311:1
     Visibility: public -/
 def place.spread
   (places : Slice place.Place) (chosen : Slice Std.U64) (m : Std.U64) :
@@ -4445,7 +4699,7 @@ def place.spread
     }
 
 /-- [commonty_storage_core::place::up_disks]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 288:4-293:5
+    Source: 'core/storage/core/src/place.rs', lines 318:4-323:5
     Visibility: public -/
 @[rust_loop]
 def place.up_disks_loop
@@ -4472,7 +4726,7 @@ def place.up_disks_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::up_disks]:
-    Source: 'core/storage/core/src/place.rs', lines 285:0-295:1
+    Source: 'core/storage/core/src/place.rs', lines 315:0-325:1
     Visibility: public -/
 def place.up_disks (places : Slice place.Place) : Result Std.U64 := do
   let ids ← place.up_disks_loop places (alloc.vec.Vec.new Std.U64) 0#usize
@@ -4480,7 +4734,7 @@ def place.up_disks (places : Slice place.Place) : Result Std.U64 := do
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::place::up_regions]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 300:4-305:5
+    Source: 'core/storage/core/src/place.rs', lines 330:4-335:5
     Visibility: public -/
 @[rust_loop]
 def place.up_regions_loop
@@ -4507,7 +4761,7 @@ def place.up_regions_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::up_regions]:
-    Source: 'core/storage/core/src/place.rs', lines 297:0-307:1
+    Source: 'core/storage/core/src/place.rs', lines 327:0-337:1
     Visibility: public -/
 def place.up_regions (places : Slice place.Place) : Result Std.U64 := do
   let ids ← place.up_regions_loop places (alloc.vec.Vec.new Std.U64) 0#usize
@@ -4515,7 +4769,7 @@ def place.up_regions (places : Slice place.Place) : Result Std.U64 := do
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::place::up_boxes]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 312:4-317:5
+    Source: 'core/storage/core/src/place.rs', lines 342:4-347:5
     Visibility: public -/
 @[rust_loop]
 def place.up_boxes_loop
@@ -4542,7 +4796,7 @@ def place.up_boxes_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::up_boxes]:
-    Source: 'core/storage/core/src/place.rs', lines 309:0-319:1
+    Source: 'core/storage/core/src/place.rs', lines 339:0-349:1
     Visibility: public -/
 def place.up_boxes (places : Slice place.Place) : Result Std.U64 := do
   let ids ← place.up_boxes_loop places (alloc.vec.Vec.new Std.U64) 0#usize
@@ -4550,7 +4804,7 @@ def place.up_boxes (places : Slice place.Place) : Result Std.U64 := do
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::place::roomy_disks]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 326:4-332:5
+    Source: 'core/storage/core/src/place.rs', lines 356:4-362:5
     Visibility: public -/
 @[rust_loop]
 def place.roomy_disks_loop
@@ -4582,7 +4836,7 @@ def place.roomy_disks_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::roomy_disks]:
-    Source: 'core/storage/core/src/place.rs', lines 323:0-334:1
+    Source: 'core/storage/core/src/place.rs', lines 353:0-364:1
     Visibility: public -/
 def place.roomy_disks
   (places : Slice place.Place) (size : Std.U64) : Result Std.U64 := do
@@ -4592,7 +4846,7 @@ def place.roomy_disks
   ok (UScalar.cast .U64 i)
 
 /-- [commonty_storage_core::place::LOCAL_FILE]
-    Source: 'core/storage/core/src/place.rs', lines 338:0-338:45
+    Source: 'core/storage/core/src/place.rs', lines 368:0-368:45
     Visibility: public -/
 @[global_simps, irreducible]
 def place.LOCAL_FILE : Result Std.U64 := do
@@ -4600,12 +4854,12 @@ def place.LOCAL_FILE : Result Std.U64 := do
   i * 1024#u64
 
 /-- [commonty_storage_core::place::FILL_LIMIT_PERCENT]
-    Source: 'core/storage/core/src/place.rs', lines 340:0-340:39
+    Source: 'core/storage/core/src/place.rs', lines 370:0-370:39
     Visibility: public -/
 @[global_simps, irreducible] def place.FILL_LIMIT_PERCENT : Std.U64 := 90#u64
 
 /-- [commonty_storage_core::place::may_take_local]:
-    Source: 'core/storage/core/src/place.rs', lines 345:0-355:1
+    Source: 'core/storage/core/src/place.rs', lines 375:0-385:1
     Visibility: public -/
 def place.may_take_local
   (used : Std.U64) (total : Std.U64) (fleet_used : Std.U64)
@@ -4630,7 +4884,7 @@ def place.may_take_local
       ok (i4 <= i6)
 
 /-- [commonty_storage_core::place::no_worse]:
-    Source: 'core/storage/core/src/place.rs', lines 359:0-369:1
+    Source: 'core/storage/core/src/place.rs', lines 389:0-399:1
     Visibility: public -/
 def place.no_worse (a : place.Spread) (b : place.Spread) : Result Bool := do
   if a.pieces = b.pieces
@@ -4659,7 +4913,7 @@ def place.no_worse (a : place.Spread) (b : place.Spread) : Result Bool := do
   else ok false
 
 /-- [commonty_storage_core::place::copy_ids]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 374:4-377:5 -/
+    Source: 'core/storage/core/src/place.rs', lines 404:4-407:5 -/
 @[rust_loop]
 def place.copy_ids_loop
   (xs : Slice Std.U64) (out : alloc.vec.Vec Std.U64) (i : Std.Usize) :
@@ -4676,13 +4930,13 @@ def place.copy_ids_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::copy_ids]:
-    Source: 'core/storage/core/src/place.rs', lines 371:0-379:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 401:0-409:1 -/
 @[reducible]
 def place.copy_ids (xs : Slice Std.U64) : Result (alloc.vec.Vec Std.U64) := do
   place.copy_ids_loop xs (alloc.vec.Vec.new Std.U64) 0#usize
 
 /-- [commonty_storage_core::place::local_data]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 384:4-391:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 414:4-421:1 -/
 @[rust_loop]
 def place.local_data_loop
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
@@ -4706,7 +4960,7 @@ def place.local_data_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::local_data]:
-    Source: 'core/storage/core/src/place.rs', lines 382:0-391:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 412:0-421:1 -/
 @[reducible]
 def place.local_data
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
@@ -4715,7 +4969,7 @@ def place.local_data
   place.local_data_loop chosen k «local» 0#usize
 
 /-- [commonty_storage_core::place::local_parity]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 396:4-403:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 426:4-433:1 -/
 @[rust_loop]
 def place.local_parity_loop
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64)
@@ -4740,7 +4994,7 @@ def place.local_parity_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::local_parity]:
-    Source: 'core/storage/core/src/place.rs', lines 394:0-403:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 424:0-433:1 -/
 @[reducible]
 def place.local_parity
   (chosen : Slice Std.U64) (k : Std.U64) («local» : Slice Std.U64) :
@@ -4749,7 +5003,7 @@ def place.local_parity
   place.local_parity_loop chosen k «local» 0#usize
 
 /-- [commonty_storage_core::place::fits_local]:
-    Source: 'core/storage/core/src/place.rs', lines 406:0-411:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 436:0-441:1 -/
 def place.fits_local
   (p : place.Place) (existing : Slice Std.U64) (chosen : Slice Std.U64)
   (size : Std.U64) («local» : Slice Std.U64) :
@@ -4773,7 +5027,7 @@ def place.fits_local
   else ok false
 
 /-- [commonty_storage_core::place::try_slots]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 424:4-437:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 454:4-467:1 -/
 @[rust_loop]
 def place.try_slots_loop
   (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
@@ -4809,7 +5063,7 @@ def place.try_slots_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::try_slots]:
-    Source: 'core/storage/core/src/place.rs', lines 415:0-437:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 445:0-467:1 -/
 @[reducible]
 def place.try_slots
   (places : Slice place.Place) (chosen : Slice Std.U64) (k : Std.U64)
@@ -4819,7 +5073,7 @@ def place.try_slots
   place.try_slots_loop places chosen k m id base 0#usize
 
 /-- [commonty_storage_core::place::try_places]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 450:4-460:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 480:4-490:1 -/
 @[rust_loop]
 def place.try_places_loop
   (places : Slice place.Place) (existing : Slice Std.U64)
@@ -4847,7 +5101,7 @@ def place.try_places_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::place::try_places]:
-    Source: 'core/storage/core/src/place.rs', lines 439:0-460:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 469:0-490:1 -/
 @[reducible]
 def place.try_places
   (places : Slice place.Place) (existing : Slice Std.U64)
@@ -4858,7 +5112,7 @@ def place.try_places
   place.try_places_loop places existing chosen k m size «local» base 0#usize
 
 /-- [commonty_storage_core::place::local_first]:
-    Source: 'core/storage/core/src/place.rs', lines 469:0-497:1
+    Source: 'core/storage/core/src/place.rs', lines 499:0-527:1
     Visibility: public -/
 def place.local_first
   (places : Slice place.Place) (existing : Slice Std.U64)

@@ -131,6 +131,8 @@ fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> R
     v2::apply(config, journal, &mut Installed)?;
     v2::save(path, journal)
 }
+/// A box reports every two minutes (720 a day), the controller's budget
+const REPORT_SECONDS: u64 = 120;
 fn connect(
     config: &Config,
     journal: &mut Journal,
@@ -152,6 +154,12 @@ fn connect(
             .map_err(|_| "handshake header")?,
     );
     let mut owner_checked = super::now()?;
+    // jobs are taken when the controller hints one waits (job-v2), while
+    // some run here, and otherwise every half hour or so: a box never polls
+    // the controller on every report (the budget, control-plane.md)
+    let mut jobs_due = true;
+    let mut jobs_taken = 0_u64;
+    let jitter = config.box_id % 300;
     let limits = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_WIRE))
         .max_frame_size(Some(MAX_WIRE));
@@ -159,11 +167,11 @@ fn connect(
         .map_err(|e| e.to_string())?;
     match socket.get_mut() {
         tungstenite::stream::MaybeTlsStream::Plain(s) => s
-            .set_read_timeout(Some(Duration::from_secs(30)))
+            .set_read_timeout(Some(Duration::from_secs(REPORT_SECONDS)))
             .map_err(|e| e.to_string())?,
         tungstenite::stream::MaybeTlsStream::Rustls(s) => s
             .sock
-            .set_read_timeout(Some(Duration::from_secs(30)))
+            .set_read_timeout(Some(Duration::from_secs(REPORT_SECONDS)))
             .map_err(|e| e.to_string())?,
         _ => return Err("unsupported transport".into()),
     };
@@ -175,6 +183,9 @@ fn connect(
                 continue;
             }
             Ok(Message::Text(text)) if text == "report-v2" => {}
+            Ok(Message::Text(text)) if text == "job-v2" => jobs_due = true,
+            // the owner changed (a claim, a pause): look at once
+            Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
             Ok(Message::Text(text)) => {
                 receive(config, journal, path, &text)?;
                 continue;
@@ -189,16 +200,22 @@ fn connect(
                 ) => {}
             Err(e) => return Err(e.to_string()),
         }
-        // the owner's key for CI, from a fresh answer every few minutes
-        if super::now()? >= owner_checked.saturating_add(300) {
+        // the owner's key for CI: on the controller's hint, else hourly
+        if super::now()? >= owner_checked.saturating_add(3600) {
             owner_checked = super::now()?;
             if let Err(e) = super::enrollment::refresh_owner(config, journal, key) {
                 eprintln!("owner refresh: {e}");
             }
         }
-        // private jobs the owner sent this box, and those it runs
-        if let Err(e) = super::jobs::tick(config, journal, path, key) {
-            eprintln!("private jobs: {e}");
+        // jobs the owner sent this box, public ones placed on it, and those
+        // it runs: on a hint, while any run, or every half hour
+        let now = super::now()?;
+        if jobs_due || super::jobs::running(path) || now >= jobs_taken.saturating_add(1800 + jitter) {
+            jobs_due = false;
+            jobs_taken = now;
+            if let Err(e) = super::jobs::tick(config, journal, path, key) {
+                eprintln!("private jobs: {e}");
+            }
         }
         // Status/ensure is idempotent across controller outages and agent restarts.
         v2::apply(config, journal, &mut Installed)?;

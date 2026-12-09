@@ -365,7 +365,7 @@ def plan_allowed
   else ok false
 
 /-- [commonty_control_core::lost]:
-    Source: 'core/control/core/src/lib.rs', lines 111:0-117:1
+    Source: 'core/control/core/src/lib.rs', lines 111:0-118:1
     Visibility: public -/
 def lost
   (last_seen : Std.U64) (now : Std.U64) (recovery_until : Std.U64)
@@ -381,10 +381,10 @@ def lost
       if now < last_seen
       then ok false
       else let i ← now - last_seen
-           ok (i >= 120#u64)
+           ok (i >= 360#u64)
 
 /-- [commonty_control_core::prefer]:
-    Source: 'core/control/core/src/lib.rs', lines 121:0-136:1
+    Source: 'core/control/core/src/lib.rs', lines 122:0-137:1
     Visibility: public -/
 def prefer
   (existing : Bool) (independent : Bool) (id : Std.U64) (best_existing : Bool)
@@ -399,28 +399,28 @@ def prefer
     else ok (id < best_id)
 
 /-- [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Resources}::clone]:
-    Source: 'core/control/core/src/lib.rs', lines 170:9-170:14
+    Source: 'core/control/core/src/lib.rs', lines 171:9-171:14
     Visibility: public -/
 def Resources.Insts.CoreCloneClone.clone
   (self : Resources) : Result Resources := do
   ok self
 
 /-- Trait implementation: [commonty_control_core::{impl core::clone::Clone for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:9-170:14 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:9-171:14 -/
 @[reducible]
 def Resources.Insts.CoreCloneClone : core.clone.Clone Resources := {
   clone := Resources.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_control_core::{impl core::marker::Copy for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:16-170:20 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:16-171:20 -/
 @[reducible]
 def Resources.Insts.CoreMarkerCopy : core.marker.Copy Resources := {
   cloneInst := Resources.Insts.CoreCloneClone
 }
 
 /-- [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Resources}::fmt]:
-    Source: 'core/control/core/src/lib.rs', lines 170:22-170:27
+    Source: 'core/control/core/src/lib.rs', lines 171:22-171:27
     Visibility: public -/
 def Resources.Insts.CoreFmtDebug.fmt
   (self : Resources) (f : core.fmt.Formatter) :
@@ -434,14 +434,14 @@ def Resources.Insts.CoreFmtDebug.fmt
     "Resources cpu_millis memory_bytes scratch_bytes") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_control_core::{impl core::fmt::Debug for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:22-170:27 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:22-171:27 -/
 @[reducible]
 def Resources.Insts.CoreFmtDebug : core.fmt.Debug Resources := {
   fmt := Resources.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Resources> for commonty_control_core::Resources}::eq]:
-    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38
+    Source: 'core/control/core/src/lib.rs', lines 171:29-171:38
     Visibility: public -/
 def Resources.Insts.CoreCmpPartialEqResources.eq
   (self : Resources) (other : Resources) : Result Bool := do
@@ -453,7 +453,7 @@ def Resources.Insts.CoreCmpPartialEqResources.eq
   else ok false
 
 /-- Trait implementation: [commonty_control_core::{impl core::cmp::PartialEq<commonty_control_core::Resources> for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:29-171:38 -/
 @[reducible]
 def Resources.Insts.CoreCmpPartialEqResources : core.cmp.PartialEq Resources
   Resources := {
@@ -461,21 +461,21 @@ def Resources.Insts.CoreCmpPartialEqResources : core.cmp.PartialEq Resources
 }
 
 /-- Trait implementation: [commonty_control_core::{impl core::marker::StructuralPartialEq for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:29-170:38 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:29-171:38 -/
 @[reducible]
 def Resources.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq Resources := {
 }
 
 /-- [commonty_control_core::{impl core::cmp::Eq for commonty_control_core::Resources}::assert_fields_are_eq]:
-    Source: 'core/control/core/src/lib.rs', lines 170:40-170:42
+    Source: 'core/control/core/src/lib.rs', lines 171:40-171:42
     Visibility: public -/
 def Resources.Insts.CoreCmpEq.assert_fields_are_eq
   (self : Resources) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_control_core::{impl core::cmp::Eq for commonty_control_core::Resources}]
-    Source: 'core/control/core/src/lib.rs', lines 170:40-170:42 -/
+    Source: 'core/control/core/src/lib.rs', lines 171:40-171:42 -/
 @[reducible]
 def Resources.Insts.CoreCmpEq : core.cmp.Eq Resources := {
   partialEqInst := Resources.Insts.CoreCmpPartialEqResources
@@ -483,7 +483,7 @@ def Resources.Insts.CoreCmpEq : core.cmp.Eq Resources := {
 }
 
 /-- [commonty_control_core::reserve_resources]:
-    Source: 'core/control/core/src/lib.rs', lines 177:0-190:1
+    Source: 'core/control/core/src/lib.rs', lines 178:0-191:1
     Visibility: public -/
 def reserve_resources
   (free : Resources) (need : Resources) : Result (Option Resources) := do
@@ -502,14 +502,14 @@ def reserve_resources
         ok (some { cpu_millis := i, memory_bytes := i1, scratch_bytes := i2 })
 
 /-- [commonty_control_core::reserve_units]:
-    Source: 'core/control/core/src/lib.rs', lines 193:0-195:1
+    Source: 'core/control/core/src/lib.rs', lines 194:0-196:1
     Visibility: public -/
 def reserve_units
   (free : Std.U64) (need : Std.U64) : Result (Option Std.U64) := do
   ok (U64.checked_sub free need)
 
 /-- [commonty_control_core::desired_replicas]:
-    Source: 'core/control/core/src/lib.rs', lines 201:0-213:1
+    Source: 'core/control/core/src/lib.rs', lines 202:0-214:1
     Visibility: public -/
 def desired_replicas
   (minimum : Std.U64) (maximum : Std.U64) (demand : Std.U64)
@@ -532,7 +532,7 @@ def desired_replicas
       ok (core.cmp.impls.OrdU64.min i1 maximum)
 
 /-- [commonty_control_core::scale_down_ready]:
-    Source: 'core/control/core/src/lib.rs', lines 215:0-217:1
+    Source: 'core/control/core/src/lib.rs', lines 216:0-218:1
     Visibility: public -/
 def scale_down_ready (low_since : Std.U64) (now : Std.U64) : Result Bool := do
   if now >= low_since
@@ -541,7 +541,7 @@ def scale_down_ready (low_since : Std.U64) (now : Std.U64) : Result Bool := do
   else ok false
 
 /-- [commonty_control_core::may_interrupt_job]:
-    Source: 'core/control/core/src/lib.rs', lines 221:0-228:1
+    Source: 'core/control/core/src/lib.rs', lines 222:0-229:1
     Visibility: public -/
 def may_interrupt_job
   (canceled : Bool) (excluded : Bool) (emergency : Bool)
@@ -558,7 +558,7 @@ def may_interrupt_job
          else ok false
 
 /-- [commonty_control_core::fence_matches]:
-    Source: 'core/control/core/src/lib.rs', lines 232:0-239:1
+    Source: 'core/control/core/src/lib.rs', lines 233:0-240:1
     Visibility: public -/
 def fence_matches
   (current_epoch : Std.U64) (current_generation : Std.U64)
@@ -570,7 +570,7 @@ def fence_matches
   else ok false
 
 /-- [commonty_control_core::advance_fence]:
-    Source: 'core/control/core/src/lib.rs', lines 242:0-250:1
+    Source: 'core/control/core/src/lib.rs', lines 243:0-251:1
     Visibility: public -/
 def advance_fence
   (current_epoch : Std.U64) (current_generation : Std.U64)
@@ -585,7 +585,7 @@ def advance_fence
     else ok false
 
 /-- [commonty_control_core::grant_live]:
-    Source: 'core/control/core/src/lib.rs', lines 254:0-262:1
+    Source: 'core/control/core/src/lib.rs', lines 255:0-263:1
     Visibility: public -/
 def grant_live
   (now : Std.U64) (expires : Std.U64) (revoked : Bool) (job_matches : Bool)
@@ -602,7 +602,7 @@ def grant_live
     else ok false
 
 /-- [commonty_control_core::reserve_minutes]:
-    Source: 'core/control/core/src/lib.rs', lines 265:0-271:1
+    Source: 'core/control/core/src/lib.rs', lines 266:0-272:1
     Visibility: public -/
 def reserve_minutes
   (spent : Std.U64) (reserved : Std.U64) (requested : Std.U64)
@@ -623,7 +623,7 @@ def reserve_minutes
            ok (some i2)
 
 /-- [commonty_control_core::pair_claim_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 277:0-279:1
+    Source: 'core/control/core/src/lib.rs', lines 278:0-280:1
     Visibility: public -/
 def pair_claim_allowed
   (code_matches : Bool) (unexpired : Bool) (unclaimed : Bool) (member : Bool) :
@@ -639,7 +639,7 @@ def pair_claim_allowed
   else ok false
 
 /-- [commonty_control_core::wall_minutes]:
-    Source: 'core/control/core/src/lib.rs', lines 286:0-299:1
+    Source: 'core/control/core/src/lib.rs', lines 287:0-300:1
     Visibility: public -/
 def wall_minutes
   (start : Std.U64) (now : Std.U64) (reserved : Std.U64) :
@@ -663,7 +663,7 @@ def wall_minutes
       ok (some i2)
 
 /-- [commonty_control_core::admin_admits]:
-    Source: 'core/control/core/src/lib.rs', lines 305:0-315:1
+    Source: 'core/control/core/src/lib.rs', lines 306:0-316:1
     Visibility: public -/
 def admin_admits
   (log_read : Bool) (current_admin : Bool) (speaks : Bool) (fresh : Bool)
@@ -686,7 +686,7 @@ def admin_admits
   else ok false
 
 /-- [commonty_control_core::owner_admits]:
-    Source: 'core/control/core/src/lib.rs', lines 321:0-330:1
+    Source: 'core/control/core/src/lib.rs', lines 322:0-331:1
     Visibility: public -/
 def owner_admits
   (log_read : Bool) (box_key_signed : Bool) (proof_signed : Bool)
@@ -709,7 +709,7 @@ def owner_admits
   else ok false
 
 /-- [commonty_control_core::use_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 335:0-337:1
+    Source: 'core/control/core/src/lib.rs', lines 336:0-338:1
     Visibility: public -/
 def use_allowed
   (granted : Bool) (observed : Bool) (on_this_box : Bool) (from_need : Bool) :
@@ -725,7 +725,7 @@ def use_allowed
     else ok false
 
 /-- [commonty_control_core::pin_claim_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 342:0-344:1
+    Source: 'core/control/core/src/lib.rs', lines 343:0-345:1
     Visibility: public -/
 def pin_claim_allowed
   (fleet_owner : Bool) (speaks : Bool) (record_current : Bool) (pinned : Bool)
@@ -745,7 +745,7 @@ def pin_claim_allowed
   else ok false
 
 /-- [commonty_control_core::ticket_offer_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 349:0-351:1
+    Source: 'core/control/core/src/lib.rs', lines 350:0-352:1
     Visibility: public -/
 def ticket_offer_allowed
   (signed : Bool) (member : Bool) (unexpired : Bool) (unused : Bool)
@@ -765,7 +765,7 @@ def ticket_offer_allowed
   else ok false
 
 /-- [commonty_control_core::ticket_complete_allowed]:
-    Source: 'core/control/core/src/lib.rs', lines 356:0-358:1
+    Source: 'core/control/core/src/lib.rs', lines 357:0-359:1
     Visibility: public -/
 def ticket_complete_allowed
   (pending : Bool) (same_ticket : Bool) (same_device : Bool)
