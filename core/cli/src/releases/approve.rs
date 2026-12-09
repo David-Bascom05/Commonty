@@ -3,7 +3,6 @@
 use crate::install::check_name;
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release, System};
-use commonty::FLEET;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
