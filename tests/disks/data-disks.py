@@ -17,12 +17,14 @@ with subtest("each data disk is a pool of its own"):
     box.succeed("systemctl is-active commonty-disk-check.service")
 
 gone = pools[1]
-serial = nix["serials"][1]
 
 with subtest("a disk pulled out: only its pool is hurt, the box keeps running"):
-    box.send_monitor_command(f"device_del disk-{serial}")
-    # ZFS notices on the next write
-    box.execute(f"echo more > /disks/{gone}/poke; sync")
+    # its drive taken away under it: every read and write of it fails from now on
+    blocks = box.send_monitor_command("info block")
+    drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if "empty2.qcow2" in l)
+    box.send_monitor_command(f"drive_del {drive}")
+    # ZFS notices on the next writes
+    box.execute(f"dd if=/dev/urandom of=/disks/{gone}/poke bs=1M count=8 conv=fsync; zpool scrub {gone}")
     box.wait_until_succeeds(f"! zpool status -x {gone} | grep -q 'is healthy'", timeout=120)
     for pool in pools:
         if pool != gone:
