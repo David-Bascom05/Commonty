@@ -59,6 +59,9 @@ export const USE = {
   // public CI jobs a member a day, controller calls each
   ciJobs: 1,
   ciCalls: 12,
+  // of them, the calls that change the job's state (submit, start, commit,
+  // its box's report, approve); the rest only read
+  ciChanges: 5,
   // public site visits a day, all members' sites together, per member
   siteVisitsPerMember: 50,
   // share of unlocked device time spent away from the boxes' network, and
@@ -96,6 +99,15 @@ export function rates() {
     appLearn: constant('app/tauri/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
     storagePolicy: constant('workers/storage/worker.js', /^const POLICY_EVERY = (\d+);/m, 'the storage policy read'),
     storageRoots: constant('workers/storage/worker.js', /^const ROOTS_EVERY = (\d+);/m, 'the storage roots read'),
+    // SQLite rows the controller writes per operation, measured on its
+    // engine and storage by tests/scheduling.rs (controller_rows_written_a_day)
+    rowsAlarm: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_ALARM: u64 = (\d+);/, 'the controller\'s rows an alarm'),
+    rowsReport: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_REPORT: u64 = (\d+);/, 'the controller\'s rows a report'),
+    rowsClient: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_CLIENT: u64 = (\d+);/, 'the controller\'s rows a client request'),
+    rowsRenewal: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_RENEWAL: u64 = (\d+);/, 'the controller\'s rows a names log renewal'),
+    rowsClose: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_CLOSE: u64 = (\d+);/, 'the controller\'s rows a socket closing'),
+    rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
+    accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_WINDOW: u64 = (\d+) \* 60;/, 'the names log window') * 60,
   };
 }
 
@@ -124,10 +136,15 @@ export function sources(m, b, unit, r, use = USE) {
     ['mail: names table republished', `${r.directoryRepublish} s`, { ...zero, workers: DAY / r.directoryRepublish, objects: 2 * DAY / r.directoryRepublish, writes: 2 * DAY / r.directoryRepublish }],
     // the controller, at the rates in its source today (its alarm also reads
     // the names log through the users Worker, kept answers)
-    ['controller: alarm', `${r.controllerAlarm} s`, { ...zero, objects: DAY / r.controllerAlarm, workers: DAY / r.controllerAlarm, writes: 2 * DAY / r.controllerAlarm, reads: (b + 30) * DAY / r.controllerAlarm }],
-    ['controller: box socket reports', `${r.agentTick} s`, { ...zero, objects: b * DAY / r.agentTick / 20 }],
-    ['controller: box job-take', `${r.agentTick} s`, { ...zero, workers: b * DAY / r.agentTick, objects: b * DAY / r.agentTick, reads: b * (b + 30) * DAY / r.agentTick }],
-    ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh }],
+    // rows written: each operation's measured rows (cost.rs), a setAlarm one
+    // more where the operation arms the alarm; the state is read from the
+    // object's memory, SQLite only after a restart
+    ['controller: alarm', `${r.controllerAlarm} s`, { ...zero, objects: DAY / r.controllerAlarm, workers: DAY / r.controllerAlarm, writes: (r.rowsAlarm + 1) * DAY / r.controllerAlarm, reads: (b + 30) * 24 }],
+    ['controller: box socket reports', `${r.agentTick} s`, { ...zero, objects: b * DAY / r.agentTick / 20, writes: r.rowsReport * b * DAY / r.agentTick }],
+    ['controller: names log window renewed', `${r.accountsWindow} s`, { ...zero, writes: r.rowsRenewal * DAY / r.accountsWindow }],
+    ['controller: box reconnects', '1 h', { ...zero, workers: b * 24, objects: b * 24, writes: (r.rowsReport + r.rowsClose + 1) * b * 24 }],
+    ['controller: box job-take', `${r.agentTick} s`, { ...zero, workers: b * DAY / r.agentTick, objects: b * DAY / r.agentTick, reads: b * (b + 30) * DAY / r.agentTick, writes: (r.rowsClient + 1) * b * DAY / r.agentTick / 2 }],
+    ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh, writes: (r.rowsClient + 1) * b * DAY / r.ownerRefresh / 2 }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
     // the CI sender reads pull requests and asks the controller only with a
@@ -136,7 +153,7 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: the fleet\'s boxes, from the storage Worker', `${r.appLearn} s`, { ...zero, workers: appSeconds / r.appLearn, objects: appSeconds / r.appLearn }],
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
-    ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls }],
+    ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls, writes: m * use.ciJobs * (use.ciChanges * r.rowsJob + use.ciCalls + 4) }],
     ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
@@ -148,11 +165,12 @@ export function sources(m, b, unit, r, use = USE) {
 // targets; when one is fixed, it comes off this list and its source rates
 // count as they are.
 export const PENDING = {
-  'controller: alarm': (m, b) => ({ ...zero, objects: 288, workers: 288, writes: 576, reads: 288 * (b + 30) }),
-  'controller: box job-take': (m, b) => ({ ...zero, workers: b * 48, objects: b * 48, reads: b * 48 * (b + 30) }),
+  'controller: alarm': (m, b, r) => ({ ...zero, objects: 288, workers: 288, writes: 288 * (r.rowsAlarm + 1), reads: 24 * (b + 30) }),
+  'controller: box job-take': (m, b, r) => ({ ...zero, workers: b * 48, objects: b * 48, reads: b * 48 * (b + 30), writes: b * 48 * (r.rowsClient + 1) }),
   'app: relay, away from the boxes': (m) => ({ ...zero, workers: 20 * m, objects: 21 * m }),
 };
-export const withTargets = (list, m, b) => list.map((s) => (PENDING[s.name] ? { ...s, ...PENDING[s.name](m, b), target: true } : s));
+let ratesRead;
+export const withTargets = (list, m, b, r = (ratesRead ??= rates())) => list.map((s) => (PENDING[s.name] ? { ...s, ...PENDING[s.name](m, b, r), target: true } : s));
 
 export function totals(list) {
   const t = { ...zero };

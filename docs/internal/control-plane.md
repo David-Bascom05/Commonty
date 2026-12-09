@@ -260,12 +260,32 @@ rows read                       each load reads the manifest and its records: ~(
 ```
 
 So requests ~3,200 + 144 N (N = 2: ~3,500; N = 100: ~17,600; the free
-limit at N ~ 670) and rows written ~6,000 a day plus durable reports, not
-growing with N: an idle alarm keeps the seen/sequence of boxes on live
-sockets in the attachments (`Engine::keep_volatile`) and a closing socket
-writes its last values (`an_idle_alarm_writes_no_box_record`). Before this
-every alarm rewrote every box's record: 2,880 N rows, past the free limit at
-35 boxes. Rows read ~2,880 (N + 30), 5 million at N ~ 1,700.
+limit at N ~ 670). Rows written: on 2026-12-09 the controller alone wrote
+96,000 by 13:00 with three boxes and ran the account's 100,000 out: the
+"durable reports" line above was every report, not a few. Two boxes
+repeated a stop already taken (a kept storage assignment), which made each
+report durable; every alarm asked every box to report; and every durable
+save wrote the box's record, its replay entry, the metadata (reply counter)
+and the manifest, each new record two rows (`objects` had a TEXT key on a
+rowid table, so an index besides), and the hourly collection deleted each
+replaced one again, two rows more. Since then (`cloudflare-budget.md`,
+2026-12-09):
+
+- the state is read from the object's memory; SQLite only after a restart;
+- a save writes only records the stored manifest does not name, the
+  manifest only when it changed, and deletes what it stopped naming at once
+  (`durable::save_changes`); `records` is WITHOUT ROWID, a row each;
+- what changes on every request stays in memory and is not written
+  (`Engine::persisted_form`): the replay journal, pending challenges, the
+  reply counter, the report counter, seen/sequence of boxes on live
+  sockets; the last clock and services' demand windows are written hourly;
+- a report repeating a stop already taken is a heartbeat; after an alarm
+  only boxes with something to hear are asked to report.
+
+`controller_rows_written_a_day` (tests/scheduling.rs) measures each
+operation at 40 boxes against `cost.rs`, which the daily budget reads: an
+hour of the old code there is ~65,000 rows, now ~100. Rows read: ~(N + 30)
+once after a restart.
 
 Public sites (git.<domain>) cost about one Durable Object request a minute
 per Worker isolate, not one per visit: the Worker keeps the ready instances

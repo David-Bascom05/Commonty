@@ -234,7 +234,17 @@ async fn watchdog(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         }
     }
 }
-struct SqlStore<'a>(&'a State);
+/// The object's SQLite storage; `.1` counts the rows it writes (Cloudflare's
+/// count: a row inserted, updated or deleted, each index entry another)
+struct SqlStore<'a>(&'a State, std::cell::Cell<u64>);
+impl<'a> SqlStore<'a> {
+    fn new(state: &'a State) -> Self {
+        Self(state, std::cell::Cell::new(0))
+    }
+    fn wrote(&self, rows: u64) {
+        self.1.set(self.1.get().saturating_add(rows));
+    }
+}
 #[derive(serde::Deserialize)]
 struct TextRow {
     value: String,
@@ -249,19 +259,31 @@ struct Connection {
 impl SqlStore<'_> {
     fn initialize(&self) -> Result<()> {
         let sql = self.0.storage().sql();
+        // WITHOUT ROWID: the hash is the table's own key, so a record is one
+        // row written, not a row and its key's index entry (the first table,
+        // `objects`, cost two)
         sql.exec(
-            "CREATE TABLE IF NOT EXISTS objects(hash TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS records(hash TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
             None,
         )?;
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // the routes snapshot last written to KV (fallback.rs)
         sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // once: the records the manifest names moved from `objects`
+        let old = sql
+            .exec("SELECT name AS value FROM sqlite_master WHERE type='table' AND name='objects'", None)?
+            .to_array::<TextRow>()?;
+        if !old.is_empty() {
+            sql.exec("INSERT OR IGNORE INTO records(hash,value) SELECT hash,value FROM objects WHERE hash IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)?;
+            sql.exec("DROP TABLE objects", None)?;
+        }
         Ok(())
     }
     fn gc(&self) -> Result<()> {
         // Only after publication. All reachable records are explicit hashes in
         // the manifest, including metadata and outbox rows.
-        self.0.storage().sql().exec("DELETE FROM objects WHERE hash NOT IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)?;
+        let gone = self.0.storage().sql().exec("DELETE FROM records WHERE hash NOT IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)?;
+        self.wrote(gone.rows_written() as u64);
         Ok(())
     }
 }
@@ -281,7 +303,7 @@ impl Store for SqlStore<'_> {
             .storage()
             .sql()
             .exec(
-                "SELECT value FROM objects WHERE hash=?",
+                "SELECT value FROM records WHERE hash=?",
                 Some(vec![hash.into()]),
             )
             .map_err(|e| e.to_string())?
@@ -290,18 +312,26 @@ impl Store for SqlStore<'_> {
             .map_err(|e| e.to_string())
     }
     fn stage(&mut self, hash: &str, value: &str) -> std::result::Result<(), String> {
-        self.0
+        let c = self
+            .0
             .storage()
             .sql()
             .exec(
-                "INSERT OR IGNORE INTO objects(hash,value) VALUES(?,?)",
+                "INSERT OR IGNORE INTO records(hash,value) VALUES(?,?)",
                 Some(vec![hash.into(), value.into()]),
             )
             .map_err(|e| e.to_string())?;
+        self.wrote(c.rows_written() as u64);
         Ok(())
     }
     fn publish(&mut self, manifest: &str) -> std::result::Result<(), String> {
-        self.0.storage().sql().exec("INSERT INTO manifest(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", Some(vec![manifest.into()])).map_err(|e| e.to_string())?;
+        let c = self.0.storage().sql().exec("INSERT INTO manifest(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", Some(vec![manifest.into()])).map_err(|e| e.to_string())?;
+        self.wrote(c.rows_written() as u64);
+        Ok(())
+    }
+    fn remove(&mut self, hash: &str) -> std::result::Result<(), String> {
+        let c = self.0.storage().sql().exec("DELETE FROM records WHERE hash=?", Some(vec![hash.into()])).map_err(|e| e.to_string())?;
+        self.wrote(c.rows_written() as u64);
         Ok(())
     }
 }
@@ -320,6 +350,11 @@ pub struct Controller {
     collected: std::cell::Cell<u64>,
     /// when the names log was last read
     accounts_read: std::cell::Cell<u64>,
+    /// the engine as last saved, with what is kept in memory only
+    /// (Engine::persisted_form): loads read this, not SQLite
+    kept: std::cell::RefCell<Option<Engine>>,
+    /// what storage holds: the persisted form last written and its manifest
+    stored: std::cell::RefCell<Option<(Engine, durable::Manifest)>>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -330,10 +365,21 @@ impl Controller {
             .map_err(fault)?;
         Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
     }
-    fn load(&self, config: &Deployment, now: u64) -> Result<Engine> {
-        let store = SqlStore(&self.state);
+    /// The engine as last saved: from memory, or SQLite once after a start
+    fn current(&self) -> Result<Option<Engine>> {
+        if let Some(e) = self.kept.borrow().as_ref() {
+            return Ok(Some(e.clone()));
+        }
+        let store = SqlStore::new(&self.state);
         store.initialize()?;
-        let mut engine = match durable::load(&store).map_err(fault)? {
+        let loaded = durable::load_manifest(&store).map_err(fault)?;
+        let engine = loaded.as_ref().map(|(e, _)| e.clone());
+        *self.kept.borrow_mut() = engine.clone();
+        *self.stored.borrow_mut() = loaded;
+        Ok(engine)
+    }
+    fn load(&self, config: &Deployment, now: u64) -> Result<Engine> {
+        let mut engine = match self.current()? {
             Some(engine) => {
                 if engine.state.epoch != config.control.epoch {
                     return Err(fault("explicit authenticated epoch recovery required"));
@@ -362,26 +408,57 @@ impl Controller {
             let config = self.config()?;
             let mut engine = self.load(&config, Date::now().as_millis() / 1000)?;
             if let Some(node) = engine.state.nodes.get_mut(&c.box_id) {
-                if node.epoch == c.epoch && (node.seen < c.seen || node.sequence < c.sequence) {
+                if node.epoch == c.epoch {
                     node.seen = node.seen.max(c.seen);
                     node.sequence = node.sequence.max(c.sequence);
-                    self.save(&engine)?;
+                    // its socket is going: what its attachment kept is written
+                    self.save_except(&engine, Some(c.box_id))?;
                 }
             }
         }
         Ok(())
     }
-    /// The engine as last saved, without the sockets' attachments merged
-    fn load_stored(&self) -> Result<Option<Engine>> {
-        durable::load(&SqlStore(&self.state)).map_err(fault)
-    }
     fn save(&self, engine: &Engine) -> Result<()> {
-        let mut store = SqlStore(&self.state);
-        durable::save(&mut store, engine).map_err(fault)?;
-        // unreferenced records go once an hour, not on every save: the scan
-        // reads every row (the budget, docs/internal/control-plane.md)
+        self.save_except(engine, None)
+    }
+    /// Writes what changed of `engine` (Engine::persisted_form against what
+    /// storage holds); `closing` is a box whose socket is going, whose seen
+    /// and sequence are written though its socket is still listed
+    fn save_except(&self, engine: &Engine, closing: Option<u64>) -> Result<()> {
+        if self.kept.borrow().is_none() {
+            self.current()?;
+        }
+        let live: std::collections::BTreeSet<u64> = self
+            .state
+            .get_websockets()
+            .iter()
+            .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
+            .filter(|c| Some(c.box_id) != closing)
+            .map(|c| c.box_id)
+            .collect();
+        let stored = self.stored.borrow().clone();
+        let mut store = SqlStore::new(&self.state);
+        let (persisted, manifest) = durable::save_engine(&mut store, engine, stored.as_ref(), &live).map_err(fault)?;
+        if store.1.get() > 0 {
+            let changed: Vec<&str> = match stored.as_ref() {
+                Some((_, old)) => manifest
+                    .tables
+                    .iter()
+                    .filter(|(t, r)| old.tables.get(*t) != Some(*r))
+                    .map(|(t, _)| t.as_str())
+                    .chain((old.metadata != manifest.metadata).then_some("metadata"))
+                    .chain((old.outbox != manifest.outbox).then_some("outbox"))
+                    .collect(),
+                None => vec!["all"],
+            };
+            console_log!("saved: {} rows written ({})", store.1.get(), changed.join(" "));
+        }
+        *self.kept.borrow_mut() = Some(engine.clone());
+        *self.stored.borrow_mut() = Some((persisted, manifest));
+        // records left unnamed by an earlier version or a failed write go
+        // once a day: the scan reads every row
         let now = Date::now().as_millis() / 1000;
-        if now >= self.collected.get().saturating_add(3600) {
+        if now >= self.collected.get().saturating_add(86_400) {
             self.collected.set(now);
             store.gc()?;
         }
@@ -1116,6 +1193,8 @@ impl DurableObject for Controller {
             snapshot: std::cell::RefCell::new(None),
             collected: std::cell::Cell::new(0),
             accounts_read: std::cell::Cell::new(0),
+            kept: std::cell::RefCell::new(None),
+            stored: std::cell::RefCell::new(None),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1282,7 +1361,7 @@ impl DurableObject for Controller {
         let now = Date::now().as_millis() / 1000;
         // the names log only when placement's window nears its end: a
         // users Worker outage never stops this, placement pauses at its window
-        let stored = durable::load(&SqlStore(&self.state)).map_err(fault)?;
+        let stored = self.current()?;
         let due = stored.as_ref().is_none_or(|e| e.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2));
         if due {
             let _ = self.accounts().await;
@@ -1304,7 +1383,7 @@ impl DurableObject for Controller {
             None => Vec::new(),
         };
         let now = Date::now().as_millis() / 1000;
-        let stored = durable::load(&SqlStore(&self.state)).map_err(fault)?;
+        let stored = self.current()?;
         let mut engine = match stored.clone() {
             Some(e) => {
                 if e.state.epoch != config.control.epoch {
@@ -1338,18 +1417,8 @@ impl DurableObject for Controller {
         engine.reconcile(now).map_err(fault)?;
         // what the Worker routes public sites by when this object is away
         let snapshot = crate::fallback::Snapshot::of(&engine, now);
-        // boxes on a live socket keep seen/sequence there: not rewritten each
-        // alarm (the budget in docs/internal/control-plane.md)
-        if let Some(stored) = stored.as_ref() {
-            let live: std::collections::BTreeSet<u64> = self
-                .state
-                .get_websockets()
-                .iter()
-                .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
-                .map(|c| c.box_id)
-                .collect();
-            engine.keep_volatile(stored, &live);
-        }
+        // boxes on a live socket keep seen/sequence there, and the clock is
+        // written hourly (Engine::persisted_form): an idle alarm writes nothing
         self.save(&engine)?;
         // after the save: the KV write awaits
         // the last one written is kept in this object's own storage (strongly
@@ -1383,12 +1452,21 @@ impl DurableObject for Controller {
         }
         // A wakeup is only a hint. The box sends a fresh signed report before
         // receiving a plan; hibernation attachments carry no authority.
+        // Only boxes with something to hear are asked: every box asked on
+        // every alarm made each alarm a report from each (live 2026-12-09).
         for socket in self.state.get_websockets() {
-            let _ = socket.send_with_str("report-v2");
+            let Ok(Some(c)) = socket.deserialize_attachment::<Connection>() else { continue };
+            if engine.has_work_for(c.box_id) {
+                let _ = socket.send_with_str("report-v2");
+            }
         }
         // soon while there is work or a box may be going; otherwise rarely,
         // with jitter (requests a react; the budget is quiet-time alarms)
-        let wait = if engine.busy(Date::now().as_millis() / 1000) { 30 } else { 600 + (Date::now().as_millis() / 1000) % 300 };
+        let reason = engine.busy_reason(Date::now().as_millis() / 1000);
+        if let Some(reason) = reason {
+            console_log!("busy: {reason}");
+        }
+        let wait = if reason.is_some() { 30 } else { 600 + (Date::now().as_millis() / 1000) % 300 };
         let wait = deferred.map_or(wait, |d| wait.min(d));
         self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
         Response::ok("ok")
