@@ -268,7 +268,10 @@ says plainly what each protects.
   `name--member.commonty.org`; previews `pr-N--name--member.commonty.org`.
 - The sites domain is a fleet setting, so David can move sites to a separate
   domain later without breaking anything: old addresses redirect.
-- One wildcard DNS record, `*.commonty.org`.
+- One wildcard DNS record, `*.commonty.org` (decided 2026-12-09, David):
+  taken over from the old system when sites go live, as a declared record
+  made by the deploy, never by hand. Explicit names (git., id., storage.
+  and the rest) keep their own records, which take priority over it.
 - Before any site goes live on commonty.org:
   - Commonty's passkeys move to their own RP ID (`id.commonty.org`), since
     a sibling subdomain could otherwise phish commonty.org passkeys.
