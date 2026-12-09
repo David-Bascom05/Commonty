@@ -100,7 +100,7 @@ pub fn duration_ms(b: &[u8]) -> Option<u64> {
                 _ => return None,
             };
             if scale == 0 || dur == u64::from(u32::MAX) || dur == u64::MAX { return None; }
-            return Some(u128::from(dur).saturating_mul(1000).checked_div(u128::from(scale)).and_then(|v| u64::try_from(v).ok())?);
+            return u128::from(dur).saturating_mul(1000).checked_div(u128::from(scale)).and_then(|v| u64::try_from(v).ok());
         }
         i += size;
     }
