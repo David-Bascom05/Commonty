@@ -75,8 +75,9 @@ export function rates() {
   return {
     // controller: its alarm, the box agent's ticks (each a report on the
     // socket and a job-take over HTTP), the owner refresh
-    controllerAlarm: constant('core/control/worker/src/glue.rs', /set_alarm\(std::time::Duration::from_secs\((\d+)\)\)/, 'the controller alarm'),
-    agentTick: constant('core/control/agent/src/v2runtime.rs', /set_read_timeout\(Some\(Duration::from_secs\((\d+)\)\)\)/, 'the agent read timeout'),
+    // the alarm a request arms (arm_in), what a busy controller runs at
+    controllerAlarm: constant('core/control/worker/src/glue.rs', /async fn arm\(&self\) -> Result<\(\)> \{\s*self\.arm_in\((\d+)\)/, 'the controller alarm'),
+    agentTick: constant('core/control/agent/src/v2runtime.rs', /const REPORT_SECONDS: u64 = (\d+);/, 'the agent read timeout'),
     ownerRefresh: constant('core/control/agent/src/v2runtime.rs', /owner_checked\.saturating_add\((\d+)\)/, 'the owner refresh'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
@@ -148,9 +149,7 @@ export function sources(m, b, unit, r, use = USE) {
 // count as they are.
 export const PENDING = {
   'controller: alarm': (m, b) => ({ ...zero, objects: 288, workers: 288, writes: 576, reads: 288 * (b + 30) }),
-  'controller: box socket reports': (m, b) => ({ ...zero, objects: b * 720 / 20 }),
   'controller: box job-take': (m, b) => ({ ...zero, workers: b * 48, objects: b * 48, reads: b * 48 * (b + 30) }),
-  'controller: box owner refresh': (m, b) => ({ ...zero, workers: b * 24, objects: b * 24 }),
   'app: relay, away from the boxes': (m) => ({ ...zero, workers: 20 * m, objects: 21 * m }),
 };
 export const withTargets = (list, m, b) => list.map((s) => (PENDING[s.name] ? { ...s, ...PENDING[s.name](m, b), target: true } : s));
