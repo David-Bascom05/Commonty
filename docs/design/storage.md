@@ -318,9 +318,12 @@ What a holder of the old key can still do, and cannot:
   boxes as pieces. Never two pieces on one disk.
 - A box with several data disks is several places, one a disk (os.md, Disks):
   disk 0 is the place the box always was, the others places of their own. A box
-  that does not say which disks it has is one disk. A disk that fails is a
-  place that is down: its pieces are repaired elsewhere and the box serves the
-  rest.
+  that does not say which disks it has is one disk. One storage server serves
+  them all, under the box's one key: every request names its disk, and the
+  box answers which disks it has, with each one's room and whether it is up.
+  A disk is up while its pool says it is whole; one that fails is a place that
+  is down: its pieces are repaired elsewhere (onto a disk holding none of the
+  stripe, the box's own others included) and the box serves the rest.
 - A box's region is where Cloudflare sees its internet address, when the box
   connects to the storage Worker: a US Census region (northeast, midwest,
   south, west) in the US, the country elsewhere, never a city. A box cannot
@@ -624,8 +627,9 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - A box's data disks as places of their own, in the pure core and on the wire
   (`disks.rs`, proved: disk 0 is the box's old place, a box's disks are
   distinct and map back to it, an old box is one disk, one failed disk loses
-  at most one piece). Boxes serving several disks and devices using them come
-  next.
+  at most one piece); a box serving them all, each with its own repair that
+  sees every disk of every box; devices and the storage Worker asking each
+  box's disks and checking pieces on the disk that holds them.
 - Device keys, generations, approving a device by code, revoke, the
   recovery key, the account chain on the boxes, replacing the recovery key
   (`Client::hand_over`; `commonty-storage devices replace-recovery --boxes-only` at the boxes alone). The storage command takes a recovery key only on stdin (`-`) or from a file only its owner can read (`@<file>`), never on the command line, where the process list and shell history would show it.

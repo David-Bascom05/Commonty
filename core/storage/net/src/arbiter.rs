@@ -208,11 +208,12 @@ impl Worker {
 // the box by the key that signed, and keeps its own clock. When the Worker
 // cannot be reached nothing is granted: a rebuild waits rather than risk two.
 impl Arbiter for Worker {
-    fn claim(&self, lease: &Lease, _by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
+    fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, _now: u64) -> bool {
+        // `by` is which of the box's disks claims: the one keeping the record
         self.call(
             "claim",
             json!({ "lease": lease_name(lease), "target": target.to_string(), "seen_gen": seen_gen,
-                    "owner": hex(&lease.owner) }),
+                    "owner": hex(&lease.owner), "by": by.to_string() }),
         )
         .map(|v| v["granted"] == json!(true))
         .unwrap_or(false)

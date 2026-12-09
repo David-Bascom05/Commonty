@@ -569,6 +569,8 @@ in
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   storage-boxes = vm "storage" "storage" { timeout = 1200; };
+  # one box with four data disks beside one with one; a disk pulled out
+  storage-disks = vm "storage" "disks" { timeout = 1200; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
   storage-speed-net = vm "storage" "speed-net" { timeout = 1200; };

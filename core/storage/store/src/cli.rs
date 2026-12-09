@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 // A box that is not a directory, named by text the caller understands (a box
 // on the network, say): its place and a way to reach it, or None when the
-// text is not one of its names. `adding` is the device's directory when the
+// text is not one of its names. "<name>#disk=<n>" is the same box's disk n. `adding` is the device's directory when the
 // owner names the box: then the caller checks it is the box it says it is,
 // and may keep what it took there.
 pub type Opener =
@@ -332,7 +332,14 @@ pub fn open_connected(dir: &Path, open: &Opener) -> Result<Client, Error> {
     for b in c.cat.boxes.clone() {
         if let Some(Ok((place, store))) = open(&b.path, c.access(), None) {
             if place == b.place {
+                // its other disks, each a place, asked the same way
+                let disks = store.disks().unwrap_or_default();
                 c.attach(place, &b.region, &b.home, &b.name, store);
+                for (d, ..) in disks {
+                    if let Some(Ok((_, s))) = open(&format!("{}#disk={d}", b.path), c.access(), None) {
+                        c.attach_disk(place, d, s);
+                    }
+                }
             }
         }
     }

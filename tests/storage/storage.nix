@@ -1,13 +1,22 @@
 # Four boxes in two homes, a laptop in the first and the storage Worker
 # "outside" (served by node, reachable from both homes, as Cloudflare would be).
 # Boxes in one home talk directly; between homes, through the relay.
-{ inputs, self }:
+{
+  inputs,
+  self,
+  # only these boxes (all four when null), and each one's data disks besides
+  # its first (tests/storage/disks.nix)
+  only ? null,
+  disks ? { },
+}:
 { pkgs, lib, ... }:
 let
   fixture = lib.importJSON ../../workers/storage/fixture.json;
+  extra = name: disks.${name} or 0;
   # test keys, made by core/storage/net/examples/fixture.rs and checked in
   # core/storage/net/src/config.rs (places_are_what_the_worker_computes)
-  boxes = {
+  boxes = lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes;
+  allBoxes = {
     a1 = {
       seed = "11";
       hostId = "5a7e0011";
@@ -111,16 +120,35 @@ let
       (umask 022 && base64 -w0 <"$work/spki" >/var/lib/commonty/box-key.spki)
     '';
   };
-  # the data pool as a box has it: an encrypted dataset mounted at /data
-  pool = pkgs.writeShellScript "test-pool" ''
-    set -eu
-    zpool create -f -o ashift=12 -O mountpoint=none data /dev/vdb
-    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/data.key
-    zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/data.key \
-      -o mountpoint=none data/enc
-    zfs create -o mountpoint=/data data/enc/data
-    systemd-tmpfiles --create --prefix=/data
-  '';
+  # the data pool as a box has it: an encrypted dataset mounted at /data; and
+  # each other data disk a pool of its own at /disks/data<i> (os/base/disks)
+  pool =
+    n:
+    pkgs.writeShellScript "test-pool" (
+      ''
+        set -eu
+        zpool create -f -o ashift=12 -O mountpoint=none data /dev/vdb
+        head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/data.key
+        zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/data.key \
+          -o mountpoint=none data/enc
+        zfs create -o mountpoint=/data data/enc/data
+        systemd-tmpfiles --create --prefix=/data
+      ''
+      + lib.concatMapStrings (
+        i:
+        let
+          p = "data${toString i}";
+          dev = "/dev/disk/by-id/virtio-${p}";
+        in
+        ''
+          zpool create -f -o ashift=12 -o failmode=continue -O mountpoint=none ${p} ${dev}
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/${p}.key
+          zfs create -o encryption=on -o keyformat=hex -o keylocation=file:///run/${p}.key \
+            -o mountpoint=none ${p}/enc
+          zfs create -o mountpoint=/disks/${p} ${p}/enc/data
+        ''
+      ) (lib.range 0 (n - 1))
+    );
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.storage;
   address = ip: vlan: {
     virtualisation.vlans = [ vlan ];
@@ -142,7 +170,12 @@ let
       ];
       virtualisation.memorySize = 768;
       virtualisation.tpm.enable = true;
-      virtualisation.emptyDiskImages = [ 1024 ];
+      # the other data disks after the first, each with its pool's name as
+      # serial, so the test knows which to pull (empty<i+1>.qcow2)
+      virtualisation.emptyDiskImages = [ 1024 ] ++ map (i: {
+        size = 512;
+        driveConfig.deviceExtraOpts.serial = "data${toString i}";
+      }) (lib.range 0 (extra name - 1));
       boot.supportedFilesystems = [ "zfs" ];
       boot.kernelParams = [ "zfs.zfs_arc_max=67108864" ];
       networking.hostId = b.hostId;
@@ -161,7 +194,7 @@ let
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          ExecStart = pool;
+          ExecStart = pool (extra name);
         };
       };
       systemd.services.test-tpm-key = {
@@ -181,6 +214,8 @@ let
         worker = worker b.home;
         workerKey = fixture.receipt.key;
         keyFile = "/var/lib/storage-key/box.key";
+        diskDirs = map (i: "/disks/data${toString i}/storage") (lib.range 0 (extra name - 1));
+        diskStates = map (i: "/proc/spl/kstat/zfs/data${toString i}/state") (lib.range 0 (extra name - 1));
         repairEvery = 5;
         # a quarter hour of silence is 15 seconds here
         timeScale = 60;

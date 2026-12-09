@@ -1,0 +1,136 @@
+# Files from a laptop over two boxes in one home, one with four data disks:
+# at 2+1 each box takes a piece before either takes a second, and no disk ever
+# holds two of a stripe. A disk pulled out loses only its pieces; the files
+# still read, and repair puts each lost piece on a disk holding none of it.
+import json
+import time
+from typing import Any, cast
+
+named = {"a1": a1, "a2": a2}
+boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
+relay = str(nix["relay"])
+owner = str(nix["owner"])
+tpm: dict[str, str] = {}
+# a1's stores: its first disk, then a pool a disk (data<i>)
+stores = {"a1": ["/data/storage"] + [f"/disks/data{i}/storage" for i in range(3)], "a2": ["/data/storage"]}
+
+
+def spec(name):
+    b = boxes[name]
+    vouch = tpm[name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?direct=http://{b['ip']}:7480&relay={relay}&tpm={vouch}'"
+
+
+def until(what, check, timeout=240):
+    end = time.time() + timeout
+    while time.time() < end:
+        if check():
+            return
+        time.sleep(3)
+    raise Exception(f"timed out: {what}")
+
+
+# each store's pieces of the owner, by stripe: {(box, disk): {stripe: {piece}}}
+def held():
+    out: dict[tuple[str, int], dict[str, set[str]]] = {}
+    for name, dirs in stores.items():
+        for d, path in enumerate(dirs):
+            found = named[name].succeed(
+                f"cd {path}/o/{owner} 2>/dev/null && timeout 10 find pieces -type f 2>/dev/null || true"
+            )
+            by: dict[str, set[str]] = {}
+            for p in found.split():
+                stripe, piece = p.rsplit(".", 1)
+                by.setdefault(stripe, set()).add(piece)
+            out[(name, d)] = by
+    return out
+
+
+def fresh_read(n):
+    env = f"COMMONTY_STORAGE_DIR=/tmp/reader{n}"
+    laptop.succeed(f"{env} commonty-storage sync")
+    laptop.succeed(f"{env} commonty-storage get movie /tmp/out-movie", "cmp /tmp/movie /tmp/out-movie")
+
+
+def device(d):
+    env = f"COMMONTY_STORAGE_DIR={d}"
+    laptop.succeed(f"echo {nix['recovery']} | {env} commonty-storage init --recover -")
+    laptop.succeed(f"{env} commonty-storage worker {nix['workerKey']}")
+    for name, b in boxes.items():
+        laptop.succeed(
+            f"{env} commonty-storage boxes add {spec(name)} "
+            f"--region {b['region']} --home {b['homeName']} --name {name}"
+        )
+
+
+start_all()
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
+cloud.wait_for_open_port(8787)
+for m in named.values():
+    m.succeed("systemctl start commonty-storage")
+    m.wait_for_open_port(7480)
+cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 2", timeout=120)
+
+with subtest("a box serves every data disk it has, each its own store"):
+    a1.wait_until_succeeds("journalctl -u commonty-storage | grep -q 'serving 4 disk'")
+    a2.wait_until_succeeds("journalctl -u commonty-storage | grep -q 'serving 1 disk'")
+    for i in range(3):
+        a1.succeed(f"test -f /disks/data{i}/storage/commonty-box")
+
+with subtest("each box takes a piece before either takes a second, never two on a disk"):
+    laptop.succeed("head -c 20000000 /dev/urandom > /tmp/movie")
+    device("/root/.local/share/commonty-storage")
+    for n in range(1, 4):
+        device(f"/tmp/reader{n}")
+    laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")
+    now = held()
+    stripes = {s for by in now.values() for s in by}
+    assert stripes, now
+    for s in stripes:
+        on = {k: by[s] for k, by in now.items() if s in by}
+        # three pieces, one a disk
+        assert all(len(p) == 1 for p in on.values()), (s, on)
+        assert len(on) == 3, (s, on)
+        # both boxes hold one: a2 its only disk, a1 two of its four
+        assert ("a2", 0) in on, (s, on)
+        assert sum(1 for k in on if k[0] == "a1") == 2, (s, on)
+    fresh_read(1)
+
+with subtest("a disk pulled out: its pieces only are lost, the files read, repair puts them back"):
+    # the a1 data disk holding the most pieces; its drive taken away
+    first = held()
+    gone = max(range(1, 4), key=lambda d: sum(len(p) for p in first[("a1", d)].values()))
+    lost = first[("a1", gone)]
+    assert lost, first
+    blocks = a1.send_monitor_command("info block")
+    drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if f"empty{gone}.qcow2" in l)
+    a1.send_monitor_command(f"drive_del {drive}")
+    a1.wait_until_succeeds(
+        f"timeout 10 zpool status -x data{gone - 1} | grep -qE 'SUSPENDED|UNAVAIL|FAULTED|suspended'", timeout=120
+    )
+    # the box itself, and its other disks, go on
+    a1.succeed("systemctl is-active commonty-storage")
+    fresh_read(2)
+    del stores["a1"][gone]
+    stores["a1"].insert(gone, "/nonexistent")
+
+    def rebuilt():
+        now = held()
+        for s, p in lost.items():
+            others = [k for k, by in now.items() if k != ("a1", gone) and s in by]
+            got = set().union(*(now[k][s] for k in others)) if others else set()
+            if not p <= got:
+                return False
+        return True
+
+    until("repair onto the disks left", rebuilt, timeout=300)
+    now = held()
+    for s in lost:
+        on = {k: by[s] for k, by in now.items() if s in by}
+        assert all(len(p) == 1 for p in on.values()), (s, on)
+    fresh_read(3)

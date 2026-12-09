@@ -9,6 +9,8 @@ use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
 use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
+use commonty_storage_core::disks::{disk_place, MAX_DISKS};
+use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
@@ -141,6 +143,14 @@ pub struct Repairer {
     // the owners an admin removed, and where the box learns of them
     pub removed: Arc<Removed>,
     pub users: Option<Arc<UsersLog>>,
+    // this box's other disks: each one's place and store, None while it is
+    // down (commonty_storage_core::disks)
+    pub own_disks: Vec<(u64, Option<Arc<dyn PieceStore>>)>,
+    // each peer's key and ways to it, to reach its other disks; and the
+    // disks each last said it has, kept while it does not answer
+    peer_ways: Vec<(Key, Vec<Route>)>,
+    own_key: Arc<SigningKey>,
+    peer_disks: Mutex<HashMap<(usize, u64), Arc<dyn PieceStore>>>,
 }
 
 impl Repairer {
@@ -153,6 +163,7 @@ impl Repairer {
         let mut stores: Vec<Arc<dyn PieceStore>> = vec![local];
         let mut places = vec![cfg.place(&me)];
         let mut names = vec![cfg.name.clone()];
+        let mut peer_ways = Vec::new();
         for p in &cfg.peers {
             names.push(p.name.clone());
             let pk = p.key()?;
@@ -163,8 +174,9 @@ impl Repairer {
             stores.push(Arc::new(RemoteStore::new(
                 pk,
                 Arc::new(key.clone()),
-                routes,
+                routes.clone(),
             )));
+            peer_ways.push((pk, routes));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
         let receipts = cfg.worker_key()?;
@@ -198,6 +210,10 @@ impl Repairer {
             located: Mutex::new(HashMap::new()),
             removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
             users: cfg.users_log()?.map(Arc::new),
+            own_disks: Vec::new(),
+            peer_ways,
+            own_key: Arc::new(key.clone()),
+            peer_disks: Mutex::new(HashMap::new()),
         })
     }
 
@@ -257,6 +273,12 @@ impl Repairer {
         freed
     }
 
+    // the repair of one of the box's disks: its place is that disk's
+    pub fn on_disk(mut self, disk: u64) -> Repairer {
+        self.places[0].id = disk_place(self.places[0].id, disk);
+        self
+    }
+
     pub fn my_place(&self) -> u64 {
         self.places[0].id
     }
@@ -292,10 +314,53 @@ impl Repairer {
                 seen.insert(p.id, t);
             }
         }
-        Fleet {
-            places,
-            stores: self.stores.iter().cloned().map(Some).collect(),
+        let mut stores: Vec<Option<Arc<dyn PieceStore>>> = self.stores.iter().cloned().map(Some).collect();
+        // every other disk is a place too, in its box: this box's own, and
+        // each peer's as it says (a peer that does not answer, its disks as
+        // last said, down)
+        let base = places.clone();
+        for (id, st) in &self.own_disks {
+            let f = st.as_ref().and_then(|st| st.free().ok());
+            places.push(Place { id: *id, up: f.is_some(), free: f.unwrap_or(0), ..base[0] });
+            stores.push(st.clone());
         }
+        let said: Vec<Option<Vec<(u64, u64, u64, bool)>>> = std::thread::scope(|s| {
+            let asks: Vec<_> = (1..self.stores.len())
+                .map(|i| {
+                    let st = &self.stores[i];
+                    let up = base[i].up;
+                    s.spawn(move || if up { st.disks().ok() } else { None })
+                })
+                .collect();
+            asks.into_iter().map(|a| a.join().ok().flatten()).collect()
+        });
+        let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
+        for (i, said) in (1..self.stores.len()).zip(said) {
+            let (pk, routes) = &self.peer_ways[i - 1];
+            if let Some(disks) = &said {
+                for (d, ..) in disks.iter().filter(|x| x.0 > 0 && x.0 < MAX_DISKS) {
+                    known.entry((i, *d)).or_insert_with(|| {
+                        Arc::new(RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d))
+                    });
+                }
+            }
+            let mut mine: Vec<_> = known.iter().filter(|((j, _), _)| *j == i).map(|((_, d), st)| (*d, st.clone())).collect();
+            mine.sort_by_key(|x| x.0);
+            for (d, st) in mine {
+                let now_said = said.as_ref().and_then(|v| v.iter().find(|x| x.0 == d));
+                let (up, free) = match now_said {
+                    Some((_, f, _, up)) => (*up, if *up { *f } else { 0 }),
+                    None => (false, 0),
+                };
+                let id = disk_place(base[i].id, d);
+                if up {
+                    seen.insert(id, t);
+                }
+                places.push(Place { id, up, free, ..base[i] });
+                stores.push(Some(st));
+            }
+        }
+        Fleet { places, stores }
     }
 
     // tells the Worker which network key is this box's, once it takes it,

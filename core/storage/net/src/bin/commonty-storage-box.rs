@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::Error;
 use commonty_storage_net::config::{load_or_make_key, BoxConfig};
+use commonty_storage_net::disks::{DiskServers, Handle, Watched};
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::{describe, direct, relay, Repairer};
@@ -141,28 +142,45 @@ fn run(cli: Cli) -> Result<(), Error> {
         Command::Serve => {
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
-            let moved = commonty_storage_net::server::move_to_owner_space(&cfg.data, &owners)?;
-            if moved > 0 {
-                eprintln!("moved {moved} directories into the owner's space");
-            }
             let peers: Vec<[u8; 32]> = cfg
                 .peers
                 .iter()
                 .map(|p| p.key())
                 .collect::<Result<_, _>>()?;
-            let mut repairer = Repairer::new(&cfg, &key, store.clone() as Arc<dyn PieceStore>)?;
-            repairer.binding = tpm_binding(&cfg);
-            let server = {
-                let s = PieceServer::new(
-                    store.clone(),
-                    key.clone(),
-                    &owners,
-                    &peers,
-                    &keys(&cfg.checkers)?,
-                    cfg.staged_limit,
-                )
-                .with_removed(repairer.removed.clone());
-                let s = match cfg.shared_gate(key.verifying_key().to_bytes())? {
+            let checkers = keys(&cfg.checkers)?;
+            // disk 0 is the data directory; each other disk is served while
+            // its store opens, and down (its place only) when it does not: a
+            // disk's store is made only where the box set its directory up,
+            // on the mounted disk (os/services/storage)
+            let mut stores = vec![(0u64, Some(store))];
+            for (i, dir) in cfg.disks.iter().enumerate() {
+                let d = i as u64 + 1;
+                let s = if dir.is_dir() {
+                    DirStore::create(dir).map_err(|e| eprintln!("disk {d} ({}): {e}", dir.display())).ok()
+                } else {
+                    eprintln!("disk {d} ({}) is not here", dir.display());
+                    None
+                };
+                stores.push((d, s.map(Arc::new)));
+            }
+            let mut servers = Vec::new();
+            let mut repairers = Vec::new();
+            for (d, store) in stores {
+                let Some(store) = store else {
+                    servers.push((d, None));
+                    continue;
+                };
+                let dcfg = cfg.on_disk(d);
+                let moved = commonty_storage_net::server::move_to_owner_space(&dcfg.data, &owners)?;
+                if moved > 0 {
+                    eprintln!("disk {d}: moved {moved} directories into the owner's space");
+                }
+                let mut repairer = Repairer::new(&dcfg, &key, store.clone() as Arc<dyn PieceStore>)?.on_disk(d);
+                repairer.binding = tpm_binding(&cfg);
+                let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
+                    .with_removed(repairer.removed.clone())
+                    .on_disk(d);
+                let s = match dcfg.shared_gate(key.verifying_key().to_bytes())? {
                     Some(gate) => s.with_shared(Arc::new(gate)),
                     None => s,
                 };
@@ -170,7 +188,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // one users log for both: the removals and the roots
                 let s = match &repairer.users {
                     Some(log) => s.with_roots(Arc::new(
-                        commonty_storage_net::removed::RootGate::new(Box::new(log.clone()), 10).kept_in(cfg.data.join("roots-gone")),
+                        commonty_storage_net::removed::RootGate::new(Box::new(log.clone()), 10)
+                            .kept_in(dcfg.data.join("roots-gone")),
                     )),
                     None => s,
                 };
@@ -178,43 +197,85 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(k) => s.with_arbiter(k),
                     None => s,
                 };
-                Arc::new(match tpm_binding(&cfg) {
+                let s = match tpm_binding(&cfg) {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
+                };
+                servers.push((d, Some(s)));
+                repairers.push((d, dcfg, repairer));
+            }
+            // each disk's repair sees the box's other disks as places of their own
+            let base = commonty_storage_net::service::my_place(&key);
+            let states: Vec<(u64, PathBuf)> =
+                cfg.disk_states.iter().enumerate().map(|(i, p)| (i as u64 + 1, p.clone())).collect();
+            let all: Vec<(u64, Option<Arc<dyn PieceStore>>)> = servers
+                .iter()
+                .map(|(d, s)| {
+                    let st = s.as_ref().map(|s| {
+                        let inner = s.store.clone() as Arc<dyn PieceStore>;
+                        match states.iter().find(|(o, _)| o == d) {
+                            Some((_, state)) => Arc::new(Watched { inner, state: state.clone() }) as Arc<dyn PieceStore>,
+                            None => inner,
+                        }
+                    });
+                    (*d, st)
                 })
-            };
-            let repairer = Arc::new(repairer);
-            let first = repairer.clone();
-            std::thread::spawn(move || first.bind());
+                .collect();
+            let repairers: Vec<_> = repairers
+                .into_iter()
+                .map(|(d, dcfg, mut r)| {
+                    r.own_disks = all
+                        .iter()
+                        .filter(|(o, _)| *o != d)
+                        .map(|(o, st)| (commonty_storage_core::disks::disk_place(base, *o), st.clone()))
+                        .collect();
+                    (d, dcfg, Arc::new(r))
+                })
+                .collect();
+            let boxed = DiskServers::new(key.clone(), servers, states);
+            let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
+            let server: Arc<dyn Handle> = Arc::new(boxed);
+            for (_, _, r) in &repairers {
+                let first = r.clone();
+                std::thread::spawn(move || first.bind());
+            }
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
-                eprintln!("serving {} as {}", cfg.data.display(), hex(&server.key()));
+                eprintln!(
+                    "serving {} disk(s) from {} as {}",
+                    disk_servers.len(),
+                    cfg.data.display(),
+                    hex(&key.verifying_key().to_bytes())
+                );
                 if let Some(base) = cfg.relay.clone() {
                     tokio::spawn(relay(server.clone(), key.clone(), base));
                 }
                 let every = Duration::from_secs(cfg.repair_every.max(1));
-                let round_cfg = cfg.clone();
-                let s = server.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(every).await;
-                        let (r, s) = (repairer.clone(), s.clone());
-                        let done = tokio::task::spawn_blocking(move || {
-                            s.expire_staged();
-                            s.refresh_members();
-                            r.round()
-                        })
-                        .await;
-                        if let Ok(report) = done {
-                            eprintln!("repair: {}", describe(&report));
-                            let at = commonty_storage_net::wire::now();
-                            if let Err(e) = status::save_round(&round_cfg, at, &report) {
-                                eprintln!("repair: status not written: {e}");
+                for (s, (d, dcfg, repairer)) in disk_servers.into_iter().zip(repairers) {
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::time::sleep(every).await;
+                            let (r, s) = (repairer.clone(), s.clone());
+                            let done = tokio::task::spawn_blocking(move || {
+                                s.expire_staged();
+                                s.refresh_members();
+                                r.round()
+                            })
+                            .await;
+                            if let Ok(report) = done {
+                                eprintln!("repair (disk {d}): {}", describe(&report));
+                                // the box's report is disk 0's
+                                if d == 0 {
+                                    let at = commonty_storage_net::wire::now();
+                                    if let Err(e) = status::save_round(&dcfg, at, &report) {
+                                        eprintln!("repair: status not written: {e}");
+                                    }
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
                 direct(listener, server, key).await
             })?;
         }

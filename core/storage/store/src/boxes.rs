@@ -22,6 +22,12 @@ pub trait PieceStore: Send + Sync {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.free().map(|f| (f, 0))
     }
+    // a box's other disks than this one: each number, free and total bytes,
+    // and whether it is up; none for a store of one disk, and for a box too
+    // old to say (commonty_storage_core::disks::disks_or_one)
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
 }
 
 fn check_name(name: &str) -> io::Result<()> {
@@ -506,5 +512,8 @@ impl PieceStore for Scoped {
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.inner.disks()
     }
 }

@@ -120,8 +120,9 @@ fn main() -> ExitCode {
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();
     let open = move |spec: &str, access: Access, adding: Option<&Path>| {
+        let (spec, disk) = commonty_storage_net::remote::spec_disk(spec);
         let (key, routes) = parse_spec(spec)?;
-        let place = place_id(&key);
+        let place = commonty_storage_core::disks::disk_place(place_id(&key), disk);
         // the relay takes a device's requests once the Worker has the
         // account that lists it: given once per Worker, per run
         if let Some(account) = &access.account {
@@ -136,7 +137,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        let remote = RemoteStore::new(key, access.signer, routes);
+        let remote = RemoteStore::new(key, access.signer, routes).on_disk(disk);
         if let Some(dir) = adding {
             if let Err(e) = bound(dir, spec, &key, &remote) {
                 return Some(Err(Error::Refused(e)));

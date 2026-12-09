@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify as edVerify } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as sign_, verify as edVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
   Storage,
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
+  diskPlace, diskPlaces, MAX_DISKS,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -536,6 +537,25 @@ test('a box counts only with its network key signed by its TPM key', async () =>
 test('places are counted as the boxes count them', () => {
   // storage/net/src/config.rs, places_are_what_the_worker_computes
   assert.equal(placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'), '9275540960465460904');
+});
+
+test('each disk of a box is a place of its own, disk 0 the box\'s', async () => {
+  // storage/core/src/disks.rs, disk_place
+  const base = placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737');
+  assert.equal(diskPlace(base, 0), base);
+  assert.equal(diskPlace(base, 3), '6584197271015953127');
+  const all = diskPlaces({ k: { place: base } });
+  assert.equal(all.size, MAX_DISKS);
+  assert.deepEqual(all.get('6584197271015953127'), { key: 'k', disk: 3 });
+  // a request for another disk goes as the newer kind, and the relay reads it
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pub = new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }).subarray(12));
+  const sign = async (m) => new Uint8Array(sign_(null, m, privateKey));
+  for (const disk of [0, 2]) {
+    const { frame } = await sealRequest({ op: OP.get, disk, name: 'x', to: new Uint8Array(32) }, sign, pub);
+    assert.equal(new TextDecoder().decode(frame.subarray(8, 12)), disk ? 'CSQ2' : 'CSQ1');
+    assert.equal((await peekRequest(frame)).name, 'x');
+  }
 });
 
 // the owner's keep record, as storage/store/src/stripe.rs writes it
