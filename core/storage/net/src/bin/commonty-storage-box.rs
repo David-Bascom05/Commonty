@@ -175,7 +175,13 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if moved > 0 {
                     eprintln!("disk {d}: moved {moved} directories into the owner's space");
                 }
-                let mut repairer = Repairer::new(&dcfg, &key, store.clone() as Arc<dyn PieceStore>)?.on_disk(d);
+                // its repair reads its own store only while its disk is whole
+                let state = (d > 0).then(|| cfg.disk_states.get(d as usize - 1).cloned()).flatten();
+                let local: Arc<dyn PieceStore> = match &state {
+                    Some(st) => Arc::new(Watched { inner: store.clone(), state: st.clone() }),
+                    None => store.clone(),
+                };
+                let mut repairer = Repairer::new(&dcfg, &key, local)?.on_disk(d);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
                     .with_removed(repairer.removed.clone())
@@ -202,7 +208,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     None => s,
                 };
                 servers.push((d, Some(s)));
-                repairers.push((d, dcfg, repairer));
+                repairers.push((d, dcfg, repairer, state));
             }
             // each disk's repair sees the box's other disks as places of their own
             let base = commonty_storage_net::service::my_place(&key);
@@ -223,13 +229,13 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .collect();
             let repairers: Vec<_> = repairers
                 .into_iter()
-                .map(|(d, dcfg, mut r)| {
+                .map(|(d, dcfg, mut r, state)| {
                     r.own_disks = all
                         .iter()
                         .filter(|(o, _)| *o != d)
                         .map(|(o, st)| (commonty_storage_core::disks::disk_place(base, *o), st.clone()))
                         .collect();
-                    (d, dcfg, Arc::new(r))
+                    (d, dcfg, Arc::new(r), state)
                 })
                 .collect();
             let boxed = DiskServers::new(key.clone(), servers, states);
@@ -252,10 +258,16 @@ fn run(cli: Cli) -> Result<(), Error> {
                     tokio::spawn(relay(server.clone(), key.clone(), base));
                 }
                 let every = Duration::from_secs(cfg.repair_every.max(1));
-                for (s, (d, dcfg, repairer)) in disk_servers.into_iter().zip(repairers) {
+                for (s, (d, dcfg, repairer, state)) in disk_servers.into_iter().zip(repairers) {
                     tokio::spawn(async move {
                         loop {
                             tokio::time::sleep(every).await;
+                            // a disk that failed is not touched at all: reads of a
+                            // pool that lost its disk can spin in the kernel, past
+                            // any kill, and hold up the box's shutdown
+                            if !commonty_storage_net::disks::healthy(state.as_deref()) {
+                                continue;
+                            }
                             let (r, s) = (repairer.clone(), s.clone());
                             let done = tokio::task::spawn_blocking(move || {
                                 s.expire_staged();
