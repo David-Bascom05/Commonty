@@ -125,4 +125,4 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [home3's watchdog](home3-watchdog.md)
