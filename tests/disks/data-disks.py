@@ -23,17 +23,17 @@ with subtest("a disk pulled out: only its pool is hurt, the box keeps running"):
     blocks = box.send_monitor_command("info block")
     drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if "empty2.qcow2" in l)
     box.send_monitor_command(f"drive_del {drive}")
-    # ZFS notices on the next writes
-    box.execute(f"timeout 30 dd if=/dev/urandom of=/disks/{gone}/poke bs=1M count=8 conv=fsync", timeout=60)
-    box.succeed(f"zpool get -H -o value failmode {gone} | grep -qx continue")
-    box.wait_until_succeeds(f"! zpool status -x {gone} | grep -q 'is healthy'", timeout=120)
+    # ZFS notices on its next I/O; nothing here waits on that disk
+    box.wait_until_succeeds(f"timeout 10 zpool status -x {gone} | grep -qE 'SUSPENDED|UNAVAIL|FAULTED|suspended'", timeout=120)
+    box.succeed(f"timeout 10 zpool get -H -o value failmode {gone} | grep -qx continue")
     for pool in pools:
         if pool != gone:
             box.succeed(f"grep kept /disks/{pool}/proof")
-    box.succeed("systemctl is-system-running --wait | grep -qE 'running|degraded'")
+    box.succeed("timeout 60 systemctl is-system-running --wait | grep -qE 'running|degraded'")
 
 with subtest("it boots with a blank disk in that one's place, and says which is missing"):
-    box.shutdown()
+    # the power pulled: a pool that lost its disk does not unmount cleanly
+    box.crash()
     # a new, empty disk where the pulled one was
     subprocess.run(
         [nix["qemuImg"], "create", "-q", "-f", "qcow2", str(box.state_dir / "empty2.qcow2"), "1G"],
