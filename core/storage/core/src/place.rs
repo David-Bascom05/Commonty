@@ -38,11 +38,17 @@ pub fn find_place(places: &[Place], id: u64) -> Option<usize> {
     None
 }
 
-// How crowded a candidate already is, compared lexicographically: regions
-// first, then homes, then boxes, then the emptiest disk. A disk already
-// holding a piece of the stripe is never a candidate at all.
+// How crowded a candidate already is, compared lexicographically. Layers
+// first, each the most separate place still to be had: a region holding no
+// piece of the stripe yet, else a home holding none (in any region), else a
+// box holding none (in any home), else any disk. Within a layer, the region,
+// home and box holding the fewest pieces, then the emptiest disk. A disk
+// already holding a piece of the stripe is never a candidate at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Crowding {
+    region_used: u64,
+    home_used: u64,
+    box_used: u64,
     disk: u64,
     region: u64,
     home: u64,
@@ -52,6 +58,15 @@ struct Crowding {
 }
 
 fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
+    if a.region_used != b.region_used {
+        return a.region_used < b.region_used;
+    }
+    if a.home_used != b.home_used {
+        return a.home_used < b.home_used;
+    }
+    if a.box_used != b.box_used {
+        return a.box_used < b.box_used;
+    }
     if a.region != b.region {
         return a.region < b.region;
     }
@@ -72,6 +87,9 @@ fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
 
 fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
     let mut c = Crowding {
+        region_used: 0,
+        home_used: 0,
+        box_used: 0,
         disk: 0,
         region: 0,
         home: 0,
@@ -100,6 +118,15 @@ fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
             c.box_id += 1;
         }
         i += 1;
+    }
+    if c.region > 0 {
+        c.region_used = 1;
+    }
+    if c.home > 0 {
+        c.home_used = 1;
+    }
+    if c.box_id > 0 {
+        c.box_used = 1;
     }
     c
 }
@@ -139,6 +166,9 @@ pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Opti
     while (chosen.len() as u64) < count {
         let mut best: Option<usize> = None;
         let mut best_crowding = Crowding {
+            region_used: 0,
+            home_used: 0,
+            box_used: 0,
             disk: 0,
             region: 0,
             home: 0,

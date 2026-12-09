@@ -34,6 +34,7 @@ mod signin;
 mod frametest;
 mod headless;
 mod smoke;
+mod testexit;
 mod titlebar;
 #[cfg(any(desktop, target_os = "android"))]
 mod updater;
@@ -41,6 +42,7 @@ mod updater;
 mod android;
 mod walk;
 mod walk_org;
+mod walk_games;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -82,6 +84,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::org,
+        commands::games,
         commands::photos,
         commands::apps,
         commands::agent,
@@ -266,9 +269,14 @@ pub fn run() {
                     }
                 });
             }
+            testexit::set(app.handle());
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
+                // an ending app takes no new work here (testexit.rs)
+                if testexit::stopping() {
+                    return;
+                }
                 let device = handle.state::<Device>();
                 device.tick();
                 // a sync every ten minutes or so while in front, and at

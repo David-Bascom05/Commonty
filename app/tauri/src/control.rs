@@ -291,6 +291,8 @@ impl Device {
         #[derive(Deserialize)]
         struct Unowned {
             boxes: Vec<String>,
+            #[serde(default)]
+            names: BTreeMap<String, String>,
             admin_keys: Vec<ownership::AdminKey>,
         }
         let ask = || -> Result<Unowned, String> {
@@ -299,6 +301,9 @@ impl Device {
                 .map_err(|_| "the control service answered oddly".to_string())
         };
         let mut found = ask()?;
+        // the pinned boxes this device holds already are on the account's
+        // own list of boxes (Settings, Hardware: Your boxes) too
+        self.list_owned_pinned(&found.names);
         if found.boxes.is_empty() {
             return Ok(vec![]);
         }
@@ -334,7 +339,24 @@ impl Device {
             control.call(&sign, &subject, "pin-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
             claimed.push(box_hex);
         }
+        self.list_owned_pinned(&found.names);
         Ok(claimed)
+    }
+
+    /// Each pinned box this device owns (claimed above, or before) onto the
+    /// account's own list of boxes by its name, once
+    fn list_owned_pinned(&self, names: &BTreeMap<String, String>) {
+        let Ok(added) = self.added() else { return };
+        let have: Vec<String> = self.my_boxes().map(|l| l.into_iter().map(|b| b.id).collect()).unwrap_or_default();
+        for a in added {
+            if let Some(name) = names.get(&a.box_key) {
+                if !have.contains(name) {
+                    if let Err(e) = self.add_box(name) {
+                        eprintln!("{name} not on the account's boxes yet: {e}");
+                    }
+                }
+            }
+        }
     }
 
     /// A claim ticket for an install stick (core/control/worker/src/ticket.rs):
@@ -952,6 +974,17 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let local = crate::git::local(&self.dir.join("git"), &me);
         let at = now();
+        // the scan asks the controller and reads the names log, each a
+        // Cloudflare request: at most every SCAN_EVERY, with a sync
+        // (docs/internal/cloudflare-budget.md)
+        let scan = scan && {
+            use std::sync::atomic::Ordering;
+            let due = at.saturating_sub(SCANNED.load(Ordering::SeqCst)) >= SCAN_EVERY;
+            if due {
+                SCANNED.store(at, Ordering::SeqCst);
+            }
+            due
+        };
         if scan {
             let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
                 .map_err(|e| e.to_string())?;
@@ -1176,6 +1209,11 @@ static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How often the public CI sender runs, at least this far apart
 const CI_EVERY: u64 = 30;
+/// how often the CI sender reads pull requests and the account's minutes,
+/// at most (each sync otherwise)
+const SCAN_EVERY: u64 = 30 * 60;
+/// when it last did
+static SCANNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether the public CI sender is due: none running, the last a while ago;
 /// true takes the turn

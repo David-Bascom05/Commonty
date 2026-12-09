@@ -15,6 +15,12 @@ open StorageCore
 #print axioms index.merge_idem
 #print axioms index.merge_union
 #print axioms place.choose_never_reuses_disk
+#print axioms place.choose_layered
+#print axioms disks.disk_place_zero
+#print axioms dp_inj
+#print axioms disks.box_of_place_finds
+#print axioms disks.disks_or_one_old_box
+#print axioms disks.one_disk_failure_rebuildable
 #print axioms repair.repairer_spec
 #print axioms repair.apply_task_never_worse
 #print axioms repair.apply_remove_never_worse

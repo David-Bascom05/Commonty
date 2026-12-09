@@ -30,11 +30,13 @@ pub struct Install {
     /// Where to keep the installer's host key once it is trusted
     #[arg(long, default_value = ".commonty-known-hosts")]
     pub known_hosts: String,
-    /// A disk for the system pool, as `probe` names it. Repeat for matching
-    /// disks. Left out, the machine must have exactly one that could be it
+    /// The disk for the system pool, as `probe` names it. Left out, the machine
+    /// must have exactly one that could be it. More than one: the rest are data
+    /// disks
     #[arg(long = "system-disk")]
     pub system: Vec<String>,
-    /// A disk for a separate data pool
+    /// A data disk, a pool of its own (data0, data1, ...): never mirrored or
+    /// striped, storage keeps its copies across disks and boxes. Repeat
     #[arg(long = "data-disk")]
     pub data: Vec<String>,
     /// The checkout of the fleet's repository
@@ -199,21 +201,28 @@ pub fn run(args: &Install) -> Result<()> {
     } else {
         args.system.clone()
     };
-    problems.extend(machine.disk_problems(&system, &args.data, args.test_machine));
+    // no RAID inside a box: the first system disk alone is the system's, any
+    // more are data disks, each a pool of its own (os/base/disks)
+    let (system, data) = {
+        let mut system = system;
+        let more = system.split_off(system.len().min(1));
+        (system, [more, args.data.clone()].concat())
+    };
+    problems.extend(machine.disk_problems(&system, &data, args.test_machine));
     if !problems.is_empty() {
         bail!("nothing was erased:\n  {}", problems.join("\n  "));
     }
     if machine.pcr_bank() == Some("sha1") {
         println!("note: {}", machine::OLD_BANK);
     }
-    confirm(args, &name, &target, &system, &machine)?;
+    confirm(args, &name, &target, &system, &data, &machine)?;
 
     let facts_file = args
         .repo
         .join(FLEET)
         .join("boxes")
         .join(format!("{name}.json"));
-    let mut facts = write_facts(args, &facts_file, &system, &machine)?;
+    let mut facts = write_facts(args, &facts_file, &system, &data, &machine)?;
     let (disko, system) = match &args.store_paths {
         Some(paths) => (paths[0].clone(), paths[1].clone()),
         None => build(&args.repo, &name)?,
@@ -234,7 +243,7 @@ pub fn run(args: &Install) -> Result<()> {
         command.args(["-i", identity]);
     }
     for pool in pools(&facts) {
-        let key = work.random_key(pool)?;
+        let key = work.random_key(&pool)?;
         command
             .arg("--disk-encryption-keys")
             .arg(format!("/run/commonty/{pool}.key"))
@@ -344,13 +353,14 @@ fn confirm(
     name: &str,
     target: &Target,
     system: &[String],
+    data: &[String],
     machine: &Machine,
 ) -> Result<()> {
     println!(
         "Everything on these disks of {} will be erased:",
         target.address()
     );
-    for id in system.iter().chain(&args.data) {
+    for id in system.iter().chain(data) {
         let disk = machine
             .disks
             .iter()
@@ -369,7 +379,7 @@ fn confirm(
     }
     let holding: Vec<&str> = system
         .iter()
-        .chain(&args.data)
+        .chain(data)
         .filter(|id| {
             machine
                 .disks
@@ -439,7 +449,13 @@ fn data_gate(
     }
 }
 
-fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine) -> Result<Facts> {
+fn write_facts(
+    args: &Install,
+    path: &Path,
+    system: &[String],
+    data: &[String],
+    machine: &Machine,
+) -> Result<Facts> {
     let old: Option<Facts> = match fs::read_to_string(path) {
         Ok(old) => Some(serde_json::from_str(&old)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -461,7 +477,7 @@ fn write_facts(args: &Install, path: &Path, system: &[String], machine: &Machine
         host_id,
         disks: Disks {
             system: system.to_vec(),
-            data: args.data.clone(),
+            data: data.to_vec(),
         },
         initrd_modules: machine.modules.iter().cloned().collect(),
         pcr_bank: machine.pcr_bank().context("no boot measurements")?.into(),
@@ -617,12 +633,12 @@ fn build(repo: &Path, name: &str) -> Result<(String, String)> {
     Ok((one("diskoScript")?, one("toplevel")?))
 }
 
-fn pools(facts: &Facts) -> Vec<&'static str> {
-    if facts.disks.data.is_empty() {
-        vec!["tank"]
-    } else {
-        vec!["tank", "data"]
-    }
+/// The system's pool, then one per data disk: no RAID inside a box, storage
+/// keeps its copies across disks and boxes (os/base/disks)
+fn pools(facts: &Facts) -> Vec<String> {
+    std::iter::once("tank".to_string())
+        .chain((0..facts.disks.data.len()).map(|i| format!("data{i}")))
+        .collect()
 }
 
 pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {

@@ -26,20 +26,27 @@ if [ -n "$key" ] && [ "$key" != --oidc-domain ]; then
     --data @<(python3 -c 'import json,sys; print(json.dumps({"name": "OIDC_KEY", "text": open(sys.argv[1]).read().strip(), "type": "secret_text"}))' "$key") | ok
 fi
 
+# the KV namespace the routes snapshot lives in (fallback.rs): made once
+kvapi=https://api.cloudflare.com/client/v4/accounts/$account/storage/kv/namespaces
+routes_kv=$(cf "$kvapi?per_page=100" | python3 -c 'import json,sys; print(next((n["id"] for n in json.load(sys.stdin)["result"] if n["title"] == "commonty-controller-routes"), ""))')
+if [ -z "$routes_kv" ]; then
+  routes_kv=$(cf --request POST "$kvapi" --header 'Content-Type: application/json' --data '{"title":"commonty-controller-routes"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["id"])')
+fi
 # what it has now: bindings (secrets kept by name), compatibility date
 settings=$(cf "$api/settings")
 version="$(cat "$build"/*.wasm | sha256sum | cut -c1-16)-$(date +%s)"
 metadata=$(printf '%s' "$settings" | python3 -c '
 import json, sys
 s = json.load(sys.stdin)["result"]
-bindings = [b for b in s["bindings"] if b["type"] != "secret_text" and b["name"] != "VERSION"]
+bindings = [b for b in s["bindings"] if b["type"] != "secret_text" and b["name"] not in ("VERSION", "ROUTES")]
 bindings.append({"type": "plain_text", "name": "VERSION", "text": sys.argv[1]})
+bindings.append({"type": "kv_namespace", "name": "ROUTES", "namespace_id": sys.argv[2]})
 print(json.dumps({
   "main_module": "index.js",
   "compatibility_date": s.get("compatibility_date") or "2026-11-01",
   "bindings": bindings,
   "keep_bindings": ["secret_text"],
-}))' "$version")
+}))' "$version" "$routes_kv")
 form=(--form "metadata=$metadata;type=application/json")
 for f in "$build"/*; do
   base=$(basename "$f")

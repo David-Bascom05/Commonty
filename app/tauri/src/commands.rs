@@ -301,6 +301,19 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     device.org(&action)
 }
 
+/// Game servers (docs/design/games.md). The library is part of the page
+/// (screens/games); servers run on remote computers, which this fleet does
+/// not run yet: until then a device has none, and starting one says so
+#[tauri::command(async)]
+pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        Some("servers") => Ok(serde_json::json!({ "mine": [], "invited": [] })),
+        Some(_) => Err("Game servers start once this fleet runs remote computers".into()),
+        None => Err("not a games action".into()),
+    }
+}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped
@@ -378,4 +391,21 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
 pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.apps(&action)
+}
+
+#[cfg(test)]
+mod isolation {
+    // the isolation frame lets through exactly the app's commands: one
+    // missing there fails in the window only, as Games' did in the walk
+    #[test]
+    fn the_frame_allows_every_command_and_no_other() {
+        let js = include_str!("../../isolation/index.js");
+        let list = &js[js.find("new Set([").unwrap()..js.find("]);").unwrap()];
+        let named: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        let mut want: Vec<&str> = commonty_app_core::commands::COMMANDS.to_vec();
+        let mut got = named.clone();
+        want.sort();
+        got.sort();
+        assert_eq!(got, want);
+    }
 }

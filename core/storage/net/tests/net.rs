@@ -1962,3 +1962,39 @@ fn export_policy_denies_new_content_even_via_peer_but_keeps_existing_repairs() {
     assert!(owner.get(&stripe_path).is_err());
     assert!(owner.get(commonty_storage::account::ACCOUNT).is_ok());
 }
+
+// A box reached at the address it named for itself (FleetBox addrs) costs
+// no relay frame: the relay is only the fallback (docs/internal/cloudflare-budget.md)
+#[test]
+fn a_box_reached_at_its_own_address_costs_no_relay_frame() {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let w = World::new(1);
+    // a relay that only counts who comes to it
+    let relay = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay_addr = relay.local_addr().unwrap();
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counted = frames.clone();
+    std::thread::spawn(move || {
+        for s in relay.incoming().flatten() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut s = s;
+            let _ = s.read(&mut [0u8; 1024]);
+        }
+    });
+    let b = &w.boxes[0];
+    let owner = owner_signer(&w.keys);
+    let routes = commonty_storage_net::remote::fleet_routes(
+        &[format!("http://{}", b.addr)],
+        &format!("http://{relay_addr}"),
+    );
+    assert!(matches!(routes.last(), Some(Route::Relay(_))));
+    let r = RemoteStore::new(b.key.verifying_key().to_bytes(), Arc::new(owner), routes);
+    for i in 0..20 {
+        r.put(&o(&format!("index/{i}")), b"hello").unwrap();
+        assert_eq!(r.get(&o(&format!("index/{i}"))).unwrap(), b"hello");
+    }
+    assert_eq!(r.list(&o("index/")).unwrap().len(), 20);
+    assert_eq!(frames.load(Ordering::SeqCst), 0);
+    assert_eq!(r.route_used(), Some(&Route::Direct(format!("http://{}", b.addr))));
+}

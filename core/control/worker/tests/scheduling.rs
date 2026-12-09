@@ -266,31 +266,31 @@ fn lost_attempt_requires_fresh_scope_and_charges_once() {
     let box_id = e.state.assignments[&a].box_id;
     for n in e.state.nodes.values_mut() {
         if n.id != box_id {
-            n.seen = 230;
+            n.seen = 460;
         }
     }
-    e.reconcile(230).unwrap();
+    e.reconcile(460).unwrap();
     assert_eq!(e.state.jobs[&hash(31)].status, JobStatus::Queued);
-    e.reconcile(231).unwrap();
+    e.reconcile(461).unwrap();
     assert_eq!(e.state.jobs[&hash(31)].attempt, 1);
     // lost without a report: the controller's own window, started at 100,
-    // lost at 231, three started minutes of the ten held (ci.md: charged
+    // lost at 460, six started minutes of the ten held (ci.md: charged
     // wall time; a job that never reports pays the time it was seen)
-    assert_eq!(e.quota.buckets.values().next().unwrap().spent, 3);
-    let nonce = challenge(&mut e, &c, 231);
+    assert_eq!(e.quota.buckets.values().next().unwrap().spent, 6);
+    let nonce = challenge(&mut e, &c, 461);
     let r = request(
         &c,
         &nonce,
         "renew",
         serde_json::to_string(&submission).unwrap(),
-        231,
+        461,
     );
-    e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap();
+    e.client(&c, &r, accounts(), "home", 461, &key(1)).unwrap();
     assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
     let new = e.state.jobs[&hash(31)].assignment.unwrap();
     assert_ne!(e.state.assignments[&new].box_id, box_id);
-    let replay = e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap();
-    assert_eq!(replay, e.client(&c, &r, accounts(), "home", 231, &key(1)).unwrap());
+    let replay = e.client(&c, &r, accounts(), "home", 461, &key(1)).unwrap();
+    assert_eq!(replay, e.client(&c, &r, accounts(), "home", 461, &key(1)).unwrap());
     assert_eq!(e.state.jobs[&hash(31)].attempt, 2);
 }
 #[test]
@@ -489,10 +489,10 @@ fn lost_unknown_effect_is_held_even_with_an_available_box() {
     let assignment = e.state.assignments[&e.state.jobs[&submission.id].assignment.unwrap()].clone();
     for node in e.state.nodes.values_mut() {
         if node.id != assignment.box_id {
-            node.seen = 230;
+            node.seen = 460;
         }
     }
-    e.reconcile(230).unwrap();
+    e.reconcile(460).unwrap();
     assert_eq!(e.state.jobs[&submission.id].status, JobStatus::Held);
     assert_eq!(e.state.jobs[&submission.id].attempt, 1);
 }
@@ -609,12 +609,12 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
     );
     for node in e.state.nodes.values_mut() {
         if node.id != assignment.box_id {
-            node.seen = 230;
+            node.seen = 460;
         }
     }
-    e.reconcile(230).unwrap();
+    e.reconcile(460).unwrap();
     assert_eq!(e.state.jobs[&submission.id].status, JobStatus::Queued);
-    let nonce = challenge(&mut e, &c, 231);
+    let nonce = challenge(&mut e, &c, 461);
     e.client(
         &c,
         &request(
@@ -622,11 +622,11 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
             &nonce,
             "renew",
             serde_json::to_string(&submission).unwrap(),
-            231,
+            461,
         ),
         accounts(),
         "home",
-        231,
+        461,
         &key(1),
     )
     .unwrap();
@@ -639,11 +639,11 @@ fn fixed_recipient_fences_and_idempotency_hold_across_attempt_replacement() {
         e.receiver.fences[&submission.id].generation,
         next.generation
     );
-    grant.expires = 260;
+    grant.expires = 600;
     grant.signature = hex::encode(key(3).sign(&grant.bytes().unwrap()).to_bytes());
     assert!(
         e.receiver
-            .commit(&e.state, &c.fleet, &grant, bytes, 231)
+            .commit(&e.state, &c.fleet, &grant, bytes, 461)
             .is_err()
     );
     assert_eq!(e.receiver.commits.len(), 1);
@@ -863,7 +863,7 @@ fn public_minutes_are_a_monthly_count_per_account() {
     // next month: settled holds go and the count starts again
     ledger.settle("second/1", None).unwrap();
     ledger.prune(35 * 86400, &Default::default());
-    assert!(ledger.holds.get("first/1").is_none());
+    assert!(!ledger.holds.contains_key("first/1"));
     ledger.reserve("fourth/1", "ann", 1000, 35 * 86400).unwrap();
 }
 
@@ -1645,9 +1645,9 @@ fn fleet_wide_silence_replaces_nothing_and_one_silent_box_is_replaced() {
     e.reconcile(1200).unwrap();
     let lost = before[0];
     for n in e.state.nodes.values_mut() {
-        n.seen = if n.id == lost { 1200 } else { 1500 };
+        n.seen = if n.id == lost { 1200 } else { 1600 };
     }
-    e.reconcile(1500).unwrap();
+    e.reconcile(1600).unwrap();
     let after: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
     assert_eq!(after.len(), 2);
     assert!(!after.contains(&lost));
@@ -1928,4 +1928,40 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     let back = durable::load(&store).unwrap().unwrap();
     assert_eq!(back.jobs.reports.len(), 1);
     assert_eq!(back.jobs.public.len(), e.jobs.public.len());
+}
+
+// The alarm comes back soon only with work in hand or a box going; a quiet
+// fleet costs an alarm every ten to fifteen minutes (the budget).
+#[test]
+fn a_quiet_fleet_is_not_busy_and_work_or_a_going_box_is() {
+    let (mut e, c) = setup();
+    e.reconcile(100).unwrap();
+    for a in e.state.assignments.values_mut() {
+        a.applied = true;
+    }
+    for ev in e.state.outbox.iter_mut() {
+        ev.acknowledged = true;
+    }
+    e.state.recovery_until = 0;
+    assert!(!e.busy(110));
+    // a box not heard for five minutes: soon, to see whether it is lost
+    assert!(e.busy(400));
+    // a job waiting
+    let mut f = e.clone();
+    submit(&mut f, &c, 70, 110);
+    f.state.jobs.get_mut(&hash(70)).unwrap().status = JobStatus::Queued;
+    assert!(f.busy(110));
+}
+
+// A state that went back (an update lost between a read and its save) must
+// not hand a box a reply sequence it already took: the box would refuse
+// every later plan as stale. Replies stay above a thousand a second.
+#[test]
+fn a_state_gone_back_never_reissues_a_reply_sequence() {
+    let (mut e, c) = setup();
+    let before = e.clone();
+    let first = e.report(&c, &envelope(&c, 1, 11, 1, 600, &quiet()), 600, &key(1)).unwrap();
+    let mut back = before;
+    let later = back.report(&c, &envelope(&c, 1, 11, 2, 601, &quiet()), 601, &key(1)).unwrap();
+    assert!(later.sequence > first.sequence, "{} after {}", later.sequence, first.sequence);
 }

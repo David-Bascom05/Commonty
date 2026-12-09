@@ -118,6 +118,10 @@ pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -
     write_target(key);
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
+    // the screen follows: a box someone claimed no longer shows its code
+    if status.joined {
+        show("This box is in the fleet.\n\n");
+    }
     write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))
 }
 

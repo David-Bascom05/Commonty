@@ -7,7 +7,7 @@
 }:
 let
   cfg = config.commonty.unlock;
-  pools = [ "tank" ] ++ lib.optional (config.commonty.disks.data != [ ]) "data";
+  pools = config.commonty.disks.pools;
   tools = [
     pkgs.age
     pkgs.coreutils
@@ -85,7 +85,7 @@ in
 
     # the system pool's key comes from the unlock below, never from a prompt of
     # ZFS's own; a data pool, opened after boot, from the file the unlock leaves
-    boot.zfs.requestEncryptionCredentials = lib.optional (lib.elem "data" pools) "data/enc";
+    boot.zfs.requestEncryptionCredentials = map (p: "${p}/enc") config.commonty.disks.dataPools;
 
     boot.initrd.systemd.tpm2.enable = true;
     boot.initrd.availableKernelModules = [

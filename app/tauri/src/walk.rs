@@ -57,7 +57,7 @@ fn begin() {
         // never wrong; only a walk that stopped altogether ends here
         std::thread::sleep(Duration::from_secs(2400));
         eprintln!("walk: no verdict within forty minutes");
-        std::process::exit(1);
+        crate::testexit::end(1);
     });
 }
 
@@ -356,6 +356,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
         }
+        "games" => crate::walk_games::games(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
         "apps" => apps(&args["action"]),
@@ -991,20 +992,37 @@ fn desktop() -> Vec<Step> {
         // again after
         s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 5 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
-        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
         s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files'"),
         s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
         s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
-        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
         // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
         // front of Mail, the others moving aside while it passes, drawn
         // within 50 ms, kept for the account; then back with the keyboard
-        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.querySelectorAll('.app')].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.querySelectorAll('.app')].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos' && !document.querySelector('.home-page .app.dragging')"),
-        s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos'"),
-        s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 4'"),
+        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.querySelectorAll('.app')].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.querySelectorAll('.app')].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos,Games dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos,Games' && !document.querySelector('.home-page .app.dragging')"),
+        s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos,Games'"),
+        s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git,Games' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 5'"),
+        // Games (docs/design/games.md, The Games screen): David's targets, failing in the walk.
+        // The library painted within 100 ms of the tap, from what the app carries
+        s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); setTimeout(() => { const t = performance.now(); __w.click('.home-page .app', 'Games'); if (document.querySelectorAll('.ggrid .tile').length > 100) window.__g = performance.now() - t; }, 300); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2 && document.querySelector('.ggrid img.cover')"),
+        // a keystroke filters the grid within a frame
+        s("GamesSearch", "(() => { const t = performance.now(); __w.type('.games-page .gsearch', 'valh'); window.__s = performance.now() - t; })()", "=window.__s < 16 && [...document.querySelectorAll('.ggrid li')].filter((l) => !l.hidden).length === 3"),
+        // a game's ribbon opens within 50 ms
+        s("GamesRibbon", "(() => { const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); window.__r = document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon img.cover.big') && document.querySelector('.ribbon .start')"),
+        s("GamesRibbonClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon') && !document.querySelector('.veil')"),
+        s("GamesStart", "__w.type('.games-page .gsearch', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start'), 100)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'terraria' && document.querySelector('.server-page .copy input').value === 'terraria3.david.internal:2456'"),
+        s("GamesRunning", "setTimeout(() => __w.click('.server-page .back'), 1800)", "=[...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('terraria') && c.textContent.includes('running'))"),
+        // a server's page from My servers within 100 ms, from what was read before
+        s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'Midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'Midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs')"),
+        s("GameInvite", "__w.click('.server-page .gsection button', 'Invite someone')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/join#guest-') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
+        s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=document.querySelector('.gsection pre.log')?.textContent.includes('Game server connected') && document.querySelector('.gsection pre.log').textContent.includes('> save')"),
+        s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].filter((n) => n.textContent === 'BepInExPack Valheim').length >= 1 && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Turn off')"),
+        s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
+        s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', \"Sam's world\"), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === \"Sam's world\" && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -1132,7 +1150,7 @@ pub fn run(app: tauri::AppHandle) {
         // its storage takes a while on a slow machine)
         if let Err(e) = walk_git() {
             eprintln!("walk: no git world: {e}");
-            std::process::exit(1);
+            crate::testexit::end(1);
         }
         walk_pictures();
         // the page may have asked the real device before the walk began
@@ -1145,14 +1163,14 @@ pub fn run(app: tauri::AppHandle) {
         while !LOADED.load(Ordering::SeqCst) {
             if start.elapsed() > Duration::from_secs(60) {
                 eprintln!("walk: the page never called status (a script did not load)");
-                std::process::exit(1);
+                crate::testexit::end(1);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         std::thread::sleep(Duration::from_secs(1));
         let Some(w) = app.get_webview_window("main") else {
             eprintln!("walk: no main window");
-            std::process::exit(1);
+            crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
         let _ = w.eval(format!(
@@ -1202,7 +1220,7 @@ pub fn run(app: tauri::AppHandle) {
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
-                    std::process::exit(2);
+                    crate::testexit::end(2);
                 }
             }
         };
@@ -1242,12 +1260,12 @@ fn verdict(value: &Value) {
     }
     if bad.is_empty() {
         println!("walk: {} screens, no errors", steps.len());
-        std::process::exit(0);
+        crate::testexit::end(0);
     }
     for b in &bad {
         eprintln!("walk: {b}");
     }
-    std::process::exit(1);
+    crate::testexit::end(1);
 }
 
 // Photos' made-up library: 12 months of 300 photos, enough to fling through,

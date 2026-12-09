@@ -53,10 +53,13 @@ with subtest("it runs from encrypted pools"):
         "/ tank/enc/system/root",
         "/nix tank/enc/system/nix",
         "/var tank/enc/system/var",
-        "/data data/enc/data",
+        "/data tank/enc/data",
+        # the data disk is a pool of its own, never part of a mirror or stripe
+        "/disks/data0 data0/enc/data",
     ]:
         assert line in mounts.splitlines(), mounts
-    for dataset in ["tank/enc", "tank/enc/system/var", "data/enc/data"]:
+    assert box.succeed("zpool list -H -o name").split() == ["data0", "tank"]
+    for dataset in ["tank/enc", "tank/enc/system/var", "data0/enc/data"]:
         assert box.succeed(f"zfs get -H -o value encryption {dataset}").strip() == "aes-256-gcm"
     assert box.succeed("zfs get -H -o value reservation tank/enc/system").strip() == "512M"
     box.succeed("systemctl is-active commonty-disk-check.service")

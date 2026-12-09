@@ -1980,7 +1980,20 @@ impl Client {
     /// yet (the app connects it): whether it was new. Where it is comes from
     /// what the Worker signs (`take_where`), so region and home are unknown
     pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error> {
-        if self.cat.boxes.iter().any(|b| b.place == place) {
+        // a known box reached only through the relay that now names
+        // addresses of its own: those go first, everything else it had kept
+        // (the box itself the same: its place is its key's)
+        if let Some(i) = self.cat.boxes.iter().position(|b| b.place == place) {
+            let old = &self.cat.boxes[i].path;
+            let direct = |p: &str| p.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("direct=")).map(str::to_string));
+            if let (None, Some(d)) = (direct(old), direct(spec)) {
+                let path = match old.split_once('?') {
+                    Some((head, q)) => format!("{head}?direct={d}&{q}"),
+                    None => format!("{old}?direct={d}"),
+                };
+                self.cat.boxes[i].path = path;
+                self.save()?;
+            }
             return Ok(false);
         }
         self.cat.boxes.push(BoxRec {

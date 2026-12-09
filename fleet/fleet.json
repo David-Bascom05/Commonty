@@ -28,5 +28,14 @@
   "controlKey": "8864742a8da5019f53c61a30573fb9c058a92247654b0a0d81ee9e06c69bb4e8",
   "controlEpoch": 1,
   "usersOwner": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
-  "usersNamesKey": "4cbba08c382f8ba21e1abda660e0035635393c71c6db4b436e52d2252924de56"
+  "usersNamesKey": "4cbba08c382f8ba21e1abda660e0035635393c71c6db4b436e52d2252924de56",
+  "compute": {
+    "pinPercent": 60,
+    "alwaysOn": { "cpuMillis": 2000, "memory": 4294967296 },
+    "metered": { "cpuMinutes": 172800, "memoryMibMinutes": 176947200, "atOnce": { "cpuMillis": 8000, "memory": 17179869184 } },
+    "uploadCapPercent": 20,
+    "sitesDomain": "commonty.org",
+    "customDomains": { "fleet": 100, "perMember": 3 },
+    "maxFileBytes": 26214400
+  }
 }

@@ -8,6 +8,7 @@ members = [
   "core/ci/testing",
     "core/control/core",
     "core/compute/core",
+    "core/compute/box",
     "core/control/worker",
     "core/control/agent",
     "core/storage/core",

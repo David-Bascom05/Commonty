@@ -6,26 +6,20 @@
 }:
 let
   cfg = config.commonty.disks;
-  pools = [ "tank" ] ++ lib.optional (cfg.data != [ ]) "data";
+  # No RAID inside a box: storage keeps its copies across disks and boxes. The
+  # system is the first system disk alone; every other disk is a pool of its own
+  systemDisk = lib.head cfg.system;
+  dataDisks = lib.tail cfg.system ++ cfg.data;
+  dataPools = lib.imap0 (i: _: "data${toString i}") dataDisks;
+  pools = [ "tank" ] ++ dataPools;
 
-  redundancy =
-    disks:
-    if lib.length disks == 1 then
-      ""
-    else if lib.length disks == 2 then
-      "mirror"
-    else
-      "raidz1";
-
-  disk = pool: boots: index: device: {
-    name = "${pool}${toString index}";
+  disk = name: pool: boots: device: {
+    inherit name;
     value = {
       type = "disk";
       inherit device;
       content = {
         type = "gpt";
-        # every system disk gets the boot partition, so they stay alike; the
-        # first one's is used
         partitions =
           lib.optionalAttrs boots {
             boot = {
@@ -34,8 +28,6 @@ let
               content = {
                 type = "filesystem";
                 format = "vfat";
-              }
-              // lib.optionalAttrs (index == 0) {
                 mountpoint = "/boot";
                 mountOptions = [ "umask=0077" ];
               };
@@ -60,13 +52,15 @@ let
     options.mountpoint = "legacy";
   };
 
-  pool = name: disks: datasets: {
+  pool = name: datasets: {
     type = "zpool";
-    mode = redundancy disks;
     options = {
       ashift = "12";
       autotrim = "on";
-    };
+    }
+    # a data disk that fails gives its readers and writers errors, not a hang:
+    # the rest of the box goes on
+    // lib.optionalAttrs (name != "tank") { failmode = "continue"; };
     rootFsOptions = {
       mountpoint = "none";
       compression = "zstd";
@@ -93,12 +87,24 @@ in
   options.commonty.disks = {
     system = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
-      description = "Disks of the system pool, one or matching ones: by /dev/disk/by-id while the installer formats them, then by the random /dev/disk/by-partuuid of their zfs partitions. The built system mounts by pool and partition label, never by these.";
+      description = "The system disk: by /dev/disk/by-id while the installer formats it, then by the random /dev/disk/by-partuuid of its zfs partition. Only the first is the system's; any more are data disks, as boxes from before one pool a disk listed them.";
     };
     data = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Disks of a separate data pool. Empty: data shares the system pool.";
+      description = "Data disks, each a pool of its own (data0, data1, ...), never mirrored or striped: storage keeps its copies across disks and boxes.";
+    };
+    pools = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = pools;
+      description = "The box's pools: the system's (tank) first, then one per data disk.";
+    };
+    dataPools = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      default = dataPools;
+      description = "One pool per data disk, each mounted at /disks/<pool>; a pool that fails takes only its own disk's data away.";
     };
     reserve = lib.mkOption {
       type = lib.types.str;
@@ -110,28 +116,27 @@ in
   config = {
     disko.devices = {
       disk = lib.listToAttrs (
-        lib.imap0 (disk "tank" true) cfg.system ++ lib.imap0 (disk "data" false) cfg.data
+        [ (disk "tank0" "tank" true systemDisk) ] ++ lib.zipListsWith (p: d: disk p p false d) dataPools dataDisks
       );
       zpool = {
-        tank = pool "tank" cfg.system (
-          {
-            "enc/system" = {
-              type = "zfs_fs";
-              options = {
-                mountpoint = "none";
-                reservation = cfg.reserve;
-              };
+        tank = pool "tank" {
+          "enc/system" = {
+            type = "zfs_fs";
+            options = {
+              mountpoint = "none";
+              reservation = cfg.reserve;
             };
-            "enc/system/root" = fs "/";
-            "enc/system/nix" = fs "/nix";
-            "enc/system/var" = fs "/var";
-          }
-          // lib.optionalAttrs (cfg.data == [ ]) { "enc/data" = fs "/data"; }
-        );
+          };
+          "enc/system/root" = fs "/";
+          "enc/system/nix" = fs "/nix";
+          "enc/system/var" = fs "/var";
+          "enc/data" = fs "/data";
+        };
       }
-      // lib.optionalAttrs (cfg.data != [ ]) {
-        data = pool "data" cfg.data { "enc/data" = fs "/data"; };
-      };
+      // lib.genAttrs dataPools (p: pool p {
+        # a disk that fails or is gone leaves the box booting without it
+        "enc/data" = fs "/disks/${p}" // { mountOptions = [ "defaults" "nofail" ]; };
+      });
     };
 
     boot.supportedFilesystems = [ "zfs" ];

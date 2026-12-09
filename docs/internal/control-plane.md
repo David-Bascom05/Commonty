@@ -35,8 +35,8 @@ until it takes the current one. No Worker redeploy is needed for an OS release.
 The box agent (`core/control/agent`, `os/services/control`) is on wherever
 fleet.json names a controller and the box stores. Its first start makes its key
 (`/data/control/box-key`) and journal; a journal lost later is not made again
-(the box needs a new epoch). It keeps one outbound WebSocket, reports every 30
-seconds, verifies each signed plan against its installed contracts and release,
+(the box needs a new epoch). It keeps one outbound WebSocket, reports every 120
+seconds (suspect after 300 s silent, lost after 360 s), verifies each signed plan against its installed contracts and release,
 and starts or stops the fixed units (`commonty-git`, `commonty-mail`; storage runs
 on every box, starts at boot and is never stopped). With the controller away it applies its last plan. A new release's
 configuration is taken at the agent's start (`v2::migrate_if_changed`), not
@@ -221,6 +221,31 @@ WebSocket messages count 1 in 20), 100,000 SQLite rows written, 5 million
 rows read, 13,000 GB-s of duration. What the controller spends, for a fleet
 of N boxes on hibernated sockets:
 
+Since 2026-12-09 (the quota outage) the alarm comes back in 30 seconds only
+while there is work (jobs waiting, plans unacknowledged, assignments not yet
+applied, a box between suspect and lost, a recovery window, the names log's
+window nearly over), else in 10 to 15 minutes; a socket closing brings it
+back in 150 seconds to see whether the box is lost. Its readiness probes and
+the names log are awaited first; the state is then read, changed and saved
+with nothing awaited in between, and the KV snapshot written after. (Until
+2026-12-09 it probed between the read and the save: a box's report saved in
+those seconds was overwritten, its reply sequence handed out again, and the
+box refused every later plan as stale. Reply sequences now also stay above
+a thousand a second of the clock.) It reads the state once,
+reads the names log only when its window nears its end (requests between
+use what was read within the last minute), collects unreferenced records
+once an hour, and probes readiness on the state it holds. Box agents take
+jobs on the controller's `job-v2` hint, while jobs run, or every 30
+minutes (plus up to 5 minutes' spread by box), and look at their owner on
+`owner-v2` or hourly.
+
+The targets, for at least 100 members and about 40 boxes with twice the
+headroom: the alarm at most 288 a day when quiet; socket reports at most 720
+a box a day (every 120 s); job takes at most 48 a box a day; owner refreshes
+at most 24 a box a day. With 40 boxes that is 40 x (720/20 + 48 + 24) +
+288 = 4,608 Durable Object requests a day, under 5% of the free 100,000.
+The table below is the earlier budget.
+
 ```
 alarm, every 30 s                2,880 requests   ~2 rows written each (manifest, outbox)   ~5,800 rows
 cron re-arm, every 5 min           288 requests
@@ -251,7 +276,30 @@ unreachable (an outage, the quota), kept routes serve at most 10 minutes
 past their time, then the site answers 503: a removed box can receive
 traffic for up to 10 minutes during an outage, never longer, and a site
 stays up through a short one. Placement and every authorization stay with
-the controller; routing never grants anything. Until
+the controller; routing never grants anything.
+
+Past that, with the Durable Object still away (or before the Worker ever
+reached it), the Worker routes from the snapshot the Durable Object keeps in
+the Worker's own KV (`ROUTES`, key `routes-snapshot`, `fallback.rs`; written
+by the alarm only when its content changes (services, boxes out, which
+boxes were seen Active: not their times), and once in twelve hours
+unchanged to keep the times fresh. A change that takes trust away (a box
+out, a box no longer Active, a public service gone or its readiness
+changed) is written at once; any other change at most once a minute, the
+alarm coming back when the minute ends. What was last written is kept in
+the object's own SQLite (`routes_written`), never read back from KV, which
+is eventually consistent; with no record the object writes once. KV allows
+1,000 writes a day, and on 2026-12-09 a write on every wake spent ~300): the
+public services (never a job's or owner-hardware service) and their real
+readiness contracts, when each box was last seen Active, and every box
+excluded, removed, banned or departed. It uses only boxes the deploy pinned,
+never one in the excluded set, only ones seen Active in the last 24 hours
+(by the snapshot's times, at most twelve hours old with the object up),
+with origins checked as `Deployment::pin` checks them, each probed at the
+service's readiness path before use; with no such box, or no snapshot, the
+site answers 503. A box removed while the Durable Object is away stays
+usable only if the snapshot predates its removal: at most until the
+Durable Object is back and writes the next snapshot. Until
 2026-12-08 every visit was a Durable Object request, and a stale
 forgejo-runner on the house network polling the old Forgejo's Actions API
 once a second ran the free plan's 100,000 a day out by evening: everything
@@ -303,8 +351,8 @@ names the upload (`VERSION`) and waits until the
 Durable Object itself answers it at `/v2/version`. A Durable Object already
 running keeps the code it started with until it restarts, and an upload's
 restart can reach it a while later: a request sent at once could still meet
-the old code. The controller's object is never idle (an alarm every 30
-seconds, the boxes' sockets), and on 2026-12-07 it went on answering the old
+the old code. The controller's object is rarely idle (its alarm, the boxes'
+sockets), and on 2026-12-07 it went on answering the old
 upload for over four minutes, through two uploads, and took the third; that
 is why a pin had seemed to need a second upload. The script uploads again if
 the new version is not seen within two minutes, three times at most.

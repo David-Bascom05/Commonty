@@ -308,8 +308,19 @@ What a holder of the old key can still do, and cannot:
 
 ## Placement
 
-- Pieces go as far apart as there is room for: different regions first, then
-  homes, then boxes, then disks.
+- Each next piece of a stripe goes to the most separate place still to be had,
+  in layers: a region holding no piece of it yet; else a home (household)
+  holding none, in any region; else a box holding none, in any home; else a
+  disk holding none. Within a layer, the region, home and box holding the
+  fewest pieces, then the disk with the most room. So a box never takes a
+  second piece while a box without one could, and losing a whole box (its power
+  supply, a theft, a fire) loses at most one piece wherever there are as many
+  boxes as pieces. Never two pieces on one disk.
+- A box with several data disks is several places, one a disk (os.md, Disks):
+  disk 0 is the place the box always was, the others places of their own. A box
+  that does not say which disks it has is one disk. A disk that fails is a
+  place that is down: its pieces are repaired elsewhere and the box serves the
+  rest.
 - A box's region is where Cloudflare sees its internet address, when the box
   connects to the storage Worker: a US Census region (northeast, midwest,
   south, west) in the US, the country elsewhere, never a city. A box cannot
@@ -468,8 +479,17 @@ blanket read/write refusal and fixed local deletion timer.
   once. The highest copy of a piece stays until its box fails.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
-- Boxes send each other encrypted pieces, through a relay, to signed requests
-  only.
+- Boxes send each other encrypted pieces, to signed requests only. Today a
+  box names the addresses it answers on directly (its house address, and a
+  global IPv6 one) with its binding, signed with its key; devices and boxes
+  try those first, where the Noise handshake checks the box's key, and the
+  Cloudflare relay only when none answers, so traffic inside a house costs
+  no Cloudflare request per piece (docs/internal/cloudflare-budget.md).
+  Next, direct connections between any two boxes or devices wherever they
+  can be made ([transport](transport.md)), the Cloudflare relay as the last
+  resort. A connection carries nothing new to trust: the peer's key is
+  checked against the signed boxes list or the account, and every request
+  and answer is still signed and every piece encrypted by its owner.
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's next sync. Which one
@@ -597,8 +617,15 @@ Not proofs, and as important:
 Built (`core/storage/NOTES.md` has where it differs from this page):
 
 - Chunks, zstd, Padmé padding, encryption on the device, k+m pieces.
-- Placement by region, home, box and disk; the ratio below the target; the
-  local data piece of large files in the owner's home.
+- Placement in layers (a new region, else a new home, else a new box, else a
+  new disk), proved on the code (proofs/code, `place.choose_layered`); the
+  ratio below the target; the local data piece of large files in the owner's
+  home.
+- A box's data disks as places of their own, in the pure core and on the wire
+  (`disks.rs`, proved: disk 0 is the box's old place, a box's disks are
+  distinct and map back to it, an old box is one disk, one failed disk loses
+  at most one piece). Boxes serving several disks and devices using them come
+  next.
 - Device keys, generations, approving a device by code, revoke, the
   recovery key, the account chain on the boxes, replacing the recovery key
   (`Client::hand_over`; `commonty-storage devices replace-recovery --boxes-only` at the boxes alone). The storage command takes a recovery key only on stdin (`-`) or from a file only its owner can read (`@<file>`), never on the command line, where the process list and shell history would show it.
