@@ -125,7 +125,19 @@ impl Device {
     }
 
     pub(crate) fn bound(&self) -> Option<Bound> {
-        read_bound(&self.dir)
+        // account.json is written only through keep_bound: read once, then
+        // from memory
+        let mut kept = self.bound_kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.is_none() {
+            *kept = read_bound(&self.dir);
+        }
+        kept.clone()
+    }
+
+    fn keep_bound(&self, b: &Bound) -> Result<(), String> {
+        write_bound(&self.dir, b)?;
+        *self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.clone());
+        Ok(())
     }
 
     /// The ways in this device offers to sign in with, besides approval
@@ -134,7 +146,7 @@ impl Device {
         if self.security.as_ref().is_some_and(|a| a.available()) {
             w.push("securityKey".into());
         }
-        if self.passkey.as_ref().is_some_and(|a| a.available()) {
+        if *self.passkey_ok.get_or_init(|| self.passkey.as_ref().is_some_and(|a| a.available())) {
             w.push("nativePasskey".into());
         }
         w
@@ -612,7 +624,7 @@ impl Device {
 
     /// set up and unlocked with this client
     fn signed_in(&self, client: Client, b: Bound) -> Result<(), String> {
-        write_bound(&self.dir, &b)?;
+        self.keep_bound(&b)?;
         let mut client = client;
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
@@ -769,8 +781,7 @@ impl Device {
         mailbox
             .put(&format!("{jname}.way"), &proof)
             .map_err(|e| e.to_string())?;
-        write_bound(
-            &self.dir,
+        self.keep_bound(
             &Bound {
                 username: name.to_string(),
                 account: hex::encode(account),

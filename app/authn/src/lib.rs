@@ -112,7 +112,7 @@ pub(crate) fn challenge() -> Result<[u8; 32], String> {
 pub fn security_key() -> Option<Box<dyn Authenticator>> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        Some(Box::new(hid::Hid))
+        Some(Box::new(hid::Hid::new()))
     }
     #[cfg(windows)]
     {

@@ -62,6 +62,13 @@ pub struct Device {
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
     pub(crate) passkey: Option<Box<dyn Authenticator>>,
+    /// What the status says from memory, never from files or the system on
+    /// each read (it is read every few seconds and must never wait): whether
+    /// passkeys work here (Windows asks a system service), the account this
+    /// device is bound to, and that it is set up, once known
+    pub(crate) passkey_ok: std::sync::OnceLock<bool>,
+    pub(crate) bound_kept: Mutex<Option<crate::signin::Bound>>,
+    pub(crate) set_up_seen: std::sync::atomic::AtomicBool,
     pub(crate) online: crate::online::Online,
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
@@ -152,6 +159,9 @@ impl Device {
             seen: Mutex::new(None),
             security,
             passkey,
+            passkey_ok: std::sync::OnceLock::new(),
+            bound_kept: Mutex::new(None),
+            set_up_seen: std::sync::atomic::AtomicBool::new(false),
             online: Default::default(),
             locking: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
@@ -176,8 +186,17 @@ impl Device {
     /// before sign-in by the storage command (an account, or a master-key
     /// file from before per-device keys)
     pub fn set_up(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        // set up stays set up: once seen, it is not asked of the disk again
+        if self.set_up_seen.load(Ordering::SeqCst) {
+            return true;
+        }
         let d = self.storage_dir();
-        d.join("account").exists() || d.join("key").exists()
+        let yes = d.join("account").exists() || d.join("key").exists();
+        if yes {
+            self.set_up_seen.store(true, Ordering::SeqCst);
+        }
+        yes
     }
 
     /// Never waits on a program's request under way
@@ -948,6 +967,49 @@ mod tests {
         back.wait();
         slow.join().unwrap().unwrap();
         assert!(d.inner().client.is_none());
+    }
+
+    // The status, read every few seconds, comes from memory: under a disk
+    // kept busy by another thread and a sync behind Home, each read is
+    // quick on any machine (2026-12-09: 144 ms on a Windows runner)
+    #[test]
+    fn the_status_is_read_from_memory_under_load() {
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let _ = d.status();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let busy = {
+            let (stop, dir) = (stop.clone(), tmp.path().join("busy"));
+            std::thread::spawn(move || {
+                std::fs::create_dir_all(&dir).unwrap();
+                let block = vec![7u8; 1 << 20];
+                let mut i = 0u32;
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let f = dir.join(format!("{}", i % 64));
+                    std::fs::write(&f, &block).unwrap();
+                    let _ = std::fs::File::open(&f).and_then(|f| f.sync_all());
+                    i += 1;
+                }
+            })
+        };
+        let behind = {
+            let d = d.clone();
+            std::thread::spawn(move || d.after_unlock())
+        };
+        let mut slowest = Duration::ZERO;
+        for _ in 0..50 {
+            let t = Instant::now();
+            assert!(d.status().unlocked);
+            slowest = slowest.max(t.elapsed());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        busy.join().unwrap();
+        behind.join().unwrap();
+        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
     }
 
     #[test]
