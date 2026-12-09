@@ -54,9 +54,13 @@ people's homes, so private things open only in code installed on the device.
   only when the person opens it with the window shown, at most every five
   minutes a repository, never when it is drawn again for an answer that
   changed. A test drives a day of the loop and
-  holds it to one storage read in any five minutes (core's sync.rs). Still
-  to come: a box's hint over a socket, so a change shows sooner, and a sync
-  that lists only what changed.
+  holds it to one storage read in any five minutes (core's sync.rs). A
+  sync moves no catalog when nothing changed: each device's catalog has a
+  mark beside it naming what it holds (`index/<device>.<change key>`), one
+  list reads the marks, and only a catalog whose mark moved is read; a
+  device's own is sent only when it changed, or an hour on (storage's
+  client.rs). Still to come: a box's hint over a socket, so a change shows
+  sooner.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
   upload: new files are encrypted to the account's public key, which needs no

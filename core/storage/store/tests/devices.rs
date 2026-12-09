@@ -827,3 +827,82 @@ fn another_owners_account_is_never_taken() {
         &Account::decode(&foreign).unwrap()
     ));
 }
+
+// A store that counts what is asked of it, by kind, for catalogs
+#[derive(Default)]
+struct Counted {
+    inner: Arc<MemStore>,
+    index_puts: std::sync::atomic::AtomicU64,
+    index_gets: std::sync::atomic::AtomicU64,
+}
+
+impl PieceStore for Counted {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        if name.starts_with("index/") {
+            self.index_puts.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if name.starts_with("index/") {
+            self.index_gets.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// A sync with nothing new writes and reads no catalog: a device's own is
+// sent again only when it changed (or an hour on), another's read only when
+// its mark changed, so a sync costs a list, not the library's size
+#[test]
+fn a_sync_with_nothing_new_moves_no_catalog() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    a.put("doc", &data(50_000, 3)).unwrap();
+    a.sync().unwrap();
+    let mut phone = reader(&dir, &root(&a), &bs, "phone");
+    // the laptop's view through counting stores, the phone's catalog taken in once
+    let counted: Vec<Arc<Counted>> = bs.iter().map(|b| Arc::new(Counted { inner: b.clone(), ..Default::default() })).collect();
+    for (i, c) in counted.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, c.clone());
+    }
+    a.sync().unwrap();
+    let total = |f: &dyn Fn(&Counted) -> u64| counted.iter().map(|c| f(c)).sum::<u64>();
+    let gets = |c: &Counted| c.index_gets.load(Ordering::SeqCst);
+    let puts = |c: &Counted| c.index_puts.load(Ordering::SeqCst);
+    let (g0, p0) = (total(&gets), total(&puts));
+    for _ in 0..3 {
+        a.sync().unwrap();
+    }
+    assert_eq!((total(&gets), total(&puts)), (g0, p0), "nothing new: no catalog moved");
+    // the phone writes: its catalog is read again, once a place
+    phone.put("note", &data(10_000, 4)).unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    assert!(total(&gets) > g0 && total(&gets) <= g0 + 2, "{} {g0}", total(&gets));
+    assert_eq!(a.get("note").unwrap(), data(10_000, 4));
+    // the laptop writes: its own is sent, once a place
+    a.put("more", &data(10_000, 5)).unwrap();
+    a.sync().unwrap();
+    assert!(total(&puts) > p0);
+    let p1 = total(&puts);
+    a.sync().unwrap();
+    assert_eq!(total(&puts), p1);
+}
