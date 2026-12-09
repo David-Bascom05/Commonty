@@ -116,7 +116,7 @@ fn tables(dump: &str, want: &[&str]) -> BTreeMap<String, Table> {
     out
 }
 
-fn rows<'a>(t: Option<&'a Table>) -> impl Iterator<Item = BTreeMap<&'a str, Option<&'a str>>> {
+fn rows(t: Option<&Table>) -> impl Iterator<Item = BTreeMap<&str, Option<&str>>> + '_ {
     t.into_iter().flat_map(|(cols, rows)| rows.iter().map(move |r| cols.iter().map(String::as_str).zip(r.iter().map(|v| v.as_deref())).collect()))
 }
 
