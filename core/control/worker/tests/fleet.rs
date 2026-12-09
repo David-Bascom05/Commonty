@@ -927,7 +927,7 @@ fn a_member_hears_which_boxes_serve_public_git() {
     for (id, name, life) in [(1u64, "home1", Life::Active), (2, "home2", Life::Active), (3, "home3", Life::Revoked)] {
         engine.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(id as u8 + 60), name: name.into(), endpoint: None, origins: Default::default(),
-            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: ResourceRequest { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 30, named: vec![] }, headroom: none(),
             installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: life, sequence: 0, seen: now(),
             admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         });
