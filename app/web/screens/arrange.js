@@ -36,22 +36,31 @@ export function arrange(row, done) {
   let drag = null;
   let dragged = false;
 
-  // where among the others the pointer is: how many come before it
-  const slot = (tile, x, y) => tiles().filter((t) => t !== tile).filter((t) => {
-    const r = t.getBoundingClientRect();
-    return y > r.bottom || (y >= r.top && x > r.left + r.width / 2);
-  }).length;
+  // Each tile's box in the layout (transforms and their animations left
+  // out), read once when a drag begins and again only after the order
+  // changes: a move of the pointer reads no layout, it only sets the dragged
+  // tile's transform, so it costs no layout pass however busy the machine
+  let boxes = [];
+  const measure = () => {
+    boxes = tiles().map((t) => ({ t, x: t.offsetLeft, y: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
+  };
+  // the pointer in the tiles' own coordinates (the row never moves in a drag)
+  const local = (x, y) => [x - drag.rowX, y - drag.rowY];
 
-  const follow = (x, y) => {
+  // where among the others the pointer is: how many come before it
+  const slot = (tile, x, y) => boxes.filter((b) => b.t !== tile && (y > b.y + b.h || (y >= b.y && x > b.x + b.w / 2))).length;
+
+  const follow = (cx, cy) => {
     const { tile } = drag;
-    const others = tiles().filter((t) => t !== tile);
+    const [x, y] = local(cx, cy);
     const want = slot(tile, x, y);
     if (tiles().indexOf(tile) !== want) {
+      const others = tiles().filter((t) => t !== tile);
       flip(() => row.insertBefore(tile, others[want] ?? null), tile);
+      measure();
     }
-    tile.style.transform = "none";
-    const r = tile.getBoundingClientRect();
-    tile.style.transform = `translate(${x - drag.gx - r.left}px, ${y - drag.gy - r.top}px)`;
+    const b = boxes.find((v) => v.t === tile);
+    tile.style.transform = `translate(${x - drag.gx - b.x}px, ${y - drag.gy - b.y}px)`;
   };
 
   const begin = () => {
@@ -59,6 +68,11 @@ export function arrange(row, done) {
     dragged = true;
     // the row, which never moves, keeps the pointer while tiles move in it
     try { row.setPointerCapture(drag.id); } catch { /* the pointer is gone */ }
+    // where the row's corner is, on the screen and in the tiles' coordinates
+    const r = row.getBoundingClientRect();
+    drag.rowX = r.left - row.offsetLeft;
+    drag.rowY = r.top - row.offsetTop;
+    measure();
     row.classList.add("arranging");
     drag.tile.classList.add("dragging");
     follow(drag.x, drag.y);

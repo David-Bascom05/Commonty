@@ -507,3 +507,24 @@ its look is chosen.
   lists `.commonty/`.
 - Nothing runs on its own yet that turning an app off could stop: Games,
   Computers and Sites report theirs once they are built.
+
+## Handoff, 2026-12-09 (Git home, Home arranging, idle, ordered push)
+
+- Shipped in app 0.10 (published, Android included): instant Git home,
+  Settings' fleet sections, idle without polling, change-aware storage sync,
+  Home arranging. Ordered public push merged (#131), ships in 0.11.
+- #141 (status read from memory): the Intel Mac's SIGILL was hidapi. It
+  schedules its one IOHIDManager on the run loop of the thread that first
+  enumerates; once that thread ends, the next enumeration adds a source to a
+  dead run loop (CoreFoundation's `_CFAssertMismatchedTypeID`, a ud2; found
+  with lldb on macos-15-intel). The status asked for a security key on
+  whatever thread read it. Every key use now runs on one thread that never
+  ends (authn/src/hid.rs), and the status reads the last answer from memory.
+- HomeDrag flake (>50 ms once in ~13 walks): arrange.js reads each tile's
+  layout box only at a drag's start and after the order changes, never per
+  pointer move; the walk drags there and back ten times and holds the slowest
+  under 50 ms (3-4 ms measured beside four busy CPU loops). The walk lets the
+  tiles' slide finish before each aim: the drag places by layout, so aiming
+  at a tile mid-slide put Git after Mail.
+- Local walk: `bash .../scratchpad/sub3/walk.sh` (photos-open devenv, wrapped
+  xvfb-run, nix dbus config, appindicator in LD_LIBRARY_PATH).
