@@ -15,7 +15,7 @@ open StorageCore
 #print axioms index.merge_idem
 #print axioms index.merge_union
 #print axioms place.choose_never_reuses_disk
-#print axioms place.choose_boxes_first
+#print axioms place.choose_layered
 #print axioms disks.disk_place_zero
 #print axioms dp_inj
 #print axioms disks.box_of_place_finds

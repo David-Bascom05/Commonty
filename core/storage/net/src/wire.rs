@@ -370,6 +370,27 @@ mod tests {
         assert!(Request::open(&frame[..frame.len() - 1]).is_err());
     }
 
+    // disk 0 goes as the old kind, which a box from before disks were places
+    // reads; another disk as the new one, its number signed with the rest
+    #[test]
+    fn a_disk_request_is_the_new_kind_and_disk_0_the_old() {
+        let to = key(2).verifying_key().to_bytes();
+        let mut zero = Request::new(Op::Get, "pieces/ab/x", 0, 0, to, vec![]);
+        let frame = zero.seal(&key(1), 100).unwrap();
+        assert_eq!(&frame[8..12], REQUEST_MAGIC);
+        assert_eq!(Request::open(&frame).unwrap().0.disk, 0);
+        let mut three = Request::new(Op::Get, "pieces/ab/x", 0, 0, to, vec![]);
+        three.disk = 3;
+        let frame = three.seal(&key(1), 100).unwrap();
+        assert_eq!(&frame[8..12], REQUEST_MAGIC_DISK);
+        let (back, _) = Request::open(&frame).unwrap();
+        assert_eq!(back, three);
+        // the disk is signed: another disk does not open
+        let mut bad = frame.clone();
+        bad[8 + 4 + 1] ^= 1;
+        assert!(Request::open(&bad).is_err());
+    }
+
     #[test]
     fn an_answer_is_bound_to_its_box_and_request() {
         let b = key(3);

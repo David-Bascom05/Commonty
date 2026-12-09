@@ -9,7 +9,7 @@ a1902614ddce19c0ff748a184c8a2be1531d222f3ef9fa58789f20e84fe5fbdd  core/storage/c
 4d664e33c2a4422349c37a0af6b31180349f7d80501b8f41f24af8b73ca6c6cb  core/storage/core/src/nearest.rs
 0803dc22eae3bf1c55f03fce267022ac183efd0b8faeb91a00c19e9fd0c25790  core/storage/core/src/order.rs
 7739d3bc0c5fd8671060e013454fae2a381f485b9a66f11577141b6604de3003  core/storage/core/src/pad.rs
-763221888a7fa712c77801d9da8153d1a154f26528ac17e7b5d70bd4e7b902de  core/storage/core/src/place.rs
+a570349d49f8890dab66a22600c529c4b201fa2cdb1ed30bd60b23ba3de21e1e  core/storage/core/src/place.rs
 6842c067f92960039eebc4e464466fd383cde60dde9a80fc0db5684626d7eb78  core/storage/core/src/ratio.rs
 ad38fc38fe25cecea1389bd43c87bbaf8acac09bc0a6acb4958b9d154a3729e8  core/storage/core/src/repair.rs
 4b4e7b934fcef7d8a6d92593d94930b7c89e1e2e0968b2133b5598ce0387d86d  core/storage/core/src/spot.rs
