@@ -163,6 +163,11 @@ pub const HAND_OVER_RETRY: u64 = 3;
 const MARKS: &str = "index/";
 // a place told of an unchanged catalog again after this long (seconds)
 const TELL_AGAIN: u64 = 3600;
+// a device's catalog's name under index/: its device id, 16 hex digits
+fn device_name_ok(d: &str) -> bool {
+    d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 // what a health record says, its time aside
 type HealthSaid = (u64, u64, u64, u64);
 
@@ -3831,31 +3836,43 @@ impl Client {
             report.flush = Some(e.to_string());
         }
         let mine = format!("index/{:016x}", self.cat.device);
+        // What each place holds of the devices' catalogs and their marks
+        // (`index/<device>.<change key>`): one list a place. A place that no
+        // longer lists this device's catalog is told again
+        let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
+        for (place, s) in &self.stores {
+            if let Ok(names) = s.list("index/") {
+                if !names.contains(&mine) {
+                    self.told.remove(place);
+                }
+                listed.insert(*place, names);
+            }
+        }
         // Published before taking anything in: a device must be known to the
-        // others before it can reuse their chunks, or cleanup would not wait for it.
-        // A place already told of this catalog is not told again
+        // others before it can reuse their chunks, or cleanup would not wait
+        // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
-        self.tell(&key)?;
-        // What changed among the other devices: one list for the catalogs and
-        // their marks (`index/<device>.<change key>`), and only a catalog
-        // whose mark is not the one taken in last is read. A device that
-        // writes no mark (an older release) is read every time
-        let mut reached = 0;
+        if self.tell(&key, &listed)? == 0 {
+            return Ok(report);
+        }
+        // Only a catalog whose mark is not the one taken in last is read; a
+        // device that writes no mark (an older release) is read every time.
+        // A box's list is not trusted: a name that is not a device's catalog
+        // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
-        for s in self.stores.values() {
-            let Ok(names) = s.list("index/") else {
-                continue;
-            };
-            reached += 1;
+        for (place, names) in &listed {
+            let Some(s) = self.stores.get(place) else { continue };
             let marks: HashMap<&str, &str> = names
                 .iter()
                 .filter_map(|n| n.strip_prefix(MARKS)?.split_once('.'))
                 .collect();
-            for name in names.iter().filter(|n| !n.contains('.')) {
+            for name in names {
                 if *name == mine {
                     continue;
                 }
-                let dev = &name["index/".len()..];
+                let Some(dev) = name.strip_prefix("index/").filter(|d| device_name_ok(d)) else {
+                    continue;
+                };
                 let mark = marks.get(dev).copied();
                 let known = u64::from_str_radix(dev, 16).ok().and_then(|d| self.taken.get(&d));
                 if mark.is_some() && known.map(String::as_str) == mark {
@@ -3883,9 +3900,6 @@ impl Client {
                     theirs.insert(c.device, c);
                 }
             }
-        }
-        if reached == 0 {
-            return Ok(report);
         }
         // a retired device's catalog is not taken in any more
         for c in theirs.values() {
@@ -3917,7 +3931,7 @@ impl Client {
             }
         }
         let key = self.change_key();
-        report.published = self.tell(&key)?;
+        report.published = self.tell(&key, &listed)?;
         self.publish_health();
         Ok(report)
     }
@@ -3932,7 +3946,7 @@ impl Client {
     // not told of this one yet (or told more than TELL_AGAIN ago, so the
     // times places answered spread too); its older marks taken away. How
     // many places have it now
-    fn tell(&mut self, key: &str) -> Result<usize, Error> {
+    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
@@ -3940,6 +3954,10 @@ impl Client {
         let mut have = 0;
         let mut told = Vec::new();
         for (place, s) in &self.stores {
+            // a place that did not answer the list is not written to
+            if !listed.contains_key(place) {
+                continue;
+            }
             if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
                 have += 1;
                 continue;
