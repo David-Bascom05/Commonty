@@ -95,8 +95,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
   }
 
   file.onError = (_, msg) => fail(msg ?? "the file does not read as a video");
-  // a phone's video with B-frames shows its first picture a little after 0:
-  // played from that picture, not after waiting at a gap before it
+  // the first media the window holds, and from when (for the walk's note)
   let started = false;
   const atFirstFrame = () => {
     if (started || !buffers.length) return;
@@ -104,7 +103,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
     if (!Number.isFinite(from)) return;
     started = true;
     phase("buffered");
-    if (from > video.currentTime && from - video.currentTime < 1) video.currentTime = from;
+    phases.from = Math.round(from * 1000);
   };
   // when each step of starting happened, for the walk's note
   const t0 = performance.now();
