@@ -57,7 +57,10 @@ let
     options = {
       ashift = "12";
       autotrim = "on";
-    };
+    }
+    # a data disk that fails gives its readers and writers errors, not a hang:
+    # the rest of the box goes on
+    // lib.optionalAttrs (name != "tank") { failmode = "continue"; };
     rootFsOptions = {
       mountpoint = "none";
       compression = "zstd";

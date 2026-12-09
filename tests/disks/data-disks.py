@@ -24,7 +24,8 @@ with subtest("a disk pulled out: only its pool is hurt, the box keeps running"):
     drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if "empty2.qcow2" in l)
     box.send_monitor_command(f"drive_del {drive}")
     # ZFS notices on the next writes
-    box.execute(f"dd if=/dev/urandom of=/disks/{gone}/poke bs=1M count=8 conv=fsync; zpool scrub {gone}")
+    box.execute(f"timeout 30 dd if=/dev/urandom of=/disks/{gone}/poke bs=1M count=8 conv=fsync", timeout=60)
+    box.succeed(f"zpool get -H -o value failmode {gone} | grep -qx continue")
     box.wait_until_succeeds(f"! zpool status -x {gone} | grep -q 'is healthy'", timeout=120)
     for pool in pools:
         if pool != gone:
