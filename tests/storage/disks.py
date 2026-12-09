@@ -139,5 +139,9 @@ with subtest("a disk pulled out: its pieces only are lost, the files read, repai
         on = {k: by[s] for k, by in now.items() if s in by}
         assert all(len(p) == 1 for p in on.values()), (s, on)
     fresh_read(3)
-    # its pool cannot unmount: the power pulled, not a shutdown that would wait on it
-    a1.crash()
+
+with subtest("the box with the dead disk shuts down as any box does"):
+    started = time.monotonic()
+    a1.shutdown()
+    took = time.monotonic() - started
+    assert took < 180, f"shutdown took {took:.0f} s"

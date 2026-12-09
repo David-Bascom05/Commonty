@@ -166,8 +166,11 @@ let
     {
       imports = [
         ../../os/services/storage
+        ../../os/base/disks/release.nix
         (address b.ip b.home)
       ];
+      # a failed data disk never holds up a shutdown, as on a box
+      commonty.disks.release = map (i: "data${toString i}") (lib.range 0 (extra name - 1));
       virtualisation.memorySize = 768;
       virtualisation.tpm.enable = true;
       # the other data disks after the first, each with its pool's name as
