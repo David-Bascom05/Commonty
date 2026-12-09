@@ -407,8 +407,9 @@ impl Repairer {
             return;
         };
         let mut addrs = lan_addrs(&self.cfg.listen);
-        if self.link.is_some() {
-            addrs.extend(udp_addrs(&addrs));
+        if let Some(link) = &self.link {
+            let found = link.transport().map(|t| t.addr().direct).unwrap_or_default();
+            addrs = with_transport(addrs, &found);
         }
         let told = self.told.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if self.bound.load(Ordering::Relaxed) && told.as_ref() == Some(&addrs) {
@@ -550,6 +551,28 @@ pub fn my_place(key: &SigningKey) -> u64 {
 // one, on the piece server's port. No packet is sent: a UDP socket is only
 // pointed at documentation addresses to ask the kernel which source it
 // would use. A device or box there still checks the box's key (Noise).
+// What a box names, at most four (the Worker's limit): its http house
+// addresses, then on the transport the address its router mapped for it
+// (UPnP, NAT-PMP or PCP, which iroh asks for) or that the relay saw, then its
+// house address on the transport's port
+pub fn with_transport(http: Vec<String>, found: &[std::net::SocketAddr]) -> Vec<String> {
+    let lan = udp_addrs(&http);
+    let public = found.iter().filter(|a| match a.ip() {
+        std::net::IpAddr::V4(ip) => !ip.is_private() && !ip.is_loopback() && !ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => (ip.segments()[0] & 0xe000) == 0x2000,
+    });
+    let mut out = http;
+    for a in public.map(|a| format!("udp://{a}")).chain(lan) {
+        if out.len() >= 4 {
+            break;
+        }
+        if crate::arbiter::addr_ok(&a) && !out.contains(&a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
 // The same hosts on the transport's UDP port (link::PORT)
 pub fn udp_addrs(http: &[String]) -> Vec<String> {
     http.iter()
@@ -590,6 +613,15 @@ pub fn lan_addrs(listen: &str) -> Vec<String> {
 mod lan_tests {
     #[test]
     fn a_box_names_only_addresses_on_its_port() {
+        let http = vec!["http://192.168.1.20:7480".to_string()];
+        let found = ["203.0.113.9:7481".parse().unwrap(), "100.64.0.9:7481".parse().unwrap(), "8.8.8.8:7481".parse().unwrap(),
+            "8.8.4.4:9999".parse().unwrap(), "192.168.1.20:7481".parse().unwrap()];
+        // the mapped public address first; never another port or a documentation range; four at most
+        assert_eq!(
+            super::with_transport(http.clone(), &found),
+            vec!["http://192.168.1.20:7480", "udp://100.64.0.9:7481", "udp://8.8.8.8:7481", "udp://192.168.1.20:7481"]
+        );
+        assert_eq!(super::with_transport(http, &[]), vec!["http://192.168.1.20:7480", "udp://192.168.1.20:7481"]);
         for a in super::lan_addrs("0.0.0.0:7480") {
             assert!(crate::arbiter::addr_ok(&a) && a.ends_with(":7480"), "{a}");
             assert!(!a.contains("127.0.0.1") && !a.contains("[::1]") && !a.contains("[fe80"), "{a}");
