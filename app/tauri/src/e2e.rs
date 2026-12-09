@@ -74,6 +74,7 @@ impl World {
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
+                transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },
             Some(Box::new(Plugged(self.key.clone()))),

@@ -149,6 +149,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
+                transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },
             None,

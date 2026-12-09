@@ -55,6 +55,8 @@ pub struct Config {
     pub storage_key: Option<Key>,
     /// the mail domain (fleet.json `sshDomain`)
     pub domain: String,
+    /// relays on our boxes for the transport (fleet.json `transportRelays`)
+    pub transport_relays: Vec<String>,
 }
 
 impl Config {
@@ -90,6 +92,10 @@ impl Config {
                 .as_str()
                 .and_then(|h| commonty_accounts::users::hex32(h).ok()),
             domain: fleet["sshDomain"].as_str().unwrap_or("commonty.org").to_string(),
+            transport_relays: fleet["transportRelays"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect())
+                .unwrap_or_default(),
         }
     }
 }

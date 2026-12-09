@@ -1296,6 +1296,7 @@ dependencies = [
  "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-transport",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",

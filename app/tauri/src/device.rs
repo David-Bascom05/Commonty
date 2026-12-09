@@ -189,7 +189,7 @@ impl Device {
         let (unlocked, settings) = {
             let mut inner = self.inner();
             let why = inner.lock.tick(now());
-            inner.locked(why);
+            self.locked_now(&mut inner, why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
@@ -276,6 +276,7 @@ impl Device {
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
         let key = HeldKey::load(self.store.as_ref(), pin)?;
+        let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
         let opened = began.elapsed().as_millis();
@@ -289,7 +290,11 @@ impl Device {
         inner.client = Some(client);
         // a sync is due at once, behind Home
         inner.synced = 0;
+        let epoch = inner.lock.epoch();
         drop(inner);
+        // a lock from now on wins: its epoch is later than this one
+        self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
+        drop(transport_secret);
         eprintln!("unlock: key opened {unsealed} ms, files {opened} ms, standing {checked} ms");
         Ok(())
     }
@@ -400,7 +405,7 @@ impl Device {
         }
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
         if !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
             return Err("locked".into());
         }
@@ -533,6 +538,16 @@ impl Device {
         crate::devkey::change_pin(self.store.as_ref(), now, new, &me)
     }
 
+    /// An idle lock found by a tick: what `lock` does, under the state's
+    /// lock already held, the transport (and its copy of the key) closed
+    fn locked_now(&self, inner: &mut Inner, why: Option<Why>) {
+        let locked = why.is_some();
+        inner.locked(why);
+        if locked {
+            self.net.stop_transport(inner.lock.epoch());
+        }
+    }
+
     /// Locked: programs are cut off at once (`session` says locked from
     /// now on), and the key goes as soon as a request under way lets go
     pub fn lock(&self, why: Why) {
@@ -542,8 +557,10 @@ impl Device {
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
+        self.net.stop_transport(epoch);
         crate::photos::forget(self);
         // the users service's way for git held this device's key
         commonty_git::order::clear();
@@ -565,14 +582,14 @@ impl Device {
         }
         let mut inner = self.inner();
         let why = inner.lock.activity(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
     }
 
     /// Lock if idle too long; true when this locked it
     pub fn tick(&self) -> bool {
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
         why.is_some()
     }
 
@@ -601,7 +618,7 @@ impl Device {
             return Err("locked".into());
         }
         let why = inner.lock.tick(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
         if !commonty_agent::server::request_authorized() {
             return Err("the program's authorization ended".into());
         }
@@ -671,7 +688,7 @@ impl Device {
         let upload = unlocked && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
         let mut inner = self.inner();
         let why = inner.lock.tick(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
         if upload && self.locking.load(std::sync::atomic::Ordering::SeqCst) == 0 && inner.lock.is_unlocked() {
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
@@ -700,7 +717,7 @@ impl Device {
             }
         };
         let why = inner.lock.tick(now());
-        inner.locked(why);
+        self.locked_now(&mut inner, why);
         // the client out on the network (after an unlock, a sync) is still
         // this sitting's: a program's call waits for it, it is not locked out
         let s = (inner.lock.is_unlocked() && (inner.client.is_some() || inner.away)).then(|| inner.lock.epoch());

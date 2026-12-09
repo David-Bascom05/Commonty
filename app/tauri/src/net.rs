@@ -12,6 +12,9 @@ use commonty_storage::catalog::BoxRec;
 use commonty_storage_net::arbiter::{fleet_boxes, Worker};
 use commonty_storage_net::config::place_id;
 use commonty_storage_net::remote::{parse_spec, spec, Nearest, RemoteStore, Route};
+use commonty_storage_net::link::Link;
+use commonty_transport::iroh::{Config as TransportConfig, IrohTransport};
+use commonty_transport::{Kind, NodeKey, Peer, Roster};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -127,6 +130,70 @@ pub struct Net {
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
     learned: Mutex<Option<Instant>>,
+    // the transport, while the app is unlocked: its node key is the device
+    // key, so it goes when the app locks
+    transport: Mutex<TransportState>,
+}
+
+#[derive(Default)]
+struct TransportState {
+    // the newest lock epoch heard of: an unlock from before it starts nothing
+    epoch: u64,
+    now: Option<Transport>,
+}
+
+/// `f` on a thread of no runtime: the transport's own runtime is waited
+/// on from plain threads only (a window command may run inside another)
+fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|s| s.spawn(f).join().expect("the transport's thread"))
+    } else {
+        f()
+    }
+}
+
+fn close(t: Transport) {
+    t.link.clear();
+    let endpoint = t.endpoint.clone();
+    off_runtime(|| {
+        let _ = t.rt.block_on(async move {
+            tokio::time::timeout(Duration::from_secs(2), commonty_transport::Transport::close(endpoint.as_ref())).await
+        });
+    });
+    drop(t.endpoint);
+    t.rt.shutdown_background();
+}
+
+struct Transport {
+    link: Arc<Link>,
+    // the boxes this device takes connections with: the catalog's, whose
+    // keys came signed by the storage Worker
+    boxes: Arc<Roster>,
+    endpoint: Arc<IrohTransport>,
+    rt: tokio::runtime::Runtime,
+    // the chain our relays were last shown
+    shown: Mutex<Option<String>>,
+    // our boxes' relays (fleet.json transportRelays)
+    via: Vec<String>,
+}
+
+/// The transport first, through our relays besides the addresses a box
+/// named: every box is reachable on it when any relay is
+fn with_relays(routes: &mut Vec<Route>, key: &Key, via: &[String]) {
+    if via.is_empty() {
+        return;
+    }
+    match routes.iter_mut().find_map(|r| match r {
+        Route::Net(a) => Some(a),
+        _ => None,
+    }) {
+        Some(a) => a.relays = via.to_vec(),
+        None => {
+            let mut a = commonty_transport::NodeAddr::new(NodeKey(*key));
+            a.relays = via.to_vec();
+            routes.insert(0, Route::Net(a));
+        }
+    }
 }
 
 /// how often a device that knows boxes asks for the fleet's again
@@ -161,6 +228,88 @@ impl Net {
         self.reached.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The transport, on unlock: the device key is its node key, relays
+    /// only our boxes' (`via`). `epoch` is the lock's at that unlock: a lock
+    /// since (`stop_transport` with a later one) wins, and the endpoint made
+    /// here is closed at once. A failure leaves the other routes
+    pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64) {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("transport")
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => return eprintln!("transport: no runtime: {e}"),
+        };
+        let boxes = Roster::new();
+        let mut c = TransportConfig::new(*secret, boxes.clone());
+        c.relays = via.to_vec();
+        let endpoint = match off_runtime(|| rt.block_on(IrohTransport::bind(c))) {
+            Ok(e) => e,
+            Err(e) => return eprintln!("transport: {e}"),
+        };
+        let link = Link::new(rt.handle().clone());
+        link.set(endpoint.clone());
+        let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec() };
+        // held across the whole replace: the old endpoint is always closed,
+        // and a lock that came meanwhile closes the new one
+        let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
+        if state.epoch > epoch {
+            drop(state);
+            return close(new);
+        }
+        state.epoch = epoch;
+        if let Some(old) = state.now.replace(new) {
+            close(old);
+        }
+        drop(state);
+        // the boxes are reached again, with the transport first
+        *self.reached() = (None, BTreeMap::new());
+    }
+
+    /// On lock (`epoch` the lock's after it): the endpoint closed and every
+    /// handle to the key let go, and no unlock from before it starts one
+    pub fn stop_transport(&self, epoch: u64) {
+        let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
+        state.epoch = state.epoch.max(epoch);
+        if let Some(t) = state.now.take() {
+            close(t);
+        }
+    }
+
+    /// Our relays serve this device by its account's chain (storage's
+    /// relay_gate): told again whenever the chain moves
+    fn show_chain(&self, account: Option<&[u8]>) {
+        let guard = self.transport.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(t) = guard.now.as_ref() else { return };
+        let token = account.map(commonty_storage_net::relay_gate::token);
+        let mut shown = t.shown.lock().unwrap_or_else(|e| e.into_inner());
+        if *shown == token {
+            return;
+        }
+        off_runtime(|| t.rt.block_on(t.endpoint.set_token(token.clone())));
+        *shown = token;
+    }
+
+    fn via(&self) -> Option<Vec<String>> {
+        self.transport
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .now
+            .as_ref()
+            .map(|t| t.via.clone())
+    }
+
+    fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {
+        self.transport
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .now
+            .as_ref()
+            .map(|t| (t.link.clone(), t.boxes.clone()))
+    }
+
     /// Every box in the catalog named by a network address, reached as this
     /// device reaches it now (its key, or the recovery key while the account
     /// does not list it yet). Called again after a sync: boxes another device
@@ -168,6 +317,7 @@ impl Net {
     /// How many boxes are on the network
     pub fn connect(&self, c: &mut Client) -> usize {
         let access = c.access();
+        self.show_chain(access.account.as_deref());
         let me = access.signer.public();
         let mut reached = self.reached();
         if reached.0 != Some(me) {
@@ -205,7 +355,15 @@ impl Net {
                     }
                 }
             }
-            let remote = RemoteStore::new(key, access.signer.clone(), routes);
+            let mut routes = routes;
+            if let Some(via) = self.via() {
+                with_relays(&mut routes, &key, &via);
+            }
+            let mut remote = RemoteStore::new(key, access.signer.clone(), routes);
+            if let Some((link, boxes)) = self.link() {
+                boxes.set(NodeKey(key), Peer { kind: Kind::Box, name: b.name.clone(), owner: String::new() });
+                remote = remote.with_link(link);
+            }
             let store: Arc<dyn PieceStore> = Arc::new(self.nearest.track(b.place, remote));
             let store: Arc<dyn PieceStore> = match access.owner {
                 Some(owner) => Arc::new(Scoped::new(store, &owner)),
@@ -394,6 +552,127 @@ mod tests {
         let names: Vec<String> = c.list().into_iter().map(|l| l.name).collect();
         assert_eq!(names, vec!["letters/one.txt".to_string()]);
         assert_eq!(c.get("letters/one.txt").unwrap(), b"from the laptop");
+    }
+
+    // App to box on the transport (docs/design/transport.md): the device key
+    // is the node key; the box lets it in once the account lists it (until
+    // then the house address carries the joining requests), then files come
+    // over iroh directly, and the dead Cloudflare relay is never needed
+    #[test]
+    fn the_app_reaches_its_box_over_the_transport() {
+        use commonty_storage_net::link::{serve as serve_net, BoxTrust, ALPN};
+        use commonty_transport::iroh::{Config, IrohTransport};
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut laptop, recovery) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let key = SigningKey::from_bytes(&[12; 32]);
+        let disk = Arc::new(DirStore::create(&tmp.path().join("box")).unwrap());
+        let server = Arc::new(PieceServer::new(disk, key.clone(), &[laptop.owner()], &[], &[], 1 << 30));
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let house = listener.local_addr().unwrap();
+        rt.spawn(direct(listener, server.clone(), key.clone()));
+        let mut c = Config::new(key.to_bytes(), Arc::new(BoxTrust { boxes: Roster::new(), servers: vec![server.clone()] }));
+        c.alpns = vec![ALPN.to_vec()];
+        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        let on_box = rt.block_on(IrohTransport::bind(c)).unwrap();
+        rt.spawn(serve_net(on_box.clone(), server));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let box_key = key.verifying_key().to_bytes();
+        let spec = spec(
+            &box_key,
+            &[
+                Route::Net(commonty_transport::Transport::addr(on_box.as_ref())),
+                Route::Direct(format!("http://{house}")),
+                Route::Relay("http://127.0.0.1:9".into()),
+            ],
+        );
+        add(&mut laptop, &spec);
+        let net = Net::default();
+        assert_eq!(net.connect(&mut laptop), 1);
+        laptop.put("letters/two.txt", b"over iroh").unwrap();
+        laptop.sync().unwrap();
+        drop(laptop);
+
+        let app_dir = tmp.path().join("app");
+        let mut old = Client::create(&app_dir, "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        add(&mut old, &spec);
+        drop(old);
+        let store = FileStore::new(tmp.path().join("keys"));
+        let held = HeldKey::load(&store, Some("123456")).unwrap();
+        let secret = held.transport_secret();
+        let device: Arc<dyn DeviceKey> = Arc::new(held);
+        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let net = Net::default();
+        net.start_transport(&secret, &[], 0);
+        net.connect(&mut c);
+        c.sync().unwrap();
+        assert!(c.account().member(&device.public()).is_some());
+        // the device's own key from now on: the transport lets it in
+        *net.reached() = (None, BTreeMap::new());
+        net.connect(&mut c);
+        assert_eq!(c.get("letters/two.txt").unwrap(), b"over iroh");
+        let (link, _) = net.link().unwrap();
+        assert!(
+            matches!(link.path(&NodeKey(box_key)), Some(commonty_transport::Path::Direct(_))),
+            "{:?}",
+            link.path(&NodeKey(box_key))
+        );
+        // locked: the key and the endpoint go
+        net.stop_transport(1);
+        assert!(net.link().is_none());
+        assert!(link.transport().is_none());
+    }
+
+    // A lock racing an unlock: whichever finishes first, no transport (and
+    // so no copy of the device key) is left once the lock has come
+    #[test]
+    fn a_lock_during_an_unlock_leaves_no_transport() {
+        let secret = [5u8; 32];
+        let net = Arc::new(Net::default());
+        // the unlock of epoch 0 finishes after the lock that made epoch 1
+        net.stop_transport(1);
+        net.start_transport(&secret, &[], 0);
+        assert!(net.link().is_none());
+        // side by side, many times, in both orders
+        for round in 0..20u64 {
+            let e = 2 + round * 2;
+            net.start_transport(&secret, &[], e);
+            assert!(net.link().is_some());
+            let n = net.clone();
+            let unlock = std::thread::spawn(move || n.start_transport(&secret, &[], e));
+            net.stop_transport(e + 1);
+            unlock.join().unwrap();
+            assert!(net.link().is_none(), "round {round}: a transport outlived the lock");
+        }
+        // a later unlock starts one again, and replacing closes the old
+        net.start_transport(&secret, &[], 100);
+        let (first, _) = net.link().unwrap();
+        net.start_transport(&secret, &[], 100);
+        assert!(first.transport().is_none(), "the replaced endpoint was not let go");
+        net.stop_transport(101);
+    }
+
+    #[test]
+    fn our_relays_go_with_every_box() {
+        let key = [3u8; 32];
+        let via = vec!["https://relay-home1.example".to_string()];
+        let mut routes = vec![Route::Relay("https://storage.example".into())];
+        with_relays(&mut routes, &key, &via);
+        assert!(matches!(&routes[0], Route::Net(a) if a.relays == via && a.key == NodeKey(key)));
+        let mut routes = vec![Route::Net(commonty_transport::NodeAddr {
+            key: NodeKey(key),
+            direct: vec!["10.0.0.2:7481".parse().unwrap()],
+            relays: vec!["https://elsewhere.example".into()],
+        })];
+        with_relays(&mut routes, &key, &via);
+        assert!(matches!(&routes[0], Route::Net(a) if a.relays == via && a.direct.len() == 1));
+        let mut none = vec![Route::Relay("https://storage.example".into())];
+        with_relays(&mut none, &key, &[]);
+        assert_eq!(none.len(), 1);
     }
 
     // a storage Worker that answers each request with `body`, `n` times
