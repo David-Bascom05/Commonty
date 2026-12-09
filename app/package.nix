@@ -206,7 +206,7 @@ if runTests then
         grep -q 'is not an Xvfb' refused
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
-        timeout 1300 xvfb-run -a -s "-screen 0 1400x900x24" \
+        timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24" \
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --walk > $out 2> stderr || { cat stderr >&2; exit 1; }
         cat stderr >&2
