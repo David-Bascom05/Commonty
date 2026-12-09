@@ -25,6 +25,8 @@ function redraw() {
 const own = appData((action) => invoke("git", { action }), me, redraw);
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
+// a push through this app (git at a terminal, or the app itself): its pages read again
+window.addEventListener("commonty-git-moved", (e) => own.moved(String(e.detail ?? "")));
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)

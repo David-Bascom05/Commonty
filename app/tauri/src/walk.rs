@@ -279,10 +279,19 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         tauri::ipc::InvokeBody::Json(v) => v.clone(),
         _ => Value::Null,
     };
-    let answer = answer(invoke.message.command(), &args);
-    match answer {
-        Ok(v) => invoke.resolver.resolve(v),
-        Err(e) => invoke.resolver.reject(e),
+    let command = invoke.message.command().to_string();
+    let resolver = invoke.resolver;
+    let reply = move || match answer(&command, &args) {
+        Ok(v) => resolver.resolve(v),
+        Err(e) => resolver.reject(e),
+    };
+    // a slow world answers off the window's thread, as the app's commands
+    // do: one slow call holds up no other, nor the page's drawing
+    let slow = { let w = world(); w.net_slow_ms > 0 || w.git_slow_ms > 0 };
+    if slow {
+        std::thread::spawn(reply);
+    } else {
+        reply();
     }
     true
 }
@@ -759,11 +768,14 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
         }
+        // stock git pushes through the walk's own agent, as through the app's
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
+            commonty_git::app::tell_moved(repo);
         }
         if let Some(repo) = value["gitBranch"].as_str() {
             walk_git()?.push_branch(repo, "beans")?;
+            commonty_git::app::tell_moved(repo);
         }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
@@ -990,7 +1002,7 @@ fn desktop() -> Vec<Step> {
         // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
         // front of Mail, the others moving aside while it passes, drawn
         // within 50 ms, kept for the account; then back with the keyboard
-        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.children].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.children].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos' && !document.querySelector('.home-page .app.dragging')"),
+        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.querySelectorAll('.app')].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.querySelectorAll('.app')].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos' && !document.querySelector('.home-page .app.dragging')"),
         s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos'"),
         s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 4'"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
