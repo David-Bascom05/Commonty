@@ -36,6 +36,15 @@ structure account.Link where
   device_seals : alloc.vec.Vec (Array Std.U8 32#usize)
   sealed_to : alloc.vec.Vec (Array Std.U8 32#usize)
 
+/-- [commonty_storage_core::disks::DiskSpace]
+    Source: 'core/storage/core/src/disks.rs', lines 50:0-55:1
+    Visibility: public -/
+structure disks.DiskSpace where
+  disk : Std.U64
+  free : Std.U64
+  total : Std.U64
+  up : Bool
+
 /-- [commonty_storage_core::durable::Holder]
     Source: 'core/storage/core/src/durable.rs', lines 7:0-11:1
     Visibility: public -/
@@ -107,8 +116,9 @@ structure place.Place where
   up : Bool
 
 /-- [commonty_storage_core::place::Crowding]
-    Source: 'core/storage/core/src/place.rs', lines 45:0-52:1 -/
+    Source: 'core/storage/core/src/place.rs', lines 47:0-55:1 -/
 structure place.Crowding where
+  box_used : Std.U64
   disk : Std.U64
   region : Std.U64
   home : Std.U64
@@ -117,7 +127,7 @@ structure place.Crowding where
   id : Std.U64
 
 /-- [commonty_storage_core::place::Spread]
-    Source: 'core/storage/core/src/place.rs', lines 180:0-190:1
+    Source: 'core/storage/core/src/place.rs', lines 191:0-201:1
     Visibility: public -/
 structure place.Spread where
   pieces : Std.U64

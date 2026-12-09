@@ -59,11 +59,17 @@ theorem inc_spec (c : U64) (cond : Prop) [Decidable cond] (h : c.val < U64.max) 
 /-- Pieces of the stripe already in region `r`. -/
 def regionCount (used : List place.Place) (r : U64) : ℕ := used.countP (fun u => u.region = r)
 
+/-- Pieces of the stripe already on box `b`. -/
+def boxCount (used : List place.Place) (b : U64) : ℕ := used.countP (fun u => u.box_id = b)
+
+/-- 1 when box `b` already holds a piece of the stripe, else 0: compared first. -/
+def boxUsed (used : List place.Place) (b : U64) : ℕ := if 0 < boxCount used b then 1 else 0
+
 @[step]
 theorem place.crowding_loop_spec (used : Slice place.Place) (id r h b c0 c1 c2 c3 : U64)
     (k : Usize) (hk : k.val ≤ used.length) (hc : c0.val ≤ k.val ∧ c1.val ≤ k.val ∧ c2.val ≤ k.val ∧ c3.val ≤ k.val) :
-    place.crowding_loop used id r h b c0 c1 c2 c3 k ⦃ _ x _ _ =>
-      x.val = c1.val + regionCount (used.val.drop k.val) r ⦄ := by
+    place.crowding_loop used id r h b c0 c1 c2 c3 k ⦃ _ _ _ y =>
+      y.val = c3.val + boxCount (used.val.drop k.val) b ⦄ := by
   unfold place.crowding_loop
   simp only []
   have hmax : used.length ≤ U64.max := by have := used.property; have := Usize.bounds_eq; scalar_tac
@@ -76,19 +82,19 @@ theorem place.crowding_loop_spec (used : Slice place.Place) (id r h b c0 c1 c2 c
     step with inc_spec c2 (u.home = h) (by scalar_tac) as ⟨ x2, hx2 ⟩
     step with inc_spec c3 (u.box_id = b) (by scalar_tac) as ⟨ x3, hx3 ⟩
     step as ⟨ k1, hk1 ⟩
-    step as ⟨ _, x, _, _, hres ⟩
+    step as ⟨ _, _, _, y, hres ⟩
     · refine ⟨?_, ?_, ?_, ?_⟩ <;> split_ifs at * <;> scalar_tac
-    · rw [hres, hx1, hd, hk1, regionCount, regionCount, List.countP_cons]
+    · rw [hres, hx3, hd, hk1, boxCount, boxCount, List.countP_cons]
       split <;> simp_all <;> omega
   · have : used.val.drop k.val = [] := by simp; scalar_tac
-    simp [this, regionCount]
+    simp [this, boxCount]
 termination_by used.length - k.val
 decreasing_by all_goals scalar_decr_tac
 
 @[step]
 theorem place.crowding_spec (used : Slice place.Place) (p : place.Place) (taken size : U64)
     (hroom : RoomP p.free.val taken.val size.val) :
-    place.crowding used p taken size ⦃ c => c.region.val = regionCount used.val p.region ⦄ := by
+    place.crowding used p taken size ⦃ c => c.box_used.val = boxUsed used.val p.box_id ⦄ := by
   unfold place.crowding
   have hfree : size.val ≠ 0 → taken.val * size.val ≤ p.free.val := by
     intro hs
@@ -101,23 +107,23 @@ theorem place.crowding_spec (used : Slice place.Place) (p : place.Place) (taken 
       omega
   split
   · step*
-    simp_all
+    all_goals (simp only [boxUsed, List.drop_zero, Nat.zero_add] at *; split_ifs <;> scalar_tac)
   · have hs : size.val ≠ 0 := by scalar_tac
     have := hfree hs
     step*
-    simp_all
+    all_goals (simp only [boxUsed, List.drop_zero, Nat.zero_add] at *; split_ifs <;> scalar_tac)
 
-/-- Crowding is compared by region first. -/
+/-- Crowding is compared first by whether the box already holds a piece of the stripe. -/
 @[step]
 theorem place.less_crowded_spec (a b : place.Crowding) :
     place.less_crowded a b ⦃ r =>
-      (a.region.val < b.region.val → r = true) ∧ (b.region.val < a.region.val → r = false) ⦄ := by
+      (a.box_used.val < b.box_used.val → r = true) ∧ (b.box_used.val < a.box_used.val → r = false) ⦄ := by
   unfold place.less_crowded
   split
   · simp; intro h; scalar_tac
   · rename_i h
-    have : a.region = b.region := UScalar.eq_of_val_eq (by simpa using h)
-    split <;> (try split) <;> (try split) <;> (try split) <;> simp [this]
+    have : a.box_used = b.box_used := UScalar.eq_of_val_eq (by simpa using h)
+    split <;> (try split) <;> (try split) <;> (try split) <;> (try split) <;> simp [this]
 
 /-- The disk already holds a piece of the stripe: stored, or chosen in this call. -/
 @[step]
@@ -142,9 +148,9 @@ def SelInv (places used : List place.Place) (existing chosen : List U64) (size :
   match best with
   | none => ∀ k (hk : k < places.length), k < j → ¬ Cand existing chosen size places[k]
   | some b => ∃ hb : b.val < places.length, b.val < j ∧ Cand existing chosen size places[b.val] ∧
-      bc.region.val = regionCount used places[b.val].region ∧
+      bc.box_used.val = boxUsed used places[b.val].box_id ∧
       ∀ k (hk : k < places.length), k < j → Cand existing chosen size places[k] →
-        bc.region.val ≤ regionCount used places[k].region
+        bc.box_used.val ≤ boxUsed used places[k].box_id
 
 section
 variable {places used : List place.Place} {existing chosen : List U64} {size : ℕ}
@@ -172,8 +178,8 @@ theorem selInv_take {best : Option Usize} {bc c : place.Crowding} {j : Usize}
     (hj : j.val < places.length)
     (hinv : SelInv places used existing chosen size best bc j.val)
     (he : Cand existing chosen size places[j.val])
-    (hc : c.region.val = regionCount used places[j.val].region)
-    (hle : ∀ b, best = some b → c.region.val ≤ bc.region.val) :
+    (hc : c.box_used.val = boxUsed used places[j.val].box_id)
+    (hle : ∀ b, best = some b → c.box_used.val ≤ bc.box_used.val) :
     SelInv places used existing chosen size (some j) c (j.val + 1) := by
   refine ⟨hj, by omega, he, hc, fun k hk hkj hek => ?_⟩
   rcases Nat.lt_or_ge k j.val with h | h
@@ -187,7 +193,7 @@ theorem selInv_take {best : Option Usize} {bc c : place.Crowding} {j : Usize}
 
 theorem selInv_keep {b : Usize} {bc c : place.Crowding} {j : ℕ} (hj : j < places.length)
     (hinv : SelInv places used existing chosen size (some b) bc j)
-    (hc : c.region.val = regionCount used places[j].region) (hge : bc.region.val ≤ c.region.val) :
+    (hc : c.box_used.val = boxUsed used places[j].box_id) (hge : bc.box_used.val ≤ c.box_used.val) :
     SelInv places used existing chosen size (some b) bc (j + 1) := by
   obtain ⟨hb, hbj, he, hd, hall⟩ := hinv
   refine ⟨hb, by omega, he, hd, fun k hk hkj hek => ?_⟩
@@ -198,7 +204,7 @@ theorem selInv_keep {b : Usize} {bc c : place.Crowding} {j : ℕ} (hj : j < plac
 end
 
 /-- The selection loop returns no place only when none can take the piece, and otherwise a
-fresh place that can, in a region holding no more of the stripe than any other that can. -/
+fresh place that can, on a box holding no piece of the stripe whenever any place that can is. -/
 @[step]
 theorem place.choose_loop1_loop0_spec (places : Slice place.Place) (existing : Slice U64)
     (size : U64) (used : alloc.vec.Vec place.Place) (chosen : alloc.vec.Vec U64)
@@ -363,13 +369,13 @@ termination_by existing.length - i.val
 decreasing_by all_goals scalar_decr_tac
 
 /-- Each pick, in order: a fresh place that can take the piece (up, a disk with no piece of the
-stripe, room), in a region holding no more of the stripe than any other candidate. -/
+stripe, room), on a box holding no piece of the stripe whenever any candidate is. -/
 def PicksGood (places : List place.Place) (existing : List U64) (size : ℕ) :
     List place.Place → List U64 → List place.Place → Prop
   | _, _, [] => True
   | used, chosen, p :: ps =>
     (p ∈ places ∧ Cand existing chosen size p ∧
-      ∀ q ∈ places, Cand existing chosen size q → regionCount used p.region ≤ regionCount used q.region) ∧
+      ∀ q ∈ places, Cand existing chosen size q → boxUsed used p.box_id ≤ boxUsed used q.box_id) ∧
     PicksGood places existing size (used ++ [p]) (chosen ++ [p.id]) ps
 
 @[step]
@@ -415,7 +421,7 @@ theorem place.choose_loop1_spec (places : Slice place.Place) (existing : Slice U
 termination_by count.val - chosen.length
 decreasing_by all_goals (simp_all [alloc.vec.Vec.length]; scalar_tac)
 
-/-- `choose` picks, for each new piece, a fresh disk that can take it, spreading regions first. -/
+/-- `choose` picks, for each new piece, a fresh disk that can take it, spreading boxes first. -/
 theorem place.choose_spec (places : Slice place.Place) (existing : Slice U64) (count size : U64)
     (hcap : existing.length + count.val ≤ Usize.max) :
     place.choose places existing count size ⦃ r => ∀ res, r = some res →
@@ -467,5 +473,40 @@ theorem place.choose_never_reuses_disk (places : Slice place.Place) (existing : 
   refine ⟨hnd, fun id hid => ?_⟩
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hid
   exact (hall p hp).1
+
+/-- Each pick, in order: when it goes to a box already holding a piece of the stripe, no place
+that could take the piece was on a box holding none: no box takes a second piece while another
+box has room. -/
+def BoxesFirst (places : List place.Place) (existing : List U64) (size : ℕ) :
+    List place.Place → List U64 → List place.Place → Prop
+  | _, _, [] => True
+  | used, chosen, p :: ps =>
+    (0 < boxCount used p.box_id →
+      ∀ q ∈ places, Cand existing chosen size q → 0 < boxCount used q.box_id) ∧
+    BoxesFirst places existing size (used ++ [p]) (chosen ++ [p.id]) ps
+
+theorem picksGood_boxesFirst {places : List place.Place} {existing : List U64} {size : ℕ} :
+    ∀ (used : List place.Place) (chosen : List U64) (picks : List place.Place),
+      PicksGood places existing size used chosen picks →
+      BoxesFirst places existing size used chosen picks
+  | _, _, [], _ => trivial
+  | used, chosen, p :: ps, ⟨⟨_, _, hmin⟩, hrest⟩ => by
+    refine ⟨fun hp q hq hqc => ?_, picksGood_boxesFirst _ _ ps hrest⟩
+    have h := hmin q hq hqc
+    simp only [boxUsed] at h
+    split_ifs at h with h1 h2 <;> omega
+
+/-- Placement, boxes first: `choose` never puts a piece of a stripe on a box that already holds
+one (stored or chosen in this call) while a place on a box holding none could take it. -/
+theorem place.choose_boxes_first (places : Slice place.Place) (existing : Slice U64)
+    (count size : U64) (hcap : existing.length + count.val ≤ Usize.max) :
+    place.choose places existing count size ⦃ r => ∀ res, r = some res →
+      ∃ picks, res.val = picks.map (·.id) ∧
+        BoxesFirst places.val existing.val size.val (existing.val.filterMap (lookup places.val)) []
+          picks ⦄ := by
+  apply WP.spec_mono (place.choose_spec places existing count size hcap)
+  intro r hr res hres
+  obtain ⟨picks, h1, h2⟩ := hr res hres
+  exact ⟨picks, h1, picksGood_boxesFirst _ _ _ h2⟩
 
 end StorageCore
