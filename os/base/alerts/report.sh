@@ -98,7 +98,9 @@ restart() {
   elif [ "$why" = crashed ]; then
     check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC after the kernel crashed: $(cat /var/lib/commonty/watchdog/crash 2>/dev/null) (its log: /var/lib/commonty/watchdog/crash.log)"
   elif [ "$why" = watchdog ]; then
-    check restart false "restarted by the watchdog at $(date -u -d "@$at" '+%F %T') UTC: it had hung"
+    local crashed
+    crashed=$(cat /var/lib/commonty/watchdog/crash 2>/dev/null || true)
+    check restart false "restarted by the watchdog at $(date -u -d "@$at" '+%F %T') UTC: it had hung${crashed:+, after the kernel crashed: $crashed (its log: /var/lib/commonty/watchdog/crash.log)}"
   elif [ "$why" = unclean ]; then
     check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC without shutting down: a power cut, crash or hang"
   else

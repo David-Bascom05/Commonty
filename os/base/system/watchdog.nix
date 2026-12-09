@@ -73,8 +73,11 @@ let
         if [ "$why" != clean ] && [ -e "$dir/running" ]; then
           crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null)
         fi
+        # the watchdog's word stands where it fired (a kernel that crashed and
+        # then hung); the crash is said beside it
+        : >"$dir/crash"
         if [ -n "$crash" ]; then
-          why=crashed
+          if [ "$why" = unclean ]; then why=crashed; fi
           # shellcheck disable=SC2086
           cat $crash | grep -a '^<[0-9]*>\[' | sort -t '[' -k 2 -n -u >"$dir/crash.log"
           grep -aE 'BUG:|Oops:|Kernel panic|RIP:|Comm:' "$dir/crash.log" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
