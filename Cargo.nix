@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-transport" = rec {
+      packageId = "commonty-transport";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-transport";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-updates-core" = rec {
       packageId = "commonty-updates-core";
       build = internal.buildRustCrateWithFeatures {
@@ -1635,6 +1645,45 @@ rec {
         ];
 
       };
+      "async_io_stream" = rec {
+        crateName = "async_io_stream";
+        version = "0.3.3";
+        edition = "2021";
+        sha256 = "0k5rv51935p3il74q59hwaaid6sy9kv05vz3lw48jpgkrpgbkmxn";
+        authors = [
+          "Naja Melan <najamelan@autistici.org>"
+        ];
+        dependencies = [
+          {
+            name = "futures";
+            packageId = "futures";
+          }
+          {
+            name = "pharos";
+            packageId = "pharos";
+            optional = true;
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "rustc_version";
+            packageId = "rustc_version";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "futures";
+            packageId = "futures";
+          }
+        ];
+        features = {
+          "map_pharos" = [ "pharos" ];
+          "pharos" = [ "dep:pharos" ];
+          "tokio" = [ "dep:tokio" ];
+          "tokio_io" = [ "tokio" ];
+        };
+        resolvedDefaultFeatures = [ "map_pharos" "pharos" ];
+      };
       "atk" = rec {
         crateName = "atk";
         version = "0.19.0";
@@ -1756,7 +1805,7 @@ rec {
           }
           {
             name = "windows-result";
-            packageId = "windows-result";
+            packageId = "windows-result 0.4.1";
             target = { target, features }: (target."windows" or false);
           }
         ];
@@ -1985,7 +2034,61 @@ rec {
           "tracing" = [ "dep:tracing" ];
         };
       };
-      "base16ct" = rec {
+      "backon" = rec {
+        crateName = "backon";
+        version = "1.7.0";
+        edition = "2024";
+        sha256 = "0pad56czmlgz91aj2fvkbhi2sgkvg6mdspxjxg7b8hz254rvylda";
+        dependencies = [
+          {
+            name = "fastrand";
+            packageId = "fastrand";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gloo-timers";
+            packageId = "gloo-timers";
+            optional = true;
+            target = { target, features }: (builtins.elem "wasm" target."family");
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            optional = true;
+            target = { target, features }: (!(builtins.elem "wasm" target."family"));
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!(builtins.elem "wasm" target."family"));
+            features = [ "time" "rt" "macros" "sync" "rt-multi-thread" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            target = { target, features }: (builtins.elem "wasm" target."family");
+            features = [ "macros" "rt" "sync" ];
+          }
+        ];
+        features = {
+          "default" = [ "std" "std-blocking-sleep" "tokio-sleep" "gloo-timers-sleep" ];
+          "embassy-sleep" = [ "embassy-time" ];
+          "embassy-time" = [ "dep:embassy-time" ];
+          "futures-timer" = [ "dep:futures-timer" ];
+          "futures-timer-sleep" = [ "futures-timer" ];
+          "gloo-timers" = [ "dep:gloo-timers" ];
+          "gloo-timers-sleep" = [ "gloo-timers/futures" ];
+          "std" = [ "fastrand/std" ];
+          "std-blocking-sleep" = [ "fastrand/std" ];
+          "tokio" = [ "dep:tokio" ];
+          "tokio-sleep" = [ "tokio/time" ];
+        };
+        resolvedDefaultFeatures = [ "default" "gloo-timers" "gloo-timers-sleep" "std" "std-blocking-sleep" "tokio" "tokio-sleep" ];
+      };
+      "base16ct 0.2.0" = rec {
         crateName = "base16ct";
         version = "0.2.0";
         edition = "2021";
@@ -1997,6 +2100,17 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "base16ct 1.0.0" = rec {
+        crateName = "base16ct";
+        version = "1.0.0";
+        edition = "2024";
+        sha256 = "1xi6jy6y08hbxfy14pxjlxcggl9kfsvsn3jbyyk7lii4ss878c7x";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        features = {
+        };
       };
       "base64 0.21.7" = rec {
         crateName = "base64";
@@ -2154,6 +2268,36 @@ rec {
           "serde" = [ "dep:serde" ];
           "serde_no_std" = [ "serde/alloc" ];
           "serde_std" = [ "std" "serde/std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "bit-vec 0.9.1" = rec {
+        crateName = "bit-vec";
+        version = "0.9.1";
+        edition = "2021";
+        sha256 = "0l9zc1dkjmqykbfx1j14rnfy9rl1pjj5hwjs8j311zn1lby9h5xp";
+        libName = "bit_vec";
+        authors = [
+          "Alexis Beingessner <a.beingessner@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "derive" "alloc" ];
+          }
+        ];
+        features = {
+          "borsh" = [ "dep:borsh" ];
+          "borsh_std" = [ "borsh/std" ];
+          "default" = [ "std" ];
+          "miniserde" = [ "dep:miniserde" ];
+          "nanoserde" = [ "dep:nanoserde" ];
+          "serde" = [ "dep:serde" ];
+          "serde_std" = [ "std" "serde/std" ];
+          "std" = [ "serde?/std" ];
         };
         resolvedDefaultFeatures = [ "std" ];
       };
@@ -3396,7 +3540,7 @@ rec {
           "winapi" = [ "windows-link" ];
           "windows-link" = [ "dep:windows-link" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "clock" "iana-time-zone" "js-sys" "now" "serde" "std" "wasm-bindgen" "wasmbind" "winapi" "windows-link" ];
+        resolvedDefaultFeatures = [ "alloc" "clock" "default" "iana-time-zone" "js-sys" "now" "oldtime" "serde" "std" "wasm-bindgen" "wasmbind" "winapi" "windows-link" ];
       };
       "ciborium" = rec {
         crateName = "ciborium";
@@ -3683,6 +3827,30 @@ rec {
         ];
 
       };
+      "cobs" = rec {
+        crateName = "cobs";
+        version = "0.3.0";
+        edition = "2021";
+        sha256 = "18f0kxxa1fqb8pz2dxwssnhsrvhrs5j4p8xllgin5d7h36sn3a8g";
+        authors = [
+          "Allen Welkie <>"
+          "James Munns <james@onevariable.com>"
+        ];
+        dependencies = [
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "defmt" = [ "dep:defmt" ];
+          "serde" = [ "dep:serde" ];
+          "std" = [ "alloc" "thiserror/std" ];
+          "use_std" = [ "std" ];
+        };
+      };
       "color_quant" = rec {
         crateName = "color_quant";
         version = "1.1.0";
@@ -3792,7 +3960,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -3857,7 +4025,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -3945,7 +4113,7 @@ rec {
         dependencies = [
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
         ];
         devDependencies = [
@@ -4024,7 +4192,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "ssh-key";
@@ -4068,7 +4236,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -4126,7 +4294,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -4361,7 +4529,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -4491,7 +4659,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "image";
@@ -4787,7 +4955,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -4872,7 +5040,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "fs2";
@@ -4977,7 +5145,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -5033,7 +5201,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -5162,7 +5330,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -5234,7 +5402,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "futures-util";
@@ -5469,7 +5637,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "flate2";
@@ -5498,7 +5666,7 @@ rec {
           }
           {
             name = "sha1";
-            packageId = "sha1";
+            packageId = "sha1 0.10.7";
           }
           {
             name = "sha2";
@@ -5652,7 +5820,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "tar";
@@ -5794,7 +5962,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -5865,7 +6033,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "getrandom";
@@ -6097,7 +6265,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "fastcdc";
@@ -6217,7 +6385,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "futures-util";
@@ -6279,6 +6447,53 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-transport" = rec {
+        crateName = "commonty-transport";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/transport; };
+        libName = "commonty_transport";
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "iroh";
+            packageId = "iroh";
+            usesDefaultFeatures = false;
+            features = [ "tls-ring" "portmapper" ];
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "sync" "time" "io-util" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            usesDefaultFeatures = false;
+            features = [ "server" "tls-ring" "test-utils" ];
           }
         ];
 
@@ -6361,6 +6576,22 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
+      "convert_case" = rec {
+        crateName = "convert_case";
+        version = "0.10.0";
+        edition = "2021";
+        sha256 = "1fff1x78mp2c233g68my0ag0zrmjdbym8bfyahjbfy4cxza5hd33";
+        authors = [
+          "rutrum <dave@rutrum.net>"
+        ];
+        dependencies = [
+          {
+            name = "unicode-segmentation";
+            packageId = "unicode-segmentation";
+          }
+        ];
+
+      };
       "cookie" = rec {
         crateName = "cookie";
         version = "0.18.3";
@@ -6399,6 +6630,37 @@ rec {
           "signed" = [ "hmac" "sha2" "base64" "rand" "subtle" ];
           "subtle" = [ "dep:subtle" ];
         };
+      };
+      "cordyceps" = rec {
+        crateName = "cordyceps";
+        version = "0.3.5";
+        edition = "2021";
+        sha256 = "0qcjr9crbys6sj5l9qhvv06gmiq3fawv4wh1z8l9c5qxrbhbg6jv";
+        authors = [
+          "Eliza Weisman <eliza@elizas.website>"
+        ];
+        dependencies = [
+          {
+            name = "loom";
+            packageId = "loom";
+            target = { target, features }: (target."loom" or false);
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            target = { target, features }: (target."loom" or false);
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+        ];
+        features = {
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
       };
       "core-foundation 0.10.1" = rec {
         crateName = "core-foundation";
@@ -7401,10 +7663,30 @@ rec {
             target = { target, features }: ((!("fiat" == target."curve25519_dalek_backend" or null)) && (!("serial" == target."curve25519_dalek_backend" or null)) && ("x86_64" == target."arch" or null));
           }
           {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "block-api" ];
+          }
+          {
             name = "fiat-crypto";
             packageId = "fiat-crypto 0.3.0";
             usesDefaultFeatures = false;
             target = { target, features }: ("fiat" == target."curve25519_dalek_backend" or null);
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
           }
           {
             name = "subtle";
@@ -7436,7 +7718,7 @@ rec {
           "serde" = [ "dep:serde" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "zeroize" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "digest" "precomputed-tables" "rand_core" "serde" "zeroize" ];
       };
       "curve25519-dalek-derive" = rec {
         crateName = "curve25519-dalek-derive";
@@ -7700,6 +7982,48 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
       };
+      "data-encoding-macro" = rec {
+        crateName = "data-encoding-macro";
+        version = "0.1.21";
+        edition = "2018";
+        sha256 = "1n6wds83d2hd57m7jank8k5qvkrz1i6f102kabhk4iiwpgn2g8f6";
+        libName = "data_encoding_macro";
+        dependencies = [
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "data-encoding-macro-internal";
+            packageId = "data-encoding-macro-internal";
+          }
+        ];
+
+      };
+      "data-encoding-macro-internal" = rec {
+        crateName = "data-encoding-macro-internal";
+        version = "0.1.19";
+        edition = "2018";
+        sha256 = "1bafkga6xrhw6iphcsx9cb9vxqyh5wm3znqmflr8ngkqa6lh6kn5";
+        procMacro = true;
+        libName = "data_encoding_macro_internal";
+        dependencies = [
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.10";
+            usesDefaultFeatures = false;
+            features = [ "parsing" "proc-macro" ];
+          }
+        ];
+
+      };
       "dbus" = rec {
         crateName = "dbus";
         version = "0.9.12";
@@ -7876,7 +8200,7 @@ rec {
         features = {
         };
       };
-      "der" = rec {
+      "der 0.7.10" = rec {
         crateName = "der";
         version = "0.7.10";
         edition = "2021";
@@ -7892,7 +8216,7 @@ rec {
           }
           {
             name = "pem-rfc7468";
-            packageId = "pem-rfc7468";
+            packageId = "pem-rfc7468 0.7.0";
             optional = true;
             features = [ "alloc" ];
           }
@@ -7916,6 +8240,48 @@ rec {
           "zeroize" = [ "dep:zeroize" ];
         };
         resolvedDefaultFeatures = [ "alloc" "oid" "pem" "std" "zeroize" ];
+      };
+      "der 0.8.3" = rec {
+        crateName = "der";
+        version = "0.8.3";
+        edition = "2024";
+        sha256 = "01703q9nh4vlswvm7hbjknvhjd589apzdz0jdrx452zbiw86m6ba";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.10.3";
+            optional = true;
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 1.0.0";
+            optional = true;
+            features = [ "alloc" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "zeroize?/alloc" ];
+          "arbitrary" = [ "dep:arbitrary" "dep:derive_arbitrary" "const-oid?/arbitrary" "std" ];
+          "bytes" = [ "dep:bytes" "alloc" ];
+          "derive" = [ "dep:der_derive" ];
+          "flagset" = [ "dep:flagset" ];
+          "heapless" = [ "dep:heapless" ];
+          "oid" = [ "dep:const-oid" ];
+          "pem" = [ "dep:pem-rfc7468" "alloc" "zeroize" ];
+          "std" = [ "alloc" ];
+          "time" = [ "dep:time" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "oid" "pem" "zeroize" ];
       };
       "der-parser" = rec {
         crateName = "der-parser";
@@ -8158,7 +8524,7 @@ rec {
           "try_unwrap" = [ "derive_more-impl/try_unwrap" ];
           "unwrap" = [ "derive_more-impl/unwrap" ];
         };
-        resolvedDefaultFeatures = [ "add" "add_assign" "default" "std" ];
+        resolvedDefaultFeatures = [ "add" "add_assign" "debug" "default" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "std" "try_into" ];
       };
       "derive_more-impl" = rec {
         crateName = "derive_more-impl";
@@ -8172,6 +8538,11 @@ rec {
         ];
         dependencies = [
           {
+            name = "convert_case";
+            packageId = "convert_case";
+            optional = true;
+          }
+          {
             name = "proc-macro2";
             packageId = "proc-macro2";
           }
@@ -8182,6 +8553,11 @@ rec {
           {
             name = "syn";
             packageId = "syn 2.0.119";
+          }
+          {
+            name = "unicode-xid";
+            packageId = "unicode-xid";
+            optional = true;
           }
         ];
         buildDependencies = [
@@ -8211,7 +8587,21 @@ rec {
           "try_unwrap" = [ "dep:convert_case" ];
           "unwrap" = [ "dep:convert_case" ];
         };
-        resolvedDefaultFeatures = [ "add" "add_assign" "default" ];
+        resolvedDefaultFeatures = [ "add" "add_assign" "debug" "default" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "try_into" ];
+      };
+      "diatomic-waker" = rec {
+        crateName = "diatomic-waker";
+        version = "0.2.3";
+        edition = "2021";
+        sha256 = "0k7hkhb4pdjw6qmhvfrajgipdg3kgaxnss15b6gyxczyz83w20xb";
+        libName = "diatomic_waker";
+        authors = [
+          "Asynchronics and contributors"
+        ];
+        features = {
+          "default" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" ];
       };
       "digest 0.10.7" = rec {
         crateName = "digest";
@@ -8299,7 +8689,7 @@ rec {
           "rand_core" = [ "common/rand_core" ];
           "zeroize" = [ "dep:zeroize" "block-buffer?/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "block-api" "default" "mac" "oid" ];
+        resolvedDefaultFeatures = [ "alloc" "block-api" "default" "mac" "oid" "rand_core" ];
       };
       "dirs 6.0.0" = rec {
         crateName = "dirs";
@@ -8656,7 +9046,7 @@ rec {
         dependencies = [
           {
             name = "der";
-            packageId = "der";
+            packageId = "der 0.7.10";
             optional = true;
           }
           {
@@ -8679,13 +9069,13 @@ rec {
           }
           {
             name = "signature";
-            packageId = "signature";
+            packageId = "signature 2.2.0";
             usesDefaultFeatures = false;
             features = [ "rand_core" ];
           }
           {
             name = "spki";
-            packageId = "spki";
+            packageId = "spki 0.7.3";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -8718,7 +9108,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "arithmetic" "der" "digest" "hazmat" "pem" "pkcs8" "rfc6979" "signing" "spki" "std" "verifying" ];
       };
-      "ed25519" = rec {
+      "ed25519 2.2.3" = rec {
         crateName = "ed25519";
         version = "2.2.3";
         edition = "2021";
@@ -8729,12 +9119,12 @@ rec {
         dependencies = [
           {
             name = "pkcs8";
-            packageId = "pkcs8";
+            packageId = "pkcs8 0.10.2";
             optional = true;
           }
           {
             name = "signature";
-            packageId = "signature";
+            packageId = "signature 2.2.0";
             usesDefaultFeatures = false;
           }
         ];
@@ -8750,7 +9140,44 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "std" ];
       };
-      "ed25519-dalek" = rec {
+      "ed25519 3.0.0" = rec {
+        crateName = "ed25519";
+        version = "3.0.0";
+        edition = "2024";
+        sha256 = "02lqd21jz8l6g8iwcf2zd8s205nqw8nphkdbhfghglbkdhpg7z19";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.11.0";
+            optional = true;
+          }
+          {
+            name = "serdect";
+            packageId = "serdect";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "pkcs8?/alloc" "signature/alloc" ];
+          "default" = [ "alloc" ];
+          "pem" = [ "alloc" "pkcs8/pem" ];
+          "pkcs8" = [ "dep:pkcs8" ];
+          "serde" = [ "dep:serdect" ];
+          "zerocopy" = [ "dep:zerocopy" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "pem" "pkcs8" "serde" ];
+      };
+      "ed25519-dalek 2.2.0" = rec {
         crateName = "ed25519-dalek";
         version = "2.2.0";
         edition = "2021";
@@ -8770,7 +9197,7 @@ rec {
           }
           {
             name = "ed25519";
-            packageId = "ed25519";
+            packageId = "ed25519 2.2.3";
             usesDefaultFeatures = false;
           }
           {
@@ -8839,6 +9266,94 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "default" "fast" "rand_core" "std" "zeroize" ];
       };
+      "ed25519-dalek 3.0.0" = rec {
+        crateName = "ed25519-dalek";
+        version = "3.0.0";
+        edition = "2024";
+        sha256 = "1pi598aab0y6j4bah68wf6rgmgqf0lfpfysszqxsp40jpyia3fkf";
+        libName = "ed25519_dalek";
+        authors = [
+          "isis lovecruft <isis@patternsinthevoid.net>"
+          "Tony Arcieri <bascule@gmail.com>"
+          "Michael Rosenberg <michael@mrosenberg.pub>"
+        ];
+        dependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            usesDefaultFeatures = false;
+            features = [ "digest" ];
+          }
+          {
+            name = "ed25519";
+            packageId = "ed25519 3.0.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            usesDefaultFeatures = false;
+            features = [ "digest" "rand_core" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "curve25519-dalek/alloc" "ed25519/alloc" "signature/alloc" "serde?/alloc" "zeroize?/alloc" ];
+          "batch" = [ "alloc" "dep:keccak" "rand_core" "strobe-rs" ];
+          "default" = [ "fast" "zeroize" ];
+          "digest" = [ "signature/digest" ];
+          "fast" = [ "curve25519-dalek/precomputed-tables" ];
+          "legacy_compatibility" = [ "curve25519-dalek/legacy_compatibility" ];
+          "pem" = [ "alloc" "ed25519/pem" "pkcs8" ];
+          "pkcs8" = [ "ed25519/pkcs8" ];
+          "rand_core" = [ "dep:rand_core" "curve25519-dalek/rand_core" "signature/rand_core" ];
+          "serde" = [ "dep:serde" "ed25519/serde" ];
+          "signature" = [ "dep:signature" ];
+          "strobe-rs" = [ "dep:strobe-rs" ];
+          "zeroize" = [ "dep:zeroize" "curve25519-dalek/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" "fast" "pem" "pkcs8" "rand_core" "serde" "signature" "zeroize" ];
+      };
       "either" = rec {
         crateName = "either";
         version = "1.19.0";
@@ -8863,7 +9378,7 @@ rec {
         dependencies = [
           {
             name = "base16ct";
-            packageId = "base16ct";
+            packageId = "base16ct 0.2.0";
           }
           {
             name = "crypto-bigint";
@@ -8902,13 +9417,13 @@ rec {
           }
           {
             name = "pem-rfc7468";
-            packageId = "pem-rfc7468";
+            packageId = "pem-rfc7468 0.7.0";
             optional = true;
             features = [ "alloc" ];
           }
           {
             name = "pkcs8";
-            packageId = "pkcs8";
+            packageId = "pkcs8 0.10.2";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -9042,6 +9557,33 @@ rec {
         ];
 
       };
+      "embedded-io 0.4.0" = rec {
+        crateName = "embedded-io";
+        version = "0.4.0";
+        edition = "2021";
+        sha256 = "1v9wrc5nsgaaady7i3ya394sik5251j0iq5rls7mrx7fv696h6pg";
+        libName = "embedded_io";
+        features = {
+          "defmt" = [ "dep:defmt" ];
+          "futures" = [ "std" "async" "dep:futures" ];
+          "log" = [ "dep:log" ];
+          "std" = [ "alloc" "futures?/std" ];
+          "tokio" = [ "std" "async" "dep:tokio" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "embedded-io 0.6.1" = rec {
+        crateName = "embedded-io";
+        version = "0.6.1";
+        edition = "2021";
+        sha256 = "0v901xykajh3zffn6x4cnn4fhgfw3c8qpjwbsk6gai3gaccg3l7d";
+        libName = "embedded_io";
+        features = {
+          "defmt-03" = [ "dep:defmt-03" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" ];
+      };
       "encoding_rs" = rec {
         crateName = "encoding_rs";
         version = "0.8.42";
@@ -9111,6 +9653,33 @@ rec {
           "default" = [ "std" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "enum-assoc" = rec {
+        crateName = "enum-assoc";
+        version = "1.4.2";
+        edition = "2024";
+        sha256 = "12kwy5vnjl7sbp6xqzfdmw58zfgc5dnbpcq1c015a9c9zzbzm31p";
+        procMacro = true;
+        libName = "enum_assoc";
+        authors = [
+          "Griffin O'Neill <gsoneill1003@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.10";
+            features = [ "full" ];
+          }
+        ];
+
       };
       "enumflags2" = rec {
         crateName = "enumflags2";
@@ -9830,6 +10399,112 @@ rec {
         ];
 
       };
+      "futures" = rec {
+        crateName = "futures";
+        version = "0.3.34";
+        edition = "2018";
+        sha256 = "18yhwmbdalhz2z9i1vm10hy2v0cfm82dkgcb6vr2msxazfix4ccs";
+        dependencies = [
+          {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            usesDefaultFeatures = false;
+            features = [ "sink" ];
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-executor";
+            packageId = "futures-executor";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-io";
+            packageId = "futures-io";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-sink";
+            packageId = "futures-sink";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-task";
+            packageId = "futures-task";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "sink" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "futures-core/alloc" "futures-task/alloc" "futures-sink/alloc" "futures-channel/alloc" "futures-util/alloc" ];
+          "async-await" = [ "futures-util/async-await" "futures-util/async-await-macro" ];
+          "bilock" = [ "futures-util/bilock" ];
+          "compat" = [ "std" "futures-util/compat" ];
+          "default" = [ "std" "async-await" "executor" ];
+          "executor" = [ "std" "futures-executor/std" ];
+          "futures-executor" = [ "dep:futures-executor" ];
+          "io-compat" = [ "compat" "futures-util/io-compat" ];
+          "spin" = [ "futures-util/spin" ];
+          "std" = [ "alloc" "futures-core/std" "futures-task/std" "futures-io/std" "futures-sink/std" "futures-util/std" "futures-util/io" "futures-util/channel" ];
+          "thread-pool" = [ "executor" "futures-executor/thread-pool" ];
+          "unstable" = [ "futures-core/unstable" "futures-task/unstable" "futures-channel/unstable" "futures-io/unstable" "futures-util/unstable" ];
+          "write-all-vectored" = [ "futures-util/write-all-vectored" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "async-await" "default" "executor" "futures-executor" "std" ];
+      };
+      "futures-buffered" = rec {
+        crateName = "futures-buffered";
+        version = "0.2.14";
+        edition = "2021";
+        sha256 = "112n3q538ivx7n9c3gx5d6w3xvk6a5hyn37xipsbxlr889gd7y8v";
+        libName = "futures_buffered";
+        authors = [
+          "Conrad Ludgate <conradludgate@gmail.com"
+        ];
+        dependencies = [
+          {
+            name = "cordyceps";
+            packageId = "cordyceps";
+          }
+          {
+            name = "diatomic-waker";
+            packageId = "diatomic-waker";
+          }
+          {
+            name = "fixedbitset";
+            packageId = "fixedbitset";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.10.1";
+            usesDefaultFeatures = false;
+            features = [ "spin_mutex" ];
+          }
+        ];
+        features = {
+          "tokio-coop" = [ "dep:tokio" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
       "futures-channel" = rec {
         crateName = "futures-channel";
         version = "0.3.34";
@@ -9842,6 +10517,12 @@ rec {
             packageId = "futures-core";
             usesDefaultFeatures = false;
           }
+          {
+            name = "futures-sink";
+            packageId = "futures-sink";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "alloc" = [ "futures-core/alloc" ];
@@ -9850,7 +10531,7 @@ rec {
           "sink" = [ "futures-sink" ];
           "std" = [ "alloc" "futures-core/std" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "futures-sink" "sink" "std" ];
       };
       "futures-core" = rec {
         crateName = "futures-core";
@@ -10010,6 +10691,13 @@ rec {
         libName = "futures_util";
         dependencies = [
           {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
             name = "futures-core";
             packageId = "futures-core";
             usesDefaultFeatures = false;
@@ -10081,7 +10769,7 @@ rec {
           "unstable" = [ "futures-core/unstable" "futures-task/unstable" ];
           "write-all-vectored" = [ "io" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "async-await" "async-await-macro" "default" "futures-io" "futures-macro" "futures-sink" "io" "memchr" "sink" "slab" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "async-await" "async-await-macro" "channel" "default" "futures-channel" "futures-io" "futures-macro" "futures-sink" "io" "memchr" "sink" "slab" "std" ];
       };
       "gdk" = rec {
         crateName = "gdk";
@@ -10372,6 +11060,39 @@ rec {
         ];
         features = {
           "v3_24_2" = [ "v3_24" ];
+        };
+      };
+      "generator" = rec {
+        crateName = "generator";
+        version = "0.8.13";
+        edition = "2021";
+        sha256 = "19542hvl6fwxb4s6xrf5ddhrk7gpichzz3ah45j7ckh7v4ci90v6";
+        authors = [
+          "Xudong Huang <huangxu008@hotmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "windows-core";
+            packageId = "windows-core 0.100.0";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_Console" "Win32_System_Memory" ];
+          }
+        ];
+        features = {
         };
       };
       "generic-array" = rec {
@@ -13807,6 +14528,42 @@ rec {
         ];
 
       };
+      "gloo-timers" = rec {
+        crateName = "gloo-timers";
+        version = "0.4.1";
+        edition = "2024";
+        sha256 = "19s0dlznn8n79p82iiy0rxzn53yi8yn64aibfaswssk6v900aim4";
+        libName = "gloo_timers";
+        authors = [
+          "Rust and WebAssembly Working Group"
+        ];
+        dependencies = [
+          {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            optional = true;
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            optional = true;
+          }
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+          }
+          {
+            name = "wasm-bindgen";
+            packageId = "wasm-bindgen";
+          }
+        ];
+        features = {
+          "futures" = [ "futures-core" "futures-channel" ];
+          "futures-channel" = [ "dep:futures-channel" ];
+          "futures-core" = [ "dep:futures-core" ];
+        };
+        resolvedDefaultFeatures = [ "default" "futures" "futures-channel" "futures-core" ];
+      };
       "gobject-sys" = rec {
         crateName = "gobject-sys";
         version = "0.22.9";
@@ -14055,6 +14812,78 @@ rec {
           }
         ];
 
+      };
+      "h2" = rec {
+        crateName = "h2";
+        version = "0.4.21";
+        edition = "2021";
+        sha256 = "1a346ax19kz5x155yi9l940wdlvwf7jwnpp0lvk3y29494n34d5n";
+        authors = [
+          "Carl Lerche <me@carllerche.com>"
+          "Sean McArthur <sean@seanmonstar.com>"
+        ];
+        dependencies = [
+          {
+            name = "atomic-waker";
+            packageId = "atomic-waker";
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "fnv";
+            packageId = "fnv";
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "futures-sink";
+            packageId = "futures-sink";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "http";
+            packageId = "http";
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap 2.14.2";
+            features = [ "std" ];
+          }
+          {
+            name = "slab";
+            packageId = "slab";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "codec" "io" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "sync" "net" ];
+          }
+        ];
+        features = {
+        };
       };
       "half" = rec {
         crateName = "half";
@@ -15096,8 +15925,18 @@ rec {
             packageId = "bytes";
           }
           {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            optional = true;
+          }
+          {
             name = "futures-core";
             packageId = "futures-core";
+            optional = true;
+          }
+          {
+            name = "h2";
+            packageId = "h2";
             optional = true;
           }
           {
@@ -15147,6 +15986,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            features = [ "sink" ];
+          }
+          {
             name = "pin-project-lite";
             packageId = "pin-project-lite";
           }
@@ -15165,7 +16009,7 @@ rec {
           "server" = [ "dep:httpdate" "dep:pin-project-lite" "dep:smallvec" ];
           "tracing" = [ "dep:tracing" ];
         };
-        resolvedDefaultFeatures = [ "client" "default" "http1" "server" ];
+        resolvedDefaultFeatures = [ "client" "default" "http1" "http2" "server" ];
       };
       "hyper-rustls" = rec {
         crateName = "hyper-rustls";
@@ -15243,7 +16087,7 @@ rec {
           "webpki-roots" = [ "dep:webpki-roots" ];
           "webpki-tokio" = [ "webpki-roots" ];
         };
-        resolvedDefaultFeatures = [ "http1" "tls12" ];
+        resolvedDefaultFeatures = [ "http1" "http2" "tls12" ];
       };
       "hyper-util" = rec {
         crateName = "hyper-util";
@@ -15319,7 +16163,7 @@ rec {
           }
           {
             name = "system-configuration";
-            packageId = "system-configuration";
+            packageId = "system-configuration 0.7.0";
             optional = true;
             target = { target, features }: ("macos" == target."os" or null);
           }
@@ -15387,7 +16231,7 @@ rec {
           "tokio" = [ "dep:tokio" "tokio/rt" "tokio/time" ];
           "tracing" = [ "dep:tracing" ];
         };
-        resolvedDefaultFeatures = [ "client" "client-legacy" "client-proxy" "client-proxy-system" "default" "http1" "server" "service" "tokio" ];
+        resolvedDefaultFeatures = [ "client" "client-legacy" "client-proxy" "client-proxy-system" "default" "http1" "http2" "server" "service" "tokio" ];
       };
       "iana-time-zone" = rec {
         crateName = "iana-time-zone";
@@ -15433,7 +16277,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             target = { target, features }: ("windows" == target."os" or null);
           }
         ];
@@ -15790,6 +16634,17 @@ rec {
         ];
 
       };
+      "identity-hash" = rec {
+        crateName = "identity-hash";
+        version = "0.1.0";
+        edition = "2021";
+        sha256 = "1nj5byyh6z6myps53qzry70ha33y4l8gwii37gqxhdh4j2m7rpfz";
+        libName = "identity_hash";
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
       "idna" = rec {
         crateName = "idna";
         version = "1.1.0";
@@ -15844,6 +16699,104 @@ rec {
           "compiled_data" = [ "icu_normalizer/compiled_data" "icu_properties/compiled_data" ];
         };
         resolvedDefaultFeatures = [ "compiled_data" ];
+      };
+      "igd-next" = rec {
+        crateName = "igd-next";
+        version = "0.18.0";
+        edition = "2021";
+        sha256 = "16dy256263gl38k7al58mdr4xg26h7vavh7fyyzn8lywbwji44y7";
+        libName = "igd_next";
+        authors = [
+          "Darius C"
+          "Simon Bernier St-Pierre <sbernierstpierre@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+            optional = true;
+          }
+          {
+            name = "futures";
+            packageId = "futures";
+            optional = true;
+          }
+          {
+            name = "http";
+            packageId = "http";
+            optional = true;
+          }
+          {
+            name = "http-body-util";
+            packageId = "http-body-util";
+            optional = true;
+          }
+          {
+            name = "hyper";
+            packageId = "hyper";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "client" "http1" "http2" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "client" "client-legacy" "http1" "http2" ];
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            optional = true;
+            features = [ "net" "time" ];
+          }
+          {
+            name = "url";
+            packageId = "url";
+          }
+          {
+            name = "xml-rs";
+            packageId = "xml-rs";
+          }
+          {
+            name = "xmltree";
+            packageId = "xmltree";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "full" ];
+          }
+        ];
+        features = {
+          "aio_tokio" = [ "futures" "tokio" "hyper" "hyper-util" "http-body-util" "bytes" "http" ];
+          "attohttpc" = [ "dep:attohttpc" ];
+          "bytes" = [ "dep:bytes" ];
+          "default" = [ "io_sync" ];
+          "futures" = [ "dep:futures" ];
+          "http" = [ "dep:http" ];
+          "http-body-util" = [ "dep:http-body-util" ];
+          "hyper" = [ "dep:hyper" ];
+          "hyper-util" = [ "dep:hyper-util" ];
+          "io_sync" = [ "attohttpc" ];
+          "tokio" = [ "dep:tokio" ];
+        };
+        resolvedDefaultFeatures = [ "aio_tokio" "bytes" "futures" "http" "http-body-util" "hyper" "hyper-util" "tokio" ];
       };
       "image" = rec {
         crateName = "image";
@@ -16170,6 +17123,50 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" ];
       };
+      "ipconfig" = rec {
+        crateName = "ipconfig";
+        version = "0.3.4";
+        edition = "2018";
+        sha256 = "08l2nk7q2kasbsixpdj83jb62rixys7xc2k3n3j6qgg31h64ch2d";
+        authors = [
+          "Liran Ringel <liranringel@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "socket2";
+            packageId = "socket2";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "widestring";
+            packageId = "widestring";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "windows-registry";
+            packageId = "windows-registry";
+            optional = true;
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "windows-result";
+            packageId = "windows-result 0.4.1";
+            optional = true;
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Networking_WinSock" "Win32_System_Registry" ];
+          }
+        ];
+        features = {
+          "computer" = [ "dep:windows-registry" "dep:windows-result" ];
+          "default" = [ "computer" ];
+        };
+        resolvedDefaultFeatures = [ "computer" "default" ];
+      };
       "ipnet" = rec {
         crateName = "ipnet";
         version = "2.12.3";
@@ -16190,6 +17187,887 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
+      "iroh" = rec {
+        crateName = "iroh";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "1bdnyy8g4cqmw3kv72009av686cgdyiqcw5ql8vs13kmji8cqz5l";type = [ "lib" "cdylib" ];
+        authors = [
+          "dignifiedquire <me@dignifiedquire.com>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "backon";
+            packageId = "backon";
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "display" "from" "try_into" "deref" "from_str" "into_iterator" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 3.0.0";
+            features = [ "serde" "rand_core" "zeroize" "pkcs8" "pem" ];
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm_js" ];
+          }
+          {
+            name = "http";
+            packageId = "http";
+          }
+          {
+            name = "ipnet";
+            packageId = "ipnet";
+          }
+          {
+            name = "iroh-base";
+            packageId = "iroh-base";
+            usesDefaultFeatures = false;
+            features = [ "key" "relay" ];
+          }
+          {
+            name = "iroh-dns";
+            packageId = "iroh-dns";
+          }
+          {
+            name = "iroh-metrics";
+            packageId = "iroh-metrics";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "n0-watcher";
+            packageId = "n0-watcher";
+          }
+          {
+            name = "netwatch";
+            packageId = "netwatch";
+          }
+          {
+            name = "noq";
+            packageId = "noq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+          {
+            name = "noq";
+            packageId = "noq";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "runtime-tokio" "rustls" ];
+          }
+          {
+            name = "noq-proto";
+            packageId = "noq-proto";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "noq-udp";
+            packageId = "noq-udp";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "papaya";
+            packageId = "papaya";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pin-project";
+            packageId = "pin-project";
+          }
+          {
+            name = "portable-atomic";
+            packageId = "portable-atomic";
+          }
+          {
+            name = "portmapper";
+            packageId = "portmapper";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            usesDefaultFeatures = false;
+            features = [ "rustls-no-provider" "stream" ];
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            rename = "webpki_types";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+          }
+          {
+            name = "strum";
+            packageId = "strum 0.28.0";
+            features = [ "derive" ];
+          }
+          {
+            name = "time";
+            packageId = "time";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm-bindgen" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "sync" "rt" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "io-util" "macros" "sync" "rt" "net" "fs" "io-std" ];
+          }
+          {
+            name = "tokio-stream";
+            packageId = "tokio-stream";
+            features = [ "sync" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "io-util" "io" "rt" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "url";
+            packageId = "url";
+            features = [ "serde" ];
+          }
+          {
+            name = "wasm-bindgen-futures";
+            packageId = "wasm-bindgen-futures";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "iroh-base";
+            packageId = "iroh-base";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "key" "relay" ];
+          }
+          {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "test-utils" "server" ];
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+            features = [ "anyhow" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "io-util" "sync" "rt" "rt-multi-thread" "net" "fs" "macros" "time" "test-util" ];
+          }
+        ];
+        features = {
+          "default" = [ "metrics" "fast-apple-datapath" "portmapper" "tls-ring" ];
+          "fast-apple-datapath" = [ "noq/fast-apple-datapath" ];
+          "metrics" = [ "iroh-metrics/metrics" "iroh-relay/metrics" ];
+          "platform-verifier" = [ "iroh-relay/platform-verifier" ];
+          "portmapper" = [ "dep:portmapper" ];
+          "qlog" = [ "noq/qlog" ];
+          "test-utils" = [ "iroh-relay/test-utils" "iroh-relay/server" "dep:axum" "dep:simple-dns" ];
+          "tls-aws-lc-rs" = [ "noq/aws-lc-rs" "iroh-relay/tls-aws-lc-rs" "iroh-dns/tls-aws-lc-rs" ];
+          "tls-ring" = [ "noq/ring" "iroh-relay/tls-ring" "iroh-dns/tls-ring" ];
+        };
+        resolvedDefaultFeatures = [ "portmapper" "tls-ring" ];
+      };
+      "iroh-base" = rec {
+        crateName = "iroh-base";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "19mmd7sslrf4f27x5wsdrfqk48g00jc7xzapgh6l7sd3i1k2ha81";
+        libName = "iroh_base";
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            optional = true;
+            features = [ "serde" "rand_core" "zeroize" ];
+          }
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+            optional = true;
+          }
+          {
+            name = "data-encoding-macro";
+            packageId = "data-encoding-macro";
+            optional = true;
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            optional = true;
+            features = [ "debug" "display" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 3.0.0";
+            optional = true;
+            features = [ "serde" "rand_core" "zeroize" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            optional = true;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm_js" ];
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+            optional = true;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+          }
+          {
+            name = "url";
+            packageId = "url";
+            optional = true;
+            features = [ "serde" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "default" = [ "relay" ];
+          "key" = [ "dep:curve25519-dalek" "dep:ed25519-dalek" "dep:url" "dep:derive_more" "dep:data-encoding" "dep:data-encoding-macro" "dep:rand" "dep:getrandom" "dep:zeroize" "relay" ];
+          "relay" = [ "dep:url" "dep:derive_more" "dep:tracing" ];
+        };
+        resolvedDefaultFeatures = [ "key" "relay" ];
+      };
+      "iroh-dns" = rec {
+        crateName = "iroh-dns";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "1avmqn9f80fnl2idlxndia4ljg1bfh3jdhchp6kkr5l9hmqp73ig";
+        libName = "iroh_dns";
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "arc-swap";
+            packageId = "arc-swap";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" ];
+          }
+          {
+            name = "iroh-base";
+            packageId = "iroh-base";
+            usesDefaultFeatures = false;
+            features = [ "key" "relay" ];
+          }
+          {
+            name = "n0-dns-resolver";
+            packageId = "n0-dns-resolver";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "transport-tls" "transport-https" ];
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "portable-atomic";
+            packageId = "portable-atomic";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "simple-dns";
+            packageId = "simple-dns";
+          }
+          {
+            name = "strum";
+            packageId = "strum 0.28.0";
+            features = [ "derive" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "sync" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "url";
+            packageId = "url";
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "rt" ];
+          }
+        ];
+        features = {
+          "tls-aws-lc-rs" = [ "rustls/aws-lc-rs" "n0-dns-resolver/tls-aws-lc-rs" ];
+          "tls-ring" = [ "rustls/ring" "n0-dns-resolver/tls-ring" ];
+        };
+        resolvedDefaultFeatures = [ "default" "tls-ring" ];
+      };
+      "iroh-metrics" = rec {
+        crateName = "iroh-metrics";
+        version = "1.0.3";
+        edition = "2024";
+        sha256 = "140mghj86rwkg6zd3gndy36b5dkiwa25zrsdiqgawrvdynqdldp1";
+        libName = "iroh_metrics";
+        authors = [
+          "arqu <asmir@n0.computer>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "http-body-util";
+            packageId = "http-body-util";
+            optional = true;
+          }
+          {
+            name = "hyper";
+            packageId = "hyper";
+            optional = true;
+            features = [ "server" "http1" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+            optional = true;
+            features = [ "tokio" ];
+          }
+          {
+            name = "iroh-metrics-derive";
+            packageId = "iroh-metrics-derive";
+          }
+          {
+            name = "itoa";
+            packageId = "itoa";
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "portable-atomic";
+            packageId = "portable-atomic";
+            features = [ "serde" ];
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "json" "rustls-no-provider" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "ring" ];
+          }
+          {
+            name = "rustls-platform-verifier";
+            packageId = "rustls-platform-verifier";
+            optional = true;
+          }
+          {
+            name = "ryu";
+            packageId = "ryu";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            optional = true;
+            features = [ "rt" "net" "fs" "macros" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            optional = true;
+            features = [ "rt" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "sync" "rt" "net" "fs" "macros" "time" "test-util" ];
+          }
+        ];
+        features = {
+          "default" = [ "metrics" ];
+          "postcard" = [ "dep:postcard" ];
+          "service" = [ "metrics" "dep:http-body-util" "dep:hyper" "dep:hyper-util" "dep:reqwest" "dep:rustls" "dep:rustls-platform-verifier" "dep:tokio" "dep:tokio-util" ];
+          "static_core" = [ "metrics" "dep:erased_set" ];
+        };
+        resolvedDefaultFeatures = [ "metrics" "service" ];
+      };
+      "iroh-metrics-derive" = rec {
+        crateName = "iroh-metrics-derive";
+        version = "1.0.1";
+        edition = "2024";
+        sha256 = "0j5xny93kvia1jxcl3n36vf963k283525x3gn6gvq7sx832g1r8s";
+        procMacro = true;
+        libName = "iroh_metrics_derive";
+        authors = [
+          "Frando <franz@n0.computer>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "heck";
+            packageId = "heck";
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+          }
+        ];
+
+      };
+      "iroh-relay" = rec {
+        crateName = "iroh-relay";
+        version = "1.6.0";
+        edition = "2024";
+        crateBin = [];
+        sha256 = "1xnhjf2j4hy7rin39fx95pshrs6jdj51qhg799drk593myymkrsg";
+        libName = "iroh_relay";type = [ "lib" "cdylib" ];
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "clap";
+            packageId = "clap";
+            optional = true;
+            features = [ "derive" ];
+          }
+          {
+            name = "dashmap";
+            packageId = "dashmap";
+            optional = true;
+          }
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "display" "from" "try_into" "deref" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm_js" ];
+          }
+          {
+            name = "http";
+            packageId = "http";
+          }
+          {
+            name = "http-body-util";
+            packageId = "http-body-util";
+          }
+          {
+            name = "hyper";
+            packageId = "hyper";
+            features = [ "server" "client" "http1" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+          }
+          {
+            name = "iroh-base";
+            packageId = "iroh-base";
+            usesDefaultFeatures = false;
+            features = [ "key" "relay" ];
+          }
+          {
+            name = "iroh-dns";
+            packageId = "iroh-dns";
+          }
+          {
+            name = "iroh-metrics";
+            packageId = "iroh-metrics";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "lru";
+            packageId = "lru 0.19.2";
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "noq";
+            packageId = "noq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+          {
+            name = "noq-proto";
+            packageId = "noq-proto";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "num_enum";
+            packageId = "num_enum";
+          }
+          {
+            name = "percent-encoding";
+            packageId = "percent-encoding";
+          }
+          {
+            name = "pin-project";
+            packageId = "pin-project";
+          }
+          {
+            name = "postcard";
+            packageId = "postcard";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "use-std" "experimental-derive" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+            optional = true;
+          }
+          {
+            name = "reloadable-state";
+            packageId = "reloadable-state";
+            optional = true;
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            usesDefaultFeatures = false;
+            features = [ "rustls-no-provider" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-cert-file-reader";
+            packageId = "rustls-cert-file-reader";
+            optional = true;
+          }
+          {
+            name = "rustls-cert-reloadable-resolver";
+            packageId = "rustls-cert-reloadable-resolver";
+            optional = true;
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            rename = "webpki_types";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "serde_bytes";
+            packageId = "serde_bytes";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            optional = true;
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.11.0";
+            optional = true;
+          }
+          {
+            name = "simdutf8";
+            packageId = "simdutf8";
+            optional = true;
+          }
+          {
+            name = "strum";
+            packageId = "strum 0.28.0";
+            features = [ "derive" ];
+          }
+          {
+            name = "time";
+            packageId = "time";
+            optional = true;
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "sync" "rt" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "io-util" "macros" "sync" "rt" "net" "fs" "io-std" ];
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            usesDefaultFeatures = false;
+            features = [ "logging" ];
+          }
+          {
+            name = "tokio-rustls-acme";
+            packageId = "tokio-rustls-acme";
+            optional = true;
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "io-util" "io" "codec" "rt" ];
+          }
+          {
+            name = "tokio-websockets";
+            packageId = "tokio-websockets";
+            optional = true;
+            features = [ "rustls-bring-your-own-connector" "getrandom" "rand" "server" "sha1_smol" ];
+          }
+          {
+            name = "tokio-websockets";
+            packageId = "tokio-websockets";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "rustls-bring-your-own-connector" "getrandom" "rand" "client" "sha1_smol" ];
+          }
+          {
+            name = "toml";
+            packageId = "toml";
+            optional = true;
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            optional = true;
+            features = [ "env-filter" ];
+          }
+          {
+            name = "url";
+            packageId = "url";
+            features = [ "serde" ];
+          }
+          {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+          }
+          {
+            name = "ws_stream_wasm";
+            packageId = "ws_stream_wasm";
+            usesDefaultFeatures = false;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "clap";
+            packageId = "clap";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "sync" "rt" "net" "fs" "macros" "time" "test-util" ];
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            features = [ "env-filter" ];
+          }
+        ];
+        features = {
+          "default" = [ "metrics" "tls-ring" ];
+          "metrics" = [ "iroh-metrics?/metrics" ];
+          "platform-verifier" = [ "dep:rustls-platform-verifier" ];
+          "server" = [ "metrics" "tokio/signal" "tokio/rt-multi-thread" "dep:clap" "dep:dashmap" "dep:rcgen" "dep:reloadable-state" "dep:rustls-cert-file-reader" "dep:rustls-cert-reloadable-resolver" "dep:time" "dep:tokio-rustls-acme" "dep:tokio-websockets" "dep:simdutf8" "dep:sha1" "dep:toml" "dep:serde_json" "dep:tracing-subscriber" "noq/platform-verifier" "noq/runtime-tokio" "dep:iroh-metrics" "iroh-metrics/service" "tls-ring" ];
+          "tls-aws-lc-rs" = [ "noq/aws-lc-rs" "rustls/aws-lc-rs" "tokio-rustls/aws-lc-rs" "tokio-websockets/aws_lc_rs" "iroh-dns/tls-aws-lc-rs" ];
+          "tls-ring" = [ "noq/ring" "rustls/ring" "tokio-rustls/ring" "tokio-websockets/ring" "iroh-dns/tls-ring" ];
+        };
+        resolvedDefaultFeatures = [ "metrics" "server" "test-utils" "tls-ring" ];
       };
       "is-docker" = rec {
         crateName = "is-docker";
@@ -16795,6 +18673,7 @@ rec {
         features = {
           "invocation" = [ "dep:java-locator" "dep:libloading" ];
         };
+        resolvedDefaultFeatures = [ "default" ];
       };
       "jni-macros" = rec {
         crateName = "jni-macros";
@@ -17138,7 +19017,7 @@ rec {
         dependencies = [
           {
             name = "spin";
-            packageId = "spin";
+            packageId = "spin 0.9.9";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "once" ];
@@ -18119,6 +19998,120 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "std" ];
       };
+      "loom" = rec {
+        crateName = "loom";
+        version = "0.7.3";
+        edition = "2021";
+        sha256 = "1lmjgmbidyyjsswflikn4lq0251ng0hgqldxrx1axilxz3disqgi";
+        authors = [
+          "Carl Lerche <me@carllerche.com>"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "generator";
+            packageId = "generator";
+          }
+          {
+            name = "scoped-tls";
+            packageId = "scoped-tls";
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            features = [ "env-filter" ];
+          }
+        ];
+        features = {
+          "checkpoint" = [ "serde" "serde_json" ];
+          "serde" = [ "dep:serde" ];
+          "serde_json" = [ "dep:serde_json" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "lru 0.18.5" = rec {
+        crateName = "lru";
+        version = "0.18.5";
+        edition = "2015";
+        sha256 = "1dc9gxqi3rqv1zpphix7f62454zbsijnrdq26y766kj78y4c36pg";
+        authors = [
+          "Jerome Froelich <jeromefroelic@hotmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.17.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "default-hasher" "inline-more" ];
+          }
+        ];
+        features = {
+          "default" = [ "hashbrown" ];
+          "hashbrown" = [ "dep:hashbrown" ];
+          "nightly" = [ "hashbrown" "hashbrown/nightly" ];
+        };
+        resolvedDefaultFeatures = [ "default" "hashbrown" ];
+      };
+      "lru 0.19.2" = rec {
+        crateName = "lru";
+        version = "0.19.2";
+        edition = "2024";
+        sha256 = "1fh7jh5jygl9rmy0p5niy69w8c9l338xnjia7asyhbmlfyws3qnl";
+        authors = [
+          "Jerome Froelich <jeromefroelic@hotmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.17.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "default-hasher" "inline-more" ];
+          }
+        ];
+        features = {
+          "default" = [ "hashbrown" ];
+          "hashbrown" = [ "dep:hashbrown" ];
+          "nightly" = [ "hashbrown" "hashbrown/nightly" ];
+        };
+        resolvedDefaultFeatures = [ "default" "hashbrown" ];
+      };
+      "lru-slab" = rec {
+        crateName = "lru-slab";
+        version = "0.1.3";
+        edition = "2021";
+        sha256 = "07y5xcnggc4f2ki68kzj93aycjc5z0j8y7scs4f31zx66yc4cl20";
+        libName = "lru_slab";
+        authors = [
+          "Benjamin Saunders <ben.e.saunders@gmail.com>"
+        ];
+
+      };
+      "mac-addr" = rec {
+        crateName = "mac-addr";
+        version = "0.3.0";
+        edition = "2024";
+        sha256 = "0pq60czpy0svbwb6rxn6vq0pcwdrmga7lfy21ab8d2k41c75plnk";
+        libName = "mac_addr";
+        authors = [
+          "shellrow <shellrow@foctal.com>"
+        ];
+        features = {
+          "default" = [ "std" ];
+          "serde" = [ "dep:serde" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
       "mail-builder" = rec {
         crateName = "mail-builder";
         version = "0.4.4";
@@ -18197,6 +20190,26 @@ rec {
         ];
         features = {
           "serde" = [ "web_atoms/serde" ];
+        };
+      };
+      "matchers" = rec {
+        crateName = "matchers";
+        version = "0.2.0";
+        edition = "2018";
+        sha256 = "1sasssspdj2vwcwmbq3ra18d3qniapkimfcbr47zmx6750m5llni";
+        authors = [
+          "Eliza Weisman <eliza@buoyant.io>"
+        ];
+        dependencies = [
+          {
+            name = "regex-automata";
+            packageId = "regex-automata";
+            usesDefaultFeatures = false;
+            features = [ "syntax" "dfa-build" "dfa-search" ];
+          }
+        ];
+        features = {
+          "unicode" = [ "regex-automata/unicode" ];
         };
       };
       "matchit 0.7.3" = rec {
@@ -18637,6 +20650,301 @@ rec {
         ];
 
       };
+      "n0-dns-resolver" = rec {
+        crateName = "n0-dns-resolver";
+        version = "0.1.2";
+        edition = "2024";
+        sha256 = "0fn3h1hagy1np2b461r5839nf4z7y0h33lvwpp6ysa7p0591mc5s";
+        libName = "n0_dns_resolver";
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "display" ];
+          }
+          {
+            name = "ipconfig";
+            packageId = "ipconfig";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "jni";
+            packageId = "jni 0.22.4";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "lru";
+            packageId = "lru 0.18.5";
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "ndk-context";
+            packageId = "ndk-context";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "rustls-no-provider" ];
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "simple-dns";
+            packageId = "simple-dns";
+          }
+          {
+            name = "system-configuration";
+            packageId = "system-configuration 0.8.0";
+            target = { target, features }: ("apple" == target."vendor" or null);
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "sync" "io-util" "net" ];
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "logging" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+            optional = true;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "rt" ];
+          }
+        ];
+        features = {
+          "default" = [ "transport-tls" "transport-https" "tls-ring" ];
+          "tls-aws-lc-rs" = [ "rustls?/aws-lc-rs" ];
+          "tls-ring" = [ "rustls?/ring" ];
+          "transport-https" = [ "transport-https-http1" "transport-https-http2" ];
+          "transport-https-http1" = [ "dep:reqwest" "dep:rustls" "dep:webpki-roots" ];
+          "transport-https-http2" = [ "dep:reqwest" "dep:rustls" "dep:webpki-roots" "reqwest/http2" ];
+          "transport-tls" = [ "dep:rustls" "dep:tokio-rustls" "dep:webpki-roots" ];
+        };
+        resolvedDefaultFeatures = [ "tls-ring" "transport-https" "transport-https-http1" "transport-https-http2" "transport-tls" ];
+      };
+      "n0-error" = rec {
+        crateName = "n0-error";
+        version = "1.0.3";
+        edition = "2024";
+        sha256 = "0dh6q0yzf2m431da8v9sdhilbysin7k3k9c38n4mafny2rfj3hln";
+        libName = "n0_error";
+        authors = [
+          "Frando <franz@n0.computer>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "n0-error-macros";
+            packageId = "n0-error-macros";
+          }
+          {
+            name = "spez";
+            packageId = "spez";
+          }
+        ];
+        features = {
+          "anyhow" = [ "dep:anyhow" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "n0-error-macros" = rec {
+        crateName = "n0-error-macros";
+        version = "1.0.3";
+        edition = "2021";
+        sha256 = "1pnjvk0xg2y07igrqlwpwdhri284md7w2i2768zybqbwargzs5v2";
+        procMacro = true;
+        libName = "n0_error_macros";
+        authors = [
+          "Frando <franz@n0.computer>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" "extra-traits" ];
+          }
+        ];
+
+      };
+      "n0-future" = rec {
+        crateName = "n0-future";
+        version = "0.3.2";
+        edition = "2021";
+        sha256 = "1gib66rfk891ffavl09x9668pa23a9kawd1xhml0wib1p3grkaz2";
+        libName = "n0_future";
+        authors = [
+          "Philipp Krüger <philipp@n0.computer>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "deref" "display" ];
+          }
+          {
+            name = "futures-buffered";
+            packageId = "futures-buffered";
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            features = [ "sink" ];
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "pin-project";
+            packageId = "pin-project";
+          }
+          {
+            name = "pin-project";
+            packageId = "pin-project";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "send_wrapper";
+            packageId = "send_wrapper";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "rt" "time" "macros" "test-util" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "rt" ];
+          }
+          {
+            name = "wasm-bindgen";
+            packageId = "wasm-bindgen";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "wasm-bindgen-futures";
+            packageId = "wasm-bindgen-futures";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "web-time";
+            packageId = "web-time";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        features = {
+          "serde" = [ "web-time/serde" ];
+        };
+      };
+      "n0-watcher" = rec {
+        crateName = "n0-watcher";
+        version = "1.0.1";
+        edition = "2021";
+        sha256 = "0v4hhpq56sv662x620dvfg18irr9gmp75kzdypiy11va0z5ixgv4";
+        libName = "n0_watcher";
+        authors = [
+          "dignifiedquire <me@dignifiedquire.com>"
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" ];
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "slotmap";
+            packageId = "slotmap";
+          }
+        ];
+
+      };
       "ndk" = rec {
         crateName = "ndk";
         version = "0.9.0";
@@ -18732,6 +21040,437 @@ rec {
         ];
         features = {
         };
+      };
+      "netdev" = rec {
+        crateName = "netdev";
+        version = "0.48.1";
+        edition = "2024";
+        sha256 = "1s4a9dh1n306qaimvqsyvczjqivybjrfwiyn2y83qwa9hlxd1lpm";
+        authors = [
+          "shellrow <shellrow@foctal.com>"
+        ];
+        dependencies = [
+          {
+            name = "block2";
+            packageId = "block2";
+            target = { target, features }: (("ios" == target."os" or null) || ("tvos" == target."os" or null));
+          }
+          {
+            name = "dispatch2";
+            packageId = "dispatch2";
+            target = { target, features }: (("ios" == target."os" or null) || ("tvos" == target."os" or null));
+          }
+          {
+            name = "dlopen2";
+            packageId = "dlopen2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "ipnet";
+            packageId = "ipnet";
+          }
+          {
+            name = "jni";
+            packageId = "jni 0.21.1";
+            optional = true;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "mac-addr";
+            packageId = "mac-addr";
+          }
+          {
+            name = "ndk-context";
+            packageId = "ndk-context";
+            optional = true;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "netlink-packet-route";
+            packageId = "netlink-packet-route";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "netlink-sys";
+            packageId = "netlink-sys";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "objc2-core-foundation";
+            packageId = "objc2-core-foundation";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-system-configuration";
+            packageId = "objc2-system-configuration";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "SCNetworkConfiguration" ];
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "plist";
+            packageId = "plist";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_NetworkManagement_IpHelper" "Win32_Networking_WinSock" "Win32_NetworkManagement_Ndis" "Win32_System_LibraryLoader" ];
+          }
+        ];
+        features = {
+          "android-extra" = [ "dep:jni" "dep:ndk-context" ];
+          "apple-system-configuration-extra" = [ "objc2-system-configuration/SCPreferences" "objc2-system-configuration/SCDynamicStore" "objc2-system-configuration/SCDynamicStoreKey" "objc2-system-configuration/SCSchemaDefinitions" ];
+          "apple-wifi-extra" = [ "dep:objc2" "dep:objc2-core-wlan" "dep:objc2-foundation" ];
+          "default" = [ "gateway" "apple-system-configuration-extra" "android-extra" ];
+          "serde" = [ "dep:serde" "mac-addr/serde" "ipnet/serde" ];
+        };
+        resolvedDefaultFeatures = [ "android-extra" "apple-system-configuration-extra" "default" "gateway" ];
+      };
+      "netlink-packet-core" = rec {
+        crateName = "netlink-packet-core";
+        version = "0.9.0";
+        edition = "2021";
+        sha256 = "1par81yylm5kcv64wa8p7ph05gp6l1h6hw0l4wq22blckapjsvid";
+        libName = "netlink_packet_core";
+        authors = [
+          "Corentin Henry <corentinhenry@gmail.com>"
+        ];
+
+      };
+      "netlink-packet-route" = rec {
+        crateName = "netlink-packet-route";
+        version = "0.33.0";
+        edition = "2021";
+        sha256 = "0xjm1mfvx5hai6zbcxfqqgxjp3v6fa654y08zzhhd9bkigy8zm2r";
+        libName = "netlink_packet_route";
+        authors = [
+          "Corentin Henry <corentinhenry@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "log";
+            packageId = "log";
+            features = [ "std" ];
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+          }
+          {
+            name = "zerocopy";
+            packageId = "zerocopy";
+            features = [ "derive" ];
+          }
+        ];
+
+      };
+      "netlink-proto" = rec {
+        crateName = "netlink-proto";
+        version = "0.13.0";
+        edition = "2021";
+        sha256 = "0awg8c5ia89sdq2qgdi2b3c58fdqfa6fj54gkr4xnv3w4kk3mq4p";
+        libName = "netlink_proto";
+        authors = [
+          "Corentin Henry <corentinhenry@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "futures-channel";
+            packageId = "futures-channel";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            features = [ "sink" ];
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+          }
+          {
+            name = "netlink-sys";
+            packageId = "netlink-sys";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+        ];
+        features = {
+          "default" = [ "tokio_socket" ];
+          "smol_socket" = [ "netlink-sys/smol_socket" ];
+          "tokio_socket" = [ "netlink-sys/tokio_socket" ];
+        };
+        resolvedDefaultFeatures = [ "default" "tokio_socket" ];
+      };
+      "netlink-sys" = rec {
+        crateName = "netlink-sys";
+        version = "0.9.0";
+        edition = "2021";
+        sha256 = "041sm0a1qk3mpwmlrsv8mj1asgbwcrp85q0gjjgg83a21gh3i7f9";
+        libName = "netlink_sys";
+        authors = [
+          "Corentin Henry <corentinhenry@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            optional = true;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "net" "macros" "rt-multi-thread" ];
+          }
+        ];
+        features = {
+          "async-io" = [ "dep:async-io" ];
+          "futures-util" = [ "dep:futures-util" ];
+          "mio" = [ "dep:mio" ];
+          "mio_socket" = [ "mio" ];
+          "smol_socket" = [ "async-io" "futures-util" ];
+          "tokio" = [ "dep:tokio" ];
+          "tokio_socket" = [ "tokio" "futures-util" ];
+        };
+        resolvedDefaultFeatures = [ "default" "futures-util" "tokio" "tokio_socket" ];
+      };
+      "netwatch" = rec {
+        crateName = "netwatch";
+        version = "0.20.3";
+        edition = "2024";
+        sha256 = "060cdan23pk7f2dalg2jmfrgwi69rgsln9gdj4g7rq679ls7gqp3";
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "atomic-waker";
+            packageId = "atomic-waker";
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "chrono";
+            packageId = "chrono";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "display" ];
+          }
+          {
+            name = "ipnet";
+            packageId = "ipnet";
+          }
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "n0-watcher";
+            packageId = "n0-watcher";
+          }
+          {
+            name = "netdev";
+            packageId = "netdev";
+            target = { target, features }: (!(("espidf" == target."os" or null) || ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null))));
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "netlink-packet-route";
+            packageId = "netlink-packet-route";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "netlink-proto";
+            packageId = "netlink-proto";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "netlink-sys";
+            packageId = "netlink-sys";
+            target = { target, features }: (("linux" == target."os" or null) || ("android" == target."os" or null));
+          }
+          {
+            name = "noq-udp";
+            packageId = "noq-udp";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "objc2-core-foundation";
+            packageId = "objc2-core-foundation";
+            target = { target, features }: (target."false" or false);
+          }
+          {
+            name = "objc2-system-configuration";
+            packageId = "objc2-system-configuration";
+            target = { target, features }: (target."false" or false);
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "derive" ];
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "all" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "sync" "time" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "rt" "net" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!(("espidf" == target."os" or null) || ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null))));
+            features = [ "fs" "io-std" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "process" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "rt" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "web-sys";
+            packageId = "web-sys";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "EventListener" "EventTarget" ];
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Win32_NetworkManagement_IpHelper" "Win32_Foundation" "Win32_NetworkManagement_Ndis" "Win32_Networking_WinSock" ];
+          }
+          {
+            name = "windows-result";
+            packageId = "windows-result 0.4.1";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wmi";
+            packageId = "wmi";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+            features = [ "io-util" "sync" "rt" "net" "fs" "macros" "time" "test-util" ];
+          }
+        ];
+
       };
       "new_debug_unreachable" = rec {
         crateName = "new_debug_unreachable";
@@ -18829,6 +21568,337 @@ rec {
           "bincode" = [ "dep:bincode" ];
           "default" = [ "std" ];
           "serialize" = [ "dep:serde" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "noq" = rec {
+        crateName = "noq";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "1dikk094k4d815663gp7g05niqvj3jv21xr0l7l3dzapf2ni6rli";
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "deref" "deref_mut" "display" "from" "add" "add_assign" ];
+          }
+          {
+            name = "noq-proto";
+            packageId = "noq-proto";
+            rename = "proto";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "noq-udp";
+            packageId = "noq-udp";
+            rename = "udp";
+            usesDefaultFeatures = false;
+            features = [ "tracing" ];
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "sync" ];
+          }
+          {
+            name = "tokio-stream";
+            packageId = "tokio-stream";
+            features = [ "sync" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "web-time";
+            packageId = "web-time";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "sync" "rt" "rt-multi-thread" "time" "macros" "test-util" ];
+          }
+          {
+            name = "tokio-stream";
+            packageId = "tokio-stream";
+          }
+        ];
+        features = {
+          "__all_without_fips" = [ "lock_tracking" "aws-lc-rs" "rustls" "ring" "runtime-tokio" "runtime-smol" "tracing-log" "rustls-log" "bloom" "platform-verifier" "qlog" "fast-apple-datapath" ];
+          "__rustls-post-quantum-test" = [ "rustls/prefer-post-quantum" "rustls" "aws-lc-rs" "proto/__rustls-post-quantum-test" ];
+          "async-executor" = [ "dep:async-executor" ];
+          "async-fs" = [ "dep:async-fs" ];
+          "async-global-executor" = [ "dep:async-global-executor" ];
+          "aws-lc-fips-sys" = [ "dep:aws-lc-fips-sys" ];
+          "aws-lc-rs" = [ "proto/aws-lc-rs" ];
+          "aws-lc-rs-fips" = [ "proto/aws-lc-rs-fips" ];
+          "aws-lc-sys" = [ "dep:aws-lc-sys" ];
+          "bloom" = [ "proto/bloom" ];
+          "default" = [ "tracing-log" "platform-verifier" "runtime-tokio" "rustls" "ring" "bloom" ];
+          "fast-apple-datapath" = [ "udp/fast-apple-datapath" ];
+          "futures-io" = [ "dep:futures-io" ];
+          "gcc" = [ "dep:gcc" ];
+          "http" = [ "dep:http" ];
+          "lazy_static" = [ "dep:lazy_static" ];
+          "platform-verifier" = [ "proto/platform-verifier" ];
+          "qlog" = [ "proto/qlog" ];
+          "ring" = [ "proto/ring" ];
+          "runtime-smol" = [ "dep:async-io" "dep:smol" ];
+          "runtime-tokio" = [ "tokio/time" "tokio/rt" "tokio/net" ];
+          "rustls" = [ "dep:rustls" "proto/rustls" ];
+          "rustls-aws-lc-rs" = [ "rustls" "aws-lc-rs" ];
+          "rustls-log" = [ "rustls?/logging" ];
+          "rustls-ring" = [ "rustls" "ring" ];
+          "sharded-slab" = [ "dep:sharded-slab" ];
+          "tracing-log" = [ "tracing/log" "proto/tracing-log" "udp/tracing-log" ];
+        };
+        resolvedDefaultFeatures = [ "platform-verifier" "ring" "runtime-tokio" "rustls" ];
+      };
+      "noq-proto" = rec {
+        crateName = "noq-proto";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "02j58xw330ixyl3bv80dbb8c58lam03ngxr5fm8ffpnjmxshi9na";
+        libName = "noq_proto";
+        dependencies = [
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "aes" ];
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "deref" "deref_mut" "display" "from" "add" "add_assign" ];
+          }
+          {
+            name = "enum-assoc";
+            packageId = "enum-assoc";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm_js" ];
+          }
+          {
+            name = "identity-hash";
+            packageId = "identity-hash";
+          }
+          {
+            name = "lru-slab";
+            packageId = "lru-slab";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "rand_pcg";
+            packageId = "rand_pcg";
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "wasm32_unknown_unknown_js" ];
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+            features = [ "web" ];
+          }
+          {
+            name = "rustls-platform-verifier";
+            packageId = "rustls-platform-verifier";
+            optional = true;
+          }
+          {
+            name = "slab";
+            packageId = "slab";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tinyvec";
+            packageId = "tinyvec";
+            features = [ "alloc" "alloc" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "web-time";
+            packageId = "web-time";
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        features = {
+          "__all_without_fips" = [ "arbitrary" "aws-lc-rs" "rustls" "ring" "platform-verifier" "rustls-log" "qlog" "bench" "bloom" "tracing-log" ];
+          "arbitrary" = [ "dep:arbitrary" ];
+          "aws-lc-rs" = [ "dep:aws-lc-rs" "aws-lc-rs?/aws-lc-sys" "aws-lc-rs?/prebuilt-nasm" "rustls?/aws-lc-rs" ];
+          "aws-lc-rs-fips" = [ "aws-lc-rs" "aws-lc-rs?/fips" ];
+          "bench" = [ "dep:criterion" ];
+          "bloom" = [ "dep:fastbloom" ];
+          "default" = [ "rustls" "ring" "tracing-log" "bloom" ];
+          "platform-verifier" = [ "dep:rustls-platform-verifier" ];
+          "qlog" = [ "dep:qlog" ];
+          "ring" = [ "dep:ring" "rustls?/ring" ];
+          "rustls" = [ "dep:rustls" "dep:aes-gcm" ];
+          "rustls-aws-lc-rs" = [ "rustls" "aws-lc-rs" ];
+          "rustls-log" = [ "rustls?/logging" ];
+          "rustls-ring" = [ "rustls" "ring" ];
+          "tracing-log" = [ "tracing/log" ];
+        };
+        resolvedDefaultFeatures = [ "platform-verifier" "ring" "rustls" ];
+      };
+      "noq-udp" = rec {
+        crateName = "noq-udp";
+        version = "1.6.0";
+        edition = "2024";
+        sha256 = "1p3046nsxcg6v9lpniliqx2hy0sf85s2sldsqafs0lqxih0hhy9l";
+        libName = "noq_udp";
+        dependencies = [
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_IO" "Win32_Networking_WinSock" "Win32_System_LibraryLoader" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_IO" "Win32_Networking_WinSock" "Win32_System_LibraryLoader" "Win32_System_LibraryLoader" ];
+          }
+        ];
+        features = {
+          "__all_without_fips" = [ "tracing-log" "tracing" "log" "fast-apple-datapath" ];
+          "default" = [ "tracing" "tracing-log" ];
+          "log" = [ "dep:log" ];
+          "tracing" = [ "dep:tracing" ];
+          "tracing-log" = [ "tracing/log" ];
+        };
+        resolvedDefaultFeatures = [ "default" "tracing" "tracing-log" ];
+      };
+      "nu-ansi-term" = rec {
+        crateName = "nu-ansi-term";
+        version = "0.50.3";
+        edition = "2021";
+        sha256 = "1ra088d885lbd21q1bxgpqdlk1zlndblmarn948jz2a40xsbjmvr";
+        libName = "nu_ansi_term";
+        authors = [
+          "ogham@bsago.me"
+          "Ryan Scheel (Havvy) <ryan.havvy@gmail.com>"
+          "Josh Triplett <josh@joshtriplett.org>"
+          "The Nushell Project Developers"
+        ];
+        dependencies = [
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            rename = "windows";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_Console" "Win32_Storage_FileSystem" "Win32_Security" ];
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "derive_serde_style" = [ "serde" ];
+          "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
@@ -19903,11 +22973,24 @@ rec {
             features = [ "std" ];
           }
           {
+            name = "block2";
+            packageId = "block2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
             name = "dispatch2";
             packageId = "dispatch2";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "alloc" ];
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            usesDefaultFeatures = false;
           }
           {
             name = "objc2";
@@ -19941,7 +23024,7 @@ rec {
           "objc2" = [ "dep:objc2" "dispatch2?/objc2" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "CFArray" "CFAttributedString" "CFBase" "CFCGTypes" "CFCalendar" "CFCharacterSet" "CFData" "CFDate" "CFDictionary" "CFError" "CFFileSecurity" "CFLocale" "CFMachPort" "CFMessagePort" "CFNumber" "CFRunLoop" "CFSet" "CFStream" "CFString" "CFURL" "CFUserNotification" "alloc" "bitflags" "objc2" "std" ];
+        resolvedDefaultFeatures = [ "CFArray" "CFAttributedString" "CFAvailability" "CFBag" "CFBase" "CFBinaryHeap" "CFBitVector" "CFBundle" "CFByteOrder" "CFCGTypes" "CFCalendar" "CFCharacterSet" "CFData" "CFDate" "CFDateFormatter" "CFDictionary" "CFError" "CFFileDescriptor" "CFFileSecurity" "CFLocale" "CFMachPort" "CFMessagePort" "CFNotificationCenter" "CFNumber" "CFNumberFormatter" "CFPlugIn" "CFPlugInCOM" "CFPreferences" "CFPropertyList" "CFRunLoop" "CFSet" "CFSocket" "CFStream" "CFString" "CFStringEncodingExt" "CFStringTokenizer" "CFTimeZone" "CFTree" "CFURL" "CFURLAccess" "CFURLEnumerator" "CFUUID" "CFUserNotification" "CFUtilities" "CFXMLNode" "CFXMLParser" "alloc" "bitflags" "block2" "default" "dispatch2" "libc" "objc2" "std" ];
       };
       "objc2-core-graphics" = rec {
         crateName = "objc2-core-graphics";
@@ -20761,6 +23844,75 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "SMAppService" "SMErrors" "SMLoginItem" "alloc" "block2" "default" "objc2" "objc2-core-foundation" "objc2-foundation" "objc2-security" "std" ];
+      };
+      "objc2-system-configuration" = rec {
+        crateName = "objc2-system-configuration";
+        version = "0.3.2";
+        edition = "2021";
+        sha256 = "15m39m325yhkjpcagcygbv3qx19vr4ym4kdqramwqm6src8vs5kj";
+        libName = "objc2_system_configuration";
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "dispatch2";
+            packageId = "dispatch2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "objc2-core-foundation";
+            packageId = "objc2-core-foundation";
+            usesDefaultFeatures = false;
+            features = [ "CFError" ];
+          }
+          {
+            name = "objc2-security";
+            packageId = "objc2-security";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "Authorization" ];
+          }
+        ];
+        features = {
+          "CaptiveNetwork" = [ "objc2-core-foundation/CFArray" "objc2-core-foundation/CFDictionary" ];
+          "SCDynamicStore" = [ "objc2-core-foundation/CFArray" "objc2-core-foundation/CFDictionary" "objc2-core-foundation/CFRunLoop" ];
+          "SCDynamicStoreCopyDHCPInfo" = [ "objc2-core-foundation/CFData" "objc2-core-foundation/CFDate" "objc2-core-foundation/CFDictionary" ];
+          "SCDynamicStoreCopySpecific" = [ "objc2-core-foundation/CFDictionary" "objc2-core-foundation/CFString" ];
+          "SCNetworkConfiguration" = [ "objc2-core-foundation/CFArray" "objc2-core-foundation/CFDictionary" "objc2-core-foundation/CFNumber" ];
+          "SCNetworkConnection" = [ "objc2-core-foundation/CFDictionary" "objc2-core-foundation/CFRunLoop" ];
+          "SCNetworkReachability" = [ "bitflags" "objc2-core-foundation/CFRunLoop" ];
+          "SCPreferences" = [ "bitflags" "objc2-core-foundation/CFArray" "objc2-core-foundation/CFData" "objc2-core-foundation/CFRunLoop" ];
+          "SCPreferencesPath" = [ "objc2-core-foundation/CFDictionary" ];
+          "SCPreferencesSetSpecific" = [ "objc2-core-foundation/CFString" ];
+          "bitflags" = [ "dep:bitflags" ];
+          "default" = [ "std" "CaptiveNetwork" "DHCPClientPreferences" "SCDynamicStore" "SCDynamicStoreCopyDHCPInfo" "SCDynamicStoreCopySpecific" "SCDynamicStoreKey" "SCNetwork" "SCNetworkConfiguration" "SCNetworkConnection" "SCNetworkReachability" "SCPreferences" "SCPreferencesPath" "SCPreferencesSetSpecific" "SCSchemaDefinitions" "bitflags" "dispatch2" "libc" "objc2" "objc2-security" ];
+          "dispatch2" = [ "dep:dispatch2" ];
+          "libc" = [ "dep:libc" ];
+          "objc2" = [ "dep:objc2" "dispatch2?/objc2" "objc2-core-foundation/objc2" "objc2-security?/objc2" ];
+          "objc2-security" = [ "dep:objc2-security" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "CaptiveNetwork" "DHCPClientPreferences" "SCDynamicStore" "SCDynamicStoreCopyDHCPInfo" "SCDynamicStoreCopySpecific" "SCDynamicStoreKey" "SCNetwork" "SCNetworkConfiguration" "SCNetworkConnection" "SCNetworkReachability" "SCPreferences" "SCPreferencesPath" "SCPreferencesSetSpecific" "SCSchemaDefinitions" "alloc" "bitflags" "default" "dispatch2" "libc" "objc2" "objc2-security" "std" ];
       };
       "objc2-ui-kit" = rec {
         crateName = "objc2-ui-kit";
@@ -21908,7 +25060,7 @@ rec {
           }
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
             features = [ "rand_core" ];
           }
           {
@@ -22302,7 +25454,7 @@ rec {
         dependencies = [
           {
             name = "base16ct";
-            packageId = "base16ct";
+            packageId = "base16ct 0.2.0";
           }
           {
             name = "ecdsa";
@@ -22469,6 +25621,31 @@ rec {
           "v1_56" = [ "v1_54" ];
           "v1_57" = [ "v1_56" ];
           "v1_58" = [ "v1_57" ];
+        };
+      };
+      "papaya" = rec {
+        crateName = "papaya";
+        version = "0.2.5";
+        edition = "2021";
+        sha256 = "1bn07sad6cq30a1kwjahgfy9s91pyikqk6sh8a66j14l993l496s";
+        authors = [
+          "Ibraheem Ahmed <ibraheem@ibraheem.ca>"
+        ];
+        dependencies = [
+          {
+            name = "equivalent";
+            packageId = "equivalent";
+          }
+          {
+            name = "seize";
+            packageId = "seize";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "fast-barrier" ];
+          "fast-barrier" = [ "seize/fast-barrier" ];
+          "serde" = [ "dep:serde" ];
         };
       };
       "parking" = rec {
@@ -22704,7 +25881,36 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "hmac" ];
       };
-      "pem-rfc7468" = rec {
+      "pem" = rec {
+        crateName = "pem";
+        version = "4.0.0";
+        edition = "2021";
+        sha256 = "087i4xarp8mhlxir1xc23g1p6md0zn5dv3wyx5fmal8j7n5ajm6k";
+        authors = [
+          "Jonathan Creekmore <jonathan@thecreekmores.org>"
+        ];
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.23.1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "serde_core";
+            packageId = "serde_core";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "serde" = [ "dep:serde_core" ];
+          "std" = [ "base64/std" "serde_core?/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "pem-rfc7468 0.7.0" = rec {
         crateName = "pem-rfc7468";
         version = "0.7.0";
         edition = "2021";
@@ -22725,6 +25931,27 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "std" ];
       };
+      "pem-rfc7468 1.0.0" = rec {
+        crateName = "pem-rfc7468";
+        version = "1.0.0";
+        edition = "2024";
+        sha256 = "1nck8ig71axy21lsick2f9vcw7329mlx2hs88d382wz7w0im8c56";
+        libName = "pem_rfc7468";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "base64ct";
+            packageId = "base64ct";
+          }
+        ];
+        features = {
+          "alloc" = [ "base64ct/alloc" ];
+          "std" = [ "alloc" "base64ct/std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" ];
+      };
       "percent-encoding" = rec {
         crateName = "percent-encoding";
         version = "2.3.2";
@@ -22739,6 +25966,36 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
+      "pharos" = rec {
+        crateName = "pharos";
+        version = "0.5.3";
+        edition = "2021";
+        sha256 = "055lg1dzrxnryfy34a9cyrg21b7cl6l2frfx2p7fdvkz864p6mp9";
+        authors = [
+          "Naja Melan <najamelan@autistici.org>"
+        ];
+        dependencies = [
+          {
+            name = "futures";
+            packageId = "futures";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "rustc_version";
+            packageId = "rustc_version";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "futures";
+            packageId = "futures";
+          }
+        ];
+
       };
       "phf" = rec {
         crateName = "phf";
@@ -23102,18 +26359,18 @@ rec {
         dependencies = [
           {
             name = "der";
-            packageId = "der";
+            packageId = "der 0.7.10";
             features = [ "oid" ];
           }
           {
             name = "pkcs8";
-            packageId = "pkcs8";
+            packageId = "pkcs8 0.10.2";
             optional = true;
             usesDefaultFeatures = false;
           }
           {
             name = "spki";
-            packageId = "spki";
+            packageId = "spki 0.7.3";
           }
         ];
         features = {
@@ -23125,7 +26382,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "pkcs8" "std" "zeroize" ];
       };
-      "pkcs8" = rec {
+      "pkcs8 0.10.2" = rec {
         crateName = "pkcs8";
         version = "0.10.2";
         edition = "2021";
@@ -23136,12 +26393,12 @@ rec {
         dependencies = [
           {
             name = "der";
-            packageId = "der";
+            packageId = "der 0.7.10";
             features = [ "oid" ];
           }
           {
             name = "spki";
-            packageId = "spki";
+            packageId = "spki 0.7.3";
           }
         ];
         features = {
@@ -23158,6 +26415,39 @@ rec {
           "subtle" = [ "dep:subtle" ];
         };
         resolvedDefaultFeatures = [ "alloc" "pem" "std" ];
+      };
+      "pkcs8 0.11.0" = rec {
+        crateName = "pkcs8";
+        version = "0.11.0";
+        edition = "2024";
+        sha256 = "1dqwyaj018cb0dyawgj42a799s3ys81r13ga6ihaaxf7d7d166a5";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            features = [ "oid" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+          }
+        ];
+        features = {
+          "3des" = [ "encryption" "pkcs5/3des" ];
+          "alloc" = [ "der/alloc" "der/zeroize" "spki/alloc" ];
+          "ctutils" = [ "dep:ctutils" ];
+          "des-insecure" = [ "encryption" "pkcs5/des-insecure" ];
+          "encryption" = [ "alloc" "pkcs5/alloc" "pkcs5/pbes2" "dep:rand_core" ];
+          "getrandom" = [ "encryption" "pkcs5/getrandom" "dep:getrandom" ];
+          "pem" = [ "alloc" "der/pem" "spki/pem" ];
+          "pkcs5" = [ "dep:pkcs5" ];
+          "sha1-insecure" = [ "encryption" "pkcs5/sha1-insecure" ];
+          "std" = [ "alloc" "der/std" "spki/std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "pem" ];
       };
       "pkg-config" = rec {
         crateName = "pkg-config";
@@ -23388,12 +26678,20 @@ rec {
         edition = "2018";
         sha256 = "11csag858ndk5w4yz17h91vy53ynh67r2903gwwdn2cnilzbdj05";
         libName = "portable_atomic";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
         features = {
           "critical-section" = [ "dep:critical-section" ];
           "default" = [ "fallback" ];
           "serde" = [ "dep:serde" ];
         };
-        resolvedDefaultFeatures = [ "require-cas" ];
+        resolvedDefaultFeatures = [ "default" "fallback" "require-cas" "serde" ];
       };
       "portable-atomic-util" = rec {
         crateName = "portable-atomic-util";
@@ -23414,6 +26712,203 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "portmapper" = rec {
+        crateName = "portmapper";
+        version = "0.20.3";
+        edition = "2024";
+        sha256 = "0jhmpf6nkyr1xikwrxj3z90dapyvknn64c8f3fhs295092hm1v92";
+        authors = [
+          "n0 team"
+        ];
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            features = [ "debug" "display" "from" "try_into" "deref" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+          }
+          {
+            name = "igd-next";
+            packageId = "igd-next";
+            usesDefaultFeatures = false;
+            features = [ "aio_tokio" ];
+          }
+          {
+            name = "iroh-metrics";
+            packageId = "iroh-metrics";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "netwatch";
+            packageId = "netwatch";
+          }
+          {
+            name = "num_enum";
+            packageId = "num_enum";
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" "rc" ];
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "macros" "sync" "rt" "net" "fs" "io-std" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "io-util" "io" "codec" "rt" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "url";
+            packageId = "url";
+            features = [ "serde" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "io-util" "sync" "rt" "net" "fs" "macros" "time" "test-util" "rt-multi-thread" ];
+          }
+        ];
+        features = {
+          "default" = [ "metrics" ];
+          "metrics" = [ "iroh-metrics/metrics" ];
+        };
+      };
+      "postcard" = rec {
+        crateName = "postcard";
+        version = "1.2.0";
+        edition = "2021";
+        sha256 = "1jhzbwv3czblgdrcci6mih5fq38w2xx2c7yihxf9ilgnzpfb6cal";
+        authors = [
+          "James Munns <james@onevariable.com>"
+        ];
+        dependencies = [
+          {
+            name = "cobs";
+            packageId = "cobs";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.4.0";
+            rename = "embedded-io-04";
+            optional = true;
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.6.1";
+            rename = "embedded-io-06";
+            optional = true;
+          }
+          {
+            name = "postcard-derive";
+            packageId = "postcard-derive";
+            optional = true;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "serde/alloc" "embedded-io-04?/alloc" "embedded-io-06?/alloc" ];
+          "crc" = [ "dep:crc" ];
+          "default" = [ "heapless-cas" ];
+          "defmt" = [ "dep:defmt" ];
+          "embedded-io" = [ "dep:embedded-io-04" ];
+          "embedded-io-04" = [ "dep:embedded-io-04" ];
+          "embedded-io-06" = [ "dep:embedded-io-06" ];
+          "enum-map-v3_0" = [ "dep:enum-map-v3_0" ];
+          "experimental-derive" = [ "postcard-derive" ];
+          "heapless" = [ "dep:heapless" ];
+          "heapless-cas" = [ "heapless" "dep:heapless" "heapless/cas" ];
+          "heapless-v0_8" = [ "dep:heapless-v0_8" ];
+          "heapless-v0_9" = [ "dep:heapless-v0_9" ];
+          "nalgebra-v0_33" = [ "nalgebra_v0_33" ];
+          "nalgebra_v0_33" = [ "dep:nalgebra_v0_33" ];
+          "postcard-derive" = [ "dep:postcard-derive" ];
+          "use-crc" = [ "crc" ];
+          "use-defmt" = [ "defmt" ];
+          "use-std" = [ "serde/std" "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "experimental-derive" "postcard-derive" "use-std" ];
+      };
+      "postcard-derive" = rec {
+        crateName = "postcard-derive";
+        version = "0.2.3";
+        edition = "2021";
+        sha256 = "1vqp1vxyq24z051012a9w4pb77z3w8hbqshy68rb252h3ahpmsw1";
+        procMacro = true;
+        libName = "postcard_derive";
+        authors = [
+          "Lachlan Sneff <lachlan.sneff@gmail.com>"
+          "James Munns <james@onevariable.com>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+          }
+        ];
+
       };
       "potential_utf" = rec {
         crateName = "potential_utf";
@@ -23882,6 +27377,13 @@ rec {
         ];
         dependencies = [
           {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "rng" ];
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.4.3";
             optional = true;
@@ -23901,7 +27403,7 @@ rec {
           "sys_rng" = [ "dep:getrandom" "getrandom/sys_rng" ];
           "thread_rng" = [ "std" "std_rng" "sys_rng" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "std" "sys_rng" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "std" "std_rng" "sys_rng" "thread_rng" ];
       };
       "rand 0.8.8" = rec {
         crateName = "rand";
@@ -24129,6 +27631,24 @@ rec {
         };
         resolvedDefaultFeatures = [ "os_rng" "std" ];
       };
+      "rand_pcg" = rec {
+        crateName = "rand_pcg";
+        version = "0.10.3";
+        edition = "2024";
+        sha256 = "1psj03xmmg8qv87dxy1f0bkcyg19c6r4p659mrljqihl3qm8i5gb";
+        authors = [
+          "The Rand Project Developers"
+        ];
+        dependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+        };
+      };
       "rand_xorshift" = rec {
         crateName = "rand_xorshift";
         version = "0.5.0";
@@ -24204,6 +27724,55 @@ rec {
         features = {
           "web_spin_lock" = [ "dep:wasm_sync" ];
         };
+      };
+      "rcgen" = rec {
+        crateName = "rcgen";
+        version = "0.14.12";
+        edition = "2021";
+        sha256 = "0kkjivdbygj54jj5h79q3nfq3v0k5ar2z9lqyx19paaglb148g2q";
+        dependencies = [
+          {
+            name = "pem";
+            packageId = "pem";
+            optional = true;
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            rename = "pki-types";
+          }
+          {
+            name = "time";
+            packageId = "time";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "x509-parser";
+            packageId = "x509-parser";
+            optional = true;
+          }
+          {
+            name = "yasna";
+            packageId = "yasna";
+            features = [ "time" "std" ];
+          }
+        ];
+        features = {
+          "aws_lc_rs" = [ "crypto" "dep:aws-lc-rs" "aws-lc-rs/aws-lc-sys" "x509-parser?/verify-aws" ];
+          "aws_lc_rs_unstable" = [ "aws_lc_rs" ];
+          "default" = [ "crypto" "pem" "ring" ];
+          "fips" = [ "crypto" "dep:aws-lc-rs" "aws-lc-rs/fips" ];
+          "pem" = [ "dep:pem" ];
+          "ring" = [ "crypto" "dep:ring" "x509-parser?/verify" ];
+          "x509-parser" = [ "dep:x509-parser" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "crypto" "default" "pem" "ring" ];
       };
       "readme-rustdocifier" = rec {
         crateName = "readme-rustdocifier";
@@ -24482,7 +28051,7 @@ rec {
           "unicode-script" = [ "regex-syntax?/unicode-script" ];
           "unicode-segment" = [ "regex-syntax?/unicode-segment" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "dfa-onepass" "dfa-search" "hybrid" "meta" "nfa" "nfa-backtrack" "nfa-pikevm" "nfa-thompson" "perf" "perf-inline" "perf-literal" "perf-literal-multisubstring" "perf-literal-substring" "std" "syntax" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" "unicode-word-boundary" ];
+        resolvedDefaultFeatures = [ "alloc" "dfa-build" "dfa-onepass" "dfa-search" "hybrid" "meta" "nfa" "nfa-backtrack" "nfa-pikevm" "nfa-thompson" "perf" "perf-inline" "perf-literal" "perf-literal-multisubstring" "perf-literal-substring" "std" "syntax" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" "unicode-word-boundary" ];
       };
       "regex-syntax" = rec {
         crateName = "regex-syntax";
@@ -24500,6 +28069,38 @@ rec {
           "unicode" = [ "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
         };
         resolvedDefaultFeatures = [ "default" "std" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
+      };
+      "reloadable-core" = rec {
+        crateName = "reloadable-core";
+        version = "0.1.0";
+        edition = "2021";
+        sha256 = "1q6680xwxypna9wi4g29cgxp7898ivvck0ypf80bd249870hmhhx";
+        libName = "reloadable_core";
+
+      };
+      "reloadable-state" = rec {
+        crateName = "reloadable-state";
+        version = "0.1.0";
+        edition = "2021";
+        sha256 = "1s2csxr9nsw4x00a0rpqnwwrslrraal08qw9i6wzhl2vsiwfylrq";
+        libName = "reloadable_state";
+        dependencies = [
+          {
+            name = "arc-swap";
+            packageId = "arc-swap";
+          }
+          {
+            name = "reloadable-core";
+            packageId = "reloadable-core";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "sync" ];
+          }
+        ];
+
       };
       "reqwest" = rec {
         crateName = "reqwest";
@@ -24528,6 +28129,12 @@ rec {
             packageId = "futures-util";
             optional = true;
             usesDefaultFeatures = false;
+          }
+          {
+            name = "h2";
+            packageId = "h2";
+            optional = true;
+            target = { target, features }: (!(("wasm32" == target."arch" or null) && (("unknown" == target."os" or null) || ("none" == target."os" or null))));
           }
           {
             name = "http";
@@ -24766,7 +28373,7 @@ rec {
           "system-proxy" = [ "hyper-util/client-proxy-system" ];
           "zstd" = [ "tower-http/decompression-zstd" ];
         };
-        resolvedDefaultFeatures = [ "__rustls" "__tls" "json" "rustls-no-provider" "stream" "system-proxy" ];
+        resolvedDefaultFeatures = [ "__rustls" "__tls" "http2" "json" "rustls-no-provider" "stream" "system-proxy" ];
       };
       "rfc6979" = rec {
         crateName = "rfc6979";
@@ -24984,7 +28591,7 @@ rec {
           "std" = [ "alloc" ];
           "wasm32_unknown_unknown_js" = [ "getrandom/js" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "dev_urandom_fallback" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "dev_urandom_fallback" "std" "wasm32_unknown_unknown_js" ];
       };
       "rpassword" = rec {
         crateName = "rpassword";
@@ -25060,7 +28667,7 @@ rec {
           }
           {
             name = "pkcs8";
-            packageId = "pkcs8";
+            packageId = "pkcs8 0.10.2";
             usesDefaultFeatures = false;
             features = [ "alloc" ];
           }
@@ -25078,13 +28685,13 @@ rec {
           }
           {
             name = "signature";
-            packageId = "signature";
+            packageId = "signature 2.2.0";
             usesDefaultFeatures = false;
             features = [ "alloc" "digest" "rand_core" ];
           }
           {
             name = "spki";
-            packageId = "spki";
+            packageId = "spki 0.7.3";
             usesDefaultFeatures = false;
             features = [ "alloc" ];
           }
@@ -25409,6 +29016,86 @@ rec {
         };
         resolvedDefaultFeatures = [ "log" "logging" "ring" "std" "tls12" ];
       };
+      "rustls-cert-file-reader" = rec {
+        crateName = "rustls-cert-file-reader";
+        version = "0.4.2";
+        edition = "2021";
+        sha256 = "1zvkb006p1kdqp831fxdshgxl9y31xi152xcn2aszzgxa0m7rd4b";
+        libName = "rustls_cert_file_reader";
+        dependencies = [
+          {
+            name = "rustls-cert-read";
+            packageId = "rustls-cert-read";
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            features = [ "std" ];
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "fs" ];
+          }
+        ];
+
+      };
+      "rustls-cert-read" = rec {
+        crateName = "rustls-cert-read";
+        version = "0.3.0";
+        edition = "2021";
+        sha256 = "1m8riyrawwy4hfl6zqmr15r2izvsxjckza468xf39qsdmv2yhinx";
+        libName = "rustls_cert_read";
+        dependencies = [
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+          }
+        ];
+
+      };
+      "rustls-cert-reloadable-resolver" = rec {
+        crateName = "rustls-cert-reloadable-resolver";
+        version = "0.7.1";
+        edition = "2021";
+        sha256 = "1j60ax41mi9q3gnvz8qf2xf0xxv750sd9bjmzjlyl18z7a5al6zy";
+        libName = "rustls_cert_reloadable_resolver";
+        dependencies = [
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "reloadable-state";
+            packageId = "reloadable-state";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-cert-read";
+            packageId = "rustls-cert-read";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls";
+            packageId = "rustls";
+          }
+        ];
+
+      };
       "rustls-native-certs" = rec {
         crateName = "rustls-native-certs";
         version = "0.8.5";
@@ -25448,6 +29135,12 @@ rec {
         libName = "rustls_pki_types";
         dependencies = [
           {
+            name = "web-time";
+            packageId = "web-time";
+            optional = true;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             optional = true;
@@ -25460,7 +29153,7 @@ rec {
           "web" = [ "web-time" ];
           "web-time" = [ "dep:web-time" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "std" "web" "web-time" ];
       };
       "rustls-platform-verifier" = rec {
         crateName = "rustls-platform-verifier";
@@ -26007,6 +29700,17 @@ rec {
         ];
 
       };
+      "scoped-tls" = rec {
+        crateName = "scoped-tls";
+        version = "1.0.1";
+        edition = "2015";
+        sha256 = "15524h04mafihcvfpgxd8f4bgc3k95aclz8grjkg9a0rxcvn9kz1";
+        libName = "scoped_tls";
+        authors = [
+          "Alex Crichton <alex@alexcrichton.com>"
+        ];
+
+      };
       "scopeguard" = rec {
         crateName = "scopeguard";
         version = "1.2.0";
@@ -26061,13 +29765,13 @@ rec {
         dependencies = [
           {
             name = "base16ct";
-            packageId = "base16ct";
+            packageId = "base16ct 0.2.0";
             optional = true;
             usesDefaultFeatures = false;
           }
           {
             name = "der";
-            packageId = "der";
+            packageId = "der 0.7.10";
             optional = true;
             features = [ "oid" ];
           }
@@ -26079,7 +29783,7 @@ rec {
           }
           {
             name = "pkcs8";
-            packageId = "pkcs8";
+            packageId = "pkcs8 0.10.2";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -26252,6 +29956,21 @@ rec {
         };
         resolvedDefaultFeatures = [ "OSX_10_13" "default" ];
       };
+      "seize" = rec {
+        crateName = "seize";
+        version = "0.5.1";
+        edition = "2021";
+        sha256 = "0885zlin3ma34hhqs7q3lchymi4niyl110x7dvvzb8nkvy3gnmav";
+        authors = [
+          "Ibraheem Ahmed <ibraheem@ibraheem.ca>"
+        ];
+        features = {
+          "default" = [ "fast-barrier" ];
+          "fast-barrier" = [ "windows-sys" "libc" ];
+          "libc" = [ "dep:libc" ];
+          "windows-sys" = [ "dep:windows-sys" ];
+        };
+      };
       "selectors" = rec {
         crateName = "selectors";
         version = "0.41.0";
@@ -26333,6 +30052,19 @@ rec {
           "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "serde" "std" ];
+      };
+      "send_wrapper" = rec {
+        crateName = "send_wrapper";
+        version = "0.6.0";
+        edition = "2018";
+        sha256 = "0wrxzsh9fzgkkkms621ydnz8mj30ilyq299a8cf65jn1y72hw2yd";
+        authors = [
+          "Thomas Keh"
+        ];
+        features = {
+          "futures" = [ "futures-core" ];
+          "futures-core" = [ "dep:futures-core" ];
+        };
       };
       "serde" = rec {
         crateName = "serde";
@@ -26928,6 +30660,41 @@ rec {
         ];
 
       };
+      "serdect" = rec {
+        crateName = "serdect";
+        version = "0.4.3";
+        edition = "2024";
+        sha256 = "0ghby2vq4k21xlpy3v8897rym4pvvwil5cxw0qjg3z6jrvnqzkv6";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "base16ct";
+            packageId = "base16ct 1.0.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "base16ct/alloc" "serde/alloc" ];
+          "default" = [ "alloc" ];
+          "derive" = [ "serde/derive" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+      };
       "serialize-to-javascript" = rec {
         crateName = "serialize-to-javascript";
         version = "0.1.2";
@@ -27003,7 +30770,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "track_alloc_size" ];
       };
-      "sha1" = rec {
+      "sha1 0.10.7" = rec {
         crateName = "sha1";
         version = "0.10.7";
         edition = "2018";
@@ -27039,6 +30806,57 @@ rec {
           "std" = [ "digest/std" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "sha1 0.11.0" = rec {
+        crateName = "sha1";
+        version = "0.11.0";
+        edition = "2024";
+        sha256 = "05025pf8d8zr2qq5xyh5m3wqls1fn7813gz1mfs7551mk724rk5a";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.3.1";
+            target = { target, features }: (("aarch64" == target."arch" or null) || ("x86" == target."arch" or null) || ("x86_64" == target."arch" or null));
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            features = [ "dev" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "digest/alloc" ];
+          "default" = [ "alloc" "oid" ];
+          "oid" = [ "digest/oid" ];
+          "zeroize" = [ "digest/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" "oid" ];
+      };
+      "sha1_smol" = rec {
+        crateName = "sha1_smol";
+        version = "1.0.1";
+        edition = "2018";
+        sha256 = "0pbh2xjfnzgblws3hims0ib5bphv7r5rfdpizyh51vnzvnribymv";
+        authors = [
+          "Armin Ronacher <armin.ronacher@active-4.com>"
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+          "std" = [ "alloc" ];
+        };
       };
       "sha1dc" = rec {
         crateName = "sha1dc";
@@ -27128,6 +30946,25 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "default" "oid" ];
       };
+      "sharded-slab" = rec {
+        crateName = "sharded-slab";
+        version = "0.1.7";
+        edition = "2018";
+        sha256 = "1xipjr4nqsgw34k7a2cgj9zaasl2ds6jwn89886kww93d32a637l";
+        libName = "sharded_slab";
+        authors = [
+          "Eliza Weisman <eliza@buoyant.io>"
+        ];
+        dependencies = [
+          {
+            name = "lazy_static";
+            packageId = "lazy_static";
+          }
+        ];
+        features = {
+          "loom" = [ "dep:loom" ];
+        };
+      };
       "shlex" = rec {
         crateName = "shlex";
         version = "2.0.1";
@@ -27168,7 +31005,7 @@ rec {
         ];
 
       };
-      "signature" = rec {
+      "signature 2.2.0" = rec {
         crateName = "signature";
         version = "2.2.0";
         edition = "2021";
@@ -27197,6 +31034,28 @@ rec {
           "std" = [ "alloc" "rand_core?/std" ];
         };
         resolvedDefaultFeatures = [ "alloc" "digest" "rand_core" "std" ];
+      };
+      "signature 3.0.0" = rec {
+        crateName = "signature";
+        version = "3.0.0";
+        edition = "2024";
+        sha256 = "1x9pfp51h2a0xs4x768q5r0y9yazv5naf216mjw9q17hpbf6gm98";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "digest" = [ "dep:digest" ];
+          "rand_core" = [ "dep:rand_core" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "rand_core" ];
       };
       "simd-adler32" = rec {
         crateName = "simd-adler32";
@@ -27250,7 +31109,27 @@ rec {
         features = {
           "default" = [ "std" ];
         };
-        resolvedDefaultFeatures = [ "aarch64_neon" "public_imp" "std" ];
+        resolvedDefaultFeatures = [ "aarch64_neon" "default" "public_imp" "std" ];
+      };
+      "simple-dns" = rec {
+        crateName = "simple-dns";
+        version = "0.13.1";
+        edition = "2021";
+        sha256 = "1xwzqqhxsh31c8w0qsi42jin7yv5v8519j6jk3xkigkbvxw2psla";
+        libName = "simple_dns";
+        authors = [
+          "Ilson Roberto Balliego Junior <ilson.balliego@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "siphasher" = rec {
         crateName = "siphasher";
@@ -27276,6 +31155,26 @@ rec {
         sha256 = "1xcwik6s6zbd3lf51kkrcicdq2j4c1fw0yjdai2apy9467i0sy8c";
         authors = [
           "Carl Lerche <me@carllerche.com>"
+        ];
+        features = {
+          "default" = [ "std" ];
+          "serde" = [ "dep:serde" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "slotmap" = rec {
+        crateName = "slotmap";
+        version = "1.1.1";
+        edition = "2018";
+        sha256 = "0f20xf53zaysx9ydzkwwqm6hsjyb8lj2j6amhg57iln3jcy8rmdx";
+        authors = [
+          "Orson Peters <orsonpeters@gmail.com>"
+        ];
+        buildDependencies = [
+          {
+            name = "version_check";
+            packageId = "version_check";
+          }
         ];
         features = {
           "default" = [ "std" ];
@@ -27631,7 +31530,57 @@ rec {
         };
         resolvedDefaultFeatures = [ "v3_0" ];
       };
-      "spin" = rec {
+      "spez" = rec {
+        crateName = "spez";
+        version = "0.1.2";
+        edition = "2021";
+        sha256 = "1s4619r9p3z6avb1hxhbg548kgj6sa6xxgbbp3p8h9ya9l7rczn8";
+        procMacro = true;
+        authors = [
+          "Mara Bos <m-ou.se@m-ou.se>"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            features = [ "full" ];
+          }
+        ];
+
+      };
+      "spin 0.10.1" = rec {
+        crateName = "spin";
+        version = "0.10.1";
+        edition = "2015";
+        sha256 = "1lvxq2sdaissp7dzij94fsbrkxl9mmh2bcw0hr1vr38kncf22fh2";
+        authors = [
+          "Mathijs van de Nes <git@mathijs.vd-nes.nl>"
+          "John Ericson <git@JohnEricson.me>"
+          "Joshua Barretto <joshua.s.barretto@gmail.com>"
+        ];
+        features = {
+          "barrier" = [ "mutex" ];
+          "default" = [ "lock_api" "mutex" "spin_mutex" "rwlock" "once" "lazy" "barrier" ];
+          "fair_mutex" = [ "mutex" ];
+          "lazy" = [ "once" ];
+          "lock_api" = [ "dep:lock_api_crate" ];
+          "portable-atomic" = [ "dep:portable-atomic" ];
+          "portable_atomic" = [ "portable-atomic" ];
+          "spin_mutex" = [ "mutex" ];
+          "ticket_mutex" = [ "mutex" ];
+          "use_ticket_mutex" = [ "mutex" "ticket_mutex" ];
+        };
+        resolvedDefaultFeatures = [ "mutex" "spin_mutex" ];
+      };
+      "spin 0.9.9" = rec {
         crateName = "spin";
         version = "0.9.9";
         edition = "2015";
@@ -27656,7 +31605,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "once" ];
       };
-      "spki" = rec {
+      "spki 0.7.3" = rec {
         crateName = "spki";
         version = "0.7.3";
         edition = "2021";
@@ -27673,7 +31622,7 @@ rec {
           }
           {
             name = "der";
-            packageId = "der";
+            packageId = "der 0.7.10";
             features = [ "oid" ];
           }
         ];
@@ -27687,6 +31636,39 @@ rec {
           "std" = [ "der/std" "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" "pem" "std" ];
+      };
+      "spki 0.8.1" = rec {
+        crateName = "spki";
+        version = "0.8.1";
+        edition = "2024";
+        sha256 = "1aci2hbcr0qbmhndkc4dl5i1w7p6yglld2f7ry8a4pcxiflmiyby";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "base64ct";
+            packageId = "base64ct";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            features = [ "oid" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "base64ct?/alloc" "der/alloc" ];
+          "arbitrary" = [ "std" "dep:arbitrary" "der/arbitrary" ];
+          "base64" = [ "dep:base64ct" ];
+          "digest" = [ "dep:digest" ];
+          "fingerprint" = [ "digest" "sha2" ];
+          "pem" = [ "alloc" "der/pem" ];
+          "sha2" = [ "dep:sha2" ];
+          "std" = [ "der/std" "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "pem" ];
       };
       "ssh-cipher" = rec {
         crateName = "ssh-cipher";
@@ -27734,7 +31716,7 @@ rec {
           }
           {
             name = "pem-rfc7468";
-            packageId = "pem-rfc7468";
+            packageId = "pem-rfc7468 0.7.0";
             rename = "pem";
             optional = true;
           }
@@ -27767,7 +31749,7 @@ rec {
         dependencies = [
           {
             name = "ed25519-dalek";
-            packageId = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -27819,7 +31801,7 @@ rec {
           }
           {
             name = "signature";
-            packageId = "signature";
+            packageId = "signature 2.2.0";
             usesDefaultFeatures = false;
           }
           {
@@ -27989,13 +31971,20 @@ rec {
         authors = [
           "Peter Glotfelty <peter.glotfelty@microsoft.com>"
         ];
+        dependencies = [
+          {
+            name = "strum_macros";
+            packageId = "strum_macros 0.28.0";
+            optional = true;
+          }
+        ];
         features = {
           "default" = [ "std" ];
           "derive" = [ "strum_macros" ];
           "phf" = [ "dep:phf" ];
           "strum_macros" = [ "dep:strum_macros" ];
         };
-        resolvedDefaultFeatures = [ "default" "std" ];
+        resolvedDefaultFeatures = [ "default" "derive" "std" "strum_macros" ];
       };
       "strum_macros 0.27.2" = rec {
         crateName = "strum_macros";
@@ -28303,7 +32292,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "proc-macro" ];
       };
-      "system-configuration" = rec {
+      "system-configuration 0.7.0" = rec {
         crateName = "system-configuration";
         version = "0.7.0";
         edition = "2021";
@@ -28320,6 +32309,31 @@ rec {
           {
             name = "core-foundation";
             packageId = "core-foundation 0.9.4";
+          }
+          {
+            name = "system-configuration-sys";
+            packageId = "system-configuration-sys";
+          }
+        ];
+
+      };
+      "system-configuration 0.8.0" = rec {
+        crateName = "system-configuration";
+        version = "0.8.0";
+        edition = "2021";
+        sha256 = "1yi80d63xr58482cyv9sm1x4cr8hfa2sj3va18q1gr59ggmkc4sh";
+        libName = "system_configuration";
+        authors = [
+          "Mullvad VPN"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "core-foundation";
+            packageId = "core-foundation 0.10.1";
           }
           {
             name = "system-configuration-sys";
@@ -28610,7 +32624,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             target = { target, features }: ("windows" == target."os" or null);
           }
           {
@@ -30463,6 +34477,23 @@ rec {
         ];
 
       };
+      "thread_local" = rec {
+        crateName = "thread_local";
+        version = "1.1.10";
+        edition = "2021";
+        sha256 = "0w20g2pfdcp8pz3gds0bzksv6mxk802szca8qlr3701jdm69rn8s";
+        authors = [
+          "Amanieu d'Antras <amanieu@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+        ];
+        features = {
+        };
+      };
       "time" = rec {
         crateName = "time";
         version = "0.3.55";
@@ -30476,6 +34507,12 @@ rec {
           {
             name = "deranged";
             packageId = "deranged";
+          }
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+            optional = true;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && (!(("emscripten" == target."os" or null) || ("wasi" == target."os" or null))));
           }
           {
             name = "num-conv";
@@ -30531,7 +34568,7 @@ rec {
           "std" = [ "alloc" ];
           "wasm-bindgen" = [ "dep:js-sys" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "formatting" "macros" "parsing" "serde" "serde-well-known" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "formatting" "macros" "parsing" "serde" "serde-well-known" "std" "wasm-bindgen" ];
       };
       "time-core" = rec {
         crateName = "time-core";
@@ -30806,7 +34843,7 @@ rec {
           "tracing" = [ "dep:tracing" ];
           "windows-sys" = [ "dep:windows-sys" ];
         };
-        resolvedDefaultFeatures = [ "bytes" "default" "fs" "io-util" "libc" "macros" "mio" "net" "process" "rt" "rt-multi-thread" "signal" "signal-hook-registry" "socket2" "sync" "time" "tokio-macros" "windows-sys" ];
+        resolvedDefaultFeatures = [ "bytes" "default" "fs" "io-std" "io-util" "libc" "macros" "mio" "net" "process" "rt" "rt-multi-thread" "signal" "signal-hook-registry" "socket2" "sync" "test-util" "time" "tokio-macros" "windows-sys" ];
       };
       "tokio-macros" = rec {
         crateName = "tokio-macros";
@@ -30871,7 +34908,203 @@ rec {
           "tls12" = [ "rustls/tls12" ];
           "zlib" = [ "rustls/zlib" ];
         };
-        resolvedDefaultFeatures = [ "tls12" ];
+        resolvedDefaultFeatures = [ "logging" "ring" "tls12" ];
+      };
+      "tokio-rustls-acme" = rec {
+        crateName = "tokio-rustls-acme";
+        version = "0.11.0";
+        edition = "2024";
+        sha256 = "1s326nn2r290i9wiarhvlkl7nalvpaz26nnivsdc67k0r48a5qp2";
+        libName = "tokio_rustls_acme";
+        authors = [
+          "dignifiedquire <me@dignifiedquire.com>"
+          "Florian Uekermann <florian@uekermann.me>"
+        ];
+        dependencies = [
+          {
+            name = "async-trait";
+            packageId = "async-trait";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.23.1";
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint";
+          }
+          {
+            name = "pem";
+            packageId = "pem";
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+            usesDefaultFeatures = false;
+            features = [ "pem" ];
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            usesDefaultFeatures = false;
+            features = [ "rustls-no-provider" ];
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+            features = [ "std" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "time";
+            packageId = "time";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "fs" "rt" "time" ];
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            usesDefaultFeatures = false;
+            features = [ "tls12" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "url";
+            packageId = "url";
+          }
+          {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+            optional = true;
+          }
+          {
+            name = "x509-parser";
+            packageId = "x509-parser";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "full" "test-util" ];
+          }
+          {
+            name = "x509-parser";
+            packageId = "x509-parser";
+            features = [ "verify" ];
+          }
+        ];
+        features = {
+          "axum" = [ "dep:axum-server" "dep:h2" ];
+          "default" = [ "tls-webpki-roots" "tls-ring" ];
+          "tls-aws-lc-rs" = [ "dep:aws-lc-rs" "rcgen/aws_lc_rs" "rustls/aws-lc-rs" ];
+          "tls-ring" = [ "dep:ring" "rcgen/ring" "rustls/ring" ];
+          "tls-webpki-roots" = [ "dep:webpki-roots" ];
+        };
+        resolvedDefaultFeatures = [ "default" "tls-ring" "tls-webpki-roots" ];
+      };
+      "tokio-stream" = rec {
+        crateName = "tokio-stream";
+        version = "0.1.19";
+        edition = "2021";
+        sha256 = "02s2ag7j40z8kx3yjy2g28l1wangawp3f1wlnwk7r99b105nzl53";
+        libName = "tokio_stream";
+        authors = [
+          "Tokio Contributors <team@tokio.rs>"
+        ];
+        dependencies = [
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "sync" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            optional = true;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "full" "test-util" ];
+          }
+        ];
+        features = {
+          "default" = [ "time" ];
+          "fs" = [ "tokio/fs" ];
+          "full" = [ "time" "net" "io-util" "fs" "rt" "sync" "signal" ];
+          "io-util" = [ "tokio/io-util" ];
+          "net" = [ "tokio/net" ];
+          "rt" = [ "tokio/rt" ];
+          "signal" = [ "tokio/signal" ];
+          "sync" = [ "tokio/sync" "tokio-util" ];
+          "time" = [ "tokio/time" ];
+          "tokio-util" = [ "dep:tokio-util" ];
+        };
+        resolvedDefaultFeatures = [ "default" "sync" "time" "tokio-util" ];
       };
       "tokio-tungstenite" = rec {
         crateName = "tokio-tungstenite";
@@ -30979,6 +35212,17 @@ rec {
             packageId = "futures-sink";
           }
           {
+            name = "futures-util";
+            packageId = "futures-util";
+            optional = true;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            optional = true;
+            target = { target, features }: (target."unix" or false);
+          }
+          {
             name = "pin-project-lite";
             packageId = "pin-project-lite";
           }
@@ -31012,7 +35256,132 @@ rec {
           "time" = [ "tokio/time" "slab" ];
           "tracing" = [ "dep:tracing" ];
         };
-        resolvedDefaultFeatures = [ "default" "io" ];
+        resolvedDefaultFeatures = [ "codec" "default" "futures-util" "io" "io-util" "libc" "rt" ];
+      };
+      "tokio-websockets" = rec {
+        crateName = "tokio-websockets";
+        version = "0.13.3";
+        edition = "2024";
+        sha256 = "19bakkhl5vf6l4dh99br3gzh3h0r5hynyb76p2nwd9s4jdiznbnm";
+        libName = "tokio_websockets";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+            optional = true;
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+          }
+          {
+            name = "futures-sink";
+            packageId = "futures-sink";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "http";
+            packageId = "http";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "httparse";
+            packageId = "httparse";
+            optional = true;
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "thread_rng" ];
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            optional = true;
+          }
+          {
+            name = "sha1_smol";
+            packageId = "sha1_smol";
+            optional = true;
+          }
+          {
+            name = "simdutf8";
+            packageId = "simdutf8";
+            usesDefaultFeatures = false;
+            features = [ "std" "aarch64_neon" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            features = [ "codec" "io" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            usesDefaultFeatures = false;
+            features = [ "net" "macros" "rt-multi-thread" "time" ];
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            usesDefaultFeatures = false;
+            features = [ "aws_lc_rs" ];
+          }
+        ];
+        features = {
+          "aws_lc_rs" = [ "dep:aws-lc-rs" ];
+          "client" = [ "dep:base64" "dep:http" "dep:httparse" "tokio/net" "tokio/io-util" ];
+          "fastrand" = [ "dep:fastrand" ];
+          "getrandom" = [ "dep:getrandom" ];
+          "native-tls" = [ "dep:tokio-native-tls" ];
+          "nightly" = [ "simdutf8/aarch64_neon_prefetch" ];
+          "openssl" = [ "dep:openssl" ];
+          "rand" = [ "dep:rand" ];
+          "ring" = [ "dep:ring" ];
+          "rustls-bring-your-own-connector" = [ "dep:rustls-pki-types" "dep:tokio-rustls" ];
+          "rustls-native-roots" = [ "dep:rustls-pki-types" "dep:tokio-rustls" "dep:rustls-native-certs" ];
+          "rustls-platform-verifier" = [ "dep:rustls-pki-types" "dep:tokio-rustls" "dep:rustls-platform-verifier" ];
+          "rustls-tls12" = [ "tokio-rustls?/tls12" ];
+          "rustls-webpki-roots" = [ "dep:rustls-pki-types" "dep:tokio-rustls" "dep:webpki-roots" ];
+          "server" = [ "dep:base64" "dep:http" "dep:httparse" "tokio/io-util" ];
+          "sha1_smol" = [ "dep:sha1_smol" ];
+        };
+        resolvedDefaultFeatures = [ "client" "getrandom" "rand" "ring" "rustls-bring-your-own-connector" "server" "sha1_smol" ];
       };
       "toml" = rec {
         crateName = "toml";
@@ -31400,6 +35769,11 @@ rec {
         ];
         dependencies = [
           {
+            name = "log";
+            packageId = "log";
+            optional = true;
+          }
+          {
             name = "pin-project-lite";
             packageId = "pin-project-lite";
           }
@@ -31414,6 +35788,12 @@ rec {
             usesDefaultFeatures = false;
           }
         ];
+        devDependencies = [
+          {
+            name = "log";
+            packageId = "log";
+          }
+        ];
         features = {
           "attributes" = [ "tracing-attributes" ];
           "default" = [ "std" "attributes" ];
@@ -31423,7 +35803,7 @@ rec {
           "tracing-attributes" = [ "dep:tracing-attributes" ];
           "valuable" = [ "tracing-core/valuable" ];
         };
-        resolvedDefaultFeatures = [ "attributes" "default" "std" "tracing-attributes" ];
+        resolvedDefaultFeatures = [ "attributes" "default" "log" "std" "tracing-attributes" ];
       };
       "tracing-attributes" = rec {
         crateName = "tracing-attributes";
@@ -31471,6 +35851,13 @@ rec {
             packageId = "once_cell";
             optional = true;
           }
+          {
+            name = "valuable";
+            packageId = "valuable";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: (target."tracing_unstable" or false);
+          }
         ];
         features = {
           "default" = [ "std" "valuable?/std" ];
@@ -31478,7 +35865,146 @@ rec {
           "std" = [ "once_cell" ];
           "valuable" = [ "dep:valuable" ];
         };
-        resolvedDefaultFeatures = [ "once_cell" "std" ];
+        resolvedDefaultFeatures = [ "default" "once_cell" "std" ];
+      };
+      "tracing-log" = rec {
+        crateName = "tracing-log";
+        version = "0.2.0";
+        edition = "2018";
+        sha256 = "1hs77z026k730ij1a9dhahzrl0s073gfa2hm5p0fbl0b80gmz1gf";
+        libName = "tracing_log";
+        authors = [
+          "Tokio Contributors <team@tokio.rs>"
+        ];
+        dependencies = [
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+          }
+          {
+            name = "tracing-core";
+            packageId = "tracing-core";
+          }
+        ];
+        features = {
+          "ahash" = [ "dep:ahash" ];
+          "default" = [ "log-tracer" "std" ];
+          "interest-cache" = [ "lru" "ahash" ];
+          "lru" = [ "dep:lru" ];
+          "std" = [ "log/std" ];
+        };
+        resolvedDefaultFeatures = [ "log-tracer" "std" ];
+      };
+      "tracing-subscriber" = rec {
+        crateName = "tracing-subscriber";
+        version = "0.3.23";
+        edition = "2018";
+        sha256 = "06fkr0qhggvrs861d7f74pn3i3a10h5jsp4n70jj9ys5b675fzyb";
+        libName = "tracing_subscriber";
+        authors = [
+          "Eliza Weisman <eliza@buoyant.io>"
+          "David Barsky <me@davidbarsky.com>"
+          "Tokio Contributors <team@tokio.rs>"
+        ];
+        dependencies = [
+          {
+            name = "matchers";
+            packageId = "matchers";
+            optional = true;
+          }
+          {
+            name = "nu-ansi-term";
+            packageId = "nu-ansi-term";
+            optional = true;
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+            optional = true;
+          }
+          {
+            name = "regex-automata";
+            packageId = "regex-automata";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sharded-slab";
+            packageId = "sharded-slab";
+            optional = true;
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+            optional = true;
+          }
+          {
+            name = "thread_local";
+            packageId = "thread_local";
+            optional = true;
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tracing-core";
+            packageId = "tracing-core";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tracing-log";
+            packageId = "tracing-log";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "log-tracer" "std" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
+          {
+            name = "tracing-log";
+            packageId = "tracing-log";
+          }
+        ];
+        features = {
+          "ansi" = [ "fmt" "nu-ansi-term" ];
+          "chrono" = [ "dep:chrono" ];
+          "default" = [ "smallvec" "fmt" "ansi" "tracing-log" "std" ];
+          "env-filter" = [ "matchers" "once_cell" "tracing" "std" "thread_local" "dep:regex-automata" ];
+          "fmt" = [ "registry" "std" ];
+          "json" = [ "tracing-serde" "serde" "serde_json" ];
+          "local-time" = [ "time/local-offset" ];
+          "matchers" = [ "dep:matchers" ];
+          "nu-ansi-term" = [ "dep:nu-ansi-term" ];
+          "once_cell" = [ "dep:once_cell" ];
+          "parking_lot" = [ "dep:parking_lot" ];
+          "registry" = [ "sharded-slab" "thread_local" "std" ];
+          "serde" = [ "dep:serde" ];
+          "serde_json" = [ "dep:serde_json" ];
+          "sharded-slab" = [ "dep:sharded-slab" ];
+          "smallvec" = [ "dep:smallvec" ];
+          "std" = [ "alloc" "tracing-core/std" ];
+          "thread_local" = [ "dep:thread_local" ];
+          "time" = [ "dep:time" ];
+          "tracing" = [ "dep:tracing" ];
+          "tracing-log" = [ "dep:tracing-log" ];
+          "tracing-serde" = [ "dep:tracing-serde" ];
+          "valuable" = [ "tracing-core/valuable" "valuable_crate" "valuable-serde" "tracing-serde/valuable" ];
+          "valuable-serde" = [ "dep:valuable-serde" ];
+          "valuable_crate" = [ "dep:valuable_crate" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "ansi" "default" "env-filter" "fmt" "matchers" "nu-ansi-term" "once_cell" "registry" "sharded-slab" "smallvec" "std" "thread_local" "tracing" "tracing-log" ];
       };
       "tray-icon" = rec {
         crateName = "tray-icon";
@@ -31739,7 +36265,7 @@ rec {
           }
           {
             name = "sha1";
-            packageId = "sha1";
+            packageId = "sha1 0.10.7";
             optional = true;
           }
           {
@@ -31924,6 +36450,21 @@ rec {
           "std" = [ "dep:std" ];
         };
         resolvedDefaultFeatures = [ "cjk" "default" ];
+      };
+      "unicode-xid" = rec {
+        crateName = "unicode-xid";
+        version = "0.2.6";
+        edition = "2015";
+        sha256 = "0lzqaky89fq0bcrh6jj6bhlz37scfd8c7dsj5dq7y32if56c1hgb";
+        libName = "unicode_xid";
+        authors = [
+          "erick.tryzelaar <erick.tryzelaar@gmail.com>"
+          "kwantam <kwantam@gmail.com>"
+          "Manish Goregaokar <manishsmail@gmail.com>"
+        ];
+        features = {
+        };
+        resolvedDefaultFeatures = [ "default" ];
       };
       "universal-hash 0.5.1" = rec {
         crateName = "universal-hash";
@@ -32325,6 +36866,19 @@ rec {
           "zerocopy" = [ "dep:zerocopy" ];
         };
         resolvedDefaultFeatures = [ "default" "rng" "serde" "std" "v4" ];
+      };
+      "valuable" = rec {
+        crateName = "valuable";
+        version = "0.1.1";
+        edition = "2021";
+        sha256 = "0r9srp55v7g27s5bg7a2m095fzckrcdca5maih6dy9bay6fflwxs";
+        features = {
+          "default" = [ "std" ];
+          "derive" = [ "valuable-derive" ];
+          "std" = [ "alloc" ];
+          "valuable-derive" = [ "dep:valuable-derive" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "std" ];
       };
       "version-compare" = rec {
         crateName = "version-compare";
@@ -33260,7 +37814,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "wasm-bindgen/std" "js-sys/std" ];
         };
-        resolvedDefaultFeatures = [ "AbortController" "AbortSignal" "BinaryType" "Blob" "BlobPropertyBag" "Cache" "CacheQueryOptions" "CacheStorage" "CanvasRenderingContext2d" "CloseEvent" "Document" "Element" "ErrorEvent" "Event" "EventTarget" "File" "FileList" "FileReader" "FormData" "Headers" "HtmlAnchorElement" "HtmlButtonElement" "HtmlCanvasElement" "HtmlElement" "HtmlInputElement" "ImageData" "MessageEvent" "Navigator" "Node" "OffscreenCanvas" "OffscreenCanvasRenderingContext2d" "Performance" "ProgressEvent" "QueuingStrategy" "ReadableByteStreamController" "ReadableStream" "ReadableStreamByobReader" "ReadableStreamByobRequest" "ReadableStreamDefaultController" "ReadableStreamDefaultReader" "ReadableStreamGetReaderOptions" "ReadableStreamReadResult" "ReadableStreamReaderMode" "ReadableStreamType" "ReadableWritablePair" "ReferrerPolicy" "Request" "RequestCache" "RequestCredentials" "RequestInit" "RequestMode" "RequestRedirect" "Response" "ResponseInit" "ServiceWorkerGlobalScope" "StreamPipeOptions" "TransformStream" "TransformStreamDefaultController" "Transformer" "UnderlyingSink" "UnderlyingSource" "Url" "UserActivation" "WebSocket" "Window" "WorkerGlobalScope" "WritableStream" "WritableStreamDefaultController" "WritableStreamDefaultWriter" "console" "default" "std" ];
+        resolvedDefaultFeatures = [ "AbortController" "AbortSignal" "BinaryType" "Blob" "BlobPropertyBag" "Cache" "CacheQueryOptions" "CacheStorage" "CanvasRenderingContext2d" "CloseEvent" "Document" "DomException" "Element" "ErrorEvent" "Event" "EventListener" "EventTarget" "File" "FileList" "FileReader" "FormData" "Headers" "HtmlAnchorElement" "HtmlButtonElement" "HtmlCanvasElement" "HtmlElement" "HtmlInputElement" "ImageData" "MessageEvent" "Navigator" "Node" "OffscreenCanvas" "OffscreenCanvasRenderingContext2d" "Performance" "ProgressEvent" "QueuingStrategy" "ReadableByteStreamController" "ReadableStream" "ReadableStreamByobReader" "ReadableStreamByobRequest" "ReadableStreamDefaultController" "ReadableStreamDefaultReader" "ReadableStreamGetReaderOptions" "ReadableStreamReadResult" "ReadableStreamReaderMode" "ReadableStreamType" "ReadableWritablePair" "ReferrerPolicy" "Request" "RequestCache" "RequestCredentials" "RequestInit" "RequestMode" "RequestRedirect" "Response" "ResponseInit" "ServiceWorkerGlobalScope" "StreamPipeOptions" "TransformStream" "TransformStreamDefaultController" "Transformer" "UnderlyingSink" "UnderlyingSource" "Url" "UserActivation" "WebSocket" "Window" "WorkerGlobalScope" "WritableStream" "WritableStreamDefaultController" "WritableStreamDefaultWriter" "console" "default" "std" ];
       };
       "web-time" = rec {
         crateName = "web-time";
@@ -33572,7 +38126,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
           }
         ];
         devDependencies = [
@@ -33622,7 +38176,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
           }
         ];
         buildDependencies = [
@@ -33674,6 +38228,18 @@ rec {
           "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "widestring" = rec {
+        crateName = "widestring";
+        version = "1.2.1";
+        edition = "2021";
+        sha256 = "0wg4qdbs70xqnlbm8wb0bs4idm2mxk3b6kaqwllsncmb2cqrq1kj";
+        features = {
+          "debugger_visualizer" = [ "alloc" ];
+          "default" = [ "std" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" "std" ];
       };
       "winapi" = rec {
         crateName = "winapi";
@@ -33815,7 +38381,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             usesDefaultFeatures = false;
           }
           {
@@ -34503,7 +39069,7 @@ rec {
           "default" = [ "std" ];
           "std" = [ "windows-collections/std" "windows-core/std" "windows-future/std" "windows-numerics/std" ];
         };
-        resolvedDefaultFeatures = [ "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_Networking" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
+        resolvedDefaultFeatures = [ "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "default" "std" ];
       };
       "windows-collections" = rec {
         crateName = "windows-collections";
@@ -34514,7 +39080,7 @@ rec {
         dependencies = [
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             usesDefaultFeatures = false;
           }
         ];
@@ -34524,7 +39090,49 @@ rec {
         };
         resolvedDefaultFeatures = [ "std" ];
       };
-      "windows-core" = rec {
+      "windows-core 0.100.0" = rec {
+        crateName = "windows-core";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "1xcj4569vh2a3dsg4bpp6y3jq4h38x7vxyp9l9gx2lbghp390dc0";
+        libName = "windows_core";
+        dependencies = [
+          {
+            name = "windows-implement";
+            packageId = "windows-implement 0.100.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "windows-interface";
+            packageId = "windows-interface 0.100.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.100.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "windows-result";
+            packageId = "windows-result 0.100.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "windows-strings";
+            packageId = "windows-strings 0.100.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" "proc-macros" ];
+          "proc-macros" = [ "dep:windows-implement" "dep:windows-interface" ];
+          "std" = [ "windows-result/std" "windows-strings/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "proc-macros" "std" ];
+      };
+      "windows-core 0.62.2" = rec {
         crateName = "windows-core";
         version = "0.62.2";
         edition = "2021";
@@ -34533,12 +39141,12 @@ rec {
         dependencies = [
           {
             name = "windows-implement";
-            packageId = "windows-implement";
+            packageId = "windows-implement 0.60.2";
             usesDefaultFeatures = false;
           }
           {
             name = "windows-interface";
-            packageId = "windows-interface";
+            packageId = "windows-interface 0.59.3";
             usesDefaultFeatures = false;
           }
           {
@@ -34548,12 +39156,12 @@ rec {
           }
           {
             name = "windows-result";
-            packageId = "windows-result";
+            packageId = "windows-result 0.4.1";
             usesDefaultFeatures = false;
           }
           {
             name = "windows-strings";
-            packageId = "windows-strings";
+            packageId = "windows-strings 0.5.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -34572,7 +39180,7 @@ rec {
         dependencies = [
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             usesDefaultFeatures = false;
           }
           {
@@ -34592,7 +39200,34 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
-      "windows-implement" = rec {
+      "windows-implement 0.100.0" = rec {
+        crateName = "windows-implement";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "1s7njvx7cwhc7iadi92h5xapnh50h5wb0qaq4pbs9cd1wn1brh8v";
+        procMacro = true;
+        libName = "windows_implement";
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            usesDefaultFeatures = false;
+            features = [ "parsing" "proc-macro" "printing" "full" "clone-impls" ];
+          }
+        ];
+
+      };
+      "windows-implement 0.60.2" = rec {
         crateName = "windows-implement";
         version = "0.60.2";
         edition = "2021";
@@ -34619,7 +39254,34 @@ rec {
         ];
 
       };
-      "windows-interface" = rec {
+      "windows-interface 0.100.0" = rec {
+        crateName = "windows-interface";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "15l7qk9lbdcrrsvfiwysvl50iwag15qhw37lqa19nyvm7df01xxk";
+        procMacro = true;
+        libName = "windows_interface";
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            usesDefaultFeatures = false;
+            features = [ "parsing" "proc-macro" "printing" "full" "clone-impls" ];
+          }
+        ];
+
+      };
+      "windows-interface 0.59.3" = rec {
         crateName = "windows-interface";
         version = "0.59.3";
         edition = "2021";
@@ -34644,6 +39306,14 @@ rec {
             features = [ "parsing" "proc-macro" "printing" "full" "clone-impls" ];
           }
         ];
+
+      };
+      "windows-link 0.100.0" = rec {
+        crateName = "windows-link";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "05blgwy6jw9q0nqqb6sygphkpaqb03yc6l2c2jq5i277gxydwfcv";
+        libName = "windows_link";
 
       };
       "windows-link 0.101.0" = rec {
@@ -34671,7 +39341,7 @@ rec {
         dependencies = [
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             usesDefaultFeatures = false;
           }
           {
@@ -34700,12 +39370,12 @@ rec {
           }
           {
             name = "windows-result";
-            packageId = "windows-result";
+            packageId = "windows-result 0.4.1";
             usesDefaultFeatures = false;
           }
           {
             name = "windows-strings";
-            packageId = "windows-strings";
+            packageId = "windows-strings 0.5.1";
             usesDefaultFeatures = false;
           }
         ];
@@ -34715,7 +39385,25 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
-      "windows-result" = rec {
+      "windows-result 0.100.0" = rec {
+        crateName = "windows-result";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "182jnyriq3w6mkqxy03y14qhgkygavk1zf8xk7idb18wyqg3m1s4";
+        libName = "windows_result";
+        dependencies = [
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.100.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "windows-result 0.4.1" = rec {
         crateName = "windows-result";
         version = "0.4.1";
         edition = "2021";
@@ -34733,7 +39421,25 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
-      "windows-strings" = rec {
+      "windows-strings 0.100.0" = rec {
+        crateName = "windows-strings";
+        version = "0.100.0";
+        edition = "2024";
+        sha256 = "0q1g3pm217jri285jbz6vldqymf0yyb9i6bl9y2x5wc4qs8baw3a";
+        libName = "windows_strings";
+        dependencies = [
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.100.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "std" ];
+      };
+      "windows-strings 0.5.1" = rec {
         crateName = "windows-strings";
         version = "0.5.1";
         edition = "2021";
@@ -35808,7 +40514,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_IO" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" "default" ];
+        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_IO" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" "default" ];
       };
       "windows-targets 0.42.2" = rec {
         crateName = "windows-targets";
@@ -36208,6 +40914,64 @@ rec {
           "macros" = [ "dep:wit-bindgen-rust-macro" ];
           "rustc-dep-of-std" = [ "dep:core" "dep:alloc" ];
         };
+      };
+      "wmi" = rec {
+        crateName = "wmi";
+        version = "0.18.4";
+        edition = "2024";
+        crateBin = [];
+        sha256 = "0r4b402x318i4najklxrhbq5rg9apyb68n39cvjh0xd5axfbi0bw";
+        authors = [
+          "Ohad Ravid <ohad.rv@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "chrono";
+            packageId = "chrono";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "clock" "std" "serde" ];
+          }
+          {
+            name = "futures";
+            packageId = "futures";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "log";
+            packageId = "log";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "derive" ];
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Win32_Foundation" "Win32_Security" "Win32_System_Com" "Win32_System_Ole" "Win32_System_Rpc" "Win32_System_Wmi" "Win32_System_Variant" ];
+          }
+          {
+            name = "windows-core";
+            packageId = "windows-core 0.62.2";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+        ];
+        features = {
+          "chrono" = [ "dep:chrono" ];
+          "default" = [ "chrono" ];
+          "time" = [ "dep:time" ];
+        };
+        resolvedDefaultFeatures = [ "chrono" "default" ];
       };
       "worker" = rec {
         crateName = "worker";
@@ -36621,7 +41385,7 @@ rec {
           }
           {
             name = "windows-core";
-            packageId = "windows-core";
+            packageId = "windows-core 0.62.2";
             target = { target, features }: ("windows" == target."os" or null);
           }
           {
@@ -36684,6 +41448,77 @@ rec {
           "x11-dl" = [ "dep:x11-dl" ];
         };
         resolvedDefaultFeatures = [ "gdkx11" "javascriptcore-rs" "linux-body" "os-webview" "soup3" "webkit2gtk" "webkit2gtk-sys" "x11" "x11-dl" ];
+      };
+      "ws_stream_wasm" = rec {
+        crateName = "ws_stream_wasm";
+        version = "0.7.5";
+        edition = "2024";
+        sha256 = "1g3a1kkkz06kv72kbrslwxpq8f2v25hf6gj02qzyh8mdmha305vc";type = [ "cdylib" "rlib" ];
+        authors = [
+          "Naja Melan <najamelan@autistici.org>"
+        ];
+        dependencies = [
+          {
+            name = "async_io_stream";
+            packageId = "async_io_stream";
+            features = [ "map_pharos" ];
+          }
+          {
+            name = "futures";
+            packageId = "futures";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "pharos";
+            packageId = "pharos";
+          }
+          {
+            name = "send_wrapper";
+            packageId = "send_wrapper";
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+          }
+          {
+            name = "wasm-bindgen";
+            packageId = "wasm-bindgen";
+          }
+          {
+            name = "wasm-bindgen-futures";
+            packageId = "wasm-bindgen-futures";
+          }
+          {
+            name = "web-sys";
+            packageId = "web-sys";
+            features = [ "BinaryType" "Blob" "console" "MessageEvent" "WebSocket" "CloseEvent" "DomException" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "rustc_version";
+            packageId = "rustc_version";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "async_io_stream";
+            packageId = "async_io_stream";
+            features = [ "tokio_io" ];
+          }
+        ];
+        features = {
+          "default" = [ "not_ci" ];
+          "tokio_io" = [ "async_io_stream/tokio_io" ];
+        };
       };
       "x11" = rec {
         crateName = "x11";
@@ -36873,6 +41708,11 @@ rec {
             features = [ "crypto" "x509" "x962" ];
           }
           {
+            name = "ring";
+            packageId = "ring";
+            optional = true;
+          }
+          {
             name = "rusticata-macros";
             packageId = "rusticata-macros";
           }
@@ -36892,7 +41732,7 @@ rec {
           "verify" = [ "ring" ];
           "verify-aws" = [ "aws-lc-rs" ];
         };
-        resolvedDefaultFeatures = [ "default" ];
+        resolvedDefaultFeatures = [ "default" "ring" "verify" ];
       };
       "xattr" = rec {
         crateName = "xattr";
@@ -36920,6 +41760,68 @@ rec {
           "default" = [ "unsupported" ];
         };
         resolvedDefaultFeatures = [ "default" "unsupported" ];
+      };
+      "xml-rs" = rec {
+        crateName = "xml-rs";
+        version = "0.8.29";
+        edition = "2021";
+        crateBin = [];
+        sha256 = "19y8s93sh2dx21bqlpagkixld2c66f3rln0j9k4k7zqxxnrgjl74";
+        libName = "xml";
+        authors = [
+          "Vladimir Matveev <vmatveev@citrine.cc>"
+        ];
+
+      };
+      "xmltree" = rec {
+        crateName = "xmltree";
+        version = "0.10.3";
+        edition = "2018";
+        sha256 = "1jqzwhr1a5cknflsshhhjlllmd1xi04qdkjsls2bnmv5mxgagn6p";
+        authors = [
+          "Andrew Chin <achin@eminence32.net>"
+        ];
+        dependencies = [
+          {
+            name = "xml-rs";
+            packageId = "xml-rs";
+          }
+        ];
+        features = {
+          "attribute-order" = [ "indexmap" ];
+          "indexmap" = [ "dep:indexmap" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "yasna" = rec {
+        crateName = "yasna";
+        version = "0.6.0";
+        edition = "2021";
+        sha256 = "10l2y33yga5f05lhppmwg67fl72dsvj46s57wb44v6rbhmg7dxmm";
+        authors = [
+          "Masaki Hara <ackie.h.gmai@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "bit-vec";
+            packageId = "bit-vec 0.9.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "time";
+            packageId = "time";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "bit-vec" = [ "dep:bit-vec" ];
+          "num-bigint" = [ "dep:num-bigint" ];
+          "std" = [ "bit-vec?/std" "time?/std" ];
+          "time" = [ "dep:time" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" "time" ];
       };
       "yoke" = rec {
         crateName = "yoke";

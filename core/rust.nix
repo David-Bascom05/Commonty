@@ -15,7 +15,14 @@ in
     import ../Cargo.nix {
       inherit pkgs;
       defaultCrateOverrides =
-        pkgs.defaultCrateOverrides // lib.mapAttrs (_: src: _: { inherit src; }) sources;
+        pkgs.defaultCrateOverrides
+        # crate2nix reads reqwest's `dep:rustls` as its feature `rustls`, which
+        # turns on aws-lc-rs through rustls; Cargo does not, and aws-lc-rs is
+        # not in Cargo.lock: the crates build with ring only, as under Cargo
+        // lib.genAttrs [ "reqwest" "rustls" "rustls-webpki" "tokio-rustls" "hyper-rustls" ] (
+          _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
+        )
+        // lib.mapAttrs (_: src: _: { inherit src; }) sources;
     };
 
   # a member with its unit and integration tests run; pipefail, as crate2nix

@@ -18,6 +18,27 @@ real fix.
   same connections (the app forwards local ports). A full IP network layer
   comes later, on top.
 
+## The interface
+
+`core/transport` (`commonty-transport`), for everything built on it
+(storage, the app, SSH and forwarding, the private network):
+
+- `NodeKey` (32 bytes, Ed25519) and `NodeAddr` (key, direct UDP addresses,
+  our relays' URLs); `NodeAddr::spec` is how it is written beside a binding.
+- `Trust::check(key) -> Option<Peer>`: what the signed records say a key is
+  (a box or a device, its name, its owner). `Roster` holds keys checked
+  elsewhere and is replaced whole on each refresh.
+- `Transport`: `key`, `addr`, `dial(addr, alpn)`, `accept`, `close`.
+- `Connection`: `key`, `peer`, `alpn`, `open` and `accept` a bidirectional
+  stream, `send_datagram` and `recv_datagram`, `path` (direct, relayed, or
+  other), `close`, `closed`.
+- `iroh::IrohTransport` is the implementation; `mem::Hub` joins nodes in one
+  process for tests, with the same rule.
+
+The rule sits in the implementation, not in its callers: nothing is dialed
+to a key no record names, and a connection either way whose proven key no
+record names is closed with code 403 before it is handed on.
+
 ## Identity and trust
 
 - An iroh node ID is an Ed25519 public key. A box's node ID is its storage
