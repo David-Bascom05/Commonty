@@ -1,5 +1,5 @@
 //! Whether the services this device talks to answer: the users Worker, the
-//! storage Worker and the mail Worker. Asked while unlocked, every 5 minutes
+//! storage Worker and the mail Worker. Asked while unlocked, every hour
 //! and every 30 seconds while one does not answer; any HTTP answer counts.
 //! The page is told when that changes (`commonty-reach`, an event put on
 //! the window, so it needs no permission to listen) and asks again with
@@ -12,7 +12,8 @@ pub const USERS: &str = "users";
 pub const STORAGE: &str = "storage";
 pub const MAIL: &str = "mail";
 
-const EVERY: u64 = 5 * 60;
+// each ask is a request to each service's Worker (docs/internal/cloudflare-budget.md)
+const EVERY: u64 = 60 * 60;
 const WHILE_DOWN: u64 = 30;
 
 #[derive(Default)]

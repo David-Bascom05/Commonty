@@ -923,6 +923,18 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let local = crate::git::local(&self.dir.join("git"), &me);
         let at = now();
+        // with nothing queued or under way, the controller and the names log
+        // are asked every CI_IDLE, not every tick: each ask is a Cloudflare
+        // request (docs/internal/cloudflare-budget.md)
+        {
+            use std::sync::atomic::Ordering;
+            let idle = commonty_git::dispatch::Queue::at(&local.dir).list().is_empty()
+                && self.public_pending().map_or(true, |p| p.is_empty());
+            if idle && at.saturating_sub(CI_FULL.load(Ordering::SeqCst)) < CI_IDLE {
+                return Ok(());
+            }
+            CI_FULL.store(at, Ordering::SeqCst);
+        }
         let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
             .map_err(|e| e.to_string())?;
         commonty_git::dispatch::save_allowance(&local.dir, left, at)?;
@@ -1137,6 +1149,10 @@ fn assignment_runner(p: &PublicPending) -> String {
 
 static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// when the sender last asked the controller and the names log
+static CI_FULL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// how often an idle sender asks (new pull requests to test are found then)
+const CI_IDLE: u64 = 30 * 60;
 /// How often the public CI sender runs, at least this far apart
 const CI_EVERY: u64 = 30;
 
