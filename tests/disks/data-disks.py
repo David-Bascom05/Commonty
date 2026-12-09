@@ -2,6 +2,8 @@ import subprocess
 
 pools = [f"data{i}" for i in range(len(nix["serials"]))]
 
+ready(laptop, installer)
+
 with subtest("each data disk is a pool of its own"):
     install(laptop, installer)
     move_to(installer, box)
