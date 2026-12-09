@@ -777,7 +777,9 @@ impl Controller {
     }
     /// The ready flags of placed public services, probed (at most eight a
     /// round), on the engine the alarm holds
-    async fn probe_ready(engine: &mut Engine) {
+    /// Probes up to eight ready-checked instances (concurrent and bounded:
+    /// untrusted response delays do not serialize)
+    async fn probe_ready(engine: &Engine) -> Vec<(u64, u64, bool)> {
         let mut candidates: Vec<_> = engine
             .state
             .assignments
@@ -791,13 +793,15 @@ impl Controller {
             .collect();
         candidates.sort_by_key(|a| (a.0 <= engine.probe_cursor, a.0));
         candidates.truncate(8);
-        // Concurrent bounded probes do not serialize untrusted response delays.
-        let results = futures_util::future::join_all(candidates.iter().map(
+        futures_util::future::join_all(candidates.iter().map(
             |(id, generation, origin, readiness)| async move {
                 (*id, *generation, probe(origin, readiness).await)
             },
         ))
-        .await;
+        .await
+    }
+    /// The probes' answers, for assignments still at the generation probed
+    fn apply_probes(engine: &mut Engine, results: Vec<(u64, u64, bool)>) {
         for (id, generation, ready) in results {
             engine.probe_cursor = id;
             if let Some(a) = engine.state.assignments.get_mut(&id) {
@@ -1291,10 +1295,16 @@ impl DurableObject for Controller {
                 console_log!("box tunnels not swept: {e}");
             }
         }
+        // readiness probes on what was read: they await the network, and
+        // nothing may await between the read below and its save (a report
+        // saved in between would be overwritten: its reply sequence reused,
+        // the box refusing every later plan as stale)
+        let probes = match stored.as_ref() {
+            Some(e) => Self::probe_ready(e).await,
+            None => Vec::new(),
+        };
         let now = Date::now().as_millis() / 1000;
-        // one read of the state for the rest of the alarm (accounts may have
-        // advanced it: read again only then)
-        let stored = if due { durable::load(&SqlStore(&self.state)).map_err(fault)? } else { stored };
+        let stored = durable::load(&SqlStore(&self.state)).map_err(fault)?;
         let mut engine = match stored.clone() {
             Some(e) => {
                 if e.state.epoch != config.control.epoch {
@@ -1317,7 +1327,7 @@ impl DurableObject for Controller {
                 }
             }
         }
-        Self::probe_ready(&mut engine).await;
+        Self::apply_probes(&mut engine, probes);
         for (service, n) in std::mem::take(&mut *self.traffic.borrow_mut()) {
             if engine.state.services.contains_key(&service) {
                 for _ in 0..n.min(10_000) {
@@ -1328,6 +1338,20 @@ impl DurableObject for Controller {
         engine.reconcile(now).map_err(fault)?;
         // what the Worker routes public sites by when this object is away
         let snapshot = crate::fallback::Snapshot::of(&engine, now);
+        // boxes on a live socket keep seen/sequence there: not rewritten each
+        // alarm (the budget in docs/internal/control-plane.md)
+        if let Some(stored) = stored.as_ref() {
+            let live: std::collections::BTreeSet<u64> = self
+                .state
+                .get_websockets()
+                .iter()
+                .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
+                .map(|c| c.box_id)
+                .collect();
+            engine.keep_volatile(stored, &live);
+        }
+        self.save(&engine)?;
+        // after the save: the KV write awaits
         // the last one written is kept in this object's own storage (strongly
         // consistent), never read back from KV (eventually consistent)
         let mut kept = self.snapshot.borrow().clone();
@@ -1357,19 +1381,6 @@ impl DurableObject for Controller {
             crate::fallback::Write::At(at) => deferred = Some(at.saturating_sub(now).max(1)),
             crate::fallback::Write::No => {}
         }
-        // boxes on a live socket keep seen/sequence there: not rewritten each
-        // alarm (the budget in docs/internal/control-plane.md)
-        if let Some(stored) = stored.as_ref() {
-            let live: std::collections::BTreeSet<u64> = self
-                .state
-                .get_websockets()
-                .iter()
-                .filter_map(|s| s.deserialize_attachment::<Connection>().ok().flatten())
-                .map(|c| c.box_id)
-                .collect();
-            engine.keep_volatile(stored, &live);
-        }
-        self.save(&engine)?;
         // A wakeup is only a hint. The box sends a fresh signed report before
         // receiving a plan; hibernation attachments carry no authority.
         for socket in self.state.get_websockets() {

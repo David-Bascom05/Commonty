@@ -225,7 +225,13 @@ Since 2026-12-09 (the quota outage) the alarm comes back in 30 seconds only
 while there is work (jobs waiting, plans unacknowledged, assignments not yet
 applied, a box between suspect and lost, a recovery window, the names log's
 window nearly over), else in 10 to 15 minutes; a socket closing brings it
-back in 150 seconds to see whether the box is lost. It reads the state once,
+back in 150 seconds to see whether the box is lost. Its readiness probes and
+the names log are awaited first; the state is then read, changed and saved
+with nothing awaited in between, and the KV snapshot written after. (Until
+2026-12-09 it probed between the read and the save: a box's report saved in
+those seconds was overwritten, its reply sequence handed out again, and the
+box refused every later plan as stale. Reply sequences now also stay above
+a thousand a second of the clock.) It reads the state once,
 reads the names log only when its window nears its end (requests between
 use what was read within the last minute), collects unreferenced records
 once an hour, and probes readiness on the state it holds. Box agents take

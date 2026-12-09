@@ -1952,3 +1952,16 @@ fn a_quiet_fleet_is_not_busy_and_work_or_a_going_box_is() {
     f.state.jobs.get_mut(&hash(70)).unwrap().status = JobStatus::Queued;
     assert!(f.busy(110));
 }
+
+// A state that went back (an update lost between a read and its save) must
+// not hand a box a reply sequence it already took: the box would refuse
+// every later plan as stale. Replies stay above a thousand a second.
+#[test]
+fn a_state_gone_back_never_reissues_a_reply_sequence() {
+    let (mut e, c) = setup();
+    let before = e.clone();
+    let first = e.report(&c, &envelope(&c, 1, 11, 1, 600, &quiet()), 600, &key(1)).unwrap();
+    let mut back = before;
+    let later = back.report(&c, &envelope(&c, 1, 11, 2, 601, &quiet()), 601, &key(1)).unwrap();
+    assert!(later.sequence > first.sequence, "{} after {}", later.sequence, first.sequence);
+}

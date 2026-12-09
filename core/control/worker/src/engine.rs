@@ -173,10 +173,14 @@ impl Engine {
         now: u64,
         signer: &SigningKey,
     ) -> Result<Envelope, String> {
+        // never below a thousand a second of the clock: a box takes only a
+        // sequence above the last it took, and a state that went back (a
+        // lost update) must not reissue ones it already gave out
         self.replies = self
             .replies
             .checked_add(1)
-            .ok_or("reply sequence exhausted")?;
+            .ok_or("reply sequence exhausted")?
+            .max(now.saturating_mul(1000));
         Envelope {
             fleet: config.fleet.clone(),
             audience,
