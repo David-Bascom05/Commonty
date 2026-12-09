@@ -1962,3 +1962,31 @@ test('a kept relay decision is never another name\'s: a newline in a name, and n
   assert.equal(await relay(`o/${other}/pieces/y`), false);
   assert.equal(asked.length, 5);
 });
+
+// A box names where it answers directly; devices go there before the relay
+test('a box\'s own addresses come with it in the fleet list, as it signed them, and only when they change', async () => {
+  const { env, call } = await service();
+  const list = async () => (await (await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env)).json()).boxes;
+  const addrs = ['http://192.168.1.21:7480', 'http://[2001:db8::21]:7480'];
+  const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
+  const bindWith = async (a, at = now()) => call(boxA, 'bind', {
+    name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', boxA.pub, now())),
+    addrs: a, addrs_at: at, addrs_sig: hex(await boxA.sign(new TextEncoder().encode(addrsMessage(boxA.pub, at, a)))),
+  });
+  later(1);
+  assert.equal((await bindWith(addrs))[0], 200);
+  const a = (await list()).find((b) => b.name === 'a');
+  assert.deepEqual(a.addrs, addrs);
+  assert.equal(await verify(unhex(boxA.pub), new TextEncoder().encode(addrsMessage(boxA.pub, a.addrs_at, a.addrs)), unhex(a.addrs_sig)), true);
+  assert.equal((await list()).find((b) => b.name === 'b').addrs, undefined);
+  // the same addresses again write nothing
+  const fleet = env.STORAGE.get('fleet');
+  const before = fleet.writes();
+  later(1);
+  assert.equal((await bindWith(addrs))[0], 200);
+  assert.equal(fleet.writes(), before);
+  // nothing but http to an address and a port is kept
+  later(1);
+  assert.equal((await bindWith(['http://evil.example:80']))[0], 200);
+  assert.deepEqual((await list()).find((b) => b.name === 'a').addrs, addrs);
+});

@@ -173,11 +173,15 @@ impl Worker {
         )
     }
 
-    // this box's network key, vouched for by its TPM key (tpm.rs)
-    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str) -> Result<Value, String> {
+    // this box's network key, vouched for by its TPM key (tpm.rs), and the
+    // addresses it answers on directly, signed with that key for whoever
+    // reads them (devices and boxes go there before the relay)
+    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String]) -> Result<Value, String> {
+        let addrs_at = now();
+        let addrs_sig = hex(&self.key.sign(addrs_message(&self.key.public(), addrs_at, addrs).as_bytes()));
         self.call(
             "bind",
-            json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig }),
+            json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig, "addrs": addrs, "addrs_at": addrs_at, "addrs_sig": addrs_sig }),
         )
     }
 
@@ -240,14 +244,30 @@ pub fn box_message(name: &str, key: &Key, at: u64) -> String {
     format!("commonty storage box v1\n{name}\n{}\n{at}", hex(key))
 }
 
+// what a box signs of the addresses it answers on directly (Worker::bind)
+pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String {
+    format!("commonty storage addrs v1\n{}\n{at}\n{}", hex(key), addrs.join(","))
+}
+
+// an address a box may name: http to an IP and port, nothing else
+pub fn addr_ok(a: &str) -> bool {
+    a.len() <= 64
+        && a.strip_prefix("http://")
+            .and_then(|rest| rest.parse::<std::net::SocketAddr>().ok())
+            .is_some()
+}
+
 // One of the fleet's boxes as the Worker signed it; `tpm_sig` the TPM's own
-// signature over the binding (tpm.rs), for whoever holds the box's TPM key
+// signature over the binding (tpm.rs), for whoever holds the box's TPM key;
+// `addrs` where it answers directly, as the box itself signed them (the
+// Noise handshake there checks its key again)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FleetBox {
     pub name: String,
     pub key: Key,
     pub at: u64,
     pub tpm_sig: Option<String>,
+    pub addrs: Vec<String>,
 }
 
 fn box_name_ok(name: &str) -> bool {
@@ -274,7 +294,20 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
             let sig = ed25519_dalek::Signature::from_bytes(&sig);
             vk.verify_strict(box_message(&name, &key, at).as_bytes(), &sig).ok()?;
             let tpm_sig = e["tpm_sig"].as_str().map(str::to_string);
-            Some(FleetBox { name, key, at, tpm_sig })
+            // the box's own word on its addresses, or none
+            let addrs = (|| {
+                let addrs: Vec<String> = e["addrs"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<_>>()?;
+                if addrs.len() > 4 || !addrs.iter().all(|a| addr_ok(a)) {
+                    return None;
+                }
+                let at = e["addrs_at"].as_u64()?;
+                let sig: [u8; 64] = unhex(e["addrs_sig"].as_str()?)?.try_into().ok()?;
+                let bk = ed25519_dalek::VerifyingKey::from_bytes(&key).ok()?;
+                bk.verify_strict(addrs_message(&key, at, &addrs).as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
+                Some(addrs)
+            })()
+            .unwrap_or_default();
+            Some(FleetBox { name, key, at, tpm_sig, addrs })
         })();
         let Some(b) = got else { continue };
         match out.iter().position(|o| o.name == b.name || o.key == b.key) {
@@ -416,5 +449,27 @@ mod boxes_tests {
         assert_eq!((got[0].name.as_str(), got[0].key, got[0].at), ("home1", [3; 32], 20));
         assert_eq!(got[0].tpm_sig.as_deref(), Some("x"));
         assert!(parse_boxes("{}", &worker.verifying_key().to_bytes()).is_err());
+    }
+
+    // a box's addresses are taken only as the box itself signed them
+    #[test]
+    fn a_box_names_its_own_addresses() {
+        use super::addrs_message;
+        let worker = SigningKey::from_bytes(&[9; 32]);
+        let boxk = SigningKey::from_bytes(&[7; 32]);
+        let key = boxk.verifying_key().to_bytes();
+        let entry = |addrs: &[&str], by: &SigningKey| {
+            let addrs: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
+            let sig = worker.sign(box_message("home1", &key, 10).as_bytes());
+            let asig = by.sign(addrs_message(&key, 5, &addrs).as_bytes());
+            serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10, "sig": hex(&sig.to_bytes()),
+                "addrs": addrs, "addrs_at": 5, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string()
+        };
+        let wk = worker.verifying_key().to_bytes();
+        let got = parse_boxes(&entry(&["http://192.168.1.21:7480", "http://[2001:db8::1]:7480"], &boxk), &wk).unwrap();
+        assert_eq!(got[0].addrs, vec!["http://192.168.1.21:7480", "http://[2001:db8::1]:7480"]);
+        // signed by the Worker instead of the box, or not an address: none
+        assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker), &wk).unwrap()[0].addrs.is_empty());
+        assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk), &wk).unwrap()[0].addrs.is_empty());
     }
 }

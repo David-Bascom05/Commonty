@@ -468,8 +468,12 @@ blanket read/write refusal and fixed local deletion timer.
   once. The highest copy of a piece stays until its box fails.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
-- Boxes send each other encrypted pieces, through a relay, to signed requests
-  only.
+- Boxes send each other encrypted pieces, to signed requests only. A box
+  names the addresses it answers on directly (its house address, and a
+  global IPv6 one) with its binding, signed with its key; devices and boxes
+  try those first, where the Noise handshake checks the box's key, and the
+  Cloudflare relay only when none answers, so traffic inside a house costs
+  no Cloudflare request per piece (docs/internal/cloudflare-budget.md).
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's next sync. Which one

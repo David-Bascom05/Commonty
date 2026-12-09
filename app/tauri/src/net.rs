@@ -140,7 +140,9 @@ pub fn fleet_records(url: &str, key: &Key) -> Result<Vec<BoxRec>, String> {
         .into_iter()
         .map(|b| BoxRec {
             place: place_id(&b.key),
-            path: spec(&b.key, &[Route::Relay(url.trim_end_matches('/').to_string())]),
+            // the box's own addresses first (on the same network, no
+            // Cloudflare request per piece), the relay after
+            path: spec(&b.key, &commonty_storage_net::remote::fleet_routes(&b.addrs, url)),
             region: unknown.clone(),
             home: unknown.clone(),
             name: b.name,
@@ -458,6 +460,36 @@ mod tests {
         let (mut d, _) = Client::init(&tmp.path().join("e"), "e").unwrap();
         assert_eq!(Net::default().learn(&mut d, Some(&url), None), 0);
         assert!(d.cat.boxes.is_empty());
+    }
+
+    // A box first known through the relay that later names its own
+    // addresses: a device takes them, first, and keeps the relay after
+    #[test]
+    fn a_known_box_takes_the_addresses_it_names_later() {
+        use commonty_storage_net::arbiter::{addrs_message, box_message};
+        use ed25519_dalek::Signer;
+        let worker = SigningKey::from_bytes(&[21; 32]);
+        let boxk = SigningKey::from_bytes(&[11; 32]);
+        let key = boxk.verifying_key().to_bytes();
+        let list = |addrs: &[&str]| {
+            let sig = worker.sign(box_message("home1", &key, 7).as_bytes());
+            let addrs: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
+            let asig = boxk.sign(addrs_message(&key, 3, &addrs).as_bytes());
+            serde_json::json!({ "boxes": [{ "name": "home1", "key": hex::encode(key), "at": 7, "sig": hex::encode(sig.to_bytes()),
+                "addrs": addrs, "addrs_at": 3, "addrs_sig": hex::encode(asig.to_bytes()) }] }).to_string()
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut c, _) = Client::init(&tmp.path().join("d"), "d").unwrap();
+        let wk = worker.verifying_key().to_bytes();
+        let url = worker_answering(list(&[]), 1);
+        assert_eq!(Net::default().learn(&mut c, Some(&url), Some(&wk)), 1);
+        assert_eq!(parse_spec(&c.cat.boxes[0].path).unwrap().1, vec![Route::Relay(url.clone())]);
+        let again = worker_answering(list(&["http://192.168.1.21:7480"]), 1);
+        assert_eq!(Net::default().learn(&mut c, Some(&again), Some(&wk)), 0);
+        assert_eq!(
+            parse_spec(&c.cat.boxes[0].path).unwrap().1,
+            vec![Route::Direct("http://192.168.1.21:7480".into()), Route::Relay(url)]
+        );
     }
 
     #[test]

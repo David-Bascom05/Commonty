@@ -1688,7 +1688,9 @@ export class Storage {
       const name = k.slice(5);
       if (!Object.hasOwn(names, name)) continue;
       const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
-      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig) });
+      const a = await this.storage.get(`addrs:${name}`);
+      const addrs = a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
+      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig), ...addrs });
     }
     return { boxes };
   }
@@ -1706,6 +1708,7 @@ export class Storage {
     };
     const [msg, key, refused] = await this.signed(body, vouched);
     if (refused) return refused;
+    await this.keepAddrs(msg.name, key, msg);
     // Bindings only move forward: the TPM signed when it vouched, a binding
     // must be newer than the one kept, and a key once replaced is never
     // taken again (a copied old binding cannot bring back a leaked key).
@@ -1720,6 +1723,19 @@ export class Storage {
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
     await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
     return json({ bound: true, place: placeId(key) });
+  }
+
+  // Where a box answers directly, as it signed it (Worker::bind): kept as
+  // the box said, only when that changed, for devices and boxes to try before
+  // the relay. Checked here for shape only: readers check the box's
+  // signature, and the Noise handshake there checks its key again.
+  async keepAddrs(name, key, msg) {
+    const { addrs, addrs_at: at, addrs_sig: sig } = msg;
+    if (!Array.isArray(addrs) || addrs.length > 4 || !addrs.every(addrOk) || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
+    const old = await this.storage.get(`addrs:${name}`);
+    if (old && old.key === key && old.at >= at) return;
+    if (old && old.key === key && JSON.stringify(old.addrs) === JSON.stringify(addrs) && at - old.at < ADDRS_REFRESH) return;
+    await this.storage.put(`addrs:${name}`, { key, addrs, at, sig });
   }
 
   // rows for messages that are stale anyway
@@ -2161,6 +2177,14 @@ export async function addressTag(env, ip, v6 = 14) {
 export const whereMessage = (box, region, home, at) => `commonty storage where v1\n${box}\n${region}\n${home}\n${at}`;
 // what this service signs of each of the fleet's boxes: its name and the
 // network key its TPM key bound at `at` (storage/net/src/arbiter.rs, box_message)
+// an address a box may name for itself: http to an IP and a port
+export function addrOk(a) {
+  if (typeof a !== 'string' || a.length > 64) return false;
+  const m = /^http:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):(\d{1,5})$/.exec(a);
+  return Boolean(m) && Number(m[2]) > 0 && Number(m[2]) < 65536;
+}
+// unchanged addresses are written again at most this often
+const ADDRS_REFRESH = 24 * 60 * 60;
 export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
 export const homeMessage = (box, home, at) => `commonty storage home v1\n${box}\n${home}\n${at}`;
