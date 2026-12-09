@@ -1241,13 +1241,23 @@ pub fn run(app: tauri::AppHandle) {
         }
         #[cfg(target_os = "android")]
         walk(android(), &[], (0, 0));
+        // the fonts: each one loads, asked for by name. Not whether its face
+        // happens to be loaded now: a style rebuild (a stylesheet change, or
+        // WebKit freeing memory) gives every @font-face a new, unloaded face
+        // until some text needs it, so the last screen decided. A rebuild
+        // first, so that never passes by luck
         let _ = w.eval(
-            "document.fonts.ready.then(() => {\
-               if (!document.fonts.check(\"15px 'Public Sans'\")) window.__errors.push('Public Sans did not load');\
-               if (!document.fonts.check(\"16px 'IBM Plex Mono'\")) window.__errors.push('IBM Plex Mono did not load');\
+            "(async () => {\
+               const sheet = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'app.css?walk' });\
+               await new Promise((done) => { sheet.onload = sheet.onerror = done; document.head.append(sheet); });\
+               sheet.remove(); void document.body.offsetWidth;\
+               for (const [name, font] of [['Public Sans', \"15px 'Public Sans'\"], ['IBM Plex Mono', \"16px 'IBM Plex Mono'\"]]) {\
+                 const faces = await document.fonts.load(font).catch(() => []);\
+                 if (!faces.length || faces.some((f) => f.status !== 'loaded')) window.__errors.push(name + ' did not load (' + [...document.fonts].map((f) => f.family + ' ' + f.weight + ' ' + f.status).join(', ') + ')');\
+               }\
                for (const [what, steps] of Object.entries(window.__layout || {})) window.__errors.push('layout at ' + what + ' (on ' + steps.length + ': ' + steps.slice(0, 5).join(', ') + ')');\
                window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors } });\
-             });",
+             })();",
         );
     });
 }
