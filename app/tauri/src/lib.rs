@@ -34,6 +34,7 @@ mod signin;
 mod frametest;
 mod headless;
 mod smoke;
+mod testexit;
 mod titlebar;
 #[cfg(any(desktop, target_os = "android"))]
 mod updater;
@@ -257,9 +258,14 @@ pub fn run() {
                     }
                 });
             }
+            testexit::set(app.handle());
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));
+                // an ending app takes no new work here (testexit.rs)
+                if testexit::stopping() {
+                    return;
+                }
                 let device = handle.state::<Device>();
                 device.tick();
                 // a sync every ten minutes or so while in front, and at

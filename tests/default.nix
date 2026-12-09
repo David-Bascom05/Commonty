@@ -372,6 +372,28 @@ in
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
         HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
+        # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
+        # Workers above run a synthetic day; the rates it reads from the source
+        mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
+          repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
+          repo/app/tauri/src repo/app/core/src repo/workers/storage
+        cp ${../workers/budget/budget.mjs} budget/budget.mjs
+        cp ${../workers/budget/measure.mjs} budget/measure.mjs
+        cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
+        cp ${../core/control/worker/src/glue.rs} repo/core/control/worker/src/glue.rs
+        cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
+        cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
+        cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
+        cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
+        cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
+        cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
+        cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
+        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
+        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
+        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
+        cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match
         mkdir -p links/workers/assetlinks links/app/android links/app/authn/src
         cp ${../workers/assetlinks/worker.js} links/workers/assetlinks/worker.js

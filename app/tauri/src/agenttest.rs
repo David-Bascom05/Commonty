@@ -41,7 +41,7 @@ pub fn start() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(900));
         eprintln!("agent test: no verdict within fifteen minutes");
-        std::process::exit(1);
+        crate::testexit::end(1);
     });
 }
 
@@ -51,7 +51,7 @@ fn mark(what: &str) {
 
 fn fail(why: String) -> ! {
     eprintln!("agent test: FAILED: {why}");
-    std::process::exit(1);
+    crate::testexit::end(1);
 }
 
 /// The test's device in the app's data folder: storage with two folder
@@ -279,7 +279,7 @@ pub fn run(app: tauri::AppHandle) {
         std::thread::sleep(Duration::from_secs(1));
         steps(&t);
         println!("agent test: Developer settings from end to end, every step held");
-        std::process::exit(0);
+        crate::testexit::end(0);
     });
 }
 

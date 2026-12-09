@@ -57,7 +57,7 @@ fn begin() {
         // never wrong; only a walk that stopped altogether ends here
         std::thread::sleep(Duration::from_secs(2400));
         eprintln!("walk: no verdict within forty minutes");
-        std::process::exit(1);
+        crate::testexit::end(1);
     });
 }
 
@@ -1120,7 +1120,7 @@ pub fn run(app: tauri::AppHandle) {
         // its storage takes a while on a slow machine)
         if let Err(e) = walk_git() {
             eprintln!("walk: no git world: {e}");
-            std::process::exit(1);
+            crate::testexit::end(1);
         }
         walk_pictures();
         // the page may have asked the real device before the walk began
@@ -1133,14 +1133,14 @@ pub fn run(app: tauri::AppHandle) {
         while !LOADED.load(Ordering::SeqCst) {
             if start.elapsed() > Duration::from_secs(60) {
                 eprintln!("walk: the page never called status (a script did not load)");
-                std::process::exit(1);
+                crate::testexit::end(1);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         std::thread::sleep(Duration::from_secs(1));
         let Some(w) = app.get_webview_window("main") else {
             eprintln!("walk: no main window");
-            std::process::exit(1);
+            crate::testexit::end(1);
         };
         // what goes wrong in the page is kept for the report
         let _ = w.eval(format!(
@@ -1190,7 +1190,7 @@ pub fn run(app: tauri::AppHandle) {
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
-                    std::process::exit(2);
+                    crate::testexit::end(2);
                 }
             }
         };
@@ -1230,12 +1230,12 @@ fn verdict(value: &Value) {
     }
     if bad.is_empty() {
         println!("walk: {} screens, no errors", steps.len());
-        std::process::exit(0);
+        crate::testexit::end(0);
     }
     for b in &bad {
         eprintln!("walk: {b}");
     }
-    std::process::exit(1);
+    crate::testexit::end(1);
 }
 
 // Photos' made-up library: 12 months of 300 photos, enough to fling through,

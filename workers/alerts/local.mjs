@@ -2,7 +2,10 @@
 // objects with storage and one alarm each, and a mailbox that keeps what is sent
 import { Box, Fleet } from './worker.js';
 
-export function local(settings, { timers = true } = {}) {
+export function local(settings, { timers = true, meter = null } = {}) {
+  // the budget test's count of what Cloudflare bills (workers/budget): requests
+  // to objects, and rows read and written
+  const m = meter ?? { requests: 0, reads: 0, writes: 0 };
   const mail = [];
   const env = { ...settings };
   const space = (Kind) => {
@@ -13,9 +16,9 @@ export function local(settings, { timers = true } = {}) {
       let timer = null;
       const object = {};
       const storage = {
-        get: async (k) => structuredClone(kept.get(k)),
-        put: async (k, v) => void kept.set(k, structuredClone(v)),
-        delete: async (k) => void kept.delete(k),
+        get: async (k) => (m.reads += 1, structuredClone(kept.get(k))),
+        put: async (k, v) => void (m.writes += 1, kept.set(k, structuredClone(v))),
+        delete: async (k) => void (m.writes += 1, kept.delete(k)),
         deleteAll: async () => void kept.clear(),
         getAlarm: async () => alarm,
         deleteAlarm: async () => {
@@ -23,6 +26,7 @@ export function local(settings, { timers = true } = {}) {
           clearTimeout(timer);
         },
         setAlarm: async (at) => {
+          m.writes += 1;
           alarm = at;
           clearTimeout(timer);
           if (timers) timer = setTimeout(() => object.ring(), Math.max(0, at - Date.now()));
@@ -32,10 +36,11 @@ export function local(settings, { timers = true } = {}) {
       // A Durable Object restart retains storage but no instance memory.
       object.restart = () => { instance = new Kind({ storage }, env); };
       object.ring = async () => {
+        m.requests += 1;
         alarm = null;
         await instance.alarm();
       };
-      object.fetch = async (url, init) => instance.fetch(new Request(url, init));
+      object.fetch = async (url, init) => (m.requests += 1, instance.fetch(new Request(url, init)));
       object.alarmAt = () => alarm;
       objects.set(name, object);
       return object;
