@@ -38,6 +38,9 @@ pub struct Config {
     // no UDP of its own: every byte through a relay (tests, and networks
     // that drop UDP)
     pub relay_only: bool,
+    // what this node shows our relays besides its key: a device's account
+    // chain (storage's relay_gate); a box needs none
+    pub relay_token: Option<String>,
 }
 
 impl Config {
@@ -50,6 +53,7 @@ impl Config {
             bind: vec![],
             relay_roots: vec![],
             relay_only: false,
+            relay_token: None,
         }
     }
 }
@@ -91,6 +95,7 @@ pub struct IrohTransport {
     trust: Arc<dyn Trust>,
     incoming: Mutex<mpsc::Receiver<Conn>>,
     relays: Mutex<Vec<RelayUrl>>,
+    token: Mutex<Option<String>>,
 }
 
 fn relay_url(u: &str) -> Result<RelayUrl, Error> {
@@ -131,7 +136,11 @@ impl IrohTransport {
         let relay_mode = if relays.is_empty() {
             RelayMode::Disabled
         } else {
-            RelayMode::Custom(RelayMap::from_iter(relays.clone()))
+            let map = RelayMap::from_iter(relays.clone());
+            RelayMode::Custom(match &config.relay_token {
+                Some(t) => map.with_auth_token(t.clone()),
+                None => map,
+            })
         };
         let transport = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(15))
@@ -172,6 +181,7 @@ impl IrohTransport {
             trust: config.trust,
             incoming: Mutex::new(rx),
             relays: Mutex::new(relays),
+            token: Mutex::new(config.relay_token),
         });
         tokio::spawn(accept_loop(ep, t.trust.clone(), tx));
         Ok(t)
@@ -194,6 +204,7 @@ impl IrohTransport {
             .map(|u| relay_url(u))
             .collect::<Result<Vec<_>, _>>()?;
         let mut have = self.relays.lock().await;
+        let token = self.token.lock().await.clone();
         for url in have.iter() {
             if !want.contains(url) {
                 self.ep.remove_relay(url).await;
@@ -201,14 +212,28 @@ impl IrohTransport {
         }
         for url in &want {
             if !have.contains(url) {
-                self.ep
-                    .insert_relay(url.clone(), Arc::new(url.clone().into()))
-                    .await;
+                self.ep.insert_relay(url.clone(), relay_config(url, &token)).await;
             }
         }
         *have = want;
         Ok(())
     }
+
+    // a new token (the device's account chain moved): every relay told again
+    pub async fn set_token(&self, token: Option<String>) {
+        *self.token.lock().await = token.clone();
+        for url in self.relays.lock().await.iter() {
+            self.ep.insert_relay(url.clone(), relay_config(url, &token)).await;
+        }
+    }
+}
+
+fn relay_config(url: &RelayUrl, token: &Option<String>) -> Arc<::iroh::RelayConfig> {
+    let c: ::iroh::RelayConfig = url.clone().into();
+    Arc::new(match token {
+        Some(t) => c.with_auth_token(t.clone()),
+        None => c,
+    })
 }
 
 async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>) {

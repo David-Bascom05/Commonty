@@ -71,6 +71,32 @@ record names is closed with code 403 before it is handed on.
   inbound connections, through its own tunnel or a forwarded port), never
   n0's public relays. They see only encrypted QUIC.
 - The Cloudflare relay stays as the last resort, with frames batched.
+- A node dials only relays in its own set (fleet.json `transportRelays`);
+  the relays a peer names are hints, and one outside the set is never used.
+- Whom a relay serves (`core/storage/net/src/relay_gate.rs`, decided with
+  David 2026-12-09): a box by the signed boxes list; any member's device by
+  its account chain, which it shows as its relay token (the signed device
+  list it already gives the storage Worker's relay). The relay's own
+  handshake proves the device's key; the chain must be valid, its owner a
+  current member of the users log at the root in force, and the key in its
+  newest link. No box signs anything for it, and any box's relay serves any
+  member's device, so members without boxes of their own are not sent to
+  Cloudflare.
+- A relay takes the newest chain it knows per account (chains only move
+  forward): the one shown, the one its box holds in that owner's space, and
+  the one it kept on disk (written aside, synced, renamed). A kept chain it
+  cannot read serves that account no one.
+- One rule, checked on every event: a connection is live from when it is
+  let in (under the same lock as the decision) until the relay says it
+  ended, and every live key the state now refuses is closed: on each newer
+  chain, after each refresh of the boxes list or the users log (every five
+  minutes), and every two seconds besides, so one let in just before its key
+  was refused is closed at the next pass.
+  A revoked device can still be served by a relay that has not seen the
+  newer chain yet: that costs relay bandwidth only (everything on it is
+  encrypted and checked end to end), and each key is rate-limited.
+- `proofs/model/Transport/Trust.lean` models both rules: connections and
+  relay admission.
 
 ## What it must show (the tests)
 

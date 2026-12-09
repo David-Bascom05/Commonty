@@ -194,3 +194,144 @@ theorem stranger_never (k : Key) (evs : List Ev) :
     · rw [h]; subst he; exact hn.2 r List.mem_cons_self
 
 end Transport.Trust
+
+/-!
+Who a relay on a box serves (docs/design/transport.md, Relays;
+`core/storage/net/src/relay_gate.rs`). A device shows its account's chain,
+a version of the signed device list; chains only move forward, so a version
+number stands for one here. The relay keeps the newest chain it has seen per
+account; a key is admitted only when the account is a member and the newest
+chain held lists the key; a newer chain closes the connections of the
+devices it leaves out.
+
+Proved here: every key admitted stays listed by the newest chain held for
+its account; a key is admitted only for a member, under a chain that lists
+it; and a device a held chain leaves out is refused with any chain no newer.
+-/
+namespace Transport.Relay
+
+abbrev Key := Nat
+abbrev Owner := Nat
+
+structure Chain where
+  owner : Owner
+  version : Nat
+  devices : List Key
+
+structure St where
+  members : List Owner
+  held : List Chain
+  admitted : List (Key × Owner)
+
+def heldFor (held : List Chain) (o : Owner) : Option Chain := held.find? (fun c => c.owner = o)
+
+/-- The held chains with `c` in place of its account's. -/
+def put (held : List Chain) (c : Chain) : List Chain := c :: held.filter (fun d => d.owner ≠ c.owner)
+
+def newer (held : List Chain) (c : Chain) : Bool :=
+  match heldFor held c.owner with
+  | none => true
+  | some h => h.version < c.version
+
+/-- The newer chain taken, and the devices it leaves out let go. -/
+def take (s : St) (c : Chain) : St :=
+  if newer s.held c then
+    { s with held := put s.held c,
+             admitted := s.admitted.filter (fun a => a.2 ≠ c.owner ∨ a.1 ∈ c.devices) }
+  else s
+
+/-- Key `k` (proved by the relay's handshake) shows chain `c`. -/
+def admit (s : St) (k : Key) (c : Chain) : St × Bool :=
+  if c.owner ∈ s.members then
+    match heldFor (take s c).held c.owner with
+    | some h => if k ∈ h.devices then ({ take s c with admitted := (k, c.owner) :: (take s c).admitted }, true)
+                else (take s c, false)
+    | none => (take s c, false)
+  else (s, false)
+
+/-- Every admitted key is listed by the newest chain held for its account. -/
+def Inv (s : St) : Prop := ∀ a ∈ s.admitted, ∃ h, heldFor s.held a.2 = some h ∧ a.1 ∈ h.devices
+
+theorem heldFor_put_self (held : List Chain) (c : Chain) : heldFor (put held c) c.owner = some c := by
+  simp [heldFor, put]
+
+theorem heldFor_put_other (held : List Chain) (c : Chain) (o : Owner) (h : o ≠ c.owner) :
+    heldFor (put held c) o = heldFor held o := by
+  unfold heldFor put
+  rw [List.find?_cons_of_neg (by simp; exact fun e => h e.symm)]
+  induction held with
+  | nil => rfl
+  | cons d ds ih =>
+    by_cases hd : d.owner = c.owner
+    · have hne : ¬ (d.owner = o) := fun e => h (e ▸ hd)
+      rw [List.filter_cons_of_neg (by simp [hd]), ih, List.find?_cons_of_neg (by simp [hne])]
+    · rw [List.filter_cons_of_pos (by simp [hd])]
+      by_cases ho : d.owner = o
+      · rw [List.find?_cons_of_pos (by simp [ho]), List.find?_cons_of_pos (by simp [ho])]
+      · rw [List.find?_cons_of_neg (by simp [ho]), List.find?_cons_of_neg (by simp [ho]), ih]
+
+theorem take_inv (s : St) (c : Chain) (hi : Inv s) : Inv (take s c) := by
+  unfold take
+  split
+  · intro a ha
+    simp only [List.mem_filter] at ha
+    obtain ⟨ha, hk⟩ := ha
+    by_cases ho : a.2 = c.owner
+    · refine ⟨c, ?_, ?_⟩
+      · rw [ho]; exact heldFor_put_self _ _
+      · simpa [ho] using hk
+    · obtain ⟨h, hh, hm⟩ := hi a ha
+      exact ⟨h, by rw [heldFor_put_other _ _ _ ho]; exact hh, hm⟩
+  · exact hi
+
+theorem admit_inv (s : St) (k : Key) (c : Chain) (hi : Inv s) : Inv (admit s k c).1 := by
+  have h1 := take_inv s c hi
+  unfold admit
+  split
+  · split
+    · next h hh =>
+      split
+      · next hk =>
+        intro a ha
+        simp only [List.mem_cons] at ha
+        rcases ha with rfl | ha
+        · exact ⟨h, hh, hk⟩
+        · exact h1 a ha
+      · exact h1
+    · exact h1
+  · exact hi
+
+theorem take_members (s : St) (c : Chain) : (take s c).members = s.members := by
+  unfold take; split <;> rfl
+
+/-- A key is admitted only for a member, and only when the newest chain held
+    for its account lists it. -/
+theorem admitted_listed (s : St) (k : Key) (c : Chain) (h : (admit s k c).2 = true) :
+    c.owner ∈ s.members ∧ ∃ ch, heldFor (admit s k c).1.held c.owner = some ch ∧ k ∈ ch.devices := by
+  unfold admit at h ⊢
+  split at h
+  · next hm =>
+    refine ⟨hm, ?_⟩
+    simp only [hm, ite_true]
+    split at h
+    · next ch hch =>
+      split at h
+      · next hk => simp only [hch, hk, ite_true]; exact ⟨ch, rfl, hk⟩
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- Once the relay holds a chain for an account that leaves `k` out, `k` is
+    refused for that account with any chain no newer. -/
+theorem revoked_refused (s : St) (k : Key) (c : Chain) (h : Chain)
+    (hh : heldFor s.held c.owner = some h) (hk : k ∉ h.devices) (hv : c.version ≤ h.version) :
+    (admit s k c).2 = false := by
+  have hn : newer s.held c = false := by
+    simp only [newer, hh]; simp; omega
+  have ht : take s c = s := by simp [take, hn]
+  unfold admit
+  split
+  · simp only [ht, hh, hk, ite_false]
+  · rfl
+
+end Transport.Relay

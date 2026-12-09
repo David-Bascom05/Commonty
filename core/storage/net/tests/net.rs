@@ -1761,7 +1761,8 @@ fn boxes_refuse_the_old_root_once_they_hold_the_hand_over() {
 }
 
 // The users log's roots, as a test sets them; None: the log cannot be read
-struct FakeRoots(Arc<std::sync::Mutex<Option<std::collections::BTreeMap<[u8; 32], [u8; 32]>>>>);
+type RootTable = Option<std::collections::BTreeMap<[u8; 32], [u8; 32]>>;
+struct FakeRoots(Arc<std::sync::Mutex<RootTable>>);
 
 impl commonty_storage_net::removed::RootSource for FakeRoots {
     fn allows(&self, _storage: &[u8; 32], _purpose: commonty_accounts_core::policy::Purpose, _now: u64) -> Result<bool, String> {
@@ -2117,4 +2118,287 @@ fn over_the_transport_cloudflare_carries_no_frame() {
     assert_eq!(r.get(&o("index/after")).unwrap(), b"again");
     assert!(frames.load(Ordering::SeqCst) >= 2);
     assert_eq!(r.route_used(), Some(&Route::Relay(cf)));
+}
+
+// A relay on a box (docs/design/transport.md, Relays) serves the fleet's
+// boxes and any member's device by its account chain: a key the chain does
+// not list, a chain whose owner the users log does not name, and a device a
+// newer chain dropped are refused, and the dropped device's connections are
+// closed when that newer chain arrives
+#[test]
+fn a_box_relay_serves_members_devices_by_their_chain_and_drops_revoked_ones() {
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    use commonty_storage_net::relay_gate::{token, RelayGate};
+    use commonty_transport::{NodeKey, Roster};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(1000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&phone_dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let (mut phone, _) = finish_join_with(&phone_dir, stranger, &reopen).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    laptop.sync().unwrap();
+    let with_phone = token(&laptop.account().encode());
+    let phone_key = NodeKey(phone.device_key().public());
+    let laptop_key = NodeKey(laptop.device_key().public());
+
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let boxes = Roster::new();
+    boxes.replace(commonty_storage_net::link::roster_of(&[("box1".into(), w.boxes[1].key.verifying_key().to_bytes())]));
+    let gate = RelayGate::new(boxes, Some(members));
+    let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k = kicked.clone();
+    gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+
+    assert!(gate.admit_device(&phone_key, &with_phone));
+    assert!(gate.admit_device(&laptop_key, &with_phone));
+    // a key the chain does not list, or no chain at all
+    assert!(!gate.admit_device(&NodeKey(key(70).verifying_key().to_bytes()), &with_phone));
+    assert!(!gate.admit_device(&phone_key, "not-a-chain"));
+    assert!(!gate.admit_device(&phone_key, ""));
+    // an owner the users log does not name
+    let nobody = Arc::new(commonty_storage_net::removed::RootGate::new(
+        Box::new(FakeRoots(Arc::new(std::sync::Mutex::new(Some(Default::default()))))),
+        0,
+    ));
+    let other = RelayGate::new(Roster::new(), Some(nobody));
+    assert!(!other.admit_device(&laptop_key, &with_phone));
+
+    // the phone revoked: the newer chain closes its connections and refuses it,
+    // the old chain no longer brings it in
+    laptop.revoke("phone").unwrap();
+    let without = token(&laptop.account().encode());
+    assert!(gate.admit_device(&laptop_key, &without));
+    assert_eq!(*kicked.lock().unwrap(), vec![phone_key]);
+    assert!(!gate.admit_device(&phone_key, &with_phone));
+    assert!(!gate.admit_device(&phone_key, &without));
+    assert!(gate.admit_device(&laptop_key, &with_phone), "the laptop is in both");
+}
+
+// The relay's hold on revocation (relay_gate.rs): a revoked key with two
+// connections is closed when one of them already ended; a restarted relay,
+// or a relay on a box that holds the newer chain, never takes the older one
+// back; and a recheck closes the keys of an owner the users log dropped.
+#[test]
+fn a_box_relay_keeps_revocations_across_connections_restarts_and_rechecks() {
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    use commonty_storage_net::relay_gate::{token, RelayGate};
+    use commonty_transport::relay::Admit;
+    use commonty_transport::{NodeKey, Roster};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(1000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&phone_dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let (mut phone, _) = finish_join_with(&phone_dir, stranger, &reopen).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    laptop.sync().unwrap();
+    let with_phone = token(&laptop.account().encode());
+    let phone_key = NodeKey(phone.device_key().public());
+    let laptop_key = NodeKey(laptop.device_key().public());
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let kept = w.dir.path().join("relay-chains");
+    let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let gate = RelayGate::kept(Roster::new(), Some(members.clone()), None, Some(kept.clone()));
+    let k = kicked.clone();
+    gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+
+    // the phone on two connections; one ends
+    assert!(gate.admit_device(&phone_key, &with_phone));
+    assert!(gate.admit_device(&phone_key, &with_phone));
+    gate.left(&phone_key);
+    laptop.revoke("phone").unwrap();
+    laptop.sync().unwrap();
+    let without = token(&laptop.account().encode());
+    assert!(gate.admit_device(&laptop_key, &without));
+    assert!(kicked.lock().unwrap().contains(&phone_key), "the other connection stayed open");
+
+    // restarted: the kept chain is newer than the one the phone shows
+    let again = RelayGate::kept(Roster::new(), Some(members.clone()), None, Some(kept));
+    assert!(!again.admit_device(&phone_key, &with_phone));
+    // a relay that never saw the newer chain, on a box that holds it
+    let on_box = RelayGate::kept(
+        Roster::new(),
+        Some(members.clone()),
+        Some(w.boxes[0].disk.clone() as Arc<dyn PieceStore>),
+        None,
+    );
+    assert!(!on_box.admit_device(&phone_key, &with_phone));
+    // and one with neither still takes it: what a revoked device costs is
+    // that relay's bandwidth until the newer chain reaches it
+    let blind = RelayGate::new(Roster::new(), Some(members.clone()));
+    assert!(blind.admit_device(&phone_key, &with_phone));
+
+    // the owner dropped from the users log: the recheck closes the laptop
+    assert_eq!(again.recheck(), 0);
+    assert!(again.admit_device(&laptop_key, &without));
+    let k2 = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k = k2.clone();
+    again.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+    table.lock().unwrap().as_mut().unwrap().clear();
+    // the log is read at most once a second
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(again.recheck(), 1);
+    assert_eq!(*k2.lock().unwrap(), vec![laptop_key]);
+    assert!(!again.admit_device(&laptop_key, &without));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    // a kept chain cut short (a crash mid-write, before the rename made it
+    // atomic): the account is served no one, and a recheck closes it
+    let torn = w.dir.path().join("relay-torn");
+    let gate = RelayGate::kept(Roster::new(), Some(members.clone()), None, Some(torn.clone()));
+    assert!(gate.admit_device(&laptop_key, &without));
+    let kept_file = torn.join(commonty_storage_net::wire::hex(&w.keys.owner()));
+    let whole = std::fs::read(&kept_file).unwrap();
+    assert!(!torn.join(format!("{}.new", commonty_storage_net::wire::hex(&w.keys.owner()))).exists());
+    std::fs::write(&kept_file, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(gate.recheck(), 1);
+    assert!(!gate.admit_device(&laptop_key, &without));
+    let restarted = RelayGate::kept(Roster::new(), Some(members), None, Some(torn));
+    assert!(!restarted.admit_device(&laptop_key, &without));
+}
+
+// A box the boxes list drops (removed, banned) loses its relay session at
+// the next check, which runs after each refresh of the list
+#[test]
+fn a_box_dropped_from_the_list_loses_its_relay_session() {
+    use commonty_storage_net::relay_gate::RelayGate;
+    use commonty_transport::relay::Admit;
+    use commonty_transport::{NodeKey, Roster};
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (a, b) = (NodeKey(key(21).verifying_key().to_bytes()), NodeKey(key(22).verifying_key().to_bytes()));
+    let boxes = Roster::new();
+    boxes.replace(commonty_storage_net::link::roster_of(&[("a".into(), a.0), ("b".into(), b.0)]));
+    let gate = RelayGate::new(boxes.clone(), None);
+    assert!(rt.block_on(gate.admit(&a, None)));
+    assert!(rt.block_on(gate.admit(&b, None)));
+    assert_eq!(gate.recheck(), 0);
+    boxes.replace(commonty_storage_net::link::roster_of(&[("b".into(), b.0)]));
+    // before the relay can close anything: the kick waits for it
+    assert_eq!(gate.sweep(), 1);
+    let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k = kicked.clone();
+    gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+    assert_eq!(*kicked.lock().unwrap(), vec![a]);
+    // still connected (the relay has not said it ended): closed again
+    assert_eq!(gate.recheck(), 1);
+    assert_eq!(*kicked.lock().unwrap(), vec![a, a]);
+    gate.left(&a);
+    assert_eq!(gate.sweep(), 0);
+    assert!(!rt.block_on(gate.admit(&a, None)));
+    // a key never on the list is not let in without a chain
+    assert!(!rt.block_on(gate.admit(&NodeKey(key(23).verifying_key().to_bytes()), None)));
+}
+
+// A device away from home reaches its box only through a box's relay (no
+// direct path at all), showing its account chain; Cloudflare carries no
+// frame. Without the chain the relay does not serve it.
+#[test]
+fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
+    use commonty_storage_net::link::{roster_of, serve, BoxTrust, Link, ALPN};
+    use commonty_storage_net::relay_gate::{token, RelayGate};
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::relay::Relay;
+    use commonty_transport::{NodeAddr, NodeKey, Path, Roster};
+    use std::sync::atomic::Ordering;
+    let w = World::new(1);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(1000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let chain = token(&laptop.account().encode());
+    let b = &w.boxes[0];
+    let box_key = b.key.verifying_key().to_bytes();
+    let (cf, frames) = counting_relay(b.server.clone());
+
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table)), 0));
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&[("box0".into(), box_key)]));
+    let gate = RelayGate::new(boxes.clone(), Some(members));
+    let (certs, tls) = iroh_relay::server::testing::self_signed_tls_certs_and_config();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let _relay = w
+        .rt
+        .block_on(Relay::spawn_tls(listener, tls, None, &url, gate, 0))
+        .unwrap();
+    let cert = certs[0].to_vec();
+    let config = |secret: [u8; 32], trust: Arc<dyn commonty_transport::Trust>, token: Option<String>| {
+        let mut c = Config::new(secret, trust);
+        c.relays = vec![url.clone()];
+        c.relay_roots = vec![cert.clone()];
+        c.relay_only = true;
+        c.relay_token = token;
+        c
+    };
+
+    // the box, on the relay only
+    let mut c = config(b.key.to_bytes(), Arc::new(BoxTrust { boxes: Roster::new(), servers: vec![b.server.clone()] }), None);
+    c.alpns = vec![ALPN.to_vec()];
+    let on_box = w.rt.block_on(IrohTransport::bind(c)).unwrap();
+    assert!(w.rt.block_on(on_box.online(std::time::Duration::from_secs(30))));
+    w.rt.spawn(serve(on_box.clone(), b.server.clone()));
+
+    // the laptop, its device key its node key, its chain its token
+    let file: [u8; 32] = std::fs::read(w.dir.path().join("laptop").join("device-key")).unwrap().try_into().unwrap();
+    let secret = commonty_storage::keys::FileDeviceKey::from_secret(file).signing_key().to_bytes();
+    assert_eq!(
+        ed25519_dalek::SigningKey::from_bytes(&secret).verifying_key().to_bytes(),
+        laptop.device_key().public()
+    );
+    let on_laptop = w.rt.block_on(IrohTransport::bind(config(secret, boxes.clone(), Some(chain)))).unwrap();
+    assert!(w.rt.block_on(on_laptop.online(std::time::Duration::from_secs(30))));
+    let link = Link::new(w.rt.handle().clone());
+    link.set(on_laptop.clone());
+    let to = NodeAddr { key: NodeKey(box_key), direct: vec![], relays: vec![url.clone()] };
+    let r = RemoteStore::new(box_key, laptop.access().signer, vec![Route::Net(to.clone()), Route::Relay(cf)])
+        .with_link(link.clone());
+    let space = Scoped::new(Arc::new(r), &w.keys.owner());
+    space.put("index/through", &data(3 << 20, 4)).unwrap();
+    assert_eq!(space.get("index/through").unwrap(), data(3 << 20, 4));
+    assert_eq!(frames.load(Ordering::SeqCst), 0, "a frame went through Cloudflare");
+    assert!(matches!(link.path(&NodeKey(box_key)), Some(Path::Relayed(_))));
+
+    // no chain: the relay does not serve it, so it never reaches the box
+    let bare = w.rt.block_on(IrohTransport::bind(config(key(71).to_bytes(), boxes, None))).unwrap();
+    assert!(!w.rt.block_on(bare.online(std::time::Duration::from_secs(5))));
 }

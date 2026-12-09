@@ -22,6 +22,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub mod iroh;
 pub mod mem;
+#[cfg(feature = "relay")]
+pub mod relay;
 
 /// A node's Ed25519 public key: its address and its identity.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -17,6 +17,9 @@ import Transport
 #print axioms Transport.Trust.frame_on_conn
 #print axioms Transport.Trust.dial_named
 #print axioms Transport.Trust.stranger_never
+#print axioms Transport.Relay.admit_inv
+#print axioms Transport.Relay.admitted_listed
+#print axioms Transport.Relay.revoked_refused
 
 #print axioms Fleet.Rollback.unauthorized_unchanged
 #print axioms Fleet.Rollback.obsolete_unchanged

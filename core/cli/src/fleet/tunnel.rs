@@ -202,15 +202,22 @@ fn record(found: &[Value], target: &str) -> Result<bool> {
     }
 }
 
-/// SSH at the box's SSH name, and the box's own origin for the services the
+/// SSH at the box's SSH name, the box's own origin for the services the
 /// control Worker places on it (public git, at git-<box>.<domain>), which
-/// the Worker reaches and checks before it sends anyone there
-fn ingress(host: &str, git: &str) -> Value {
+/// the Worker reaches and checks before it sends anyone there, and its relay
+/// for the transport (relay-<box>.<domain>, docs/design/transport.md)
+fn ingress(host: &str, git: &str, relay: &str) -> Value {
     json!({ "config": { "ingress": [
         { "hostname": host, "service": "ssh://localhost:22" },
         { "hostname": git, "service": "http://127.0.0.1:7490" },
+        { "hostname": relay, "service": "http://127.0.0.1:7482" },
         { "service": "http_status:404" },
     ] } })
+}
+
+/// The box's relay for the transport (os/services/storage, transportRelay)
+pub fn relay_origin(domain: &str, name: &str) -> String {
+    format!("relay-{name}.{domain}")
 }
 
 /// The box's own origin for public git (os/services/git's port)
@@ -265,10 +272,11 @@ fn add(args: &Add) -> Result<()> {
     };
     let domain = host.split_once('.').context("a domain")?.1;
     let git = git_origin(domain, &args.name);
+    let relay = relay_origin(domain, &args.name);
     api.call(
         "PUT",
         &format!("{tunnels}/{id}/configurations"),
-        Some(ingress(&host, &git)),
+        Some(ingress(&host, &git, &relay)),
     )?;
 
     let zones = api.call("GET", &format!("zones?name={domain}"), None)?;
@@ -276,7 +284,7 @@ fn add(args: &Add) -> Result<()> {
         .as_str()
         .with_context(|| format!("{domain} is not in this account"))?;
     let target = format!("{id}.cfargotunnel.com");
-    for name in [&host, &git] {
+    for name in [&host, &git, &relay] {
         let records = api.call(
             "GET",
             &format!("zones/{zone}/dns_records?name={name}"),
@@ -437,14 +445,16 @@ mod tests {
     fn ssh_and_the_git_origin_go_through_and_only_the_admin_logs_in() {
         let git = git_origin("example.org", "one");
         assert_eq!(git, "git-one.example.org");
-        let config = ingress("ssh-one.example.org", &git);
+        let config = ingress("ssh-one.example.org", &git, &relay_origin("example.org", "one"));
         assert_eq!(
             config["config"]["ingress"][0]["service"],
             "ssh://localhost:22"
         );
         assert_eq!(config["config"]["ingress"][1]["hostname"], "git-one.example.org");
         assert_eq!(config["config"]["ingress"][1]["service"], "http://127.0.0.1:7490");
-        assert_eq!(config["config"]["ingress"][2]["service"], "http_status:404");
+        assert_eq!(config["config"]["ingress"][2]["hostname"], "relay-one.example.org");
+        assert_eq!(config["config"]["ingress"][2]["service"], "http://127.0.0.1:7482");
+        assert_eq!(config["config"]["ingress"][3]["service"], "http_status:404");
         let app = login("one", "ssh-one.example.org", "me@example.org");
         assert_eq!(
             app["policies"][0]["include"][0]["email"]["email"],
