@@ -223,12 +223,15 @@ impl Area for Private<'_> {
 pub const NO_BOX: &str = "no box that serves public repositories took it: try again when one answers";
 
 // Which of the stores (by their boxes' names) the controller places public
-// Git on. A name it gives that matches no box this device knows says
-// nothing; none matching, the controller's answer is not used
-pub fn placed_of(names: &[String], placed: Option<&[String]>) -> Option<Vec<bool>> {
+// Git on, `known` every box this device knows, reached now or not. Names it
+// gives that match no box this device knows say nothing; none matching, the
+// controller's answer is not used
+pub fn placed_of(names: &[String], known: &[String], placed: Option<&[String]>) -> Option<Vec<bool>> {
     let placed = placed?;
-    let v: Vec<bool> = names.iter().map(|n| placed.iter().any(|p| p == n)).collect();
-    v.iter().any(|x| *x).then_some(v)
+    if !known.iter().any(|k| placed.contains(k)) {
+        return None;
+    }
+    Some(names.iter().map(|n| placed.contains(n)).collect())
 }
 
 pub struct Public {
@@ -240,6 +243,8 @@ pub struct Public {
     // places public Git on now, so the site serves it; the others catch up
     // through repair (repo::repair_public)
     pub names: Vec<String>,
+    // every box this device knows, reached now or not
+    pub known: Vec<String>,
 }
 
 fn hash_hex(b: &[u8]) -> String {
@@ -270,13 +275,14 @@ impl Public {
             base: format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)),
             missed: 0,
             names: Vec::new(),
+            known: Vec::new(),
         }
     }
 
     // files under another base in the device's own space: a member's batches
     // for someone else's public repository (talk.rs)
     pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
-        Public { stores, base: base.to_string(), missed: 0, names: Vec::new() }
+        Public { stores, base: base.to_string(), missed: 0, names: Vec::new(), known: Vec::new() }
     }
 
     // "git/pub/<repo>/", where its files are in an owner's space
@@ -291,13 +297,14 @@ impl Public {
             .unzip();
         let mut p = Public::new(stores, repo);
         p.names = names;
+        p.known = c.boxes().iter().map(|b| b.name.clone()).collect();
         p
     }
 
     // a write reached a box that serves the site, or, when the controller
     // cannot say which do, any box
     fn took(&self, ok: &[bool]) -> bool {
-        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, crate::order::placed().as_deref()) } else { None };
+        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, &self.known, crate::order::placed().as_deref()) } else { None };
         match &placed {
             Some(placed) => ok.iter().zip(placed).any(|(o, p)| *o && *p),
             None => ok.iter().any(|o| *o),
