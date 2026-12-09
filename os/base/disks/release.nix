@@ -1,8 +1,8 @@
 # A data disk that failed under a running box leaves its pool suspended:
 # unmounting it, or syncing it, would wait on the disk for ever, and every
-# shutdown and update reboot with it. Before the mounts go, each data pool its
-# state calls broken is let go of at once (a lazy unmount: nothing waits on
-# it), so the box stops as if the disk were not there.
+# shutdown and update reboot with it. When the mounts would go, with a data
+# pool its state calls broken, the rest is synced and the box goes down at once
+# without touching that pool (release.sh).
 {
   config,
   lib,
@@ -37,6 +37,8 @@ in
           runtimeInputs = [
             pkgs.util-linux
             pkgs.coreutils
+            pkgs.gawk
+            config.systemd.package
           ];
           text = builtins.readFile ./release.sh;
         }
