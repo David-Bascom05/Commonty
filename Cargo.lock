@@ -1291,6 +1291,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-photos-core",
+ "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-storage",
@@ -1725,6 +1726,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-import"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20 0.9.1",
+ "commonty-photos-core",
+ "crypto_secretbox",
+ "hex",
+ "poly1305",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -1738,6 +1757,7 @@ dependencies = [
 name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",

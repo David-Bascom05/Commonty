@@ -117,6 +117,15 @@ Version one imports:
   beside each photo; the importer reads them and puts them back on the photo.
 - Overlapping exports share stored bytes where they are identical
   (Duplicates); every photo imported stays in the library.
+- Ente without its key: each file's title, dates and content hash come
+  from the rescue's records, matched to the files by their bytes. With the
+  owner's master key, typed into the import screen when the person wants
+  it, also its albums, favourites, captions and places, opened from the
+  database dump; the key is used once, in memory, and never kept or read
+  from anywhere else (`core/photos/import`).
+- What to import is picked in the system's dialog; a file the source has
+  no record of still comes, with its own date. Files too large to hold in
+  memory stream into storage as they came.
 
 ## Browsing
 

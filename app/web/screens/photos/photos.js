@@ -120,6 +120,7 @@ const VIEWS = [
   { key: "albums", label: "Albums", icon: "folder" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
+  { key: "import", label: "Import", icon: "down" },
   { key: "settings", label: "Backup and Trash", icon: "upload" },
 ];
 
@@ -131,6 +132,7 @@ function side(at) {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
     if (v === "settings") return go("photoSettings");
+    if (v === "import") return go("photoImport");
     if (v === "hidden") {
       try { await invoke("photos", { action: { do: "openHidden" }, pin: null }); } catch (err) { fail(err); nav.active = at; return; }
     }
@@ -505,4 +507,60 @@ export const photoSettings = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoSettings };
+// Import: the old system's Ente library and Google Takeout. What to import
+// is picked in the system's dialog; the Ente key is optional and only used
+// for this import (photos_import.rs)
+export const photoImport = {
+  frame: "app",
+  service: "Photos",
+  render() {
+    const ask = (action, pin) => invoke("photos", { action, pin: pin ?? null });
+    const picked = (label) => el("span", { className: "ph-picked", text: label });
+    const folders = picked(""), records = picked(""), dump = picked(""), takeout = picked("");
+    const key = el("input", { type: "password", className: "ph-input", id: "ente-key", autocomplete: "off", placeholder: "Optional", ariaLabel: "Ente master key" });
+    const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
+    const status = el("p", { className: "ph-status" });
+    const failures = el("ul", { className: "ph-failures" });
+    const runBox = el("section", { className: "ph-card ph-run", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures);
+    let polling = 0;
+    const show = (st) => {
+      folders.textContent = st.folders.length ? st.folders.join(", ") : "None";
+      records.textContent = st.records ?? "None";
+      dump.textContent = st.dump ?? "None";
+      takeout.textContent = st.takeout ?? "None";
+      runBox.hidden = !st.running && !st.total && !st.stage;
+      bar.max = Math.max(1, st.total);
+      bar.value = st.done;
+      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}` : "";
+      failures.replaceChildren(...st.failures.map((f) => el("li", { text: f })));
+      clearTimeout(polling);
+      if (st.running || st.stage === "Reading files") polling = setTimeout(refresh, 500);
+    };
+    const refresh = () => ask({ do: "importState" }).then(show, fail);
+    const pick = (what) => ask({ do: "importPick", what }).then(show, fail);
+    const start = (source) => {
+      const k = source === "ente" ? key.value.trim() : "";
+      key.value = "";
+      ask({ do: "importStart", source }, k || null).then(() => { show({ folders: [], failures: [], running: true, total: 0, done: 0, stage: "Reading files", failed: 0 }); refresh(); }, fail);
+    };
+    const row = (label, value, ...acts) => el("div", { className: "ph-line" }, el("span", { text: label }), value, ...acts);
+    const btn = (text, onclick, primary) => el("button", { type: "button", className: `ph-btn${primary ? " primary" : ""}`, text, onclick });
+    const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
+    ready().then(refresh, fail);
+    photoImport.leave = () => clearTimeout(polling);
+    return el("div", { className: "ph-page" }, side("import"), el("main", { className: "ph-main" },
+      el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
+      card("From the old system (Ente)",
+        row("Originals", folders, btn("Choose folders", () => pick("folders"))),
+        row("Records", records, btn("Choose file", () => pick("records"))),
+        row("Database dump", dump, btn("Choose file", () => pick("dump"))),
+        el("label", { className: "ph-line", htmlFor: "ente-key" }, el("span", { text: "Master key, for albums, captions and places" }), key),
+        el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
+      card("From Google Takeout",
+        row("Takeout folder", takeout, btn("Choose folder", () => pick("takeout"))),
+        el("div", { className: "ph-tools" }, btn("Import from Takeout", () => start("takeout"), true))),
+      runBox));
+  },
+};
+
+export const screens = { photos, photo, photoEdit, photoAlbums, photoSettings, photoImport };

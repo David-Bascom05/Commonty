@@ -12,4 +12,4 @@
 pub mod cache;
 pub mod library;
 
-pub use library::{Added, Blobs, Photos};
+pub use library::{Added, Blobs, Given, Photos};

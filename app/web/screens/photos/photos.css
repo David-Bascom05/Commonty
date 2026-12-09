@@ -63,4 +63,8 @@
   .ph-left { flex: none; height: calc(100vh - var(--header)); }
   .ph-info, .ph-edit-panel { width: auto; }
 }
+.ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-progress { width: 100%; height: 10px; accent-color: var(--green); }
+.ph-status { font-size: 14px; }
+.ph-failures { font-size: 13px; color: var(--ink-4); margin: 0; padding-left: 18px; }
 .ph-input { height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); min-width: 0; }

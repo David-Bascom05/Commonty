@@ -87,6 +87,17 @@ pub fn keep_streamable(original: &[u8], codec: &dyn Codec) -> Vec<u8> {
     out
 }
 
+/// The kept form's header for an original kept as it came, written before
+/// its bytes when it is too large to hold whole.
+pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HEAD);
+    out.extend_from_slice(MAGIC);
+    out.push(STORED);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(hash);
+    out
+}
+
 /// The codec a kept form uses, and the original's length.
 pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
     if kept.len() < HEAD || &kept[..4] != MAGIC { return Err("not a kept photo".into()); }

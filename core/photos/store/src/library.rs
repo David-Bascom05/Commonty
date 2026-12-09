@@ -42,6 +42,12 @@ pub trait Blobs: Sync {
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
     /// Seconds since this device last took storage's state, if it has.
     fn age(&self) -> Option<i64>;
+    /// A file written from a reader, for one too large to hold whole.
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        let mut all = Vec::new();
+        r.read_to_end(&mut all).map_err(|e| e.to_string())?;
+        self.put(name, &all)
+    }
 }
 
 pub struct Upload {
@@ -49,6 +55,17 @@ pub struct Upload {
     pub bytes: Vec<u8>,
     pub from: Option<String>,
     pub modified: i64,
+    // what an import's source kept for it, over what the file itself says
+    pub given: Given,
+}
+
+/// An import's own record of a photo (Ente's, a Takeout sidecar's).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Given {
+    pub taken: Option<i64>,
+    pub place: Option<(f64, f64)>,
+    pub caption: Option<String>,
+    pub favourite: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -108,6 +125,11 @@ fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
+
+/// Files this large and up are read in parts, never held whole (`add_big`).
+pub const BIG: u64 = 512 << 20;
+// what of a big file is looked at to tell what it is
+const BIG_HEAD: u64 = 64 << 10;
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
@@ -236,11 +258,14 @@ impl Photos {
                 .unwrap_or((m.details.width.unwrap_or(0), m.details.height.unwrap_or(0)));
             let media = match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
             let item = Item {
-                id, fp: m.fp, content, taken: m.details.taken.unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
+                id, fp: m.fp, content, taken: up.given.taken.or(m.details.taken).unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
                 bytes, width, height, media, duration_ms: 0, name: up.name.clone(),
                 kind: format!("{:?}", m.kind).to_lowercase(), camera: m.details.camera.clone(),
-                place: match (m.details.lat, m.details.lon) { (Some(lat), Some(lon)) => Some(core::Place { lat, lon }), _ => None },
-                caption: None, screenshot: up.name.to_lowercase().contains("screenshot"), favourite: false, hidden: false, trashed: None, edits: None,
+                place: match (up.given.place, m.details.lat, m.details.lon) {
+                    (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
+                    _ => None,
+                },
+                caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
                 from: up.from.clone(), changed: now,
             };
             let month = month_of(&item);
@@ -262,6 +287,47 @@ impl Photos {
         }
         self.save()?;
         Ok(out)
+    }
+
+    /// A file too large to hold whole (BIG and up), read twice through
+    /// `open`: once for its fingerprint and hash, once into storage as it
+    /// came. It never shares another upload's bytes: a new copy is never a
+    /// loss (photos.md, Duplicates).
+    pub fn add_big(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn std::io::Read>>, up: Upload, now: i64) -> Result<Added, String> {
+        Self::writable(b)?;
+        let io = |e: std::io::Error| format!("{}: {e}", up.name);
+        let (mut fp, mut hash, mut len, mut first) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64, Vec::new());
+        let mut r = open().map_err(io)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(io)?;
+            if n == 0 { break; }
+            fp.update(&buf[..n]);
+            hash.update(&buf[..n]);
+            len += n as u64;
+            let room = (BIG_HEAD as usize).saturating_sub(first.len());
+            first.extend_from_slice(&buf[..n.min(room)]);
+        }
+        let fp = fp.finish();
+        let content = match self.lib.place_with(&fp, len, |_| Ok(false), |key| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() }) {
+            Keep::New(c) | Keep::Same(c) => c,
+        };
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
+        b.put_reader(&original(&content), &mut body)?;
+        let kind = kept::sniff(&first);
+        let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+        let media = match kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
+        let item = Item {
+            id, fp, content, taken: up.given.taken.unwrap_or(up.modified), offset_minutes: 0, bytes: len, width: 0, height: 0, media, duration_ms: 0,
+            name: up.name.clone(), kind: format!("{kind:?}").to_lowercase(), camera: None,
+            place: up.given.place.map(|(lat, lon)| core::Place { lat, lon }), caption: up.given.caption.clone(),
+            screenshot: false, favourite: up.given.favourite, hidden: false, trashed: None, edits: None, from: up.from.clone(), changed: now,
+        };
+        self.lib.add(item)?;
+        if let Err(e) = self.write_entry(b, &id, now) { self.lib.drop_entry(&id); return Ok(Added::Failed(format!("{}: {e}", up.name))); }
+        self.save()?;
+        Ok(Added::Entry { id, shared: false })
     }
 
     fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
@@ -422,6 +488,15 @@ impl Photos {
             None => b.delete(&album_name(album))?,
         }
         self.save()
+    }
+
+    /// The album of this name, made when there is none: an import's albums
+    /// join those already here by name.
+    pub fn album_named(&mut self, b: &dyn Blobs, name: &str, now: i64) -> Result<String, String> {
+        if let Some((id, _)) = self.lib.albums.iter().find(|(_, a)| a.name == name) { return Ok(id.clone()); }
+        let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+        self.album(b, &id, |l| l.album_new(&id, name, now))?;
+        Ok(id)
     }
 
     pub fn set_trash_days(&mut self, b: &dyn Blobs, days: u32) -> Result<(), String> {
