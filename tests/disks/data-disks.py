@@ -1,4 +1,5 @@
 import subprocess
+import time
 
 pools = [f"data{i}" for i in range(len(nix["serials"]))]
 
@@ -35,9 +36,14 @@ with subtest("a disk pulled out: only its pool is hurt, the box keeps running"):
             box.succeed(f"grep kept /disks/{pool}/proof")
     box.succeed("timeout 60 systemctl is-system-running --wait | grep -qE 'running|degraded'")
 
+with subtest("it shuts down as any box does, the dead disk let go of"):
+    # an update reboot must never wait on the disk: a plain shutdown, bounded
+    started = time.monotonic()
+    box.shutdown()
+    took = time.monotonic() - started
+    assert took < 180, f"shutdown took {took:.0f} s"
+
 with subtest("it boots with a blank disk in that one's place, and says which is missing"):
-    # the power pulled: a pool that lost its disk does not unmount cleanly
-    box.crash()
     # a new, empty disk where the pulled one was
     subprocess.run(
         [nix["qemuImg"], "create", "-q", "-f", "qcow2", str(box.state_dir / "empty2.qcow2"), "1G"],
@@ -50,4 +56,6 @@ with subtest("it boots with a blank disk in that one's place, and says which is 
         if pool != gone:
             box.succeed(f"grep kept /disks/{pool}/proof")
     box.succeed("systemctl is-active commonty-disk-check.service")
+    # the last shutdown let go of the failed pool instead of waiting on it
+    box.succeed(f"journalctl -b -1 -u commonty-data-pools-release -o cat | grep 'letting go of /disks/{gone}'")
     box.succeed(f"journalctl -u commonty-disk-check -o cat | grep '{gone} is not here'")
