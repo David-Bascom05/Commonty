@@ -1748,7 +1748,7 @@ fn an_idle_alarm_writes_no_box_record() {
     }
     next.reconcile(130).unwrap();
     let live = next.state.nodes.keys().copied().collect();
-    next.keep_volatile(&stored, &live);
+    next.persisted_form(Some(&stored), &live);
     let before: std::collections::BTreeSet<String> = store.records.keys().cloned().collect();
     durable::save(&mut store, &next).unwrap();
     let new: Vec<_> = store.records.keys().filter(|k| !before.contains(*k)).collect();
@@ -1964,4 +1964,263 @@ fn a_state_gone_back_never_reissues_a_reply_sequence() {
     let mut back = before;
     let later = back.report(&c, &envelope(&c, 1, 11, 2, 601, &quiet()), 601, &key(1)).unwrap();
     assert!(later.sequence > first.sequence, "{} after {}", later.sequence, first.sequence);
+}
+
+// Cloudflare's count of rows written (developers.cloudflare.com, Durable
+// Objects pricing): a row inserted or deleted is one, and each index entry it
+// touches another; an INSERT OR IGNORE that finds its key writes none.
+// `index` is 2 for the first `objects` table (a TEXT primary key on a rowid
+// table keeps a separate index), 1 for `records` WITHOUT ROWID.
+#[derive(Default)]
+struct Rows {
+    root: Option<String>,
+    records: BTreeMap<String, String>,
+    index: u64,
+    written: u64,
+}
+impl Store for Rows {
+    fn root(&self) -> Result<Option<String>, String> {
+        Ok(self.root.clone())
+    }
+    fn read(&self, h: &str) -> Result<Option<String>, String> {
+        Ok(self.records.get(h).cloned())
+    }
+    fn stage(&mut self, h: &str, v: &str) -> Result<(), String> {
+        if self.records.insert(h.into(), v.into()).is_none() {
+            self.written += self.index;
+        }
+        Ok(())
+    }
+    fn publish(&mut self, v: &str) -> Result<(), String> {
+        self.written += 1;
+        self.root = Some(v.into());
+        Ok(())
+    }
+    fn remove(&mut self, h: &str) -> Result<(), String> {
+        if self.records.remove(h).is_some() {
+            self.written += self.index;
+        }
+        Ok(())
+    }
+}
+impl Rows {
+    // glue.rs gc: every record the manifest does not name
+    fn collect(&mut self) {
+        let m: durable::Manifest = serde_json::from_str(self.root.as_ref().unwrap()).unwrap();
+        let named: std::collections::BTreeSet<String> = m.hashes().into_iter().map(String::from).collect();
+        let gone: Vec<String> = self.records.keys().filter(|h| !named.contains(*h)).cloned().collect();
+        for h in gone {
+            self.remove(&h).unwrap();
+        }
+    }
+}
+
+// The controller as glue.rs runs it, at 100 members and 40 boxes: `legacy`
+// is the code that ran out the free plan's rows on 2026-12-09 (every save
+// staged every record into `objects`, the whole state persisted, collection
+// hourly, every box asked to report on every alarm); otherwise as it is now.
+struct Day {
+    legacy: bool,
+    e: Engine,
+    c: Config,
+    rows: Rows,
+    stored: Option<(Engine, durable::Manifest)>,
+    // each box's socket attachment: seen, sequence
+    attached: BTreeMap<u64, (u64, u64)>,
+    sequence: BTreeMap<u64, u64>,
+    by: BTreeMap<&'static str, (u64, u64)>,
+}
+impl Day {
+    fn signer(id: u64) -> u8 {
+        if id <= 3 { id as u8 + 10 } else { id as u8 + 30 }
+    }
+    fn load(&mut self) {
+        for (id, (seen, sequence)) in &self.attached {
+            let n = self.e.state.nodes.get_mut(id).unwrap();
+            n.seen = n.seen.max(*seen);
+            n.sequence = n.sequence.max(*sequence);
+        }
+    }
+    fn save(&mut self, what: &'static str, alarm: bool, closing: Option<u64>) {
+        let before = self.rows.written;
+        let live: std::collections::BTreeSet<u64> = self.attached.keys().copied().filter(|id| Some(*id) != closing).collect();
+        if self.legacy {
+            let mut p = self.e.clone();
+            if let (true, Some((s, _))) = (alarm, self.stored.as_ref()) {
+                for id in &live {
+                    let (n, o) = (p.state.nodes.get_mut(id).unwrap(), &s.state.nodes[id]);
+                    n.seen = o.seen;
+                    n.sequence = o.sequence;
+                }
+            }
+            durable::save(&mut self.rows, &p).unwrap();
+            let m = serde_json::from_str(self.rows.root.as_ref().unwrap()).unwrap();
+            self.e = p.clone();
+            self.stored = Some((p, m));
+        } else {
+            let old = self.stored.as_ref().map(|(e, _)| serde_json::to_value(e).unwrap());
+            self.stored = Some(durable::save_engine(&mut self.rows, &self.e, self.stored.as_ref(), &live).unwrap());
+            if std::env::var("ROWS_DEBUG").is_ok() && self.rows.written > before {
+                if let Some(old) = old {
+                    let new = serde_json::to_value(&self.stored.as_ref().unwrap().0).unwrap();
+                    fn diff(p: &str, a: &serde_json::Value, b: &serde_json::Value) {
+                        match (a, b) {
+                            (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
+                                for k in x.keys().chain(y.keys()).collect::<std::collections::BTreeSet<_>>() {
+                                    diff(&format!("{p}.{k}"), x.get(k).unwrap_or(&serde_json::Value::Null), y.get(k).unwrap_or(&serde_json::Value::Null));
+                                }
+                            }
+                            _ if a != b => eprintln!("  {p}: {} -> {}", a.to_string().chars().take(80).collect::<String>(), b.to_string().chars().take(80).collect::<String>()),
+                            _ => {}
+                        }
+                    }
+                    eprintln!("{what}: {} rows", self.rows.written - before);
+                    diff("", &old, &new);
+                }
+            }
+        }
+        self.count(what, self.rows.written - before);
+    }
+    fn count(&mut self, what: &'static str, rows: u64) {
+        let c = self.by.entry(what).or_default();
+        c.0 += 1;
+        c.1 += rows;
+    }
+    fn report(&mut self, id: u64, t: u64) {
+        let seq = {
+            let s = self.sequence.entry(id).or_insert(1);
+            *s += 1;
+            *s
+        };
+        let r = commonty_control_worker::engine::Report {
+            applied: self.e.state.assignments.values().filter(|a| a.box_id == id && a.desired && a.applied).map(|a| a.id).collect(),
+            // a stop already taken, repeated until the plan drops it (live)
+            stopped: vec![999],
+            ..quiet()
+        };
+        let env = envelope(&self.c, id, Self::signer(id), seq, t, &r);
+        self.load();
+        if !self.legacy && self.e.heartbeat_only(id, &env.payload) {
+            self.attached.insert(id, (t, seq));
+            self.count("report", 0);
+            return;
+        }
+        self.e.report(&self.c, &env, t, &key(1)).unwrap();
+        self.save("report", false, None);
+        self.attached.insert(id, (t, seq));
+    }
+    fn alarm(&mut self, t: u64) {
+        self.load();
+        self.e.reconcile(t).unwrap();
+        self.save("alarm", true, None);
+        let asked: Vec<u64> = self.attached.keys().copied().filter(|id| self.legacy || self.e.has_work_for(*id)).collect();
+        for id in asked {
+            self.report(id, t);
+        }
+    }
+    fn client(&mut self, t: u64) {
+        self.load();
+        let nonce = challenge(&mut self.e, &self.c, t);
+        self.save("client", false, None);
+        let before = self.by["client"];
+        let r = request(&self.c, &nonce, "allowance", serde_json::to_string(&acc().2).unwrap(), t);
+        self.e.client(&self.c, &r, accounts(), "home", t, &key(1)).unwrap();
+        self.save("client", false, None);
+        // a round trip counts once
+        let after = self.by.get_mut("client").unwrap();
+        after.0 = before.0;
+    }
+}
+
+#[test]
+fn controller_rows_written_a_day() {
+    use commonty_control_worker::cost::*;
+    let run = |legacy: bool| {
+        let (mut e, c) = setup();
+        for id in 4..=40u64 {
+            let mut n = e.state.nodes[&1].clone();
+            n.id = id;
+            n.key = public(Day::signer(id));
+            n.name = format!("box{id}");
+            e.state.nodes.insert(id, n);
+        }
+        let start = 1_000;
+        e.state.authority_until = start + 600;
+        e.reconcile(start).unwrap();
+        for a in e.state.assignments.values_mut() {
+            a.applied = a.desired;
+        }
+        for ev in e.state.outbox.iter_mut() {
+            ev.acknowledged = true;
+        }
+        let mut d = Day { legacy, e, c, rows: Rows { index: if legacy { 2 } else { 1 }, ..Default::default() }, stored: None, attached: BTreeMap::new(), sequence: BTreeMap::new(), by: BTreeMap::new() };
+        d.save("start", false, None);
+        for id in 1..=40u64 {
+            d.report(id, start);
+        }
+        d.by.clear();
+        let mut written = d.rows.written;
+        // an hour, worst case: the alarm busy (every 30 s) all of it; each
+        // box's own report every 120 s; the names log renewed every ten
+        // minutes; job-takes (48 a box a day) and members' CI calls
+        // (100 members, 12 a day) as client round trips; a box reconnecting
+        let hour = 3600;
+        let clients = (40 * 48 + 100 * 12) / 24;
+        // the first hour settles what a new state changes once (placement,
+        // the names log's count); the second is counted
+        for s in 1..=2 * hour {
+            if s == hour + 1 {
+                d.rows.collect();
+                d.by.clear();
+                written = d.rows.written;
+            }
+            let t = start + s;
+            if s % 30 == 0 {
+                d.alarm(t);
+            }
+            for id in 1..=40u64 {
+                if (s + id * 3) % 120 == 0 && !legacy {
+                    d.report(id, t);
+                }
+            }
+            if s % 600 == 0 {
+                d.load();
+                d.e.state.authority_until = t + 600;
+                d.save("renewal", false, None);
+            }
+            if s % (hour / clients) == 0 {
+                d.client(t);
+            }
+            // members' CI jobs submitted (a call that changes state)
+            if s > hour && s % 360 == 0 {
+                d.load();
+                submit(&mut d.e, &d.c, (s / 360) as u8 + 100, t);
+                d.save("job", false, None);
+            }
+            if s % hour == hour / 2 {
+                d.load();
+                d.save("close", false, Some(7));
+            }
+        }
+        // what the hourly collection removes is this hour's too
+        let before = d.rows.written;
+        d.rows.collect();
+        d.count("collection", d.rows.written - before);
+        (d.rows.written - written, d.by)
+    };
+    let (old, old_by) = run(true);
+    let (new, by) = run(false);
+    eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
+    // the old code alone took the whole account's day (2026-12-09)
+    assert!(old * 24 > 100_000, "legacy {old} an hour");
+    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL)] {
+        let (n, rows) = by.get(what).copied().unwrap_or_default();
+        assert!(n > 0, "{what}: never ran");
+        // the alarm's clock is written hourly: one alarm in an hour pays it
+        let allowed = most * n + if what == "alarm" { 3 } else { 0 };
+        assert!(rows <= allowed, "{what}: {rows} rows over {n}, cost.rs allows {most} each");
+    }
+    assert_eq!(by.get("collection").map(|c| c.1), Some(0), "records left for collection");
+    // and the controller's day within its share of half the free plan
+    assert!(new * 24 <= 10_000, "{new} rows an hour");
 }

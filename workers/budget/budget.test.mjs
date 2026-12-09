@@ -32,12 +32,25 @@ test('100 members and 40 boxes leave twice the room under every free limit', () 
   }
 });
 
+// 2026-12-09: the controller alone wrote 96,000 rows by 13:00 with one
+// member and three boxes, while this budget counted it two rows an alarm.
+// Its rows are now each operation's measured cost (cost.rs, checked by
+// tests/scheduling.rs controller_rows_written_a_day) at the rates above.
+test('the controller writes rows only for what changed: a fifth of the free plan at most', () => {
+  const list = withTargets(sources(100, 40, unit, r), 100, 40, r).filter((s) => s.name.startsWith('controller:') || s.name.startsWith('CI:'));
+  const rows = list.reduce((n, s) => n + s.writes, 0);
+  assert.ok(rows <= FREE.rowsWritten / 5, `controller ${Math.round(rows)} rows written a day\n${table(list)}`);
+  // a report and a client request that change nothing write nothing
+  assert.equal(r.rowsReport, 0);
+  assert.equal(r.rowsClient, 0);
+});
+
 test('what is still over is named, and comes off the list once fixed', () => {
   const list = sources(100, 40, unit, r);
   for (const [name, target] of Object.entries(PENDING)) {
     const s = list.find((x) => x.name === name);
     assert.ok(s, `${name}: no such source`);
-    const t = target(100, 40);
+    const t = target(100, 40, r);
     const over = ['workers', 'objects', 'reads', 'writes'].some((k) => s[k] > t[k] * 1.0001);
     assert.ok(over, `${name} now meets its target: take it off PENDING (budget.mjs) so its own rates count`);
   }

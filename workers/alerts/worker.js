@@ -745,23 +745,30 @@ export class Fleet {
 
   // something to tell the owners: kept for the app, and mailed if its kind is
   async notify(kind, subject, lines) {
+    // mailed before it is kept: an account out of rows written (2026-12-09)
+    // must still be told
+    if (mailed(prefsOf(this.env, await this.storage.get('prefs')), kind)) {
+      for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) await send(this.env, owner, subject, lines);
+    }
     await remember(this.storage, kind, `${subject}: ${lines[0] ?? ''}`);
-    if (!mailed(prefsOf(this.env, await this.storage.get('prefs')), kind)) return;
-    for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) await send(this.env, owner, subject, lines);
   }
 
   // past half of a free limit: said once a day for each, to every owner
   async usage({ date, over, totals }) {
     const told = (await this.storage.get('usage-told')) ?? { date: '', limits: [] };
     const already = told.date === date ? told.limits : [];
-    const fresh = over.filter(([k]) => Object.hasOwn(FREE, k) && !already.includes(k));
+    const limit = (k) => k.replace(/:pace$/, '');
+    const fresh = over.filter(([k]) => Object.hasOwn(FREE, limit(k)) && !already.includes(k));
     if (!fresh.length) return text(200);
     const lines = [
       `Cloudflare's free plan, ${date} (UTC) so far:`,
-      ...over.map(([k, share]) => `${LIMIT_NAMES[k] ?? k}: ${Math.round(totals[k])} of ${FREE[k]} (${Math.round(share * 100)}%)`),
+      ...over.map(([k, share, pace]) => `${LIMIT_NAMES[limit(k)] ?? k}: ${Math.round(totals[limit(k)])} of ${FREE[limit(k)]} (${Math.round(share * 100)}%)${pace ? `, on pace for ${Math.round(pace * 100)}% by midnight` : ''}`),
       'At 100% that part of Commonty stops until midnight UTC. What costs what: docs/internal/cloudflare-budget.md.',
     ];
-    await this.notify('budget', `Cloudflare usage past half: ${fresh.map(([k]) => LIMIT_NAMES[k] ?? k).join(', ')}`, lines);
+    const half = fresh.filter(([k]) => !k.endsWith(':pace')).map(([k]) => LIMIT_NAMES[k] ?? k);
+    const pace = fresh.filter(([k]) => k.endsWith(':pace')).map(([k]) => LIMIT_NAMES[limit(k)] ?? k);
+    const subject = [half.length ? `past half: ${half.join(', ')}` : '', pace.length ? `on pace to run out today: ${pace.join(', ')}` : ''].filter(Boolean).join('; ');
+    await this.notify('budget', `Cloudflare usage ${subject}`, lines);
     await this.storage.put('usage-told', { date, limits: [...already, ...fresh.map(([k]) => k)] });
     return text(200);
   }
@@ -982,11 +989,21 @@ export function usageTotals(data) {
   };
 }
 
-// the limits past USAGE_WARN, each with its share
-export function overHalf(totals) {
-  return Object.entries(FREE)
-    .map(([k, limit]) => [k, (totals[k] ?? 0) / limit])
-    .filter(([, share]) => share >= USAGE_WARN);
+// the limits past USAGE_WARN, each with its share; and with the time of day
+// `at`, those on pace to run out before midnight UTC though not yet past
+// half (from two hours in), keyed "<limit>:pace". On 2026-12-09 rows written
+// were on pace for 150% by 03:00 and out at 13:00: half alone said it at
+// 07:00, six hours before.
+export const PACE_FROM = 2 / 24;
+export function overHalf(totals, at) {
+  const day = at ? (at.getTime() % 86_400_000) / 86_400_000 : 0;
+  const out = [];
+  for (const [k, limit] of Object.entries(FREE)) {
+    const share = (totals[k] ?? 0) / limit;
+    if (share >= USAGE_WARN) out.push([k, share]);
+    else if (day >= PACE_FROM && share / day >= 1) out.push([`${k}:pace`, share, share / day]);
+  }
+  return out;
 }
 
 export async function checkUsage(env, at = new Date()) {
@@ -1000,8 +1017,11 @@ export async function checkUsage(env, at = new Date()) {
   const body = await answer.json();
   if (!answer.ok || body.errors?.length) throw new Error(`usage not read: ${answer.status} ${JSON.stringify(body.errors ?? '').slice(0, 200)}`);
   const totals = usageTotals(body.data);
-  const over = overHalf(totals);
-  if (over.length) await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });
+  const over = overHalf(totals, at);
+  if (over.length) {
+    const told = await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });
+    if (!told.ok) throw new Error(`usage warning not sent: ${told.status} ${(await told.text()).slice(0, 200)}`);
+  }
   return over;
 }
 

@@ -66,6 +66,44 @@ controller /v2/connect                 8,000   socket reconnects
 commonty-dns cron, every minute        1,500   old DNS converger: cron removed 01:00
 ```
 
+## What happened on 2026-12-09
+
+The account ran out of SQLite rows written at about 13:00 UTC: 100,787 by
+then, the controller 96,000 of them (about 10,000 an hour from 03:00, with
+three boxes). From then the controller's object and every object's writes
+failed (the alerts Worker answered 500) until midnight. Measured by hour
+(GraphQL durableObjectsPeriodicGroups and durableObjectsInvocationsAdaptive-
+Groups, controller only, 12:00 for example):
+
+```
+alarms            108   every 33 s: the alarm stayed busy
+socket messages   341   each alarm asked every box to report ("report-v2")
+HTTP requests      74   client requests, each a challenge and the request
+rows written    3,340   (10,000 an hour 04:00-09:00, with CI jobs)
+rows read     105,000   every request loaded the whole state from SQLite
+```
+
+Every report was durable: two boxes repeated a stop the controller had
+already taken (a kept storage assignment, never dropped from their plan), so
+none was a heartbeat. A durable save wrote the box's record, its replay
+entry, the metadata (the reply counter) and the manifest; each record was
+two rows (the `objects` table's TEXT key on a rowid table kept an index
+besides), and the hourly collection deleted each replaced one again, two
+more: about 13 rows a report. The budget counted the controller at two rows
+an alarm and none a report. The boxes' iroh addresses (#153, #154) never
+reach the controller: they were not a cause.
+
+Fixed the same day (docs/internal/control-plane.md, Budget): state read from
+memory, only changed records written and replaced ones deleted at once,
+`records` WITHOUT ROWID, the replay journal, challenges, reply and report
+counters and live boxes' seen/sequence kept in memory, a repeated stop a
+heartbeat, only boxes with work asked to report. Each operation's rows are
+measured (`controller_rows_written_a_day`, at 40 boxes: the old code ~65,000
+rows an hour, now ~100) against `core/control/worker/src/cost.rs`, which
+this budget reads.
+
+The usage alert did not warn: see The alert below.
+
 ## Per source
 
 Each source, what calls it and how often, at 1 member with 3 boxes and at
@@ -85,23 +123,28 @@ storage: roots and ban tables              60 s / 120 s       1,080 / 2,880 / 0 
 mail: hold watch and fallback rounds       7,200 s a member   16 / 16 / 16              1,600 / 1,600 / 6,400 / 1,600
 mail: messages in, woken and fetched       20 a member        100 / 120 / 180           10,000 / 12,000 / 38,000 / 18,000
 mail: names table republished              300 s              288 / 576 / 576           288 / 576 / 0 / 576
-controller: alarm                          30 s               2,880 / 2,880 / 5,760     2,880 / 2,880 / 201,600 / 5,760
-controller: box socket reports             30 s               0 / 432 / 0               0 / 5,760 / 0 / 0
-controller: box job-take                   30 s               8,640 / 8,640 / 0         115,200 / 115,200 / 8,064,000 / 0
-controller: box owner refresh              300 s              864 / 864 / 0             11,520 / 11,520 / 0 / 0
+controller: alarm                          30 s               2,880 / 2,880 / 5,760     2,880 / 2,880 / 1,680 / 5,760
+controller: box socket reports             120 s              0 / 108 / 0               0 / 1,440 / 0 / 0
+controller: names log window renewed       600 s              0 / 0 / 432               0 / 0 / 0 / 432
+controller: box reconnects                 1 h                72 / 72 / 360             960 / 960 / 0 / 4,800
+controller: box job-take                   120 s              2,160 / 2,160 / 1,080     28,800 / 28,800 / 2,016,000 / 14,400
+controller: box owner refresh              3,600 s            72 / 72 / 36              960 / 960 / 0 / 480
 app: online check (users, storage, mail)   1 h                24 / 0 / 0                2,400 / 0 / 0 / 0
 app: CI scan with a sync (controller, log) 30 min             32 / 32 / 0               3,200 / 3,200 / 0 / 0
 app: the fleet's boxes (storage Worker)    1 h                8 / 8 / 0                 800 / 800 / 0 / 0
-app: relay, away from the boxes            25% of app time    96 / 101 / 0              9,600 / 10,080 / 0 / 0
+app: relay, away from the boxes            25% of app time    48 / 50 / 0               4,800 / 5,040 / 0 / 0
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
-CI: public jobs                            1 a member         12 / 12 / 0               1,200 / 1,200 / 0 / 0
+CI: public jobs                            1 a member         12 / 12 / 66              1,200 / 1,200 / 0 / 6,600
 sites: public visits                       50 a member        50 / 50 / 0               5,000 / 2,880 / 0 / 0
 ```
 
 The assumptions for 100 members (`USE` in budget.mjs): 2 devices each, the
 app unlocked 4 hours a day, 20 messages in a day, each box busy 12 hours,
 10 git operations and one public CI job a member, 50 site visits a member,
-a quarter of app time away from home, a rollout one day a week.
+a quarter of app time away from home, a rollout one day a week, five of a
+CI job's twelve controller calls changing it, each box reconnecting hourly.
+The controller's rows are each operation's measured cost (cost.rs) at these
+rates, a setAlarm one more where the operation arms the alarm.
 
 ## Scaling
 
@@ -109,26 +152,27 @@ As the code is (the controller and relay as they are today):
 
 ```
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
-1        3       15.1%       17.8%    0.7%      7.7%       7.3%          0.2%      0.3%
-10       6       28.9%       32.0%    1.2%      14.8%      9.7%          0.4%      0.6%
-100      40      181.0%      183.5%   7.1%      167.6%     35.6%         2.9%      4.0%
-250      100     446.0%      440.7%   16.9%     762.1%     79.5%         7.2%      10.0%
+1        3       7.9%        10.2%    0.4%      1.6%       9.2%          0.2%      0.3%
+10       6       14.1%       16.4%    0.6%      3.4%       13.8%         0.4%      0.6%
+100      40      80.2%       78.2%    3.0%      42.7%      62.3%         2.9%      4.0%
+250      100     194.0%      177.3%   6.8%      193.1%     145.6%        7.2%      10.0%
 ```
 
-Durable Object requests hit first, at about 52 members and 21 boxes: the
-controller's agent job-take (every 30 s per box) is most of it.
+Worker requests hit first, at about 127 members and 51 boxes: the
+controller's alarm (every 30 s while busy) and the box job-take at the rate
+the budget reads for it are most of it, and most of the rows written.
 
 With the controller and relay at the targets below:
 
 ```
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
-1        3       3.2%        5.5%     0.2%      0.4%       2.1%          0.2%      0.3%
-10       6       7.0%        9.4%     0.4%      0.7%       4.6%          0.4%      0.6%
-100      40      46.9%       44.8%    1.7%      5.4%       30.4%         2.9%      4.0%
-250      100     114.9%      97.8%    3.8%      19.1%      74.3%         7.2%      10.0%
+1        3       3.2%        5.6%     0.2%      0.2%       3.1%          0.2%      0.3%
+10       6       7.2%        9.5%     0.4%      0.5%       6.7%          0.4%      0.6%
+100      40      47.9%       45.8%    1.8%      5.1%       44.7%         2.9%      4.0%
+250      100     117.3%      100.2%   3.9%      18.4%      109.3%        7.2%      10.0%
 ```
 
-Worker requests hit first, at about 218 members and 87 boxes; the largest
+Worker requests hit first, at about 213 members and 85 boxes; the largest
 parts then are mail (one request per hold operation), the boxes' alerts and
 the relay.
 
@@ -168,7 +212,12 @@ Photos library browsed from a phone on mobile data is thousands a day.
   be late, never wrong.
 - No Durable Object request per page view: public sites route from what the
   Worker kept for a minute.
-- Only changed rows are written: an alerts report rewrites `seen` alone.
+- Only changed rows are written: an alerts report rewrites `seen` alone; a
+  controller save writes the records its stored manifest does not name and
+  nothing when nothing changed. What changes on every request (replay
+  entries, challenges, counters, last-seen times) stays in memory.
+- No index that doubles a write: a table keyed by text is WITHOUT ROWID.
+- An object reads its state from memory; SQLite once after a restart.
 - KV for what changes rarely and is read a lot, never for what changes per
   request: 1,000 writes a day is the whole account's.
 - A box polls a Worker at most every few minutes and only while it has
@@ -182,7 +231,17 @@ within 2 minutes; a box down is mailed after 20 minutes.
 ## The alert
 
 The alerts Worker reads the day's usage from the GraphQL Analytics API every
-hour (`checkUsage`, a cron trigger `0 * * * *`) and mails the owners once a
-day for each limit past 50%. It needs two secrets on `commonty-os-alerts`:
+hour (`checkUsage`, a cron trigger at :07) and mails the owners once a day for
+each limit past 50%, and, from 02:00 UTC, once for each limit on pace to run
+out before midnight (its share over the share of the day gone).
+
+On 2026-12-09 it counted rows written (its query and totals were right; the
+same query read 100,787 that evening) but said nothing in time: half was
+crossed only at about 06:00, seven hours before the limit, and its mail, if
+sent, went to the alerts address, not to anyone watching; from 13:00 the
+Fleet object could no longer write, and it wrote the alert's history before
+mailing, so nothing more could go out. Now: on pace is said from two hours
+in (that day: 03:07, 139%), the mail goes before anything is written, and a
+warning the Fleet object refuses fails the check in the Worker's log. It needs two secrets on `commonty-os-alerts`:
 `USAGE_TOKEN`, an API token with Account Analytics: Read and nothing else,
 and `ACCOUNT_ID`.

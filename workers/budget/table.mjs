@@ -25,4 +25,4 @@ for (const [label, f] of [['as the code is', (l) => l], ['with the pending fixes
   console.log('first limit:', firstLimit(unit, r, boxesFor, f));
 }
 console.log('\npending targets at 100 members, 40 boxes:');
-for (const [k, t] of Object.entries(PENDING)) console.log(k, JSON.stringify(t(100, 40)));
+for (const [k, t] of Object.entries(PENDING)) console.log(k, JSON.stringify(t(100, 40, r)));

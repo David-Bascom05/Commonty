@@ -245,6 +245,10 @@ impl Engine {
             if engine.state.epoch != config.epoch {
                 return Err("explicit recovery epoch migration required".into());
             }
+            // the clock as reconcile keeps it: what storage holds of it may
+            // be an hour behind after a restart (persisted_form), and a job's
+            // finish and its minutes are taken from it
+            engine.state.last_clock = engine.state.last_clock.max(now);
             let payload = if req.operation == "challenge" {
                 if !crate::protocol::reference(&req.nonce) {
                     return Err("challenge request nonce required".into());
@@ -1426,10 +1430,18 @@ impl Engine {
         if report.observed.as_ref().is_some_and(|o| self.state.nodes.get(&box_id).is_none_or(|n| &n.observed != o)) {
             return false;
         }
+        // a stop already taken (its assignment kept, neither desired nor
+        // applied, or gone): the box repeats it until its plan drops it, and
+        // there is nothing to record (live 2026-12-09: two boxes' kept
+        // storage stops made every report a durable write)
+        let settled = |a: &crate::scheduler::Assignment| !a.desired && !a.applied;
+        let stops_taken = report.stopped.iter().all(|id| {
+            self.state.assignments.get(id).is_none_or(|a| a.box_id == box_id && settled(a))
+        });
         if report.pressure
             || report.emergency
             || !report.failed.is_empty()
-            || !report.stopped.is_empty()
+            || !stops_taken
             || !report.candidates.is_empty()
             || !report.acknowledged_events.is_empty()
             || report.applied.len() > 64
@@ -1445,7 +1457,7 @@ impl Engine {
             .collect();
         let reported: std::collections::BTreeSet<_> = report.applied.iter().copied().collect();
         reported.len()==report.applied.len() && reported==current
-            && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired))
+            && !self.state.assignments.values().any(|a|a.box_id==box_id&&(!a.applied||!a.desired)&&!settled(a))
             && !self.state.outbox.iter().any(|e|!e.acknowledged&&matches!(e.kind,crate::scheduler::EventKind::Assign{box_id:id,..}|crate::scheduler::EventKind::Stop{box_id:id,..} if id==box_id))
     }
 }
@@ -1491,20 +1503,51 @@ impl Engine {
     }
 }
 
+/// How far a coarse clock (the controller's last clock, a service's demand
+/// window) may run ahead of what storage holds before it is written
+pub const COARSE_SECONDS: u64 = 3600;
 impl Engine {
-    /// Before an alarm saves: a box with a live socket keeps its `seen` and
-    /// `sequence` in the socket's attachment, which every load merges in, so
-    /// they are not written again for it here. An idle fleet then writes
-    /// nothing per box per alarm; closing a socket writes its last values
-    /// (glue.rs, websocket_close). Decisions this alarm already took used the
-    /// merged values.
-    pub fn keep_volatile(&mut self, stored: &Engine, live: &std::collections::BTreeSet<u64>) {
-        for id in live {
-            if let (Some(n), Some(s)) = (self.state.nodes.get_mut(id), stored.state.nodes.get(id)) {
-                if n.epoch == s.epoch {
-                    n.seen = s.seen;
-                    n.sequence = s.sequence;
-                }
+    /// What of this engine is written to storage, against what storage holds
+    /// (`stored`): the parts that change on every request stay in the
+    /// object's memory and are not written each time (rows written are the
+    /// free plan's scarcest budget, docs/internal/cloudflare-budget.md):
+    /// - the replay journal and pending challenges: a retry after the object
+    ///   restarted is refused (its challenge is gone) and asks again;
+    /// - the reply sequence: never below a thousand a second of the clock;
+    /// - each box's report counter for the minute;
+    /// - `seen` and `sequence` of a box on a live socket (its attachment
+    ///   keeps them; a closing socket's are written, glue.rs);
+    /// - the last clock and services' demand windows, written when an hour
+    ///   ahead of storage.
+    pub fn persisted_form(&mut self, stored: Option<&Engine>, live: &std::collections::BTreeSet<u64>) {
+        self.replay.clear();
+        self.challenges.pending.clear();
+        let Some(stored) = stored else {
+            return;
+        };
+        self.replies = stored.replies;
+        self.challenges.counter = stored.challenges.counter;
+        if self.state.last_clock < stored.state.last_clock.saturating_add(COARSE_SECONDS) {
+            self.state.last_clock = stored.state.last_clock;
+        }
+        for (id, n) in self.state.nodes.iter_mut() {
+            let Some(s) = stored.state.nodes.get(id) else { continue };
+            if n.epoch != s.epoch {
+                continue;
+            }
+            n.report_minute = s.report_minute;
+            n.reports = s.reports;
+            if live.contains(id) {
+                n.seen = s.seen;
+                n.sequence = s.sequence;
+            }
+        }
+        for (id, v) in self.state.services.iter_mut() {
+            let Some(s) = stored.state.services.get(id) else { continue };
+            if v.window_start < s.window_start.saturating_add(COARSE_SECONDS) {
+                v.window_start = s.window_start;
+                v.window_count = s.window_count;
+                v.demand = s.demand;
             }
         }
     }
@@ -1518,14 +1561,36 @@ impl Engine {
     /// alarm comes back in ten to fifteen minutes; requests, reports and a
     /// socket closing bring it back sooner.
     pub fn busy(&self, now: u64) -> bool {
-        self.state.jobs.values().any(|j| j.status == JobStatus::Queued)
-            || self.state.outbox.iter().any(|e| !e.acknowledged)
-            || self.state.assignments.values().any(|a| a.desired && !a.applied)
-            || self.state.nodes.values().any(|n| {
-                n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) >= 300 && now.saturating_sub(n.seen) <= 900
-            })
-            || self.state.recovery_until > now
-            || self.state.authority_until <= now.saturating_add(300)
+        self.busy_reason(now).is_some()
+    }
+    /// What keeps the controller busy (`busy`), for its log
+    pub fn busy_reason(&self, now: u64) -> Option<&'static str> {
+        if self.state.jobs.values().any(|j| j.status == JobStatus::Queued) {
+            Some("a job queued")
+        } else if self.state.outbox.iter().any(|e| !e.acknowledged) {
+            Some("an event unacknowledged")
+        } else if self.state.assignments.values().any(|a| a.desired && !a.applied) {
+            Some("an assignment not applied")
+        } else if self.state.nodes.values().any(|n| {
+            n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) >= 300 && now.saturating_sub(n.seen) <= 900
+        }) {
+            Some("a box suspect")
+        } else if self.state.recovery_until > now {
+            Some("recovery")
+        } else if self.state.authority_until <= now.saturating_add(300) {
+            Some("the names log window")
+        } else {
+            None
+        }
+    }
+    /// Whether box `id` has something to hear: an unacknowledged event for
+    /// it, an assignment it has not applied, or one it must stop. Only such
+    /// a box is asked to report after an alarm.
+    pub fn has_work_for(&self, id: u64) -> bool {
+        self.state.outbox.iter().any(|e| {
+            !e.acknowledged
+                && matches!(e.kind, crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == id)
+        }) || self.state.assignments.values().any(|a| a.box_id == id && a.desired != a.applied)
     }
 }
 

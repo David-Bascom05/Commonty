@@ -7,6 +7,7 @@ mod glue;
 pub mod wire;
 
 pub mod contracts;
+pub mod cost;
 pub mod protocol;
 pub mod releases;
 pub mod scheduler;

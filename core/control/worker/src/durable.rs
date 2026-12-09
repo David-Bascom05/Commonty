@@ -41,6 +41,11 @@ pub trait Store {
     fn read(&self, hash: &str) -> Result<Option<String>, String>;
     fn stage(&mut self, hash: &str, value: &str) -> Result<(), String>;
     fn publish(&mut self, manifest: &str) -> Result<(), String>;
+    /// A record no manifest names any more, dropped after the publish that
+    /// stopped naming it
+    fn remove(&mut self, _hash: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +83,24 @@ fn read(store: &impl Store, hash: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 pub fn save(store: &mut impl Store, engine: &Engine) -> Result<(), String> {
+    save_changes(store, engine, None).map(|_| ())
+}
+impl Manifest {
+    /// Every record hash it names
+    pub fn hashes(&self) -> std::collections::BTreeSet<&str> {
+        let mut all: std::collections::BTreeSet<&str> = self.tables.values().flat_map(|t| t.values().map(String::as_str)).collect();
+        all.extend(self.outbox.iter().map(String::as_str));
+        all.insert(self.metadata.as_str());
+        all
+    }
+}
+/// Saves `engine` against the manifest last published (`previous`): only
+/// records it does not name are written, the manifest only when it changed,
+/// and the records it named that the new one does not are removed. Nothing
+/// changed writes nothing (rows written are the free plan's scarcest
+/// budget, docs/internal/cloudflare-budget.md). Returns the manifest now
+/// published.
+pub fn save_changes(store: &mut impl Store, engine: &Engine, previous: Option<&Manifest>) -> Result<Manifest, String> {
     engine.state.check_invariants()?;
     let mut value = serde_json::to_value(engine).map_err(|e| e.to_string())?;
     let mut manifest = Manifest {
@@ -86,13 +109,22 @@ pub fn save(store: &mut impl Store, engine: &Engine) -> Result<(), String> {
         tables: BTreeMap::new(),
         outbox: Vec::new(),
     };
+    let known = previous.map(Manifest::hashes).unwrap_or_default();
+    fn put(store: &mut impl Store, known: &std::collections::BTreeSet<&str>, record: &Value) -> Result<String, String> {
+        let text = serde_json::to_string(record).map_err(|e| e.to_string())?;
+        let hash = digest(text.as_bytes());
+        if known.contains(hash.as_str()) {
+            return Ok(hash);
+        }
+        stage(store, record)
+    }
     for table in TABLES {
         let entries = at_mut(&mut value, table)?
             .as_object_mut()
             .ok_or("normalized table encoding")?;
         let mut records = BTreeMap::new();
         for (key, record) in entries.iter() {
-            records.insert(key.clone(), stage(store, record)?);
+            records.insert(key.clone(), put(store, &known, record)?);
         }
         entries.clear();
         manifest.tables.insert((*table).into(), records);
@@ -101,15 +133,48 @@ pub fn save(store: &mut impl Store, engine: &Engine) -> Result<(), String> {
         .as_array_mut()
         .ok_or("outbox encoding")?;
     for event in outbox.iter() {
-        manifest.outbox.push(stage(store, event)?);
+        manifest.outbox.push(put(store, &known, event)?);
     }
     outbox.clear();
-    manifest.metadata = stage(store, &value)?;
+    manifest.metadata = put(store, &known, &value)?;
     let root = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
     if root.len() > 1024 * 1024 {
         return Err("manifest capacity; coordination waits".into());
     }
-    store.publish(&root)
+    if let Some(previous) = previous {
+        if serde_json::to_string(previous).map_err(|e| e.to_string())? == root {
+            return Ok(manifest);
+        }
+    }
+    store.publish(&root)?;
+    let now: std::collections::BTreeSet<&str> = manifest.hashes();
+    for gone in known.difference(&now) {
+        store.remove(gone)?;
+    }
+    Ok(manifest)
+}
+/// Saves what changed of `engine` against what storage holds (`stored`, the
+/// persisted form last written and its manifest; none after a start without
+/// it): Engine::persisted_form, then save_changes. `live` are the boxes on a
+/// live socket. Returns what storage holds now.
+pub fn save_engine(
+    store: &mut impl Store,
+    engine: &Engine,
+    stored: Option<&(Engine, Manifest)>,
+    live: &std::collections::BTreeSet<u64>,
+) -> Result<(Engine, Manifest), String> {
+    let mut persisted = engine.clone();
+    persisted.persisted_form(stored.map(|(e, _)| e), live);
+    let manifest = save_changes(store, &persisted, stored.map(|(_, m)| m))?;
+    Ok((persisted, manifest))
+}
+/// The engine and the manifest it was loaded from
+pub fn load_manifest(store: &impl Store) -> Result<Option<(Engine, Manifest)>, String> {
+    let Some(root) = store.root()? else {
+        return Ok(None);
+    };
+    let manifest: Manifest = serde_json::from_str(&root).map_err(|e| e.to_string())?;
+    Ok(load(store)?.map(|e| (e, manifest)))
 }
 pub fn load(store: &impl Store) -> Result<Option<Engine>, String> {
     let Some(root) = store.root()? else {
