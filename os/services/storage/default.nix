@@ -274,6 +274,8 @@ in
           "+${config.commonty.tpm.run} ${lib.getExe bind}"
         ];
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
+        # a thread stuck on a failed disk does not hold up a shutdown for long
+        TimeoutStopSec = "20s";
         User = "commonty-storage";
         Group = "commonty-storage";
         ProtectSystem = "strict";

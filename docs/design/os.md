@@ -55,7 +55,12 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
   the system's and the rest are data disks.
 - A data disk that fails or is pulled out hurts only its own pool: the box
   keeps running and boots without it, the report says which pool is missing,
-  and storage repairs its pieces elsewhere.
+  and storage repairs its pieces elsewhere. Its readers and writers get errors,
+  not a hang (failmode=continue), and storage stops touching it. A pool that
+  lost its disk can never be unmounted or synced, so a box with one stops
+  without touching it: once every service is down, the other filesystems are
+  synced one by one and the box powers off or restarts straight away, within a
+  minute (the `dead-disk` VM test).
 - Space is shared within the system pool, with some reserved so a full pool
   cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.

@@ -84,6 +84,8 @@ let
   };
 in
 {
+  imports = [ ./release.nix ];
+
   options.commonty.disks = {
     system = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
@@ -135,7 +137,14 @@ in
       }
       // lib.genAttrs dataPools (p: pool p {
         # a disk that fails or is gone leaves the box booting without it
-        "enc/data" = fs "/disks/${p}" // { mountOptions = [ "defaults" "nofail" ]; };
+        # (and never holds up a shutdown: its unmount waits at most 15 seconds)
+        "enc/data" = fs "/disks/${p}" // {
+          mountOptions = [
+            "defaults"
+            "nofail"
+            "x-systemd.mount-timeout=15s"
+          ];
+        };
       });
     };
 
@@ -143,6 +152,8 @@ in
     boot.initrd.systemd.enable = true;
     boot.zfs.forceImportRoot = false;
     services.zfs.autoScrub.enable = true;
+
+    commonty.disks.release = dataPools;
 
     systemd.services.commonty-disk-check = {
       description = "Nothing on this box's pools sits outside their encrypted root";

@@ -630,6 +630,8 @@ in
     helpers = [ ./lib/installed.py ];
     script = "data-disks";
   };
+  # a data disk dying under a running box never holds up its shutdown
+  dead-disk = vm "disks" "dead-disk" { };
   data-disks-3 = vm "disks" "data-disks-3" {
     helpers = [ ./lib/installed.py ];
     script = "data-disks";
