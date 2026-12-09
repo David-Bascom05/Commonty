@@ -7,6 +7,7 @@
 
 pub use commonty_git_core::visibility::{self as rule, Head};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 pub trait Order: Send + Sync {
@@ -24,14 +25,29 @@ pub trait Order: Send + Sync {
     }
 }
 
-static ORDER: Mutex<Option<Arc<dyn Order>>> = Mutex::new(None);
+// by the storage owner whose repositories it orders: one process may hold
+// devices of several owners (the app's tests do), and none takes another's
+static ORDER: Mutex<BTreeMap<[u8; 32], Arc<dyn Order>>> = Mutex::new(BTreeMap::new());
 
-pub fn set(o: Option<Arc<dyn Order>>) {
-    *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = o;
+pub fn set(owner: &[u8; 32], o: Option<Arc<dyn Order>>) {
+    let mut m = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    match o {
+        Some(o) => {
+            m.insert(*owner, o);
+        }
+        None => {
+            m.remove(owner);
+        }
+    }
 }
 
-pub fn get() -> Option<Arc<dyn Order>> {
-    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+// every owner's way taken away (the app locked)
+pub fn clear() {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+pub fn get(owner: &[u8; 32]) -> Option<Arc<dyn Order>> {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).get(owner).cloned()
 }
 
 pub const REPO_CONTEXT: &[u8] = b"commonty git repository v1\0";
@@ -47,6 +63,6 @@ pub fn repo_hash(owner: &[u8; 32], repo: &str) -> [u8; 32] {
 }
 
 // The boxes public Git is placed on, as the controller says now
-pub fn placed() -> Option<Vec<String>> {
-    get()?.placed()
+pub fn placed(owner: &[u8; 32]) -> Option<Vec<String>> {
+    get(owner)?.placed()
 }

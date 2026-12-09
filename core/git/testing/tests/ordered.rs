@@ -103,7 +103,7 @@ impl World {
         let mut c = commonty_git_testing::open(&self.p(device)).unwrap();
         c.sync().unwrap();
         let seen = commonty_git::device::Settings::seen(&self.p(device).join("agent-git"), repo);
-        let fresh = commonty_git::repo::Fresh::with(commonty_git::repo::reached_all(&c), seen, commonty_git::order::get());
+        let fresh = commonty_git::repo::Fresh::with(commonty_git::repo::reached_all(&c), seen, commonty_git::order::get(&c.owner()));
         let bare = self.p(device).join("agent-git/repos").join(format!("{repo}.git"));
         commonty_git::repo::repair_public(&mut c, repo, &fresh, &bare).unwrap()
     }
@@ -203,11 +203,12 @@ fn joined_device(w: &World, name: &str, by: &str) {
 #[test]
 fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     let order = Arc::new(MemoryOrder::default());
-    commonty_git::order::set(Some(order.clone()));
     let w = World::new();
     std::fs::create_dir_all(w.p("home")).unwrap();
     first_device(&w, "laptop");
     joined_device(&w, "desktop", "laptop");
+    let owner = commonty_git_testing::open(&w.p("laptop")).unwrap().owner();
+    commonty_git::order::set(&owner, Some(order.clone()));
     let url = "commonty://ann/garden";
 
     // made, and made public, with both boxes there: its records ordered
@@ -295,5 +296,5 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     let waits = w.ask("laptop", Request::GitPublic { repo: "garden".into() }).unwrap_err();
     assert!(waits.contains("users service"), "{waits}");
     order.away.store(false, std::sync::atomic::Ordering::SeqCst);
-    commonty_git::order::set(None);
+    commonty_git::order::set(&owner, None);
 }

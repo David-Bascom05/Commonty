@@ -682,8 +682,8 @@ impl Local {
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
                 // once, from a fresh look with every box answering: every
                 // repository's record ordered (repo::migrate)
-                if fresh && crate::order::get().is_some() && !Settings::read(&self.dir).migrated && repo::reached_all(c) {
-                    let f = Fresh::with(true, 0, crate::order::get());
+                if fresh && crate::order::get(&c.owner()).is_some() && !Settings::read(&self.dir).migrated && repo::reached_all(c) {
+                    let f = Fresh::with(true, 0, crate::order::get(&c.owner()));
                     match repo::migrate(c, &f) {
                         Ok(()) => {
                             let mut s = Settings::read(&self.dir);
@@ -701,7 +701,7 @@ impl Local {
                 let card = self.mirror(c, &repo)?.0;
                 // a box that was away when it was pushed catches up now
                 if card.public {
-                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get());
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get(&c.owner()));
                     match repo::repair_public(c, &repo, &fresh, &self.bare(&repo)) {
                         Ok(0) => {}
                         Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),

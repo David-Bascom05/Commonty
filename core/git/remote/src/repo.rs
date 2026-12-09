@@ -313,7 +313,7 @@ impl Fresh {
                 false
             }
         };
-        Fresh::with(synced, seen_meta, crate::order::get())
+        Fresh::with(synced, seen_meta, crate::order::get(&c.owner()))
     }
 
     pub fn with(synced: bool, seen_meta: u64, order: Option<std::sync::Arc<dyn crate::order::Order>>) -> Fresh {
@@ -550,7 +550,7 @@ pub fn migrate(c: &mut dyn Storage, fresh: &Fresh) -> Result<(), String> {
     if !fresh.whole(c) {
         return Err(EVERY_BOX.into());
     }
-    let Some(o) = crate::order::get() else { return Ok(()) };
+    let Some(o) = crate::order::get(&c.owner()) else { return Ok(()) };
     for m in list(c) {
         let repo = crate::order::repo_hash(&m.owner, &m.repo);
         if o.current(&repo)?.0.is_none() {

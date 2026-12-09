@@ -245,6 +245,8 @@ pub struct Public {
     pub names: Vec<String>,
     // every box this device knows, reached now or not
     pub known: Vec<String>,
+    // whose space it is, for where the controller places public Git
+    pub owner: Option<[u8; 32]>,
 }
 
 fn hash_hex(b: &[u8]) -> String {
@@ -276,13 +278,14 @@ impl Public {
             missed: 0,
             names: Vec::new(),
             known: Vec::new(),
+            owner: None,
         }
     }
 
     // files under another base in the device's own space: a member's batches
     // for someone else's public repository (talk.rs)
     pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
-        Public { stores, base: base.to_string(), missed: 0, names: Vec::new(), known: Vec::new() }
+        Public { stores, base: base.to_string(), missed: 0, names: Vec::new(), known: Vec::new(), owner: None }
     }
 
     // "git/pub/<repo>/", where its files are in an owner's space
@@ -298,13 +301,14 @@ impl Public {
         let mut p = Public::new(stores, repo);
         p.names = names;
         p.known = c.boxes().iter().map(|b| b.name.clone()).collect();
+        p.owner = Some(c.owner());
         p
     }
 
     // a write reached a box that serves the site, or, when the controller
     // cannot say which do, any box
     fn took(&self, ok: &[bool]) -> bool {
-        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, &self.known, crate::order::placed().as_deref()) } else { None };
+        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, &self.known, self.owner.and_then(|o| crate::order::placed(&o)).as_deref()) } else { None };
         match &placed {
             Some(placed) => ok.iter().zip(placed).any(|(o, p)| *o && *p),
             None => ok.iter().any(|o| *o),

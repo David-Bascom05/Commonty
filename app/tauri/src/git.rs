@@ -221,8 +221,8 @@ impl Device {
     /// takes it away again)
     pub(crate) fn order_git(&self) {
         let (Ok(users), Ok(account)) = (self.users(), self.account_key()) else { return };
-        let Ok(device) = self.with_client(|c| Ok(c.device_key())) else { return };
-        commonty_git::order::set(Some(std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() })));
+        let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
+        commonty_git::order::set(&owner, Some(std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() })));
     }
 }
 
