@@ -97,6 +97,11 @@ mkdir -p /run/commonty
 # boots with that, and this runs again
 for ((i = ${#pools[@]} - 1; i >= 0; i--)); do
   pool=${pools[i]}
+  # a data disk that failed or is gone: storage repairs its pieces elsewhere
+  if [ "$i" != 0 ] && ! zpool list "$pool" >/dev/null 2>&1; then
+    say "$pool is not here: left as it was"
+    continue
+  fi
   write_pool_key "$key" "$pool" "/run/commonty/$pool.new"
   # stopped here before: this pool is under the new key and shut
   if [ "$(zfs get -H -o value keystatus "$pool/enc")" != available ]; then

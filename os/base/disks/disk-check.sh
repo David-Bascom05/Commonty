@@ -2,6 +2,11 @@
 # under <pool>/enc and encrypted
 bad=0
 for pool in "$@"; do
+  # a data disk that failed or is gone is the report's to say (os/base/alerts)
+  if ! zpool list "$pool" >/dev/null 2>&1; then
+    echo "$pool is not here"
+    continue
+  fi
   list=$(zfs list -H -r -o name,encryption,mountpoint "$pool")
   while IFS=$'\t' read -r name encryption mountpoint; do
     case $name in
