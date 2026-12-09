@@ -130,7 +130,7 @@ const MOST_HEAD: u64 = 32 << 20;
 pub const MOST_READ: u64 = 4 << 20;
 pub fn head_len(total: u64, duration_ms: u64) -> u64 {
     let seconds = if duration_ms == 0 { MOST_HEAD } else { u64::try_from(u128::from(total) * u128::from(OPENING_MS) / u128::from(duration_ms)).unwrap_or(u64::MAX) };
-    seconds.saturating_add(512 << 10).max(1 << 20).min(MOST_HEAD).min(total)
+    seconds.saturating_add(512 << 10).clamp(1 << 20, MOST_HEAD).min(total)
 }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
