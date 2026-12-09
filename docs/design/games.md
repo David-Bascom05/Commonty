@@ -348,5 +348,25 @@ Built:
   pack left to the game's egg); every file fetched only over https from
   the sources' own hosts, capped in size, and checked against the sha512
   Modrinth lists. Tested on recorded answers.
+- The runner in the VM image (`core/games/runner`,
+  `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
+  install script once (again only with "update on start"), with `apt`,
+  `chown` and `sudo` stubbed and SteamCMD inside steam-run; the egg's config
+  files rewritten (properties, ini, json, yaml, xml, plain); the startup
+  line run as the `container` user in `/home/container`, ready at the egg's
+  line or the port bound; three tries, then failed with why; Windows
+  servers under Wine with a virtual display; the egg's stop, then a minute,
+  then terminate; whatever the game left running goes with it. The live console (numbered lines, the log turned over at
+  8 MiB), commands down the console or over RCON on the VM's loopback,
+  players read from the game's list, kick, ban, say and the whitelist with
+  checked names, saves after the game's own save command (every 15 minutes,
+  and on asking), rolling back to a save, mods put in, switched and
+  removed, auto-stop when empty. Every file the runner touches in the
+  server's folder goes through a confined directory handle (cap-std): no
+  write or read escapes it by `..`, an absolute path or a planted link, and
+  archives are checked entry by entry before anything is written. The host
+  speaks to it on a socket, one JSON request a line.
+- Checks `games-guest` (the image evaluates) and `games-vm` (the runner in
+  a NixOS VM installs, configures, runs, saves and stops a stand-in game).
 
 Not yet: everything else.
