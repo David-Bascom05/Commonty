@@ -1,0 +1,87 @@
+# Every box evaluates: each fleet/boxes/<name>.json's system, its toplevel's
+# derivation instantiated and nothing built (a fleet.json block no option
+# takes, a module that does not evaluate). Runs when a Nix file, the fleet or
+# the os changed (.github/changes.py); "required" reports for the whole run
+name: os
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its older run. Merges to main and
+# dispatches each keep their own run to the end
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      boxes: ${{ steps.changes.outputs.boxes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+
+  required:
+    if: always()
+    needs: [changes, boxes]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes, boxes: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success|skipped) ;; *) exit 1 ;; esac
+          done
+
+  boxes:
+    needs: changes
+    if: needs.changes.outputs.boxes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Each box's toplevel, instantiated
+        shell: bash
+        run: |
+          set -euo pipefail
+          # in a 12 GB scope: an evaluation that grows past it fails here
+          # instead of taking the runner down
+          capped() {
+            sudo systemd-run --scope -q -p MemoryMax=12G -p MemorySwapMax=0 \
+              --uid="$(id -u)" --gid="$(id -g)" -E HOME="$HOME" -E PATH="$PATH" -- "$@"
+          }
+          nix=$(command -v nix)
+          # all boxes in one evaluation, sharing nixpkgs; on an error each
+          # box alone, to name the ones that fail
+          if capped "$nix" eval --json .#nixosConfigurations \
+              --apply 'cs: builtins.mapAttrs (_: c: c.config.system.build.toplevel.drvPath) cs'; then
+            exit 0
+          fi
+          failed=0
+          for box in $(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]'); do
+            if ! capped "$nix" eval --raw ".#nixosConfigurations.$box.config.system.build.toplevel.drvPath"; then
+              echo "::error::$box does not evaluate"
+              failed=1
+            fi
+          done
+          [ "$failed" = 1 ] || echo "::error::the boxes did not evaluate together"
+          exit 1
