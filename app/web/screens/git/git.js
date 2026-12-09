@@ -201,6 +201,18 @@ function linkBtn(href, label, iconName, cls = "") {
   return link(href, { className: `gbtn ${cls}` }, iconName ? icon(iconName, 16) : null, el("span", { text: label }));
 }
 
+// a shown popup moved sideways, where it would run past the window's edge
+function keepInView(panel) {
+  panel.style.left = panel.style.right = "";
+  const r = panel.getBoundingClientRect();
+  const from = panel.offsetParent?.getBoundingClientRect().left ?? 0;
+  const edge = document.documentElement.clientWidth - 8;
+  if (r.left < 8) { panel.style.left = `${8 - from}px`; panel.style.right = "auto"; }
+  else if (r.right > edge) { panel.style.left = `${edge - r.width - from}px`; panel.style.right = "auto"; }
+}
+
+addEventListener("resize", () => { for (const p of document.querySelectorAll(".pop-wrap .pop:not([hidden])")) keepInView(p); });
+
 // a popup under a button: opens and closes with it, closes on a click
 // outside or Escape
 function popup(button, panel) {
@@ -210,6 +222,7 @@ function popup(button, panel) {
   const open = () => {
     for (const other of document.querySelectorAll(".pop-wrap .pop:not([hidden])")) other.dispatchEvent(new Event("close"));
     panel.hidden = false;
+    keepInView(panel);
     button.ariaExpanded = "true";
     wrap.dispatchEvent(new Event("open"));
     panel.querySelector("input, a, button")?.focus();
@@ -250,7 +263,7 @@ export function render(href, host) {
 
 function repoRow(r, showOwner) {
   return el("div", { className: "repo-row" },
-    el("div", { className: "top" }, link(to.repo(r.owner, r.name), { className: "rname", text: showOwner ? `${r.owner}/${r.name}` : r.name }), vis(r.public)),
+    el("div", { className: "top" }, link(to.repo(r.owner, r.name), { className: "rname", text: showOwner ? `${r.owner}/${r.name}` : r.name, title: showOwner ? `${r.owner}/${r.name}` : r.name }), vis(r.public)),
     r.description ? el("p", { text: r.description }) : null,
     el("div", { className: "meta" }, lang(r.language), r.updated ? el("span", { text: `Updated ${ago(r.updated)}` }) : null));
 }
@@ -291,7 +304,7 @@ function home(p, host, root) {
     members.replaceChildren(...(theirs.length ? theirs.map((r) => link(to.repo(r.owner, r.name), { className: "member-row" },
       avatar(r.owner, 28),
       el("span", { className: "what" },
-        el("span", { className: "rname", text: `${r.owner}/${r.name}` }),
+        el("span", { className: "rname", text: `${r.owner}/${r.name}`, title: `${r.owner}/${r.name}` }),
         r.description ? el("span", { className: "desc", text: r.description }) : null,
         el("span", { className: "meta" }, lang(r.language), el("span", { text: ago(r.updated) })))))
       : [nothing("No public repositories from members yet")]));
@@ -379,9 +392,9 @@ function marked(text, ranges) {
 function codeHit(h) {
   return el("div", { className: "card code-hit" },
     el("div", { className: "hit-head" }, avatar(h.owner, 20),
-      link(to.repo(h.owner, h.repo), { className: "rname", text: `${h.owner}/${h.repo}` }),
+      link(to.repo(h.owner, h.repo), { className: "rname", text: `${h.owner}/${h.repo}`, title: `${h.owner}/${h.repo}` }),
       el("span", { className: "slash", text: "/" }),
-      link(to.blob(h.owner, h.repo, h.ref, h.path), { className: "path", text: h.path })),
+      link(to.blob(h.owner, h.repo, h.ref, h.path), { className: "path", text: h.path, title: h.path })),
     el("div", { className: "hit-lines" }, (h.lines ?? []).map((l) => el("div", { className: "hl" },
       el("span", { className: "n", text: String(l.number) }), el("span", { className: "t" }, ...marked(l.text, l.ranges))))));
 }
@@ -522,7 +535,7 @@ function branchPicker(p, host, repo, ref, target) {
     const q = input.value.trim().toLowerCase();
     const shown = names.filter((n) => n.toLowerCase().includes(q));
     list.replaceChildren(...(shown.length ? shown.map((n) => link(target(n), { className: "item", role: "menuitemradio", ariaChecked: String(n === ref) },
-      el("span", { className: "tick" }, n === ref ? icon("check", 14) : null), el("span", { className: "bn", text: n })))
+      el("span", { className: "tick" }, n === ref ? icon("check", 14) : null), el("span", { className: "bn", text: n, title: n })))
       : [el("span", { className: "none", text: "No branch matches" })]));
   };
   const wrap = popup(button, panel);
@@ -548,7 +561,7 @@ function cloneBox(p, host, repo) {
   if (repo.public) ways.push(["HTTPS", https]);
   const panel = el("div", { className: "pop clone-pop", role: "dialog", ariaLabel: "Clone" }, el("b", { text: "Clone" }),
     ...ways.map(([label, url]) => el("div", { className: "way" }, el("span", { className: "wl", text: label }),
-      el("div", { className: "url" }, el("span", { className: "u", text: url }), copyButton(url, `Copy ${label} address`)))));
+      el("div", { className: "url" }, el("span", { className: "u", text: url, title: url }), copyButton(url, `Copy ${label} address`)))));
   return popup(button, panel);
 }
 
@@ -586,7 +599,7 @@ function notifications(p, host, root) {
       el("span", { className: `st ${i.what === "merged" ? "st-merged" : "st-open"}` }, icon(i.pull ? (i.what === "merged" ? "merge" : "pull") : "issue", 18)),
       el("span", { className: "what" },
         el("span", { className: "head" }, el("b", { text: i.by }), ` ${i.what} `, el("span", { className: "ttl", text: i.title }), el("span", { className: "num", text: ` #${i.number}` })),
-        i.text ? el("span", { className: "snip", text: i.text }) : null,
+        i.text ? el("span", { className: "snip", text: i.text, title: i.text }) : null,
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
       : [nothing("Nothing yet")]));
@@ -633,7 +646,7 @@ function lastBar(p, c, extra) {
   if (!c) return el("div", { className: "last-bar" }, el("span", { className: "cmsg", text: "No commits yet" }));
   return el("div", { className: "last-bar" }, avatar(c.author?.name ?? "?", 24),
     el("span", { className: "who", text: c.author?.name ?? "" }),
-    link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }),
+    link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary, title: c.summary }),
     el("span", { className: "id", text: short(c.id) }),
     el("span", { className: "when", text: ago(c.committer?.time ?? c.author?.time) }),
     extra);
@@ -645,7 +658,7 @@ function code(p, host, root) {
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
     if (path) tools.append(crumbs(p, ref, path));
     else tools.append(link(to.branches(p.owner, p.repo), { className: "count-link" }, icon("branch", 15), el("span", { text: plural(repo.branches ?? 0, "branch", "branches") })));
-    tools.append(el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo));
+    tools.append(...[el("span", { className: "grow" }), goToFile(p, host, ref), watchBox(p, host), forkBox(p, host, repo), cloneBox(p, host, repo)].filter(Boolean));
     const files = el("div", { className: "card tree-card" }, loading());
     const readme = el("div");
     main.append(tools, files, readme);
@@ -659,7 +672,7 @@ function code(p, host, root) {
         lasts.set(e.name, [msg, when]);
         const target = e.kind === "dir" ? to.tree(p.owner, p.repo, p.ref, e.path) : to.blob(p.owner, p.repo, p.ref, e.path);
         return el("div", { className: "frow" },
-          link(target, { className: "fname" }, icon(e.kind === "dir" ? "folder" : "file", 16), el("span", { text: e.name })),
+          link(target, { className: "fname" }, icon(e.kind === "dir" ? "folder" : "file", 16), el("span", { text: e.name, title: e.name })),
           msg, when);
       });
       if (path) {
@@ -672,7 +685,7 @@ function code(p, host, root) {
         for (const [name, [msg, when]] of lasts) {
           const c = last?.[name];
           if (!c) continue;
-          msg.replaceWith(link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }));
+          msg.replaceWith(link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary, title: c.summary }));
           when.textContent = ago(c.committer?.time ?? c.author?.time);
         }
       }).catch(() => {});
@@ -731,6 +744,7 @@ function goToFile(p, host, ref) {
     const q = input.value.trim().toLowerCase();
     panel.hidden = !q;
     if (!q) return;
+    keepInView(panel);
     if (!all) {
       list.replaceChildren(el("span", { className: "none", text: "Loading…" }));
       all = host.data.paths(p.owner, p.repo, ref).catch(() => []);
@@ -738,7 +752,7 @@ function goToFile(p, host, ref) {
     all.then((paths) => {
       if (input.value.trim().toLowerCase() !== q) return;
       const hits = paths.filter((x) => x.toLowerCase().includes(q)).slice(0, 12);
-      list.replaceChildren(...(hits.length ? hits.map((x) => link(to.blob(p.owner, p.repo, p.ref, x), { className: "item", role: "option" }, icon("file", 14), el("span", { className: "bn", text: x })))
+      list.replaceChildren(...(hits.length ? hits.map((x) => link(to.blob(p.owner, p.repo, p.ref, x), { className: "item", role: "option" }, icon("file", 14), el("span", { className: "bn", text: x, title: x })))
         : [el("span", { className: "none", text: "No file matches" })]));
     });
   };
@@ -830,7 +844,7 @@ function commits(p, host, root) {
         el("h2", {}, icon("commit", 16), d),
         el("div", { className: "card" }, cs.map((c) => el("div", { className: "crow" },
           el("div", { className: "what" },
-            link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary }),
+            link(to.commit(p.owner, p.repo, c.id), { className: "cmsg", text: c.summary, title: c.summary }),
             el("span", { className: "by" }, avatar(c.author?.name ?? "?", 18), el("b", { text: c.author?.name ?? "" }), el("span", { text: ago(c.committer?.time ?? c.author?.time) }))),
           link(to.commit(p.owner, p.repo, c.id), { className: "id", text: short(c.id) }),
           copyButton(c.id, "Copy commit id"),
@@ -906,7 +920,7 @@ function branches(p, host, root) {
           el("span", { className: "bname" }, link(to.tree(p.owner, p.repo, b.name, ""), { className: "mono", text: b.name }),
             isDefault ? el("c-badge", { text: "Default", tone: "blue" }) : null,
             b.conflictOf ? el("c-badge", { text: `Conflict with ${b.conflictOf}`, tone: "amber" }) : null),
-          b.commit ? link(to.commit(p.owner, p.repo, b.commit.id), { className: "cmsg", text: b.commit.summary }) : el("span"),
+          b.commit ? link(to.commit(p.owner, p.repo, b.commit.id), { className: "cmsg", text: b.commit.summary, title: b.commit.summary }) : el("span"),
           el("span", { className: "when", text: ago(b.commit?.committer?.time ?? b.commit?.author?.time) }),
           end);
       }) : [nothing(all.length ? "No branch matches" : "No branches yet")]));
@@ -976,7 +990,7 @@ function actions(p, host, root) {
           : el("span", { className: "out", text: `${o.name} · ${size(o.size)}` })));
       return el("div", { className: "rrow" },
         el("div", { className: "what" },
-          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow })),
+          el("span", { className: "head" }, el("c-badge", { text: word, tone }), el("b", { text: run.job }), el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
           el("span", { className: "by" }, run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null,
             el("span", { text: ago(run.started) }), took ? el("span", { text: took }) : null),
           outs.length ? el("div", { className: "outs" }, ...outs) : null),

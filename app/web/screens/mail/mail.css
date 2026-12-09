@@ -16,7 +16,7 @@
 .tip:hover::after, .tip:focus-within::after { content: attr(data-tip); position: absolute; top: 42px; right: 0; width: 260px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--navy); color: #fff; font: 500 13px/1.4 var(--sans); z-index: 5; white-space: normal; }
 
 .mail-body { flex: 1; min-height: 0; display: flex; }
-.folders { flex-shrink: 0; width: 200px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.folders { flex-shrink: 0; width: 224px; padding: 12px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .folders.closed { display: none; }
 .folder { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; font: 500 15px var(--sans); color: var(--ink); cursor: pointer; text-align: left; width: 100%; }
 .folder:hover { background: #E9EDF2; }
@@ -59,6 +59,7 @@
 
 .reader { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--paper); min-height: 0; }
 .reader-in { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 40px; display: flex; flex-direction: column; gap: 18px; }
+.reader-in > * { flex-shrink: 0; }
 .reader h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .sender { display: flex; align-items: center; gap: 12px; }
 .sender .avatar { width: 40px; height: 40px; background: var(--navy-2); font-size: 15px; }
@@ -68,7 +69,7 @@
 .sender .time { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .files { display: flex; flex-wrap: wrap; gap: 10px; }
-.file-chip { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
+.file-chip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: var(--r); font-size: 14px; max-width: 100%; }
 .file-chip .icon { width: 16px; height: 16px; }
 .file-chip .fname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .file-chip .fsize { color: var(--ink-3); white-space: nowrap; }
@@ -121,6 +122,12 @@
 .addr-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
 .addr-row .addr { flex: 1; min-width: 0; font: 600 15px var(--mono); color: var(--navy); overflow-wrap: anywhere; }
 .addresses .problem { margin: 0 20px 16px; width: auto; }
+
+/* a small window: the list and the message get the room */
+@media (max-width: 1000px) {
+  .list { width: 260px; }
+  .reader-in { padding: 24px; }
+}
 
 @media (max-width: 720px) {
   .cmdbar { display: none; }

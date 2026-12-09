@@ -41,7 +41,7 @@ run_case() {
     fi
     grep -q 'refused' "$ui_logs/$mode-refused.log"
   fi
-  if ! "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24" \
+  if ! "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1; then
     cat "$ui_logs/$mode.log" >&2; return 1
   fi

@@ -967,17 +967,37 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
-// the window at `w`×`h`, then the page's layout check (walk_layout.js) once
-// it has that width, waited for as a step is
+// the window at `w`×`h`, then, once the page has that width and has had a
+// moment to lay itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
-    *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
-    let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
-    if !step_seen(&format!("{step}@{size}"), STEP_MOST) {
-        eprintln!("walk: {step} at {size} not reported: the page stopped answering");
+    let ask = |look: bool| {
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let start = std::time::Instant::now();
+        let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+        while seen.is_none() && start.elapsed() < STEP_MOST {
+            seen = STEP.1.wait_timeout(seen, STEP_MOST).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        seen.clone().unwrap_or_default()
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let said = ask(false);
+        if said.contains(":done:") {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            eprintln!("walk: {step}: the window never became {size} ({said})");
+            let _ = win.eval(format!("window.__errors.push('walk: {step}: the window never became {size} ({said})')"));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
     if look {
+        std::thread::sleep(Duration::from_millis(150));
+        ask(true);
         shot(&format!("{step}@{size}"));
     }
 }
