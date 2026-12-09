@@ -507,3 +507,26 @@ its look is chosen.
   lists `.commonty/`.
 - Nothing runs on its own yet that turning an app off could stop: Games,
   Computers and Sites report theirs once they are built.
+
+## Handoff, 2026-12-09 (Git home, Home arranging, idle, ordered push)
+
+- Shipped in app 0.10 (published, Android included): instant Git home,
+  Settings' fleet sections, idle without polling, change-aware storage sync,
+  Home arranging. Ordered public push merged (#131), ships in 0.11.
+- #141 (status read from memory: passkey availability asked once, account.json
+  and set-up kept in memory; test `the_status_is_read_from_memory_under_load`)
+  is green everywhere but macos-15-intel, where the app's lib test binary dies
+  with SIGILL right after "running 58 tests", twice. Not passkeys (macOS has no
+  native passkey). Bisect: branch `status-bisect` is #141 without the new
+  test, dispatched on app.yml; if its Intel job passes, the new test (disk-busy
+  thread writing 1 MB files with sync_all beside after_unlock) is the trigger;
+  if not, it is the caching or main's new crates. Next: run the app lib tests
+  with `--test-threads=1` and RUST_BACKTRACE=1 on macos-15-intel.
+- HomeDrag flake (>50 ms once in ~13 walks): branch `home-drag-layout`,
+  arrange.js reads each tile's layout box only at a drag's start and after the
+  order changes (offsetLeft/Top), never per pointer move; the walk's HomeDrag
+  step now times ten round trips and holds the slowest under 50 ms. Being
+  walked three times beside four busy CPU loops
+  (scratchpad walkload.sh); if green, open the PR and merge.
+- Local walk: `bash .../scratchpad/sub3/walk.sh` (photos-open devenv, wrapped
+  xvfb-run, nix dbus config, appindicator in LD_LIBRARY_PATH).
