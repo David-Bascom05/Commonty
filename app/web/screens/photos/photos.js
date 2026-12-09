@@ -499,8 +499,28 @@ export const photoSettings = {
       try { await invoke("photos", { action: { do: "trashDays", days: Number(days.value) } }); toast("Saved"); } catch (e) { fail(e); }
     } }, ...[7, 30, 90, 365].map((d) => el("option", { value: d, text: d === 365 ? "1 year" : `${d} days`, selected: d === 30 })));
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
+    // this computer's watched folders (photos_backup.rs)
+    const folders = el("div", { className: "ph-folders" });
+    const state = el("p", { className: "ph-status" });
+    let polling = 0;
+    const show = (b) => {
+      folders.replaceChildren(...(b.folders.length ? b.folders.map((f) => el("div", { className: "ph-line" }, el("span", { text: f.name }),
+        el("button", { type: "button", className: "ph-btn", text: "Stop", ariaLabel: `Stop backing up ${f.name}`, onclick: () => ask("backupRemove", { at: f.at }) })))
+        : [el("p", { className: "ph-status", text: "No folders yet" })]));
+      state.textContent = b.running ? `Backing up: ${b.done.toLocaleString()} of ${b.total.toLocaleString()}`
+        : b.last ? `Last looked ${when(b.last)}, ${b.lastSent.toLocaleString()} new${b.failed.length ? `, ${b.failed.length} not sent` : ""}` : "";
+      clearTimeout(polling);
+      if (b.running) polling = setTimeout(() => ask("backupView"), 1000);
+    };
+    const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
+    ready().then(() => ask("backupView"));
+    photoSettings.leave = () => clearTimeout(polling);
     return el("div", { className: "ph-page" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
+      card("Backup from this computer", folders, state,
+        el("div", { className: "ph-tools" },
+          el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
+          el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") }))),
       card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
         el("p", { text: "Photos in Trash count against your storage until they leave it." })),
       card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." }))));

@@ -100,7 +100,10 @@ Version one backs up from Android and from computers. iPhone comes later.
   while charging and on Wi-Fi by default (both settings). Which folders are
   backed up is chosen per folder; the camera is on by default.
 - Computers: watched folders (a camera import folder, a phone plugged in),
-  chosen in Photos' settings.
+  chosen in Photos' settings, looked through after each unlock and every
+  five minutes while unlocked. A file still being written (changed in the
+  last minute) waits; a file touched but with the same bytes is not sent
+  again (`app/tauri/src/photos_backup.rs`).
 - Backup goes one way. Deleting a photo on the phone never deletes it from
   Commonty.
 - "Free up space" removes the phone's copies of photos already stored on at

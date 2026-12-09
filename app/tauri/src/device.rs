@@ -357,6 +357,8 @@ impl Device {
         }
         // Photos' weekly freeing pass, with storage just taken (photos.rs)
         self.photos_weekly();
+        // Photos: new files in the watched folders go up (photos_backup.rs)
+        self.photos_backup_pass(now() as i64);
     }
 
     /// Work on the network with the client, without holding the state while

@@ -619,3 +619,53 @@ fn photos_import_ente_with_its_key_and_takeout() {
     laptop.lock(Why::Asked);
     assert!(laptop.photos_import_plan("takeout", None).is_err());
 }
+
+// Backup from this computer: new photos in a watched folder go up once; a
+// touched file with the same bytes is not sent again; a changed one is; a
+// file still being written waits; a deleted one stays in Photos
+#[test]
+fn photos_backup_sends_new_files_once_and_one_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
+    ask(serde_json::json!({ "do": "session" }));
+    let count = || ask(serde_json::json!({ "do": "summary" })).as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+    let cam = tempfile::tempdir().unwrap();
+    std::fs::write(cam.path().join("IMG_1.JPG"), b"one").unwrap();
+    std::fs::write(cam.path().join("notes.txt"), b"not a photo").unwrap();
+    laptop.photos_backup_add(vec![cam.path().to_path_buf()]).unwrap();
+    let later = crate::device::now() as i64 + 3600;
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 1);
+    assert_eq!(laptop.photos_backup_view().unwrap()["lastSent"], 1);
+    // nothing new: nothing sent; touched, same bytes: not sent again
+    laptop.photos_backup_pass(later);
+    let f = std::fs::File::options().write(true).open(cam.path().join("IMG_1.JPG")).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 1);
+    // changed, and a new one: both go up; one still being written waits
+    std::fs::write(cam.path().join("IMG_1.JPG"), b"one, edited").unwrap();
+    std::fs::write(cam.path().join("IMG_2.JPG"), b"two").unwrap();
+    laptop.photos_backup_pass(crate::device::now() as i64 + 10);
+    assert_eq!(count(), 1, "files changed a moment ago wait");
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 3);
+    // one way: deleting here deletes nothing there
+    std::fs::remove_file(cam.path().join("IMG_2.JPG")).unwrap();
+    laptop.photos_backup_pass(later);
+    assert_eq!(count(), 3);
+    assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
+}
