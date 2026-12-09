@@ -599,6 +599,14 @@ every message carrying an honest key was signed by it.
   `demoted_cannot_write` (a guest's signatures stop counting as writes at once),
   `guest_writes_refused`, `role_change_keeps_epoch` (no read-key change for a demotion;
   `left_cannot_open` covers leaving).
+- Guests (`Accounts/Guests.lean`; games.md, Guests): a guest's step keeps the things, the
+  invites and the chip-ins (`guest_step_keeps_things`, `guest_invites_nobody`,
+  `guest_chips_in_nothing`) and grants only itself (`guest_grants_only_itself`); accepting needs
+  the link's secret and the record alone changes nothing (`accept_needs_secret`,
+  `record_alone_not_enough`); a revoke is immediate and the guest stays out until they take a
+  new link (`revoke_is_immediate`, `revoked_stays_out`); every grant was made by a member to a
+  non-member (`granted_kept`). `commonty-accounts-guests`'s property test holds the same on the
+  code.
 - The order of an access record (`Accounts/Order.lean`): the users Worker signs each change's
   place, and devices and boxes take a history only with those signatures, what they kept
   winning at its own indexes. With a Worker that signs one change per index, any two

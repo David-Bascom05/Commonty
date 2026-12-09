@@ -337,6 +337,15 @@ import Photos
 #print axioms Storage.Room.run_bounded
 #print axioms Storage.Room.root_resets
 #print axioms Storage.Room.device_refused_at_run
+#print axioms Accounts.Guests.guest_step_keeps_things
+#print axioms Accounts.Guests.guest_invites_nobody
+#print axioms Accounts.Guests.guest_chips_in_nothing
+#print axioms Accounts.Guests.guest_grants_only_itself
+#print axioms Accounts.Guests.accept_needs_secret
+#print axioms Accounts.Guests.record_alone_not_enough
+#print axioms Accounts.Guests.revoke_is_immediate
+#print axioms Accounts.Guests.revoked_stays_out
+#print axioms Accounts.Guests.granted_kept
 #print axioms Accounts.Removals.gone_only_by_completion
 #print axioms Accounts.Removals.one_device_silences_none
 #print axioms Accounts.Removals.device_completion_waits

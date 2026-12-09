@@ -1138,6 +1138,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-accounts-guests"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "proptest",
+]
+
+[[package]]
 name = "commonty-accounts-keys"
 version = "0.1.0"
 dependencies = [
