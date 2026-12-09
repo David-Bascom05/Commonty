@@ -118,7 +118,7 @@ function drawFolders() {
   const f = screen.folders;
   f.classList.toggle("closed", !view.pane);
   const item = (label, name, on, onclick, n, cls = "") => el("button", { type: "button", className: `folder ${cls}${on ? " on" : ""}`, onclick },
-    icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label }), n ? el("span", { className: "n", text: String(n) }) : null);
+    icon(name, cls.includes("small") ? 16 : undefined), el("span", { className: "name", text: label, title: label }), n ? el("span", { className: "n", text: String(n) }) : null);
   const plain = !view.to && !view.label;
   f.replaceChildren(
     item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
@@ -161,9 +161,9 @@ function drawList() {
     const today = isToday(e.received) ? "Today" : "Earlier";
     if (today !== day) { day = today; rows.push(el("span", { className: "day", text: today })); }
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
-      el("span", { className: "top" }, el("span", { className: "who", text: who(e) }),
+      el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
-      el("span", { className: "subj", text: e.subject || "(no subject)" }));
+      el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }));
     row.dataset.id = e.id;
     rows.push(row);
   }

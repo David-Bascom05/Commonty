@@ -14,7 +14,7 @@ class SideNav extends Kit {
         this.active = t.key;
         this.dispatchEvent(new CustomEvent("change", { detail: t.key }));
       },
-    }, t.icon ? icon(t.icon) : null, el("span", { className: "label", text: t.label }), icon("back", 16)));
+    }, t.icon ? icon(t.icon) : null, el("span", { className: "label", text: t.label, title: t.label }), icon("back", 16)));
     if (items.length && !items.some((b) => b.tabIndex === 0)) items[0].tabIndex = 0;
     this.items = items;
     this.append(...items);

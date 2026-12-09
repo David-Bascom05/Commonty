@@ -5,7 +5,7 @@
 .home-page .big-search { display: flex; align-items: center; gap: 14px; width: 620px; max-width: 100%; height: 56px; padding: 0 20px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); color: var(--ink-3); box-shadow: 0 1px 2px rgba(22, 48, 79, .05), 0 10px 28px rgba(22, 48, 79, .08); }
 .home-page .big-search .icon { width: 20px; height: 20px; }
 .home-page .big-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 17px var(--sans); color: var(--ink); }
-.home-page .apps { display: flex; gap: 28px; margin-top: 16px; }
+.home-page .apps { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px 28px; margin-top: 16px; max-width: 100%; }
 .home-page .app { touch-action: manipulation; -webkit-user-select: none; user-select: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; border: 0; border-radius: 20px; background: none; color: var(--ink); font: 600 15px var(--sans); cursor: pointer; transition: transform .18s ease-out, box-shadow .18s ease-out; }
 .home-page .app:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(22, 48, 79, .14); }
 .home-page .apps.arranging .app { cursor: grabbing; }
@@ -37,7 +37,7 @@
   .home-page h1 { font-size: 28px; }
   .home-page .big-search { height: 52px; border-radius: var(--r-lg); padding: 0 16px; }
   .home-page .big-search input { font-size: 16px; }
-  .home-page .apps { gap: 32px; margin-top: 8px; }
+  .home-page .apps { gap: 20px 14px; margin-top: 8px; }
   .home-page .app { padding: 0; font-size: 14px; gap: 10px; }
   .home-page .tile { width: 76px; height: 76px; border-radius: 22px; }
   .results { padding: 20px 16px; }

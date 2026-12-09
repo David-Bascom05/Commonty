@@ -55,8 +55,8 @@ fn begin() {
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
         // never wrong; only a walk that stopped altogether ends here
-        std::thread::sleep(Duration::from_secs(1200));
-        eprintln!("walk: no verdict within twenty minutes");
+        std::thread::sleep(Duration::from_secs(2400));
+        eprintln!("walk: no verdict within forty minutes");
         std::process::exit(1);
     });
 }
@@ -793,6 +793,9 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 }
 
 // small page helpers the steps use: click by text or selector, type, and the world changed
+// the page's layout check (walk_layout.js)
+const LAYOUT: &str = include_str!("walk_layout.js");
+
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
@@ -1027,6 +1030,46 @@ fn total() -> usize {
     return desktop_all().len() + phone_all().len();
 }
 
+// the window sizes every desktop screen is looked at in, beside the walk's
+// own: a big screen, smaller laptops, a window made narrow, a phone
+#[cfg(not(target_os = "android"))]
+const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
+
+// the window at `w`×`h`, then, once the page has that width and has had a
+// moment to lay itself out again, its layout check (walk_layout.js)
+fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
+    let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
+    let size = format!("{w}x{h}");
+    let ask = |look: bool| {
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let start = std::time::Instant::now();
+        let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+        while seen.is_none() && start.elapsed() < STEP_MOST {
+            seen = STEP.1.wait_timeout(seen, STEP_MOST).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        seen.clone().unwrap_or_default()
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let said = ask(false);
+        if said.contains(":done:") {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            eprintln!("walk: {step}: the window never became {size} ({said})");
+            let _ = win.eval(format!("window.__errors.push('walk: {step}: the window never became {size} ({said})')"));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if look {
+        std::thread::sleep(Duration::from_millis(150));
+        ask(true);
+        shot(&format!("{step}@{size}"));
+    }
+}
+
 fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
@@ -1072,11 +1115,13 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
-             {HELPERS}"
+             {HELPERS}{LAYOUT}"
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
-        let walk = |steps: Vec<Step>| {
+        // after each step: at desktop size, the screen at every size and
+        // back; at phone width, as it is
+        let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
             for st in steps {
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
@@ -1102,6 +1147,12 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
+                for &(sw, sh) in sizes {
+                    layout_at(&w, st.name, sw, sh, true);
+                }
+                if sizes.last().is_some_and(|&last| last != home) {
+                    layout_at(&w, st.name, home.0, home.1, false);
+                }
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
@@ -1111,17 +1162,18 @@ pub fn run(app: tauri::AppHandle) {
         };
         #[cfg(not(target_os = "android"))]
         {
-            walk(desktop_all());
+            walk(desktop_all(), &SIZES, (1280, 800));
             let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
             std::thread::sleep(Duration::from_millis(800));
-            walk(phone_all());
+            walk(phone_all(), &[(390, 844)], (390, 844));
         }
         #[cfg(target_os = "android")]
-        walk(android());
+        walk(android(), &[], (0, 0));
         let _ = w.eval(
             "document.fonts.ready.then(() => {\
                if (!document.fonts.check(\"15px 'Public Sans'\")) window.__errors.push('Public Sans did not load');\
                if (!document.fonts.check(\"16px 'IBM Plex Mono'\")) window.__errors.push('IBM Plex Mono did not load');\
+               for (const [what, steps] of Object.entries(window.__layout || {})) window.__errors.push('layout at ' + what + ' (on ' + steps.length + ': ' + steps.slice(0, 5).join(', ') + ')');\
                window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors } });\
              });",
         );

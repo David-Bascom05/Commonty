@@ -41,7 +41,7 @@ run_case() {
     fi
     grep -q 'refused' "$ui_logs/$mode-refused.log"
   fi
-  if ! "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24" \
+  if ! "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1; then
     cat "$ui_logs/$mode.log" >&2; return 1
   fi
@@ -60,7 +60,7 @@ run_case() {
 }
 
 run_case smoke 180 1280x800
-run_case walk 1300 1400x900
+run_case walk 2500 1600x1000
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
 run_case agent-test 950 1280x800
