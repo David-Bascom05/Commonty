@@ -978,6 +978,7 @@ pub fn run(app: tauri::AppHandle) {
             eprintln!("walk: no git world: {e}");
             std::process::exit(1);
         }
+        walk_pictures();
         // the page may have asked the real device before the walk began
         #[cfg(target_os = "android")]
         if let Some(w) = app.get_webview_window("main") {
@@ -1089,6 +1090,13 @@ fn verdict(value: &Value) {
 const PHOTO_MONTHS: u32 = 12;
 const PER_MONTH: u32 = 300;
 fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) }
+fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
+    json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": PER_MONTH })).collect::<Vec<_>>())
+}
+fn walk_month(m: u32) -> Value {
+    json!((0..PER_MONTH).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
+        "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5), "flags": u8::from(i % 11 == 0), "duration": 42_000 })).collect::<Vec<_>>())
+}
 fn photos(action: &Value) -> Result<Value, String> {
     let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
     match action["do"].as_str().unwrap_or("") {
@@ -1099,12 +1107,9 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
-        "summary" => Ok(json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": PER_MONTH })).collect::<Vec<_>>())),
-        "month" => {
-            let m = action["month"].as_u64().unwrap_or(0) as u32;
-            Ok(json!((0..PER_MONTH).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
-                "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5), "flags": u8::from(i % 11 == 0), "duration": 42_000 })).collect::<Vec<_>>()))
-        }
+        "summary" => Ok(walk_summary(month_of)),
+        "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
+        "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
         "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
@@ -1128,9 +1133,24 @@ fn walk_fitted() -> &'static std::sync::Arc<crate::photos_fit::Fitted> {
 
 /// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
 /// from a few made once, as the device's own `photo_bytes` answers.
-pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
+// the grid's made-up tiles, sixteen of each size
+fn walk_tiles(px: u32) -> &'static Vec<Vec<u8>> {
     static PICS: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
     static PICS2: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    let lock = if px == 256 { &PICS } else { &PICS2 };
+    lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect())
+}
+
+/// The walk's pictures, made before its steps as a device's are made at
+/// upload: making them is no part of what a step measures.
+fn walk_pictures() {
+    walk_tiles(256);
+    walk_tiles(512);
+    walk_screen(commonty_photos_core::pack::Size::Screen);
+    walk_screen(commonty_photos_core::pack::Size::Half);
+}
+
+pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if parts.next() != Some("walk") { return Err("no such picture".into()); }
     let size = parts.next().unwrap_or("");
@@ -1139,8 +1159,7 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
-            let (px, lock) = if size == "g" { (256, &PICS) } else { (512, &PICS2) };
-            let pics = lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect());
+            let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
