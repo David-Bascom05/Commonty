@@ -664,6 +664,22 @@ impl Device {
         Ok(())
     }
 
+    /// Home's order, this device's copy (apps.rs); only apps.rs
+    pub(crate) fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String> {
+        let mut inner = self.inner();
+        if inner.settings.home_order == order {
+            return Ok(());
+        }
+        let mut next = inner.settings.clone();
+        next.home_order = order;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
     pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();

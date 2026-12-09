@@ -5,7 +5,8 @@
 import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
-import { built, appOn } from "../apps.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder } from "../apps.js";
+import { arrange } from "./arrange.js";
 
 function greeting() {
   const h = new Date().getHours();
@@ -23,16 +24,26 @@ export const home = {
     const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: true,
       onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
     const count = el("span", { className: "count", hidden: true });
-    const app = (name, label, tile, to, ...extra) =>
-      el("button", { type: "button", className: "app", onclick: () => go(to) },
+    const app = (key, name, label, tile, to, ...extra) => {
+      const b = el("button", { type: "button", className: "app", onclick: () => go(to), ariaKeyShortcuts: "Alt+ArrowLeft Alt+ArrowRight" },
         el("span", { className: `tile ${tile}` }, icon(name), ...extra), el("span", { text: label }));
+      b.dataset.key = key;
+      b.dataset.name = label;
+      return b;
+    };
     // the apps turned on (Settings, Apps) that this space has: Mail and
     // Photos are the person's own, Files and Git a space's services
     const own = ["mail", "photos"];
-    const shown = built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key)));
+    const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
+      && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key))));
     const apps = el("div", { className: "apps" },
-      ...shown.map((a) => app(a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
+      ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
+    // arranged by hand: the apps not shown here keep their places
+    arrange(apps, (keys) => {
+      let i = 0;
+      const all = inHomeOrder(catalog).map((a) => a.key);
+      setHomeOrder(all.map((k) => (keys.includes(k) ? keys[i++] : k))).catch(fail);
+    });
     if (shown.some((a) => a.key === "mail")) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })

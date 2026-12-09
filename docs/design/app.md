@@ -94,6 +94,15 @@ Decided 2026-12-08 (David): most people will not want every app.
   (accounts.md, Organisations) beside its other settings.
 - Toggling is instant: Home is drawn from the choice at once and the app
   saves it behind (the walk holds Home to 100 ms on a slow network).
+- Home's apps are arranged by hand (David, 2026-12-08): pressed and dragged
+  with a mouse or a pen, or held a moment with a finger first (so the page
+  still scrolls), the others sliding aside as it passes; from the keyboard,
+  Alt and an arrow key move the focused app one place (the arrows alone move
+  between apps), said aloud to screen readers. The order is the account's,
+  a second file beside the choices (`.commonty/home-order`), synced and
+  sealed the same way, the later order winning; apps turned off keep their
+  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  a drag to 50 ms).
 
 ## Getting it and updating
 

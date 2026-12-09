@@ -129,7 +129,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()) },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -157,7 +157,20 @@ fn with_apps<T>(f: impl FnOnce(&mut WalkApps) -> T) -> T {
     f(a.get_or_insert_with(|| (json!({}), vec![json!({ "id": "g1", "name": "Valheim server" })])))
 }
 
+// Home's order, made up: as the window last arranged it
+static ORDER: Mutex<Option<Value>> = Mutex::new(None);
+
+fn home_order() -> Value {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| json!({ "keys": [], "at": 0 }))
+}
+
 fn apps(action: &Value) -> Result<Value, String> {
+    if action["do"] == "order" {
+        let keys: Vec<String> = serde_json::from_value(action["keys"].clone()).map_err(|_| "keys are the apps in order")?;
+        let o = serde_json::to_value(commonty_app_core::apps::order_of(&keys, now())).map_err(|e| e.to_string())?;
+        *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o.clone());
+        return Ok(json!({ "homeOrder": o }));
+    }
     let app = action["app"].as_str().unwrap_or_default().to_string();
     if action["do"] != "read" && !commonty_app_core::apps::known(&app) {
         return Err(format!("no app {app:?}"));
@@ -938,6 +951,12 @@ fn desktop() -> Vec<Step> {
         s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
         s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
+        // front of Mail, the others moving aside while it passes, drawn
+        // within 50 ms, kept for the account; then back with the keyboard
+        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.children].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.children].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files' && !document.querySelector('.home-page .app.dragging')"),
+        s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files'"),
+        s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Git' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 3 of 3'"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)

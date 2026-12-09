@@ -20,6 +20,9 @@ pub struct Settings {
     /// of its storage's, so Home draws at once. Changed by the `apps`
     /// command, never by `set`
     pub apps: crate::apps::Choices,
+    /// Home's order of the apps (apps.rs), this device's copy of the
+    /// account's; changed by the `apps` command, never by `set`
+    pub home_order: crate::apps::Order,
 }
 
 impl Default for Settings {
@@ -31,6 +34,7 @@ impl Default for Settings {
             space: None,
             developer: false,
             apps: Default::default(),
+            home_order: Default::default(),
         }
     }
 }
@@ -65,7 +69,7 @@ impl Settings {
                 };
             }
             "developer" => return Err("turned on in Developer settings, with the PIN".into()),
-            "apps" => return Err("changed in Settings, Apps".into()),
+            "apps" | "homeOrder" => return Err("changed by arranging Home or in Settings, Apps".into()),
             _ => return Err(format!("no setting {name:?}")),
         }
         Ok(())

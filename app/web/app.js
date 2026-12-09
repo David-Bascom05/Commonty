@@ -135,9 +135,9 @@ function settle() {
 }
 
 export async function refresh() {
-  const before = status?.settings?.apps;
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   status = await invoke("status");
-  settingsChanged(before, status.settings?.apps);
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();
@@ -298,7 +298,8 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await invoke("status");
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
-    || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})) await refresh();
+    || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
+    || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
 
 refresh().then(agentChanged).catch(fail);

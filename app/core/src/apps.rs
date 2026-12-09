@@ -68,6 +68,59 @@ pub fn merge(a: &Choices, b: &Choices) -> Choices {
     out
 }
 
+/// Home's order of the apps, the person's own: dragged there, kept in the
+/// account's storage beside the choices, so every device draws Home the same
+pub const ORDER_FILE: &str = ".commonty/home-order";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Order {
+    pub keys: Vec<String>,
+    pub at: u64,
+}
+
+/// An order as the window sends it: known apps only, each once
+pub fn order_of(keys: &[String], at: u64) -> Order {
+    let mut out: Vec<String> = Vec::new();
+    for k in keys {
+        if known(k) && !out.contains(k) {
+            out.push(k.clone());
+        }
+    }
+    Order { keys: out, at }
+}
+
+/// The file's bytes as an order, read at `now`: a damaged file none, unknown
+/// apps left out, a time ahead of `now` + SKEW brought back to it
+pub fn parse_order(bytes: &[u8], now: u64) -> Order {
+    let o: Order = serde_json::from_slice(bytes).unwrap_or_default();
+    order_of(&o.keys, o.at.min(now.saturating_add(SKEW)))
+}
+
+pub fn order_bytes(o: &Order) -> Vec<u8> {
+    serde_json::to_vec(o).unwrap_or_default()
+}
+
+/// Two devices' orders made one: the later; at the same moment the one
+/// whose list sorts first, so every device picks the same
+pub fn merge_order(a: &Order, b: &Order) -> Order {
+    if b.at > a.at || (b.at == a.at && b.keys < a.keys) {
+        b.clone()
+    } else {
+        a.clone()
+    }
+}
+
+/// Every app in Home's order: the person's first, then the rest as they come
+pub fn arranged(o: &Order) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = o.keys.iter().filter_map(|k| APPS.iter().find(|a| *a == k).copied()).collect();
+    for a in APPS {
+        if !out.contains(a) {
+            out.push(a);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +156,21 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert!(!on(&p, "git"));
         assert_eq!(parse(&bytes(&p), 10), p);
+    }
+
+    #[test]
+    fn home_s_order_is_the_later_one_and_every_app_has_a_place() {
+        let mine = order_of(&["git".into(), "mail".into(), "git".into(), "../x".into()], 10);
+        assert_eq!(mine.keys, vec!["git", "mail"]);
+        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "games", "computers", "sites"]);
+        let later = order_of(&["photos".into()], 20);
+        assert_eq!(merge_order(&mine, &later), later);
+        assert_eq!(merge_order(&later, &mine), later, "either way round");
+        let tie = order_of(&["files".into()], 10);
+        assert_eq!(merge_order(&mine, &tie), merge_order(&tie, &mine));
+        assert_eq!(parse_order(b"damaged", 5), Order::default());
+        assert_eq!(parse_order(&order_bytes(&mine), 100), mine);
+        assert_eq!(parse_order(br#"{"keys":["mail"],"at":99999999999}"#, 1000).at, 1000 + SKEW);
     }
 
     #[test]

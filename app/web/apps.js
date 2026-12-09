@@ -68,6 +68,29 @@ export async function setMine(key, on) {
 }
 
 
+// Home's order, the person's (dragged on Home, kept on every device): the
+// apps they arranged first, then the rest in the catalog's order
+let arranging = null;
+
+export function inHomeOrder(apps) {
+  const keys = arranging ?? status?.settings?.homeOrder?.keys ?? [];
+  const at = (a) => { const i = keys.indexOf(a.key); return i < 0 ? keys.length + catalog.indexOf(a) : i; };
+  return [...apps].sort((a, b) => at(a) - at(b));
+}
+
+// Home arranged: here at once, then the app keeps it. Home is not drawn
+// again for it: it already shows the order
+export async function setHomeOrder(keys) {
+  const mine = [...keys];
+  arranging = mine;
+  try {
+    const r = await invoke("apps", { action: { do: "order", keys: mine } });
+    if (status?.settings) status.settings.homeOrder = r.homeOrder;
+  } finally {
+    if (arranging === mine) arranging = null;
+  }
+}
+
 // what is still running for each app: { key: [{ id, name }] }
 export async function running() {
   return (await invoke("apps", { action: { do: "read" } })).running ?? {};
