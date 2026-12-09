@@ -2890,11 +2890,11 @@ impl Client {
             if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
-                return crypto::open_chunk(key, &r.id, &mut sealed, out);
+                return crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
             }
         }
         let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-        crypto::open_chunk(key, &r.id, &mut sealed, out)
+        crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out)
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
