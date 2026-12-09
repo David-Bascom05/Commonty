@@ -139,3 +139,5 @@ with subtest("a disk pulled out: its pieces only are lost, the files read, repai
         on = {k: by[s] for k, by in now.items() if s in by}
         assert all(len(p) == 1 for p in on.values()), (s, on)
     fresh_read(3)
+    # its pool cannot unmount: the power pulled, not a shutdown that would wait on it
+    a1.crash()
