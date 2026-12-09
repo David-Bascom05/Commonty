@@ -99,7 +99,7 @@ jobs:
         with:
           persist-credentials: false
       - id: elan
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.elan
           key: elan-v4.5.0-${{ hashFiles('proofs/model/lean-toolchain') }}
@@ -112,18 +112,37 @@ jobs:
           "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # our own build, before the packages so the hash does not walk them
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: proofs/model/.lake/build
           key: lake-build-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}-${{ hashFiles('proofs/model/**/*.lean', '!proofs/model/.lake/**') }}
           restore-keys: lake-build-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: proofs/model/.lake/packages
           key: lake-packages-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}
       # Mathlib prebuilt, never built here
       - run: lake exe cache get
       - run: lake build
+      # saved from main's runs only, read by every run: pull requests' own
+      # copies pushed main's out of the 10 GB the repository is given
+      - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.elan
+          key: ${{ steps.elan.outputs.cache-primary-key }}
+      - if: github.ref == 'refs/heads/main' && steps.build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/model/.lake/build
+          key: ${{ steps.build.outputs.cache-primary-key }}
+      - if: github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/model/.lake/packages
+          key: ${{ steps.packages.outputs.cache-primary-key }}
       - name: Axioms audit
         run: |
           out=$(lake env lean Axioms.lean 2>&1) || { echo "$out"; exit 1; }
@@ -147,7 +166,7 @@ jobs:
         with:
           persist-credentials: false
       - id: elan
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.elan
           key: elan-v4.5.0-${{ hashFiles('proofs/code/lean/lean-toolchain') }}
@@ -159,19 +178,38 @@ jobs:
           tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: proofs/code/lean/.lake/build
           key: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-${{ hashFiles('proofs/code/**/*.lean', 'proofs/model/Fleet/**/*.lean', 'proofs/model/Fleet.lean', '!proofs/code/lean/.lake/**') }}
           restore-keys: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-
       # the Aeneas Lean library comes by git at the rev in lake-manifest.json
       # and is built here once; its build is kept with the packages
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: proofs/code/lean/.lake/packages
           key: lake-packages-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}
       - run: lake exe cache get
       - run: lake build
+      # saved from main's runs only, read by every run: pull requests' own
+      # copies pushed main's out of the 10 GB the repository is given
+      - if: github.ref == 'refs/heads/main' && steps.elan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.elan
+          key: ${{ steps.elan.outputs.cache-primary-key }}
+      - if: github.ref == 'refs/heads/main' && steps.build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/code/lean/.lake/build
+          key: ${{ steps.build.outputs.cache-primary-key }}
+      - if: github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/code/lean/.lake/packages
+          key: ${{ steps.packages.outputs.cache-primary-key }}
       - name: Axioms audit
         run: |
           out=$(lake env lean Audit.lean 2>&1) || { echo "$out"; exit 1; }
