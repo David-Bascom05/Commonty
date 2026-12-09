@@ -505,9 +505,15 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
             _ => Err("no such repository in this walk space".into()),
         };
     }
-    let slow = world().git_slow_ms;
-    if slow > 0 {
+    // as in the app: reads answer from the device's copies; a fresh look,
+    // the site and every change wait on the network, and fail without one
+    let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || crate::git::changes(&a);
+    let (slow, offline) = { let w = world(); (w.git_slow_ms, w.offline) };
+    if network && slow > 0 {
         std::thread::sleep(Duration::from_millis(slow));
+    }
+    if network && offline {
+        return Err("the boxes did not answer".into());
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
@@ -749,6 +755,9 @@ const HELPERS: &str = "window.__w = {\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
 };";
 
+// Git opened from Home, timed until its list of repositories shows
+const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
+
 fn desktop() -> Vec<Step> {
     vec![
         s("Login", "", "c-field#name"),
@@ -823,6 +832,15 @@ fn desktop() -> Vec<Step> {
         s("GitMemberFork", "__w.click('.tools .gbtn', 'Fork')", "=!document.querySelector('.fork-pop').hidden && document.querySelector('.fork-pop .fork-name').value === 'garden-planner' && document.querySelector('.clone-pop').hidden"),
         s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
         s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
+        // Git's home after a restart (nothing kept in the page) with no
+        // network, then a slow one: the list draws within 300 ms from the
+        // device's own copy, the members' column and the fresh look after
+        s("GitHomeNoNetwork", "__w.world({ offline: true, gitSlow: 5000 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdOffline", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeSlowNetwork", "__w.world({ offline: false, gitSlow: 800 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
+        s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
