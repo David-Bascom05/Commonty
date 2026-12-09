@@ -6,15 +6,16 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Every pull request and merge starts this workflow, and the changes job says
+# which jobs the change needs (.github/changes.py); "required" reports for the
+# whole run, so a skipped job still ends in a result.
 # A newer push to a pull request replaces its older run; on main every merge
 # keeps its own run to the end (cancelling them left main without a finished
 # run for a day while merges landed one after another)
@@ -29,7 +30,41 @@ env:
     libtss2-dev libssl-dev libudev-dev patchelf
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      app: ${{ steps.changes.outputs.app }}
+      android: ${{ steps.changes.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+
+  required:
+    if: always()
+    needs: [changes, test, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes, test, android: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success|skipped) ;; *) exit 1 ;; esac
+          done
+
   test:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +131,8 @@ jobs:
           if-no-files-found: ignore
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
