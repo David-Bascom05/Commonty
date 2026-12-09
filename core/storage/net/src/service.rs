@@ -2,7 +2,6 @@ use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
 use crate::removed::{Removed, UsersLog};
-use crate::server::PieceServer;
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::PieceStore;
@@ -23,7 +22,7 @@ pub const RELAY_CONTEXT: &str = "commonty relay connect v1\n";
 // one signed answer out at a time, as many connections as callers.
 pub async fn direct(
     listener: tokio::net::TcpListener,
-    server: Arc<PieceServer>,
+    server: Arc<dyn crate::disks::Handle>,
     key: SigningKey,
 ) -> std::io::Result<()> {
     crate::noise::serve(
@@ -37,7 +36,7 @@ pub async fn direct(
 // The relay leg: the box dials out (it is behind a home router), proves its
 // key, and answers what comes down the socket. A frame is a 4-byte id and the
 // request; the answer goes back under the same id.
-pub async fn relay(server: Arc<PieceServer>, key: SigningKey, base: String) {
+pub async fn relay(server: Arc<dyn crate::disks::Handle>, key: SigningKey, base: String) {
     let mut wait = 1;
     loop {
         match relay_once(&server, &key, &base).await {
@@ -64,7 +63,7 @@ pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String {
     )
 }
 
-async fn relay_once(server: &Arc<PieceServer>, key: &SigningKey, base: &str) -> Result<(), String> {
+async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, base: &str) -> Result<(), String> {
     let url = connect_url(key, base, now());
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MOST_FRAME + 64))

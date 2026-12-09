@@ -70,6 +70,8 @@ pub struct PieceServer {
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
     binding: Option<(String, u64, String)>,
+    // which of the box's data disks this serves (disks.rs)
+    disk: u64,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -179,7 +181,14 @@ impl PieceServer {
             staged_limit,
             arbiter: None,
             binding: None,
+            disk: 0,
         }
+    }
+
+    // the server of one of the box's data disks, routed to by DiskServers
+    pub fn on_disk(mut self, disk: u64) -> PieceServer {
+        self.disk = disk;
+        self
     }
 
     pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer {
@@ -255,6 +264,15 @@ impl PieceServer {
             Err(e) => return Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]),
         };
         self.answer(&req).seal(&self.key, &id)
+    }
+
+    // a request already opened, for this server's disk
+    pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8> {
+        self.answer(req).seal(&self.key, id)
+    }
+
+    pub fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.store.space()
     }
 
     fn fresh(&self, req: &Request) -> bool {
@@ -351,8 +369,7 @@ impl PieceServer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
-        // one disk until a box serves several
-        if req.disk != 0 {
+        if req.disk != self.disk {
             return Answer::status(Status::NotFound, "no such disk");
         }
         if req.name.starts_with("s/") {
@@ -460,11 +477,11 @@ impl PieceServer {
             Op::Free => s
                 .space()
                 .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
-            // one disk, number 0, until a box serves several (wire.rs, Disks):
-            // each as its number, free, total and up
-            Op::Disks => s.space().map(|(f, t)| {
-                [0u64.to_le_bytes(), f.to_le_bytes(), t.to_le_bytes(), 1u64.to_le_bytes()].concat()
-            }),
+            // a box serving one disk (DiskServers answers for several): it
+            // as its number, free, total and up
+            Op::Disks => s
+                .space()
+                .map(|(f, t)| crate::disks::disks_body(&[(self.disk, f, t, true)])),
             Op::List => s
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
