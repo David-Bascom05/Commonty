@@ -71,6 +71,10 @@ JOBS = {
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
+    # what evaluating a box reads: every Nix file, the fleet, the os, the
+    # lock files and the few files the os modules read while evaluating
+    "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
+                       "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
 }
 
 
@@ -85,8 +89,14 @@ def changed(base, head):
     return [line for line in r.stdout.splitlines() if line]
 
 
+def matches(f, p):
+    if p.startswith("*"):
+        return f.endswith(p[1:])
+    return f == p or f.startswith(p.rstrip("/") + "/")
+
+
 def needs(files, prefixes):
-    return any(f == p or f.startswith(p.rstrip("/") + "/") for f in files for p in prefixes)
+    return any(matches(f, p) for f in files for p in prefixes)
 
 
 def main():
