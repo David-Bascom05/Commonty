@@ -5,6 +5,7 @@
 "use strict";
 
 import { invoke, status } from "./app.js";
+import { currentSpace, loadSpaces } from "./space.js";
 
 // `service`: the screens' header name;
 // `background`: what stops on the person's devices when it is off
@@ -44,7 +45,35 @@ const choices = () => ({ ...status?.settings?.apps, ...Object.fromEntries(pendin
 const now = () => Math.floor(Date.now() / 1000);
 
 // on for the person, on every device of the account
-export function appOn(key) { return choices()[key]?.on !== false; }
+export function mineOn(key) { return choices()[key]?.on !== false; }
+
+// An organisation's hidden apps (its signed settings, changed by whoever
+// manages it), as changed here until the app has them, by its id
+const hiding = new Map();
+export function hiddenIn(space) { return space?.id ? hiding.get(space.id) ?? space.hidden ?? [] : []; }
+
+// The apps an organisation's space shows, which it may hide
+export const SPACE_APPS = ["files", "git"];
+
+// on here: for the person and, in an organisation's space, there too
+export function appOn(key, space = currentSpace()) {
+  return mineOn(key) && !hiddenIn(space).includes(key);
+}
+
+// An organisation hides one of its space's apps, or shows it again, for
+// everyone in it: here at once, then in its record
+export async function setHidden(space, key, hidden) {
+  const list = hiddenIn(space).filter((k) => k !== key).concat(hidden ? [key] : []);
+  hiding.set(space.id, list);
+  changed();
+  try {
+    await invoke("org", { action: { do: "hide", id: space.id, apps: list } });
+    await loadSpaces();
+  } finally {
+    if (hiding.get(space.id) === list) hiding.delete(space.id);
+    changed();
+  }
+}
 
 // the screen's app, by its header name: a screen of an app turned off is not shown
 export function screenOn(service) {

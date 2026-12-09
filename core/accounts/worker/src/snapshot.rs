@@ -31,6 +31,7 @@ pub fn to_json(a: &Access) -> Value {
         "storage": match s.storage { StorageMode::Shared => "shared", StorageMode::Owners => "owners" },
         "leaving": match s.leaving { Leaving::Go => "go", Leaving::Stay => "stay" },
         "removers": match s.removers { Removers::Owners => "owners", Removers::OwnersAndAdmins => "ownersAndAdmins" },
+        "hidden": s.hidden,
         "teams": a.teams.iter().map(|t| json!({ "id": t.id, "name": hex::encode(&t.name), "people": t.people.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "grants": a.grants.iter().map(|g| json!({ "who": who_json(&g.who), "rung": rung_name(g.rung), "at": where_json(&g.at) })).collect::<Vec<_>>(),
         "keys": a.keys.iter().map(|k| json!({ "at": where_json(&k.at), "epoch": k.epoch })).collect::<Vec<_>>(),
@@ -98,6 +99,11 @@ pub fn from_json(v: &Value) -> Option<Access> {
             "owners" => Removers::Owners,
             "ownersAndAdmins" => Removers::OwnersAndAdmins,
             _ => return None,
+        },
+        // a snapshot from before hidden apps hides none
+        hidden: match v.get("hidden") {
+            None => 0,
+            Some(h) => u8::try_from(h.as_u64()?).ok().filter(|h| *h < 1 << crate::orgs::HIDEABLE.len())?,
         },
     };
     let teams = v["teams"]
