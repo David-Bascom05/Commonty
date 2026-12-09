@@ -13,6 +13,8 @@
   prebuilt ? null,
   memoryMiB ? 1536,
   scratchGiB ? 32,
+  # seconds the job may take to reach its result
+  candidateTimeout ? 360,
 }:
 { pkgs, lib, ... }:
 let
@@ -76,5 +78,5 @@ in {
       PY
     '';
   };
-  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; memoryMiB = toString memoryMiB; scratchGiB = toString scratchGiB; };
+  passthru.scriptEnv = { imageHashFile = "${catalog}/hash"; inherit jobCheck; memoryMiB = toString memoryMiB; scratchGiB = toString scratchGiB; candidateTimeout = toString candidateTimeout; };
 }

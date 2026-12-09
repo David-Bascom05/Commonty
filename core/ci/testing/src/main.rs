@@ -191,7 +191,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
             scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", 32) * 1024 * 1024 * 1024,
             named: vec![],
         },
-        timeout_seconds: 300,
+        timeout_seconds: env_u64("COMMONTY_CI_FIXTURE_TIMEOUT", 300),
         private: true,
         deployment: false,
         fork: false,
@@ -226,7 +226,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         grants: vec!["aa".repeat(32)],
         effect: input.effect,
         checkpoint: None,
-        budget_minutes: 5,
+        budget_minutes: input.timeout_seconds.div_ceil(60),
     };
     let saved = Saved {
         manifest,
