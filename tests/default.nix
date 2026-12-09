@@ -372,6 +372,28 @@ in
         cp ${../workers/alerts/local.mjs} alerts/local.mjs
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
         HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
+        # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
+        # Workers above run a synthetic day; the rates it reads from the source
+        mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
+          repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
+          repo/app/tauri/src repo/app/core/src repo/workers/storage
+        cp ${../workers/budget/budget.mjs} budget/budget.mjs
+        cp ${../workers/budget/measure.mjs} budget/measure.mjs
+        cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
+        cp ${../core/control/worker/src/glue.rs} repo/core/control/worker/src/glue.rs
+        cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
+        cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
+        cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
+        cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
+        cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
+        cp ${../os/base/alerts/default.nix} repo/os/base/alerts/default.nix
+        cp ${../os/services/mail/default.nix} repo/os/services/mail/default.nix
+        cp ${../app/tauri/src/online.rs} repo/app/tauri/src/online.rs
+        cp ${../app/tauri/src/control.rs} repo/app/tauri/src/control.rs
+        cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
+        cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
+        cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match
         mkdir -p links/workers/assetlinks links/app/android links/app/authn/src
         cp ${../workers/assetlinks/worker.js} links/workers/assetlinks/worker.js
@@ -449,7 +471,7 @@ in
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
-  compute = pkgs.callPackage ../core/compute/package.nix { };
+  compute = pkgs.callPackage ../core/compute/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)
@@ -545,6 +567,8 @@ in
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  # a hosted VM's traffic: the internet only (docs/design/compute.md)
+  compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
   # the Ubuntu image's root and engine wrapper, on a plain machine
@@ -579,6 +603,15 @@ in
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
   install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };
+  # several data disks, each a pool of its own; one pulled out
+  data-disks-2 = vm "disks" "data-disks-2" {
+    helpers = [ ./lib/installed.py ];
+    script = "data-disks";
+  };
+  data-disks-3 = vm "disks" "data-disks-3" {
+    helpers = [ ./lib/installed.py ];
+    script = "data-disks";
+  };
   inherit enrolled;
   # one command, from a booted stick to a proven box
   whole = vm "install" "whole" {

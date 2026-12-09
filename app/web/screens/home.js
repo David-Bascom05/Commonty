@@ -32,8 +32,8 @@ export const home = {
       return b;
     };
     // the apps turned on (Settings, Apps) that this space has: Mail and
-    // Photos are the person's own, Files and Git a space's services
-    const own = ["mail", "photos"];
+    // Photos and Games are the person's own, Files and Git a space's services
+    const own = ["mail", "photos", "games"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
       && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key))));
     const apps = el("div", { className: "apps" },
@@ -44,6 +44,8 @@ export const home = {
       const all = inHomeOrder(catalog).map((a) => a.key);
       setHomeOrder(all.map((k) => (keys.includes(k) ? keys[i++] : k))).catch(fail);
     });
+    // the games library is part of the app: read while Home is up, so Games opens drawn
+    if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.loadLibrary()).catch(() => {});
     if (shown.some((a) => a.key === "mail")) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
@@ -96,7 +98,7 @@ export const search = {
       return sections.get(service);
     };
     const hit = (space, name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
-      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub }),
+      icon(name), el("span", { className: "what" }, el("b", { text: title, title }), el("span", { text: sub, title: sub }),
         spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
     const jobs = [];

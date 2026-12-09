@@ -1,6 +1,6 @@
 name = "storage"
 version = "0.1.0"
-defaultTargets = ["Storage", "Accounts", "Mail", "Git", "Agent", "Control", "Fleet", "CI", "Photos"]
+defaultTargets = ["Storage", "Accounts", "Mail", "Git", "Agent", "Control", "Fleet", "CI", "Photos", "Compute"]
 
 [leanOptions]
 autoImplicit = false
@@ -37,3 +37,6 @@ name = "CI"
 
 [[lean_lib]]
 name = "Photos"
+
+[[lean_lib]]
+name = "Compute"

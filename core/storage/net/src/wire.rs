@@ -9,6 +9,10 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 // the box its answer (bound to the request), so whatever carries them can
 // read only names and sizes, and change nothing unseen.
 pub const REQUEST_MAGIC: &[u8; 4] = b"CSQ1";
+// The same with the disk it is for (a box with several data disks is several
+// places, core/storage/core/src/disks.rs). Disk 0 still goes as CSQ1, which a
+// box from before disks were places reads; only another disk needs CSQ2.
+pub const REQUEST_MAGIC_DISK: &[u8; 4] = b"CSQ2";
 pub const ANSWER_MAGIC: &[u8; 4] = b"CSA1";
 const REQUEST_CONTEXT: &[u8] = b"commonty storage request v1\0";
 const ANSWER_CONTEXT: &[u8] = b"commonty storage answer v1\0";
@@ -33,6 +37,9 @@ pub enum Op {
     Spot = 8,
     // who this box is: its name and its TPM key's signature over its key
     Binding = 9,
+    // its data disks: for each, its number, free and total bytes and whether
+    // it is up. A box from before disks were places does not know it
+    Disks = 10,
 }
 
 impl Op {
@@ -47,6 +54,7 @@ impl Op {
             7 => Op::Free,
             8 => Op::Spot,
             9 => Op::Binding,
+            10 => Op::Disks,
             _ => return None,
         })
     }
@@ -80,6 +88,8 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub op: Op,
+    // which of the box's data disks: 0 for one from before disks were places
+    pub disk: u64,
     pub name: String,
     pub a: u64,
     pub b: u64,
@@ -93,8 +103,14 @@ pub struct Request {
 // the signed head of a request: everything but the body, which it names by hash
 fn request_head(r: &Request, body_hash: &[u8; 32]) -> Vec<u8> {
     let mut w = Writer::default();
-    w.raw(REQUEST_MAGIC);
-    w.u8(r.op as u8);
+    if r.disk == 0 {
+        w.raw(REQUEST_MAGIC);
+        w.u8(r.op as u8);
+    } else {
+        w.raw(REQUEST_MAGIC_DISK);
+        w.u8(r.op as u8);
+        w.u64(r.disk);
+    }
     w.str(&r.name);
     w.u64(r.a);
     w.u64(r.b);
@@ -120,6 +136,7 @@ impl Request {
     pub fn new(op: Op, name: &str, a: u64, b: u64, to: Key, body: Vec<u8>) -> Request {
         Request {
             op,
+            disk: 0,
             name: name.to_string(),
             a,
             b,
@@ -151,10 +168,20 @@ impl Request {
         let sig: [u8; 64] = r.raw(64)?.try_into().map_err(|_| Error::Corrupt("sig"))?;
         let body = &frame[8 + head.len() + 64..];
         let mut h = Reader::new(head);
-        if h.raw(4)? != REQUEST_MAGIC {
+        let magic = h.raw(4)?;
+        let with_disk = if magic == REQUEST_MAGIC {
+            false
+        } else if magic == REQUEST_MAGIC_DISK {
+            true
+        } else {
             return Err(Error::Corrupt("not a request"));
-        }
+        };
         let op = Op::from(h.u8()?).ok_or(Error::Corrupt("op"))?;
+        let disk = if with_disk { h.u64()? } else { 0 };
+        // one way to write each request: disk 0 only as the old kind
+        if with_disk && disk == 0 {
+            return Err(Error::Corrupt("disk 0 as a disk request"));
+        }
         let name = h.string()?;
         if name.len() > MOST_NAME {
             return Err(Error::Corrupt("name too long"));
@@ -178,6 +205,7 @@ impl Request {
         Ok((
             Request {
                 op,
+                disk,
                 name,
                 a,
                 b,
@@ -340,6 +368,27 @@ mod tests {
             assert!(Request::open(&bad).is_err(), "byte {at}");
         }
         assert!(Request::open(&frame[..frame.len() - 1]).is_err());
+    }
+
+    // disk 0 goes as the old kind, which a box from before disks were places
+    // reads; another disk as the new one, its number signed with the rest
+    #[test]
+    fn a_disk_request_is_the_new_kind_and_disk_0_the_old() {
+        let to = key(2).verifying_key().to_bytes();
+        let mut zero = Request::new(Op::Get, "pieces/ab/x", 0, 0, to, vec![]);
+        let frame = zero.seal(&key(1), 100).unwrap();
+        assert_eq!(&frame[8..12], REQUEST_MAGIC);
+        assert_eq!(Request::open(&frame).unwrap().0.disk, 0);
+        let mut three = Request::new(Op::Get, "pieces/ab/x", 0, 0, to, vec![]);
+        three.disk = 3;
+        let frame = three.seal(&key(1), 100).unwrap();
+        assert_eq!(&frame[8..12], REQUEST_MAGIC_DISK);
+        let (back, _) = Request::open(&frame).unwrap();
+        assert_eq!(back, three);
+        // the disk is signed: another disk does not open
+        let mut bad = frame.clone();
+        bad[8 + 4 + 1] ^= 1;
+        assert!(Request::open(&bad).is_err());
     }
 
     #[test]

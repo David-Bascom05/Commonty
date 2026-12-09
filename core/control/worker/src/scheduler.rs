@@ -503,7 +503,8 @@ impl State {
         if node.lifecycle != Lifecycle::Active {
             return Err("box departing or revoked".into());
         }
-        if node.seen > now || now - node.seen >= 90 {
+        // reports come every two minutes: suspect after five minutes silent
+        if node.seen > now || now - node.seen >= 300 {
             return Err("box suspect or unreachable".into());
         }
         if now < node.admission_backoff {
@@ -987,11 +988,11 @@ impl State {
             .filter(|n| n.seen != 0 && n.lifecycle == Lifecycle::Active)
             .collect();
         let incident = now < self.last_clock
-            || (!known.is_empty() && known.iter().all(|n| now >= n.seen && now - n.seen >= 120));
+            || (!known.is_empty() && known.iter().all(|n| now >= n.seen && now - n.seen >= 360));
         if incident {
             self.recovery_until = self
                 .recovery_until
-                .max(now.max(self.last_clock).saturating_add(120));
+                .max(now.max(self.last_clock).saturating_add(360));
         }
         self.last_clock = self.last_clock.max(now);
         // Storage's fixed daemon remains up for downloads/repair. A compatible

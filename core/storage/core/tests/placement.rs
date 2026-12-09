@@ -270,3 +270,67 @@ fn a_lone_disk_in_a_region_gets_one_piece() {
     assert_eq!(s.disk_failures, 2);
     assert_eq!(s.region_failures, 0);
 }
+
+// Two boxes, one with two disks and one with one: three pieces go one on each
+// disk, and the first two on different boxes
+#[test]
+fn uneven_disks_across_two_boxes() {
+    let p = |id, box_id| Place {
+        id,
+        region: 1,
+        home: 1,
+        box_id,
+        free: 1000,
+        up: true,
+    };
+    let places = vec![p(10, 1), p(11, 1), p(20, 2)];
+    let two = choose(&places, &[], 2, 10).unwrap();
+    let boxes: Vec<u64> = two.iter().map(|id| places.iter().find(|q| q.id == *id).unwrap().box_id).collect();
+    assert_ne!(boxes[0], boxes[1], "{two:?}");
+    let three = choose(&places, &[], 3, 10).unwrap();
+    let mut sorted = three.clone();
+    sorted.sort();
+    assert_eq!(sorted, vec![10, 11, 20]);
+}
+
+// A fresh box before a less crowded region: the counterexample to regions
+// first, where box B already in a crowded region still beats a second piece on
+// box A
+#[test]
+fn a_box_without_a_piece_before_a_second_on_one() {
+    let p = |id, region, box_id| Place {
+        id,
+        region,
+        home: box_id,
+        box_id,
+        free: 1000,
+        up: true,
+    };
+    // A alone in region 1 with two disks; B, C, D in region 2
+    let places = vec![p(1, 1, 1), p(2, 1, 1), p(3, 2, 2), p(4, 2, 3), p(5, 2, 4)];
+    let chosen = choose(&places, &[], 4, 10).unwrap();
+    let mut boxes: Vec<u64> = chosen.iter().map(|id| places.iter().find(|q| q.id == *id).unwrap().box_id).collect();
+    boxes.sort();
+    boxes.dedup();
+    assert_eq!(boxes.len(), 4, "{chosen:?}");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+
+    // never two pieces in one box while another box had a disk with room
+    #[test]
+    fn boxes_before_disks(places in places_strategy(14), n in 1u64..6, size in 1u64..200) {
+        if let Some(chosen) = choose(&places, &[], n, size) {
+            for (i, id) in chosen.iter().enumerate() {
+                let b = places.iter().find(|q| q.id == *id).unwrap().box_id;
+                let before: Vec<u64> = chosen[..i].iter().map(|x| places.iter().find(|q| q.id == *x).unwrap().box_id).collect();
+                if before.contains(&b) {
+                    // no up disk with room on a box holding nothing of it yet
+                    let fresh = places.iter().any(|q| q.up && !before.contains(&q.box_id) && !chosen[..i].contains(&q.id) && size <= q.free);
+                    prop_assert!(!fresh, "{chosen:?} {places:?}");
+                }
+            }
+        }
+    }
+}

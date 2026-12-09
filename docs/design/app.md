@@ -51,9 +51,10 @@ people's homes, so private things open only in code installed on the device.
   others. Pull requests are looked at for CI jobs with that sync, not on
   their own; jobs already queued or sent are moved on every 30 seconds,
   asking nothing while there are none. A Git page looks at the boxes again
-  only when the person opens it with the window shown, at most every five
-  minutes a repository, never when it is drawn again for an answer that
-  changed. A test drives a day of the loop and
+  only when the person opens it with the window shown, at most every 30
+  seconds a repository, never when it is drawn again for an answer that
+  changed; a push, commit or new repository through the app marks its pages
+  to be read again at once. A test drives a day of the loop and
   holds it to one storage read in any five minutes (core's sync.rs). A
   sync moves no catalog when nothing changed: each device's catalog has a
   mark beside it naming what it holds (`index/<device>.<change key>`), one

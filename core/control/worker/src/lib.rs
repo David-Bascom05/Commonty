@@ -17,6 +17,7 @@ pub mod deployment;
 pub mod durable;
 pub mod engine;
 pub mod enrollment;
+pub mod fallback;
 pub mod entitlement;
 pub mod fleet;
 pub mod jobs;

@@ -140,6 +140,8 @@ window.__layoutCheck = () => {
         range.setStart(it.node, m.index);
         range.setEnd(it.node, m.index + m[0].length);
         for (const w of range.getClientRects()) {
+          // an empty box where a line breaks, drawn nothing
+          if (w.width < 1 || w.height < 1) continue;
           words.left = Math.min(words.left, w.left); words.top = Math.min(words.top, w.top);
           words.right = Math.max(words.right, w.right); words.bottom = Math.max(words.bottom, w.bottom);
         }
@@ -151,7 +153,8 @@ window.__layoutCheck = () => {
     if (wide && s.textOverflow === "ellipsis" && clips(s.overflowX)) {
       if (!e.closest("[title]")) out.add(`cut short without a title: ${say(it.node)}`);
     } else if ((wide && !scrolls(s.overflowX)) || (tall && !scrolls(s.overflowY) && clips(s.overflowY))) {
-      out.add(`${clips(wide ? s.overflowX : s.overflowY) ? "cut off" : "out of its box"}: ${say(it.node)}`);
+      const at = (b) => [b.left, b.top, b.right, b.bottom].map(Math.round).join(",");
+      out.add(`${clips(wide ? s.overflowX : s.overflowY) ? "cut off" : "out of its box"}: ${say(it.node)} (text ${at(t)} in ${at(r)})`);
     }
   }
 

@@ -112,7 +112,8 @@ pub fn lost(last_seen: u64, now: u64, recovery_until: u64, incident: bool) -> bo
     if incident || now < recovery_until || now < last_seen {
         false
     } else {
-        now - last_seen >= 120
+        // a box reports every two minutes: three silent reports
+        now - last_seen >= 360
     }
 }
 

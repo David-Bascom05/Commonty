@@ -23,6 +23,7 @@ let
     ];
     runtimeEnv = {
       BOX = config.networking.hostName;
+      POOLS = toString config.commonty.disks.pools;
       ALERTS = url;
       PCR_BANK = config.commonty.unlock.pcrBank;
       TUNNEL_READY = lib.optionalString config.commonty.tunnel.enable "http://${config.commonty.tunnel.metrics}/ready";

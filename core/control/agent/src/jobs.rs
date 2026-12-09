@@ -78,6 +78,16 @@ fn report(config: &Config, key: &SigningKey, r: &JobReport) -> Result<(), String
     super::enrollment::call(config, "job-report", serde_json::to_string(r).map_err(|e| e.to_string())?, key).map(|_| ())
 }
 
+/// Whether jobs run here now (their progress is reported each round)
+pub fn running(journal_path: &Path) -> bool {
+    ["private-jobs.json", "public-jobs.json"].iter().any(|f| {
+        std::fs::read(journal_path.with_file_name(f))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+            .is_some_and(|v| !v.is_empty())
+    })
+}
+
 pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &SigningKey) -> Result<(), String> {
     if config.storage_dir.is_empty() || !Path::new(EXECUTOR).exists() {
         return Ok(());

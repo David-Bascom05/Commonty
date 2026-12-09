@@ -36,7 +36,11 @@ in
     # with amdgpu not loaded, and never in ~470 runs with it. The early boot
     # uses the TPM to open the disks, so it brings the GPU up first: before
     # anything, with its firmware
-    boot.initrd.kernelModules = lib.optional (lib.elem "amdgpu" config.commonty.initrdModules) "amdgpu";
+    # (modules that are not a whole box, such as the storage service on its
+    # own in a test, have no initrdModules)
+    boot.initrd.kernelModules = lib.optional (lib.elem "amdgpu" (
+      lib.attrByPath [ "commonty" "initrdModules" ] [ ] config
+    )) "amdgpu";
 
     systemd.services = lib.genAttrs systemd (_: pinned) // {
       commonty-secrets-key = pinned;

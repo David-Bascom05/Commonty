@@ -123,7 +123,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks => req.name.is_empty(),
         Op::List => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -351,6 +351,10 @@ impl PieceServer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
+        // one disk until a box serves several
+        if req.disk != 0 {
+            return Answer::status(Status::NotFound, "no such disk");
+        }
         if req.name.starts_with("s/") {
             if !shape_ok(req) || !self.fresh(req) {
                 return Answer::status(Status::Stale, "invalid, stale or repeated shared request");
@@ -402,7 +406,7 @@ impl PieceServer {
                     Op::Get | Op::Range | Op::Exists | Op::List | Op::Spot => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding => Purpose::CredentialMaintenance,
+                    Op::Free | Op::Binding | Op::Disks => Purpose::CredentialMaintenance,
                     Op::Put => Purpose::ContentWrite,
                 }
             };
@@ -416,7 +420,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -456,6 +460,11 @@ impl PieceServer {
             Op::Free => s
                 .space()
                 .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
+            // one disk, number 0, until a box serves several (wire.rs, Disks):
+            // each as its number, free, total and up
+            Op::Disks => s.space().map(|(f, t)| {
+                [0u64.to_le_bytes(), f.to_le_bytes(), t.to_le_bytes(), 1u64.to_le_bytes()].concat()
+            }),
             Op::List => s
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
@@ -860,7 +869,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     let data = under("pieces") || under("stripes") || under("receipts");
     match (role, op) {
         (Role::Owner, _) => true,
-        (_, Op::Free | Op::Binding) => true,
+        (_, Op::Free | Op::Binding | Op::Disks) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
