@@ -19,7 +19,10 @@ function Test-IsWin11 { $false }
 # Community's bootstrapper: aka.ms has `vs/<version>/postGRO-<channel>/`
 # links for Enterprise only (Community's lead to Bing); the plain channel
 $vs = "$Helpers\VisualStudioHelpers.ps1"
-(Get-Content -Raw $vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}' | Set-Content -Encoding utf8 $vs
+# VSIXInstaller: per machine and closing what holds Visual Studio's files;
+# with /quiet alone it never finished in the build VM
+(Get-Content -Raw $vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}' `
+    -replace "@\('/quiet', ", "@('/quiet', '/admin', '/shutdownprocesses', " | Set-Content -Encoding utf8 $vs
 
 $t = Get-Content -Raw $Toolset | ConvertFrom-Json
 $t.visualStudio.edition = 'Community'
@@ -28,6 +31,6 @@ $enterprise = @('Microsoft.VisualStudio.Component.TestTools.CodedUITest', 'Micro
     'Microsoft.VisualStudio.Component.CodeMap', 'Microsoft.VisualStudio.Component.LiveUnitTesting',
     'Microsoft.VisualStudio.Component.IntelliTrace.FrontEnd', 'Microsoft.VisualStudio.Component.DependencyValidation.Enterprise')
 $t.visualStudio.workloads = @($t.visualStudio.workloads | Where-Object { $enterprise -notcontains $_ })
-# SSIS's extension: its 537 MB installer never finished in the build VM
+# SSIS's extension: its 537 MB installer (not a VSIX) never finished in the build VM
 $t.visualStudio.vsix = @($t.visualStudio.vsix | Where-Object { $_ -ne 'SSIS.MicrosoftDataToolsIntegrationServices' })
 $t | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $Toolset

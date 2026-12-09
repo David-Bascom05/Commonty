@@ -13,8 +13,8 @@
 #   - TESTSIGNING is not set (Secure Boot forbids it);
 #   - Windows Update is left out: its client checks Microsoft's own
 #     certificates, so it cannot be recorded, and the media is dated;
-#   - no Visual Studio extensions (Install-VSExtensions): VSIXInstaller
-#     never finished in the build VM (SSIS's installer neither);
+#   - Visual Studio's extensions in stage 5, VSIXInstaller run per machine
+#     (compat.ps1); no SSIS (its own installer never finished);
 #   - no Sysprep: the image keeps the box's activation.
 $IV = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP; IMAGE_VERSION = (Get-Content "$P\image-version"); IMAGE_OS = 'win25';
     AGENT_TOOLSDIRECTORY = 'C:\hostedtoolcache\windows'; IMAGEDATA_FILE = 'C:\imagedata.json' }
@@ -58,6 +58,9 @@ switch ($stage) {
             'Install-ChocolateyPackages.ps1', 'Install-JavaTools.ps1', 'Install-Kotlin.ps1', 'Install-OpenSSL.ps1')
     }
     5 {
+        # after Visual Studio, with compat.ps1's VSIXInstaller arguments
+        Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json'")
+        Scripts $VARS @('Install-VSExtensions.ps1')
         Scripts $VARS @('Install-ActionsCache.ps1', 'Install-Ruby.ps1', 'Install-PyPy.ps1', 'Install-Toolset.ps1',
             'Configure-Toolset.ps1', 'Install-NodeJS.ps1', 'Install-AndroidSDK.ps1', 'Install-PowershellAzModules.ps1',
             'Install-Pipx.ps1', 'Install-Git.ps1', 'Install-GitHub-CLI.ps1', 'Install-PHP.ps1', 'Install-Rust.ps1',
