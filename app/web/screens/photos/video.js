@@ -81,13 +81,15 @@ export function play(video, source, url, cannot, turned = () => {}) {
     if (!videoTrack) { fail("no picture in this file"); return; }
     const deg = turn(videoTrack.matrix);
     if (deg) {
-      video.addEventListener("loadedmetadata", () => {
+      // once the window knows the picture's size: at once if it already does
+      const check = () => {
         const wide = (w, h) => w > h;
         const quarter = deg === 90 || deg === 270;
         // a quarter turn the window made shows as swapped sides
         const done = quarter && wide(video.videoWidth, video.videoHeight) !== wide(videoTrack.track_width ?? videoTrack.video?.width, videoTrack.track_height ?? videoTrack.video?.height);
         if (!done) turned(deg);
-      }, { once: true });
+      };
+      if (video.readyState >= 1) check(); else video.addEventListener("loadedmetadata", check, { once: true });
     }
     const mime = (t) => `${t.type === "audio" ? "audio" : "video"}/mp4; codecs="${t.codec}"`;
     if (!window.MediaSource || !MediaSource.isTypeSupported(mime(videoTrack))) { fail(`this window cannot play ${videoTrack.codec}`); return; }

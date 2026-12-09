@@ -427,7 +427,13 @@ export const photo = {
     // the picture first, from what was decoded on the way here
     if (p.media === 1) ready().then(() => { if (!stage.firstChild) play({ id: p.id }); });
     else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
-    ready().then(() => month(view, p.month)).then((entries) => { list = entries; show(Math.max(0, entries.findIndex((e) => e.id === p.id))); });
+    // the month around it, for swiping; one not in that month (moved, or just
+    // added) stays what is shown, alone, never replaced by another
+    ready().then(() => month(view, p.month)).then((entries) => {
+      const i = entries.findIndex((e) => e.id === p.id);
+      list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
+      show(Math.max(0, i));
+    });
     return wrap;
   },
 };
