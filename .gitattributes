@@ -1,0 +1,3 @@
+# vendored files are pinned by their bytes (app/core/tests/config.rs): never
+# converted at checkout, on Windows either
+app/web/vendor/** -text
