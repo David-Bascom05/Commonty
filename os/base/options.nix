@@ -58,6 +58,11 @@
       default = null;
       description = "The storage service: relay, repair leases, spot checks.";
     };
+    transportRelays = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "https://[a-z0-9.-]+");
+      default = [ ];
+      description = "Relays on our own boxes for the transport between boxes and devices (docs/design/transport.md); never n0's.";
+    };
     storageWorkerKey = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
       default = null;

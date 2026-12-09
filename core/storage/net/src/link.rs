@@ -1,0 +1,224 @@
+// Storage over the transport (docs/design/transport.md): a box answers
+// signed frames on iroh connections, one frame per stream, and callers reach
+// it there before the Noise route and the Cloudflare relay. A connection
+// only moves bytes: every request is still signed by its sender and every
+// answer by the box, as on every other route.
+
+use crate::server::PieceServer;
+use crate::wire::{Key, MOST_FRAME};
+use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, Roster, Transport, Trust};
+use futures_util::future::BoxFuture;
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+pub const ALPN: &[u8] = b"commonty/storage/1";
+
+// the UDP port a box's transport listens on, the only one it may name
+pub const PORT: u16 = 7481;
+
+// a request or an answer, with its signature and header
+const MOST: usize = MOST_FRAME + 4096;
+
+const EXCHANGE: Duration = Duration::from_secs(180);
+
+// a box that does not answer on the transport by then is tried on the next
+// route
+const DIAL: Duration = Duration::from_secs(10);
+
+// Who a box lets connect: the boxes of the fleet (by the signed boxes list
+// or its settings), the Worker's checkers, and the devices of owners it
+// serves (their accounts on the box list them). Anyone else is refused
+// before a frame arrives; a new device joins through the relay.
+pub struct BoxTrust {
+    pub boxes: Arc<Roster>,
+    // the box's piece servers, one a disk: a device of an owner any serves
+    pub servers: Vec<Arc<PieceServer>>,
+}
+
+impl Trust for BoxTrust {
+    fn check<'a>(&'a self, key: &'a NodeKey) -> BoxFuture<'a, Option<Peer>> {
+        Box::pin(async move {
+            if let Some(p) = self.boxes.get(key) {
+                return Some(p);
+            }
+            let (servers, k) = (self.servers.clone(), key.0);
+            // the accounts are read from the box's disks
+            let kind = tokio::task::spawn_blocking(move || servers.iter().find_map(|s| s.knows(&k)))
+                .await
+                .ok()
+                .flatten()?;
+            Some(Peer {
+                kind,
+                name: hex::encode(&key.0[..8]),
+                owner: String::new(),
+            })
+        })
+    }
+}
+
+// The fleet's boxes as a device or a box trusts them: their network keys,
+// as the boxes list or the settings name them
+pub fn roster_of(boxes: &[(String, Key)]) -> HashMap<NodeKey, Peer> {
+    boxes
+        .iter()
+        .map(|(name, key)| {
+            (
+                NodeKey(*key),
+                Peer {
+                    kind: Kind::Box,
+                    name: name.clone(),
+                    owner: String::new(),
+                },
+            )
+        })
+        .collect()
+}
+
+async fn read_frame(recv: &mut commonty_transport::RecvHalf) -> io::Result<Vec<u8>> {
+    let mut frame = Vec::new();
+    let n = (&mut *recv).take(MOST as u64 + 1).read_to_end(&mut frame).await?;
+    if n > MOST {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    }
+    Ok(frame)
+}
+
+// Answers every stream of every connection the transport accepts
+pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>) {
+    while let Some(conn) = transport.accept().await {
+        if conn.alpn() != ALPN {
+            conn.close("no such protocol");
+            continue;
+        }
+        let server = server.clone();
+        tokio::spawn(async move {
+            while let Ok(mut s) = conn.accept().await {
+                let server = server.clone();
+                tokio::spawn(async move {
+                    let Ok(frame) = read_frame(&mut s.recv).await else {
+                        return;
+                    };
+                    let answer = tokio::task::spawn_blocking(move || server.handle(&frame))
+                        .await
+                        .unwrap_or_default();
+                    let _ = s.send.write_all(&answer).await;
+                    let _ = s.send.shutdown().await;
+                });
+            }
+        });
+    }
+}
+
+// The caller's side: one transport for every box it reaches, a connection
+// kept per box while it works. Called from plain threads (the storage
+// client is synchronous); the transport runs on `rt`.
+// The transport may come after the link (a box's trust reads its piece
+// server, which is made after the stores that use the link), and go before
+// it (a device's key leaves memory when the app locks).
+pub struct Link {
+    transport: RwLock<Option<Arc<dyn Transport>>>,
+    rt: tokio::runtime::Handle,
+    conns: Mutex<HashMap<NodeKey, Conn>>,
+}
+
+impl Link {
+    pub fn new(rt: tokio::runtime::Handle) -> Arc<Link> {
+        Arc::new(Link {
+            transport: RwLock::new(None),
+            rt,
+            conns: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub fn set(&self, transport: Arc<dyn Transport>) {
+        *self.transport.write().unwrap_or_else(|e| e.into_inner()) = Some(transport);
+    }
+
+    // the transport and every connection let go; Net routes fail at once
+    pub fn clear(&self) {
+        self.transport.write().unwrap_or_else(|e| e.into_inner()).take();
+        self.conns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    pub fn transport(&self) -> Option<Arc<dyn Transport>> {
+        self.transport.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    async fn conn(&self, to: &NodeAddr) -> io::Result<Conn> {
+        let kept = self
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&to.key)
+            .cloned();
+        if let Some(c) = kept {
+            return Ok(c);
+        }
+        let t = self
+            .transport()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no transport yet"))?;
+        let c = tokio::time::timeout(DIAL, t.dial(to, ALPN))
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no connection"))??;
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(to.key, c.clone());
+        Ok(c)
+    }
+
+    fn forget(&self, key: &NodeKey) {
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
+    }
+
+    async fn once(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let c = self.conn(to).await?;
+        let mut s = c.open().await?;
+        s.send.write_all(frame).await?;
+        s.send.shutdown().await?;
+        read_frame(&mut s.recv).await
+    }
+
+    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        match self.once(to, frame).await {
+            Ok(a) => Ok(a),
+            // a kept connection may have ended: one new try on a fresh one
+            Err(_) => {
+                self.forget(&to.key);
+                self.once(to, frame).await
+            }
+        }
+    }
+
+    // one frame to the box at `to`, its answer back; waited on from a plain
+    // thread (a caller inside some runtime gets one of its own for the wait)
+    pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let wait = || {
+            self.rt.block_on(async {
+                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame))
+                    .await
+                    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
+            })
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|s| s.spawn(wait).join().map_err(|_| io::Error::other("the transport's thread"))?)
+        } else {
+            wait()
+        }
+    }
+
+    // how the connection to `key` travels now, if there is one
+    pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path> {
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .map(|c| c.path())
+    }
+}

@@ -2046,10 +2046,11 @@ test('a box\'s own addresses go only to the fleet\'s own, as the box signed them
   assert.deepEqual((await signedList(boxB)).find((b) => b.name === 'a').addrs, addrs);
   for (const bad of ['http://127.0.0.1:7480', 'http://169.254.1.1:7480', 'http://0.0.0.0:7480', 'http://224.0.0.1:7480', 'http://255.255.255.255:7480',
     'http://192.0.2.1:7480', 'http://[::1]:7480', 'http://[::]:7480', 'http://[fe80::1]:7480', 'http://[ff02::1]:7480', 'http://[2001:db8::1]:7480',
-    'http://[::ffff:7f00:1]:7480', 'http://[::ffff:127.0.0.1]:7480', 'http://192.168.1.21:22', 'http://evil.example:7480']) {
+    'http://[::ffff:7f00:1]:7480', 'http://[::ffff:127.0.0.1]:7480', 'http://192.168.1.21:22', 'http://evil.example:7480',
+    'udp://192.168.1.21:7480', 'http://192.168.1.21:7481', 'udp://127.0.0.1:7481', 'udp://[::1]:7481', 'tcp://192.168.1.21:7481']) {
     assert.equal(addrOk(bad), false, bad);
   }
-  for (const good of ['http://10.0.0.2:7480', 'http://8.8.4.4:7480', 'http://[fd00::2]:7480']) assert.equal(addrOk(good), true, good);
+  for (const good of ['http://10.0.0.2:7480', 'http://8.8.4.4:7480', 'http://[fd00::2]:7480', 'udp://10.0.0.2:7481', 'udp://[2600:1700::21]:7481']) assert.equal(addrOk(good), true, good);
 });
 
 // a replaced key writes no addresses

@@ -1985,8 +1985,10 @@ fn a_box_reached_at_its_own_address_costs_no_relay_frame() {
     let b = &w.boxes[0];
     let owner = owner_signer(&w.keys);
     let routes = commonty_storage_net::remote::fleet_routes(
+        &b.key.verifying_key().to_bytes(),
         &[format!("http://{}", b.addr)],
         &format!("http://{relay_addr}"),
+        &[],
     );
     assert!(matches!(routes.last(), Some(Route::Relay(_))));
     let r = RemoteStore::new(b.key.verifying_key().to_bytes(), Arc::new(owner), routes);
@@ -1997,4 +1999,122 @@ fn a_box_reached_at_its_own_address_costs_no_relay_frame() {
     assert_eq!(r.list(&o("index/")).unwrap().len(), 20);
     assert_eq!(frames.load(Ordering::SeqCst), 0);
     assert_eq!(r.route_used(), Some(&Route::Direct(format!("http://{}", b.addr))));
+}
+
+// A Cloudflare relay stand-in that counts each frame and answers it as the
+// relay would, from the box itself
+fn counting_relay(server: Arc<PieceServer>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counted = frames.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (server, counted) = (server.clone(), counted.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        r.read_line(&mut h).unwrap();
+                        if h.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; len];
+                    r.read_exact(&mut body).unwrap();
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let answer = server.handle(&body);
+                    let mut w = &s;
+                    write!(w, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", answer.len()).unwrap();
+                    w.write_all(&answer).unwrap();
+                }
+            });
+        }
+    });
+    (url, frames)
+}
+
+// The transport (docs/design/transport.md): a device whose box answers on
+// it sends the Cloudflare relay not one frame, files of any size; with the
+// transport gone, the relay carries the same requests, and a key the box's
+// records do not name is refused before a frame
+#[test]
+fn over_the_transport_cloudflare_carries_no_frame() {
+    use commonty_storage_net::link::{roster_of, serve, BoxTrust, Link, ALPN};
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::{Path, Roster, Transport};
+    use std::sync::atomic::Ordering;
+    let w = World::new(1);
+    let b = &w.boxes[0];
+    let box_key = b.key.verifying_key().to_bytes();
+    let (cf, frames) = counting_relay(b.server.clone());
+    let local = vec!["127.0.0.1:0".parse().unwrap()];
+
+    // the box: its storage key is its node key; it lets in the owner's devices
+    let mut c = Config::new(
+        b.key.to_bytes(),
+        Arc::new(BoxTrust { boxes: Roster::new(), servers: vec![b.server.clone()] }),
+    );
+    c.alpns = vec![ALPN.to_vec()];
+    c.bind = local.clone();
+    let on_box = w.rt.block_on(IrohTransport::bind(c)).unwrap();
+    let box_addr = on_box.addr();
+    let serving = w.rt.spawn(serve(on_box.clone(), b.server.clone()));
+
+    // the device: its own key (the owner's here), trusting the boxes list
+    let owner = owner_signer(&w.keys);
+    let device_boxes = Roster::new();
+    device_boxes.replace(roster_of(&[("box0".into(), box_key)]));
+    let mut c = Config::new(owner.to_bytes(), device_boxes);
+    c.bind = local.clone();
+    let on_device = w.rt.block_on(IrohTransport::bind(c)).unwrap();
+    let link = Link::new(w.rt.handle().clone());
+    link.set(on_device.clone());
+    let routes = vec![Route::Net(box_addr.clone()), Route::Relay(cf.clone())];
+    let r = RemoteStore::new(box_key, Arc::new(owner.clone()), routes).with_link(link.clone());
+
+    let big = data(12 << 20, 9);
+    r.put(&o("index/big"), &big).unwrap();
+    assert_eq!(r.get(&o("index/big")).unwrap(), big);
+    for i in 0..50 {
+        r.put(&o(&format!("index/{i}")), b"hello").unwrap();
+        assert!(r.exists(&o(&format!("index/{i}"))).unwrap());
+    }
+    assert_eq!(frames.load(Ordering::SeqCst), 0, "a frame went through Cloudflare");
+    assert!(matches!(r.route_used(), Some(Route::Net(_))));
+    assert!(matches!(link.path(&commonty_transport::NodeKey(box_key)), Some(Path::Direct(_))));
+
+    // a stranger's key: refused before any frame reaches the box
+    let stranger = key(77);
+    let mut c = Config::new(stranger.to_bytes(), {
+        let r = Roster::new();
+        r.replace(roster_of(&[("box0".into(), box_key)]));
+        r
+    });
+    c.bind = local.clone();
+    let on_stranger = w.rt.block_on(IrohTransport::bind(c)).unwrap();
+    let slink = Link::new(w.rt.handle().clone());
+    slink.set(on_stranger);
+    let mut req = Request::new(Op::Free, "", 0, 0, box_key, vec![]);
+    let frame = req.seal(&stranger, now()).unwrap();
+    assert!(slink.exchange(&box_addr, &frame).is_err());
+
+    // the transport gone: the same device goes through the relay
+    serving.abort();
+    w.rt.block_on(on_box.close());
+    r.put(&o("index/after"), b"again").unwrap();
+    assert_eq!(r.get(&o("index/after")).unwrap(), b"again");
+    assert!(frames.load(Ordering::SeqCst) >= 2);
+    assert_eq!(r.route_used(), Some(&Route::Relay(cf)));
 }

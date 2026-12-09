@@ -29,6 +29,7 @@ let
           ./store/benches
         ];
         commonty-storage-net = crate ./net [ ./net/tests ];
+        commonty-transport = crate ../transport [ ];
       }).workspaceMembers;
   net = members.commonty-storage-net;
 in

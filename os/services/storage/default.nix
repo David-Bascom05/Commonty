@@ -44,6 +44,8 @@ let
       checkers
       relay
       worker
+      via
+      transport
       ;
     owners_file = cfg.ownersFile;
     listen = "${cfg.address}:${toString cfg.port}";
@@ -158,6 +160,17 @@ in
       type = lib.types.nullOr lib.types.str;
       default = cfg.worker;
     };
+    # the transport (docs/design/transport.md): iroh on UDP 7481, before the
+    # house address and the relay
+    transport = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+    };
+    via = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = fleet.transportRelays or [ ];
+      description = "Relays on our boxes the transport goes through when no direct path works.";
+    };
     worker = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = fleet.storageUrl or null;
@@ -259,6 +272,8 @@ in
       };
     };
     networking.firewall.allowedTCPPorts = lib.optional cfg.openFirewall cfg.port;
+    # the transport's UDP port, where peers punch through to (link::PORT)
+    networking.firewall.allowedUDPPorts = lib.optional (cfg.openFirewall && cfg.transport) 7481;
     # restarted with backoff, and the last service shed for memory
     commonty.shed.commonty-storage = {
       keep = true;
@@ -317,6 +332,8 @@ in
           "AF_INET"
           "AF_INET6"
           "AF_UNIX"
+          # the transport watches the network's interfaces and routes
+          "AF_NETLINK"
         ];
         RestrictNamespaces = true;
         LockPersonality = true;

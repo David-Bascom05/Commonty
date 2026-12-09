@@ -6460,6 +6460,10 @@ rec {
             packageId = "commonty-storage-core";
           }
           {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
             name = "curve25519-dalek";
             packageId = "curve25519-dalek 4.1.3";
           }

@@ -31,9 +31,11 @@ fn blob_size(fixed: &[u8]) -> io::Result<u64> {
 // through the relay
 pub const PART: u64 = 8 << 20;
 
-// How to reach a box: straight, on a network both share, or through the relay.
+// How to reach a box: on the transport (direct, or through a box's relay),
+// straight on a network both share (Noise), or through the Cloudflare relay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
+    Net(commonty_transport::NodeAddr),
     Direct(String),
     Relay(String),
 }
@@ -43,6 +45,7 @@ impl Route {
         match self {
             Route::Direct(base) => format!("{}/v1", base.trim_end_matches('/')),
             Route::Relay(base) => format!("{}/relay/send/{}", base.trim_end_matches('/'), hex(key)),
+            Route::Net(a) => format!("net:{}", a.key),
         }
     }
 }
@@ -120,6 +123,8 @@ pub struct RemoteStore {
     direct: Mutex<HashMap<usize, crate::noise::Client>>,
     // which of the box's disks this asks (0: the box's own place)
     disk: u64,
+    // the transport, for Net routes
+    link: Option<Arc<crate::link::Link>>,
 }
 
 fn other(e: impl std::fmt::Display) -> io::Error {
@@ -143,12 +148,19 @@ impl RemoteStore {
             latency: None,
             direct: Mutex::new(HashMap::new()),
             disk: 0,
+            link: None,
         }
     }
 
     // the same box, asking one of its other disks
     pub fn on_disk(mut self, disk: u64) -> RemoteStore {
         self.disk = disk;
+        self
+    }
+
+    // Net routes go over this transport; without one they are skipped
+    pub fn with_link(mut self, link: Arc<crate::link::Link>) -> RemoteStore {
+        self.link = Some(link);
         self
     }
 
@@ -162,6 +174,7 @@ impl RemoteStore {
     pub fn guess(&self) -> u64 {
         match self.routes.first() {
             Some(Route::Direct(_)) => NEAR_US,
+            Some(Route::Net(a)) if !a.direct.is_empty() => NEAR_US,
             _ => RELAY_US,
         }
     }
@@ -177,8 +190,15 @@ impl RemoteStore {
 
     fn send(&self, at: usize, frame: &[u8]) -> io::Result<Vec<u8>> {
         let route = &self.routes[at];
-        let Route::Direct(url) = route else {
-            return self.send_relay(route, frame);
+        let url = match route {
+            Route::Direct(url) => url,
+            Route::Relay(_) => return self.send_relay(route, frame),
+            Route::Net(to) => {
+                return match &self.link {
+                    Some(l) => l.exchange(to, frame),
+                    None => Err(io::Error::new(io::ErrorKind::NotConnected, "no transport")),
+                }
+            }
         };
         let kept = self
             .direct
@@ -423,16 +443,27 @@ pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)> {
     let key = crate::wire::unhex32(key)?;
     let mut routes = Vec::new();
     let mut relays = Vec::new();
+    let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(key));
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=')?;
         let urls = v.split(',').filter(|u| !u.is_empty()).map(str::to_string);
         match k {
             "direct" => routes.extend(urls.map(Route::Direct)),
             "relay" => relays.extend(urls.map(Route::Relay)),
+            // the transport: UDP addresses, and our boxes' relays
+            "udp" => {
+                for a in urls {
+                    net.direct.push(a.parse().ok()?);
+                }
+            }
+            "via" => net.relays.extend(urls.filter(|u| u.starts_with("https://"))),
             // the box's TPM key, checked when the box is added (spec_tpm)
             "tpm" => {}
             _ => return None,
         }
+    }
+    if !net.direct.is_empty() || !net.relays.is_empty() {
+        routes.insert(0, Route::Net(net));
     }
     routes.extend(relays);
     (!routes.is_empty()).then_some((key, routes))
@@ -459,10 +490,22 @@ pub fn spec_tpm(spec: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-// A fleet box's routes: each address it signed (FleetBox addrs, already
-// held to arbiter::addr_ok), tried first, then the relay
-pub fn fleet_routes(addrs: &[String], relay: &str) -> Vec<Route> {
-    let mut routes: Vec<Route> = addrs.iter().cloned().map(Route::Direct).collect();
+// A fleet box's routes: the transport first, at the UDP addresses it signed
+// and through our boxes' relays (`via`), then each http address it signed
+// (FleetBox addrs, already held to arbiter::addr_ok), then the Cloudflare
+// relay
+pub fn fleet_routes(key: &Key, addrs: &[String], relay: &str, via: &[String]) -> Vec<Route> {
+    let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(*key));
+    net.direct = addrs
+        .iter()
+        .filter_map(|a| a.strip_prefix("udp://")?.parse().ok())
+        .collect();
+    net.relays = via.to_vec();
+    let mut routes = Vec::new();
+    if !net.direct.is_empty() || !net.relays.is_empty() {
+        routes.push(Route::Net(net));
+    }
+    routes.extend(addrs.iter().filter(|a| a.starts_with("http://")).cloned().map(Route::Direct));
     routes.push(Route::Relay(relay.trim_end_matches('/').to_string()));
     routes
 }
@@ -479,6 +522,17 @@ pub fn spec(key: &Key, routes: &[Route]) -> String {
             .join(",")
     };
     let mut q = Vec::new();
+    for r in routes {
+        if let Route::Net(a) = r {
+            let udp: Vec<String> = a.direct.iter().map(|s| s.to_string()).collect();
+            if !udp.is_empty() {
+                q.push(format!("udp={}", udp.join(",")));
+            }
+            if !a.relays.is_empty() {
+                q.push(format!("via={}", a.relays.join(",")));
+            }
+        }
+    }
     let (d, r) = (join(false), join(true));
     if !d.is_empty() {
         q.push(format!("direct={d}"));
@@ -497,6 +551,11 @@ mod tests {
     fn specs_round_trip() {
         let key = [7u8; 32];
         let routes = vec![
+            Route::Net(commonty_transport::NodeAddr {
+                key: commonty_transport::NodeKey(key),
+                direct: vec!["10.0.0.2:7481".parse().unwrap()],
+                relays: vec!["https://relay.example".into()],
+            }),
             Route::Direct("http://10.0.0.2:7480".into()),
             Route::Direct("http://[fd00::2]:7480".into()),
             Route::Relay("https://relay.example".into()),
