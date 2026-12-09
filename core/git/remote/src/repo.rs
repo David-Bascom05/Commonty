@@ -1139,27 +1139,38 @@ fn finish_move(
 // and read for pointers. Only these are moved or copied, never what a box
 // lists (a box can list anything).
 fn named_lfs(c: &dyn Storage, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    named_in(&c.dir().join("git-lfs-tmp").join(format!("scan-{}", std::process::id())), packs, tips)
+}
+
+pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let dir = c.dir().join("git-lfs-tmp").join(format!("scan-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
-        let git = Git::at(&dir);
+        let git = Git::at(dir);
         let o = git.cmd().args(["init", "-q", "--bare"]).output().map_err(|e| e.to_string())?;
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).into_owned());
         }
-        // a pack git refuses (a box's made-up bytes) names nothing
-        for (_, b) in packs {
-            let _ = git.index_pack(b);
+        // a pack git refuses (a box's made-up bytes) is passed over only while
+        // every signed tip is still whole without it: what is read here
+        // decides which objects move, so a real pack missing stops it all
+        let mut refused = Vec::new();
+        for (id, b) in packs {
+            if let Err(e) = git.index_pack(b) {
+                refused.push(format!("{} ({e})", &id[..id.len().min(12)]));
+            }
         }
-        let tips: Vec<String> = tips.iter().filter(|t| git.has(t)).cloned().collect();
+        if let Some(t) = tips.iter().find(|t| !git.has(t)) {
+            return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
+        }
+        let tips: Vec<String> = tips.to_vec();
         let blobs = git.blobs(&tips, &[])?;
         Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
     })();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
     r
 }
 
@@ -1521,4 +1532,49 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     delete(c, repo)?;
     Ok(m)
+}
+
+#[cfg(test)]
+mod named {
+    use super::named_in;
+    use std::process::Command;
+
+    fn git(dir: &std::path::Path, args: &[&str], input: Option<&[u8]>) -> Vec<u8> {
+        use std::io::Write;
+        let mut c = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "a").env("GIT_AUTHOR_EMAIL", "a@x").env("GIT_COMMITTER_NAME", "a").env("GIT_COMMITTER_EMAIL", "a@x")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(input.unwrap_or(b"")).unwrap();
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        o.stdout
+    }
+
+    // A made-up pack beside the real one is passed over; without the real
+    // one the signed tip is not whole, and nothing is named, so nothing moves
+    #[test]
+    fn a_made_up_pack_is_passed_over_only_while_the_tips_are_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("w");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q"], None);
+        std::fs::write(work.join("a.txt"), b"hello\n").unwrap();
+        git(&work, &["add", "-A"], None);
+        git(&work, &["commit", "-q", "-m", "a"], None);
+        let tip = String::from_utf8(git(&work, &["rev-parse", "HEAD"], None)).unwrap().trim().to_string();
+        let objects = git(&work, &["rev-list", "--objects", "--all"], None);
+        let ids: String = String::from_utf8(objects).unwrap().lines().map(|l| format!("{}\n", l.split(' ').next().unwrap())).collect();
+        let pack = git(&work, &["pack-objects", "--stdout"], Some(ids.as_bytes()));
+        let real = ("r".repeat(64), pack);
+        let junk = ("j".repeat(64), b"not a pack".to_vec());
+        let scan = tmp.path().join("scan");
+        assert!(named_in(&scan, &[junk.clone(), real.clone()], std::slice::from_ref(&tip)).is_ok());
+        let e = named_in(&scan, &[junk], std::slice::from_ref(&tip)).unwrap_err();
+        assert!(e.contains("nothing was moved"), "{e}");
+    }
 }

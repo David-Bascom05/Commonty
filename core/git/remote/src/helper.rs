@@ -105,16 +105,16 @@ impl Helper {
         let v = self.agent.call(&Request::GitFetch { repo: self.repo.clone(), have: done.keys().cloned().collect() }.in_owner(self.owner.as_deref()))?;
         let names: Vec<String> =
             v["packs"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        // only what was taken in is remembered: a pack passed over is asked
+        // for again at the next fetch
+        let mut results = Vec::new();
         for _ in &names {
             let mut bytes = Vec::new();
             self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
-            // bytes a box made up under a pack's name that git refuses are
-            // passed over, so one box's junk stops no fetch
-            match self.git.index_pack_kept(&bytes) {
-                Ok(p) => imported.push(p),
-                Err(e) => eprintln!("commonty: a pack passed over: {e}"),
-            }
+            results.push(self.git.index_pack_kept(&bytes));
         }
+        let (packs, took) = taken_in(&names, results);
+        imported.extend(packs);
         if imported.is_empty() { return Ok(()); }
         let mut combined = if imported.len() == 1 {
             imported.pop().ok_or("no imported pack")?
@@ -131,7 +131,7 @@ impl Helper {
             return Err("another operation keeps this fetched pack: retry after it finishes".into());
         }
         for local in done.values_mut() { *local = combined.id.clone(); }
-        for remote in names { done.insert(remote, combined.id.clone()); }
+        for remote in took { done.insert(remote, combined.id.clone()); }
         save(&file, &serde_json::to_vec(&done).map_err(|e| e.to_string())?)?;
         if let Some(keep) = &combined.keep {
             writeln!(out, "lock {}", keep.display()).map_err(|e| e.to_string())?;
@@ -224,5 +224,41 @@ impl Helper {
             out.flush().map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+}
+
+// What a fetch took in, and the names of the packs it came as: bytes a box
+// made up under a pack's name that git refuses are passed over (one box's
+// junk stops no fetch) and not remembered, so they are asked for again
+fn taken_in<T>(names: &[String], results: Vec<Result<T, String>>) -> (Vec<T>, Vec<String>) {
+    let mut packs = Vec::new();
+    let mut took = Vec::new();
+    for (name, r) in names.iter().zip(results) {
+        match r {
+            Ok(p) => {
+                packs.push(p);
+                took.push(name.clone());
+            }
+            Err(e) => eprintln!("commonty: pack {} passed over: {e}", &name[..name.len().min(12)]),
+        }
+    }
+    (packs, took)
+}
+
+#[cfg(test)]
+mod taken {
+    use super::taken_in;
+
+    // a pack that failed is not remembered, so the next fetch asks again
+    // and takes it once it is whole
+    #[test]
+    fn a_pack_that_failed_is_asked_for_again() {
+        let names = vec!["a".repeat(64), "b".repeat(64)];
+        let (packs, took) = taken_in(&names, vec![Ok(1), Err("pack signature mismatch".to_string())]);
+        assert_eq!((packs, took.clone()), (vec![1], vec!["a".repeat(64)]));
+        let again: Vec<String> = names.iter().filter(|n| !took.contains(n)).cloned().collect();
+        assert_eq!(again, vec!["b".repeat(64)]);
+        let (packs, took) = taken_in(&again, vec![Ok(2)]);
+        assert_eq!((packs, took), (vec![2], again));
     }
 }
