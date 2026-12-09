@@ -134,9 +134,15 @@ const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The fleet's boxes as the storage Worker at `url` signed them with `key`
 /// (docs/design/storage.md, Placement), as catalog records reached through it
-pub fn fleet_records(url: &str, key: &Key) -> Result<Vec<BoxRec>, String> {
+pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<Vec<BoxRec>, String> {
     let unknown = commonty_storage::locate::UNKNOWN.to_string();
-    Ok(fleet_boxes(url, key)?
+    // asked signed, the list carries where each box answers directly; a
+    // device the Worker does not know yet gets the plain list
+    let boxes = match signer {
+        Some(s) => Worker::new(url, s).boxes_signed(key).or_else(|_| fleet_boxes(url, key))?,
+        None => fleet_boxes(url, key)?,
+    };
+    Ok(boxes
         .into_iter()
         .map(|b| BoxRec {
             place: place_id(&b.key),
@@ -223,7 +229,7 @@ impl Net {
         if knows && last.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
             return 0;
         }
-        match fleet_records(url, key) {
+        match fleet_records(url, key, Some(c.access().signer.clone())) {
             Ok(records) => {
                 *last = Some(Instant::now());
                 records

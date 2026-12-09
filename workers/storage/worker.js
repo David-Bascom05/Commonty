@@ -1056,7 +1056,7 @@ export class Storage {
     if (path === 'mine-list') return json(await this.mineList());
     // the fleet's boxes, each signed with this service's key: what a new
     // member's device starts from (docs/design/storage.md, Placement)
-    if (path === 'boxes') return json(await this.boxList());
+    if (path === 'boxes') return json(await this.boxList(await this.member(body)));
     if (path === 'mine-put') return this.minePut(body, request.headers.get('x-commonty-from') ?? 'unknown');
     // the owner's account proves itself: anyone may bring a newer one
     if (path === 'account') {
@@ -1680,7 +1680,23 @@ export class Storage {
   // Each bound box of the fleet: its name, network key and when its TPM key
   // bound it, with the TPM's signature where it was kept, and this service's
   // signature over the three. Anyone may ask: nothing here says whose a box is
-  async boxList() {
+  // Whether a request is signed, fresh, by the owner, a member's device or
+  // a box of the fleet: what the addresses in the boxes list need. No row
+  // is written (asking again only reads the same list).
+  async member(body) {
+    const { key, message, sig } = body ?? {};
+    if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') return false;
+    try {
+      if (!(await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig)))) return false;
+      const msg = JSON.parse(message);
+      if (msg.op !== 'boxes' || !fresh(msg.at)) return false;
+    } catch {
+      return false;
+    }
+    return (await this.allSigners()).has(key) || (await this.knows(key));
+  }
+
+  async boxList(withAddrs = false) {
     const sign = await signer(this.env);
     const names = tpmKeys(this.env);
     const boxes = [];
@@ -1689,7 +1705,8 @@ export class Storage {
       if (!Object.hasOwn(names, name)) continue;
       const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
       const a = await this.storage.get(`addrs:${name}`);
-      const addrs = a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
+      // where a box answers directly is said only to the fleet's own
+      const addrs = withAddrs && a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
       boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig), ...addrs });
     }
     return { boxes };
@@ -1708,7 +1725,6 @@ export class Storage {
     };
     const [msg, key, refused] = await this.signed(body, vouched);
     if (refused) return refused;
-    await this.keepAddrs(msg.name, key, msg);
     // Bindings only move forward: the TPM signed when it vouched, a binding
     // must be newer than the one kept, and a key once replaced is never
     // taken again (a copied old binding cannot bring back a leaked key).
@@ -1717,11 +1733,13 @@ export class Storage {
     if (old.key === key && msg.tpm_at === old.at) {
       // a binding kept before the TPM's signature was: kept with it now
       if (old.tpmSig === undefined) await this.storage.put(`bind:${msg.name}`, { ...old, tpmSig: msg.tpm_sig });
+      await this.keepAddrs(msg.name, key, msg);
       return json({ bound: true, place: placeId(key) });
     }
     if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
     await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
+    await this.keepAddrs(msg.name, key, msg);
     return json({ bound: true, place: placeId(key) });
   }
 
@@ -1731,6 +1749,8 @@ export class Storage {
   // signature, and the Noise handshake there checks its key again.
   async keepAddrs(name, key, msg) {
     const { addrs, addrs_at: at, addrs_sig: sig } = msg;
+    // only for the binding in force, after it is taken: never a replaced key
+    if ((await this.storage.get(`bind:${name}`))?.key !== key) return;
     if (!Array.isArray(addrs) || addrs.length > 4 || !addrs.every(addrOk) || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
     const old = await this.storage.get(`addrs:${name}`);
     if (old && old.key === key && old.at >= at) return;
@@ -2177,11 +2197,44 @@ export async function addressTag(env, ip, v6 = 14) {
 export const whereMessage = (box, region, home, at) => `commonty storage where v1\n${box}\n${region}\n${home}\n${at}`;
 // what this service signs of each of the fleet's boxes: its name and the
 // network key its TPM key bound at `at` (storage/net/src/arbiter.rs, box_message)
-// an address a box may name for itself: http to an IP and a port
+// An address a box may name for itself (storage/net/src/arbiter.rs,
+// addr_ok): http to a unicast address others can reach, on the piece
+// server's port; never loopback, unspecified, link-local, multicast,
+// broadcast, documentation or IPv4-mapped forms
+export const PIECE_PORT = 7480;
 export function addrOk(a) {
   if (typeof a !== 'string' || a.length > 64) return false;
-  const m = /^http:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):(\d{1,5})$/.exec(a);
-  return Boolean(m) && Number(m[2]) > 0 && Number(m[2]) < 65536;
+  const v4 = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(a);
+  if (v4) {
+    const [o0, o1, o2, o3] = v4.slice(1, 5).map(Number);
+    if ([o0, o1, o2, o3].some((o) => o > 255) || Number(v4[5]) !== PIECE_PORT) return false;
+    if (o0 === 0 || o0 === 127 || o0 >= 224) return false;
+    if (o0 === 169 && o1 === 254) return false;
+    if ((o0 === 192 && o1 === 0 && o2 === 2) || (o0 === 198 && o1 === 51 && o2 === 100) || (o0 === 203 && o1 === 0 && o2 === 113)) return false;
+    return true;
+  }
+  const v6 = /^http:\/\/\[([0-9a-f:]+)\]:(\d{1,5})$/.exec(a);
+  if (!v6 || Number(v6[2]) !== PIECE_PORT) return false;
+  const groups = expand6(v6[1]);
+  if (!groups) return false;
+  if (groups.slice(0, 6).every((g) => g === 0)) return false; // ::, ::1, ::a.b.c.d
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) return false; // mapped
+  if ((groups[0] & 0xffc0) === 0xfe80 || (groups[0] & 0xff00) === 0xff00) return false;
+  if (groups[0] === 0x2001 && groups[1] === 0x0db8) return false;
+  return true;
+}
+// an IPv6 address's eight groups, or null
+function expand6(text) {
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const part = (h) => (h === '' ? [] : h.split(':'));
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 1 ? fill !== 0 : fill < 1) return null;
+  const all = [...head, ...Array(halves.length === 2 ? fill : 0).fill('0'), ...tail];
+  if (!all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return all.map((g) => parseInt(g, 16));
 }
 // unchanged addresses are written again at most this often
 const ADDRS_REFRESH = 24 * 60 * 60;

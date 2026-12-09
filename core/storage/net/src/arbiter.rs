@@ -135,6 +135,13 @@ impl Worker {
         fleet_boxes(&self.base, worker_key)
     }
 
+    // The same, asked signed by a member's device or a box of the fleet:
+    // then with the addresses each box answers on, which the Worker gives
+    // no one else
+    pub fn boxes_signed(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
+        parse_boxes(&self.call("boxes", json!({}))?.to_string(), worker_key)
+    }
+
     // A slot's record put, replaced (handed to `slot`, the key for its next
     // change) or removed (`sealed` None); this Worker's key must be the
     // slot's own
@@ -249,12 +256,37 @@ pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String {
     format!("commonty storage addrs v1\n{}\n{at}\n{}", hex(key), addrs.join(","))
 }
 
-// an address a box may name: http to an IP and port, nothing else
+// the piece server's port: the only one a box may name for itself
+pub const PIECE_PORT: u16 = 7480;
+
+// an address a box may name: http to a unicast IP others can reach, on the
+// piece server's port; never this machine, link-local, multicast,
+// broadcast, documentation or IPv4-mapped forms, so a hostile box cannot
+// point peers at their own local services
 pub fn addr_ok(a: &str) -> bool {
-    a.len() <= 64
-        && a.strip_prefix("http://")
-            .and_then(|rest| rest.parse::<std::net::SocketAddr>().ok())
-            .is_some()
+    use std::net::IpAddr;
+    let Some(sa) = (a.len() <= 64).then(|| a.strip_prefix("http://")).flatten().and_then(|r| r.parse::<std::net::SocketAddr>().ok()) else {
+        return false;
+    };
+    if sa.port() != PIECE_PORT {
+        return false;
+    }
+    match sa.ip() {
+        IpAddr::V4(ip) => {
+            let o = ip.octets();
+            !(ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast()
+                || o[0] == 0 || o[0] >= 240
+                || (o[0], o[1], o[2]) == (192, 0, 2) || (o[0], o[1], o[2]) == (198, 51, 100) || (o[0], o[1], o[2]) == (203, 0, 113))
+        }
+        IpAddr::V6(ip) => {
+            let s = ip.segments();
+            !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0], s[1]) == (0x2001, 0x0db8)
+                || ip.to_ipv4_mapped().is_some()
+                || s[..6] == [0, 0, 0, 0, 0, 0])
+        }
+    }
 }
 
 // One of the fleet's boxes as the Worker signed it; `tpm_sig` the TPM's own
@@ -466,10 +498,29 @@ mod boxes_tests {
                 "addrs": addrs, "addrs_at": 5, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string()
         };
         let wk = worker.verifying_key().to_bytes();
-        let got = parse_boxes(&entry(&["http://192.168.1.21:7480", "http://[2001:db8::1]:7480"], &boxk), &wk).unwrap();
-        assert_eq!(got[0].addrs, vec!["http://192.168.1.21:7480", "http://[2001:db8::1]:7480"]);
+        let got = parse_boxes(&entry(&["http://192.168.1.21:7480", "http://[2600:1700::21]:7480"], &boxk), &wk).unwrap();
+        assert_eq!(got[0].addrs, vec!["http://192.168.1.21:7480", "http://[2600:1700::21]:7480"]);
         // signed by the Worker instead of the box, or not an address: none
         assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker), &wk).unwrap()[0].addrs.is_empty());
         assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk), &wk).unwrap()[0].addrs.is_empty());
+    }
+
+    // never a box's own machine, link-local, multicast, broadcast,
+    // documentation or mapped forms, nor another port
+    #[test]
+    fn a_box_may_not_point_at_local_services() {
+        use super::addr_ok;
+        for good in ["http://192.168.1.21:7480", "http://10.0.0.2:7480", "http://8.8.4.4:7480", "http://[2600:1700::21]:7480", "http://[fd00::2]:7480"] {
+            assert!(addr_ok(good), "{good}");
+        }
+        for bad in [
+            "http://127.0.0.1:7480", "http://0.0.0.0:7480", "http://169.254.1.1:7480", "http://224.0.0.1:7480",
+            "http://255.255.255.255:7480", "http://192.0.2.1:7480", "http://198.51.100.1:7480", "http://203.0.113.1:7480",
+            "http://[::1]:7480", "http://[::]:7480", "http://[fe80::1]:7480", "http://[ff02::1]:7480", "http://[2001:db8::1]:7480",
+            "http://[::ffff:127.0.0.1]:7480", "http://[::ffff:192.168.1.21]:7480", "http://[::127.0.0.1]:7480",
+            "http://192.168.1.21:22", "http://192.168.1.21:7490", "https://192.168.1.21:7480", "http://host:7480",
+        ] {
+            assert!(!addr_ok(bad), "{bad}");
+        }
     }
 }
