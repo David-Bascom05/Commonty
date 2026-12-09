@@ -44,13 +44,19 @@ export function play(video, source, url, cannot, turned = () => {}) {
     return end - video.currentTime;
   };
 
+  // the opening range is asked for at once, while the MediaSource opens
+  const range = (at) => fetch(url, { headers: { Range: `bytes=${at}-${at + CHUNK - 1}` } });
+  let first = range(0);
+  first.catch(() => {});
+
   async function pump() {
     if (fetching || stopped || failed || next >= total) return;
     if (ready && ahead() > AHEAD && !video.seeking) return;
     fetching = true;
     const at = next;
     try {
-      const r = await fetch(url, { headers: { Range: `bytes=${at}-${at + CHUNK - 1}` } });
+      const r = await (at === 0 && first ? first : range(at));
+      first = null;
       if (r.status !== 206) throw new Error(`the video's bytes did not come (${r.status})`);
       const whole = /\/(\d+)$/.exec(r.headers.get("content-range") ?? "");
       if (whole) total = Number(whole[1]);
@@ -87,7 +93,8 @@ export function play(video, source, url, cannot, turned = () => {}) {
     if (!window.MediaSource || !MediaSource.isTypeSupported(mime(videoTrack))) { fail(`this window cannot play ${videoTrack.codec}`); return; }
     // the sound, when the window can play it; else the picture alone
     const tracks = [videoTrack, ...(info.audioTracks ?? []).slice(0, 1).filter((t) => MediaSource.isTypeSupported(mime(t)))];
-    const nbSamples = Math.max(15, Math.round(fps(videoTrack) * 1.5));
+    // segments of about a second, so the first is whole after few bytes and plays at once
+    const nbSamples = Math.max(8, Math.round(fps(videoTrack)));
     try {
       if (info.duration && info.timescale) source.duration = info.duration / info.timescale;
       for (const t of tracks) {
