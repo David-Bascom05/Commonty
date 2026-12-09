@@ -171,7 +171,9 @@ in
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnActiveSec = "1min";
-        OnUnitActiveSec = "10min";
+        # each check-in is a Worker request and three KV reads
+        # (docs/internal/cloudflare-budget.md); where the box is changes rarely
+        OnUnitActiveSec = "60min";
       };
     };
   };
