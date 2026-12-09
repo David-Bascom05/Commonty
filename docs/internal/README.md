@@ -12,7 +12,8 @@ Code, tests and OS use the same areas.
     `proofs/code/`), `store` and `net`.
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
-    `proofs/model/Accounts`) and `worker` (the users Worker, a Durable Object
+    `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
+    `proofs/model/Accounts/Guests.lean`) and `worker` (the users Worker, a Durable Object
     in Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
   - `mail/`: three crates: `core` (pure: addresses, aliases, the directory,
     pieces in order, the hold; proved in `proofs/code/` and modelled in

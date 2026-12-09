@@ -73,6 +73,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-guests" = rec {
+      packageId = "commonty-accounts-guests";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-guests";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-keys" = rec {
       packageId = "commonty-accounts-keys";
       build = internal.buildRustCrateWithFeatures {
@@ -3898,6 +3908,26 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/core; };
         libName = "commonty_accounts_core";
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-accounts-guests" = rec {
+        crateName = "commonty-accounts-guests";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/guests; };
+        libName = "commonty_accounts_guests";
+        dependencies = [
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+        ];
         devDependencies = [
           {
             name = "proptest";

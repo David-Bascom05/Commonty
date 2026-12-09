@@ -101,10 +101,16 @@ hack: Git's guests use it later (git.md, Who may post).
 - Guests do not take usernames from the names log: a guest is named by the
   inviter's view ("Sam, guest of david") and by its key, so guests never
   squat names.
-- To be proved, in the model (proofs/model/Accounts): a guest cannot create or
-  invite anything, whatever it signs; a guest reaches only what an invite
-  names; after a revoke, no check lets the guest in again until a new
-  invite.
+- The link carries a secret; the invite record keeps only the public key
+  the secret makes. Accepting is a signature by that key over the guest's
+  own key, so the record alone grants nothing and an accept seen by
+  someone else cannot be replayed under another key. A link works once,
+  for 7 days.
+- Proved, in the model (`proofs/model/Accounts/Guests.lean`): a guest's
+  step adds no thing, invite or chip-in, and grants only itself; accepting
+  needs the link's secret, and the record alone changes nothing; after a
+  revoke the guest does not reach the thing, and stays out until they take
+  a new link to it; every grant was made by a member, to a non-member.
 
 ## The catalogue
 
@@ -368,5 +374,10 @@ Built:
   speaks to it on a socket, one JSON request a line.
 - Checks `games-guest` (the image evaluates) and `games-vm` (the runner in
   a NixOS VM installs, configures, runs, saves and stops a stand-in game).
+- The guest rules (`core/accounts/guests`, `commonty-accounts-guests`):
+  invites by members who manage the thing, accepting with the link's
+  secret, revoking by the inviter or a manager, guests refused anything a
+  member does, tidying grants whose inviter left, closing unused guest
+  accounts; property tests hold the model's theorems on the code.
 
 Not yet: everything else.
