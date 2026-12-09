@@ -110,6 +110,11 @@ with subtest("a disk pulled out: its pieces only are lost, the files read, repai
     blocks = a1.send_monitor_command("info block")
     drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if f"empty{gone}.qcow2" in l)
     a1.send_monitor_command(f"drive_del {drive}")
+    # ZFS notices on its next I/O, made in the background: nothing here waits on that disk
+    a1.succeed(
+        f"(timeout 30 dd if=/dev/urandom of=/disks/data{gone - 1}/poke bs=1M count=4 conv=fsync; "
+        f"zpool scrub data{gone - 1}) >/dev/null 2>&1 &"
+    )
     a1.wait_until_succeeds(
         f"timeout 10 zpool status -x data{gone - 1} | grep -qE 'SUSPENDED|UNAVAIL|FAULTED|suspended'", timeout=120
     )
