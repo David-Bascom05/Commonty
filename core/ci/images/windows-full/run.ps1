@@ -14,6 +14,7 @@ $status = "$Out\status.txt"
 $log = "$Out\stage.log"
 $stage = [int](Get-Content "$P\stage")
 $work = 'C:\Windows\Temp\commonty-stage'
+$caVariables = 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE', 'PIP_CERT'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 # each line also to the first serial port, which the host shows as it comes
 $serial = New-Object IO.Ports.SerialPort 'COM1', 115200
@@ -47,7 +48,7 @@ function Finish([int]$code) {
 function Trust-Off {
     $ErrorActionPreference = 'Continue'
     Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' } | Remove-Item -ErrorAction SilentlyContinue
-    [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', $null, 'Machine')
+    foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
     if ($script:dns) { Stop-Process -Id $script:dns.Id -Force -ErrorAction SilentlyContinue }
     Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     Clear-DnsClientCache
@@ -55,7 +56,7 @@ function Trust-Off {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     $left = @()
     if (Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' }) { $left += 'the CA' }
-    if ([Environment]::GetEnvironmentVariable('NODE_EXTRA_CA_CERTS', 'Machine')) { $left += 'NODE_EXTRA_CA_CERTS' }
+    foreach ($name in $caVariables) { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
     if (Test-Path $work) { $left += $work }
     if (Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue) { $left += 'a script task' }
     $left -join ', '
@@ -77,7 +78,10 @@ if (-not $resolved) { Say 'no name resolution'; Finish 90 }
 
 # trust the replay server for the stage
 Import-Certificate -FilePath "$P\ca.crt" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', "$work\ca.crt", 'Machine')
+# programs with a certificate store of their own (Node, Python's requests,
+# pip, OpenSSL's): every connection of the stage is the replay server's, so
+# its CA alone
+foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, "$work\ca.crt", 'Machine') }
 Copy-Item "$P\ca.crt" "$work\ca.crt"
 
 # Packer's install user: an administrator; a new password each stage, kept
@@ -110,7 +114,7 @@ function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int
     @"
 `$ProgressPreference = 'SilentlyContinue'
 $envs
-`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'
+`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'
 try {
 $body
 `$c = `$LASTEXITCODE; if (`$null -eq `$c) { `$c = 0 }
