@@ -1,0 +1,180 @@
+// What a day of Commonty costs on Cloudflare's free plan
+// (docs/internal/cloudflare-budget.md). The JavaScript Workers' costs are
+// measured by running their own code (alerts, mail, storage) for a day or an
+// operation, metered as Cloudflare bills; the Rust Workers' (users,
+// controller), the boxes' and the app's rates are read from the constants in
+// their source, so a change there changes the budget. `node budget.mjs`
+// prints the per-source table and the scaling table.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+// the repository's root: beside workers/ here, or as the check lays it out
+const root = process.env.REPO ?? join(here, '..', '..');
+const source = (path) => readFileSync(join(root, path), 'utf8');
+// a number from a line of source: `pattern` with one capture
+function constant(path, pattern, what) {
+  const m = source(path).match(pattern);
+  if (!m) throw new Error(`${what}: not found in ${path} (${pattern}); the budget reads it from there`);
+  return Number(m[1]);
+}
+const minutes = (s) => Number(s.replace('min', '')) * 60;
+
+export const DAY = 86400;
+
+// The Workers Free plan's daily limits (developers.cloudflare.com, read
+// 2026-12-09). Incoming WebSocket messages count as Durable Object requests
+// at 20 to 1; outgoing messages and protocol pings are free; an alarm is a
+// request and setAlarm a row written; requests through a service binding
+// are counted as Worker requests here (the analytics count them).
+export const FREE = {
+  workerRequests: 100_000,
+  objectRequests: 100_000,
+  objectDuration: 13_000,
+  rowsRead: 5_000_000,
+  rowsWritten: 100_000,
+  kvReads: 100_000,
+  kvWrites: 1_000,
+};
+// the target: every limit with twice the room the day needs (David, 2026-12-09)
+export const HEADROOM = 2;
+// GB-s an object request is active for: 12-08 measured 342 GB-s over 84,700
+// requests on the hibernating objects (0.004); rounded up
+export const GBS_PER_REQUEST = 0.005;
+
+// How a day is used, per member and per box (the 100-member scenario's
+// assumptions; docs/internal/cloudflare-budget.md says why)
+export const USE = {
+  devicesPerMember: 2,
+  // hours a device's app is unlocked a day
+  appHours: 4,
+  // mail a member receives a day, and sends to members
+  mailIn: 20,
+  // hours a box serves storage requests a day (backup, sync, repair)
+  boxBusyHours: 12,
+  // git operations through git.<domain> a member a day, HTTP requests each
+  gitOps: 10,
+  gitRequests: 3,
+  // public CI jobs a member a day, controller calls each
+  ciJobs: 1,
+  ciCalls: 12,
+  // public site visits a day, all members' sites together, per member
+  siteVisitsPerMember: 50,
+  // share of unlocked device time spent away from the boxes' network, and
+  // relay frames a device sync costs there
+  away: 0.25,
+  relayFramesPerSync: 4,
+  // boxes in a rollout, one day in seven; minutes it waits
+  rolloutMinutes: 60,
+};
+
+// ---- rates from the source
+
+export function rates() {
+  return {
+    // controller: its alarm, the box agent's ticks (each a report on the
+    // socket and a job-take over HTTP), the owner refresh
+    controllerAlarm: constant('core/control/worker/src/glue.rs', /set_alarm\(std::time::Duration::from_secs\((\d+)\)\)/, 'the controller alarm'),
+    agentTick: constant('core/control/agent/src/v2runtime.rs', /set_read_timeout\(Some\(Duration::from_secs\((\d+)\)\)\)/, 'the agent read timeout'),
+    ownerRefresh: constant('core/control/agent/src/v2runtime.rs', /owner_checked\.saturating_add\((\d+)\)/, 'the owner refresh'),
+    // the box reads the users log at most this often
+    usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
+    usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),
+    directoryRepublish: constant('core/accounts/worker/src/mailside.rs', /pub const REPUBLISH_SECS: u64 = (\d+);/, 'the names table republish'),
+    unlockCheckin: minutes(source('os/base/disks/unlock/default.nix').match(/OnUnitActiveSec = "(\d+min)";/)?.[1] ?? '0min'),
+    reportTick: minutes(source('os/base/alerts/default.nix').match(/OnUnitActiveSec = "(\d+min)";/)?.[1] ?? '0min'),
+    heartbeat: constant('os/base/alerts/default.nix', /commonty-report-tick = unit (\d+);/, 'the report heartbeat'),
+    mailEvery: constant('os/services/mail/default.nix', /every = lib\.mkOption \{\s*type = [^;]+;\s*default = (\d+);/, 'the mail box fallback round'),
+    appOnline: constant('app/tauri/src/online.rs', /const EVERY: u64 = (\d+) \* 60;/, 'the app\'s online check') * 60,
+    appCiIdle: constant('app/tauri/src/control.rs', /const CI_IDLE: u64 = (\d+) \* 60;/, 'the app\'s idle CI sender') * 60,
+    appSync: constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
+    appLearn: constant('app/tauri/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
+    storagePolicy: constant('workers/storage/worker.js', /^const POLICY_EVERY = (\d+);/m, 'the storage policy read'),
+    storageRoots: constant('workers/storage/worker.js', /^const ROOTS_EVERY = (\d+);/m, 'the storage roots read'),
+  };
+}
+
+// ---- the sources: what each costs a day for `m` members and `b` boxes,
+// given `unit` (the measured per-operation costs, measure.mjs) and `r`
+// (rates). Each: workers, objects (requests), reads, writes, kvReads, kvWrites.
+
+const zero = { workers: 0, objects: 0, reads: 0, writes: 0, kvReads: 0, kvWrites: 0 };
+const times = (c, n) => Object.fromEntries(Object.entries({ ...zero, ...c }).map(([k, v]) => [k, v * n]));
+
+export function sources(m, b, unit, r, use = USE) {
+  const devices = m * use.devicesPerMember;
+  const appSeconds = devices * use.appHours * 3600;
+  const busy = b * use.boxBusyHours * 3600;
+  const list = [
+    // the boxes
+    ['alerts: box reports (on change, heartbeat)', `${r.heartbeat} s`, times(unit.alertsBoxDay, b)],
+    ['alerts: rollout questions and views', `${use.rolloutMinutes} min a week`, times(unit.rolloutMinute, use.rolloutMinutes / 7 * b)],
+    ['alerts: hourly usage check', '1 h', { ...zero, workers: 24 }],
+    ['unlock: box check-in (KV: stolen, home, share)', `${r.unlockCheckin} s`, { ...zero, workers: b * DAY / r.unlockCheckin, kvReads: 3 * b * DAY / r.unlockCheckin, kvWrites: b }],
+    ['users: names log read by busy boxes', `${r.usersLog} s`, { ...zero, workers: busy / r.usersLog, objects: Math.min(busy / r.usersLog, 2 * DAY / r.usersKept) }],
+    ['storage: roots and ban tables read by the fleet object', `${r.storageRoots} s / ${r.storagePolicy} s`,
+      { ...zero, workers: (use.boxBusyHours * 3600) * (1 / r.storageRoots + 1 / r.storagePolicy), objects: 2 * DAY / r.usersKept }],
+    ['mail: hold watch and fallback rounds, per member', `${r.mailEvery} s`, times(unit.mailIdleDay(r.mailEvery), m)],
+    ['mail: messages in, woken and fetched', `${use.mailIn} a member`, times(unit.mailMessage, m * use.mailIn)],
+    ['mail: names table republished', `${r.directoryRepublish} s`, { ...zero, workers: DAY / r.directoryRepublish, objects: 2 * DAY / r.directoryRepublish, writes: 2 * DAY / r.directoryRepublish }],
+    // the controller, at the rates in its source today (its alarm also reads
+    // the names log through the users Worker, kept answers)
+    ['controller: alarm', `${r.controllerAlarm} s`, { ...zero, objects: DAY / r.controllerAlarm, workers: DAY / r.controllerAlarm, writes: 2 * DAY / r.controllerAlarm, reads: (b + 30) * DAY / r.controllerAlarm }],
+    ['controller: box socket reports', `${r.agentTick} s`, { ...zero, objects: b * DAY / r.agentTick / 20 }],
+    ['controller: box job-take', `${r.agentTick} s`, { ...zero, workers: b * DAY / r.agentTick, objects: b * DAY / r.agentTick, reads: b * (b + 30) * DAY / r.agentTick }],
+    ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh }],
+    // the members
+    ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
+    ['app: idle CI sender (controller, names log)', `${r.appCiIdle} s`, { ...zero, workers: 2 * appSeconds / r.appCiIdle, objects: 2 * appSeconds / r.appCiIdle }],
+    ['app: the fleet\'s boxes, from the storage Worker', `${r.appLearn} s`, { ...zero, workers: appSeconds / r.appLearn, objects: appSeconds / r.appLearn }],
+    ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
+    ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],
+    ['CI: public jobs', `${use.ciJobs} a member`, { ...zero, workers: m * use.ciJobs * use.ciCalls, objects: m * use.ciJobs * use.ciCalls }],
+    ['sites: public visits (routes kept a minute)', `${use.siteVisitsPerMember} a member`, { ...zero, workers: m * use.siteVisitsPerMember, objects: Math.min(m * use.siteVisitsPerMember, 2 * 1440) }],
+  ];
+  return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
+}
+
+// Sources whose fix is someone else's work under way (docs/internal/
+// cloudflare-budget.md, What is still over): each with the budget it must
+// meet. The test holds the rest to the headroom at once, and these at their
+// targets; when one is fixed, it comes off this list and its source rates
+// count as they are.
+export const PENDING = {
+  'controller: alarm': (m, b) => ({ ...zero, objects: 288, workers: 288, writes: 576, reads: 288 * (b + 30) }),
+  'controller: box socket reports': (m, b) => ({ ...zero, objects: b * 720 / 20 }),
+  'controller: box job-take': (m, b) => ({ ...zero, workers: b * 48, objects: b * 48, reads: b * 48 * (b + 30) }),
+  'controller: box owner refresh': (m, b) => ({ ...zero, workers: b * 24, objects: b * 24 }),
+  'app: relay, away from the boxes': (m) => ({ ...zero, workers: 20 * m, objects: 21 * m }),
+};
+export const withTargets = (list, m, b) => list.map((s) => (PENDING[s.name] ? { ...s, ...PENDING[s.name](m, b), target: true } : s));
+
+export function totals(list) {
+  const t = { ...zero };
+  for (const s of list) for (const k of Object.keys(zero)) t[k] += s[k];
+  return {
+    workerRequests: t.workers,
+    objectRequests: t.objects,
+    objectDuration: t.objects * GBS_PER_REQUEST,
+    rowsRead: t.reads,
+    rowsWritten: t.writes,
+    kvReads: t.kvReads,
+    kvWrites: t.kvWrites,
+  };
+}
+
+// each limit's share of the free plan
+export const shares = (t) => Object.fromEntries(Object.entries(FREE).map(([k, l]) => [k, t[k] / l]));
+
+// the scale a limit is crossed at: members, boxes growing with them
+export function firstLimit(unit, r, boxesFor, f = (l) => l) {
+  for (let m = 1; m <= 5000; m += 1) {
+    const s = shares(totals(f(sources(m, boxesFor(m), unit, r), m, boxesFor(m))));
+    const over = Object.entries(s).find(([, v]) => v >= 1);
+    if (over) return { members: m, boxes: boxesFor(m), limit: over[0] };
+  }
+  return null;
+}
+
+export const boxesFor = (m) => Math.max(3, Math.round(m * 0.4));
