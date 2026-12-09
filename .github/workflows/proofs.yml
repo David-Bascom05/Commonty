@@ -30,7 +30,6 @@ env:
 jobs:
   changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     outputs:
       current: ${{ steps.changes.outputs.proofs_current }}
       models: ${{ steps.changes.outputs.proofs_models }}
@@ -51,7 +50,6 @@ jobs:
     if: always()
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
