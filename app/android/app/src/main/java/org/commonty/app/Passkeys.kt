@@ -1,8 +1,9 @@
 // Called from Rust (app/authn/src/android.rs) on a background thread: one
 // Credential Manager request, waited for, its WebAuthn JSON returned. Errors
 // come back as {"error": "..."} so Rust never sees a Java exception.
-// The system checks commonty.org's /.well-known/assetlinks.json names this
-// app's signing key before it makes or uses a passkey for commonty.org.
+// The system checks the passkeys' host (id.commonty.org, RP_ID in
+// app/authn/src/lib.rs) serves /.well-known/assetlinks.json naming this
+// app's signing key before it makes or uses a passkey there.
 package org.commonty.app
 
 import android.content.Context

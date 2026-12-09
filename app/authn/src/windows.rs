@@ -51,9 +51,9 @@ fn b64url(b: &[u8]) -> String {
 
 // the client data the system hashes and the authenticator signs; nothing
 // here checks the signature, only the PRF output is used
-fn client_data(kind: &str) -> Result<Vec<u8>, String> {
+fn client_data(kind: &str, rp: &str) -> Result<Vec<u8>, String> {
     Ok(format!(
-        "{{\"type\":\"{kind}\",\"challenge\":\"{}\",\"origin\":\"https://{RP_ID}\",\"crossOrigin\":false}}",
+        "{{\"type\":\"{kind}\",\"challenge\":\"{}\",\"origin\":\"https://{rp}\",\"crossOrigin\":false}}",
         b64url(&challenge()?)
     )
     .into_bytes())
@@ -64,11 +64,11 @@ fn failed(e: windows::core::Error) -> String {
 }
 
 impl WebAuthn {
-    fn assert(&self, credential: Option<&[u8]>, salt: &[u8; 32]) -> Result<Unlocked, String> {
+    fn assert(&self, rp: &str, credential: Option<&[u8]>, salt: &[u8; 32]) -> Result<Unlocked, String> {
         if api() < MIN_API {
             return Err("this Windows is too old for security key sign-in (needs Windows 11)".into());
         }
-        let mut cd = client_data("webauthn.get")?;
+        let mut cd = client_data("webauthn.get", rp)?;
         let client = WEBAUTHN_CLIENT_DATA {
             dwVersion: WEBAUTHN_CLIENT_DATA_CURRENT_VERSION,
             cbClientDataJSON: cd.len() as u32,
@@ -111,7 +111,7 @@ impl WebAuthn {
             pHmacSecretSaltValues: &mut values,
             ..Default::default()
         };
-        let rp = HSTRING::from(RP_ID);
+        let rp = HSTRING::from(rp);
         unsafe {
             let a = WebAuthNAuthenticatorGetAssertion(
                 GetForegroundWindow(),
@@ -198,7 +198,7 @@ impl Authenticator for WebAuthn {
             cCredentialParameters: 1,
             pCredentialParameters: &mut param,
         };
-        let mut cd = client_data("webauthn.create")?;
+        let mut cd = client_data("webauthn.create", RP_ID)?;
         let client = WEBAUTHN_CLIENT_DATA {
             dwVersion: WEBAUTHN_CLIENT_DATA_CURRENT_VERSION,
             cbClientDataJSON: cd.len() as u32,
@@ -235,10 +235,10 @@ impl Authenticator for WebAuthn {
             }
             id
         };
-        self.assert(Some(&credential), salt)
+        self.assert(RP_ID, Some(&credential), salt)
     }
 
-    fn unlock(&self, salt: &[u8; 32], _pin: Option<&str>) -> Result<Unlocked, String> {
-        self.assert(None, salt)
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], _pin: Option<&str>) -> Result<Unlocked, String> {
+        self.assert(rp, None, salt)
     }
 }

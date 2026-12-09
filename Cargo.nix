@@ -213,6 +213,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-compute-core" = rec {
+      packageId = "commonty-compute-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-compute-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-agent" = rec {
       packageId = "commonty-control-agent";
       build = internal.buildRustCrateWithFeatures {
@@ -5043,6 +5053,26 @@ rec {
           {
             name = "zeroize";
             packageId = "zeroize";
+          }
+        ];
+
+      };
+      "commonty-compute-core" = rec {
+        crateName = "commonty-compute-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/compute/core; };
+        libName = "commonty_compute_core";
+        dependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
         ];
 

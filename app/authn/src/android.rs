@@ -87,13 +87,13 @@ fn prf_output(answer: &str) -> Result<Unlocked, String> {
 
 // `method` "get" may offer another device; "getNow" answers at once, with
 // NONE_YET when the phone has no such passkey yet
-fn get(method: &str, salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
+fn get(method: &str, rp: &str, salt: &[u8; 32], allow: Option<&[u8]>) -> Result<Unlocked, String> {
     let allow: Vec<Value> = allow
         .map(|id| vec![json!({ "type": "public-key", "id": B64.encode(id) })])
         .unwrap_or_default();
     let request = json!({
         "challenge": B64.encode(challenge()?),
-        "rpId": RP_ID,
+        "rpId": rp,
         "allowCredentials": allow,
         "userVerification": "required",
         "timeout": 120000,
@@ -156,15 +156,15 @@ impl Authenticator for CredentialManager {
         // made it: ask without offering another device, and wait a little between
         for wait in [0u64, 500, 1000, 2000, 4000] {
             std::thread::sleep(std::time::Duration::from_millis(wait));
-            match get("getNow", salt, Some(&id)) {
+            match get("getNow", RP_ID, salt, Some(&id)) {
                 Err(e) if e == NONE_YET => continue,
                 r => return r,
             }
         }
-        get("get", salt, Some(&id))
+        get("get", RP_ID, salt, Some(&id))
     }
 
-    fn unlock(&self, salt: &[u8; 32], _pin: Option<&str>) -> Result<Unlocked, String> {
-        get("get", salt, None)
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], _pin: Option<&str>) -> Result<Unlocked, String> {
+        get("get", rp, salt, None)
     }
 }

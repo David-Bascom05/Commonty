@@ -134,10 +134,10 @@ BiometricPrompt with strong biometrics or the device credential, bound to
 the AES key `commonty-presence` that needs the person for every use,
 StrongBox where there is one); then the device key as before.
 
-Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
-APK key (`workers/assetlinks`, a Worker on that one path; the rest of
-commonty.org is not its). Builds signed with other keys cannot use
-passkeys for commonty.org.
+Passkeys: id.commonty.org's `/.well-known/assetlinks.json` names the release
+APK key (`workers/assetlinks`, a Worker on that one path, and on
+commonty.org's while keys made before the move are signed in with). Builds
+signed with other keys cannot use passkeys there.
 Adding one asks for the PRF output when the passkey is made; when a provider
 gives none then, the app asks for the new passkey on the phone only
 (`getNow`) a few times over about 7 seconds, since the manager lists it a

@@ -131,6 +131,13 @@ Decided with David 2026-12-06; not implemented yet.
   Linux apps cannot use built-in or synced passkeys without a paid Apple
   account or a browser page, so they use approval and security keys. No
   passkey step ever runs in a web page.
+- Passkeys and security keys belong to their own host, `id.commonty.org`
+  (the WebAuthn relying party), not to commonty.org: members' sites are
+  served under commonty.org (compute.md), and a page on a sibling name may
+  ask for keys belonging to the whole domain, and so their PRF output. Keys made
+  before the move (for commonty.org) still sign in once: the app then makes
+  the key again for id.commonty.org and asks for the old way's removal.
+  That fallback is taken out before any site goes live.
 - A password, optionally, through OPAQUE: the password never leaves the
   device, and every guess goes through the Worker, which allows a few tries
   (five) and then locks (an hour, doubling with each try after, up to a week). It must be at least 12 characters, pass a strength estimate

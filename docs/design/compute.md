@@ -198,6 +198,9 @@ says plainly what each protects.
   own boxes. Protects against other owners entirely.
 - Secrets are per environment: production's never reach previews unless the
   member chooses (Environments and previews).
+- The default tier (decided 2026-12-08): the broker where the service
+  supports it, otherwise Only my hardware.
+- The same tiers, built once, are CI's secret modes too (ci.md, Secrets).
 
 ## Files, buckets and Git
 
@@ -214,6 +217,10 @@ says plainly what each protects.
 
 - Deploying is CD. Site deploys, previews and deploys to remote computers
   are CI/CD workflows (ci.md), not a separate mechanism.
+- Where a deploy job runs follows its secrets' tiers (decided 2026-12-08):
+  a job whose secrets all use the broker runs on any box, one with secrets
+  allowed on other hardware on any attested box; only an Only my hardware secret keeps it on the member's
+  own boxes. A member with no box deploys through the broker.
 - A site gets a default deploy workflow, which the member can change.
 
 ## Environments and previews
@@ -259,10 +266,13 @@ says plainly what each protects.
   domain later without breaking anything: old addresses redirect.
 - One wildcard DNS record, `*.commonty.org`.
 - Before any site goes live on commonty.org:
-  - Commonty's passkeys move to their own RP ID (such as
-    accounts.commonty.org), since a sibling subdomain could otherwise phish
-    commonty.org passkeys. Existing test passkeys are made again, once.
-  - No domain-wide cookies anywhere, enforced by a test.
+  - Commonty's passkeys move to their own RP ID (`id.commonty.org`), since
+    a sibling subdomain could otherwise phish commonty.org passkeys.
+    Existing test passkeys are made again, once, and the app's fallback to
+    the old RP ID is taken out.
+  - No domain-wide cookies anywhere, enforced by a test. The front door
+    also drops any `Set-Cookie` from a hosted site that names a Domain, so
+    no site sets a cookie for its siblings or for Commonty.
   - Official-looking names are reserved.
   - Abuse reports, takedown and phishing scanning work (Isolation and
     abuse).
@@ -370,12 +380,8 @@ Inferred while writing this page, not yet decided with David:
 - The metered numbers and the at-once cap.
 - How a member contributes to an organisation's pool, and whether it comes
   out of their own allowance.
-- Which secret tier is the default.
 - Whether a computer's disk counts against the member's storage limit, as
   the earlier remote-computer design said.
-- CI runs deploys only on the repository owner's hardware (ci.md, Where jobs
-  run). For a member with no box of their own, how a site's deploy workflow
-  runs, and where its build runs.
 - SSH goes through the controller's relay, while the private network relays
   through boxes, not Cloudflare: whether SSH should ride the private network
   instead.
@@ -385,4 +391,19 @@ Inferred while writing this page, not yet decided with David:
 
 ## Built and not yet
 
-Not yet: everything.
+Built:
+
+- Passkeys and security keys at their own relying party, `id.commonty.org`
+  (accounts.commonty.org is the old system's). A key made for commonty.org
+  signs in once, is made again at id.commonty.org, and its old way's
+  removal is asked (accounts.md, Signing in). The fallback goes before sites
+  go live.
+- `tests/cookies.py` (the `cookies` check): no cookie anywhere is given a
+  Domain, and every cookie is named `__Host-`.
+- Reserved site names and the address rules (`core/compute/core`, sites):
+  the usernames' reserved words and stems, and words a sign-in or payment
+  page would use (login, verify, account, wallet...), read through
+  look-alike digits; at least 3 bytes, so no label has "--" at its 3rd and
+  4th bytes; short enough for a preview's label.
+
+Not yet: everything else.

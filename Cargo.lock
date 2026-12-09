@@ -1427,6 +1427,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-compute-core"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts-core",
+ "proptest",
+]
+
+[[package]]
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
