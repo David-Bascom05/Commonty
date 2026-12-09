@@ -201,7 +201,10 @@ pub enum Op {
     // out of the organisation: role, grants and teams at once
     Remove(Key),
     Leave,
+    // the storage, leaving and removing settings; never the hidden apps
     Configure(Settings),
+    // the apps hidden in the organisation's space, by whoever may configure it
+    Hide(u8),
     // a grant made or changed: one per who and where
     Grant(Grant),
     Ungrant(Who, Where),
@@ -1071,7 +1074,13 @@ fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resul
             if !same_removers(s.removers, a.org.settings.removers) && !is_owner_of(a, actor) {
                 return Err(Refused::NotAllowed);
             }
-            role_op(a, actor, &org::Op::Configure(*s), now)
+            let kept = Settings { storage: s.storage, leaving: s.leaving, removers: s.removers, hidden: a.org.settings.hidden };
+            role_op(a, actor, &org::Op::Configure(kept), now)
+        }
+        Op::Hide(h) => {
+            let s = a.org.settings;
+            let next = Settings { storage: s.storage, leaving: s.leaving, removers: s.removers, hidden: *h };
+            role_op(a, actor, &org::Op::Configure(next), now)
         }
         Op::Remove(k) => {
             if same_key(k, actor) {

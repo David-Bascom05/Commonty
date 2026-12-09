@@ -108,9 +108,15 @@ Decided 2026-12-08 (David): most people will not want every app.
   when two devices change it.
 - A choice's time is held to at most five minutes past the reading
   device's clock, so a device whose clock runs fast cannot pin it.
-- Later: an organisation hides apps in its space for everyone in it, by
-  someone with Manage on everything there, kept in its signed record
-  (accounts.md, Organisations) beside its other settings.
+- An organisation hides apps in its space for everyone in it (Files and
+  Git today; Mail and Photos are each person's own). It is one of its
+  settings, in its signed record (accounts.md, Organisations): a `hide`
+  change, which only its owners and admins may make, as with its other
+  settings; a member or someone with a grant, even Write on everything, is
+  refused by the same rules on every device and at the users Worker.
+  Changing the other settings never changes what is hidden. Settings,
+  Apps shows each organisation the person manages under its own heading.
+  Hiding grants and takes away nothing: the apps' things stay as they are.
 - Toggling is instant: Home is drawn from the choice at once and the app
   saves it behind (the walk holds Home to 100 ms on a slow network).
 - Home's apps are arranged by hand (David, 2026-12-08): pressed and dragged
@@ -219,7 +225,8 @@ Built (`app/NOTES.md` has where it differs from this page):
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.
 
-- Settings, Apps: apps on and off for the account, on every device.
+- Settings, Apps: apps on and off for the account, on every device, and
+  hidden in an organisation's space by whoever manages it.
 
 Not yet:
 

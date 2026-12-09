@@ -566,3 +566,31 @@ fn an_admin_never_widens_who_removes() {
     run(&mut a, &ad, Op::Configure(storage)).unwrap();
     run(&mut a, &o, Op::Configure(wider)).unwrap();
 }
+
+#[test]
+fn only_who_manages_the_organisation_hides_its_apps() {
+    use commonty_accounts_core::org::{work, StorageMode};
+    let (o, ad, m, w, c) = (key(1), key(2), key(3), key(4), key(5));
+    let mut a = new_access(o, Kind::Work, 0);
+    run(&mut a, &o, Op::Add(ad, Role::Admin)).unwrap();
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    // write on everything by a grant, and write on one service: neither manages it
+    run(&mut a, &o, grant(Who::Person(w), Rung::Write, Where::Everything)).unwrap();
+    run(&mut a, &o, grant(Who::Person(c), Rung::Write, Where::Service(Service::Files))).unwrap();
+    for writer in [m, w, c] {
+        assert!(run(&mut a, &writer, Op::Hide(0b100)).is_err(), "a writer hides nothing");
+    }
+    assert_eq!(a.org.settings.hidden, 0);
+    run(&mut a, &ad, Op::Hide(0b100)).unwrap();
+    assert_eq!(a.org.settings.hidden, 0b100);
+    run(&mut a, &o, Op::Hide(0b101)).unwrap();
+    assert_eq!(a.org.settings.hidden, 0b101);
+    // the other settings never change what is hidden
+    let mut storage = work();
+    storage.storage = StorageMode::Shared;
+    storage.hidden = 0;
+    run(&mut a, &ad, Op::Configure(storage)).unwrap();
+    assert_eq!((a.org.settings.storage, a.org.settings.hidden), (StorageMode::Shared, 0b101));
+    assert!(run(&mut a, &m, Op::Configure(storage)).is_err());
+    assert_eq!(a.org.settings.hidden, 0b101);
+}

@@ -303,6 +303,20 @@ fn service_from(s: &str) -> Option<Service> {
     }
 }
 
+/// The apps an organisation may hide in its space, by bit (org::Settings's
+/// `hidden`; the app's apps.rs names them the same)
+pub const HIDEABLE: [&str; 6] = ["files", "photos", "git", "games", "computers", "sites"];
+
+/// A hidden mask as the apps' names
+pub fn hidden_names(mask: u8) -> Vec<&'static str> {
+    HIDEABLE.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| *n).collect()
+}
+
+/// Apps' names as a hidden mask; None for one that cannot be hidden
+pub fn hidden_mask(names: &[&str]) -> Option<u8> {
+    names.iter().try_fold(0u8, |m, n| Some(m | 1 << HIDEABLE.iter().position(|h| h == n)?))
+}
+
 pub fn service_name(s: Service) -> &'static str {
     match s {
         Service::Files => "files",
@@ -397,7 +411,13 @@ pub fn op_from(text: &str) -> Result<Parsed, Failure> {
                 "ownersAndAdmins" => Removers::OwnersAndAdmins,
                 _ => return Err(bad()),
             },
+            // the hidden apps change only by "hide"
+            hidden: 0,
         }),
+        "hide" => {
+            let names = v["apps"].as_array().ok_or_else(bad)?.iter().map(|n| n.as_str().ok_or_else(bad)).collect::<Result<Vec<_>, _>>()?;
+            Op::Hide(hidden_mask(&names).ok_or_else(bad)?)
+        }
         "grant" => Op::Grant(Grant {
             who: who_from(&v["who"])?,
             rung: rung_from(str_of(&v, "rung")?).ok_or_else(bad)?,
@@ -1136,4 +1156,34 @@ pub fn check_chain(
         c.feed(names, s, now)?;
     }
     c.chain()
+}
+
+#[cfg(test)]
+mod hiding {
+    use super::*;
+
+    #[test]
+    fn hidden_apps_by_name_and_back() {
+        assert_eq!(hidden_mask(&["git", "files"]), Some(0b101));
+        assert_eq!(hidden_names(0b101), ["files", "git"]);
+        assert_eq!(hidden_mask(&["mail"]), None, "Mail is the person's own");
+        assert!(matches!(op_from(r#"{"do":"hide","apps":["photos"]}"#), Ok(Parsed::Op(Op::Hide(0b10)))));
+        assert!(op_from(r#"{"do":"hide","apps":["mail"]}"#).is_err());
+        assert!(op_from(r#"{"do":"hide"}"#).is_err());
+    }
+
+    #[test]
+    fn a_snapshot_keeps_what_is_hidden() {
+        let mut a = commonty_accounts_core::access::new_access([1; 32], commonty_accounts_core::access::Kind::Work, 0);
+        a.org.settings.hidden = 0b100;
+        let v = crate::snapshot::to_json(&a);
+        assert_eq!(crate::snapshot::from_json(&v).unwrap().org.settings.hidden, 0b100);
+        // from before hidden apps: none hidden
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("hidden");
+        assert_eq!(crate::snapshot::from_json(&old).unwrap().org.settings.hidden, 0);
+        let mut bad = v;
+        bad["hidden"] = json!(255);
+        assert!(crate::snapshot::from_json(&bad).is_none());
+    }
 }

@@ -86,7 +86,7 @@ export const search = {
     const selected = spaces.length ? spaces.filter((s) => only === "all" || (s.id ?? "") === only)
       : [{ id: null, title: status.username, sections: ["mail", "files", "git"] }];
     // an app turned off is not searched (Settings, Apps)
-    const looks = (space, key) => space.sections.includes(key) && appOn(key);
+    const looks = (space, key) => space.sections.includes(key) && appOn(key, space);
     const sections = new Map();
     const results = page();
     const list = (service) => {
@@ -102,7 +102,7 @@ export const search = {
         spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
     const jobs = [];
-    if (selected.some((s) => !s.id) && status.account && appOn("mail")) {
+    if (selected.some((s) => !s.id) && status.account && appOn("mail", null)) {
       list("Mail");
       jobs.push(invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
         show("Mail", l.entries.slice(0, 50).map((m) => hit(own ?? selected[0], "mail", m.subject || "(no subject)",

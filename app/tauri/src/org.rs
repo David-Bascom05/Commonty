@@ -14,7 +14,7 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
@@ -211,6 +211,9 @@ pub(crate) fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value 
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
+        // the apps hidden in its space, and whether this person may change them
+        "hidden": hidden_names(a.org.settings.hidden),
+        "canHide": may(a, me, &Op::Hide(a.org.settings.hidden)),
     })
 }
 
@@ -224,7 +227,7 @@ pub(crate) fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> V
         "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "hidden": o["hidden"], "canHide": o["canHide"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -343,11 +346,12 @@ pub(crate) fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) ->
         "teams": teams,
         "things": things,
         "owners": a.org.members.iter().filter(|m| m.role == Role::Owner).map(|m| username(&m.key)).collect::<Vec<_>>(),
-        "settings": { "storage": storage_name(s.storage), "leaving": leaving_name(s.leaving), "removers": removers_name(s.removers) },
+        "settings": { "storage": storage_name(s.storage), "leaving": leaving_name(s.leaving), "removers": removers_name(s.removers), "hidden": hidden_names(s.hidden) },
         "can": {
             "add": manage_any,
             "teams": allows(a, me, &Where::Everything, Rung::Manage),
             "configure": may(a, me, &Op::Configure(s)),
+            "hide": may(a, me, &Op::Hide(s.hidden)),
             "leave": may(a, me, &Op::Leave),
             "roles": ROLES.iter().filter(|r| may(a, me, &Op::Add(NEWCOMER, **r))).map(|r| role_name(*r)).collect::<Vec<_>>(),
         },
@@ -417,7 +421,8 @@ pub(crate) fn change(
         | Org::Join { id, .. }
         | Org::Part { id, .. }
         | Org::EditTeam { id, .. }
-        | Org::Configure { id, .. } => hex_key(id)?,
+        | Org::Configure { id, .. }
+        | Org::Hide { id, .. } => hex_key(id)?,
     };
     // every change to who reaches what asks again, before anything is sent
     // (core's org.rs says which); the window cannot leave the PIN out
@@ -524,6 +529,9 @@ pub(crate) fn change(
             made(&|a: &Access| {
                 Ok(json!({ "do": "configure", "storage": storage, "leaving": leaving, "removers": removers_name(a.org.settings.removers) }))
             })?;
+        }
+        Org::Hide { apps, .. } => {
+            one(json!({ "do": "hide", "apps": apps }))?;
         }
     }
     Ok(id)
@@ -907,6 +915,28 @@ mod tests {
         assert_eq!(format!("{:?}", mem.read(&ID).unwrap().access), before, "nothing was sent");
         // settings and leaving are not about who reaches what
         change(&act_json(json!({ "do": "configure", "id": id, "storage": "shared", "leaving": "go" })), &mem, &DAVID, &names, &no).unwrap();
+    }
+
+    #[test]
+    fn only_who_manages_acme_hides_its_apps() {
+        let mem = acme();
+        let names = Names { name_of: &name_of, person: &person };
+        let id = hex::encode(ID);
+        let hide = |me: &Key, apps: Value| change(&act_json(json!({ "do": "hide", "id": id, "apps": apps })), &mem, me, &names, &ok);
+        // ravi writes to Git by a grant, sam is a member: neither hides anything
+        assert!(hide(&RAVI, json!(["git"])).is_err());
+        assert!(hide(&SAM, json!(["git"])).is_err());
+        assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0);
+        assert_eq!(view(&ID, "acme", &mem.read(&ID).unwrap().access, &SAM, &names)["can"]["hide"], false);
+        hide(&DAVID, json!(["git", "photos"])).unwrap();
+        let a = mem.read(&ID).unwrap().access;
+        assert_eq!(summary_view(&ID, "acme", &a, &SAM)["hidden"], json!(["photos", "git"]));
+        assert_eq!(summary_view(&ID, "acme", &a, &DAVID)["canHide"], true);
+        // the other settings leave them hidden
+        change(&act_json(json!({ "do": "configure", "id": id, "storage": "owners", "leaving": "stay" })), &mem, &DAVID, &names, &ok).unwrap();
+        assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0b110);
+        hide(&DAVID, json!([])).unwrap();
+        assert_eq!(mem.read(&ID).unwrap().access.org.settings.hidden, 0);
     }
 
     #[test]

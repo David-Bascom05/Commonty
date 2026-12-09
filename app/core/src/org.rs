@@ -135,6 +135,9 @@ pub enum Org {
     },
     /// storage and a leaver's things; who may remove stays as it is
     Configure { id: String, storage: String, leaving: String },
+    /// the apps hidden in the organisation's space, all of them (Settings,
+    /// Apps; docs/design/app.md, Apps)
+    Hide { id: String, apps: Vec<String> },
 }
 
 /// Most people a team is made with at once (accounts-core's MAX_TEAM_PEOPLE)
@@ -166,6 +169,10 @@ pub fn role_ok(s: &str) -> bool {
 pub fn rung_ok(s: &str) -> bool {
     matches!(s, "read" | "comment" | "write" | "manage")
 }
+
+/// The apps an organisation may hide in its space (the users Worker's
+/// orgs.rs HIDEABLE): its services and the others shared there, never Mail
+pub const HIDEABLE: [&str; 6] = ["files", "photos", "git", "games", "computers", "sites"];
 
 pub fn service_ok(s: &str) -> bool {
     matches!(s, "files" | "git" | "photos")
@@ -278,6 +285,13 @@ impl Org {
                 }
                 Ok(())
             }
+            Org::Hide { id: i, apps } => {
+                id(i)?;
+                if apps.len() > HIDEABLE.len() || !apps.iter().all(|a| HIDEABLE.contains(&a.as_str())) {
+                    return Err("not an app an organisation hides".into());
+                }
+                Ok(())
+            }
         }
     }
 
@@ -286,7 +300,7 @@ impl Org {
     /// grant), handing over ownership, or taking any of it back. Only the
     /// organisation's settings, leaving it oneself and founding one do not
     pub fn asks_again(&self) -> bool {
-        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Leave { .. })
+        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Leave { .. })
     }
 
     /// The device PIN the window sent with a change that asks again
@@ -377,6 +391,9 @@ mod tests {
         assert!(serde_json::from_str::<Org>(&j).unwrap().check().is_err());
         assert!(check(r#"{"do":"configure","id":"$K","storage":"shared","leaving":"go"}"#).is_ok());
         assert!(check(r#"{"do":"configure","id":"$K","storage":"mine","leaving":"go"}"#).is_err());
+        assert!(check(r#"{"do":"hide","id":"$K","apps":["git","photos"]}"#).is_ok());
+        assert!(check(r#"{"do":"hide","id":"$K","apps":[]}"#).is_ok());
+        assert!(check(r#"{"do":"hide","id":"$K","apps":["mail"]}"#).is_err());
     }
 
     #[test]

@@ -35,14 +35,16 @@ theorem org.Refused.Insts.CoreCmpPartialEqRefused.eq_spec (a b : org.Refused) :
 theorem org.Settings.Insts.CoreCmpPartialEqSettings.eq_spec (a b : org.Settings) :
     org.Settings.Insts.CoreCmpPartialEqSettings.eq a b ⦃ r => r = true ↔ a = b ⦄ := by
   unfold org.Settings.Insts.CoreCmpPartialEqSettings.eq
-  obtain ⟨s1, l1, r1⟩ := a
-  obtain ⟨s2, l2, r2⟩ := b
-  step with org.StorageMode.Insts.CoreCmpPartialEqStorageMode.eq_spec as ⟨ x, hx ⟩
+  obtain ⟨s1, l1, r1, h1⟩ := a
+  obtain ⟨s2, l2, r2, h2⟩ := b
   split
-  · step with org.Leaving.Insts.CoreCmpPartialEqLeaving.eq_spec as ⟨ y, hy ⟩
+  · step with org.StorageMode.Insts.CoreCmpPartialEqStorageMode.eq_spec as ⟨ x, hx ⟩
     split
-    · step with org.Removers.Insts.CoreCmpPartialEqRemovers.eq_spec as ⟨ z, hz ⟩
-      simp_all
+    · step with org.Leaving.Insts.CoreCmpPartialEqLeaving.eq_spec as ⟨ y, hy ⟩
+      split
+      · step with org.Removers.Insts.CoreCmpPartialEqRemovers.eq_spec as ⟨ z, hz ⟩
+        simp_all
+      · simp_all
     · simp_all
   · simp_all
 
@@ -166,11 +168,11 @@ theorem org.things_leave_spec (s : org.Settings) :
   unfold org.things_leave; split <;> simp_all
 
 theorem org.family_spec :
-    org.family ⦃ s => s = ⟨.Shared, .Go, .Owners⟩ ⦄ := by
+    org.family ⦃ s => s = ⟨.Shared, .Go, .Owners, 0#u8⟩ ⦄ := by
   unfold org.family; simp
 
 theorem org.work_spec :
-    org.work ⦃ s => s = ⟨.Owners, .Stay, .OwnersAndAdmins⟩ ⦄ := by
+    org.work ⦃ s => s = ⟨.Owners, .Stay, .OwnersAndAdmins, 0#u8⟩ ⦄ := by
   unfold org.work; simp
 
 theorem org.new_org_spec (k : Key) (st : org.Settings) (now : U64) :

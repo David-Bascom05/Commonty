@@ -417,7 +417,8 @@ once; each service says what its rungs mean and checks them at its edge.
     be several. Owners promote, demote and remove anyone, other owners
     included, but never the last owner. Its storage is theirs where the
     organisation uses the owner's.
-  - Admin (rung Manage): changes settings, teams and grants, and promotes,
+  - Admin (rung Manage): changes settings (the apps hidden in its space
+    among them, app.md, Apps), teams and grants, and promotes,
     demotes and removes members, guests and other admins (making a member an
     admin included). Never touches an owner or makes anyone an owner, and is
     never responsible for its storage.

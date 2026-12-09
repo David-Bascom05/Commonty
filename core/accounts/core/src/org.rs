@@ -47,6 +47,9 @@ pub struct Settings {
     pub storage: StorageMode,
     pub leaving: Leaving,
     pub removers: Removers,
+    // the apps hidden in the organisation's space, one bit each
+    // (app/core's apps.rs); hiding grants and takes away nothing
+    pub hidden: u8,
 }
 
 pub fn family() -> Settings {
@@ -54,6 +57,7 @@ pub fn family() -> Settings {
         storage: StorageMode::Shared,
         leaving: Leaving::Go,
         removers: Removers::Owners,
+        hidden: 0,
     }
 }
 
@@ -62,6 +66,7 @@ pub fn work() -> Settings {
         storage: StorageMode::Owners,
         leaving: Leaving::Stay,
         removers: Removers::OwnersAndAdmins,
+        hidden: 0,
     }
 }
 
