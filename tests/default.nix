@@ -472,6 +472,8 @@ in
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
   compute = pkgs.callPackage ../core/compute/package.nix { runTests = true; };
+  # iroh between real sockets: direct, through a box relay, strangers refused
+  transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)

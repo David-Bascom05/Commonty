@@ -1,0 +1,235 @@
+// The transport's promises, on iroh between real UDP sockets on this machine
+// and on the in-process hub: a key in the signed records connects, directly
+// or through a box's relay; a key in none is refused before anything is
+// carried, in either direction.
+
+use bytes::Bytes;
+use commonty_transport::iroh::{Config, IrohTransport};
+use commonty_transport::mem::Hub;
+use commonty_transport::{Conn, Error, Kind, NodeAddr, NodeKey, Path, Peer, Roster, Transport};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const ALPN: &[u8] = b"commonty/test/1";
+const WAIT: Duration = Duration::from_secs(30);
+
+fn secret(n: u8) -> [u8; 32] {
+    [n; 32]
+}
+
+fn public(n: u8) -> NodeKey {
+    NodeKey(*iroh::SecretKey::from_bytes(&secret(n)).public().as_bytes())
+}
+
+fn a_box(name: &str) -> Peer {
+    Peer {
+        kind: Kind::Box,
+        name: name.into(),
+        owner: "david".into(),
+    }
+}
+
+fn local() -> Vec<std::net::SocketAddr> {
+    vec!["127.0.0.1:0".parse().unwrap()]
+}
+
+async fn node(n: u8, roster: Arc<Roster>) -> Arc<IrohTransport> {
+    let mut c = Config::new(secret(n), roster);
+    c.alpns = vec![ALPN.to_vec()];
+    c.bind = local();
+    IrohTransport::bind(c).await.unwrap()
+}
+
+// one stream each way and a datagram, checked byte for byte
+async fn exchange(dialer: Conn, accepted: Conn) {
+    let server = tokio::spawn(async move {
+        let mut s = accepted.accept().await.unwrap();
+        let mut got = vec![];
+        s.recv.read_to_end(&mut got).await.unwrap();
+        s.send.write_all(&got).await.unwrap();
+        s.send.shutdown().await.unwrap();
+        let d = accepted.recv_datagram().await.unwrap();
+        accepted.send_datagram(d).unwrap();
+        // held until the dialer has read everything
+        accepted.closed().await;
+    });
+    let mut s = dialer.open().await.unwrap();
+    let body: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    s.send.write_all(&body).await.unwrap();
+    s.send.shutdown().await.unwrap();
+    let mut back = vec![];
+    s.recv.read_to_end(&mut back).await.unwrap();
+    assert_eq!(back, body);
+    // datagrams may be lost: sent until one comes back
+    let mut echoed = None;
+    for _ in 0..20 {
+        dialer.send_datagram(Bytes::from_static(b"ping")).unwrap();
+        if let Ok(Ok(d)) = tokio::time::timeout(Duration::from_millis(500), dialer.recv_datagram()).await {
+            echoed = Some(d);
+            break;
+        }
+    }
+    assert_eq!(echoed.as_deref(), Some(&b"ping"[..]));
+    dialer.close("done");
+    tokio::time::timeout(WAIT, server).await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_between_boxes_in_the_records() {
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(2), a_box("home2"));
+    rb.set(public(1), a_box("home1"));
+    let (a, b) = (node(1, ra).await, node(2, rb).await);
+    assert_eq!(a.key(), public(1));
+
+    let to = b.addr();
+    assert!(!to.direct.is_empty(), "a bound node names its addresses");
+    let dialed = tokio::time::timeout(WAIT, a.dial(&to, ALPN)).await.unwrap().unwrap();
+    let accepted = tokio::time::timeout(WAIT, b.accept()).await.unwrap().unwrap();
+    assert_eq!(dialed.key(), public(2));
+    assert_eq!(dialed.peer().name, "home2");
+    assert_eq!(accepted.key(), public(1));
+    assert_eq!(accepted.peer().name, "home1");
+    assert_eq!(accepted.alpn(), ALPN);
+    assert!(matches!(dialed.path(), Path::Direct(_)), "{:?}", dialed.path());
+    exchange(dialed, accepted).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_is_refused_before_anything_is_carried() {
+    // b's records do not name a; a's name b
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(4), a_box("home4"));
+    let (a, b) = (node(3, ra).await, node(4, rb).await);
+    let r = tokio::time::timeout(WAIT, async {
+        let c = a.dial(&b.addr(), ALPN).await?;
+        // a dial may finish before the peer's close arrives: then the first
+        // stream fails
+        let mut s = c.open().await?;
+        s.send.write_all(b"hello").await?;
+        s.send.shutdown().await?;
+        let mut v = vec![];
+        s.recv.read_to_end(&mut v).await?;
+        Ok::<_, Error>(v)
+    })
+    .await
+    .unwrap();
+    assert!(r.is_err(), "the stranger got an answer: {r:?}");
+    // and nothing reached b's accept
+    assert!(tokio::time::timeout(Duration::from_secs(2), b.accept()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_dialed_to_a_key_in_no_record() {
+    let (a, b) = (node(5, Roster::new()).await, node(6, Roster::new()).await);
+    match a.dial(&b.addr(), ALPN).await {
+        Err(Error::Refused(_)) => {}
+        Err(e) => panic!("expected a refusal, got {e}"),
+        Ok(_) => panic!("dialed a key in no record"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_records_drop_is_refused_from_then_on() {
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(8), a_box("home8"));
+    rb.set(public(7), a_box("home7"));
+    let (a, b) = (node(7, ra).await, node(8, rb.clone()).await);
+    let c = a.dial(&b.addr(), ALPN).await.unwrap();
+    b.accept().await.unwrap();
+    c.close("again");
+    rb.remove(&public(7));
+    let r = async {
+        let c = a.dial(&b.addr(), ALPN).await?;
+        let mut s = c.open().await?;
+        s.send.write_all(b"x").await?;
+        s.send.shutdown().await?;
+        let mut v = vec![];
+        s.recv.read_to_end(&mut v).await?;
+        Ok::<_, Error>(v)
+    };
+    assert!(tokio::time::timeout(WAIT, r).await.unwrap().is_err());
+}
+
+// a relay as a box runs it: HTTPS with its own certificate, which the
+// nodes are told to trust
+async fn relay() -> (iroh_relay::server::Server, String, Vec<u8>) {
+    use iroh_relay::server::{CertConfig, RelayConfig, RelayUrls, Server, ServerConfig, TlsConfig};
+    let (certs, server_config) = iroh_relay::server::testing::self_signed_tls_certs_and_config();
+    let https = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tls = TlsConfig::from_https_listener(https, CertConfig::Manual { server_config }).unwrap();
+    let url = format!("https://{}", tls.https_bind_addr);
+    let mut relay = RelayConfig::new(([127, 0, 0, 1], 0));
+    relay.tls = Some(tls);
+    relay.relay_urls = Some(RelayUrls::new([url.parse().unwrap()]).unwrap());
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let server = Server::spawn(config).await.unwrap();
+    let url = format!("https://{}", server.https_addr().unwrap());
+    (server, url, certs[0].to_vec())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn through_a_box_relay_when_there_is_no_direct_path() {
+    let (_server, url, cert) = relay().await;
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(10), a_box("home10"));
+    rb.set(public(9), a_box("home9"));
+    let make = |n: u8, roster: Arc<Roster>| {
+        let mut c = Config::new(secret(n), roster);
+        c.alpns = vec![ALPN.to_vec()];
+        c.relays = vec![url.clone()];
+        c.relay_roots = vec![cert.clone()];
+        c.relay_only = true;
+        c
+    };
+    let a = IrohTransport::bind(make(9, ra)).await.unwrap();
+    let b = IrohTransport::bind(make(10, rb)).await.unwrap();
+    assert!(a.online(WAIT).await && b.online(WAIT).await);
+    // only the relay is known: no direct address at all
+    let to = NodeAddr {
+        key: b.key(),
+        direct: vec![],
+        relays: vec![url.clone()],
+    };
+    let dialed = tokio::time::timeout(WAIT, a.dial(&to, ALPN)).await.unwrap().unwrap();
+    let accepted = tokio::time::timeout(WAIT, b.accept()).await.unwrap().unwrap();
+    match dialed.path() {
+        Path::Relayed(u) => assert_eq!(u.trim_end_matches('/'), url.trim_end_matches('/')),
+        p => panic!("expected the relay, got {p:?}"),
+    }
+    exchange(dialed, accepted).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hub_keeps_the_same_rule() {
+    let hub = Hub::new();
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(12), a_box("home12"));
+    rb.set(public(11), a_box("home11"));
+    let a = hub.node(public(11), ra, vec![ALPN.to_vec()]);
+    let b = hub.node(public(12), rb.clone(), vec![ALPN.to_vec()]);
+    let dialed = a.dial(&b.addr(), ALPN).await.unwrap();
+    let accepted = b.accept().await.unwrap();
+    assert_eq!(accepted.peer().name, "home11");
+    exchange(dialed, accepted).await;
+    rb.remove(&public(11));
+    assert!(matches!(a.dial(&b.addr(), ALPN).await, Err(Error::Refused(_))));
+    let c = hub.node(public(13), Roster::new(), vec![ALPN.to_vec()]);
+    assert!(matches!(c.dial(&b.addr(), ALPN).await, Err(Error::Refused(_))));
+}
+
+#[test]
+fn addresses_round_trip() {
+    let a = NodeAddr {
+        key: public(1),
+        direct: vec!["192.168.1.20:7481".parse().unwrap(), "[2001:db8::1]:7481".parse().unwrap()],
+        relays: vec!["https://relay.home1.example".into()],
+    };
+    assert_eq!(NodeAddr::parse(a.key, &a.spec()), Some(a.clone()));
+    assert_eq!(NodeAddr::parse(a.key, ""), Some(NodeAddr::new(a.key)));
+    assert_eq!(NodeAddr::parse(a.key, "relay=ftp://x"), None);
+    assert_eq!(NodeAddr::parse(a.key, "nope=1"), None);
+    assert_eq!(NodeAddr::parse(a.key, "direct=not-an-address"), None);
+}

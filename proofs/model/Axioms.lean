@@ -8,9 +8,15 @@ import Agent
 import Fleet
 import Photos
 import Compute
+import Transport
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Transport.Trust.conn_named
+#print axioms Transport.Trust.frame_on_conn
+#print axioms Transport.Trust.dial_named
+#print axioms Transport.Trust.stranger_never
 
 #print axioms Fleet.Rollback.unauthorized_unchanged
 #print axioms Fleet.Rollback.obsolete_unchanged
