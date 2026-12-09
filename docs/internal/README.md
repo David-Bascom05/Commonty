@@ -112,7 +112,6 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `git`              | Git: the rules' property tests, stock git end to end, the box serving signed tips |
 | `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
-| `photos-video`     | Photos' video player in Chromium, on phone-like samples |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |

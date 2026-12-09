@@ -215,22 +215,6 @@ in
         mv log $out
       '';
 
-  # Photos' video player in a real Chromium, on phone-like samples made with
-  # ffmpeg (tests/photos/video-test.sh)
-  photos-video =
-    pkgs.runCommand "photos-video"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        bash ${./photos/video-test.sh} ${./photos} ${../app/web} ${pkgs.chromium}/bin/chromium ${pkgs.ffmpeg-headless}/bin/ffmpeg > log
-        cat log
-        mv log $out
-      '';
-
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh

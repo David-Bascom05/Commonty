@@ -123,21 +123,3 @@ fn secret_fields_are_only_taken() {
     // the unlock call takes the PIN in the call itself
     assert!(text.contains("invoke(\"unlock\", { pin: status.needsPin ? take(\"pin\") : null })"));
 }
-
-// the vendored mp4box.js is the pinned copy its VENDOR file names, with only
-// the changes it lists: any edit shows here
-#[test]
-fn the_vendored_mp4box_is_the_pinned_copy() {
-    use sha2::{Digest, Sha256};
-    let dir = place("COMMONTY_APP_WEB", "../web").join("vendor/mp4box");
-    let vendor = fs::read_to_string(dir.join("VENDOR")).expect("VENDOR");
-    let pinned: Vec<(&str, &str)> = vendor.lines().filter_map(|l| l.split_once("  ")).filter(|(h, _)| h.len() == 64).collect();
-    let mut files: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".js")).collect();
-    files.sort();
-    let mut named: Vec<String> = pinned.iter().map(|(_, n)| n.to_string()).collect();
-    named.sort();
-    assert_eq!(files, named, "every vendored script is pinned, and only those");
-    for (hash, name) in pinned {
-        assert_eq!(hex::encode(Sha256::digest(fs::read(dir.join(name)).unwrap())), hash, "{name}");
-    }
-}

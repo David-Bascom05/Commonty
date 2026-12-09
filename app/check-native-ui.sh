@@ -63,12 +63,6 @@ run_case() {
 }
 
 run_case smoke 180 1280x800
-# phones' kinds of video for Photos' walk, index first as Photos keeps them
-samples=$ui_root/samples
-bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
-ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
-ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
-export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
 run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"

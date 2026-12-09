@@ -18,9 +18,6 @@
   gtk3,
   librsvg,
   libayatana-appindicator,
-  # Photos' videos in the window: the MP4 and MOV container (good), H.264
-  # and HEVC (libav), and their parsers (bad)
-  gst_all_1,
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
@@ -30,8 +27,6 @@
   nodejs,
   # the mail frame in the real window engine, under a virtual screen
   xvfb-run,
-  # the walk's video, made at test time (no media file in the repository)
-  ffmpeg-headless,
   xdotool,
   dbus,
   # Git: the member's repositories are mirrored by running git
@@ -130,11 +125,6 @@ let
       libsoup_3
       gtk3
       librsvg
-      gst_all_1.gstreamer
-      gst_all_1.gst-plugins-base
-      gst_all_1.gst-plugins-good
-      gst_all_1.gst-plugins-bad
-      gst_all_1.gst-libav
     ];
     postInstall = ''
       mkdir -p $out/lib/commonty
@@ -214,12 +204,6 @@ if runTests then
         grep -q 'refused' refused
         if DISPLAY=:7 ${app}/bin/commonty-app --frame-test 2> refused; then exit 1; fi
         grep -q 'is not an Xvfb' refused
-        # phones' kinds of video for Photos (tests/photos/samples.sh), index
-        # first as Photos keeps them
-        bash ${../tests/photos/samples.sh} ${ffmpeg-headless}/bin/ffmpeg samples
-        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart walk-pixel.mp4
-        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart walk-iphone.mov
-        export WALK_VIDEO=$PWD/walk-pixel.mp4 WALK_VIDEO_HEVC=$PWD/walk-iphone.mov
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
