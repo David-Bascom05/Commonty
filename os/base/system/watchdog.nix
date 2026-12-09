@@ -110,11 +110,13 @@ in
     # the early boot's journal, below, unthrottled
     "printk.devkmsg=on"
   ];
-  # the early boot's journal there too: it never reaches the disk
+  # the early boot's journal there too, from notices up (it never reaches the
+  # disk): all of it swamped a serial console, and a panic never got as far as
+  # restarting in the VM tests
   boot.initrd.systemd.contents."/etc/systemd/journald.conf.d/kmsg.conf".text = ''
     [Journal]
     ForwardToKMsg=yes
-    MaxLevelKMsg=info
+    MaxLevelKMsg=notice
   '';
   boot.initrd.systemd.settings.Manager = {
     CrashAction = "reboot";
