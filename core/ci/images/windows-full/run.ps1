@@ -1,0 +1,142 @@
+# In the provisioning VM, as SYSTEM, from the stage task provision.ps1
+# made (STAGES): one stage of GitHub's Packer template (plan.ps1), run the
+# way Packer runs it: each script copied in and started as the `installer`
+# administrator through a scheduled task (Packer's elevated provisioner), its
+# environment set first. The network is the build's replay server
+# (replay.py): every name resolves to it (dns.ps1) and its CA is trusted
+# until the stage ends. Ends by powering off: the restart between stages.
+# $P: the stage's files, copied and checked by stage.ps1; $Out: the stage
+# disk, where only the status, log and results go.
+param([Parameter(Mandatory)][string]$Out)
+$ErrorActionPreference = 'Stop'
+$P = $PSScriptRoot
+$status = "$Out\status.txt"
+$log = "$Out\stage.log"
+$stage = [int](Get-Content "$P\stage")
+$work = 'C:\Windows\Temp\commonty-stage'
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+# each line also to the first serial port, which the host shows as it comes
+$serial = New-Object IO.Ports.SerialPort 'COM1', 115200
+try { $serial.Open() } catch { $serial = $null }
+function Say($text) {
+    $line = "commonty-stage ${stage}: $text"
+    Write-Host $line
+    Add-Content -Encoding utf8 $log $line
+    if ($serial) { try { $serial.WriteLine("$(Get-Date -Format HH:mm:ss) $line") } catch { } }
+}
+
+# the stage's end, once: `exit` from a function plan.ps1 (dot-sourced)
+# called leaves only plan.ps1, so run.ps1 checks $script:ended after it
+$script:ended = $null
+function Finish([int]$code) {
+    if ($null -ne $script:ended) { exit $script:ended }
+    $script:ended = $code
+    Say "exit $code"
+    # results: the files a stage hands back (the software report, test results)
+    foreach ($r in $script:results) {
+        if (Test-Path $r) { Copy-Item -Recurse -Force $r "$Out\results\" -ErrorAction SilentlyContinue }
+    }
+    $left = Trust-Off | Select-Object -Last 1
+    if ($left) { Say "left in the image: $left"; if ($code -eq 0) { $code = 91 } }
+    "COMMONTY-STATUS $code" | Set-Content -Encoding ascii $status
+    Stop-Computer -Force
+    exit $code
+}
+
+# the stage's trust and names taken away again; says what is still there
+function Trust-Off {
+    $ErrorActionPreference = 'Continue'
+    Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' } | Remove-Item -ErrorAction SilentlyContinue
+    [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', $null, 'Machine')
+    if ($script:dns) { Stop-Process -Id $script:dns.Id -Force -ErrorAction SilentlyContinue }
+    Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
+    Clear-DnsClientCache
+    Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    $left = @()
+    if (Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' }) { $left += 'the CA' }
+    if ([Environment]::GetEnvironmentVariable('NODE_EXTRA_CA_CERTS', 'Machine')) { $left += 'NODE_EXTRA_CA_CERTS' }
+    if (Test-Path $work) { $left += $work }
+    if (Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue) { $left += 'a script task' }
+    $left -join ', '
+}
+
+trap { Say "failed: $_"; Finish 1 }
+New-Item -ItemType Directory -Force -Path "$Out\results" | Out-Null
+$script:results = @()
+
+# names: all to the replay server
+$script:dns = Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$P\dns.ps1", '127.0.0.1', '10.0.2.100'
+Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ServerAddresses 127.0.0.1 }
+Clear-DnsClientCache
+$resolved = $false
+for ($i = 0; $i -lt 60 -and -not $resolved; $i++) {
+    try { $resolved = (Resolve-DnsName -DnsOnly -Type A github.com -ErrorAction Stop).IPAddress -contains '10.0.2.100' } catch { Start-Sleep 1 }
+}
+if (-not $resolved) { Say 'no name resolution'; Finish 90 }
+
+# trust the replay server for the stage
+Import-Certificate -FilePath "$P\ca.crt" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS', "$work\ca.crt", 'Machine')
+Copy-Item "$P\ca.crt" "$work\ca.crt"
+
+# Packer's install user: an administrator; a new password each stage, kept
+# by SYSTEM only for the stage
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$password = [Convert]::ToBase64String($bytes) + 'a1!'
+if (-not (Get-LocalUser installer -ErrorAction SilentlyContinue)) {
+    New-LocalUser -Name installer -Password (ConvertTo-SecureString $password -AsPlainText -Force) -PasswordNeverExpires | Out-Null
+    Add-LocalGroupMember -Group Administrators -Member installer
+} else {
+    Set-LocalUser installer -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+}
+
+$SRC = "$P\runner-images\images\windows"
+$script:n = 0
+$IF = 'C:\image'
+$TEMP = 'C:\temp'
+$HS = 'C:\Program Files\WindowsPowerShell\Modules'
+$VARS = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP }
+
+# one script, as Packer's elevated powershell provisioner runs it: a
+# scheduled task as the install user, highest privileges, its own output
+function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int[]]$valid = @(0)) {
+    $script:n++
+    $path = "$work\script_$($script:n).ps1"
+    $out = "$work\script_$($script:n).out"
+    $code = "$work\script_$($script:n).code"
+    $envs = ($vars.GetEnumerator() | ForEach-Object { "`$env:$($_.Key) = '$($_.Value)'" }) -join "`n"
+    @"
+`$ProgressPreference = 'SilentlyContinue'
+$envs
+`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'
+try {
+$body
+`$c = `$LASTEXITCODE; if (`$null -eq `$c) { `$c = 0 }
+} catch { Write-Host "error: `$_"; `$c = 1 }
+Set-Content -Encoding ascii '$code' `$c
+"@ | Set-Content -Encoding utf8 $path
+    Say "provisioner: $name"
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Unrestricted -Command `"& '$path' *> '$out'`""
+    $task = "commonty-stage-$($script:n)"
+    Register-ScheduledTask -TaskName $task -Action $action -User installer -Password $password -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
+    do { Start-Sleep 5 } while ((Get-ScheduledTask -TaskName $task).State -eq 'Running')
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false
+    if (Test-Path $out) { Get-Content $out | Add-Content -Encoding utf8 $log }
+    $c = if (Test-Path $code) { [int](Get-Content $code) } else { 99 }
+    if ($valid -notcontains $c) { Say "provisioner failed: $name ($c)"; Finish 1 }
+}
+
+function Scripts([hashtable]$vars, [string[]]$names, [int[]]$valid = @(0)) {
+    foreach ($s in $names) { Invoke-AsInstaller $s "& '$SRC\scripts\build\$s'" $vars $valid }
+}
+function Inline([string[]]$lines, [hashtable]$vars = @{}) {
+    Invoke-AsInstaller 'inline' ($lines -join "`n") $vars
+}
+function Results([string[]]$paths) { $script:results += $paths }
+
+. "$P\plan.ps1"
+if ($null -ne $script:ended) { exit $script:ended }
+Finish 0

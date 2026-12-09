@@ -1,0 +1,31 @@
+# GitHub's helpers and toolset as this Windows needs them (plan.ps1):
+# Windows 11 x64 taken for Server 2025 x64, the template's own system,
+# and Visual Studio Community in place of Enterprise.
+param([string]$Helpers, [string]$Toolset)
+$ErrorActionPreference = 'Stop'
+
+# idempotent: plan.ps1 runs it again before Visual Studio
+$install = "$Helpers\InstallHelpers.ps1"
+if (-not (Select-String -Quiet -SimpleMatch 'Commonty (compat.ps1)' $install)) {
+# later definitions win: dot-sourced after GitHub's own
+@'
+
+# Commonty (compat.ps1): Windows 11 x64 runs the windows-2025 template
+function Test-IsWin25 { (Get-CimInstance -ClassName Win32_OperatingSystem).Caption -match '2025|Windows 11' }
+function Test-IsWin11 { $false }
+'@ | Add-Content -Encoding utf8 $install
+}
+
+# Community's bootstrapper: aka.ms has `vs/<version>/postGRO-<channel>/`
+# links for Enterprise only (Community's lead to Bing); the plain channel
+$vs = "$Helpers\VisualStudioHelpers.ps1"
+(Get-Content -Raw $vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}' | Set-Content -Encoding utf8 $vs
+
+$t = Get-Content -Raw $Toolset | ConvertFrom-Json
+$t.visualStudio.edition = 'Community'
+# Enterprise's alone
+$enterprise = @('Microsoft.VisualStudio.Component.TestTools.CodedUITest', 'Microsoft.VisualStudio.Component.TestTools.WebLoadTest',
+    'Microsoft.VisualStudio.Component.CodeMap', 'Microsoft.VisualStudio.Component.LiveUnitTesting',
+    'Microsoft.VisualStudio.Component.IntelliTrace.FrontEnd', 'Microsoft.VisualStudio.Component.DependencyValidation.Enterprise')
+$t.visualStudio.workloads = @($t.visualStudio.workloads | Where-Object { $enterprise -notcontains $_ })
+$t | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $Toolset

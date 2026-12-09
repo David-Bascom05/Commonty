@@ -600,6 +600,14 @@ in
   ci-image-ubuntu-full = (pkgs.callPackage ../core/ci/images/ubuntu-full { }).image;
   # its network: recorded, locked and replayed alike, offline
   ci-image-replay = (pkgs.callPackage ../core/ci/images/ubuntu-full { }).replayTest;
+  # the Windows guest's executor and engine, cross-built (core/ci/images/windows)
+  ci-windows-guest = pkgs.callPackage ../core/ci/images/windows/guest.nix { };
+  # what a box runs to build its Windows image (core/ci/images/windows/build.sh)
+  ci-windows-builder = (pkgs.callPackage ../core/ci/images/windows { }).build;
+  # the search that keeps the box's product key out of its Windows image
+  ci-windows-scan = (pkgs.callPackage ../core/ci/images/windows { }).scanTest;
+  # GitHub's Windows tool set: its recorder (core/ci/images/windows-full)
+  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
@@ -607,6 +615,22 @@ in
   };
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
+  # a Windows job (an evaluation image added to the store by hand)
+  ci-vm-windows = vm "ci" "ci-vm-windows" { timeout = 3600; };
+  # the same job's disks, kept for a run one level down (inside the test VM
+  # QEMU's AHCI crashes once nested Windows resets its port): the fixture's
+  # read-output then checks what the guest wrote (tests/ci/windows-one-level.sh)
+  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { timeout = 1200; env = { keepDisks = 1; }; };
+  ci-windows-one-level =
+    let
+      firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
+      fixture = pkgs.callPackage ../core/ci/package.nix { testing = true; };
+    in
+    pkgs.writeShellScript "ci-windows-one-level" ''
+      export QEMU_DIR=${pkgs.qemu_kvm}/bin OVMF_CODE=${firmware.code} OVMF_VARS=${firmware.vars} SWTPM=${firmware.swtpm}
+      export FIXTURE=${fixture}/bin/commonty-ci-fixture PATH=${pkgs.lib.makeBinPath [ pkgs.coreutils ]}:$PATH
+      exec ${pkgs.bash}/bin/bash ${./ci/windows-one-level.sh} "$@"
+    '';
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
   # a public job through the controller, from the device to a box no one
   # claimed (docs/design/ci.md, Carrying a public job)

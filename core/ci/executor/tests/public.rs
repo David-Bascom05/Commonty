@@ -104,7 +104,7 @@ fn a_public_job_takes_the_box_bundle_of_its_commit_before_it_runs() {
                 virtual_size: 512, name: None, previous: false,
             })]),
             host_os: Os::Linux, host_architecture: Architecture::X86_64, apple_hardware: false,
-            maximum_cpu_millis: 1000, maximum_memory_bytes: 1 << 30, maximum_scratch_bytes: 1 << 30,
+            maximum_cpu_millis: 1000, maximum_memory_bytes: 1 << 30, maximum_scratch_bytes: 1 << 30, windows: None,
         },
         systemd_run: "/not-invoked".into(), systemctl: "/not-invoked".into(), executable: "/not-invoked".into(),
         user: "ci".into(), installed_dir: None,

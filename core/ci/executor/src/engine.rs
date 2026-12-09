@@ -234,9 +234,17 @@ fn base(
     secrets: &BTreeMap<String, String>,
     input: &Input,
 ) -> Command {
-    let mut command = Command::new(&tools.engine);
+    // Windows: the steps as the runner account, never SYSTEM (runas.rs)
+    let mut command = if cfg!(windows) {
+        let mut c = Command::new(&tools.exporter);
+        c.arg("run-as").arg(&tools.engine);
+        c
+    } else {
+        Command::new(&tools.engine)
+    };
     command
         .env_clear()
+        .envs(crate::guest::system_env())
         .env("PATH", &tools.path)
         .env("HOME", workspace.join(".ci-home"))
         .env("XDG_CONFIG_HOME", workspace.join(".ci-home/config"))
@@ -320,6 +328,11 @@ pub fn run(
         .arg(&workflow);
     let result = plan.output().map_err(|e| e.to_string())?;
     if !result.status.success() || result.stdout.len() > MAX_MANIFEST {
+        // kept in the job's own VM, which is thrown away with it: for a look
+        // at a guest image while it is being made
+        if let Some(root) = workspace.parent() {
+            let _ = fs::write(root.join("plan.err"), &result.stderr);
+        }
         return Err("workflow planning failed".into());
     }
     let plan: Value = serde_json::from_slice(&result.stdout).map_err(|e| e.to_string())?;
@@ -345,6 +358,8 @@ pub fn run(
         .exporter
         .to_str()
         .ok_or("guest exporter path encoding")?
+        // Git for Windows' bash runs `C:/...` but not `C:\...` (found on home1)
+        .replace('\\', "/")
         .replace('\'', "'\"'\"'");
     steps.push(
         serde_yaml::to_value(serde_json::json!({
@@ -428,7 +443,9 @@ pub fn run(
             }
             terminal = Some(match event["verdict"].as_str() {
                 Some("verified") => Verdict::Verified,
-                Some("failed") => Verdict::Failed,
+                // the engine could not run the workflow: the job failed, and
+                // its log (which says why) still goes back
+                Some("failed") | Some("error") => Verdict::Failed,
                 Some("partial") => Verdict::Partial,
                 Some("nothing_checked") => Verdict::NothingChecked,
                 _ => return Err("unknown engine verdict".into()),

@@ -42,6 +42,25 @@ impl Drop for Request {
     }
 }
 
+/// What a program needs from the guest's own environment once it is
+/// cleared: nothing on Linux; on Windows the system's directories, without
+/// which its programs do not start
+pub fn system_env() -> Vec<(String, String)> {
+    if cfg!(windows) {
+        // and the machine's own names every Windows program and script may
+        // read (GitHub's runners have them: `$env:OS` is how scripts tell)
+        ["SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "ProgramData",
+         "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)",
+         "CommonProgramW6432", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+         "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "OS", "COMPUTERNAME", "ALLUSERSPROFILE", "PUBLIC", "DriverData"]
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 pub fn stream_hash(mut reader: impl Read) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -62,6 +81,7 @@ pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32] {
 fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String> {
     let status = Command::new(&tools.git)
         .env_clear()
+        .envs(system_env())
         .env("PATH", &tools.path)
         .env("HOME", workspace)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -204,6 +224,7 @@ pub fn execute(
     // what is checked out is the signed revision, whatever the bundle held
     let head = Command::new(&tools.git)
         .env_clear()
+        .envs(system_env())
         .env("PATH", &tools.path)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(&workspace)
@@ -344,4 +365,135 @@ pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<O
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
     Ok(output)
+}
+
+/// The Windows guest's side of the job's disks (vm.rs, `launch_windows`):
+/// raw disks found by their first sector, read and written in whole
+/// sectors as Windows requires of a physical drive
+#[cfg(windows)]
+pub mod windows {
+    use crate::vm::{SECTOR, WINDOWS_OUTPUT, WINDOWS_REQUEST, WINDOWS_SOURCE};
+    use std::{
+        fs::{File, OpenOptions},
+        io::{Read, Seek, SeekFrom, Write},
+        path::{Path, PathBuf},
+    };
+
+    pub struct Disk {
+        path: PathBuf,
+        pub length: u64,
+    }
+
+    pub struct Disks {
+        pub request: Disk,
+        pub source: Disk,
+        pub output: Disk,
+    }
+
+    impl Disks {
+        pub fn find() -> Result<Disks, String> {
+            let (mut request, mut source, mut output) = (None, None, None);
+            for n in 0..32 {
+                let path = PathBuf::from(format!(r"\\.\PhysicalDrive{n}"));
+                let Ok(mut file) = File::open(&path) else { continue };
+                let mut head = [0u8; SECTOR as usize];
+                if file.read_exact(&mut head).is_err() {
+                    continue;
+                }
+                let length = u64::from_le_bytes(head[8..16].try_into().unwrap());
+                let disk = Some(Disk { path, length });
+                match &head[..8] {
+                    k if k == WINDOWS_REQUEST => request = disk,
+                    k if k == WINDOWS_SOURCE => source = disk,
+                    k if k == WINDOWS_OUTPUT => output = disk,
+                    _ => {}
+                }
+            }
+            Ok(Disks {
+                request: request.ok_or("the job's request disk is missing")?,
+                source: source.ok_or("the job's source disk is missing")?,
+                output: output.ok_or("the job's output disk is missing")?,
+            })
+        }
+    }
+
+    impl Disk {
+        /// what follows the first sector, `length` bytes of it
+        pub fn copy_to(&self, mut to: impl Write) -> Result<(), String> {
+            let mut file = File::open(&self.path).map_err(|e| e.to_string())?;
+            file.seek(SeekFrom::Start(SECTOR)).map_err(|e| e.to_string())?;
+            let mut left = self.length;
+            let mut buffer = vec![0u8; 1 << 20];
+            while left > 0 {
+                let want = (left.div_ceil(SECTOR) * SECTOR).min(buffer.len() as u64) as usize;
+                file.read_exact(&mut buffer[..want]).map_err(|e| e.to_string())?;
+                let take = want.min(left as usize);
+                to.write_all(&buffer[..take]).map_err(|e| e.to_string())?;
+                left -= take as u64;
+            }
+            Ok(())
+        }
+
+        pub fn read_all(&self) -> Result<Vec<u8>, String> {
+            let mut out = Vec::new();
+            self.copy_to(&mut out)?;
+            Ok(out)
+        }
+
+        pub fn copy_into(&self, path: &Path) -> Result<(), String> {
+            self.copy_to(File::create(path).map_err(|e| e.to_string())?)
+        }
+
+        /// a writer from the second sector on, never past the disk's
+        /// length; the last sector is padded with zeros when it is dropped
+        /// through `finish`
+        pub fn writer(&self) -> Result<SectorWriter, String> {
+            let mut file = OpenOptions::new().write(true).open(&self.path).map_err(|e| e.to_string())?;
+            file.seek(SeekFrom::Start(SECTOR)).map_err(|e| e.to_string())?;
+            Ok(SectorWriter { file, buffer: Vec::with_capacity(1 << 20), left: self.length })
+        }
+    }
+
+    pub struct SectorWriter {
+        file: File,
+        buffer: Vec<u8>,
+        left: u64,
+    }
+
+    impl SectorWriter {
+        fn drain(&mut self, all: bool) -> std::io::Result<()> {
+            let whole = if all {
+                self.buffer.resize(self.buffer.len().div_ceil(SECTOR as usize) * SECTOR as usize, 0);
+                self.buffer.len()
+            } else {
+                self.buffer.len() / SECTOR as usize * SECTOR as usize
+            };
+            if whole as u64 > self.left.div_ceil(SECTOR) * SECTOR {
+                return Err(std::io::Error::other("the job's output is larger than its disk"));
+            }
+            self.file.write_all(&self.buffer[..whole])?;
+            self.left = self.left.saturating_sub(whole as u64);
+            self.buffer.drain(..whole);
+            Ok(())
+        }
+
+        pub fn finish(mut self) -> std::io::Result<()> {
+            self.drain(true)?;
+            self.file.flush()?;
+            self.file.sync_all()
+        }
+    }
+
+    impl Write for SectorWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.buffer.extend_from_slice(bytes);
+            if self.buffer.len() >= 1 << 20 {
+                self.drain(false)?;
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 }
