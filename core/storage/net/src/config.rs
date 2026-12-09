@@ -96,6 +96,19 @@ pub struct BoxConfig {
     // relays on our boxes, https URLs, for the transport
     #[serde(default)]
     pub via: Vec<String>,
+    // this box's own relay: where it listens (behind its tunnel) and the
+    // https URL nodes reach it at; none without both
+    #[serde(default)]
+    pub relay_listen: Option<String>,
+    #[serde(default)]
+    pub relay_url: Option<String>,
+    // each client's most bytes a second through it
+    #[serde(default = "default_relay_rate")]
+    pub relay_rate: u32,
+}
+
+fn default_relay_rate() -> u32 {
+    8 << 20
 }
 
 fn yes() -> bool {

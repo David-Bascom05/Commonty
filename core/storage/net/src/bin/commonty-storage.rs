@@ -106,6 +106,8 @@ fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result
 // The owner's command: boxes may be directories or, written
 // "net:<box key>?direct=<url>&relay=<url>", boxes on the network.
 fn main() -> ExitCode {
+    // ring, as everywhere here (rustls 0.23.48 marks it for lacking post-quantum key exchange)
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("fleet") {

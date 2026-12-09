@@ -245,16 +245,80 @@ fn run(cli: Cli) -> Result<(), Error> {
             let boxed = DiskServers::new(key.clone(), servers, states);
             let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
             let server: Arc<dyn Handle> = Arc::new(boxed);
+            // the fleet's boxes, as the settings and the signed boxes list name
+            // them: whom the transport and the relay take as boxes
+            let named: Vec<(String, [u8; 32])> = cfg
+                .peers
+                .iter()
+                .map(|p| p.key().map(|k| (p.name.clone(), k)))
+                .collect::<Result<_, _>>()?;
+            let boxes = commonty_transport::Roster::new();
+            boxes.replace(commonty_storage_net::link::roster_of(&named));
+            // the relay, when this box runs one: checked again on each refresh
+            type GateCell = Arc<std::sync::OnceLock<Arc<commonty_storage_net::relay_gate::RelayGate>>>;
+            let relay_gate: GateCell = Default::default();
+            if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
+                let (boxes, named, relay_gate) = (boxes.clone(), named.clone(), relay_gate.clone());
+                // one Worker request an hour
+                std::thread::spawn(move || loop {
+                    match commonty_storage_net::arbiter::fleet_boxes(&base, &wk) {
+                        Ok(list) => {
+                            let mut all = named.clone();
+                            all.extend(list.into_iter().map(|b| (b.name, b.key)));
+                            boxes.replace(commonty_storage_net::link::roster_of(&all));
+                            if let Some(g) = relay_gate.get() {
+                                g.recheck();
+                            }
+                        }
+                        Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
+                    }
+                    std::thread::sleep(Duration::from_secs(3600));
+                });
+            }
+            if let (Some(listen), Some(url)) = (&cfg.relay_listen, &cfg.relay_url) {
+                let listen: std::net::SocketAddr = listen
+                    .parse()
+                    .map_err(|e| Error::Refused(format!("relay_listen {listen}: {e}")))?;
+                // the users log, for the members whose devices it serves
+                let members = repairers.iter().find(|r| r.0 == 0).and_then(|r| r.2.users.clone()).map(|log| {
+                    Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(log), 10))
+                });
+                let gate = commonty_storage_net::relay_gate::RelayGate::kept(
+                    boxes.clone(),
+                    members,
+                    disk_servers.first().map(|s| s.store.clone() as Arc<dyn PieceStore>),
+                    // beside the key, outside the piece store
+                    cfg.key_file.parent().map(|d| d.join("relay-chains")),
+                );
+                let relay = rt
+                    .block_on(commonty_transport::relay::Relay::spawn(listen, url, gate.clone(), cfg.relay_rate))
+                    .map_err(|e| Error::Refused(format!("relay: {e}")))?;
+                let _ = relay_gate.set(gate.clone());
+                let relay = Arc::new(relay);
+                let kicker = relay.clone();
+                gate.on_kick(Arc::new(move |k| {
+                    kicker.kick(k);
+                }));
+                // every key it serves checked against what is known every two
+                // seconds, and against the users log every five minutes
+                let again = gate.clone();
+                std::thread::spawn(move || {
+                    let mut round = 0u64;
+                    loop {
+                        std::thread::sleep(Duration::from_secs(2));
+                        round += 1;
+                        let n = if round % 150 == 0 { again.recheck() } else { again.sweep() };
+                        if n > 0 {
+                            eprintln!("relay: {n} key(s) no longer served");
+                        }
+                    }
+                });
+                // kept running by the gate's hold on it, for the life of the process
+                eprintln!("relay on {listen} as {url}");
+            }
             // the transport, before the binding names its addresses
             if let Some(link) = &link {
-                let peers: Vec<(String, [u8; 32])> = cfg
-                    .peers
-                    .iter()
-                    .map(|p| p.key().map(|k| (p.name.clone(), k)))
-                    .collect::<Result<_, _>>()?;
-                let boxes = commonty_transport::Roster::new();
-                boxes.replace(commonty_storage_net::link::roster_of(&peers));
-                let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes, servers: disk_servers.clone() });
+                let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() });
                 let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
                 c.alpns = vec![commonty_storage_net::link::ALPN.to_vec()];
                 c.relays = cfg.via.clone();
@@ -321,6 +385,8 @@ fn run(cli: Cli) -> Result<(), Error> {
 }
 
 fn main() -> ExitCode {
+    // ring, as everywhere here (rustls 0.23.48 marks it for lacking post-quantum key exchange)
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,

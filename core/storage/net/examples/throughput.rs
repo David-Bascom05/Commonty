@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn main() {
+    // ring, as everywhere here (rustls 0.23.48 marks it for lacking post-quantum key exchange)
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let relay_url = std::env::args()
         .nth(1)

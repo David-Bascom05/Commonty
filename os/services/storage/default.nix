@@ -48,6 +48,9 @@ let
       transport
       ;
     owners_file = cfg.ownersFile;
+    relay_listen =
+      if cfg.transportRelay.url == null then null else "127.0.0.1:${toString cfg.transportRelay.port}";
+    relay_url = cfg.transportRelay.url;
     listen = "${cfg.address}:${toString cfg.port}";
     data = cfg.dataDir;
     disks = cfg.diskDirs;
@@ -165,6 +168,18 @@ in
     transport = lib.mkOption {
       type = lib.types.bool;
       default = true;
+    };
+    transportRelay = {
+      url = lib.mkOption {
+        type = lib.types.nullOr (lib.types.strMatching "https://[a-z0-9.-]+");
+        default = null;
+        description = "This box's own relay for the transport, as nodes reach it (relay-<box>.<domain>, through its tunnel). null: none.";
+      };
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = 7482;
+        description = "Where the relay listens, on this box only: its tunnel carries it.";
+      };
     };
     via = lib.mkOption {
       type = lib.types.listOf lib.types.str;

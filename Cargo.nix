@@ -463,6 +463,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-transport-testing" = rec {
+      packageId = "commonty-transport-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-transport-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-updates-core" = rec {
       packageId = "commonty-updates-core";
       build = internal.buildRustCrateWithFeatures {
@@ -6462,6 +6472,7 @@ rec {
           {
             name = "commonty-transport";
             packageId = "commonty-transport";
+            features = [ "relay" ];
           }
           {
             name = "curve25519-dalek";
@@ -6529,6 +6540,12 @@ rec {
         ];
         devDependencies = [
           {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            usesDefaultFeatures = false;
+            features = [ "server" "tls-ring" "test-utils" ];
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }
@@ -6563,6 +6580,20 @@ rec {
             features = [ "tls-ring" "portmapper" ];
           }
           {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "server" "tls-ring" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
             name = "rustls-pki-types";
             packageId = "rustls-pki-types";
           }
@@ -6578,6 +6609,84 @@ rec {
             packageId = "iroh-relay";
             usesDefaultFeatures = false;
             features = [ "server" "tls-ring" "test-utils" ];
+          }
+        ];
+        features = {
+          "relay" = [ "dep:iroh-relay" "dep:rustls" ];
+        };
+        resolvedDefaultFeatures = [ "relay" ];
+      };
+      "commonty-transport-testing" = rec {
+        crateName = "commonty-transport-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-nat";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/transport/testing; };
+        dependencies = [
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+            features = [ "relay" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "sink" "std" ];
+          }
+          {
+            name = "iroh";
+            packageId = "iroh";
+            usesDefaultFeatures = false;
+            features = [ "tls-ring" ];
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+          }
+          {
+            name = "tokio-tungstenite";
+            packageId = "tokio-tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" ];
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            features = [ "env-filter" ];
           }
         ];
 

@@ -1817,6 +1817,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hex",
+ "iroh-relay",
  "p256",
  "rustls",
  "serde",
@@ -1837,8 +1838,27 @@ dependencies = [
  "hex",
  "iroh",
  "iroh-relay",
+ "rustls",
  "rustls-pki-types",
  "tokio",
+]
+
+[[package]]
+name = "commonty-transport-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "iroh",
+ "rcgen",
+ "rustls",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing-subscriber",
 ]
 
 [[package]]

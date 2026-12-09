@@ -1,8 +1,10 @@
-# The transport crate (docs/design/transport.md): its tests, or the library
+# The transport crate (docs/design/transport.md): its tests, the library, or
+# the VM test's node program (`testing`, tests/transport)
 {
   pkgs,
   lib,
   runTests ? false,
+  testing ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -17,5 +19,27 @@ let
         ];
       };
     }).workspaceMembers.commonty-transport;
+  nat =
+    (rust.workspace {
+      commonty-transport-testing = lib.fileset.toSource {
+        root = ./testing;
+        fileset = lib.fileset.unions [
+          ./testing/Cargo.toml
+          ./testing/src
+        ];
+      };
+      commonty-transport = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./src
+        ];
+      };
+    }).workspaceMembers.commonty-transport-testing.build;
 in
-if runTests then (rust.tested member).test else member.build
+if testing then
+  nat
+else if runTests then
+  (rust.tested member).test
+else
+  member.build

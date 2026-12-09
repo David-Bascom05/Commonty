@@ -15,6 +15,12 @@ bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+# the relay a box runs (feature relay)
+iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+
+[features]
+relay = ["dep:iroh-relay", "dep:rustls"]
 
 [dev-dependencies]
 # a relay as a box runs it, with a self-signed certificate, for the tests
