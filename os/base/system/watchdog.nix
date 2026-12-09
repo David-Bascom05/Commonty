@@ -23,13 +23,16 @@ let
   ];
   feed = 30;
   # the first that finds its timer; one is all systemd feeds. A driver that
-  # found none goes again. The kernel's software one where there is none
-  arm = ''
+  # found none goes again
+  hardwareOne = ''
     for m in ${toString hardware}; do
       [ -e /sys/class/watchdog/watchdog0 ] && break
       modprobe -q "$m" || continue
       [ -e /sys/class/watchdog/watchdog0 ] || modprobe -qr "$m" || true
     done
+  '';
+  # and the kernel's software one where there is none
+  arm = hardwareOne + ''
     if ! [ -e /sys/class/watchdog/watchdog0 ]; then
       echo "no hardware watchdog: the kernel's software one stands in"
       modprobe softdog
@@ -97,8 +100,16 @@ in
 
   # From the early boot on: a hang before the disks open, or one in opening
   # them, restarts the box too, and a release on trial uses up a try. systemd
-  # opens the device once there is one; waiting to unlock still feeds it
-  boot.initrd.availableKernelModules = hardware ++ [ "softdog" ];
+  # opens the device once there is one; waiting to unlock still feeds it. The
+  # firmware-described ones (Intel's intel_oc_wdt) and the chipset drivers
+  # Intel's iTCO hangs from come by udev, so the early boot waits for it. No
+  # software one there: it would keep the system from finding a hardware one
+  # the early boot could not (home1 and home3 fell back to it in 0.27)
+  boot.initrd.availableKernelModules = hardware ++ [
+    "intel_oc_wdt"
+    "lpc_ich"
+    "i2c_i801"
+  ];
   # a kernel that crashes or locks up restarts too, rather than limp on with a
   # dead thread (a ZFS one leaves the pool hung), and keeps its log in the
   # firmware's memory for the next boot to read (pstore)
@@ -127,14 +138,14 @@ in
   boot.initrd.systemd.services.commonty-watchdog = {
     description = "Arm the watchdog";
     wantedBy = [ "sysinit.target" ];
-    before = [
-      "sysinit.target"
-      "systemd-modules-load.service"
-    ];
+    after = [ "systemd-udev-trigger.service" ];
+    before = [ "sysinit.target" ];
     unitConfig.DefaultDependencies = false;
     serviceConfig.Type = "oneshot";
-    script = arm + ''
-      : >/dev/watchdog0 || true
+    script = ''
+      udevadm settle --timeout=10 || true
+    '' + hardwareOne + ''
+      if [ -e /dev/watchdog0 ]; then : >/dev/watchdog0 || true; fi
     '';
   };
 
