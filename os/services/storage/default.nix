@@ -58,6 +58,7 @@ let
     users_names_key = cfg.usersNamesKey;
     admin_keys = cfg.adminKeys;
     removed_grace = cfg.removedGrace;
+    users_every = cfg.usersEvery;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -199,6 +200,11 @@ in
       type = lib.types.listOf lib.types.str;
       default = fleet.adminKeys or [ ];
       description = "The admin keys that sign the log's first invite.";
+    };
+    usersEvery = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 300;
+      description = "Seconds between reads of the users log: a ban or a new recovery key reaches the box at most this much later (docs/internal/cloudflare-budget.md).";
     };
     removedGrace = lib.mkOption {
       type = lib.types.ints.unsigned;

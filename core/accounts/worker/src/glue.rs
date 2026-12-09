@@ -31,12 +31,40 @@ fn admins(env: &Env) -> Vec<String> {
         .collect()
 }
 
+thread_local! {
+    static KEPT: RefCell<crate::answers::Kept> = RefCell::new(Default::default());
+}
+
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    env.durable_object("USERS")?
-        .get_by_name("users")?
-        .fetch_with_request(req)
-        .await
+    let url = req.url()?;
+    let path = url.path().to_string();
+    if crate::answers::nothing_here(&path) {
+        return Ok(Response::error("not found", 404)?);
+    }
+    let users = env.durable_object("USERS")?.get_by_name("users")?;
+    let method = req.method().to_string();
+    if !crate::answers::keepable(&method, &path, url.query()) {
+        return users.fetch_with_request(req).await;
+    }
+    // the public tables: a poll is served from what this isolate kept
+    let key = format!("{path}?{}", url.query().unwrap_or(""));
+    let now = Date::now().as_millis() / 1000;
+    let json = || -> Result<Headers> {
+        let h = Headers::new();
+        h.set("content-type", "application/json")?;
+        Ok(h)
+    };
+    if let Some(body) = KEPT.with(|k| k.borrow().get(&key, now).map(str::to_string)) {
+        return Ok(Response::ok(body)?.with_headers(json()?));
+    }
+    let mut answer = users.fetch_with_request(req).await?;
+    if answer.status_code() != 200 {
+        return Ok(answer);
+    }
+    let body = answer.text().await?;
+    KEPT.with(|k| k.borrow_mut().put(key, body.clone(), now));
+    Ok(Response::ok(body)?.with_headers(json()?))
 }
 
 #[durable_object]

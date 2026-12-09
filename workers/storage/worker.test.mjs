@@ -76,6 +76,9 @@ async function service({ only = ['a', 'b'], ...more } = {}) {
   const { env, mail } = local(
     {
       OWNER: owner.pub,
+      // the timings these tests were written to (the service reads less often)
+      ROOTS_EVERY: "10",
+      POLICY_EVERY: "30",
       BOXES: JSON.stringify(Object.fromEntries(only.map((n) => [n, { tpm: tpms[n].spki }]))),
       WORKER_SEED: workerKey.seed,
       WORKER_KEY: workerKey.pub,
@@ -1805,7 +1808,7 @@ test('a retired membership root stays refused through interrupted persistence an
   let roots = { [owner.pub]: owner.pub, [boxB.pub]: boxB.pub };
   let count = 3;
   let up = true;
-  const env = { NAMES_KEY: names.pub, USERS: {
+  const env = { NAMES_KEY: names.pub, ROOTS_EVERY: "10", USERS: {
     fetch: async () => {
       if (!up) return new Response('down', { status: 503 });
       const table = JSON.stringify({ roots, count });
@@ -1892,4 +1895,70 @@ test('a policy table without its issue time is never used', async () => {
   env.STORAGE.get('fleet').kept.set('policy-table', { policies: { [other]: { state: 'active', revision: 0, since: 0, deadline: 0 } }, count: 5 });
   env.USERS = { fetch: async () => { throw new Error('out of reach'); } };
   assert.equal(await relay(OP.get), false);
+});
+
+test('relay frames ask the fleet object for the policy once a window, not once a frame', async () => {
+  const names = key(seed(0x62)); const other = fixture.account.other_owner; const member = key(fixture.account.other_seed);
+  const { env } = await service({ OWNERS: other, NAMES_KEY: names.pub });
+  env.USERS = { fetch: async (req) => {
+    const path = new URL(req.url).pathname;
+    let table; let context;
+    if (path === '/v1/policies') {
+      table = { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 }, [other]: { state: 'active', revision: 0, since: 0, deadline: 0 } }, count: 20, issued: now() }; context = POLICY_CONTEXT;
+    } else if (path === '/v1/roots') { table = { roots: { [owner.pub]: owner.pub, [other]: other }, count: 20 }; context = ROOTS_CONTEXT; }
+    else { table = { removed: [], count: 20 }; context = REMOVED_CONTEXT; }
+    const text = JSON.stringify(table); return new Response(JSON.stringify({ table: text, signature: hex(await names.sign(new TextEncoder().encode(context + text))) }));
+  } };
+  serving(env);
+  assert.equal((await worker.fetch(new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: fixture.account.other }) }), env)).status, 200);
+  const fleet = env.STORAGE.get('fleet');
+  const asked = [];
+  const fetch = fleet.fetch.bind(fleet);
+  fleet.fetch = (url, init) => { if (String(url).endsWith('/internal/policy')) asked.push(url); return fetch(url, init); };
+  const { sending } = await import('./worker.js');
+  for (let i = 0; i < 20; i += 1) {
+    const { frame } = await sealRequest({ op: OP.put, name: `o/${other}/pieces/p${i}`, to: unhex(boxA.pub) }, member.sign, unhex(member.pub));
+    assert.equal(await sending(boxA.pub, frame, env), true);
+  }
+  assert.equal(asked.length, 1);
+  later(31);
+  const { frame } = await sealRequest({ op: OP.put, name: `o/${other}/pieces/late`, to: unhex(boxA.pub) }, member.sign, unhex(member.pub));
+  assert.equal(await sending(boxA.pub, frame, env), true);
+  assert.equal(asked.length, 2);
+});
+
+test('a kept relay decision is never another name\'s: a newline in a name, and names under no owner, are each their own', async () => {
+  const names = key(seed(0x63)); const other = fixture.account.other_owner; const member = key(fixture.account.other_seed);
+  const { env } = await service({ OWNERS: other, NAMES_KEY: names.pub, POLICY_EVERY: '120' });
+  const exported = { state: 'export', revision: 1, since: now(), deadline: now() + 1000 };
+  env.USERS = { fetch: async (req) => {
+    const path = new URL(req.url).pathname;
+    let table; let context;
+    if (path === '/v1/policies') {
+      table = { policies: { [owner.pub]: { state: 'active', revision: 0, since: 0, deadline: 0 }, [other]: exported }, count: 20, issued: now() }; context = POLICY_CONTEXT;
+    } else if (path === '/v1/roots') { table = { roots: { [owner.pub]: owner.pub, [other]: other }, count: 20 }; context = ROOTS_CONTEXT; }
+    else { table = { removed: [], count: 20 }; context = REMOVED_CONTEXT; }
+    const text = JSON.stringify(table); return new Response(JSON.stringify({ table: text, signature: hex(await names.sign(new TextEncoder().encode(context + text))) }));
+  } };
+  serving(env);
+  assert.equal((await worker.fetch(new Request('https://storage/storage/account', { method: 'POST', body: JSON.stringify({ account: fixture.account.other }) }), env)).status, 200);
+  const fleet = env.STORAGE.get('fleet');
+  const asked = [];
+  const fetch = fleet.fetch.bind(fleet);
+  fleet.fetch = (url, init) => { if (String(url).endsWith('/internal/policy')) asked.push(JSON.parse(init.body).name); return fetch(url, init); };
+  const { sending } = await import('./worker.js');
+  const relay = async (name) => {
+    const { frame } = await sealRequest({ op: OP.put, name, to: unhex(boxA.pub) }, member.sign, unhex(member.pub));
+    return sending(boxA.pub, frame, env);
+  };
+  // a name under no owner is allowed (its box checks it), and kept for itself alone
+  assert.equal(await relay('shared/one'), true);
+  assert.equal(await relay('shared/two'), true);
+  assert.deepEqual(asked, ['shared/one', 'shared/two']);
+  // an upload under an owner in export is refused, a newline in its path or not
+  assert.equal(await relay(`o/${other}/pieces\nx`), false);
+  assert.equal(await relay(`o/${other}/pieces/y`), false);
+  // a refusal is never kept: asked each time
+  assert.equal(await relay(`o/${other}/pieces/y`), false);
+  assert.equal(asked.length, 5);
 });

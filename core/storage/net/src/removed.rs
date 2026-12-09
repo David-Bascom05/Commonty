@@ -25,6 +25,8 @@ use std::time::Duration;
 // closed account's (docs/design/accounts.md, Closing an account)
 pub const GRACE: u64 = 30 * 24 * 60 * 60;
 pub const FILE: &str = "removed.json";
+/// seconds a fetch of the users log stands (docs/internal/cloudflare-budget.md)
+pub const LOG_EVERY: u64 = 300;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
@@ -202,6 +204,9 @@ pub struct UsersLog {
     known: Mutex<(State, [u8; 32], u64)>,
     // when the log was last read to its end
     read_at: Mutex<Option<u64>>,
+    // when it was last fetched, and how long a fetch stands
+    fetched: Mutex<Option<std::time::Instant>>,
+    every: Duration,
     agent: ureq::Agent,
 }
 
@@ -222,8 +227,16 @@ impl UsersLog {
             admins,
             known: Mutex::new((State::new(owner), [0; 32], 0)),
             read_at: Mutex::new(None),
+            fetched: Mutex::new(None),
+            every: Duration::from_secs(LOG_EVERY),
             agent,
         }
+    }
+
+    /// Seconds a fetch of the log stands before the next asks again
+    pub fn every(mut self, seconds: u64) -> UsersLog {
+        self.every = Duration::from_secs(seconds);
+        self
     }
 
     fn page(&self, from: usize) -> Result<(Vec<Record>, u64), String> {
@@ -259,7 +272,13 @@ impl UsersLog {
 
     pub fn checked_state(&self) -> Result<State, String> {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        self.fetch_on(&mut known)
+        let mut fetched = self.fetched.lock().unwrap_or_else(|e| e.into_inner());
+        if fetched.is_some_and(|t| t.elapsed() < self.every) {
+            return Ok(known.0.clone());
+        }
+        let st = self.fetch_on(&mut known)?;
+        *fetched = Some(std::time::Instant::now());
+        Ok(st)
     }
 
     pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {
@@ -304,8 +323,11 @@ impl UsersLog {
         let (mut st, mut head, mut n) = known.clone();
         loop {
             let (page, count) = self.page(n as usize)?;
+            // an answer older than one already checked (the Worker keeps
+            // answers a little while, per isolate): what is known stands;
+            // nothing that was checked is ever taken back
             if count < n {
-                return Err("the users service's log got shorter: it is not to be trusted".into());
+                return Ok(known.0.clone());
             }
             let got = page.len() as u64;
             check_more(self.owner, &self.admins, &mut st, &mut head, n, &page)
