@@ -130,7 +130,22 @@ window.__layoutCheck = () => {
     const r = e.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(it.node);
-    const t = range.getBoundingClientRect();
+    let t = range.getBoundingClientRect();
+    const past = (t) => t.right > r.right + 1.5 || t.left < r.left - 1.5 || t.bottom > r.bottom + 2 || t.top < r.top - 2;
+    // past its box: measured again by its words alone, as kept spaces at a
+    // line's end hang past the edge (pre-wrap) and draw nothing
+    if (past(t)) {
+      const words = { left: 1e9, top: 1e9, right: -1e9, bottom: -1e9 };
+      for (const m of it.node.data.matchAll(/\S+/g)) {
+        range.setStart(it.node, m.index);
+        range.setEnd(it.node, m.index + m[0].length);
+        for (const w of range.getClientRects()) {
+          words.left = Math.min(words.left, w.left); words.top = Math.min(words.top, w.top);
+          words.right = Math.max(words.right, w.right); words.bottom = Math.max(words.bottom, w.bottom);
+        }
+      }
+      t = words;
+    }
     const wide = t.right > r.right + 1.5 || t.left < r.left - 1.5;
     const tall = t.bottom > r.bottom + 2 || t.top < r.top - 2;
     if (wide && s.textOverflow === "ellipsis" && clips(s.overflowX)) {
