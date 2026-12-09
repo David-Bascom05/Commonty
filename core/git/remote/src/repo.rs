@@ -1151,8 +1151,9 @@ fn named_lfs(c: &dyn Storage, packs: &[(String, Vec<u8>)], tips: &[String]) -> R
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).into_owned());
         }
+        // a pack git refuses (a box's made-up bytes) names nothing
         for (_, b) in packs {
-            git.index_pack(b)?;
+            let _ = git.index_pack(b);
         }
         let tips: Vec<String> = tips.iter().filter(|t| git.has(t)).cloned().collect();
         let blobs = git.blobs(&tips, &[])?;

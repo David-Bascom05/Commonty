@@ -108,7 +108,12 @@ impl Helper {
         for _ in &names {
             let mut bytes = Vec::new();
             self.agent.take(&mut bytes, commonty_agent::proto::MOST_PACK)?;
-            imported.push(self.git.index_pack_kept(&bytes)?);
+            // bytes a box made up under a pack's name that git refuses are
+            // passed over, so one box's junk stops no fetch
+            match self.git.index_pack_kept(&bytes) {
+                Ok(p) => imported.push(p),
+                Err(e) => eprintln!("commonty: a pack passed over: {e}"),
+            }
         }
         if imported.is_empty() { return Ok(()); }
         let mut combined = if imported.len() == 1 {

@@ -534,8 +534,15 @@ impl Local {
             }
             match area.get_pack(&p) {
                 Ok(bytes) => {
-                    git.index_pack(&bytes)?;
-                    done.insert(p);
+                    // bytes a box made up under a pack's name (their hash
+                    // matches it) that git refuses are passed over: one
+                    // box's junk stops no read
+                    match git.index_pack(&bytes) {
+                        Ok(()) => {
+                            done.insert(p);
+                        }
+                        Err(e) => eprintln!("commonty: {repo}: pack {} passed over: {e}", &p[..p.len().min(12)]),
+                    }
                 }
                 // offline: what is here already is shown
                 Err(_) => continue,
