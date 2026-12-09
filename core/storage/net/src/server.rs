@@ -72,6 +72,8 @@ pub struct PieceServer {
     binding: Option<(String, u64, String)>,
     // which of the box's data disks this serves (disks.rs)
     disk: u64,
+    // every disk of the box, for the Disks question (disks.rs); None: this one
+    pub(crate) all_disks: Option<crate::disks::Report>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -182,6 +184,7 @@ impl PieceServer {
             arbiter: None,
             binding: None,
             disk: 0,
+            all_disks: None,
         }
     }
 
@@ -273,6 +276,10 @@ impl PieceServer {
 
     pub fn space(&self) -> std::io::Result<(u64, u64)> {
         self.store.space()
+    }
+
+    pub fn disk(&self) -> u64 {
+        self.disk
     }
 
     fn fresh(&self, req: &Request) -> bool {
@@ -479,9 +486,13 @@ impl PieceServer {
                 .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
-            Op::Disks => s
-                .space()
-                .map(|(f, t)| crate::disks::disks_body(&[(self.disk, f, t, true)])),
+            // after every check above, as any request: the box's disks
+            Op::Disks => match &self.all_disks {
+                Some(report) => Ok(crate::disks::disks_body(&report())),
+                None => s
+                    .space()
+                    .map(|(f, t)| crate::disks::disks_body(&[(self.disk, f, t, true)])),
+            },
             Op::List => s
                 .list(&req.name)
                 .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
