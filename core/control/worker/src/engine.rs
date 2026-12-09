@@ -1495,7 +1495,7 @@ impl Engine {
             || self.state.outbox.iter().any(|e| !e.acknowledged)
             || self.state.assignments.values().any(|a| a.desired && !a.applied)
             || self.state.nodes.values().any(|n| {
-                n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) >= 60 && now.saturating_sub(n.seen) <= 600
+                n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) >= 300 && now.saturating_sub(n.seen) <= 900
             })
             || self.state.recovery_until > now
             || self.state.authority_until <= now.saturating_add(300)

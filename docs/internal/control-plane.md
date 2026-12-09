@@ -35,8 +35,8 @@ until it takes the current one. No Worker redeploy is needed for an OS release.
 The box agent (`core/control/agent`, `os/services/control`) is on wherever
 fleet.json names a controller and the box stores. Its first start makes its key
 (`/data/control/box-key`) and journal; a journal lost later is not made again
-(the box needs a new epoch). It keeps one outbound WebSocket, reports every 30
-seconds, verifies each signed plan against its installed contracts and release,
+(the box needs a new epoch). It keeps one outbound WebSocket, reports every 120
+seconds (suspect after 300 s silent, lost after 360 s), verifies each signed plan against its installed contracts and release,
 and starts or stops the fixed units (`commonty-git`, `commonty-mail`; storage runs
 on every box, starts at boot and is never stopped). With the controller away it applies its last plan. A new release's
 configuration is taken at the agent's start (`v2::migrate_if_changed`), not
@@ -229,9 +229,16 @@ back in 150 seconds to see whether the box is lost. It reads the state once,
 reads the names log only when its window nears its end (requests between
 use what was read within the last minute), collects unreferenced records
 once an hour, and probes readiness on the state it holds. Box agents take
-jobs on the controller's `job-v2` hint, while jobs run, or every ten
-minutes, and look at their owner on `owner-v2` or hourly. The table below is
-the earlier budget.
+jobs on the controller's `job-v2` hint, while jobs run, or every 30
+minutes (plus up to 5 minutes' spread by box), and look at their owner on
+`owner-v2` or hourly.
+
+The targets, for at least 100 members and about 40 boxes with twice the
+headroom: the alarm at most 288 a day when quiet; socket reports at most 720
+a box a day (every 120 s); job takes at most 48 a box a day; owner refreshes
+at most 24 a box a day. With 40 boxes that is 40 x (720/20 + 48 + 24) +
+288 = 4,608 Durable Object requests a day, under 5% of the free 100,000.
+The table below is the earlier budget.
 
 ```
 alarm, every 30 s                2,880 requests   ~2 rows written each (manifest, outbox)   ~5,800 rows
@@ -329,8 +336,8 @@ names the upload (`VERSION`) and waits until the
 Durable Object itself answers it at `/v2/version`. A Durable Object already
 running keeps the code it started with until it restarts, and an upload's
 restart can reach it a while later: a request sent at once could still meet
-the old code. The controller's object is never idle (an alarm every 30
-seconds, the boxes' sockets), and on 2026-12-07 it went on answering the old
+the old code. The controller's object is rarely idle (its alarm, the boxes'
+sockets), and on 2026-12-07 it went on answering the old
 upload for over four minutes, through two uploads, and took the third; that
 is why a pin had seemed to need a second upload. The script uploads again if
 the new version is not seen within two minutes, three times at most.
