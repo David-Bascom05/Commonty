@@ -241,7 +241,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             let boxed = DiskServers::new(key.clone(), servers, states);
             let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
             let server: Arc<dyn Handle> = Arc::new(boxed);
-            for (_, _, r) in &repairers {
+            for (_, _, r, _) in &repairers {
                 let first = r.clone();
                 std::thread::spawn(move || first.bind());
             }
