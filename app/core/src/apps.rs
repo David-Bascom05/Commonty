@@ -1,8 +1,7 @@
 //! Apps (docs/design/app.md, Apps): which apps the person has turned off.
 //! Kept in the account's own storage, sealed like any file, so every device
-//! of the account follows; an organisation keeps the same file in its shared
-//! space for the apps it hides there. Turning an app off hides it and stops
-//! its background work; it never deletes anything
+//! of the account follows. Turning an app off hides it and stops its
+//! background work; it never deletes anything
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -12,8 +11,7 @@ pub const APPS: &[&str] = &["mail", "files", "photos", "git", "games", "computer
 /// Those this build has: the others are listed once they are built
 pub const BUILT: &[&str] = &["mail", "files", "photos", "git"];
 
-/// Where the choice is kept: in the account's storage, and in an
-/// organisation's shared space (Files hides the folder)
+/// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";
 pub const FOLDER: &str = ".commonty/";
 
@@ -35,10 +33,18 @@ pub fn on(choices: &Choices, app: &str) -> bool {
     choices.get(app).is_none_or(|c| c.on)
 }
 
-/// The file's bytes as choices: unknown apps left out, a damaged file none
-pub fn parse(bytes: &[u8]) -> Choices {
+/// How far ahead of this device's clock a choice's time may be: a device
+/// whose clock runs fast cannot pin a choice past later ones
+pub const SKEW: u64 = 300;
+
+/// The file's bytes as choices, read at `now`: unknown apps left out, a
+/// damaged file none, a time ahead of `now` + SKEW brought back to it
+pub fn parse(bytes: &[u8], now: u64) -> Choices {
     let mut c: Choices = serde_json::from_slice(bytes).unwrap_or_default();
     c.retain(|k, _| known(k));
+    for v in c.values_mut() {
+        v.at = v.at.min(now.saturating_add(SKEW));
+    }
     c
 }
 
@@ -92,10 +98,18 @@ mod tests {
 
     #[test]
     fn a_damaged_or_strange_file_is_no_choices() {
-        assert!(parse(b"not json").is_empty());
-        let p = parse(br#"{"git":{"on":false,"at":3},"../x":{"on":false,"at":3}}"#);
+        assert!(parse(b"not json", 10).is_empty());
+        let p = parse(br#"{"git":{"on":false,"at":3},"../x":{"on":false,"at":3}}"#, 10);
         assert_eq!(p.len(), 1);
         assert!(!on(&p, "git"));
-        assert_eq!(parse(&bytes(&p)), p);
+        assert_eq!(parse(&bytes(&p), 10), p);
+    }
+
+    #[test]
+    fn a_choice_from_the_future_cannot_pin_itself() {
+        let far = parse(br#"{"git":{"on":false,"at":99999999999}}"#, 1000);
+        assert_eq!(far["git"].at, 1000 + SKEW);
+        let later: Choices = [("git".into(), c(true, 1000 + SKEW + 1))].into();
+        assert!(on(&merge(&far, &later), "git"));
     }
 }

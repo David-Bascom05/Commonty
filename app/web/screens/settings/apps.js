@@ -1,13 +1,11 @@
 // Settings, Apps (docs/design/app.md, Apps): each app on or off for the
-// person, on every device of the account; and, for an organisation the
-// person manages, for everyone in its space. Off hides it and stops its
+// person, on every device of the account. Off hides it and stops its
 // background work; nothing is deleted
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { toast, fail } from "../../app.js";
-import { spaceList } from "../../space.js";
-import { built, mineOn, spaceOn, setMine, setSpace, running, stop } from "../../apps.js";
+import { built, appOn, setMine, running, stop } from "../../apps.js";
 
 const KEPT = "Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.";
 
@@ -79,26 +77,9 @@ async function changeMine(a, on, how) {
   } catch (e) { fail(e); throw e; }
 }
 
-// an organisation's space: everyone in it
-function askSpace(title) {
-  return async (a, off, close) => [
-    el("p", { className: "words", text: `${a.name} leaves Home and search in ${title} for everyone in it.` }),
-    el("p", { className: "kept", text: KEPT }),
-    buttons(keep(close), el("c-button", { label: `Turn ${a.name} off`, size: "small", className: "off", onclick: () => off(null) }))];
-}
-
 export function appsTab() {
   const apps = built();
   running().then((r) => { still = r; }).catch(() => {});
-  const mine = section("Your apps", el("div", { className: "card rows" },
-    ...apps.map((a) => item(a, mineOn(a.key), askMine, (on, how) => changeMine(a, on, how)))));
-  // the organisations this person manages: their spaces' services
-  const managed = spaceList().filter((s) => s.id && s.manage);
-  const spaces = managed.map((s) => section(`In ${s.title}`, el("div", { className: "card rows" },
-    ...apps.filter((a) => a.section && s.sections.includes(a.section)).map((a) => item(a, spaceOn(s.id, a.key), askSpace(s.title),
-      async (on) => {
-        try { await setSpace(s.id, a.key, on); toast(`${a.name} is ${on ? "on" : "off"} in ${s.title}`); }
-        catch (e) { fail(e); throw e; }
-      })))));
-  return el("div", { className: "tab apps-tab" }, mine, ...spaces);
+  return el("div", { className: "tab apps-tab" }, section("Your apps", el("div", { className: "card rows" },
+    ...apps.map((a) => item(a, appOn(a.key), askMine, (on, how) => changeMine(a, on, how))))));
 }

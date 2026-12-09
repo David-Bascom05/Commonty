@@ -2,13 +2,9 @@
 //! file in the account's own storage (core's apps.rs), sealed like any
 //! other and synced to every device; this device keeps a copy in its
 //! settings so Home draws from it at once. A change is kept here first and
-//! written behind; each sync merges the two, the later choice per app. An
-//! organisation's choice for its space is the same file in its shared
-//! space, changed only by someone with Manage on everything there
+//! written behind; each sync merges the two, the later choice per app
 use crate::device::{now, Device};
 use commonty_app_core::apps::{self, Choice, Choices, FILE};
-use commonty_app_core::org::{key_ok, Org};
-use commonty_accounts_worker::content::Namespace;
 use commonty_storage::Client;
 use serde_json::{json, Value};
 
@@ -18,7 +14,7 @@ fn store_apps(client: &mut Client, mine: &Choices) -> Result<Choices, String> {
     let stored = match client.resolve(FILE) {
         Err(commonty_storage::Error::NotFound(_)) => Choices::new(),
         Err(e) => return Err(e.to_string()),
-        Ok(_) => apps::parse(&client.get(FILE).map_err(|e| e.to_string())?),
+        Ok(_) => apps::parse(&client.get(FILE).map_err(|e| e.to_string())?, now()),
     };
     let merged = apps::merge(&stored, mine);
     if merged != stored {
@@ -30,7 +26,8 @@ fn store_apps(client: &mut Client, mine: &Choices) -> Result<Choices, String> {
 
 impl Device {
     /// Whether an app is on for this account: its background work runs
-    /// only then
+    /// only then (Mail's on phones, so far)
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn app_on(&self, app: &str) -> bool {
         apps::on(&self.settings().apps, app)
     }
@@ -43,7 +40,7 @@ impl Device {
         }
     }
 
-    /// The window's `apps` command: read, set (for the person, or a space)
+    /// The window's `apps` command: read, set, stop
     pub fn apps(&self, action: &Value) -> Result<Value, String> {
         let app = || -> Result<String, String> {
             let a = action["app"].as_str().unwrap_or_default();
@@ -51,13 +48,6 @@ impl Device {
                 return Err(format!("no app {a:?}"));
             }
             Ok(a.to_string())
-        };
-        let space = || -> Result<String, String> {
-            let s = action["space"].as_str().unwrap_or_default();
-            if !key_ok(s) {
-                return Err("a space is an organisation's record".into());
-            }
-            Ok(s.to_string())
         };
         match action["do"].as_str() {
             Some("read") => Ok(json!({ "apps": self.settings().apps, "running": self.running() })),
@@ -74,17 +64,6 @@ impl Device {
                 }
                 Ok(json!({ "apps": self.settings().apps }))
             }
-            Some("space") => Ok(json!({ "apps": self.space_apps(&space()?)? })),
-            Some("setSpace") => {
-                let (id, app, on) = (space()?, app()?, action["on"].as_bool().ok_or("on is yes or no")?);
-                let v = self.org(&Org::Read { id: id.clone() })?;
-                if v["can"]["apps"] != true {
-                    return Err("only someone who manages the whole organisation changes its apps".into());
-                }
-                let merged = apps::merge(&self.space_apps(&id)?, &[(app, Choice { on, at: now() })].into());
-                self.shared_save_file(&id, FILE, &apps::bytes(&merged))?;
-                Ok(json!({ "apps": merged }))
-            }
             Some("stop") => Err(format!("nothing of {} is running", app()?)),
             _ => Err("not an apps action".into()),
         }
@@ -95,15 +74,5 @@ impl Device {
     /// (games.md, compute.md); the others run nothing of their own
     fn running(&self) -> Value {
         json!({})
-    }
-
-    /// An organisation's apps for its space, from its shared space
-    fn space_apps(&self, record: &str) -> Result<Choices, String> {
-        let Some(t) = self.shared_things(record)?.into_iter().find(|t| t.name == FILE) else {
-            return Ok(Choices::new());
-        };
-        let thing = t.namespace.ok_or("missing shared namespace")?;
-        let namespace = Namespace { record: record.into(), service: "files".into(), thing };
-        self.with_shared(namespace, false, |content| Ok(apps::parse(&content.get(FILE)?)))
     }
 }

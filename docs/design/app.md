@@ -87,10 +87,11 @@ Decided 2026-12-08 (David): most people will not want every app.
   own storage, sealed like any other, that every device syncs; each device
   keeps a copy so Home draws at once, and the later choice per app wins
   when two devices change it.
-- An organisation hides apps in its space the same way, by someone with
-  Manage on everything there: the same file in its shared space, offered to
-  them in Settings, Apps. Hiding is not access: grants decide who reaches
-  what, this only what shows.
+- A choice's time is held to at most five minutes past the reading
+  device's clock, so a device whose clock runs fast cannot pin it.
+- Later: an organisation hides apps in its space for everyone in it, by
+  someone with Manage on everything there, kept in its signed record
+  (accounts.md, Organisations) beside its other settings.
 - Toggling is instant: Home is drawn from the choice at once and the app
   saves it behind (the walk holds Home to 100 ms on a slow network).
 
@@ -190,7 +191,7 @@ Built (`app/NOTES.md` has where it differs from this page):
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.
 
-- Settings, Apps: apps on and off per account and per organisation space.
+- Settings, Apps: apps on and off for the account, on every device.
 
 Not yet:
 

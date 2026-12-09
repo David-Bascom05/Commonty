@@ -26,7 +26,7 @@ import * as git from "./screens/git/inapp.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
-import { screenOn, onApps, loadSpaceApps, settingsChanged } from "./apps.js";
+import { screenOn, onApps, settingsChanged } from "./apps.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -104,7 +104,6 @@ function spaceBar(screen) {
 // the spaces read: a screen that shows one space's things is drawn again in it
 const scoped = ["home", "search", "files", "file", "git"];
 onSpaces(() => {
-  loadSpaceApps(spaceList());
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);
   else header.update({ spaces: spaceBar(current.screen) });
