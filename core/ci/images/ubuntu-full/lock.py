@@ -84,7 +84,9 @@ def main():
     a.add_argument("out")
     a.add_argument("--verify", action="store_true", help="download each fetched URL again and compare")
     a.add_argument("--min-size", type=int, default=1 << 20)
+    a.add_argument("--drop", help="a file of URL patterns never kept: the OS's own traffic (its device tickets, telemetry)")
     o = a.parse_args()
+    drop = [re.compile(l.strip()) for l in open(o.drop) if l.strip() and not l.startswith("#")] if o.drop else []
     stages = sorted(int(d.split("-")[1]) for d in os.listdir(o.recording) if d.startswith("stage-"))
     bundle = os.path.join(o.out, "bundle")
     os.makedirs(os.path.join(bundle, "blobs"), exist_ok=True)
@@ -95,7 +97,7 @@ def main():
         times[str(s)] = int(open(os.path.join(d, "time")).read().strip())
         blobdirs[s] = os.path.join(d, "record", "blobs")
         index, redirects = {}, {}
-        all_flows = sorted(flows(d), key=lambda f: f["seq"])
+        all_flows = sorted((f for f in flows(d) if not any(p.match(f["url"]) for p in drop)), key=lambda f: f["seq"])
         for f in all_flows:
             loc = next((v for n, v in f["headers"] if n.lower() == "location"), None)
             if 300 <= f["status"] < 400 and loc and f["method"] == "GET":

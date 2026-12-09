@@ -139,6 +139,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
 }
 
 fn prepare(root: &Path, repo: &Path, image: &str) {
+    let windows = std::env::var("COMMONTY_CI_FIXTURE_OS").is_ok_and(|v| v == "Windows");
     fs::create_dir_all(root).unwrap();
     let out = Command::new("git")
         .arg("-C")
@@ -178,25 +179,38 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         workflow_digest: digest(&fs::read(repo.join(".commonty/workflows/check.yml")).unwrap()),
         job_name: "test".into(),
         engine_revision: ENGINE_REV.into(),
+        // a Windows guest (the ci-vm-windows test): its own OS, memory,
+        // disk and the time it takes to boot
         target: Target {
-            os: Os::Linux,
+            os: if windows { Os::Windows } else { Os::Linux },
             architecture: Architecture::X86_64,
             image: image.into(),
-            entitlements: vec![],
+            // a Windows job names the member's licence attestation, and
+            // the assignment grants it (entitlement.rs)
+            entitlements: if windows { vec!["77".repeat(32)] } else { vec![] },
         },
         requirements: ResourceRequest {
-            cpu_millis: 1000,
-            // an image that needs more (the full Ubuntu image's disk) says so
-            memory_bytes: env_u64("COMMONTY_CI_FIXTURE_MEMORY_MIB", 1536) * 1024 * 1024,
-            scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", 32) * 1024 * 1024 * 1024,
-            named: vec![],
+            cpu_millis: if windows { 2000 } else { 1000 },
+            // an image that needs more (the full Ubuntu image's disk, Windows) says so
+            memory_bytes: env_u64("COMMONTY_CI_FIXTURE_MEMORY_MIB", if windows { 3584 } else { 1536 }) * 1024 * 1024,
+            scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", if windows { 320 } else { 32 }) * 1024 * 1024 * 1024,
+            named: if windows {
+                vec![commonty_control_worker::protocol::ResourceUse {
+                    id: "88".repeat(32),
+                    units: 1,
+                    grant: Some("77".repeat(32)),
+                }]
+            } else {
+                vec![]
+            },
         },
-        timeout_seconds: env_u64("COMMONTY_CI_FIXTURE_TIMEOUT", 300),
+        timeout_seconds: env_u64("COMMONTY_CI_FIXTURE_TIMEOUT", if windows { 1800 } else { 300 }),
         private: true,
         deployment: false,
         fork: false,
         network: Network::None,
-        effect: EffectClass::Pure,
+        // a licence entitlement is a named resource: not a pure job
+        effect: if windows { EffectClass::Unknown } else { EffectClass::Pure },
         event: "push".into(),
         branch: "main".into(),
         secrets: vec![],
@@ -307,6 +321,12 @@ fn verify(root: &Path) {
         reply["candidate"]["result"].as_str().unwrap(),
     ))
     .unwrap();
+    check_output(&saved, &output, |hash| download(&saved, hash));
+}
+
+/// What a job's output must show: it answers this assignment and input, the
+/// job passed, its artifact survived and its log is whole
+fn check_output(saved: &Saved, output: &Output, fetch: impl Fn(&str) -> Vec<u8>) {
     let input = sign_input(&saved.input, &key(3)).unwrap();
     assert!(output.matches(
         &saved.assignment,
@@ -316,7 +336,7 @@ fn verify(root: &Path) {
     ));
     if output.verdict != Verdict::Verified {
         // the job's own log, so a failed job says why
-        let sealed = download(&saved, &output.log);
+        let sealed = fetch(&output.log);
         let mut log = vec![];
         ci::blob::open(
             &sealed[..],
@@ -328,7 +348,7 @@ fn verify(root: &Path) {
         eprintln!("{}", String::from_utf8_lossy(&log));
     }
     assert_eq!(output.verdict, Verdict::Verified);
-    let artifacts = download(&saved, &output.artifacts);
+    let artifacts = fetch(&output.artifacts);
     let mut plain = vec![];
     ci::blob::open(
         &artifacts[..],
@@ -349,7 +369,7 @@ fn verify(root: &Path) {
         }
     }
     assert!(found, "engine artifact did not survive ephemeral workspace");
-    let log = download(&saved, &output.log);
+    let log = fetch(&output.log);
     let mut plain = vec![];
     ci::blob::open(
         &log[..],
@@ -360,6 +380,31 @@ fn verify(root: &Path) {
     .unwrap();
     assert!(String::from_utf8_lossy(&plain).contains("run_finished"));
     println!("actual encrypted VM output verified");
+}
+/// A Windows job's output disk, its guest run by hand one level down
+/// (tests/ci/windows-one-level.sh): read as the executor reads it, then
+/// checked as `verify` checks a job's output
+fn read_output(root: &Path, disk: &Path) {
+    use std::io::{Seek, SeekFrom};
+    let saved: Saved = adapter::read_json(&root.join("owner.json")).unwrap();
+    let mut file = File::open(disk).unwrap();
+    let mut head = [0u8; 16];
+    file.read_exact(&mut head).unwrap();
+    assert_eq!(&head[..8], b"CMTCIOU1", "not a Windows output disk");
+    let capacity = u64::from_le_bytes(head[8..16].try_into().unwrap());
+    file.seek(SeekFrom::Start(512)).unwrap();
+    let mut first = [0u8; 12];
+    file.read_exact(&mut first).unwrap();
+    if &first[..8] == b"CMTCIERR" {
+        let length = (u32::from_le_bytes(first[8..].try_into().unwrap()) as usize).min(500);
+        let mut message = vec![0u8; length];
+        file.read_exact(&mut message).unwrap();
+        panic!("the Windows guest failed: {}", String::from_utf8_lossy(&message));
+    }
+    file.seek(SeekFrom::Start(512)).unwrap();
+    let directory = root.join("output");
+    let output = commonty_ci_executor::guest::receive(file.take(capacity), &directory, capacity).unwrap();
+    check_output(&saved, &output, |hash| fs::read(directory.join(hash)).unwrap());
 }
 // A private job as the owner's app sends it (docs/design/ci.md, Carrying a
 // private job): sealed to this box, its objects in the owner's space of the
@@ -478,6 +523,7 @@ fn main() {
             prepare(&PathBuf::from(root), &PathBuf::from(repo), image)
         }
         [cmd, root] if cmd == "verify" => verify(&PathBuf::from(root)),
+        [cmd, root, disk] if cmd == "read-output" => read_output(&PathBuf::from(root), &PathBuf::from(disk)),
         [cmd, root, repo, image] if cmd == "private-send" => {
             private_send(&PathBuf::from(root), &PathBuf::from(repo), image)
         }

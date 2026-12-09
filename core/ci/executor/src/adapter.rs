@@ -460,7 +460,7 @@ pub fn owner_record(config: &Config) -> Option<(String, u64)> {
         at: u64,
     }
     let owner: Owner = serde_json::from_slice(&std::fs::read(config.private_dir.join("owner-key")).ok()?).ok()?;
-    let now = crate::host::now().ok()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     if owner.at > now.saturating_add(60) || now.saturating_sub(owner.at) > OWNER_FRESH {
         return None;
     }

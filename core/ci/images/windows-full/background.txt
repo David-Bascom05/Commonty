@@ -1,0 +1,16 @@
+# Windows' own traffic while a stage runs, never kept in the lock (lock.py
+# --drop): it carries the build VM's device tickets and telemetry, and no
+# install script needs it. A request it misses at replay is answered 404.
+^https?://[^/]*\.wns\.windows\.com
+^https?://[^/]*\.events\.data\.microsoft\.com/
+^https?://login\.live\.com/
+^https?://res\.cdn\.office\.net/
+^https?://[^/]*\.update\.microsoft\.com/
+^https?://[^/]*\.windowsupdate\.com/
+^https?://[^/]*\.do\.dsp\.mp\.microsoft\.com/
+^https?://[^/]*\.delivery\.mp\.microsoft\.com/
+^https?://[^/]*bigcatalog[^/]*\.microsoft\.com/
+^https?://[^/]*\.smartscreen\.microsoft\.com/
+^https?://settings-win\.data\.microsoft\.com/
+^https?://[^/]*\.msn\.com/
+^https?://[^/]*\.bing\.com/

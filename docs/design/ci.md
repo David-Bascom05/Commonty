@@ -100,6 +100,59 @@ Walls hit so far:
       virtual").
     - No hand-off to GitHub-hosted runners.
     - Microsoft's evaluation ISO only for our own tests, never for runners.
+    - How it is built (`core/ci/images/windows`): on the box, as root,
+      outside the Nix store (`os/services/ci/images.nix`, image `windows`):
+      Microsoft's media, from Microsoft only and checked by hash
+      (`media.json`: the consumer ESD Media Creation Tool downloads,
+      laid out as installation media by wimlib; Microsoft's download page
+      refuses scripted requests), installed unattended
+      (`autounattend.xml`) with the box's OEM key from MSDM, which goes
+      only into the answer file on a disk in memory and is never printed
+      or logged. `provision.ps1` activates the normal way, clears the key
+      (`slmgr /cpky`), deletes every copy Windows and Setup keep
+      (`BackupProductKeyDefault`, `DigitalProductId`, the answer file,
+      Panther and Setup's logs), clears the page file at shutdown, and
+      `build.sh` then searches the whole disk, registry hives included,
+      for the key as text and UTF-16, and throws the image away if it is
+      there (`ci-windows-scan` checks the search with a dummy key). The
+      image is readable by the CI user only.
+    - The guest: UEFI with Secure Boot (OVMF with Microsoft's keys), a TPM
+      per job (swtpm, its state in memory), NVMe disks and an e1000e NIC,
+      all with drivers in Windows. Windows has no fw_cfg or virtio-serial
+      driver, so the request, source and output travel on raw disks, each
+      named by its first sector (`vm.rs`, `launch_windows`); the request
+      disk lives in the runtime directory in memory, like a Linux guest's
+      fw_cfg file. The executor's guest side runs as SYSTEM (raw disks
+      need it); the engine and every step run as `runner`, a plain user
+      with a new password each boot, given only the job's workspace and
+      artifacts (`runas.rs`): no step reads the job's disks, the licence
+      state or the registry's protected keys.
+    - Tested on a real box, one level of virtualization (home1, Intel,
+      2026-12-09: Windows 11 Home, activated with its own key, the key
+      nowhere in the image; the job's steps ran as `runner`, not an
+      administrator, read no raw disk and found no key), and on the laptop
+      (`ci-vm-windows-disks` keeps a job's disks from the test VM,
+      `ci-windows-one-level` runs them on the machine itself and checks the
+      output). Not inside the NixOS test VM: QEMU's AHCI crashed there
+      (`ahci_commit_buf` on a command already reset, once Windows, slowed
+      down by the nesting, reset the port), and once on the busy laptop
+      too, so Windows is installed on and given NVMe disks instead.
+    - GitHub's tool set (`core/ci/images/windows-full`, being recorded):
+      runner-images' windows-2025 template on the box's own Windows, its
+      network recorded and replayed as the full Ubuntu image's is
+      (`replay.py`), one stage per restart of the template, each a qcow2
+      layer. On the box, as root, outside the store, like the base. Where
+      it differs: GitHub's helpers take Windows 11 x64 for Server 2025
+      (`compat.ps1`); Visual Studio Community, not Enterprise (David's
+      decision: Build Tools' and Community's components); the client's
+      optional features instead of Server's; no Docker, Service Fabric,
+      TESTSIGNING (Secure Boot), Windows Update (its client checks
+      Microsoft's own certificates, so it cannot be recorded) or Sysprep
+      (the image keeps the box's activation). A stage runs only from a
+      disk whose manifest carries the build's own key's MAC, from a copy
+      only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA
+      away again, and the last removes the stage task, its key and the
+      install user, checked inside and then from outside (`check.sh`).
   - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
     hardware, and Linux on Apple chips (the XNU route) is ARM only.
   - Android: an emulator on Linux, and real phones over USB (Runner images).

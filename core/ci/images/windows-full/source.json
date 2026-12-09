@@ -1,0 +1,10 @@
+{
+  "runner_images": {
+    "branch": "main",
+    "rev": "fb760e6754e21454952fdfe402861e0d4ec54757",
+    "hash": "sha256-fD/hcLOa603kS8euSP/oSsJt3juiwCAJbZNLVQXMa/Y="
+  },
+  "template": "windows-2025",
+  "image_version": "20261209-fb760e67-commonty",
+  "stages": 7
+}

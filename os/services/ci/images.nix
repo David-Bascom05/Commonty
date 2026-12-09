@@ -19,18 +19,68 @@ let
     # GitHub's full ubuntu-24.04 (core/ci/images/ubuntu-full): its layers,
     # the downloads it replays and one stage's work at a time
     ubuntu-full = { attribute = "ci-image-ubuntu-full"; disk = 120; };
+    # built outside the store by a builder from the pin (the box's own
+    # licence goes into it): core/ci/images/windows
+    windows = { attribute = "ci-windows-builder"; disk = 40; };
   };
   # what a box must give to offer an image (an opt-in by capacity): the full
   # Ubuntu image boots a 3.5 GiB VM (with swap) to build each layer, and its jobs need
   # their scratch for an 80 GiB disk (core/ci/workflow/src/images.rs)
   needs = {
     ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 5; };
+    # Windows Setup asks for 4 GiB; a job's disk is the image's 128 GiB at least
+    windows = { scratchGiB = 272; buildMemoryGiB = 5; };
   };
   system = pkgs.stdenv.hostPlatform.system;
-  wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}") img.build;
+  wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}")
+    (builtins.filter (n: n != "windows") img.build);
+  # Windows: the builder is a store path, the image is not (the box's own
+  # OEM key installed and activated it); readable by the CI user only
+  windows = lib.optionalString (builtins.elem "windows" img.build) ''
+    mkdir -p "$roots/windows"
+    read -r size avail < <(df --output=size,avail -B1G ${img.rootsDir} | tail -1)
+    builder=""
+    if (( (avail - ${toString known.windows.disk}) * 4 < size )); then
+      echo "windows: not built, it would leave less than a quarter of the disk free"
+    elif ! builder=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
+        --no-write-lock-file --print-out-paths --out-link "$roots/windows/builder.next" \
+        "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.ci-windows-builder"); then
+      echo "windows: the builder did not build"
+      builder=""
+    fi
+    if [ -n "$builder" ] && [ "$builder" != "$(readlink "$roots/windows/builder" 2>/dev/null)" ]; then
+      work=$roots/windows/work
+      rm -rf "$work"
+      if KEY=msdm OUT=$work SECRET_DIR=/run MEMORY=${toString (img.memoryGiB * 1024 - 512)} CPUS=${toString img.cpus} "$builder"; then
+        file=/var/lib/commonty-ci-windows/image-$(date +%s).qcow2
+        mv "$work/disk.qcow2" "$file"
+        chgrp commonty-ci "$file" && chmod 0640 "$file"
+        hash=$(sha256sum "$file" | cut -d' ' -f1)
+        vsize=$(qemu-img info --output=json "$file" | jq '."virtual-size"')
+        old=$(jq -r 'to_entries[] | select(.value.name == "windows" and (.value.previous | not)) | .value.path' "$catalog")
+        jq --arg h "$hash" --arg p "$file" --argjson v "$vsize" --arg rev "$rev" --argjson g "$pinned" '
+          with_entries(select(.value.name != "windows" or .value.previous == false))
+          | map_values(if .name == "windows" then .previous = true else . end)
+          + {($h): {name: "windows", path: $p, os: "Windows", architecture: "X86_64", virtual_size: $v,
+            source: {built: {revision: $rev, attribute: "ci-windows-builder"}}, guest_protocol: $g, previous: false}}' \
+          "$catalog" > "$catalog.new"
+        put
+        echo "windows: ready, $hash ($(sed -n 2,3p "$work/status.txt" | tr '\n' ' '))"
+        # the one before the previous is named by nothing now
+        for f in /var/lib/commonty-ci-windows/image-*.qcow2; do
+          [ "$f" = "$file" ] || [ "$f" = "$old" ] || rm -f "$f"
+        done
+        ln -sfn "$builder" "$roots/windows/builder"
+      else
+        echo "windows: $(head -1 "$work/status.txt" 2>/dev/null || echo 'the install did not finish'); the image ready before stays"
+      fi
+      rm -rf "$work"
+    fi
+    if [ -L "$roots/windows/builder.next" ]; then unlink "$roots/windows/builder.next"; fi
+  '';
   script = pkgs.writeShellApplication {
     name = "commonty-ci-images";
-    runtimeInputs = with pkgs; [ nix coreutils findutils jq qemu_kvm gawk ];
+    runtimeInputs = with pkgs; [ nix coreutils findutils jq qemu_kvm gawk gnused ];
     text = ''
       # never fails the unit: an image not ready leaves its jobs waiting
       rev=${img.revision}
@@ -111,10 +161,11 @@ let
         ln -sfn "$new" "$roots/$name"
         unlink "$roots/$name.next"
       done
+      ${windows}
       # images no longer wanted leave the catalog and the store
       for link in "$roots"/*; do
         name=$(basename "$link")
-        [ "$name" = hashes ] && continue
+        [ -L "$link" ] || continue
         base=''${name%.previous}
         base=''${base%.next}
         [[ " $keep " == *" $base "* ]] && continue
@@ -174,7 +225,9 @@ in
       systemd.tmpfiles.rules = [ "d ${img.installedDir} 0755 root root -" ];
     }
     (lib.mkIf (img.build != [ ] && img.revision != null) {
-      systemd.tmpfiles.rules = [ "d ${img.rootsDir} 0700 root root -" ];
+      systemd.tmpfiles.rules = [ "d ${img.rootsDir} 0700 root root -" ]
+        # the Windows image is no store path: the CI user reads it here
+        ++ lib.optional (builtins.elem "windows" img.build) "d /var/lib/commonty-ci-windows 0750 root commonty-ci -";
       systemd.services.commonty-ci-images = {
         description = "Build this box's CI runner images from the pinned image revision";
         after = [ "network-online.target" ];

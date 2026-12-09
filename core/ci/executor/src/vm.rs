@@ -36,7 +36,29 @@ pub struct Installed {
     pub maximum_cpu_millis: u64,
     pub maximum_memory_bytes: u64,
     pub maximum_scratch_bytes: u64,
+    /// what a Windows guest boots with: UEFI with Secure Boot and a TPM, as
+    /// Windows 11 requires (none: the box runs no Windows)
+    #[serde(default)]
+    pub windows: Option<WindowsFirmware>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsFirmware {
+    /// OVMF's code, built with Secure Boot
+    pub code: PathBuf,
+    /// its variables with Microsoft's keys enrolled: copied for each job
+    pub vars: PathBuf,
+    pub swtpm: PathBuf,
+}
+
+/// The disks a Windows guest is given instead of fw_cfg and virtio-serial,
+/// which Windows has no driver for: each starts with a 512-byte sector
+/// naming it, so the guest finds them among its disks
+pub const WINDOWS_REQUEST: &[u8; 8] = b"CMTCIRQ1";
+pub const WINDOWS_SOURCE: &[u8; 8] = b"CMTCISR1";
+pub const WINDOWS_OUTPUT: &[u8; 8] = b"CMTCIOU1";
+pub const SECTOR: u64 = 512;
 
 impl Installed {
     /// The image the job runs on and its SHA-256: the one named by hash, or
@@ -203,6 +225,80 @@ impl Installed {
     }
 }
 
+impl Installed {
+    /// A Windows guest's machine: q35 with SMM and Secure Boot firmware, a
+    /// TPM (swtpm, `tpm` its socket), AHCI disks and an e1000e NIC, all with
+    /// drivers in Windows itself. The request and result travel on raw
+    /// disks (`request`, `output`) where Linux guests use fw_cfg and a
+    /// virtio-serial port.
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch_windows(
+        &self,
+        input: &Input,
+        image: &str,
+        disk: &Path,
+        key: &Path,
+        request: &Path,
+        source: &Path,
+        output: &Path,
+        vars: &Path,
+        tpm: &Path,
+    ) -> Result<Command, String> {
+        let chosen = self.chosen(input, image)?;
+        if chosen.os != Os::Windows {
+            return Err("not a Windows image".into());
+        }
+        let firmware = self.windows.as_ref().ok_or("this box runs no Windows guests")?;
+        for path in [disk, key, request, source, output, vars, tpm, &firmware.code] {
+            safe_option_path(path)?;
+        }
+        let mut command = Command::new(&self.qemu);
+        command.env_clear().args([
+            "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-no-reboot",
+            "-machine", "q35,smm=on,accel=kvm", "-cpu", "host",
+            "-global", "driver=cfi.pflash01,property=secure,value=on",
+            "-smp",
+        ]);
+        command
+            .arg(input.requirements.cpu_millis.div_ceil(1000).to_string())
+            .arg("-m")
+            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - 256))
+            .arg("-drive")
+            .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", firmware.code.display()))
+            .arg("-drive")
+            .arg(format!("if=pflash,format=raw,unit=1,file={}", vars.display()))
+            .arg("-chardev")
+            .arg(format!("socket,id=tpm,path={}", tpm.display()))
+            .args(["-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-crb,tpmdev=tpm0"])
+            .arg("-object")
+            .arg(format!("secret,id=jobkey,file={}", key.display()))
+            // NVMe, with Windows' own driver: QEMU's AHCI crashes
+            // (ahci_commit_buf) when a slow guest resets its port mid-transfer
+            .arg("-drive")
+            .arg(format!("if=none,id=root,file={},format=qcow2,encrypt.key-secret=jobkey", disk.display()))
+            .args(["-device", "nvme,serial=root,drive=root,bootindex=0"])
+            .arg("-drive")
+            // the attempt's own copies, never read back by the host
+            .arg(format!("if=none,id=request,file={},format=raw", request.display()))
+            .args(["-device", "nvme,serial=request,drive=request"])
+            .arg("-drive")
+            .arg(format!("if=none,id=source,file={},format=raw", source.display()))
+            .args(["-device", "nvme,serial=source,drive=source"])
+            .arg("-drive")
+            .arg(format!("if=none,id=output,file={},format=raw", output.display()))
+            .args(["-device", "nvme,serial=output,drive=output"]);
+        match input.network {
+            Network::None => {
+                command.args(["-nic", "none"]);
+            }
+            Network::Outbound => {
+                command.args(["-nic", "user,model=e1000e,restrict=off,ipv6=off"]);
+            }
+        }
+        Ok(command)
+    }
+}
+
 fn safe_option_path(path: &Path) -> Result<(), String> {
     let text = path.to_str().ok_or("non-UTF8 QEMU path")?;
     if !path.is_absolute() || text.contains([',', '\n', '\0', '\r']) {
@@ -253,6 +349,7 @@ mod tests {
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
+            windows: None,
         };
         let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
         let command = installed
@@ -304,6 +401,7 @@ mod tests {
             maximum_cpu_millis: 1000,
             maximum_memory_bytes: 1 << 30,
             maximum_scratch_bytes: 1 << 30,
+            windows: None,
         };
         assert_eq!(installed.image(&input("commonty")).unwrap().0, &"2".repeat(64));
         assert_eq!(installed.image(&input(&"1".repeat(64))).unwrap().0, &"1".repeat(64));

@@ -1,0 +1,23 @@
+{
+  "windows11": {
+    "edition": "",
+    "esd": "http://dl.delivery.mp.microsoft.com/filestreamingservice/files/009d9a0d-8e1a-45ce-9540-21377534803e/26100.4349.250607-1500.ge_release_svc_refresh_CLIENTCONSUMER_RET_x64FRE_en-us.esd",
+    "sha1": "8ceab2838f8e90180ac7490e8752157fb05588cb",
+    "hash": "sha256-yi0uVjuXAPe6BWnJ3AUyG4HhSVxS2gaGHD3IjvnObqs=",
+    "name": "windows.esd"
+  },
+  "evaluation": {
+    "edition": "Windows 11 Enterprise Evaluation",
+    "url": "https://software-static.download.prss.microsoft.com/dbazure/26300.9457.260913-1737.26h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
+    "hash": "sha256-vD8kCG663JRIkGa1rXgIniz1w0kekOeQu4GisZnBDjg=",
+    "name": "win11-enterprise-eval.iso"
+  },
+  "git": {
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
+    "hash": "sha256-RmbAgmOj2eKyYxzCektLT6xnzpgVRwuP4QIZ3Am9ix8="
+  },
+  "pwsh": {
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip",
+    "hash": "sha256-j0w4eMjamlpZnCMpT9WFqzxCaaTsFAzxi3kEzcoTKkg="
+  }
+}

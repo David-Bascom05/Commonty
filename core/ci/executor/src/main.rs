@@ -119,6 +119,35 @@ fn run() -> Result<(), String> {
                 Path::new(&runtime),
             )
         }
+        #[cfg(windows)]
+        [command] if command == "guest" => {
+            // a Windows guest: its request, source and output on raw disks
+            // (vm.rs, launch_windows), the work under ProgramData
+            let root = Path::new(r"C:\ProgramData\Commonty\ci");
+            let tools: engine::Tools = adapter::read_json(&root.join("guest.json"))?;
+            let disks = guest::windows::Disks::find()?;
+            let request: guest::Request =
+                serde_json::from_slice(&disks.request.read_all()?).map_err(|e| e.to_string())?;
+            let work = root.join("work");
+            std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            let source = work.join("source.raw");
+            disks.source.copy_into(&source)?;
+            let mut wire = disks.output.writer()?;
+            let result = guest::execute(&request, &tools, &source, &work, &mut wire)
+                .and_then(|_| wire.finish().map_err(|e| e.to_string()));
+            if let Err(error) = &result {
+                // the host reads why, where the output would have been
+                let mut wire = disks.output.writer()?;
+                use std::io::Write;
+                let message = error.as_bytes();
+                let _ = wire.write_all(b"CMTCIERR")
+                    .and_then(|_| wire.write_all(&(message.len() as u32).to_le_bytes()))
+                    .and_then(|_| wire.write_all(message));
+                let _ = wire.finish();
+            }
+            result
+        }
+        #[cfg(not(windows))]
         [command] if command == "guest" => {
             let tools: engine::Tools =
                 adapter::read_json(Path::new("/etc/commonty-ci/guest.json"))?;
@@ -137,9 +166,32 @@ fn run() -> Result<(), String> {
                 wire,
             )
         }
+        // the Windows guest's engine, started as the runner account
+        [command, engine, arguments @ ..] if command == "run-as" => {
+            let root = Path::new(r"C:\ProgramData\Commonty\ci");
+            let tools: engine::Tools = adapter::read_json(&root.join("guest.json"))?;
+            let workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+            let derived = workspace.parent().ok_or("workspace parent")?.join("execution.yml");
+            let mut readable = vec![root.join("guest.json"), root.join("bin")];
+            if derived.exists() {
+                readable.push(derived);
+            }
+            let readable: Vec<&Path> = readable.iter().map(|p| p.as_path()).collect();
+            let code = commonty_ci_executor::runas::run(
+                Path::new(engine),
+                arguments,
+                &[&workspace, &tools.artifacts],
+                &readable,
+            )?;
+            std::process::exit(code)
+        }
         [command] if command == "collect-artifacts" => {
-            let tools: engine::Tools =
-                adapter::read_json(Path::new("/etc/commonty-ci/guest.json"))?;
+            let config = if cfg!(windows) {
+                r"C:\ProgramData\Commonty\ci\guest.json"
+            } else {
+                "/etc/commonty-ci/guest.json"
+            };
+            let tools: engine::Tools = adapter::read_json(Path::new(config))?;
             guest::collect_artifacts(&tools, &std::env::current_dir().map_err(|e| e.to_string())?)
         }
         _ => Err(
