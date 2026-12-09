@@ -269,12 +269,12 @@ impl SqlStore<'_> {
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // the routes snapshot last written to KV (fallback.rs)
         sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
-        // once: the records the manifest names moved from `objects`
-        let old = sql
-            .exec("SELECT name AS value FROM sqlite_master WHERE type='table' AND name='objects'", None)?
-            .to_array::<TextRow>()?;
-        if !old.is_empty() {
-            sql.exec("INSERT OR IGNORE INTO records(hash,value) SELECT hash,value FROM objects WHERE hash IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)?;
+        // once: the records the manifest names moved from `objects` (gone
+        // after, so this fails and nothing more happens)
+        if sql
+            .exec("INSERT OR IGNORE INTO records(hash,value) SELECT hash,value FROM objects WHERE hash IN (SELECT atom FROM json_tree((SELECT value FROM manifest WHERE id=1)) WHERE type='text')", None)
+            .is_ok()
+        {
             sql.exec("DROP TABLE objects", None)?;
         }
         Ok(())
