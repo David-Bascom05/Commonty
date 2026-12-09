@@ -23,11 +23,11 @@ plain downloads.
   "base": "https://github.com/David-Bascom05/Commonty/releases/download/v0.N" }
 ```
 
-`release.json` carries `order`, the boxes least important first (each box's
-`importance` in `fleet/boxes/<name>.json`, 0 if unset, then the name), which boxes
-follow through the alerts Worker (docs/design/os.md, Update order and
-reboots). `commonty release --urgent` signs one with `"urgent": true`, which
-every box takes at once. Agents from before the order ignore both.
+`release.json` carries `order`, the release's first wave: every box it builds,
+by name. They take it at once; the other boxes the alerts Worker knows follow
+in waves a day apart (docs/design/os.md, Updates in waves). `commonty release
+--urgent` signs one with `"urgent": true`, which every box takes at once.
+Agents from before the order ignore both.
 
 The upload keeps under GitHub's secondary rate limit: three files at a time,
 a second apart, and on a 403 or 429 for a rate limit every upload waits as
@@ -64,8 +64,8 @@ It logs in as the admin, held to `fleet/boxes/<box>.hostkey` (required with
 `--address`), starts `commonty-update-now` on the box and prints its progress:
 downloading, switched, restarting, then back up on release N, or rolled back.
 It waits for the box through its restarts (`--wait`, 45 minutes). It exits
-non-zero if the release was rolled back, failed, or waits for the boxes before
-this one in the order, which it does not skip: release a fix that cannot wait
+non-zero if the release was rolled back, failed, or waits for its wave or a
+paused rollout, which it does not skip: release a fix that cannot wait
 with `--urgent`. A box on a release from before the command says so and keeps
 updating in its window.
 
@@ -73,7 +73,7 @@ updating in its window.
 
 The first implementation uses the existing fleet release keys. It does **not**
 yet delegate release authority to every Commonty account admin. The signed
-account-admin authority bridge, app controls and joined-box waves remain work
+account-admin authority bridge, app controls and joined boxes remain work
 listed in [the design](../design/os.md#implementation-and-checks). A Worker reply
 never authorizes unsigned software.
 
@@ -147,12 +147,16 @@ reuse it. Box identity publication follows cleanup, so retries of an interrupted
 reset cannot inherit the old active failure. Legacy scalar acknowledgements acknowledge nothing after migration.
 A later failure or new enrollment pauses again and sends a fresh alert. Retry
 deduplication binds to the release, box, identity and incident, and records only
-successful delivery. Silence detected by polling and by an alarm shares one
-incident. The retained alert ledger is bounded; mail delivery is not atomic with
-its recording, so crash recovery can repeat an alert. Publishing a new signed
-release supersedes the old pause.
-Current ordered admin-box releases still use their existing settle interval;
-the admin/10%/rest day-long waves are not yet enabled. Health must be fresh and
+successful delivery: a box sends its failure again with each report until
+the pause is mailed. Silence is never a failure and never pauses a rollout;
+pauses recorded only for silence before 2026-12-08 are dropped. The retained
+alert ledger is bounded; mail delivery is not atomic with its recording, so
+crash recovery can repeat an alert. Publishing a new signed release supersedes
+the old pause.
+Releases go out in waves (the release's first wave, a tenth of the others,
+everyone), each a day after the one before and once nine in ten of its
+reachable boxes on the release have been healthy on it for a day; offline and
+not-yet-updated boxes are not weighed. Health must be fresh and
 continuously observed since the reported boot ID; legacy reports without a boot
 ID cannot establish that observation period. Storage failures count, while a
 capacity warning alone does not. Pre-existing faults block health but are not

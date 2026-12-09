@@ -146,6 +146,18 @@ struct Status {
     open: BTreeMap<String, String>,
     #[serde(default)]
     release: Option<ReleaseStatus>,
+    /// the newest rollout: which wave the box is in (none: enrolled after it
+    /// began), whether that wave has started, and whether it is paused
+    #[serde(default)]
+    rollout: Option<RolloutStatus>,
+}
+
+#[derive(Deserialize)]
+struct RolloutStatus {
+    counter: u64,
+    wave: Option<u8>,
+    started: bool,
+    paused: bool,
 }
 
 #[derive(Deserialize)]
@@ -178,6 +190,22 @@ fn table(answer: &str) -> Result<String> {
                 .join("; "),
         };
         out.push_str(&format!("{}  {how}", b.name));
+        if let Some(r) = b.rollout {
+            let wave = match r.wave {
+                Some(0) => "first wave",
+                Some(1) => "the tenth",
+                Some(_) => "everyone",
+                None => "new: takes it when it comes",
+            };
+            let state = if r.paused {
+                ", paused"
+            } else if r.wave.is_some() && !r.started {
+                ", waiting"
+            } else {
+                ""
+            };
+            out.push_str(&format!("; 0.{}: {wave}{state}", r.counter));
+        }
         if let Some(r) = b.release {
             if let Some(order) = r.rollback {
                 let outcome = if r.authorized.is_some_and(|n| n > order.counter) {
@@ -315,6 +343,30 @@ mod tests {
         assert_eq!(
             table(answer).unwrap(),
             "one  disks: bad[2J\ntwo  has not reported\nthree  SILENT\n"
+        );
+    }
+
+    #[test]
+    fn status_says_each_boxs_wave() {
+        let rollout = |wave: &str, started, paused| {
+            format!(
+                r#""rollout":{{"counter":7,"wave":{wave},"started":{started},"paused":{paused}}}"#
+            )
+        };
+        let answer = format!(
+            r#"[{{"box":"a","lastReport":5,"silent":false,"open":{{}},{}}},
+            {{"box":"b","lastReport":5,"silent":true,"open":{{}},{}}},
+            {{"box":"c","lastReport":5,"silent":false,"open":{{}},{}}},
+            {{"box":"d","lastReport":5,"silent":false,"open":{{}},{}}}]"#,
+            rollout("0", true, false),
+            rollout("1", false, false),
+            rollout("null", false, false),
+            rollout("2", true, true),
+        );
+        assert_eq!(
+            table(&answer).unwrap(),
+            "a  well; 0.7: first wave\nb  SILENT; 0.7: the tenth, waiting\n\
+             c  well; 0.7: new: takes it when it comes\nd  well; 0.7: everyone, paused\n"
         );
     }
 

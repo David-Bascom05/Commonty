@@ -4,21 +4,26 @@
 // again, when a box falls silent or comes back, and once a week to say how
 // things are. It runs outside the house.
 //
-// It also says when a box may start a release (Update order and reboots): once
-// every box before it in the release's order has been healthy on that release
-// for a while, or was already silent when the rollout began. A box that went
-// silent during it, or rolled it back, stops it, and that is mailed. The box
-// asks with its TPM key, carrying the release as the admin signed it: the
-// release's counter and order come from that signature, never from the box.
+// It also says when a box may start a release (Updates in waves): the release's
+// first wave (the boxes it orders) at once, then a tenth of the other boxes,
+// then everyone, each wave once enough of the reachable boxes of the one before
+// have been healthy on it for a day. Boxes within a wave never wait for each
+// other, and a box that is offline or has not taken the release never holds
+// anyone back. Only an observed failure (a box that fell back, or came back
+// with something newly wrong) pauses the whole rollout, and that is mailed.
+// The box asks with its TPM key, carrying the release as the admin signed it:
+// the release's counter and first wave come from that signature, never from
+// the box. Nothing polls: what a box says arrives with its reports and
+// questions, and an answer says when asking again could change it.
 //
 // Storage: one object per box (its key and owner, when it last reported, what is
 // wrong, which release it keeps), and one for the fleet (the admin's signed
-// list, when each release's rollout began).
+// list, each release's rollout: when it began, its waves and when each began).
 //
 // Bindings: BOX, FLEET (Durable Objects), MAIL (send_email), ADMIN_KEYS,
 // RELEASE_KEYS (what releases are signed with; ADMIN_KEYS if unset), FROM,
-// OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND and SETTLE, in seconds,
-// for tests.
+// OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND, WAVE and ASK, in
+// seconds, for tests.
 import { signedByAdmin, signedByBox } from '../unlock/worker.js';
 
 const PURPOSE = 'commonty-alerts';
@@ -30,13 +35,23 @@ const WEEK = 7 * 24 * 60 * 60;
 const RETRY = 60;
 // a problem that stays open is said again this often
 const REMIND = 24 * 60 * 60;
-// how long a box must have been healthy on a release before the next one starts
-const SETTLE = 30 * 60;
+// how long a wave runs, and its boxes must have been healthy on the release,
+// before the next wave starts: a day covers the nightly window
+const WAVE = 24 * 60 * 60;
+// a box told to wait asks again no sooner than this, unless the answer can
+// only change later (the wave's day is not over)
+const ASK = 60 * 60;
+// the share of a wave's reachable boxes on the release that must be healthy
+// on it, as a fraction: nine in ten
+const ENOUGH = [9, 10];
+// the waves after the first: a tenth of the other boxes (at least one), then
+// everyone
+const TRIAL = 10;
 // how long the fleet keeps a box's rollout view (Fleet.viewOf)
 const VIEW_KEPT = 60;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const MOST_CHECKS = 32;
-const MOST_BEFORE = 64;
+const MOST_FIRST = 256;
 // a release, as `ssh-keygen -Y sign` signed it (core/cli/src/shared/release.rs)
 const RELEASE_PURPOSE = 'commonty-release';
 // start times kept: older releases' are dropped, never the newest's
@@ -108,12 +123,64 @@ const identifiedFailure = (failure, box) => failure == null ? null
   : { ...failure, identity: failure.identity ?? identityOf(box) };
 const failureIncident = (failure) => JSON.stringify(failure.kind === 'silence'
   ? ['silence', failure.identity, failure.since] : ['failure', failure.identity, failure.sequence ?? 0]);
-const silenceIncident = (view) => JSON.stringify(['silence', view.identity, view.when]);
 const acknowledged = (resumed, release, box, failure) => {
   const ack = resumed[release]?.[box];
   return typeof ack?.identity === 'string' && ack.identity === failure?.identity
     && Number.isSafeInteger(ack.sequence) && ack.sequence >= 0 ? ack.sequence : -1;
 };
+
+// Only what a box was seen doing pauses a rollout: it fell back from the
+// release, or came back on it with something newly wrong. Silence never does
+// (proofs/model/Fleet/Waves.lean, `pauses_only_on_failure`); older versions
+// recorded it as a failure, and those records are ignored.
+const observedFailure = (failure) => failure != null && failure.kind !== 'silence';
+
+// May the wave after this one start? Each box of the wave: reachable (it
+// reported within SILENCE), took (it is on the release, or trying it, or a
+// newer one) and settled (healthy on it, observed throughout, for a WAVE).
+// Only reachable boxes that took the release are weighed, so one that is
+// offline or not yet updated never holds the wave back; nine in ten of those
+// weighed must be settled. Elapsed time is not evidence: some box must have
+// been settled, in this wave or one before (`proven`), so a wave all offline
+// holds back the next only when no wave before it proved the release
+// (proofs/model/Fleet/Waves.lean, `advances`).
+export function waveAdvances(boxes, proven = false) {
+  const weighed = boxes.filter((b) => b.reachable && b.took);
+  const settled = weighed.filter((b) => b.settled).length;
+  return (proven || settled >= 1) && settled * ENOUGH[1] >= ENOUGH[0] * weighed.length;
+}
+
+// Each box's wave in a release's rollout, fixed when it begins: 0 for the
+// boxes the signed release orders, 1 for a tenth of the others (at least one)
+// picked from each box's key and the release's counter, so each release picks
+// others and nobody chooses them, and 2 for the rest. A box enrolled later is
+// in none: it takes the release when it comes.
+export async function wavesOf(boxes, first, counter) {
+  const cohort = {};
+  const rest = [];
+  for (const [name, { key }] of Object.entries(boxes)) {
+    if (first.includes(name)) {
+      cohort[name] = 0;
+      continue;
+    }
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(`commonty wave\0${key}\0${counter}`)));
+    rest.push([[...digest].map((b) => b.toString(16).padStart(2, '0')).join(''), name]);
+  }
+  rest.sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : 1) : a < b ? -1 : 1));
+  const trial = Math.ceil(rest.length / TRIAL);
+  rest.forEach(([, name], i) => {
+    cohort[name] = i < trial ? 1 : 2;
+  });
+  return cohort;
+}
+
+const WAVE_NAMES = ['the first wave', 'the tenth', 'everyone'];
+
+// A pause recorded before only observed failures paused (a box gone silent
+// stopped it then) is not one now
+const SILENT_STOP = /^stopped at [a-z][a-z0-9-]*: it went silent during the rollout$/;
+const silenceOnly = (pause) => !Array.isArray(pause.stops) &&
+  String(pause.why).split('; ').every((part) => part === 'entire rollout paused' || SILENT_STOP.test(part));
 
 // The checks, and the release the box keeps: a check named "release", always
 // well, so a service from before it takes it as one more check
@@ -153,7 +220,14 @@ export class Box {
   }
 
   async complete(result) {
-    for (const [path, body] of result?.notifications ?? []) await tell(this.env.FLEET, 'fleet', path, body);
+    for (const [path, body] of result?.notifications ?? []) {
+      const answer = await tell(this.env.FLEET, 'fleet', path, body);
+      // A failure is told until the fleet has paused for it and mailed it:
+      // retried with the next report, never by a poll
+      if (path === '/observed' && answer.ok && JSON.parse(await answer.text()).settled) {
+        await this.storage.put('failure-told', failureIncident(body.failure));
+      }
+    }
     if (result?.later) return result.later();
     return result?.response ?? result;
   }
@@ -188,7 +262,7 @@ export class Box {
     const identity = box?.key === key ? identityOf(box) : `enrollment:${epoch}:${name}:${key}`;
     if (box?.key !== key) {
       // a new key is a new box: nothing known of the old one holds
-      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'failure-sequence', 'active-failure']) await this.storage.delete(part);
+      for (const part of ['open', 'reminded', 'release', 'healthy', 'baseline', 'failure', 'failure-sequence', 'active-failure', 'failure-told']) await this.storage.delete(part);
       await this.storage.put('seen', { at: 0, when: now(), silent: false });
       await this.watch(now());
     }
@@ -320,7 +394,7 @@ export class Box {
     }
     if (active !== wasActive) await this.storage.put('active-failure', active);
     const recorded = identifiedFailure(await this.storage.get('failure'), await this.storage.get('box'));
-    if (recorded) {
+    if (observedFailure(recorded) && failureIncident(recorded) !== await this.storage.get('failure-told')) {
       const box = await this.storage.get('box');
       notifications.push(['/observed', { box: box.name, failure: recorded }]);
     }
@@ -346,7 +420,8 @@ export class Box {
 
   // May this box start a release? Asked as a report is: signed with its TPM
   // key, fresh, and each question newer than the last. The release comes as the
-  // admin signed it, and only what it says is used
+  // admin signed it, and only what it says is used: its counter, whether it is
+  // urgent, and the boxes it orders, which are its first wave
   async question({ at, sig, question }) {
     const box = await this.storage.get('box');
     if (!box || typeof question !== 'string') return text(403, 'not a box I know');
@@ -367,14 +442,14 @@ export class Box {
     } catch {
       return text(400, 'not a question about a rollout');
     }
-    const order = Array.isArray(release.order) ? release.order : [];
-    const place = order.indexOf(box.name);
-    if (!Number.isSafeInteger(release.counter) || release.counter < 0 || place < 0) {
-      return text(400, 'that release does not order this box');
+    const first = Array.isArray(release.order) ? release.order : [];
+    if (!Number.isSafeInteger(release.counter) || release.counter < 0 || first.length > MOST_FIRST ||
+        !first.every((n) => typeof n === 'string' && NAME.test(n))) {
+      return text(400, 'not a release this service can roll out');
     }
     await this.storage.put('asked', at);
-    const before = release.urgent ? [] : order.slice(0, place);
-    return { later: () => tell(this.env.FLEET, 'fleet', '/rollout', { box: box.name, counter: release.counter, before }) };
+    const asked = { box: box.name, counter: release.counter, urgent: release.urgent === true, first };
+    return { later: () => tell(this.env.FLEET, 'fleet', '/rollout', asked) };
   }
 
   // what the rollout needs to know of this box
@@ -396,7 +471,6 @@ export class Box {
   }
 
   async handleAlarm() {
-    const notifications = [];
     const box = await this.storage.get('box');
     const seen = await this.storage.get('seen');
     if (!box) return;
@@ -406,18 +480,11 @@ export class Box {
       await this.watch(seen.when);
       return;
     }
-    const release = await this.storage.get('release');
-    const candidate = release?.trial ?? release?.kept;
-    if (candidate !== undefined && candidate !== null) {
-      let failure = await this.storage.get('failure');
-      if (!seen.silent || failure?.counter !== candidate) {
-        failure = await this.recordFailure({ counter: candidate, why: 'went silent during the rollout', kind: 'silence', since: seen.when });
-      }
-      notifications.push(['/observed', { box: box.name, failure: identifiedFailure(failure, box) }]);
-    }
+    // Silence is not a failure of a release: a rollout waits on the box
+    // only as long as it is weighed, which a silent box is not
     if (seen.silent && now() - seen.reminded < remind) {
       await this.storage.setAlarm((seen.reminded + remind) * 1000);
-      return { notifications };
+      return;
     }
     const hours = Math.round((now() - seen.when) / 3600);
     if (!seen.silent) await remember(this.storage, 'down', `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes`);
@@ -437,7 +504,6 @@ export class Box {
       console.error(`not mailed: ${error.message}`);
       await this.storage.setAlarm((now() + RETRY) * 1000);
     }
-    return { notifications };
   }
 
   async status() {
@@ -547,18 +613,23 @@ export class Fleet {
     return text(200, `${Object.keys(boxes).length} boxes`);
   }
 
-  // May `box` start release `counter` now? `before` is what the signed release
-  // puts ahead of it. Asked without a signature: the answer says only which
-  // boxes are ready, by name, and a box only ever holds itself back by it
-  async rollout({ box, counter, before }) {
+  // May `box` start release `counter` now? `first` is the signed release's
+  // first wave. Asked without a signature: the answer says only whether this
+  // box may start, and why not, and a box only ever holds itself back by it.
+  // It reads no other box unless a wave is due to end, and then only the
+  // boxes of that wave, at most once an ASK
+  async rollout({ box, counter, urgent, first }) {
     const list = await this.storage.get('list');
-    const good = Number.isSafeInteger(counter) && counter >= 0 && Array.isArray(before) &&
-      before.length <= MOST_BEFORE && before.every((n) => typeof n === 'string' && NAME.test(n));
+    const good = Number.isSafeInteger(counter) && counter >= 0 && Array.isArray(first) &&
+      first.length <= MOST_FIRST && first.every((n) => typeof n === 'string' && NAME.test(n));
     if (!good) return text(400, 'not a question about a rollout');
     if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
+    const ask = seconds(this.env.ASK, ASK);
+    const wave = seconds(this.env.WAVE, WAVE);
     // only ever a release the admin signed (Box.question): the newest such
     // rollout is never dropped, only ones older than the last few
     const rollouts = (await this.storage.get('rollouts')) ?? {};
+    const waves = (await this.storage.get('waves')) ?? {};
     if (!Object.hasOwn(rollouts, counter)) {
       rollouts[counter] = now();
       const newest = Math.max(...Object.keys(rollouts).map(Number));
@@ -566,64 +637,96 @@ export class Fleet {
         if (old <= newest - KEEP_ROLLOUTS) delete rollouts[old];
       }
       await this.storage.put('rollouts', rollouts);
-      for (const key of ['paused', 'resumed']) {
-        const records = (await this.storage.get(key)) ?? {};
+      for (const key of ['paused', 'resumed', 'waves']) {
+        const records = key === 'waves' ? waves : (await this.storage.get(key)) ?? {};
         for (const old of Object.keys(records)) {
           if (!Object.hasOwn(rollouts, old)) delete records[old];
         }
         await this.storage.put(key, records);
       }
+      if (Object.hasOwn(rollouts, counter)) {
+        // a failure a box saw before anyone asked about this release: once
+        // a release, the only time every box is read
+        const resumed = (await this.storage.get('resumed')) ?? {};
+        const stopped = [];
+        for (const name of Object.keys(list.boxes)) {
+          const v = await this.viewOf(name);
+          if (v.failure?.counter === counter && observedFailure(v.failure) &&
+              (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name, v.failure)) {
+            stopped.push([name, v.failure.why, failureIncident(v.failure)]);
+          }
+        }
+        await this.pause(counter, stopped);
+      }
     }
     if (!Object.hasOwn(rollouts, counter)) return text(409, 'that release is long superseded');
-    const began = rollouts[counter];
-    const silence = seconds(this.env.SILENCE, SILENCE);
-    const settle = seconds(this.env.SETTLE, SETTLE);
-    const waiting = [];
-    const skipped = [];
-    const stopped = [];
-    const resumed = (await this.storage.get('resumed')) ?? {};
-    const view = (name) => this.viewOf(name);
-    // The whole fleet, not just the prefix before this requester. A failure
-    // on a later box must also stop the first box and other hardware groups.
-    for (const name of Object.keys(list.boxes)) {
-      const v = await view(name);
-      if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name, v.failure)) {
-        stopped.push([name, v.failure.why, failureIncident(v.failure)]);
-      } else if ((v.release?.trial === counter || v.release?.kept === counter) && now() - v.when >= silence) {
-        stopped.push([name, 'went silent during the rollout', silenceIncident(v)]);
-      }
+    const wait = (why, after) => text(200, JSON.stringify({ go: false, why, after }));
+    const go = (why = '') => text(200, JSON.stringify({ go: true, why }));
+
+    const paused = (await this.pausedNow())[counter];
+    if (paused) {
+      // what could not be mailed is tried again
+      await this.stopped(counter, paused.stops ?? []);
+      return wait(paused.why, now() + ask);
     }
-    for (const name of before) {
-      if (!Object.hasOwn(list.boxes, name)) {
-        skipped.push(`${name} (not watched)`);
+    if (urgent) return go();
+    // a rollout that began before waves has its waves from now
+    if (!Object.hasOwn(waves, counter)) {
+      waves[counter] = { cohort: await wavesOf(list.boxes, first, counter), started: [rollouts[counter]], checked: {} };
+      await this.storage.put('waves', waves);
+    }
+    const rollout = waves[counter];
+    const mine = rollout.cohort[box];
+    if (mine === undefined) return go('new since the rollout began: it takes the release now');
+    for (let k = 1; k <= mine; k += 1) {
+      if (rollout.started[k] !== undefined) continue;
+      // each wave after this one takes another day at least
+      const more = (mine - k) * wave;
+      const before = Object.keys(rollout.cohort).filter((name) => rollout.cohort[name] === k - 1);
+      const due = rollout.started[k - 1] + wave;
+      if (before.length && now() < due) {
+        return wait(`${WAVE_NAMES[k]} starts once ${WAVE_NAMES[k - 1]} has had a day on it`, due + more);
+      }
+      const checked = rollout.checked?.[k];
+      if (checked && now() - checked.at < ask) return wait(checked.why, checked.at + ask + more);
+      const seen = [];
+      for (const name of before) {
+        const v = Object.hasOwn(list.boxes, name) ? await this.viewOf(name) : null;
+        const reachable = Boolean(v?.known) && now() - v.when < seconds(this.env.SILENCE, SILENCE);
+        const took = Math.max(v?.release?.trial ?? -1, v?.release?.kept ?? -1) >= counter;
+        const on = Boolean(v?.healthy) && v.release?.booted && v.release.trial === null &&
+          v.healthy.counter === v.release.kept && v.healthy.bootId === v.release.bootId && v.healthy.counter >= counter;
+        seen.push({ name, reachable, took, settled: reachable && took && on && now() - v.healthy.since >= wave });
+      }
+      // an empty wave holds nobody back
+      if (!before.length || waveAdvances(seen, Boolean(rollout.proven))) {
+        rollout.proven = Boolean(rollout.proven) || seen.some((b) => b.settled);
+        rollout.started[k] = now();
+        delete rollout.checked?.[k];
+        await this.storage.put('waves', waves);
         continue;
       }
-      const v = await view(name);
-      const on = v.healthy && v.release?.booted && v.release.trial === null &&
-        v.healthy.counter === v.release.kept && v.healthy.bootId === v.release.bootId &&
-        v.healthy.counter >= counter;
-      if (on && now() - v.when < silence && now() - v.healthy.since >= settle) continue;
-      if (now() - v.when >= silence) {
-        // offline before it began, and it never said it started: skipped.
-        // One that started, or went silent since, may be stuck in it:
-        // everything after it waits
-        const started = Math.max(v.release?.trial ?? -1, v.release?.kept ?? -1) >= counter;
-        if (!started && v.when + silence <= began) skipped.push(name);
-        else stopped.push([name, 'went silent during the rollout', silenceIncident(v)]);
-      } else if (v.failure?.counter === counter && (v.failure.sequence ?? 0) > acknowledged(resumed, counter, name, v.failure)) {
-        if (!stopped.some(([n]) => n === name)) stopped.push([name, v.failure.why, failureIncident(v.failure)]);
-      } else {
-        waiting.push(on ? `${name} to stay healthy a while` : name);
-      }
+      const weighed = seen.filter((b) => b.reachable && b.took);
+      const waiting = seen.filter((b) => !b.settled).map((b) => `${b.name} (${
+        !b.reachable ? 'silent' : !b.took ? 'not on it yet' : 'on it, not a day healthy yet'})`);
+      const why = `${WAVE_NAMES[k]} waits for ${WAVE_NAMES[k - 1]}: ${weighed.filter((b) => b.settled).length} of ` +
+        `${weighed.length} reachable boxes on the release healthy a day (needs 9 in 10, and one proven); waiting: ` +
+        `${waiting.slice(0, 8).join(', ')}${waiting.length > 8 ? ` and ${waiting.length - 8} more` : ''}`;
+      rollout.checked = { ...rollout.checked, [k]: { at: now(), why } };
+      await this.storage.put('waves', waves);
+      return wait(why, now() + ask + more);
     }
-    await this.pause(counter, stopped);
-    const paused = (await this.storage.get('paused'))?.[counter];
-    if (paused) return text(200, JSON.stringify({ go: false, why: paused.why }));
-    const go = !waiting.length;
-    const why = go
-      ? (skipped.length ? `skipped, offline before it began: ${skipped.join(', ')}` : '')
-      : [...stopped.map(([n, w]) => `stopped at ${n}: it ${w}`), ...waiting.map((w) => `waiting for ${w}`)].join('; ');
-    return text(200, JSON.stringify({ go, why }));
+    return go();
+  }
+
+  // Pauses still in force: one recorded only for silence, before silence
+  // stopped counting, is dropped
+  async pausedNow() {
+    const paused = (await this.storage.get('paused')) ?? {};
+    const old = Object.keys(paused).filter((counter) => silenceOnly(paused[counter]));
+    for (const counter of old) delete paused[counter];
+    if (old.length) await this.storage.put('paused', paused);
+    return paused;
   }
 
   // A box's rollout view, kept VIEW_KEPT seconds: every box asking while a
@@ -667,10 +770,12 @@ export class Fleet {
     const list = await this.storage.get('list');
     const rollouts = (await this.storage.get('rollouts')) ?? {};
     const resumed = (await this.storage.get('resumed')) ?? {};
-    if (list?.boxes?.[box] && Object.hasOwn(rollouts, failure.counter) && (failure.sequence ?? 0) > acknowledged(resumed, failure.counter, box, failure)) {
-      await this.pause(failure.counter, [[box, failure.why, failureIncident(failure)]]);
+    let settled = true;
+    if (list?.boxes?.[box] && observedFailure(failure) && Object.hasOwn(rollouts, failure.counter) &&
+        (failure.sequence ?? 0) > acknowledged(resumed, failure.counter, box, failure)) {
+      settled = await this.pause(failure.counter, [[box, failure.why, failureIncident(failure)]]);
     }
-    return text(200);
+    return text(200, JSON.stringify({ settled }));
   }
 
   async outcome({ box, counter, target, withdrawn, outcome }) {
@@ -693,23 +798,31 @@ export class Fleet {
     return text(200);
   }
 
+  // Whether every stop has been mailed
   async pause(counter, stopped) {
-    if (!stopped.length) return;
-    const paused = (await this.storage.get('paused')) ?? {};
-    if (!Object.hasOwn(paused, counter)) {
-      paused[counter] = { at: now(), why: stopped.map(([name, why]) => `stopped at ${name}: it ${why}; entire rollout paused`).join('; ') };
-      await this.storage.put('paused', paused);
+    if (!stopped.length) return true;
+    const paused = await this.pausedNow();
+    const record = paused[counter] ?? { at: now(), why: '', stops: [] };
+    const stops = record.stops ?? [];
+    for (const stop of stopped) {
+      if (!stops.some(([name, , incident]) => name === stop[0] && incident === stop[2])) stops.push(stop);
     }
+    paused[counter] = {
+      ...record, stops: stops.slice(-16),
+      why: record.why || stopped.map(([name, why]) => `stopped at ${name}: it ${why}; entire rollout paused`).join('; '),
+    };
+    await this.storage.put('paused', paused);
     // Persist the stop before sending email. A mail outage cannot authorize
     // more boxes, and the next report/question retries the notification.
-    await this.stopped(counter, stopped);
+    return this.stopped(counter, stopped);
   }
 
   // Each failure event is mailed once after success. A new sequence or
   // enrollment is a new incident; retries of the same event stay deduplicated.
   async stopped(counter, stopped) {
-    if (!stopped.length) return;
+    if (!stopped.length) return true;
     const told = (await this.storage.get('stopped')) ?? [];
+    let all = true;
     for (const [name, why, incident] of stopped) {
       const key = JSON.stringify([counter, name, incident]);
       if (told.includes(key)) continue;
@@ -720,18 +833,27 @@ export class Fleet {
         ]);
         told.push(key);
       } catch (error) {
+        all = false;
         console.error(`not mailed: ${error.message}`);
       }
     }
     await this.storage.put('stopped', told.slice(-64));
+    return all;
   }
 
   async statuses() {
     const list = await this.storage.get('list');
+    // the newest rollout: which wave each box is in, and whether it started
+    const waves = (await this.storage.get('waves')) ?? {};
+    const newest = Math.max(-1, ...Object.keys(waves).map(Number));
+    const rollout = waves[newest];
+    const paused = Boolean((await this.pausedNow())[newest]);
     const out = [];
     for (const name of Object.keys(list?.boxes ?? {}).sort()) {
       const status = await (await tell(this.env.BOX, name, '/status')).json();
-      out.push({ ...status, owner: list.boxes[name].owner });
+      const wave = rollout?.cohort[name] ?? null;
+      const started = wave !== null && rollout.started[wave] !== undefined;
+      out.push({ ...status, owner: list.boxes[name].owner, ...(rollout ? { rollout: { counter: newest, wave, started, paused } } : {}) });
     }
     return out;
   }
@@ -789,7 +911,7 @@ export class Fleet {
     }
     if (order.action === 'resume-rollout') {
       if (!Number.isSafeInteger(order.counter) || order.counter < 0) return text(400, 'not a release counter');
-      const paused = (await this.storage.get('paused')) ?? {};
+      const paused = await this.pausedNow();
       if (!Object.hasOwn(paused, order.counter)) return text(409, 'that rollout is not paused');
       const resumed = (await this.storage.get('resumed')) ?? {};
       const list = await this.storage.get('list');

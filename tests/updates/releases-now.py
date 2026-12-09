@@ -26,8 +26,7 @@ def update_now_ended(timeout=900):
 
 
 def with_first(build):
-    """a box that is not a machine here goes before this one in the release's
-    order: by name, both being of the same importance"""
+    """a box that is not a machine here is in the release's first wave too"""
     build["boxes"]["a"] = dict(build["boxes"]["box"])
 
 
@@ -43,14 +42,14 @@ with subtest("the box restarts only in a window that is closed now"):
     on_windowed = state()["counter"]
     laptop.succeed("cp -r /tmp/release /tmp/rollback-target")
 
-with subtest("a box after others in the order is not hurried past them"):
+with subtest("a box whose rollout cannot be read is not hurried past it"):
     worker.succeed("systemctl stop alerts")
     n = publish("restart-broken", whole=with_first)
     before = boot_id()
     update_now()
     code, log = update_now_ended(timeout=120)
     assert code != 0, log
-    assert f"release {n} waits: cannot tell how the boxes before this one are" in log, log
+    assert f"release {n} waits: cannot tell how its rollout is" in log, log
     assert "commonty release --urgent" in log, log
     assert boot_id() == before and running() == RELEASES[windowed]
     worker.succeed("systemctl start alerts")

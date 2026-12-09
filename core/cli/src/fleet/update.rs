@@ -1,5 +1,5 @@
 //! A box takes the newest release now, outside its restart window
-//! (docs/design/os.md, Update order and reboots). The box's own
+//! (docs/design/os.md, Update order and reboots, and Updates in waves). The box's own
 //! commonty-update-now service does it, with every check the timer's update
 //! makes; this starts it and follows it to the end
 use super::tunnel;
@@ -103,8 +103,8 @@ fn finish(args: &Update, started: &Started, status: &Status) -> Result<()> {
     if let Some(why) = &started.waits {
         bail!(
             "{name}: {why}\n\
-             The release's order puts {name} after those boxes, and no box skips \
-             its place. A fix that cannot wait is released for every box at once: \
+             The rollout puts {name} in a later wave, or is paused, and no box \
+             skips its wave. A fix that cannot wait is released for every box at once: \
              `commonty release --urgent`"
         );
     }
@@ -387,10 +387,10 @@ mod tests {
         assert_eq!(s.result.as_deref(), Some("success"));
 
         let mut w = Started::default();
-        w.read("release 8 waits: waiting for first");
+        w.read("release 8 waits: the tenth starts once the first wave has had a day on it");
         assert_eq!(
             w.waits.as_deref(),
-            Some("release 8 waits: waiting for first")
+            Some("release 8 waits: the tenth starts once the first wave has had a day on it")
         );
         assert!(w.restarting.is_none());
 
