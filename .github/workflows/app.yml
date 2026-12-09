@@ -16,12 +16,12 @@ permissions:
 # Every pull request and merge starts this workflow, and the changes job says
 # which jobs the change needs (.github/changes.py); "required" reports for the
 # whole run, so a skipped job still ends in a result.
-# A newer push to a pull request replaces its older run; on main every merge
-# keeps its own run to the end (cancelling them left main without a finished
-# run for a day while merges landed one after another)
+# A newer push to a pull request replaces its older run. Merges to main, tags
+# and dispatches each keep their own run to the end (cancelling main's left it
+# without a finished run for a day while merges landed one after another)
 concurrency:
-  group: app-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'pr' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
