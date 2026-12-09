@@ -847,6 +847,18 @@ test('past half of a free limit is mailed once a day, each limit once', async ()
     assert.match(mail[1].subject, /Worker requests/);
     await checkUsage(env, new Date('2026-12-10T10:00:00Z'));
     assert.equal(mail.length, 3, 'and again the next day');
+    // 2026-12-09: rows written 18% by 03:07, out at 13:00; on pace is said
+    // then, not at half six hours before the end
+    answer = day(10, 18_000);
+    const early = new Date('2026-12-11T03:07:00Z');
+    const over = await checkUsage(env, early);
+    assert.deepEqual(over.map(([k]) => k), ['rowsWritten:pace', 'kvWrites']);
+    assert.equal(mail.length, 4, "one mail: kvWrites past half, rows on pace");
+    assert.match(mail[3].subject, /on pace to run out today: SQLite rows written/);
+    assert.match(mail[3].text, /on pace for 139% by midnight/);
+    // not in the first two hours, nor a pace that ends the day under
+    assert.deepEqual(overHalf(usageTotals(day(10, 5_000)), new Date('2026-12-11T01:00:00Z')).map(([k]) => k), ['kvWrites']);
+    assert.deepEqual(overHalf(usageTotals(day(10, 10_000)), new Date('2026-12-11T03:07:00Z')).map(([k]) => k), ['kvWrites']);
     delete env.USAGE_TOKEN;
     assert.deepEqual(await checkUsage(env, at), []);
   } finally {

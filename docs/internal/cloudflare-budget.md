@@ -231,7 +231,17 @@ within 2 minutes; a box down is mailed after 20 minutes.
 ## The alert
 
 The alerts Worker reads the day's usage from the GraphQL Analytics API every
-hour (`checkUsage`, a cron trigger `0 * * * *`) and mails the owners once a
-day for each limit past 50%. It needs two secrets on `commonty-os-alerts`:
+hour (`checkUsage`, a cron trigger at :07) and mails the owners once a day for
+each limit past 50%, and, from 02:00 UTC, once for each limit on pace to run
+out before midnight (its share over the share of the day gone).
+
+On 2026-12-09 it counted rows written (its query and totals were right; the
+same query read 100,787 that evening) but said nothing in time: half was
+crossed only at about 06:00, seven hours before the limit, and its mail, if
+sent, went to the alerts address, not to anyone watching; from 13:00 the
+Fleet object could no longer write, and it wrote the alert's history before
+mailing, so nothing more could go out. Now: on pace is said from two hours
+in (that day: 03:07, 139%), the mail goes before anything is written, and a
+warning the Fleet object refuses fails the check in the Worker's log. It needs two secrets on `commonty-os-alerts`:
 `USAGE_TOKEN`, an API token with Account Analytics: Read and nothing else,
 and `ACCOUNT_ID`.
