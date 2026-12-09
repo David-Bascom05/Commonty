@@ -23,7 +23,12 @@ in
     description = "Let go of failed data disks at shutdown";
     wantedBy = [ "multi-user.target" ];
     after = map (p: "disks-${p}.mount") pools ++ [ "local-fs.target" ];
-    before = [ "shutdown.target" ];
+    # stopped after every service (they come after basic.target), when the
+    # mounts would go
+    before = [
+      "basic.target"
+      "shutdown.target"
+    ];
     conflicts = [ "shutdown.target" ];
     unitConfig.DefaultDependencies = false;
     serviceConfig = {

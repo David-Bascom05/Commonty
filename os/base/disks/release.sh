@@ -25,8 +25,9 @@ while read -r _ target _ _; do
   done
   [ -n "$skip" ] || timeout 20 sync -f "$target" 2>/dev/null || true
 done < <(awk '$3 ~ /^(zfs|vfat|ext4|xfs|btrfs)$/' /proc/self/mounts)
-if systemctl list-jobs --no-legend 2>/dev/null | grep -q 'reboot.target'; then
-  systemctl reboot --force --force
+# straight to the kernel, without the global sync that would wait on the pool
+if timeout 5 systemctl list-jobs --no-legend 2>/dev/null | grep -q 'reboot.target'; then
+  reboot --force --no-sync
 else
-  systemctl poweroff --force --force
+  poweroff --force --no-sync
 fi
