@@ -341,5 +341,12 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop,
   and the state words.
+- Mods from their sources (`core/games/mods`, `commonty-games-mods`):
+  Modrinth search by loader and game version, the newest matching version's
+  primary file and its required dependencies; Thunderstore search by
+  community, a package's latest version and its dependencies (the BepInEx
+  pack left to the game's egg); every file fetched only over https from
+  the sources' own hosts, capped in size, and checked against the sha512
+  Modrinth lists. Tested on recorded answers.
 
 Not yet: everything else.

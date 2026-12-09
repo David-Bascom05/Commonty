@@ -19,9 +19,10 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-games-core" ]
+    lib.getAttrs [ "commonty-games-core" "commonty-games-mods" ]
       (rust.workspace {
         commonty-games-core = crate ./core [ ];
+        commonty-games-mods = crate ./mods [ ./mods/tests ];
       }).workspaceMembers;
 in
 if runTests then

@@ -33,7 +33,8 @@ Code, tests and OS use the same areas.
     RCON, the game's commands), and the app's `app/web/screens/games/`
     `library.json` and covers; run by hand, the result committed. `core`:
     the pure rules (the catalogue's checks, the settings form, who may do
-    what, chipping in, auto-stop).
+    what, chipping in, auto-stop). `mods`: Modrinth and Thunderstore,
+    read and fetched.
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
