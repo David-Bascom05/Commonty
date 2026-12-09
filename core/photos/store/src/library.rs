@@ -110,7 +110,7 @@ pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode
 fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
-const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
+pub(crate) const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
 
 impl Photos {
     pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> {
@@ -356,6 +356,13 @@ impl Photos {
         for name in self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default() {
             let _ = self.pack_bytes(b, &name);
         }
+    }
+
+    /// An original as it is kept (kept.rs: losslessly packed, rebuilt byte
+    /// for byte), for copying into a shared album; never a hidden photo's.
+    pub fn kept(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Vec<u8>, String> {
+        let item = self.get(id, false).ok_or("no such photo")?;
+        b.get(&original(&item.content))
     }
 
     pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {

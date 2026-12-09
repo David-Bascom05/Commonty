@@ -11,5 +11,6 @@
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
 pub mod cache;
 pub mod library;
+pub mod shared;
 
 pub use library::{Added, Blobs, Photos};

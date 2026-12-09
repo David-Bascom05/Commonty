@@ -207,6 +207,31 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+How it is built (2026-12-09):
+
+- An album shared with members is a Photos namespace (shared-content.md)
+  in its owner's own access record (accounts.md: a personal account is a
+  one-person organisation), its thing the album's id. Sharing with someone
+  is one grant on that thing: Read to view, Write to add photos. Their
+  devices get the album's key through its MLS group; nobody else has it.
+- What is shared is copied in, encrypted under the album's key: each
+  photo's grid tiles, half and screen pictures, and its original as kept
+  (losslessly packed, rebuilt byte for byte), under a new entry id, with
+  only what the album shows of it (date, place, caption, size, who added
+  it). Nothing of the sharer's library goes in: no library ids, no other
+  albums, nothing hidden; a hidden photo is never shared. The copy counts
+  to the album owner's storage (`core/photos/store/src/shared.rs`).
+- Taking a photo out of a shared album removes its copy: whoever added it,
+  or the album's owner, may. Nobody's library changes. The owner deleting a
+  photo from their library also takes out the copies they shared of it.
+- Opening a shared album is as instant as one's own: its grid tiles and
+  screen pictures are cached on the device, sealed, as the library's are,
+  and fetched ahead the same way.
+- "Save to my photos" copies a shared photo into one's own library (the
+  original, so dedup applies).
+- Links come after member sharing: the album's key after `#` in the link,
+  never sent to a server, a read-only web page that fetches ciphertext.
+
 ## Deleting
 
 - Deleting in Commonty moves a photo to Trash. Trash keeps it for a time the
