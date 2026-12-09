@@ -285,8 +285,12 @@ pub struct Fresh {
     pub seen_meta: u64,
     order: Option<std::sync::Arc<dyn crate::order::Order>>,
     // what the Worker answered in this run, by repository
-    views: std::sync::Mutex<BTreeMap<[u8; 32], (Option<Head>, bool)>>,
+    views: std::sync::Mutex<BTreeMap<[u8; 32], View>>,
 }
+
+// the Worker's current record of a repository, and whether every repository
+// of the account is ordered
+type View = (Option<Head>, bool);
 
 pub const EVERY_BOX: &str = "a public repository with no ordered record is pushed only with every box answering: try again when they do";
 

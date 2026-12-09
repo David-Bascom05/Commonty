@@ -131,6 +131,7 @@ fn answer(r: Result<Reply, Failure>) -> Reply {
 impl Service {
     // a device of the account, its signature over `bytes` checked, at a time
     // near the Worker's; `write` also needs an account that may still write
+    #[allow(clippy::too_many_arguments)]
     fn visibility_speaker(&self, account: &Key, by: &Key, bytes: &[u8], sig: &[u8; 64], time: u64, now: u64, write: bool) -> Result<Option<Reply>, Failure> {
         if time.abs_diff(now) > SKEW {
             return Ok(Some(Reply::error(400, "the device's clock is more than five minutes from the Worker's")));
