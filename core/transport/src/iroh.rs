@@ -94,11 +94,17 @@ pub struct IrohTransport {
 }
 
 fn relay_url(u: &str) -> Result<RelayUrl, Error> {
+    if !u.starts_with("https://") {
+        return Err(Error::Unreachable(format!("a relay is reached on https only: {u}")));
+    }
     u.parse()
         .map_err(|_| Error::Unreachable(format!("not a relay URL: {u}")))
 }
 
-fn endpoint_addr(to: &NodeAddr) -> Result<EndpointAddr, Error> {
+// What is dialed: the peer's direct addresses, and of the relays it names
+// only those in our own set (the fleet's, from the signed records): a peer
+// never makes this node open a connection to a URL of its choosing
+pub fn endpoint_addr(to: &NodeAddr, ours: &[RelayUrl]) -> Result<EndpointAddr, Error> {
     let id = PublicKey::from_bytes(&to.key.0)
         .map_err(|_| Error::Refused(format!("{} is not a valid key", to.key)))?;
     let mut addr = EndpointAddr::new(id);
@@ -106,7 +112,11 @@ fn endpoint_addr(to: &NodeAddr) -> Result<EndpointAddr, Error> {
         addr = addr.with_ip_addr(*a);
     }
     for r in &to.relays {
-        addr = addr.with_relay_url(relay_url(r)?);
+        if let Ok(u) = relay_url(r) {
+            if ours.contains(&u) {
+                addr = addr.with_relay_url(u);
+            }
+        }
     }
     Ok(addr)
 }
@@ -254,7 +264,8 @@ impl Transport for IrohTransport {
             if self.trust.check(&to.key).await.is_none() {
                 return Err(Error::Refused(format!("{} is in no signed record", to.key)));
             }
-            let addr = endpoint_addr(to)?;
+            let ours = self.relays.lock().await.clone();
+            let addr = endpoint_addr(to, &ours)?;
             let conn = self.ep.connect(addr, alpn).await.map_err(|e| {
                 let s = e.to_string();
                 if s.contains("rejected") || s.contains(&REFUSED.to_string()) {

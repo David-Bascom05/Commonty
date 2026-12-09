@@ -220,6 +220,50 @@ async fn the_hub_keeps_the_same_rule() {
     assert!(matches!(c.dial(&b.addr(), ALPN).await, Err(Error::Refused(_))));
 }
 
+// a peer's published relays are hints: only ours are ever dialed
+#[test]
+fn only_our_own_relays_are_dialed() {
+    use commonty_transport::iroh::endpoint_addr;
+    let ours: Vec<iroh::RelayUrl> = vec!["https://relay.home1.example".parse().unwrap()];
+    let to = NodeAddr {
+        key: public(1),
+        direct: vec!["192.168.1.20:7481".parse().unwrap()],
+        relays: vec![
+            "https://relay.home1.example".into(),
+            "https://169.254.169.254".into(),
+            "https://attacker.example/x".into(),
+            "http://relay.home1.example".into(),
+        ],
+    };
+    let addr = endpoint_addr(&to, &ours).unwrap();
+    let relays: Vec<String> = addr.relay_urls().map(|u| u.to_string()).collect();
+    assert_eq!(relays.len(), 1);
+    assert!(relays[0].starts_with("https://relay.home1.example"));
+    assert_eq!(addr.ip_addrs().count(), 1);
+    // with no relays of our own, none at all
+    assert_eq!(endpoint_addr(&to, &[]).unwrap().relay_urls().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_outside_our_set_is_never_used() {
+    // b is reachable only through a relay a was not given: a never goes there
+    let (_server, url, cert) = relay().await;
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(15), a_box("home15"));
+    rb.set(public(14), a_box("home14"));
+    let a = node(14, ra).await;
+    let mut c = Config::new(secret(15), rb);
+    c.alpns = vec![ALPN.to_vec()];
+    c.relays = vec![url.clone()];
+    c.relay_roots = vec![cert];
+    c.relay_only = true;
+    let b = IrohTransport::bind(c).await.unwrap();
+    assert!(b.online(WAIT).await);
+    let to = NodeAddr { key: b.key(), direct: vec![], relays: vec![url] };
+    let r = tokio::time::timeout(Duration::from_secs(15), a.dial(&to, ALPN)).await;
+    assert!(!matches!(r, Ok(Ok(_))), "dialed through a relay not ours");
+}
+
 #[test]
 fn addresses_round_trip() {
     let a = NodeAddr {
@@ -230,6 +274,7 @@ fn addresses_round_trip() {
     assert_eq!(NodeAddr::parse(a.key, &a.spec()), Some(a.clone()));
     assert_eq!(NodeAddr::parse(a.key, ""), Some(NodeAddr::new(a.key)));
     assert_eq!(NodeAddr::parse(a.key, "relay=ftp://x"), None);
+    assert_eq!(NodeAddr::parse(a.key, "relay=http://relay.example"), None);
     assert_eq!(NodeAddr::parse(a.key, "nope=1"), None);
     assert_eq!(NodeAddr::parse(a.key, "direct=not-an-address"), None);
 }

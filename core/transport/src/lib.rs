@@ -59,7 +59,8 @@ pub struct NodeAddr {
     pub key: NodeKey,
     /// UDP addresses it answers on directly (house, global IPv6, forwarded)
     pub direct: Vec<SocketAddr>,
-    /// relays on our boxes it is reachable through, https URLs
+    /// relays on our boxes it is reachable through, https URLs; a dialer
+    /// uses only those in its own configured set, whatever a peer names
     pub relays: Vec<String>,
 }
 
@@ -100,7 +101,7 @@ impl NodeAddr {
                 }
                 "relay" => {
                     for u in items {
-                        if !u.starts_with("https://") && !u.starts_with("http://") {
+                        if !u.starts_with("https://") {
                             return None;
                         }
                         out.relays.push(u.to_string());
