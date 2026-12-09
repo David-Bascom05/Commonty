@@ -78,6 +78,13 @@ lost to a bug.
   mark, after reading the whole library from storage again, and uploads and
   restores never lean on a marked original. A device writes only when its
   view of storage is under a day old (`proofs/model/Photos/Devices.lean`).
+- The freeing pass runs by itself on each device that uses Photos, at most
+  once a week, after an unlock has taken storage's state: Trash entries
+  whose time is up leave, then marked originals are freed. The week is
+  waited twice, by the mark's date and by this device's own clock since it
+  first saw the mark, so a clock running ahead frees nothing early; a mark
+  dated in the device's future means the clocks disagree, and that pass
+  frees nothing.
 - Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
