@@ -6,7 +6,12 @@
 // so; it never fails silently.
 "use strict";
 
-import { createFile, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
+import { createFile, Log, MP4BoxBuffer } from "../../vendor/mp4box/mp4box.js";
+
+// mp4box.js's errors go to the file's own onError, which says so on the
+// page; one it has no file for (its box parser on bytes that are not a
+// video) is not printed: the file then fails to read, and that is said
+Log.error = (module, msg, isofile) => isofile?.onError?.(module, msg);
 
 // how much is asked for at once, and kept ahead of what plays
 const CHUNK = 1 << 20;
@@ -81,15 +86,22 @@ export function play(video, source, url, cannot, turned = () => {}) {
     if (!videoTrack) { fail("no picture in this file"); return; }
     const deg = turn(videoTrack.matrix);
     if (deg) {
-      // once the window knows the picture's size: at once if it already does
+      // once the window knows the picture's size (WebKit's MediaSource can say
+      // its metadata is loaded before it has one, and tells a size by resize)
       const check = () => {
+        if (!video.videoWidth || !video.videoHeight) return false;
         const wide = (w, h) => w > h;
         const quarter = deg === 90 || deg === 270;
         // a quarter turn the window made shows as swapped sides
         const done = quarter && wide(video.videoWidth, video.videoHeight) !== wide(videoTrack.track_width ?? videoTrack.video?.width, videoTrack.track_height ?? videoTrack.video?.height);
         if (!done) turned(deg);
+        return true;
       };
-      if (video.readyState >= 1) check(); else video.addEventListener("loadedmetadata", check, { once: true });
+      if (!check()) {
+        const later = () => { if (check()) { video.removeEventListener("resize", later); video.removeEventListener("loadedmetadata", later); } };
+        video.addEventListener("resize", later);
+        video.addEventListener("loadedmetadata", later);
+      }
     }
     const mime = (t) => `${t.type === "audio" ? "audio" : "video"}/mp4; codecs="${t.codec}"`;
     if (!window.MediaSource || !MediaSource.isTypeSupported(mime(videoTrack))) { fail(`this window cannot play ${videoTrack.codec}`); return; }
