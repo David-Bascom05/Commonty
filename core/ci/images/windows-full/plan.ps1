@@ -53,6 +53,7 @@ switch ($stage) {
         Scripts $VARS @('Install-VisualStudio.ps1', 'Install-KubernetesTools.ps1') @(0, 3010)
     }
     4 {
+        Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json'")
         Scripts $VARS @('Install-Wix.ps1', 'Install-VSExtensions.ps1', 'Install-AzureCli.ps1', 'Install-AzureDevOpsCli.ps1',
             'Install-ChocolateyPackages.ps1', 'Install-JavaTools.ps1', 'Install-Kotlin.ps1', 'Install-OpenSSL.ps1')
     }
