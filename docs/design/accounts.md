@@ -324,8 +324,8 @@ Decided with David 2026-12-06; not implemented yet.
   the users Worker its removal waits a day as above (a week from a way the
   recovery key alone added), during which it grants and redirects nothing
   and removes no other device; the recovery key ends it at once. What is written
-  next uses keys it never had, and older data is re-encrypted in the
-  background. What it had already cached cannot be taken back, so device keys
+  next uses keys it never had; older data is not re-encrypted
+  (storage.md, Key hierarchy, Revoking). What it had already cached cannot be taken back, so device keys
   live in the device's secure hardware and the cache is encrypted at rest.
 - So each device has its own keys, never the owner's master key
   (storage.md, Keys).
@@ -400,9 +400,9 @@ once; each service says what its rungs mean and checks them at its edge.
   set.
 - Each set has epochs. When someone stops reaching a set (a grant taken back
   or narrowed, a team left, removed from the organisation) it moves to a new
-  epoch they never get: new data uses it, and older data is re-encrypted in
-  the background, as for a revoked device. Being given a set reads what came
-  before. Lowering a rung without losing Read changes no keys: writes are
+  epoch they never get: new data uses it, and older data stays as it is, as
+  for a revoked device (storage.md, Key hierarchy, Revoking). Being given a
+  set reads what came before, through the epoch chain. Lowering a rung without losing Read changes no keys: writes are
   checked against the signed access record, not against keys.
 
 ## Organisations
@@ -718,8 +718,9 @@ Not yet:
   path: the device PIN where the key store requires it, Windows Hello, Mac
   LocalAuthentication or Android's presence prompt. Linux's keyring fallback
   has no fresh presence check; real hardware still needs exercising, as
-  described above. Older data is re-encrypted in the background by a
-  writer's device after a set moves on (`shared_maintenance`).
+  described above. Older data is no longer re-encrypted when a set moves
+  on (storage.md, Key hierarchy); `shared_maintenance` names the new reader
+  key, and re-encrypts only a space that asked for it.
 - The users Worker's MLS memory (worker/src/mls.rs, 2026-12-05): bytes are
   counted per way in each group and per account across groups, for the
   account that posted, until they leave the window, and posts an hour per
