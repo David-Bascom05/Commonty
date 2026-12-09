@@ -98,7 +98,7 @@ export const search = {
       return sections.get(service);
     };
     const hit = (space, name, title, sub, at, onclick) => el("button", { type: "button", className: "hit", onclick },
-      icon(name), el("span", { className: "what" }, el("b", { text: title }), el("span", { text: sub }),
+      icon(name), el("span", { className: "what" }, el("b", { text: title, title }), el("span", { text: sub, title: sub }),
         spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
     const jobs = [];

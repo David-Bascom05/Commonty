@@ -1685,7 +1685,7 @@ function withFacets(r) {
 // The app: the member's own repositories from the app's `git` command,
 // private ones included; other members' public ones from the site, which
 // the app reads for the page (the window talks to nothing else)
-const LOOK_EVERY = 5 * 60 * 1000;
+const LOOK_EVERY = 30 * 1000;
 // set while a page is drawn again for an answer that changed; quiet too while
 // the window is hidden
 let redrawing = false;
@@ -1703,7 +1703,7 @@ export function appData(call, me, onChange) {
   // repository is read again behind what it shows
   const looked = new Map();
   // only when the person opens a page with the window in front, at most
-  // every five minutes a repository: never when a page is drawn again for
+  // every 30 seconds a repository: never when a page is drawn again for
   // an answer that changed, which would loop (2026-12-09: an idle window
   // read storage every few seconds)
   const mayLook = (key) => !quiet() && Date.now() - (looked.get(key) ?? 0) >= LOOK_EVERY;
@@ -1737,6 +1737,9 @@ export function appData(call, me, onChange) {
   };
   const empty = { total: 0, page: 1, hits: [] };
   return {
+    // a push, commit or new repository through this app: what is kept of it
+    // and the list are read again when next drawn, now if shown
+    moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
     forget: () => { k.drop("\nrepos"); looked.clear(); },
     mine: () => {

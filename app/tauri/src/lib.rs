@@ -236,6 +236,15 @@ pub fn run() {
             agenttest::run(app.handle().clone());
             #[cfg(any(desktop, target_os = "android"))]
             updater::start(app.handle().clone());
+            // a push through this app: the window's pages of it read again
+            {
+                let handle = app.handle().clone();
+                commonty_git::app::on_moved(Box::new(move |repo: &str| {
+                    if let (Some(w), Ok(name)) = (handle.get_webview_window("main"), serde_json::to_string(repo)) {
+                        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-git-moved', {{ detail: {name} }}));"));
+                    }
+                }));
+            }
             // the phone keeps the app running while it is unlocked, and no longer
             #[cfg(target_os = "android")]
             {
