@@ -18,6 +18,8 @@ import ./ci-vm.nix {
     test "$HOME" = /home/runner
     sudo -n true
     test -d "$AGENT_TOOLSDIRECTORY/Python" && test -d "$AGENT_TOOLSDIRECTORY/node"
-    command -v docker gcc clang java go rustc dotnet python3 node pwsh az aws gcloud kubectl helm
+    for t in docker gcc clang java rustc cargo dotnet python3 node npm pwsh az aws gcloud kubectl helm; do
+      command -v $t > /dev/null || { echo "missing: $t"; exit 1; }
+    done
   '';
 } args

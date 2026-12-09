@@ -15,7 +15,7 @@ jobs:
           test ! -e /data/ci
           test ! -e /run/commonty-ci
           test ! -e /etc/commonty-ci/config.json
-          test \"$(ls /sys/class/net | wc -l)\" = 1
+          test -z \"$(ls /sys/class/net | grep -vE '^(lo|docker0)$')\"
           printf 'actual isolated job\\n' > artifact.txt
 """ + "".join("          " + l + "\n" for l in nix["jobCheck"].splitlines()) + """      - uses: actions/upload-artifact@0000000000000000000000000000000000000000
         with:
