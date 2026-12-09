@@ -122,7 +122,9 @@ $body
 Set-Content -Encoding ascii '$code' `$c
 "@ | Set-Content -Encoding utf8 $path
     Say "provisioner: $name"
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Unrestricted -Command `"& '$path' *> '$out'`""
+    # with the install user's profile, as Packer's runs are: GitHub's scripts
+    # put what later ones need there (Configure-PowerShell.ps1: PowerHTML)
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-ExecutionPolicy Unrestricted -Command `"& '$path' *> '$out'`""
     $task = "commonty-stage-$($script:n)"
     Register-ScheduledTask -TaskName $task -Action $action -User installer -Password $password -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask -TaskName $task
