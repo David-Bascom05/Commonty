@@ -141,10 +141,8 @@ only shrinks.
 ```
 controller: alarm             every 30 s, always    target 288 a day: armed only when reconcile has
                                                     work, else 5 min with jitter; load once an alarm
-controller: box socket reports every 30 s           target 720 messages a box a day (120 s)
 controller: box job-take      every 30 s over HTTP  target 48 a box a day: on a socket hint that a
                                                     job is queued, else every 30 min
-controller: owner refresh     every 300 s           target 24 a box a day, or over the socket
 app: relay, away from home    a request per frame   target 2,000 a day at 100 members: devices
                                                     reach boxes directly (tunnel, IPv6, a
                                                     punched path); the relay only as the fallback
