@@ -167,6 +167,7 @@ theorem max_eq_of_mem {S A : Finset M} (hS : S ⊆ A) (hne : S.Nonempty) (hA : A
     (hm : A.max' hA ∈ S) : S.max' hne = A.max' hA :=
   le_antisymm (Finset.max'_subset hne hS) (Finset.le_max' S _ hm)
 
+omit [DecidableEq K] in
 /-- A synced view of a private repository says private: the newest record is in storage, so it is
 the newest the device read (`Fresh::may_publish` with no ordered record). -/
 theorem view_private {s : St B K M} (hi : s.Inv) (hp : ¬ s.isPublic) {S : Finset M}
@@ -280,9 +281,12 @@ theorem inv_step {s t : St B K M} (hi : s.Inv) (hs : Step s t) : t.Inv := by
         rw [Function.update_of_ne hne] at hpx
         have := hpriv x hx hpx
         split_ifs <;> simp [this]
-    · split_ifs
-      · exact hsto.trans (Finset.subset_insert m s.all)
-      · exact Finset.insert_subset_insert m hsto
+    · show (if p = true then s.storage else insert m s.storage) ⊆ insert m s.all
+      by_cases hp : p = true
+      · rw [ite_eq_left hp]
+        exact hsto.trans (Finset.subset_insert m s.all)
+      · rw [ite_eq_right hp]
+        exact Finset.insert_subset_insert m hsto
     · intro k ⟨b, hb⟩
       cases p with
       | true =>
