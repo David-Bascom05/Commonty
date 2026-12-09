@@ -288,7 +288,13 @@ export const photos = {
       settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
     }, { passive: true });
     const ro = new ResizeObserver(() => build());
-    ready().then(() => invoke("photos", { action: { do: "summary", view } })).then((s) => {
+    // one call: this opening's token, the months, and the newest month's
+    // photos, so the first screen waits on a single round trip
+    invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+      if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+      if (o.first) months.set(`${view}/${o.first.month}`, Promise.resolve(o.first.entries));
+      return o.summary;
+    }).then((s) => {
       summary = s;
       const total = s.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
