@@ -1201,6 +1201,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-photos-core",
+ "commonty-photos-render",
  "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",

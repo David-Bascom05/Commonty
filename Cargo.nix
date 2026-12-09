@@ -4166,6 +4166,10 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-render";
+            packageId = "commonty-photos-render";
+          }
+          {
             name = "commonty-photos-store";
             packageId = "commonty-photos-store";
           }

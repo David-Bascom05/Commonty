@@ -8,20 +8,23 @@ const ROW: usize = 32 + 8 + 4;
 
 /// The renditions made at upload, each the real picture at the size it is
 /// shown: the grid's tile and its 2x for hi-dpi screens (kept on every
-/// device), and the screen's, which is what opening a photo shows.
+/// device), and the screen's, which is what opening a photo shows, whole
+/// and at half (what a viewer up to 1280 pixels fits from, a quarter of
+/// the decoding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
     Grid,
     Grid2x,
     Screen,
+    Half,
 }
 impl Size {
-    pub fn name(self) -> &'static str { match self { Size::Grid => "g", Size::Grid2x => "g2", Size::Screen => "s" } }
+    pub fn name(self) -> &'static str { match self { Size::Grid => "g", Size::Grid2x => "g2", Size::Screen => "s", Size::Half => "h" } }
     // the short side for grid tiles (they are cropped square in the grid),
     // the long side for the screen's
-    pub fn pixels(self) -> u32 { match self { Size::Grid => 256, Size::Grid2x => 512, Size::Screen => 2560 } }
+    pub fn pixels(self) -> u32 { match self { Size::Grid => 256, Size::Grid2x => 512, Size::Screen => 2560, Size::Half => 1280 } }
     // the most bytes of pictures one pack holds
-    fn budget(self) -> usize { match self { Size::Grid => 4 << 20, Size::Grid2x => 12 << 20, Size::Screen => 64 << 20 } }
+    fn budget(self) -> usize { match self { Size::Grid => 4 << 20, Size::Grid2x => 12 << 20, Size::Screen | Size::Half => 64 << 20 } }
 }
 
 pub fn build(thumbs: &[([u8; 32], &[u8])]) -> Vec<u8> {

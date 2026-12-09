@@ -14,6 +14,7 @@ mod gitworld;
 mod mail;
 mod org;
 mod photos;
+mod photos_fit;
 mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only
@@ -167,9 +168,10 @@ pub fn run() {
             let path = request.uri().path().to_string();
             std::thread::spawn(move || {
                 let device = handle.state::<Device>();
-                let answer = match device.photo_bytes(&path) {
-                    Ok((bytes, keep)) => tauri::http::Response::builder()
-                        .header("content-type", "image/jpeg")
+                let found = if walk::on() { walk::photo(&path) } else { device.photo_bytes(&path) };
+                let answer = match found {
+                    Ok((bytes, kind, keep)) => tauri::http::Response::builder()
+                        .header("content-type", kind)
                         // a picture's address is a random id under this
                         // opening's token and never changes; hidden ones are
                         // never kept

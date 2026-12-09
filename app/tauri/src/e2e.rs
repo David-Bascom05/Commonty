@@ -467,8 +467,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
     assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
-    let (bytes, keep) = pic("g", &id).unwrap();
-    assert!(bytes.starts_with(&[0xff, 0xd8]) && keep);
+    let (bytes, kind, keep) = pic("g", &id).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
+    // fitted to the viewer: asked ahead, then opened at that size
+    ask(serde_json::json!({ "do": "ahead", "ids": [id], "fit": "160x100" })).unwrap();
+    let (fitted, _, keep) = pic("v/160x100", &id).unwrap();
+    let f = image::load_from_memory(&fitted).unwrap();
+    assert!((f.width(), f.height()) == (133, 100) && keep);
+    for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
     // the window cannot name a file to read
     assert!(ask(serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
@@ -496,17 +502,22 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
-    for size in ["g", "g2", "s"] { assert!(pic(size, &secret).is_err()); }
+    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    // asked ahead while closed, it is never made for later
+    ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
     // open: there, never kept by the window's cache; Empty Trash with it in
     // Trash asks for Hidden too
     assert!(laptop.photos_open_hidden(&Some(Zeroizing::new("000000".into()))).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
-    let (_, keep) = pic("s", &secret).unwrap();
+    let (_, _, keep) = pic("s", &secret).unwrap();
     assert!(!keep, "a hidden picture is no-store");
+    let (_, _, keep) = pic("v/160x100", &secret).unwrap();
+    assert!(!keep, "a hidden fitted picture is no-store");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     laptop.lock(Why::Asked);
     assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
     assert!(pic("g", &id).is_err());
+    assert!(pic("v/160x100", &id).is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");

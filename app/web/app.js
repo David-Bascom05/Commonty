@@ -24,6 +24,7 @@ import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
 import * as git from "./screens/git/inapp.js";
 import * as org from "./screens/settings/org.js";
+import * as photosScreens from "./screens/photos/photos.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 
 export const invoke = window.__TAURI__.core.invoke;
@@ -51,6 +52,7 @@ const screens = {
   replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   ...org.screens,
+  ...photosScreens.screens,
 };
 
 let current = null;
@@ -109,6 +111,8 @@ function settle() {
     else if (s.holding) go("pickName", { name: s.holding.name });
     else go("login");
   } else if (!s.unlocked) {
+    // a lock ends Photos' session: its picture addresses show nothing now
+    photosScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
   } else if (at !== "app" && current?.name !== "recoveryShow") {
     go("home");

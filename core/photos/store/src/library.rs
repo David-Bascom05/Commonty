@@ -88,6 +88,7 @@ fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
+fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
@@ -227,6 +228,8 @@ impl Photos {
             if let Some(r) = &m.renditions {
                 b.put(&screen_name(&id), &r.screen)?;
                 self.disk.put(&screen_name(&id), &r.screen)?;
+                b.put(&half_name(&id), &r.half)?;
+                self.disk.put(&half_name(&id), &r.half)?;
                 tiles.entry((Size::Grid.name(), month)).or_default().push((id, r.grid.clone()));
                 tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, r.grid2x.clone()));
             }
@@ -294,12 +297,17 @@ impl Photos {
     pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
         if self.get(id, open).is_none() { return Err("no such photo".into()); }
         match size {
-            Size::Screen => {
-                let name = screen_name(id);
+            Size::Screen | Size::Half => {
+                let name = if size == Size::Half { half_name(id) } else { screen_name(id) };
                 if let Some(hit) = self.screens.get(&name) { return Ok(hit.to_vec()); }
                 let bytes = match self.disk.get(&name) {
                     Some(have) => have,
-                    None => { let got = b.get(&name)?; self.disk.put(&name, &got)?; got }
+                    None => match b.get(&name) {
+                        Ok(got) => { self.disk.put(&name, &got)?; got }
+                        // a photo kept before halves were made: its whole one
+                        Err(_) if size == Size::Half => return self.image(b, Size::Screen, id, open),
+                        Err(e) => return Err(e),
+                    },
                 };
                 self.screens.put(&name, Arc::new(bytes.clone()));
                 Ok(bytes)
@@ -310,6 +318,18 @@ impl Photos {
                 let range = pack::table(&pack)?.into_iter().find(|(i, _)| i == id).map(|(_, r)| r).ok_or("no tile for that photo")?;
                 Ok(pack[range].to_vec())
             }
+        }
+    }
+
+    /// A screen picture this device already holds (memory or its own
+    /// disk), never a hidden photo's and never from the network: what
+    /// fitting ahead works from.
+    pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>> {
+        self.get(id, false)?;
+        let local = |name: String| self.screens.get(&name).or_else(|| self.disk.get(&name).map(Arc::new));
+        match size {
+            Size::Half => local(half_name(id)).or_else(|| local(screen_name(id))),
+            _ => local(screen_name(id)),
         }
     }
 
@@ -412,6 +432,9 @@ impl Photos {
             let _ = b.delete(&screen_name(&id));
             self.disk.remove(&screen_name(&id));
             self.screens.forget(&screen_name(&id));
+            let _ = b.delete(&half_name(&id));
+            self.disk.remove(&half_name(&id));
+            self.screens.forget(&half_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
