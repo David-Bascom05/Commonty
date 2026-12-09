@@ -227,13 +227,22 @@ async fn forward(mut incoming: Request, candidates: Vec<(bool, String)>, readine
 /// Belt and braces: re-runs the Durable Object's alarm every five minutes in
 /// case its own alarm retries ran out.
 #[event(scheduled)]
+/// It also carries the brake: the alerts Worker's usage check puts `slow`
+/// (until when, UTC seconds) in the routes KV namespace when the account is
+/// past 70% of a daily free limit; read here, one KV read every five minutes.
 async fn watchdog(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let slow = match env.kv("ROUTES") {
+        Ok(kv) => kv.get(SLOW_KEY).text().await.ok().flatten().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0),
+        Err(_) => 0,
+    };
     if let Ok(namespace) = env.durable_object("CONTROLLER") {
         if let Ok(stub) = namespace.get_by_name("fleet") {
-            let _ = stub.fetch_with_str("https://internal/v2/maintenance").await;
+            let _ = stub.fetch_with_str(&format!("https://internal/v2/maintenance?slow={slow}")).await;
         }
     }
 }
+/// The brake's KV key (workers/alerts/worker.js, SLOW_KEY)
+const SLOW_KEY: &str = "slow";
 /// The object's SQLite storage; `.1` counts the rows it writes (Cloudflare's
 /// count: a row inserted, updated or deleted, each index entry another)
 struct SqlStore<'a>(&'a State, std::cell::Cell<u64>);
@@ -269,6 +278,8 @@ impl SqlStore<'_> {
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // the routes snapshot last written to KV (fallback.rs)
         sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // slow mode until then (the brake): written when it changes
+        sql.exec("CREATE TABLE IF NOT EXISTS slow(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // once: the records the manifest names moved from `objects` (gone
         // after, so this fails and nothing more happens)
         if sql
@@ -355,6 +366,9 @@ pub struct Controller {
     kept: std::cell::RefCell<Option<Engine>>,
     /// what storage holds: the persisted form last written and its manifest
     stored: std::cell::RefCell<Option<(Engine, durable::Manifest)>>,
+    /// slow mode until then (Engine::slow_until), and the boxes told of it
+    slow_until: std::cell::Cell<u64>,
+    slow_told: std::cell::RefCell<std::collections::BTreeSet<u64>>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -368,15 +382,41 @@ impl Controller {
     /// The engine as last saved: from memory, or SQLite once after a start
     fn current(&self) -> Result<Option<Engine>> {
         if let Some(e) = self.kept.borrow().as_ref() {
-            return Ok(Some(e.clone()));
+            let mut e = e.clone();
+            e.slow_until = self.slow_until.get();
+            return Ok(Some(e));
         }
         let store = SqlStore::new(&self.state);
         store.initialize()?;
+        let slow = self.state.storage().sql().exec("SELECT value FROM slow WHERE id=1", None)?.to_array::<TextRow>()?;
+        if let Some(row) = slow.first() {
+            self.slow_until.set(self.slow_until.get().max(row.value.parse().unwrap_or(0)));
+        }
         let loaded = durable::load_manifest(&store).map_err(fault)?;
-        let engine = loaded.as_ref().map(|(e, _)| e.clone());
+        let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
         *self.kept.borrow_mut() = engine.clone();
         *self.stored.borrow_mut() = loaded;
+        if let Some(e) = engine.as_mut() {
+            e.slow_until = self.slow_until.get();
+        }
         Ok(engine)
+    }
+    /// The brake's word from the watchdog: slow mode until `until` (a later
+    /// one only; midnight ends it), kept in memory and written on a change
+    fn brake(&self, until: u64) -> Result<()> {
+        if self.kept.borrow().is_none() {
+            self.current()?;
+        }
+        if until > self.slow_until.get() {
+            self.slow_until.set(until);
+            self.slow_told.borrow_mut().clear();
+            self.state.storage().sql().exec(
+                "INSERT INTO slow(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                Some(vec![until.to_string().into()]),
+            )?;
+            console_log!("slow mode until {until}");
+        }
+        Ok(())
     }
     fn load(&self, config: &Deployment, now: u64) -> Result<Engine> {
         let mut engine = match self.current()? {
@@ -458,7 +498,7 @@ impl Controller {
         // records left unnamed by an earlier version or a failed write go
         // once a day: the scan reads every row
         let now = Date::now().as_millis() / 1000;
-        if now >= self.collected.get().saturating_add(86_400) {
+        if now >= self.collected.get().saturating_add(86_400) && self.slow_until.get() <= now {
             self.collected.set(now);
             store.gc()?;
         }
@@ -1195,6 +1235,8 @@ impl DurableObject for Controller {
             accounts_read: std::cell::Cell::new(0),
             kept: std::cell::RefCell::new(None),
             stored: std::cell::RefCell::new(None),
+            slow_until: std::cell::Cell::new(0),
+            slow_told: std::cell::RefCell::new(Default::default()),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1234,6 +1276,7 @@ impl DurableObject for Controller {
                 seen: Date::now().as_millis() / 1000,
             })?;
             self.state.accept_websocket_with_tags(&pair.server, &[&tag]);
+            self.slow_told.borrow_mut().insert(envelope.sender);
             pair.server.send(&reply)?;
             self.arm().await?;
             return Response::from_websocket(pair.client);
@@ -1246,7 +1289,10 @@ impl DurableObject for Controller {
         }
         if req.path() == "/v2/maintenance" {
             // Only the internal scheduled event reaches this path (outer fetch
-            // rejects it); it repairs alarm exhaustion without host authority.
+            // rejects it); it repairs alarm exhaustion without host authority,
+            // and carries the brake's flag
+            let slow = req.url()?.query_pairs().find(|(k, _)| k == "slow").and_then(|(_, v)| v.parse::<u64>().ok()).unwrap_or(0);
+            self.brake(slow)?;
             return <Self as DurableObject>::alarm(self).await;
         }
         if req.method() != Method::Post
@@ -1429,7 +1475,9 @@ impl DurableObject for Controller {
             *self.snapshot.borrow_mut() = kept.clone();
         }
         let mut deferred = None;
-        match snapshot.decide(kept.as_ref()) {
+        let slow = engine.slow(now);
+        let decision = if slow { snapshot.decide_slow(kept.as_ref()) } else { snapshot.decide(kept.as_ref()) };
+        match decision {
             crate::fallback::Write::Now => {
                 if let Ok(kv) = self.env.kv("ROUTES") {
                     // as a JSON string: a value handed over as it is goes through
@@ -1466,7 +1514,8 @@ impl DurableObject for Controller {
         if let Some(reason) = reason {
             console_log!("busy: {reason}");
         }
-        let wait = if reason.is_some() { 30 } else { 600 + (Date::now().as_millis() / 1000) % 300 };
+        // slow mode: four times as long while busy
+        let wait = if reason.is_some() { if slow { 120 } else { 30 } } else { 600 + (Date::now().as_millis() / 1000) % 300 };
         let wait = deferred.map_or(wait, |d| wait.min(d));
         self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
         Response::ok("ok")
@@ -1491,7 +1540,9 @@ impl DurableObject for Controller {
                 let config = self.config()?;
                 let now = Date::now().as_millis() / 1000;
                 let engine = self.load(&config, now)?;
-                if let Some(node) = engine.state.nodes.get(&connection.box_id) {
+                // in slow mode a box not yet told hears it in a plan
+                let untold = engine.slow(now) && !self.slow_told.borrow().contains(&connection.box_id);
+                if let Some(node) = engine.state.nodes.get(&connection.box_id).filter(|_| !untold) {
                     if req.sender == connection.box_id
                         && req.epoch == connection.epoch
                         && req.sequence >= connection.sequence
@@ -1523,6 +1574,7 @@ impl DurableObject for Controller {
         {
             Ok(reply) => {
                 let req: Envelope = serde_json::from_slice(&bytes).map_err(fault)?;
+                self.slow_told.borrow_mut().insert(connection.box_id);
                 connection.sequence = req.sequence;
                 connection.seen = Date::now().as_millis() / 1000;
                 socket.serialize_attachment(connection)?;

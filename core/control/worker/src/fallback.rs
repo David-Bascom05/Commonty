@@ -92,6 +92,14 @@ impl Snapshot {
         }
         let gap = last.at.saturating_add(GAP_SECONDS);
         if self.at >= gap { Write::Now } else { Write::At(gap) }
+    }    /// In slow mode (glue.rs): only what must not wait, nothing written
+    /// before or trust taken away; anything else waits for midnight UTC
+    pub fn decide_slow(&self, last: Option<&Snapshot>) -> Write {
+        match last {
+            None => Write::Now,
+            Some(last) if last.content() != self.content() && self.removes_trust(last) => Write::Now,
+            Some(_) => Write::No,
+        }
     }
 }
 

@@ -196,3 +196,19 @@ fn a_steady_fleet_writes_no_snapshot_in_an_hour() {
     }
     assert_eq!(writes, 0);
 }
+
+// The brake (glue.rs, slow mode): only trust taken away is written; an
+// addition or the twelve-hour refresh waits for midnight UTC.
+#[test]
+fn in_slow_mode_only_trust_taken_away_is_written() {
+    let now = 1_800_000_000;
+    let (mut e, _) = world(now);
+    let mut a = Snapshot::of(&e, now);
+    assert_eq!(a.decide_slow(None), Write::Now);
+    assert_eq!(Snapshot::of(&e, now + 12 * 3600).decide_slow(Some(&a)), Write::No);
+    a.active.remove(&hex::encode([3u8; 32]));
+    assert_eq!(Snapshot::of(&e, now + 3600).decide_slow(Some(&a)), Write::No, "an addition waits");
+    let a = Snapshot::of(&e, now);
+    e.state.exclude(1, 1, 1, Lifecycle::Revoked).unwrap();
+    assert_eq!(Snapshot::of(&e, now + 5).decide_slow(Some(&a)), Write::Now);
+}
