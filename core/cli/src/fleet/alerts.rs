@@ -254,6 +254,9 @@ fn deploy(args: &Deploy) -> Result<()> {
             { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
             { "type": "plain_text", "name": "RELEASE_KEYS", "text": fleet.release_keys.join("\n") },
         ],
+        // secrets set by hand stay: USAGE_TOKEN and ACCOUNT_ID, for the
+        // hourly usage check (docs/internal/cloudflare-budget.md)
+        "keep_bindings": ["secret_text"],
     });
     if !made {
         metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });

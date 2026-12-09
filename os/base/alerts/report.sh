@@ -178,6 +178,15 @@ checks() {
 
 checks | jq -cs . | tr -d '\n' >"$work/report"
 at=$(date +%s)
+# HEARTBEAT (the timer's runs): a report the same as the last one taken this
+# boot, sent less than HEARTBEAT seconds ago, is not sent again
+last=/var/lib/commonty-report/last
+sum=$(sha256sum <"$work/report" | cut -d' ' -f1)
+boot=$(cat /proc/sys/kernel/random/boot_id)
+if [ -n "${HEARTBEAT:-}" ] && [ -s "$last" ]; then
+  read -r was when booted <"$last" || true
+  if [ "${was:-}" = "$sum" ] && [ "${booted:-}" = "$boot" ] && [ $((at - ${when:-0})) -lt "$HEARTBEAT" ]; then exit 0; fi
+fi
 printf 'commonty report v1\0%s\0%s\0%s' "$BOX" "$at" "$(sha256sum <"$work/report" | cut -d' ' -f1)" >"$work/message"
 if ! sign "$dir/sig"; then
   say "the TPM would not sign the report"
@@ -188,4 +197,4 @@ status=$(jq -cn --arg box "$BOX" --argjson at "$at" --arg sig "$signature" --raw
   '{box: $box, at: $at, sig: $sig, report: $report}' |
   curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
     --data-binary @- "$ALERTS/api/report") || status=000
-[ "$status" = 200 ] || say "the report was not taken ($status)"
+if [ "$status" = 200 ]; then echo "$sum $at $boot" >"$last"; else say "the report was not taken ($status)"; fi

@@ -125,11 +125,19 @@ recovery copy changes too, and erases the one-time key from the TPM.
 
 ## Alerts
 
-Every five minutes a box says how it is: a list of named checks, signed with its
-TPM key, to a Cloudflare Worker of its own. The Worker emails when a check starts
-failing, when it passes again, when a box has been silent for fifteen minutes or
-comes back, and once a week. Each box in the admin's signed list has an owner;
-addresses are the Worker's secret, never in the repository.
+A box looks at itself every five minutes: a list of named checks, signed with
+its TPM key, sent to a Cloudflare Worker of its own when the list changes and at
+least every ten minutes besides. Each box in the admin's signed list has an
+owner; addresses are the Worker's secret, never in the repository.
+
+Only real problems are mailed, each once when it starts and once when it is
+mended, with a daily reminder while it stays: a box silent for twenty minutes,
+an update that failed or rolled back and a paused rollout, a disk or storage
+problem, and the Cloudflare plan past half of a free limit. Everything else (an
+update, a restart that comes back well, a check that fails for less than eight
+minutes, another service down, a reboot loop, the weekly summary) goes only to
+the history admins read in the app. Admins choose mail or app-only for each kind
+(the signed `alert-prefs` order); the defaults are as above.
 
 ## Releases
 

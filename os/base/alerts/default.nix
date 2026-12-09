@@ -56,26 +56,40 @@ in
   };
 
   config = lib.mkIf (url != null && config.commonty.unlock.enable) {
-    systemd.services.commonty-report = {
-      description = "Say how this box is";
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
-      restartIfChanged = false;
-      serviceConfig = {
-        Type = "oneshot";
-        # the restart counts of the last hour
-        StateDirectory = "commonty-report";
-        # the core: last for the kernel to kill, and kept from systemd-oomd
-        # (os/base/system/memory.nix)
-        OOMScoreAdjust = -900;
-        ManagedOOMPreference = "avoid";
-        # one user of the TPM at a time
-        ExecStart = "${config.commonty.tpm.run} ${lib.getExe report}";
+    systemd.services =
+      let
+        unit = heartbeat: {
+          description = "Say how this box is";
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          restartIfChanged = false;
+          # the timer's runs send a report only when it changed or the last
+          # was nine minutes ago (so at most every ten with the timer); the
+          # alerts service mails a box silent for 20 minutes
+          # (docs/internal/cloudflare-budget.md). Started by hand, it always
+          # sends.
+          environment = lib.optionalAttrs (heartbeat != null) { HEARTBEAT = toString heartbeat; };
+          serviceConfig = {
+            Type = "oneshot";
+            # the restart counts of the last hour, and the last report sent
+            StateDirectory = "commonty-report";
+            # the core: last for the kernel to kill, and kept from systemd-oomd
+            # (os/base/system/memory.nix)
+            OOMScoreAdjust = -900;
+            ManagedOOMPreference = "avoid";
+            # one user of the TPM at a time
+            ExecStart = "${config.commonty.tpm.run} ${lib.getExe report}";
+          };
+        };
+      in
+      {
+        commonty-report = unit null;
+        commonty-report-tick = unit 540;
       };
-    };
     systemd.timers.commonty-report = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
+        Unit = "commonty-report-tick.service";
         OnActiveSec = "1min";
         OnUnitActiveSec = "5min";
         RandomizedDelaySec = "20s";
