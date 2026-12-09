@@ -90,7 +90,7 @@ controller: box socket reports             30 s               0 / 432 / 0       
 controller: box job-take                   30 s               8,640 / 8,640 / 0         115,200 / 115,200 / 8,064,000 / 0
 controller: box owner refresh              300 s              864 / 864 / 0             11,520 / 11,520 / 0 / 0
 app: online check (users, storage, mail)   1 h                24 / 0 / 0                2,400 / 0 / 0 / 0
-app: idle CI sender (controller, log)      30 min             32 / 32 / 0               3,200 / 3,200 / 0 / 0
+app: CI scan with a sync (controller, log) 30 min             32 / 32 / 0               3,200 / 3,200 / 0 / 0
 app: the fleet's boxes (storage Worker)    1 h                8 / 8 / 0                 800 / 800 / 0 / 0
 app: relay, away from the boxes            25% of app time    96 / 101 / 0              9,600 / 10,080 / 0 / 0
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0

@@ -87,8 +87,11 @@ export function rates() {
     heartbeat: constant('os/base/alerts/default.nix', /commonty-report-tick = unit (\d+);/, 'the report heartbeat'),
     mailEvery: constant('os/services/mail/default.nix', /every = lib\.mkOption \{\s*type = [^;]+;\s*default = (\d+);/, 'the mail box fallback round'),
     appOnline: constant('app/tauri/src/online.rs', /const EVERY: u64 = (\d+) \* 60;/, 'the app\'s online check') * 60,
-    appCiIdle: constant('app/tauri/src/control.rs', /const CI_IDLE: u64 = (\d+) \* 60;/, 'the app\'s idle CI sender') * 60,
     appSync: constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
+    appScan: Math.max(
+      constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
+      constant('app/tauri/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
+    ),
     appLearn: constant('app/tauri/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
     storagePolicy: constant('workers/storage/worker.js', /^const POLICY_EVERY = (\d+);/m, 'the storage policy read'),
     storageRoots: constant('workers/storage/worker.js', /^const ROOTS_EVERY = (\d+);/m, 'the storage roots read'),
@@ -126,7 +129,9 @@ export function sources(m, b, unit, r, use = USE) {
     ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
-    ['app: idle CI sender (controller, names log)', `${r.appCiIdle} s`, { ...zero, workers: 2 * appSeconds / r.appCiIdle, objects: 2 * appSeconds / r.appCiIdle }],
+    // the CI sender reads pull requests and asks the controller only with a
+    // sync (control.rs ci_tick's scan), and otherwise only while jobs wait
+    ['app: CI scan with a sync (controller, names log)', `${r.appScan} s`, { ...zero, workers: 2 * appSeconds / r.appScan, objects: 2 * appSeconds / r.appScan }],
     ['app: the fleet\'s boxes, from the storage Worker', `${r.appLearn} s`, { ...zero, workers: appSeconds / r.appLearn, objects: appSeconds / r.appLearn }],
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],

@@ -952,6 +952,17 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let local = crate::git::local(&self.dir.join("git"), &me);
         let at = now();
+        // the scan asks the controller and reads the names log, each a
+        // Cloudflare request: at most every SCAN_EVERY, with a sync
+        // (docs/internal/cloudflare-budget.md)
+        let scan = scan && {
+            use std::sync::atomic::Ordering;
+            let due = at.saturating_sub(SCANNED.load(Ordering::SeqCst)) >= SCAN_EVERY;
+            if due {
+                SCANNED.store(at, Ordering::SeqCst);
+            }
+            due
+        };
         if scan {
             let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
                 .map_err(|e| e.to_string())?;
@@ -1176,6 +1187,11 @@ static CI_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 static CI_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How often the public CI sender runs, at least this far apart
 const CI_EVERY: u64 = 30;
+/// how often the CI sender reads pull requests and the account's minutes,
+/// at most (each sync otherwise)
+const SCAN_EVERY: u64 = 30 * 60;
+/// when it last did
+static SCANNED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether the public CI sender is due: none running, the last a while ago;
 /// true takes the turn
