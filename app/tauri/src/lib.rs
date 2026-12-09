@@ -159,6 +159,8 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     headless::isolate();
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    photos::decoders_first();
     let context = tauri::generate_context!();
     if std::env::args().any(|a| a == "--audit") {
         let problems = smoke::audit(context.config());
@@ -181,8 +183,40 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("photo", |ctx, request, responder| {
             let handle = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
+            let asked = request.headers().get("range").and_then(|v| v.to_str().ok()).map(str::to_string);
+            // the window's own page reads a video's bytes with fetch: answered
+            // to that page alone (photos::app_origin), nothing else
+            let origin = request.headers().get("origin").and_then(|v| v.to_str().ok()).filter(|o| photos::app_origin(o)).map(str::to_string);
+            let preflight = request.method() == tauri::http::Method::OPTIONS;
             std::thread::spawn(move || {
                 let device = handle.state::<Device>();
+                // a video: the part the player asked for, from its opening
+                // seconds on this device or a range of storage (photos.rs)
+                if path.split('/').nth(2) == Some("m") {
+                    let cors = |b: tauri::http::response::Builder| match &origin {
+                        Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
+                            .header("access-control-expose-headers", "content-range").header("vary", "origin"),
+                        None => b,
+                    };
+                    if preflight {
+                        if let Ok(a) = cors(tauri::http::Response::builder().status(204)).body(Vec::new()) { responder.respond(a); }
+                        return;
+                    }
+                    let (start, len) = photos::range(asked.as_deref());
+                    let found = if walk::on() { walk::video(&path, start, len) } else { device.video_bytes(&path, start, len) };
+                    let answer = match found {
+                        Ok(p) => cors(tauri::http::Response::builder())
+                            .status(206)
+                            .header("content-type", "video/mp4")
+                            .header("accept-ranges", "bytes")
+                            .header("content-range", format!("bytes {}-{}/{}", p.start, p.start + p.bytes.len() as u64 - 1, p.total))
+                            .header("cache-control", if p.keep { "private, max-age=31536000, immutable" } else { "no-store" })
+                            .body(p.bytes),
+                        Err(_) => cors(tauri::http::Response::builder()).status(416).body(Vec::new()),
+                    };
+                    if let Ok(a) = answer { responder.respond(a); }
+                    return;
+                }
                 let found = if walk::on() { walk::photo(&path) } else { device.photo_bytes(&path) };
                 let answer = match found {
                     Ok((bytes, kind, keep)) => tauri::http::Response::builder()

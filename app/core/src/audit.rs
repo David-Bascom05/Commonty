@@ -33,19 +33,21 @@ pub fn fleet_origins(fleet: &Value) -> Result<Vec<String>, String> {
 /// its own isolation frame's origin (a scheme new in every build, so it
 /// cannot be written here). `frame-src 'none'` would block that frame.
 /// `img-src photo:`: Photos' pictures, served by the app itself from this
-/// device (photos.rs); nothing remote.
+/// device (photos.rs); nothing remote. `connect-src photo:` and
+/// `media-src blob:`: its videos, whose bytes the page reads from the same
+/// place and plays through a MediaSource (screens/photos/video.js).
 /// `img-src data:`: a message's own images, which the app decodes and hands
 /// the mail frame as data (crate::message); nothing remote. The mail frame's
 /// one script by its hash, as the frame inherits this policy and must be
 /// allowed it here too (crate::message::FRAME_SCRIPT)
 pub fn expected_csp(fleet: &Value) -> Result<String, String> {
-    let mut connect = vec!["'self'", "ipc:", "http://ipc.localhost"]
+    let mut connect = vec!["'self'", "ipc:", "http://ipc.localhost", "photo:", "http://photo.localhost"]
         .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     connect.extend(fleet_origins(fleet)?);
     Ok(format!(
-        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
+        "default-src 'self'; script-src 'self' {}; connect-src {}; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'",
         crate::message::FRAME_SCRIPT_HASH,
         connect.join(" ")
     ))
@@ -296,7 +298,7 @@ mod tests {
             "app": {
                 "windows": [{ "label": "main", "url": "index.html" }],
                 "security": {
-                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
+                    "csp": format!("default-src 'self'; script-src 'self' {}; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'", crate::message::FRAME_SCRIPT_HASH),
                     "freezePrototype": true,
                     "pattern": { "use": "isolation", "options": { "dir": "../isolation" } },
                     "capabilities": ["main"]
@@ -328,7 +330,7 @@ mod tests {
     #[test]
     fn the_relay_is_the_only_other_origin() {
         let fleet = json!({ "storageUrl": "https://Relay.example.dev/x" });
-        assert!(expected_csp(&fleet).unwrap().contains("http://ipc.localhost https://relay.example.dev;"));
+        assert!(expected_csp(&fleet).unwrap().contains("http://photo.localhost https://relay.example.dev;"));
         assert!(!audit(&conf(), &caps(), &fleet).is_empty());
         assert!(expected_csp(&json!({ "storageUrl": "http://relay" })).is_err());
         assert!(expected_csp(&json!({ "storageUrl": "https://u@relay" })).is_err());
@@ -342,6 +344,7 @@ mod tests {
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'; frame-src https:",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'; child-src *",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:",
+            "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost; img-src 'self' data: photo: http://photo.localhost; media-src *; object-src 'none'",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src * data:; object-src 'none'",
             "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: https:; object-src 'none'",
             "default-src *; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",

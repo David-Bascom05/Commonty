@@ -381,7 +381,8 @@ function device() {
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
-      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }))));
+      el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
+      el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
 }
 
 // Developer settings (docs/design/agent.md): programs on this computer may
@@ -601,6 +602,25 @@ export const password = {
 // The recovery key replaced (docs/design/accounts.md, Signing in): the current
 // key signs the hand-over, so it is typed first; the new key is shown as at
 // sign-up, and nothing changes until the person says it is saved
+// Licences: Commonty's own and those of what it contains or uses, with
+// where their sources are (web/licences, shipped in every package too)
+export const licences = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const text = el("pre", { className: "licence-text" });
+    const show = (file) => fetch(`licences/${file}`).then((r) => r.text()).then((t) => { text.textContent = t; }, fail);
+    const pick = (label, file) => el("button", { type: "button", className: "act", text: label, onclick: () => show(file) });
+    show("NOTICES.txt");
+    return el("div", { className: "licences" },
+      el("h1", { className: "page-title", text: "Licences" }),
+      el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
+        pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt")),
+      text);
+  },
+};
+
 export const replaceRecovery = {
   frame: "app",
   service: "Settings",

@@ -54,6 +54,16 @@ impl Blobs for Store<'_> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        self.0.with_client(|c| {
+            let mut r = c.reader(name).map_err(|e| e.to_string())?;
+            r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            r.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
+            Ok(out)
+        })
+    }
     fn age(&self) -> Option<i64> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| crate::device::now().saturating_sub(synced) as i64)
@@ -140,6 +150,17 @@ impl Device {
             Ok(None) => {}
             Err(e) => eprintln!("photos: weekly pass not run: {e}"),
         }
+    }
+
+    /// A photo's original, byte for byte, and its name: what Download saves.
+    pub(crate) fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let shown = self.hidden_open();
+        let i = id(action)?;
+        let name = lib.get(&i, shown).ok_or("no such photo")?.name.clone();
+        Ok((name, lib.original(&Store(self), &i, shown)?))
     }
 
     /// Files the person picked, added to the library.
@@ -300,6 +321,75 @@ fn checked(lib: &Photos, action: &Value, shown: bool) -> Result<Vec<[u8; 32]>, S
     if action["ids"].as_array().is_some_and(|a| a.len() != ids.len()) { return Err("not a photo's id".into()); }
     lib.check(&ids, shown)?;
     Ok(ids)
+}
+
+/// Part of a video for the `photo:` scheme: "/<token>/m/<id>", from
+/// `start`, at most `len`: the bytes, where they start, the file's length,
+/// and whether the window may keep them.
+pub(crate) struct Played { pub bytes: Vec<u8>, pub start: u64, pub total: u64, pub keep: bool }
+
+impl Device {
+    /// The opening seconds of the videos among these photos, kept on this
+    /// device ahead of their opening (the window's "ahead"; slow, so the
+    /// command calls it off the window's call).
+    pub(crate) fn photos_warm_videos(&self, action: &Value) {
+        let Ok(o) = opened(self) else { return };
+        let ids: Vec<[u8; 32]> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).take(200).collect()).unwrap_or_default();
+        for i in ids {
+            if self.photos_unlocked().is_err() { return; }
+            let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            if lib.get(&i, false).is_some_and(|e| e.media == 1) { let _ = lib.video_head(&Store(self), &i, false); }
+        }
+    }
+
+    pub(crate) fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String> {
+        self.photos_unlocked()?;
+        let mut parts = path.trim_start_matches('/').splitn(3, '/');
+        let o = opened(self)?;
+        if parts.next() != Some(o.token.as_str()) || parts.next() != Some("m") { return Err("no such video".into()); }
+        let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such video")?;
+        let shown = self.hidden_open();
+        let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
+        let (bytes, total) = lib.video_range(&Store(self), &i, shown, start, len)?;
+        if bytes.is_empty() { return Err("nothing there".into()); }
+        Ok(Played { bytes, start, total, keep: lib.cacheable(&i) })
+    }
+}
+
+/// GStreamer's order for decoding videos on Linux (photos.md, Browsing):
+/// the computer's hardware decoders first (VA-API, NVIDIA: the drivers'
+/// licensed decoders), FFmpeg's software ones in gst-libav only when none
+/// can. Set before the window starts GStreamer; a person's own setting wins.
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX,vavp9dec:MAX,\
+vaapih264dec:MAX,vaapih265dec:MAX,nvh264dec:MAX,nvh265dec:MAX,nvh264sldec:MAX,nvh265sldec:MAX,\
+avdec_h264:MARGINAL,avdec_h265:MARGINAL";
+
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub(crate) fn decoders_first() {
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", DECODER_RANKS);
+    }
+}
+
+/// The window's own page, as each system names its origin (Linux and Mac,
+/// Windows and Android): only it may read a video's bytes with fetch.
+pub(crate) fn app_origin(origin: &str) -> bool {
+    matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
+}
+
+/// A Range header's first range: where it starts and how much it asks for.
+pub(crate) fn range(header: Option<&str>) -> (u64, u64) {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else { return (0, u64::MAX) };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    match first.split_once('-') {
+        Some((a, b)) if !a.is_empty() => {
+            let start = a.trim().parse().unwrap_or(0);
+            let len = b.trim().parse::<u64>().ok().map_or(u64::MAX, |end| end.saturating_sub(start).saturating_add(1));
+            (start, len)
+        }
+        _ => (0, u64::MAX),
+    }
 }
 
 /// "<w>x<h>", each 1 to the most a fitted picture may be.

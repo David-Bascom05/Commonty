@@ -81,6 +81,36 @@ pub fn streamable(b: &[u8]) -> bool {
     matches!((moov, mdat), (Some(m), Some(d)) if m < d)
 }
 
+/// A video's length in milliseconds, from its movie header (`mvhd`),
+/// wherever its index sits; None for a file without one.
+pub fn duration_ms(b: &[u8]) -> Option<u64> {
+    let (_, at, len) = boxes(b)?.into_iter().find(|x| &x.0 == b"moov")?;
+    // the moov's own header is 8 bytes unless its size is in 64 bits
+    let head = if u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?) == 1 { 16 } else { 8 };
+    let moov = b.get(at + head..at + len)?;
+    let mut i = 0usize;
+    while i + 8 <= moov.len() {
+        let size = u32::from_be_bytes(moov[i..i + 4].try_into().ok()?) as usize;
+        if size < 8 || i + size > moov.len() { return None; }
+        if &moov[i + 4..i + 8] == b"mvhd" {
+            let m = &moov[i + 8..i + size];
+            let (scale, dur) = match m.first()? {
+                0 => (u64::from(u32::from_be_bytes(m.get(12..16)?.try_into().ok()?)), u64::from(u32::from_be_bytes(m.get(16..20)?.try_into().ok()?))),
+                1 => (u64::from(u32::from_be_bytes(m.get(20..24)?.try_into().ok()?)), u64::from_be_bytes(m.get(24..32)?.try_into().ok()?)),
+                _ => return None,
+            };
+            if scale == 0 || dur == u64::from(u32::MAX) || dur == u64::MAX { return None; }
+            return u128::from(dur).saturating_mul(1000).checked_div(u128::from(scale)).and_then(|v| u64::try_from(v).ok());
+        }
+        i += size;
+    }
+    None
+}
+
+/// Where a kept video's playable file starts inside its kept form's body:
+/// a streamable kept form carries the original moov's place first.
+pub fn playable_at(codec: u8) -> u64 { if codec == ID { 8 } else { 0 } }
+
 pub struct Faststart;
 
 impl Codec for Faststart {
@@ -172,6 +202,28 @@ pub(crate) mod tests {
         let last = broken.len() - 1;
         broken[last] ^= 1;
         assert!(restore(&broken, &[&Faststart]).is_err());
+    }
+
+    #[test]
+    fn a_video_says_how_long_it_is() {
+        // mvhd version 0: timescale 600, duration 7230 (12.05 s)
+        let mut v0 = vec![0u8; 100];
+        v0[12..16].copy_from_slice(&600u32.to_be_bytes());
+        v0[16..20].copy_from_slice(&7230u32.to_be_bytes());
+        let file = [bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0)), bx(b"mdat", &[1; 8])].concat();
+        assert_eq!(duration_ms(&file), Some(12_050));
+        // version 1, 64-bit duration, moov after mdat
+        let mut v1 = vec![0u8; 112];
+        v1[0] = 1;
+        v1[20..24].copy_from_slice(&1000u32.to_be_bytes());
+        v1[24..32].copy_from_slice(&90_500u64.to_be_bytes());
+        let file = [bx(b"ftyp", b"isom"), bx(b"mdat", &[1; 8]), bx(b"moov", &[bx(b"trak", &[]), bx(b"mvhd", &v1)].concat())].concat();
+        assert_eq!(duration_ms(&file), Some(90_500));
+        // none, a zero timescale, junk
+        assert_eq!(duration_ms(&sample()), None);
+        v0[12..16].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(duration_ms(&[bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0))].concat()), None);
+        assert_eq!(duration_ms(b"not a video"), None);
     }
 
     #[test]

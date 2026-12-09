@@ -42,6 +42,14 @@ pub trait Blobs: Sync {
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
     /// Seconds since this device last took storage's state, if it has.
     fn age(&self) -> Option<i64>;
+    /// `len` bytes of a file from `offset`, fewer at its end: a video's
+    /// seek reads only what it shows.
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let all = self.get(name)?;
+        let start = usize::try_from(offset).unwrap_or(usize::MAX).min(all.len());
+        let end = usize::try_from(offset.saturating_add(len)).unwrap_or(usize::MAX).min(all.len());
+        Ok(all[start..end].to_vec())
+    }
 }
 
 pub struct Upload {
@@ -86,6 +94,8 @@ pub struct Photos {
     disk: Disk,
     tiles: Memory,
     screens: Memory,
+    // videos' opening seconds near the screen
+    heads: Memory,
     fp_key: [u8; 32],
     lib: Library,
     packs: Packs,
@@ -108,6 +118,20 @@ fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
+// a video's opening seconds, on this device only: where its playable file
+// starts in the kept form (8 bytes), then its first bytes
+fn head_name(id: &[u8; 32]) -> String { format!("photos/vh/{}", hex::encode(id)) }
+
+/// How much of a video plays from this device before the network is
+/// needed: its index and about its first seconds, at full quality.
+pub const OPENING_MS: u64 = 4000;
+const MOST_HEAD: u64 = 32 << 20;
+/// The most of a video one read returns; the player asks again for more.
+pub const MOST_READ: u64 = 4 << 20;
+pub fn head_len(total: u64, duration_ms: u64) -> u64 {
+    let seconds = if duration_ms == 0 { MOST_HEAD } else { u64::try_from(u128::from(total) * u128::from(OPENING_MS) / u128::from(duration_ms)).unwrap_or(u64::MAX) };
+    seconds.saturating_add(512 << 10).clamp(1 << 20, MOST_HEAD).min(total)
+}
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
@@ -116,7 +140,7 @@ impl Photos {
     pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, tiles: Memory::new(512 << 20), screens: Memory::new(256 << 20), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
+        Ok(Photos { disk, tiles: Memory::new(512 << 20), screens: Memory::new(256 << 20), heads: Memory::new(128 << 20), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
     }
 
     fn save(&self) -> Result<(), String> {
@@ -237,13 +261,21 @@ impl Photos {
             let media = match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
             let item = Item {
                 id, fp: m.fp, content, taken: m.details.taken.unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
-                bytes, width, height, media, duration_ms: 0, name: up.name.clone(),
+                bytes, width, height, media, duration_ms: if m.kind == Kind::Video { mp4::duration_ms(&up.bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 }, name: up.name.clone(),
                 kind: format!("{:?}", m.kind).to_lowercase(), camera: m.details.camera.clone(),
                 place: match (m.details.lat, m.details.lon) { (Some(lat), Some(lon)) => Some(core::Place { lat, lon }), _ => None },
                 caption: None, screenshot: up.name.to_lowercase().contains("screenshot"), favourite: false, hidden: false, trashed: None, edits: None,
                 from: up.from.clone(), changed: now,
             };
             let month = month_of(&item);
+            if m.kind == Kind::Video {
+                // its opening seconds stay on this device: it starts at once
+                let at = kept::HEAD as u64 + kept::head(&m.kept).map_or(0, |(c, _)| mp4::playable_at(c));
+                let n = head_len(item.bytes, u64::from(item.duration_ms));
+                let from = usize::try_from(at).unwrap_or(usize::MAX).min(m.kept.len());
+                let to = usize::try_from(at + n).unwrap_or(usize::MAX).min(m.kept.len());
+                self.disk.put(&head_name(&id), &[&at.to_be_bytes()[..], &m.kept[from..to]].concat())?;
+            }
             if let Some(r) = &m.renditions {
                 b.put(&screen_name(&id), &r.screen)?;
                 self.disk.put(&screen_name(&id), &r.screen)?;
@@ -352,6 +384,55 @@ impl Photos {
         }
     }
 
+    /// A video's opening seconds: where its playable file starts in the
+    /// kept form, and its first bytes; from memory, this device's disk, or
+    /// read once from storage and kept on the disk.
+    pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String> {
+        let item = self.get(id, open).ok_or("no such photo")?;
+        if item.media != 1 { return Err("not a video".into()); }
+        let name = head_name(id);
+        let held = match self.heads.get(&name) {
+            Some(h) => h,
+            None => {
+                let bytes = match self.disk.get(&name) {
+                    Some(h) => h,
+                    None => {
+                        let kept_head = b.get_range(&original(&item.content), 0, kept::HEAD as u64)?;
+                        let at = kept::HEAD as u64 + mp4::playable_at(kept::head(&kept_head)?.0);
+                        let first = b.get_range(&original(&item.content), at, head_len(item.bytes, u64::from(item.duration_ms)))?;
+                        let h = [&at.to_be_bytes()[..], &first].concat();
+                        if !item.hidden { self.disk.put(&name, &h)?; }
+                        h
+                    }
+                };
+                let h = Arc::new(bytes);
+                if !item.hidden { self.heads.put(&name, h.clone()); }
+                h
+            }
+        };
+        let at = u64::from_be_bytes(held.get(..8).ok_or("a damaged video head")?.try_into().map_err(|_| "a damaged video head")?);
+        Ok((at, held))
+    }
+
+    /// Part of a video's playable file, at most MOST_READ from `start`, and
+    /// the file's whole length: from its opening seconds on this device
+    /// when they hold it, else read from storage.
+    pub fn video_range(&self, b: &dyn Blobs, id: &[u8; 32], open: bool, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        let total = self.get(id, open).ok_or("no such photo")?.bytes;
+        if start >= total { return Err("past the video's end".into()); }
+        let len = len.min(MOST_READ).min(total - start);
+        let (at, head) = self.video_head(b, id, open)?;
+        let first = &head[8..];
+        if let Ok(s) = usize::try_from(start) {
+            if s < first.len() {
+                let e = usize::try_from(start + len).unwrap_or(usize::MAX).min(first.len());
+                return Ok((first[s..e].to_vec(), total));
+            }
+        }
+        let item = self.get(id, open).ok_or("no such photo")?;
+        Ok((b.get_range(&original(&item.content), at + start, len)?, total))
+    }
+
     pub fn prefetch(&self, b: &dyn Blobs, size: Size, month: u32) {
         for name in self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default() {
             let _ = self.pack_bytes(b, &name);
@@ -454,6 +535,8 @@ impl Photos {
             let _ = b.delete(&half_name(&id));
             self.disk.remove(&half_name(&id));
             self.screens.forget(&half_name(&id));
+            self.disk.remove(&head_name(&id));
+            self.heads.forget(&head_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
