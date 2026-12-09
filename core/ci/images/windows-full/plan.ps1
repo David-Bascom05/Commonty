@@ -13,6 +13,8 @@
 #   - TESTSIGNING is not set (Secure Boot forbids it);
 #   - Windows Update is left out: its client checks Microsoft's own
 #     certificates, so it cannot be recorded, and the media is dated;
+#   - no SSIS extension for Visual Studio (compat.ps1): its installer never
+#     finished in the build VM;
 #   - no Sysprep: the image keeps the box's activation.
 $IV = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP; IMAGE_VERSION = (Get-Content "$P\image-version"); IMAGE_OS = 'win25';
     AGENT_TOOLSDIRECTORY = 'C:\hostedtoolcache\windows'; IMAGEDATA_FILE = 'C:\imagedata.json' }

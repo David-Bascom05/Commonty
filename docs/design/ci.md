@@ -147,7 +147,9 @@ Walls hit so far:
       decision: Build Tools' and Community's components); the client's
       optional features instead of Server's; no Docker, Service Fabric,
       TESTSIGNING (Secure Boot), Windows Update (its client checks
-      Microsoft's own certificates, so it cannot be recorded) or Sysprep
+      Microsoft's own certificates, so it cannot be recorded), .NET 3.5
+      (Windows Update only), Visual Studio's SSIS extension (its installer
+      never finished in the build VM) or Sysprep
       (the image keeps the box's activation). A stage runs only from a
       disk whose manifest carries the build's own key's MAC, from a copy
       only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA

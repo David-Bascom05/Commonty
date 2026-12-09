@@ -28,4 +28,6 @@ $enterprise = @('Microsoft.VisualStudio.Component.TestTools.CodedUITest', 'Micro
     'Microsoft.VisualStudio.Component.CodeMap', 'Microsoft.VisualStudio.Component.LiveUnitTesting',
     'Microsoft.VisualStudio.Component.IntelliTrace.FrontEnd', 'Microsoft.VisualStudio.Component.DependencyValidation.Enterprise')
 $t.visualStudio.workloads = @($t.visualStudio.workloads | Where-Object { $enterprise -notcontains $_ })
+# SSIS's extension: its 537 MB installer never finished in the build VM
+$t.visualStudio.vsix = @($t.visualStudio.vsix | Where-Object { $_ -ne 'SSIS.MicrosoftDataToolsIntegrationServices' })
 $t | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $Toolset
