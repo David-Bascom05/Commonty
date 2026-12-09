@@ -10,6 +10,11 @@
   config.boot.initrd.availableKernelModules = config.commonty.initrdModules;
 
   options.commonty.fleet = {
+    compute = lib.mkOption {
+      type = lib.types.attrsOf lib.types.anything;
+      default = { };
+      description = "The fleet's rules for remote computers and sites (docs/design/compute.md): read by the controller; a box only carries them.";
+    };
     releaseSources = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
