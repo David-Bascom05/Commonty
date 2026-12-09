@@ -75,6 +75,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
     const at = next;
     try {
       const r = await (at === 0 && first ? first : range(at));
+      if (at === 0) phase("bytes");
       first = null;
       if (r.status !== 206) throw new Error(`the video's bytes did not come (${r.status})`);
       const whole = /\/(\d+)$/.exec(r.range ?? "");
@@ -94,7 +95,25 @@ export function play(video, source, url, cannot, turned = () => {}) {
   }
 
   file.onError = (_, msg) => fail(msg ?? "the file does not read as a video");
+  // a phone's video with B-frames shows its first picture a little after 0:
+  // played from that picture, not after waiting at a gap before it
+  let started = false;
+  const atFirstFrame = () => {
+    if (started || !buffers.length) return;
+    const from = Math.max(...buffers.map((b) => (b.buffered.length ? b.buffered.start(0) : Infinity)));
+    if (!Number.isFinite(from)) return;
+    started = true;
+    phase("buffered");
+    if (from > video.currentTime && from - video.currentTime < 1) video.currentTime = from;
+  };
+  // when each step of starting happened, for the walk's note
+  const t0 = performance.now();
+  const phases = (window.__videoPhases = {});
+  const phase = (name) => { phases[name] ??= Math.round(performance.now() - t0); };
+  video.addEventListener("playing", () => phase("playing"), { once: true });
+
   file.onReady = (info) => {
+    phase("ready");
     const fps = (t) => (t.nb_samples && t.duration ? t.nb_samples / (t.duration / t.timescale) : 30);
     const videoTrack = info.videoTracks?.[0];
     if (!videoTrack) { fail("no picture in this file"); return; }
@@ -128,7 +147,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
       for (const t of tracks) {
         const sb = source.addSourceBuffer(mime(t));
         sb.queue = [];
-        sb.addEventListener("updateend", () => feed(sb));
+        sb.addEventListener("updateend", () => { atFirstFrame(); feed(sb); });
         sb.addEventListener("error", () => fail("the window refused part of the video"));
         buffers.push(sb);
         file.setSegmentOptions(t.id, sb, { nbSamples, rapAlignement: true });
@@ -173,6 +192,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
     video.removeEventListener("seeking", seeking);
     video.removeEventListener("timeupdate", trim);
   }
+  source.addEventListener("sourceopen", () => phase("open"), { once: true });
   if (source.readyState === "open") pump();
   else source.addEventListener("sourceopen", pump, { once: true });
   return stop;
