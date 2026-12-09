@@ -1671,6 +1671,16 @@ function withFacets(r) {
 // The app: the member's own repositories from the app's `git` command,
 // private ones included; other members' public ones from the site, which
 // the app reads for the page (the window talks to nothing else)
+const LOOK_EVERY = 5 * 60 * 1000;
+// set while a page is drawn again for an answer that changed; quiet too while
+// the window is hidden
+let redrawing = false;
+const quiet = () => redrawing || document.hidden;
+export function redrawn(draw) {
+  redrawing = true;
+  try { return draw(); } finally { redrawing = false; }
+}
+
 export function appData(call, me, onChange) {
   const k = kept(onChange);
   const at = (o, r, what, ...args) => `${o}/${r}\n${what}\n${JSON.stringify(args)}`;
@@ -1678,8 +1688,13 @@ export function appData(call, me, onChange) {
   // up to date, once in a while; when anything moved, every page of the
   // repository is read again behind what it shows
   const looked = new Map();
+  // only when the person opens a page with the window in front, at most
+  // every five minutes a repository: never when a page is drawn again for
+  // an answer that changed, which would loop (2026-12-09: an idle window
+  // read storage every few seconds)
+  const mayLook = (key) => !quiet() && Date.now() - (looked.get(key) ?? 0) >= LOOK_EVERY;
   const freshLook = (o, r) => {
-    if (o !== me() || Date.now() - (looked.get(r) ?? 0) < 30000) return;
+    if (o !== me() || !mayLook(r)) return;
     looked.set(r, Date.now());
     call({ do: "refresh", repo: r }).then((card) => {
       const key = at(o, r, "repo");
@@ -1710,7 +1725,7 @@ export function appData(call, me, onChange) {
   return {
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
-      if (Date.now() - (looked.get("") ?? 0) > 30000) {
+      if (mayLook("")) {
         looked.set("", Date.now());
         call({ do: "refresh" }).then((l) => {
           const before = k.peek("\nrepos");

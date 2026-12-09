@@ -50,7 +50,10 @@ people's homes, so private things open only in code installed on the device.
   new network, and never while locked or while its window is behind
   others. Pull requests are looked at for CI jobs with that sync, not on
   their own; jobs already queued or sent are moved on every 30 seconds,
-  asking nothing while there are none. A test drives a day of the loop and
+  asking nothing while there are none. A Git page looks at the boxes again
+  only when the person opens it with the window shown, at most every five
+  minutes a repository, never when it is drawn again for an answer that
+  changed. A test drives a day of the loop and
   holds it to one storage read in any five minutes (core's sync.rs). Still
   to come: a box's hint over a socket, so a change shows sooner, and a sync
   that lists only what changed.
