@@ -928,7 +928,8 @@ impl Device {
         // request (docs/internal/cloudflare-budget.md)
         {
             use std::sync::atomic::Ordering;
-            let idle = commonty_git::dispatch::Queue::at(&local.dir).list().is_empty() && self.public_pending()?.is_empty();
+            let idle = commonty_git::dispatch::Queue::at(&local.dir).list().is_empty()
+                && self.public_pending().map_or(true, |p| p.is_empty());
             if idle && at.saturating_sub(CI_FULL.load(Ordering::SeqCst)) < CI_IDLE {
                 return Ok(());
             }
