@@ -5557,6 +5557,12 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" "rustls-tls-webpki-roots" ];
+          }
+          {
             name = "ureq";
             packageId = "ureq";
             usesDefaultFeatures = false;

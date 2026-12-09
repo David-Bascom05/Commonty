@@ -182,7 +182,9 @@ Built (`workers/mail`, `core/mail`, `os/services/mail`):
   limit, sender checks from Cloudflare's verified ARC set.
 - The hold: signed list, fetch and acknowledge by the member's devices and
   the boxes they name; the box's fetcher keeping sealed mail in the member's
-  space within its budget.
+  space within its budget. A fetching box keeps a hibernating socket on the
+  hold (`Hold.watch`) and is told "mail" as some comes; it also looks every
+  two hours in case the socket was down (docs/internal/cloudflare-budget.md).
 - "You have mail" on phones: push addresses left signed by devices,
   content-free Web Push wakes with VAPID (`workers/mail/push.js`), forgotten
   for revoked devices and gone addresses; the phone's UnifiedPush side in

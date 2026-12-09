@@ -31,7 +31,8 @@ enum Command {
     Key,
     /// One round over every account now
     Fetch,
-    /// A round every `every` seconds
+    /// A round whenever the hold says there is mail, and every `every`
+    /// seconds besides
     Serve,
 }
 
@@ -49,8 +50,10 @@ struct Config {
     every: u64,
 }
 
+// the hold wakes the box when mail comes (watch); this round is the
+// fallback for a socket that is down
 fn every() -> u64 {
-    60
+    7200
 }
 
 fn accounts(cfg: &Config) -> Result<Vec<(String, String, Option<u64>)>, String> {
@@ -145,9 +148,34 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-        _ => loop {
-            once(&cfg, &hold, &store);
-            std::thread::sleep(Duration::from_secs(cfg.every.max(1)));
-        },
+        _ => {
+            let (wake, woken) = std::sync::mpsc::channel();
+            for (account, _, _) in accounts(&cfg).unwrap_or_default() {
+                let (wake, base, file) = (wake.clone(), cfg.worker.clone(), cfg.key_file.clone());
+                std::thread::spawn(move || {
+                    let mut wait = 5;
+                    loop {
+                        let started = std::time::Instant::now();
+                        match load_or_make_key(&file) {
+                            Ok(key) => match commonty_mail_box::watch(&base, &key, &account, &wake) {
+                                Ok(()) => {}
+                                Err(e) => eprintln!("{}: watch: {e}", &account[..8]),
+                            },
+                            Err(e) => eprintln!("{}: {e}", file.display()),
+                        }
+                        // a socket that stood a while is reconnected soon; one
+                        // refused at once waits longer each time
+                        wait = if started.elapsed() > Duration::from_secs(600) { 5 } else { (wait * 2).min(600) };
+                        std::thread::sleep(Duration::from_secs(wait));
+                    }
+                });
+            }
+            loop {
+                once(&cfg, &hold, &store);
+                let _ = woken.recv_timeout(Duration::from_secs(cfg.every.max(1)));
+                // several wakes at once are one round
+                while woken.try_recv().is_ok() {}
+            }
+        }
     }
 }

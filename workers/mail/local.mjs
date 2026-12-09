@@ -3,38 +3,64 @@
 // what is sent.
 import { Directory, Hold } from './worker.js';
 
-export function local(settings) {
+export function local(settings, { meter = null } = {}) {
+  // the budget test's count of what Cloudflare bills (workers/budget): requests
+  // to objects, and rows read and written
+  const m = meter ?? { requests: 0, reads: 0, writes: 0 };
   const sent = [];
-  const env = { ...settings };
+  // tests see the directory's word at once unless they ask for the kept one
+  const env = { ACCOUNT_KEPT: '0', ...settings };
   const space = (Kind) => {
     const objects = new Map();
     const make = (name) => {
       const kept = new Map();
       let alarm = null;
       const storage = {
-        get: async (k) => structuredClone(kept.get(k)),
-        put: async (k, v) => void kept.set(k, structuredClone(v)),
-        delete: async (k) => void kept.delete(k),
-        list: async ({ prefix = '' } = {}) => new Map(
-          [...kept].filter(([k]) => k.startsWith(prefix)).sort().map(([k, v]) => [k, structuredClone(v)]),
-        ),
+        get: async (k) => (m.reads += 1, structuredClone(kept.get(k))),
+        put: async (k, v) => void (m.writes += 1, kept.set(k, structuredClone(v))),
+        delete: async (k) => void (m.writes += 1, kept.delete(k)),
+        list: async ({ prefix = '' } = {}) => {
+          const rows = [...kept].filter(([k]) => k.startsWith(prefix)).sort().map(([k, v]) => [k, structuredClone(v)]);
+          m.reads += Math.max(1, rows.length);
+          return new Map(rows);
+        },
         getAlarm: async () => alarm,
         setAlarm: async (at) => {
+          m.writes += 1;
           alarm = at;
         },
         deleteAlarm: async () => {
           alarm = null;
         },
       };
-      let instance = new Kind({ storage }, env);
+      // hibernatable sockets, as the runtime keeps them: by tag
+      const sockets = [];
+      const ctx = {
+        storage,
+        acceptWebSocket: (ws, tags = []) => {
+          sockets.push({ ws, tags });
+          ws.closed = false;
+          const close = ws.close?.bind(ws);
+          ws.close = (...a) => {
+            ws.closed = true;
+            const i = sockets.findIndex((s) => s.ws === ws);
+            if (i >= 0) sockets.splice(i, 1);
+            close?.(...a);
+          };
+        },
+        getWebSockets: (tag) => sockets.filter((s) => tag === undefined || s.tags.includes(tag)).map((s) => s.ws),
+      };
+      let instance = new Kind(ctx, env);
       const object = {
+        sockets,
         kept,
-        fetch: async (url, init) => instance.fetch(url instanceof Request ? url : new Request(url, init)),
+        fetch: async (url, init) => (m.requests += 1, instance.fetch(url instanceof Request ? url : new Request(url, init))),
         // what Cloudflare does when an object is evicted: a new instance, the same storage
         restart: () => {
-          instance = new Kind({ storage }, env);
+          instance = new Kind(ctx, env);
         },
         ring: async () => {
+          m.requests += 1;
           alarm = null;
           await instance.alarm();
         },
