@@ -13,6 +13,15 @@ pub struct BoxConfig {
     pub listen: String,
     // the piece store: a directory on the box's encrypted data dataset
     pub data: PathBuf,
+    // the box's other data disks' piece stores, disk 1 first (disk 0 is
+    // data): one a disk, kept in its place in the list when it fails or is
+    // gone, so every disk keeps its number (commonty_storage_core::disks)
+    #[serde(default)]
+    pub disks: Vec<PathBuf>,
+    // where each of those disks' health is read, in the same order: its
+    // pool's state (disks.rs, healthy); none, a disk that is up while it opens
+    #[serde(default)]
+    pub disk_states: Vec<PathBuf>,
     // the box's own signing key, made on first start
     pub key_file: PathBuf,
     // Owners this box serves besides the users log's members (hex root
@@ -197,6 +206,17 @@ impl BoxConfig {
 
     pub fn place(&self, key: &Key) -> Place {
         place_for(key, &self.region, &self.home, &self.name)
+    }
+
+    // this box's settings for one of its disks: its own store and records
+    pub fn on_disk(&self, disk: u64) -> BoxConfig {
+        let mut c = self.clone();
+        if disk > 0 {
+            c.data = self.disks[disk as usize - 1].clone();
+            c.disks = vec![];
+            c.disk_states = vec![];
+        }
+        c
     }
 }
 

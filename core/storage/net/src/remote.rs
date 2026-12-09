@@ -118,6 +118,8 @@ pub struct RemoteStore {
     latency: Option<(u64, Arc<Latency>)>,
     // a Noise connection per direct route, kept while it works
     direct: Mutex<HashMap<usize, crate::noise::Client>>,
+    // which of the box's disks this asks (0: the box's own place)
+    disk: u64,
 }
 
 fn other(e: impl std::fmt::Display) -> io::Error {
@@ -140,7 +142,14 @@ impl RemoteStore {
             agent,
             latency: None,
             direct: Mutex::new(HashMap::new()),
+            disk: 0,
         }
+    }
+
+    // the same box, asking one of its other disks
+    pub fn on_disk(mut self, disk: u64) -> RemoteStore {
+        self.disk = disk;
+        self
     }
 
     // round trips are noted under `place`
@@ -234,6 +243,7 @@ impl RemoteStore {
         let first = self.preferred.load(Ordering::Relaxed);
         let mut last = io::Error::new(io::ErrorKind::NotConnected, "no route to the box");
         let mut req = Request::new(op, name, a, b, self.key, body);
+        req.disk = self.disk;
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
             let frame = req.seal(self.signer.as_ref(), now()).map_err(other)?;
@@ -381,6 +391,28 @@ impl PieceStore for RemoteStore {
             word(0).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad free answer"))?;
         Ok((free, word(8).unwrap_or(0)))
     }
+
+    // the box's disks besides disk 0; a box that does not know the question
+    // (older than disks) has one disk
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        if self.disk != 0 {
+            return Ok(vec![]);
+        }
+        let ans = self.call(Op::Disks, "", 0, 0, vec![])?;
+        let ans = if ans.status == Status::Stale {
+            std::thread::sleep(Duration::from_millis(1100));
+            self.call(Op::Disks, "", 0, 0, vec![])?
+        } else {
+            ans
+        };
+        match ans.status {
+            Status::Ok => crate::disks::parse_disks(&ans.body)
+                .map(|all| all.into_iter().filter(|d| d.0 != 0).collect())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad disks answer")),
+            Status::Bad | Status::NotFound => Ok(vec![]),
+            _ => Err(io::Error::other(String::from_utf8_lossy(&ans.body).into_owned())),
+        }
+    }
 }
 
 // "net:<box key>?direct=<url>,<url>&relay=<url>": how an owner's catalog
@@ -404,6 +436,18 @@ pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)> {
     }
     routes.extend(relays);
     (!routes.is_empty()).then_some((key, routes))
+}
+
+// a spec and the disk of the box it names: "<spec>#disk=<n>" is disk n,
+// anything else disk 0
+pub fn spec_disk(spec: &str) -> (&str, u64) {
+    match spec.rsplit_once("#disk=") {
+        Some((base, n)) => match n.parse() {
+            Ok(d) => (base, d),
+            Err(_) => (spec, 0),
+        },
+        None => (spec, 0),
+    }
 }
 
 // the TPM key a spec names, base64url

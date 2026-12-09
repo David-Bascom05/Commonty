@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify as edVerify } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as sign_, verify as edVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import worker, {
   Storage,
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
+  diskPlace, diskPlaces, MAX_DISKS,
 } from './worker.js';
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
@@ -233,9 +234,13 @@ function fakeBox(env, b, answer) {
       const headLen = Number(r.getBigUint64(0, true));
       const head = frame.subarray(8, 8 + headLen);
       const op = head[4];
-      const nameLen = Number(new DataView(head.buffer, head.byteOffset + 5).getBigUint64(0, true));
-      const name = new TextDecoder().decode(head.subarray(13, 13 + nameLen));
-      const ab = new DataView(head.buffer, head.byteOffset + 13 + nameLen);
+      // another disk than the first: its number after the op (CSQ2)
+      const withDisk = new TextDecoder().decode(head.subarray(0, 4)) === 'CSQ2';
+      const at = withDisk ? 13 : 5;
+      const disk = withDisk ? Number(new DataView(head.buffer, head.byteOffset + 5).getBigUint64(0, true)) : 0;
+      const nameLen = Number(new DataView(head.buffer, head.byteOffset + at).getBigUint64(0, true));
+      const name = new TextDecoder().decode(head.subarray(at + 8, at + 8 + nameLen));
+      const ab = new DataView(head.buffer, head.byteOffset + at + 8 + nameLen);
       const [a, bb] = [Number(ab.getBigUint64(0, true)), Number(ab.getBigUint64(8, true))];
       // the box serves the owner's space: names arrive under its prefix
       // and the box holds nothing outside an owner's space
@@ -243,7 +248,7 @@ function fakeBox(env, b, answer) {
       const space = [`o/${owner.pub}/`, `o/${fixture.account.other_owner}/`].find((p) => name.startsWith(p));
       asked.push(name);
       const outside = [OP.get, OP.list, OP.spot].includes(op) && !space;
-      const [status, body] = outside ? [1, new Uint8Array(0)] : answer(op, name.slice(space?.length ?? 0), a, bb);
+      const [status, body] = outside ? [1, new Uint8Array(0)] : answer(op, name.slice(space?.length ?? 0), a, bb, disk);
       const headA = join(new TextEncoder().encode('CSA1'), Uint8Array.of(status), blake3(head), blake3(body), unhex(b.pub));
       const sig = await b.sign(join(new TextEncoder().encode('commonty storage answer v1\0'), headA));
       socket.onmessage(join(id, headA, sig, body).buffer);
@@ -470,6 +475,31 @@ test('a box is checked on rebuilds committed to it, whatever records it serves',
   assert.equal(mail.filter((m) => m.subject.includes('a failed a storage check')).length, 1);
 });
 
+test('the audit picks the disk, and a disk known to hold data that is down fails', async () => {
+  const { env, call } = await service();
+  serving(env);
+  // b rebuilt piece 0 of the fixture's stripe onto a's disk 2
+  const lease = LEASE.replace(/\.1$/, '.0');
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: diskPlace(placeA, 2), seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  // a says that disk is down; everything else of it is whole
+  const asked = new Set();
+  fakeBox(env, boxA, (op, name, piece, leaf, disk) => {
+    asked.add(disk);
+    return disk === 2 ? [4, new Uint8Array(0)] : honest(op, name, piece, leaf);
+  });
+  let why = [];
+  for (let i = 0; i < 80 && !why.some((w) => w.includes('disk 2')); i += 1) {
+    later(1);
+    const [, results] = await call(owner, 'check', { count: 4 });
+    why = why.concat(results.filter((r) => r.box === boxA.pub && !r.ok).map((r) => r.why));
+  }
+  // the Worker asked disk 2 by itself, and its silence failed the check
+  assert.ok(asked.has(2) && why.some((w) => w.includes('disk 2')), JSON.stringify(why));
+  // no disk the Worker never recorded is asked
+  assert.ok([...asked].every((d) => d === 0 || d === 2), JSON.stringify([...asked]));
+});
+
 test('a box serving a record must prove each piece it answers for, and at least one', async () => {
   const { env, call } = await service({ only: ['a'] });
   // it keeps the record but says it has none of the pieces
@@ -536,6 +566,25 @@ test('a box counts only with its network key signed by its TPM key', async () =>
 test('places are counted as the boxes count them', () => {
   // storage/net/src/config.rs, places_are_what_the_worker_computes
   assert.equal(placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737'), '9275540960465460904');
+});
+
+test('each disk of a box is a place of its own, disk 0 the box\'s', async () => {
+  // storage/core/src/disks.rs, disk_place
+  const base = placeId('d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737');
+  assert.equal(diskPlace(base, 0), base);
+  assert.equal(diskPlace(base, 3), '6584197271015953127');
+  const all = diskPlaces({ k: { place: base } });
+  assert.equal(all.size, MAX_DISKS);
+  assert.deepEqual(all.get('6584197271015953127'), { key: 'k', disk: 3 });
+  // a request for another disk goes as the newer kind, and the relay reads it
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pub = new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }).subarray(12));
+  const sign = async (m) => new Uint8Array(sign_(null, m, privateKey));
+  for (const disk of [0, 2]) {
+    const { frame } = await sealRequest({ op: OP.get, disk, name: 'x', to: new Uint8Array(32) }, sign, pub);
+    assert.equal(new TextDecoder().decode(frame.subarray(8, 12)), disk ? 'CSQ2' : 'CSQ1');
+    assert.equal((await peekRequest(frame)).name, 'x');
+  }
 });
 
 // the owner's keep record, as storage/store/src/stripe.rs writes it

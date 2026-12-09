@@ -936,15 +936,56 @@ def disks.box_of_place
   := do
   disks.box_of_place_loop bases id 0#usize
 
+/-- [commonty_storage_core::disks::is_taken]: loop 0:
+    Source: 'core/storage/core/src/disks.rs', lines 51:4-58:1 -/
+@[rust_loop]
+def disks.is_taken_loop
+  (taken : Slice Std.U64) (id : Std.U64) (i : Std.Usize) : Result Bool := do
+  let i1 := Slice.len taken
+  if i < i1
+  then
+    let i2 ← Slice.index_usize taken i
+    if i2 = id
+    then ok true
+    else let i3 ← i + 1#usize
+         disks.is_taken_loop taken id i3
+  else ok false
+partial_fixpoint
+
+/-- [commonty_storage_core::disks::is_taken]:
+    Source: 'core/storage/core/src/disks.rs', lines 49:0-58:1 -/
+@[reducible]
+def disks.is_taken (taken : Slice Std.U64) (id : Std.U64) : Result Bool := do
+  disks.is_taken_loop taken id 0#usize
+
+/-- [commonty_storage_core::disks::admit_disk]:
+    Source: 'core/storage/core/src/disks.rs', lines 64:0-74:1
+    Visibility: public -/
+def disks.admit_disk
+  (taken : Slice Std.U64) (base : Std.U64) (disk : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  if disk = 0#u64
+  then ok none
+  else
+    if disk >= disks.MAX_DISKS
+    then ok none
+    else
+      let id ← disks.disk_place base disk
+      let b ← disks.is_taken taken id
+      if b
+      then ok none
+      else ok (some id)
+
 /-- [commonty_storage_core::disks::{impl core::clone::Clone for commonty_storage_core::disks::DiskSpace}::clone]:
-    Source: 'core/storage/core/src/disks.rs', lines 49:9-49:14
+    Source: 'core/storage/core/src/disks.rs', lines 77:9-77:14
     Visibility: public -/
 def disks.DiskSpace.Insts.CoreCloneClone.clone
   (self : disks.DiskSpace) : Result disks.DiskSpace := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::clone::Clone for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:9-49:14 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:9-77:14 -/
 @[reducible]
 def disks.DiskSpace.Insts.CoreCloneClone : core.clone.Clone disks.DiskSpace
   := {
@@ -952,7 +993,7 @@ def disks.DiskSpace.Insts.CoreCloneClone : core.clone.Clone disks.DiskSpace
 }
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::marker::Copy for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:16-49:20 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:16-77:20 -/
 @[reducible]
 def disks.DiskSpace.Insts.CoreMarkerCopy : core.marker.Copy disks.DiskSpace
   := {
@@ -960,7 +1001,7 @@ def disks.DiskSpace.Insts.CoreMarkerCopy : core.marker.Copy disks.DiskSpace
 }
 
 /-- [commonty_storage_core::disks::{impl core::fmt::Debug for commonty_storage_core::disks::DiskSpace}::fmt]:
-    Source: 'core/storage/core/src/disks.rs', lines 49:22-49:27
+    Source: 'core/storage/core/src/disks.rs', lines 77:22-77:27
     Visibility: public -/
 def disks.DiskSpace.Insts.CoreFmtDebug.fmt
   (self : disks.DiskSpace) (f : core.fmt.Formatter) :
@@ -974,14 +1015,14 @@ def disks.DiskSpace.Insts.CoreFmtDebug.fmt
     "DiskSpace disk free total up") dyn dyn1 dyn2 dyn3
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::fmt::Debug for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:22-49:27 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:22-77:27 -/
 @[reducible]
 def disks.DiskSpace.Insts.CoreFmtDebug : core.fmt.Debug disks.DiskSpace := {
   fmt := disks.DiskSpace.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::disks::{impl core::cmp::PartialEq<commonty_storage_core::disks::DiskSpace> for commonty_storage_core::disks::DiskSpace}::eq]:
-    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38
+    Source: 'core/storage/core/src/disks.rs', lines 77:29-77:38
     Visibility: public -/
 def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace.eq
   (self : disks.DiskSpace) (other : disks.DiskSpace) : Result Bool := do
@@ -995,7 +1036,7 @@ def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::cmp::PartialEq<commonty_storage_core::disks::DiskSpace> for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:29-77:38 -/
 @[reducible]
 impl_def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace : core.cmp.PartialEq
   disks.DiskSpace disks.DiskSpace := {
@@ -1005,21 +1046,21 @@ impl_def disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::marker::StructuralPartialEq for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:29-49:38 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:29-77:38 -/
 @[reducible]
 def disks.DiskSpace.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq disks.DiskSpace := {
 }
 
 /-- [commonty_storage_core::disks::{impl core::cmp::Eq for commonty_storage_core::disks::DiskSpace}::assert_fields_are_eq]:
-    Source: 'core/storage/core/src/disks.rs', lines 49:40-49:42
+    Source: 'core/storage/core/src/disks.rs', lines 77:40-77:42
     Visibility: public -/
 def disks.DiskSpace.Insts.CoreCmpEq.assert_fields_are_eq
   (self : disks.DiskSpace) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::disks::{impl core::cmp::Eq for commonty_storage_core::disks::DiskSpace}]
-    Source: 'core/storage/core/src/disks.rs', lines 49:40-49:42 -/
+    Source: 'core/storage/core/src/disks.rs', lines 77:40-77:42 -/
 @[reducible]
 def disks.DiskSpace.Insts.CoreCmpEq : core.cmp.Eq disks.DiskSpace := {
   partialEqInst := disks.DiskSpace.Insts.CoreCmpPartialEqDiskSpace
@@ -1027,7 +1068,7 @@ def disks.DiskSpace.Insts.CoreCmpEq : core.cmp.Eq disks.DiskSpace := {
 }
 
 /-- [commonty_storage_core::disks::disks_or_one]: loop 0:
-    Source: 'core/storage/core/src/disks.rs', lines 65:12-68:13
+    Source: 'core/storage/core/src/disks.rs', lines 93:12-96:13
     Visibility: public -/
 @[rust_loop]
 def disks.disks_or_one_loop
@@ -1051,7 +1092,7 @@ def disks.disks_or_one_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::disks::disks_or_one]:
-    Source: 'core/storage/core/src/disks.rs', lines 60:0-82:1
+    Source: 'core/storage/core/src/disks.rs', lines 88:0-110:1
     Visibility: public -/
 def disks.disks_or_one
   (said : Option (Slice disks.DiskSpace)) (free : Std.U64) (total : Std.U64) :

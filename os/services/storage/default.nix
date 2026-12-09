@@ -48,6 +48,8 @@ let
     owners_file = cfg.ownersFile;
     listen = "${cfg.address}:${toString cfg.port}";
     data = cfg.dataDir;
+    disks = cfg.diskDirs;
+    disk_states = cfg.diskStates;
     key_file = cfg.keyFile;
     worker_key = cfg.workerKey;
     repair_every = cfg.repairEvery;
@@ -127,6 +129,16 @@ in
       type = lib.types.str;
       default = "/data/storage";
       description = "The piece store, on the encrypted data dataset.";
+    };
+    diskDirs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = map (p: "/disks/${p}/storage") (lib.attrByPath [ "commonty" "disks" "dataPools" ] [ ] config);
+      description = "The piece stores of the box's other data disks, disk 1 first (disk 0 is dataDir): each a place of its own. A disk that fails or is gone keeps its number, served as down.";
+    };
+    diskStates = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = map (p: "/proc/spl/kstat/zfs/${p}/state") (lib.attrByPath [ "commonty" "disks" "dataPools" ] [ ] config);
+      description = "Where each of diskDirs' disks says whether it is whole (its pool's state), in the same order.";
     };
     keyFile = lib.mkOption {
       type = lib.types.str;
@@ -269,6 +281,13 @@ in
       environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
       serviceConfig = {
         ExecStartPre = [
+          # each data disk's store, set up only on the mounted disk: one not
+          # here stays absent, and is served as down
+          "+${pkgs.writeShellScript "commonty-storage-disks" (lib.concatMapStrings (d: ''
+            if ${pkgs.util-linux}/bin/mountpoint -q ${dirOf d}; then
+              ${pkgs.coreutils}/bin/install -d -o commonty-storage -g commonty-storage -m 0700 ${d}
+            fi
+          '') cfg.diskDirs)}"
           # the key is made by the server's own user, then vouched for by the TPM
           "${cfg.package}/bin/commonty-storage-box key"
           "+${config.commonty.tpm.run} ${lib.getExe bind}"
@@ -283,7 +302,8 @@ in
         ReadWritePaths = [
           cfg.dataDir
           (dirOf cfg.keyFile)
-        ];
+        ]
+        ++ map (d: "-${d}") cfg.diskDirs;
         PrivateTmp = true;
         PrivateDevices = true;
         # the vouching step before the server (with full privileges, outside the

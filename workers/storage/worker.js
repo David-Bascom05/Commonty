@@ -336,12 +336,17 @@ async function signer(env) {
 }
 
 // Requests and answers (storage/net/src/wire.rs)
-export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8 };
+export const OP = { get: 1, range: 2, exists: 3, put: 4, delete: 5, list: 6, free: 7, spot: 8, disks: 10 };
 const REQUEST = encoder.encode('commonty storage request v1\0');
 const ANSWER = encoder.encode('commonty storage answer v1\0');
 
-function requestHead({ op, name, a = 0, b = 0, to, from, time, nonce }, bodyHash) {
-  return new Writer().raw(encoder.encode('CSQ1')).u8(op).bytes(encoder.encode(name)).u64(a).u64(b)
+// disk 0 as CSQ1, which every box reads; another disk of the box as CSQ2,
+// its number after the op (storage/core/src/disks.rs)
+function requestHead({ op, disk = 0, name, a = 0, b = 0, to, from, time, nonce }, bodyHash) {
+  const w = new Writer();
+  if (disk === 0) w.raw(encoder.encode('CSQ1')).u8(op);
+  else w.raw(encoder.encode('CSQ2')).u8(op).u64(disk);
+  return w.bytes(encoder.encode(name)).u64(a).u64(b)
     .raw(to).raw(from).u64(time).raw(nonce).raw(bodyHash).done();
 }
 
@@ -360,8 +365,10 @@ export async function peekRequest(frame) {
   const head = r.bytes();
   const sig = r.raw(64);
   const h = new Reader(head);
-  if (decoder.decode(h.raw(4)) !== 'CSQ1') throw new Error('not a request');
+  const magic = decoder.decode(h.raw(4));
+  if (magic !== 'CSQ1' && magic !== 'CSQ2') throw new Error('not a request');
   const op = h.u8();
+  if (magic === 'CSQ2') h.u64();
   const name = decoder.decode(h.bytes());
   h.raw(16);
   const to = h.raw(32);
@@ -819,6 +826,28 @@ const tpmKeys = (env) => JSON.parse(env.BOXES ?? '{}');
 export function placeId(keyHex) {
   const h = blake3(encoder.encode(`commonty box ${keyHex}`));
   return String(new DataView(h.buffer, h.byteOffset, 8).getBigUint64(0, true));
+}
+// A box with several data disks is a place a disk: disk 0 the box's own id,
+// disk d that plus d steps (storage/core/src/disks.rs, disk_place), at most
+// MAX_DISKS of them
+export const MAX_DISKS = 16;
+const DISK_STEP = 0x9E3779B97F4A7C15n;
+export function diskPlace(place, disk) {
+  return String((BigInt(place) + BigInt(disk) * DISK_STEP) & U64_MAX);
+}
+// each disk place of the known boxes, to the box's key and the disk
+export function diskPlaces(known) {
+  // every box's own place first: no disk of another box ever stands for it,
+  // and of two that would be one place, the first named keeps it
+  const out = new Map();
+  for (const [key, b] of Object.entries(known)) out.set(diskPlace(b.place, 0), { key, disk: 0 });
+  for (const [key, b] of Object.entries(known)) {
+    for (let d = 1; d < MAX_DISKS; d += 1) {
+      const id = diskPlace(b.place, d);
+      if (!out.has(id)) out.set(id, { key, disk: d });
+    }
+  }
+  return out;
 }
 export const bindingMessage = (name, keyHex, at) => `commonty storage key v2\0${name}\0${keyHex}\0${at}`;
 
@@ -1780,7 +1809,7 @@ export class Storage {
     return (await this.owners()).includes(o) && (await this.policy(o, 'repair')) ? o : null;
   }
 
-  async claim(key, { lease, target, seen_gen: seenGen, owner }) {
+  async claim(key, { lease, target, seen_gen: seenGen, owner, by }) {
     const l = parseLease(lease);
     const to = canonU64(target);
     const o = await this.leaseOwner(owner);
@@ -1791,7 +1820,14 @@ export class Storage {
     // the owner is the one whose space the stripe is in: the claiming box
     // serves that owner's signed record of it, or no lease
     const named = `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    const st = await this.record(key, named, o).catch(() => null);
+    // the claimant's disk keeps the record: the one whose place it names
+    // (boxes from before disks do not say, and claim for disk 0)
+    const mine = (await this.boxes())[key]?.place;
+    let disk = 0;
+    for (let d = 1; mine && by !== undefined && d < MAX_DISKS; d += 1) {
+      if (diskPlace(mine, d) === String(canonU64(by))) disk = d;
+    }
+    const st = await this.record(key, named, o, disk).catch(() => null);
     if (!st || l.piece >= st.k + st.m) return json({ granted: false });
     const place = String(to);
     lease = `${o}:${l.key}`;
@@ -1878,9 +1914,9 @@ export class Storage {
   }
 
   // a request to a box through its relay object, signed by this service
-  async ask(boxKey, op, name, a = 0, b = 0) {
+  async ask(boxKey, op, name, a = 0, b = 0, disk = 0) {
     const sign = await signer(this.env);
-    const { frame, id } = await sealRequest({ op, name, a, b, to: unhex(boxKey) }, sign, unhex(this.env.WORKER_KEY));
+    const { frame, id } = await sealRequest({ op, disk, name, a, b, to: unhex(boxKey) }, sign, unhex(this.env.WORKER_KEY));
     const mailbox = this.env.MAILBOX.get(this.env.MAILBOX.idFromName(boxKey));
     const answer = await mailbox.fetch('https://mailbox/send', { method: 'POST', body: frame });
     if (answer.status !== 200) throw new Error(`box unreachable: ${answer.status}`);
@@ -1891,6 +1927,19 @@ export class Storage {
   // service committed (the receipt names the box), otherwise a record a box
   // serves, which it keeps only while it holds pieces of that stripe. The box
   // must then prove every piece it says it has, and have at least one.
+  // The disks of a box this service knows hold data, whatever the box says:
+  // disk 0, and each disk a rebuild was granted onto. The audit picks among
+  // these, so a box cannot steer it to its good disks
+  async disksHolding(box, known) {
+    const places = diskPlaces(known);
+    const out = new Set([0]);
+    for (const [, e] of await this.storage.list({ prefix: 'lease:' })) {
+      const at = places.get(String(e.target));
+      if (at && at.key === box) out.add(at.disk);
+    }
+    return [...out].sort((a, b) => a - b);
+  }
+
   async checkOne(known, places, pick) {
     if (pick(2) === 0) {
       const r = await this.checkCommitted(places, pick);
@@ -1901,10 +1950,10 @@ export class Storage {
 
   // The record a box serves under `name`, if it is that stripe's (its bundle
   // and ratio are the name's, in that owner's space) and signed for the owner
-  async record(box, name, owner) {
+  async record(box, name, owner, disk = 0) {
     const m = name.match(/^o\/([0-9a-f]{64})\/stripes\/([0-9a-f]{64})\.(\d+)-(\d+)$/);
     if (!m || m[1] !== owner) return null;
-    const rec = await this.ask(box, OP.get, name);
+    const rec = await this.ask(box, OP.get, name, 0, 0, disk);
     if (rec.status !== 0) return null;
     try {
       const st = decodeStripe(rec.body);
@@ -1912,7 +1961,7 @@ export class Storage {
       if (await stripeValid(st, await this.signers(owner))) return st;
       // signed by a device this service has not heard of yet: the box's
       // account may be newer
-      const a = await this.ask(box, OP.get, `${this.space(owner)}account`);
+      const a = await this.ask(box, OP.get, `${this.space(owner)}account`, 0, 0, disk);
       if (a.status === 0) await this.takeAccount(hex(a.body));
       return (await stripeValid(st, await this.signers(owner))) ? st : null;
     } catch {
@@ -1920,9 +1969,9 @@ export class Storage {
     }
   }
 
-  async spot(box, name, st, piece, pick) {
+  async spot(box, name, st, piece, pick, disk = 0) {
     const leaf = pick(blocksIn(st));
-    const a = await this.ask(box, OP.spot, name, piece, leaf);
+    const a = await this.ask(box, OP.spot, name, piece, leaf, disk);
     if (a.status === 1) return null;
     return a.status === 0 && checkSpot(st, piece, leaf, a.body);
   }
@@ -1936,15 +1985,16 @@ export class Storage {
     const owner = key.slice(6, 6 + 64);
     const l = parseLease(key.slice(6 + 65));
     if (!l || !(await this.owners()).includes(owner)) return null;
-    const box = places.get(e.target);
+    // the box, and which of its disks the piece was rebuilt onto
+    const { key: box, disk } = places.get(e.target);
     const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
     // the owner has since kept the piece elsewhere: the box may have dropped
     // it, and its record with it
-    if (await this.movedAway(box, l, e, owner)) return null;
+    if (await this.movedAway(box, l, e, owner, disk)) return null;
     const name = `${this.space(owner)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    const st = await this.record(box, name, owner);
+    const st = await this.record(box, name, owner, disk);
     if (!st) return { box, ok: false, why };
-    const ok = (await this.spot(box, name, st, l.piece, pick)) === true;
+    const ok = (await this.spot(box, name, st, l.piece, pick, disk)) === true;
     return { box, ok, why: ok ? '' : why };
   }
 
@@ -1955,10 +2005,10 @@ export class Storage {
   // The challenged box chooses what it serves, so a record signed before the
   // rebuild, whatever the device's clock said, moves nothing; nor does one
   // claiming a generation this service never gave.
-  async movedAway(box, l, e, owner) {
+  async movedAway(box, l, e, owner, disk = 0) {
     if (!Number.isSafeInteger(e.gen)) return false;
     const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
-    const a = await this.ask(box, OP.get, `${this.space(owner)}keep/${stripe}`);
+    const a = await this.ask(box, OP.get, `${this.space(owner)}keep/${stripe}`, 0, 0, disk);
     if (a.status !== 0) return false;
     let kp;
     try {
@@ -1981,17 +2031,22 @@ export class Storage {
     // every owner the boxes serve is checked, one at random each time
     const owners = await this.owners();
     const owner = owners[pick(owners.length)];
-    const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`);
+    // one of the disks known to hold data, chosen here: one the box says is
+    // down or not there fails the check, never skips it
+    const disks = await this.disksHolding(box, known);
+    const disk = disks[pick(disks.length)];
+    const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`, 0, 0, disk);
+    if (disk !== 0 && list.status !== 0) return { box, ok: false, why: `disk ${disk}, which holds rebuilt pieces, did not answer` };
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;
     const name = names[pick(names.length)];
-    const st = await this.record(box, name, owner);
+    const st = await this.record(box, name, owner, disk);
     if (!st) return { box, ok: false, why: 'served a record the owner did not sign' };
     const short = hex(st.bundle).slice(0, 12);
     let held = 0;
     for (let piece = 0; piece < st.k + st.m; piece += 1) {
-      const ok = await this.spot(box, name, st, piece, pick);
+      const ok = await this.spot(box, name, st, piece, pick, disk);
       if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${short}` };
       if (ok) held += 1;
     }
@@ -2001,7 +2056,7 @@ export class Storage {
 
   async checkRound(count) {
     const known = await this.boxes();
-    const places = new Map(Object.entries(known).map(([key, b]) => [b.place, key]));
+    const places = diskPlaces(known);
     const pick = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
     const results = [];
     for (let i = 0; i < count; i += 1) {

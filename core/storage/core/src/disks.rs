@@ -45,6 +45,34 @@ pub fn box_of_place(bases: &[u64], id: u64) -> Option<(usize, u64)> {
     None
 }
 
+// Whether a place is among `taken`
+fn is_taken(taken: &[u64], id: u64) -> bool {
+    let mut i = 0;
+    while i < taken.len() {
+        if taken[i] == id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+// One more disk a box says it has, taken as a place only when its number is
+// 1..MAX_DISKS and its place is none already known (`taken`: every box's and
+// disk's place in use): a box cannot put one of its disks on another's place,
+// nor say one disk twice. The place, or None.
+pub fn admit_disk(taken: &[u64], base: u64, disk: u64) -> Option<u64> {
+    if disk == 0 || disk >= MAX_DISKS {
+        return None;
+    }
+    let id = disk_place(base, disk);
+    if is_taken(taken, id) {
+        None
+    } else {
+        Some(id)
+    }
+}
+
 // One disk of a box as the box tells it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskSpace {

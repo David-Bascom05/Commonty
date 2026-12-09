@@ -209,6 +209,10 @@ pub struct Client {
     local: Option<Key>,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
+    // a box's other disks, each a place of its own beside the box's
+    // (commonty_storage_core::disks): its place and the box's. Asked of the
+    // box each time the client connects, so never kept in the catalog
+    disk_places: Vec<(u64, u64)>,
     parents: BTreeSet<VersionId>,
     headers: Mutex<HashMap<Hash, Arc<Header>>>,
     // fixed time for tests and the simulation; otherwise the clock
@@ -622,6 +626,7 @@ impl Client {
             local: None,
             cat,
             stores: HashMap::new(),
+            disk_places: Vec::new(),
             parents: BTreeSet::new(),
             headers: Mutex::new(HashMap::new()),
             clock: None,
@@ -1951,6 +1956,30 @@ impl Client {
         self.register(place, &format!("mem:{place}"), region, home, name, store);
     }
 
+    /// One more disk of a box already attached: a place of its own, in the
+    /// same region, home and box. Disk 0 is the box's own place
+    pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64> {
+        if !self.cat.boxes.iter().any(|b| b.place == base) {
+            return None;
+        }
+        // never a place another box or disk is, nor one disk twice: a box
+        // cannot take over another's place by the numbers it says
+        let taken: Vec<u64> = self
+            .cat
+            .boxes
+            .iter()
+            .map(|b| b.place)
+            .chain(self.disk_places.iter().map(|(p, _)| *p))
+            .collect();
+        let place = commonty_storage_core::disks::admit_disk(&taken, base, disk)?;
+        self.disk_places.push((place, base));
+        if !self.account.links.is_empty() && store.get(ACCOUNT).is_err() {
+            let _ = store.put(ACCOUNT, &self.account.encode());
+        }
+        self.stores.insert(place, store);
+        Some(place)
+    }
+
     fn register(
         &mut self,
         place: u64,
@@ -2086,18 +2115,26 @@ impl Client {
     // the places, and each one's total bytes (0 when its box does not say)
     fn places_and_totals(&self) -> (Vec<Place>, Vec<u64>) {
         let located = self.located();
-        self.cat
+        // each box's place, then its other disks' as the box's
+        let all: Vec<(u64, &BoxRec)> = self
+            .cat
             .boxes
-            .par_iter()
-            .map(|b| {
-                let space = self.stores.get(&b.place).map(|s| s.space());
+            .iter()
+            .map(|b| (b.place, b))
+            .chain(self.disk_places.iter().filter_map(|(p, base)| {
+                self.cat.boxes.iter().find(|b| b.place == *base).map(|b| (*p, b))
+            }))
+            .collect();
+        all.par_iter()
+            .map(|&(id, b)| {
+                let space = self.stores.get(&id).map(|s| s.space());
                 let (region, home) = &located[&b.place];
                 let (free, total) = match &space {
                     Some(Ok(ft)) => *ft,
                     _ => (0, 0),
                 };
                 let p = Place {
-                    id: b.place,
+                    id,
                     region: hash64(region),
                     home: hash64(&format!("{region}\n{home}")),
                     box_id: hash64(&format!("{region}\n{home}\n{}", b.name)),
