@@ -176,11 +176,24 @@ impl Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "session" | "summary" | "month" | "details" | "albums") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
                 "session" => Ok(json!({ "token": opened(self)?.token })),
+                // the timeline's first screen in one call: token, months and
+                // the newest month's photos
+                "open" => {
+                    let v = view(action)?;
+                    let months = lib.summary(v, shown);
+                    let first = months.first().map(|m| {
+                        let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
+                        lib.prefetch(&b, size, m.month);
+                        json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(entry).collect::<Vec<_>>() })
+                    });
+                    Ok(json!({ "token": opened(self)?.token,
+                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first }))
+                }
                 "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
