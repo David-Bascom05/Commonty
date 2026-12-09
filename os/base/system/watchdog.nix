@@ -22,22 +22,32 @@ let
     "iTCO_wdt"
   ];
   feed = 30;
+  # the first that finds its timer; one is all systemd feeds. A driver that
+  # found none goes again. The kernel's software one where there is none
+  arm = ''
+    for m in ${toString hardware}; do
+      [ -e /sys/class/watchdog/watchdog0 ] && break
+      modprobe -q "$m" || continue
+      [ -e /sys/class/watchdog/watchdog0 ] || modprobe -qr "$m" || true
+    done
+    if ! [ -e /sys/class/watchdog/watchdog0 ]; then
+      echo "no hardware watchdog: the kernel's software one stands in"
+      modprobe softdog
+    fi
+  '';
   watchdog = pkgs.writeShellApplication {
     name = "commonty-watchdog";
     runtimeInputs = [
       pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnugrep
+      pkgs.gnused
       pkgs.kmod
       config.systemd.package
     ];
     text = ''
-      # the first that finds its timer; one is all systemd feeds
-      for m in ${toString hardware}; do
-        [ -e /sys/class/watchdog/watchdog0 ] || modprobe -q "$m" || true
-      done
-      if ! [ -e /sys/class/watchdog/watchdog0 ]; then
-        echo "no hardware watchdog: the kernel's software one stands in"
-        modprobe softdog
-      fi
+      # armed in the early boot already, where the box has one
+      ${arm}
       # systemd opened no device if none was there when it started
       busctl set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 \
         org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t ${toString (feed * 1000000)}
@@ -54,6 +64,19 @@ let
           [ -e "$s" ] && [ $(($(cat "$s") & 0x20)) != 0 ] && why=watchdog
         done
         if [ "$why" = clean ] && [ -n "$before" ] && [ "$before" != clean ]; then why=unclean; fi
+        # a kernel that crashed left its log in the firmware, in parts, kept by
+        # systemd-pstore: put together in time order, with a line saying what
+        crash=
+        if [ "$why" != clean ] && [ -e "$dir/running" ]; then
+          crash=$(find /var/lib/systemd/pstore -name dmesg.txt -newer "$dir/running" 2>/dev/null)
+        fi
+        if [ -n "$crash" ]; then
+          why=crashed
+          # shellcheck disable=SC2086
+          cat $crash | grep -a '^<[0-9]*>\[' | sort -t '[' -k 2 -n -u >"$dir/crash.log"
+          grep -aE 'BUG:|Oops:|Kernel panic|RIP:|Comm:' "$dir/crash.log" | sed 's/^<[0-9]*>\[ *[0-9.]*\] //' |
+            head -n 4 | tr '\n' ' ' | cut -c1-400 >"$dir/crash"
+        fi
         echo "$why $(date +%s) $boot" >"$dir/last.new"
         mv "$dir/last.new" "$dir/last"
         echo "last boot ended: $why"
@@ -64,11 +87,56 @@ let
 in
 {
   systemd.settings.Manager = {
+    # systemd itself crashing restarts the box rather than freeze it
+    CrashAction = "reboot";
     RuntimeWatchdogSec = "${toString feed}s";
     # a shutdown or restart that hangs is forced after this
     RebootWatchdogSec = "10min";
   };
   boot.blacklistedKernelModules = hardware;
+
+  # From the early boot on: a hang before the disks open, or one in opening
+  # them, restarts the box too, and a release on trial uses up a try. systemd
+  # opens the device once there is one; waiting to unlock still feeds it
+  boot.initrd.availableKernelModules = hardware ++ [ "softdog" ];
+  # a kernel that crashes or locks up restarts too, rather than limp on with a
+  # dead thread (a ZFS one leaves the pool hung), and keeps its log in the
+  # firmware's memory for the next boot to read (pstore)
+  boot.kernelParams = [
+    "panic=30"
+    "oops=panic"
+    "softlockup_panic=1"
+    "nmi_watchdog=panic"
+    # the early boot's journal, below, unthrottled
+    "printk.devkmsg=on"
+  ];
+  # the early boot's journal there too, from notices up (it never reaches the
+  # disk): all of it swamped a serial console, and a panic never got as far as
+  # restarting in the VM tests
+  boot.initrd.systemd.contents."/etc/systemd/journald.conf.d/kmsg.conf".text = ''
+    [Journal]
+    ForwardToKMsg=yes
+    MaxLevelKMsg=notice
+  '';
+  boot.initrd.systemd.settings.Manager = {
+    CrashAction = "reboot";
+    RuntimeWatchdogSec = "${toString feed}s";
+  };
+  # as early as can be: opened and let go without the word that stops it, the
+  # timer runs on its own until systemd finds the device seconds later
+  boot.initrd.systemd.services.commonty-watchdog = {
+    description = "Arm the watchdog";
+    wantedBy = [ "sysinit.target" ];
+    before = [
+      "sysinit.target"
+      "systemd-modules-load.service"
+    ];
+    unitConfig.DefaultDependencies = false;
+    serviceConfig.Type = "oneshot";
+    script = arm + ''
+      : >/dev/watchdog0 || true
+    '';
+  };
 
   systemd.services.commonty-watchdog = {
     description = "The watchdog, and why the last boot ended";
@@ -77,6 +145,7 @@ in
       "local-fs.target"
       "systemd-udev-trigger.service"
       "systemd-modules-load.service"
+      "systemd-pstore.service"
     ];
     serviceConfig = {
       Type = "oneshot";
