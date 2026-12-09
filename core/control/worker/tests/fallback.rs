@@ -101,13 +101,47 @@ fn only_pins_seen_active_in_the_last_day_and_with_good_origins() {
 }
 
 #[test]
-fn the_snapshot_is_written_only_when_it_changed_or_an_hour_on() {
+fn the_snapshot_is_written_only_when_its_content_changed_at_most_once_a_minute() {
     let now = 1_800_000_000;
     let (mut e, _) = world(now);
     let a = Snapshot::of(&e, now);
     assert!(a.worth_writing(None));
-    assert!(!Snapshot::of(&e, now + 60).worth_writing(Some(&a)));
-    assert!(Snapshot::of(&e, now + 3600).worth_writing(Some(&a)));
+    // boxes reporting move their times, not the content: nothing to write
+    for n in e.state.nodes.values_mut() {
+        n.seen = now + 3000;
+    }
+    assert!(!Snapshot::of(&e, now + 3000).worth_writing(Some(&a)));
+    // unchanged for twelve hours: once again, to keep the pins' times fresh
+    assert!(Snapshot::of(&e, now + 12 * 3600).worth_writing(Some(&a)));
+    // a change: written, but never twice within a minute
     e.state.exclude(1, 1, 1, Lifecycle::Revoked).unwrap();
+    assert!(!Snapshot::of(&e, now + 30).worth_writing(Some(&a)));
     assert!(Snapshot::of(&e, now + 60).worth_writing(Some(&a)));
+}
+
+// The budget (KV writes are 1,000 a day): a steady fleet, its boxes
+// reporting every two minutes and the alarm every ten, writes nothing in an
+// hour; also after the object restarts and reads back what KV holds.
+#[test]
+fn a_steady_fleet_writes_no_snapshot_in_an_hour() {
+    let now = 1_800_000_000;
+    let (mut e, _) = world(now);
+    let mut kept = Snapshot::of(&e, now);
+    let mut writes = 0;
+    for step in 1..=(3600 / 120) {
+        let t = now + step * 120;
+        for n in e.state.nodes.values_mut() {
+            n.seen = t;
+        }
+        if step % 5 == 0 {
+            // a restart: the kept copy is what KV gave back
+            kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+            let s = Snapshot::of(&e, t);
+            if s.worth_writing(Some(&kept)) {
+                writes += 1;
+                kept = s;
+            }
+        }
+    }
+    assert_eq!(writes, 0);
 }

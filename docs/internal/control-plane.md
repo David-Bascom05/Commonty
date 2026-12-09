@@ -275,11 +275,16 @@ the controller; routing never grants anything.
 Past that, with the Durable Object still away (or before the Worker ever
 reached it), the Worker routes from the snapshot the Durable Object keeps in
 the Worker's own KV (`ROUTES`, key `routes-snapshot`, `fallback.rs`; written
-by the alarm when it changes, else hourly, so a few writes a day): the
+by the alarm only when its content changes (services, boxes out, which
+boxes were seen Active: not their times), never twice within a minute, and
+once in twelve hours unchanged to keep the times fresh; a restarted object
+reads KV back rather than writing; KV allows 1,000 writes a day, and on
+2026-12-09 a write on every wake spent ~300 a day): the
 public services (never a job's or owner-hardware service) and their real
 readiness contracts, when each box was last seen Active, and every box
 excluded, removed, banned or departed. It uses only boxes the deploy pinned,
-never one in the excluded set, only ones seen Active in the last 24 hours,
+never one in the excluded set, only ones seen Active in the last 24 hours
+(by the snapshot's times, at most twelve hours old with the object up),
 with origins checked as `Deployment::pin` checks them, each probed at the
 service's readiness path before use; with no such box, or no snapshot, the
 site answers 503. A box removed while the Durable Object is away stays

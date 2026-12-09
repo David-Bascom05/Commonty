@@ -1319,7 +1319,16 @@ impl DurableObject for Controller {
         engine.reconcile(now).map_err(fault)?;
         // what the Worker routes public sites by when this object is away
         let snapshot = crate::fallback::Snapshot::of(&engine, now);
-        let kept = self.snapshot.borrow().clone();
+        let mut kept = self.snapshot.borrow().clone();
+        if kept.is_none() {
+            // a new isolate: what KV holds, read (cheap), not written again
+            if let Ok(kv) = self.env.kv("ROUTES") {
+                if let Ok(Some(text)) = kv.get(crate::fallback::KEY).text().await {
+                    kept = serde_json::from_str(&text).ok();
+                    *self.snapshot.borrow_mut() = kept.clone();
+                }
+            }
+        }
         if snapshot.worth_writing(kept.as_ref()) {
             if let Ok(kv) = self.env.kv("ROUTES") {
                 // as a JSON string: a value handed over as it is goes through

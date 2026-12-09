@@ -19,8 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const KEY: &str = "routes-snapshot";
 /// How recently a pin must have been seen Active to be used
 pub const ACTIVE_SECONDS: u64 = 24 * 60 * 60;
-/// How often an unchanged snapshot is written again (KV writes are few)
-pub const REWRITE_SECONDS: u64 = 60 * 60;
+/// How often an unchanged snapshot is written again, to keep its pins'
+/// times inside the day they are used for (KV writes are 1,000 a day)
+pub const REWRITE_SECONDS: u64 = 12 * 60 * 60;
+/// The least time between two writes, however often it changes
+pub const GAP_SECONDS: u64 = 60;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Snapshot {
@@ -58,14 +61,22 @@ impl Snapshot {
         excluded.extend(engine.fleet.boxes.iter().filter(|(k, _)| !engine.fleet.participating(k)).map(|(k, _)| k.clone()));
         Snapshot { at: now, services, active, excluded }
     }
-    /// Worth writing: changed, or not written for an hour
+    /// What routing depends on: the public services, the boxes out, and
+    /// which boxes were seen Active (not when: that moves every report)
+    pub fn content(&self) -> [u8; 32] {
+        use sha2::Digest;
+        let keys: Vec<&String> = self.active.keys().collect();
+        let bytes = serde_json::to_vec(&(&self.services, &self.excluded, keys)).unwrap_or_default();
+        sha2::Sha256::digest(&bytes).into()
+    }
+    /// Worth writing: its content changed and the last write is a minute
+    /// old, or nothing changed for twelve hours (the pins' times)
     pub fn worth_writing(&self, kept: Option<&Snapshot>) -> bool {
         match kept {
             None => true,
             Some(k) => {
-                k.services != self.services
-                    || k.excluded != self.excluded
-                    || k.active.keys().ne(self.active.keys())
+                let changed = k.content() != self.content();
+                (changed && self.at >= k.at.saturating_add(GAP_SECONDS))
                     || self.at >= k.at.saturating_add(REWRITE_SECONDS)
             }
         }
