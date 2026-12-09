@@ -123,7 +123,8 @@ in
           FROM = "alerts@example.org";
           MAILBOX = "/tmp/mailbox";
           SILENCE = "45";
-          SETTLE = "40";
+          WAVE = "40";
+          ASK = "10";
           # every question reads the boxes afresh, as the test steps expect
           VIEW_KEPT = "0";
         };

@@ -3,7 +3,6 @@
 use crate::install::check_name;
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release, System};
-use commonty::FLEET;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,7 +52,7 @@ pub struct Approve {
     #[arg(long)]
     pub yes: bool,
     /// For an urgent fix: every box takes it at once, without waiting for
-    /// the boxes before it
+    /// the waves before it
     #[arg(long)]
     pub urgent: bool,
 }
@@ -143,7 +142,7 @@ pub fn approve(args: &Approve) -> Result<()> {
         rev: build.rev.clone(),
         created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         boxes: build.boxes.clone(),
-        order: order(&args.repo, build.boxes.keys()),
+        order: order(build.boxes.keys()),
         urgent: args.urgent,
         rollback: None,
     };
@@ -161,7 +160,10 @@ pub fn approve(args: &Approve) -> Result<()> {
     if release.urgent {
         println!("URGENT: every box takes it at once.");
     } else {
-        println!("in this order: {}", release.order.join(", "));
+        println!(
+            "first wave, at once: {}; then a tenth of the other boxes and everyone, a day apart",
+            release.order.join(", ")
+        );
     }
     if !args.yes {
         print!("Type the release's version to sign it: ");
@@ -175,22 +177,13 @@ pub fn approve(args: &Approve) -> Result<()> {
     sign(&args.out, &args.key, &release)
 }
 
-/// The boxes, least important first: by the `importance` in each box's facts
-/// (fleet/boxes/<name>.json; 0 where it says none), then by name
-pub fn order<'a>(repo: &Path, names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
-    let importance = |name: &str| -> i64 {
-        fs::read(repo.join(FLEET).join("boxes").join(format!("{name}.json")))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|facts| facts["importance"].as_i64())
-            .unwrap_or(0)
-    };
-    let mut out: Vec<(i64, String)> = names
-        .into_iter()
-        .map(|n| (importance(n), n.clone()))
-        .collect();
+/// The release's first wave: every box it builds, by name. They take it
+/// together; the other boxes the alerts service knows follow in waves
+/// (docs/design/os.md, Updates in waves)
+pub fn order<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut out: Vec<String> = names.into_iter().cloned().collect();
     out.sort();
-    out.into_iter().map(|(_, n)| n).collect()
+    out
 }
 
 fn show_changes(repo: &Path, previous: Option<&Release>, release: &Release) {
@@ -293,24 +286,9 @@ mod tests {
     }
 
     #[test]
-    fn the_least_important_box_goes_first() {
-        let repo = std::env::temp_dir().join(format!("commonty-order-{}", std::process::id()));
-        fs::create_dir_all(repo.join(FLEET).join("boxes")).unwrap();
-        fs::write(
-            repo.join(FLEET).join("boxes/main.json"),
-            r#"{"importance": 10}"#,
-        )
-        .unwrap();
-        fs::write(
-            repo.join(FLEET).join("boxes/spare.json"),
-            r#"{"importance": -1}"#,
-        )
-        .unwrap();
-        fs::write(repo.join(FLEET).join("boxes/b.json"), "{}").unwrap();
-        let names: Vec<String> = ["main", "b", "a", "spare"].map(String::from).to_vec();
-        // a box with no facts here counts as 0, as does one that says nothing
-        assert_eq!(order(&repo, &names), ["spare", "a", "b", "main"]);
-        let _ = fs::remove_dir_all(&repo);
+    fn the_first_wave_is_every_box_built() {
+        let names: Vec<String> = ["main", "b", "a"].map(String::from).to_vec();
+        assert_eq!(order(&names), ["a", "b", "main"]);
     }
 
     #[test]

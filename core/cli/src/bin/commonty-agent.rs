@@ -55,9 +55,9 @@ struct Cli {
     /// opened again
     #[arg(long)]
     before_restart: Option<String>,
-    /// How to ask the alerts service whether the boxes before this one in a
-    /// release's order are healthy on it: a command given the signed release
-    /// and its signature (os/base/updates/ask.sh). Unset: no box waits
+    /// How to ask the alerts service whether this box's wave of a release's
+    /// rollout has started: a command given the signed release and its
+    /// signature (os/base/updates/ask.sh). Unset: no box waits
     #[arg(long)]
     rollout: Option<String>,
     /// Do not restart to prove a release that was switched to boots (tests)
@@ -170,10 +170,6 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         state.save(&cli.state)?;
         return Ok(Taken::Nothing);
     }
-    if release.rollback.is_none() && !may_start(cli, &release) {
-        return Ok(Taken::Nothing);
-    }
-
     println!("release {}: downloading", release.counter);
     fetch(cli, system, &place)?;
     // A rollback boots the selected system immediately, even if the kernel
@@ -182,6 +178,11 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         || update::needs_restart(Path::new("/run/booted-system"), Path::new(&system.system))?;
     if restart && release.rollback.is_none() && !may_restart(cli)? {
         println!("release {} waits for the restart window", release.counter);
+        return Ok(Taken::Nothing);
+    }
+    // asked last, when nothing else holds it: a box waiting for its window
+    // does not ask all day
+    if release.rollback.is_none() && !may_start(cli, &release) {
         return Ok(Taken::Nothing);
     }
     let before = health::Before {
@@ -261,33 +262,49 @@ fn keep(cli: &Cli, state: &mut State, trial: &Trial) {
     }
 }
 
-/// Whether the boxes before this one in the release's order are healthy on
-/// it, or skipped. If that cannot be read, it waits
+/// Whether this box's wave of the release's rollout has started, and the
+/// rollout is not paused. If that cannot be read, it waits. Told to wait until
+/// a time, it does not ask again before then, unless the admin asked for the
+/// update now
 fn may_start(cli: &Cli, release: &Release) -> bool {
-    // Even the first box asks: a failure later in the order can have paused
-    // the entire rollout. Old manifests without an order keep their behavior.
-    let Some(asker) = cli
-        .rollout
-        .as_deref()
-        .filter(|_| release.order.contains(&cli.name))
-    else {
+    // Even the first wave asks: a failure anywhere can have paused the
+    // entire rollout. Old manifests without a first wave keep their behavior.
+    let Some(asker) = cli.rollout.as_deref().filter(|_| !release.order.is_empty()) else {
         return true;
     };
+    let waiting = cli.state.join("rollout-wait.json");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if !cli.now {
+        if let Some(wait) = rollout::Wait::load(&waiting, release.counter, now) {
+            println!(
+                "release {} waits: {} (asking again in {} minutes)",
+                release.counter,
+                wait.why,
+                (wait.after - now).div_ceil(60)
+            );
+            return false;
+        }
+    }
     let (file, signature) = newest_files(cli);
     match rollout::ask(asker, &file, &signature) {
-        Ok(answer) if answer.go => {
-            if !answer.why.is_empty() {
-                println!("release {}: {}", release.counter, answer.why);
-            }
-            true
-        }
         Ok(answer) => {
-            println!("release {} waits: {}", release.counter, answer.why);
-            false
+            if let Err(why) = rollout::Wait::save(&waiting, release.counter, &answer, now) {
+                println!("cannot keep the rollout's answer ({why:#})");
+            }
+            if answer.go {
+                if !answer.why.is_empty() {
+                    println!("release {}: {}", release.counter, answer.why);
+                }
+            } else {
+                println!("release {} waits: {}", release.counter, answer.why);
+            }
+            answer.go
         }
         Err(why) => {
             println!(
-                "release {} waits: cannot tell how the boxes before this one are ({why:#})",
+                "release {} waits: cannot tell how its rollout is ({why:#})",
                 release.counter
             );
             false

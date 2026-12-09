@@ -28,10 +28,11 @@ on an ordinary machine:
   cache has, taken by a box.
 - One command from a booted installer to a box that has restarted by itself and
   is committed, finding the machine by its stick's ticket.
-- Releases taken in order through the alerts service's own code: waiting for
-  the box before, skipping one that was offline, stopping for one that went
-  silent, urgent releases, and restarting once to prove a switched release
-  boots (`rollout`).
+- Releases taken in waves through the alerts service's own code: the tenth
+  waiting a day for the first wave, an offline and a not-yet-updated box
+  holding nobody back, a box that fell back pausing everyone until resumed,
+  urgent releases, and restarting once to prove a switched release boots
+  (`rollout`).
 - Mail for a unit that keeps restarting and for a box waiting at boot to
   unlock (`alerts`).
 - A runaway service killed by systemd-oomd under real memory pressure while

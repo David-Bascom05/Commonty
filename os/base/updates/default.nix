@@ -53,7 +53,7 @@ let
       ++ lib.optional (cfg.window != null) "--window=${cfg.window}"
       # never restart into disks that could not be opened again
       ++ lib.optional config.commonty.unlock.enable "--before-restart=systemctl start commonty-enrol.service"
-      # the boxes before this one in a release's order, as the alerts service has them
+      # whether this box's wave of a release has started, as the alerts service has it
       # one user of the TPM at a time (os/base/alerts)
       ++ lib.optional (
         fleet.alertsUrl != null && config.commonty.unlock.enable

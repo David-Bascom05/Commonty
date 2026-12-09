@@ -874,6 +874,22 @@ a hostile server that rewrites local state or ignores an order; admin-owned
 servers have no special trust, and external participation fencing is not proved
 by these local update invariants.
 
+## Rollout waves (`Fleet/Waves.lean`; os.md, Updates in waves)
+
+The alerts Worker lets a wave follow the one before when nine in ten of its weighed boxes
+(reachable, and on or trying the release) have been healthy on it for a day, and some box
+has proven the release in this wave or one before (`advances`, `waveAdvances` in
+`workers/alerts/worker.js`). A box that is offline or has not taken the release is not
+weighed, wherever it is in the wave, so it never holds the wave back
+(`unreachable_never_blocks`, `not_updated_never_blocks`; any number of them,
+`only_weighed_decide`); elapsed time with nothing settled is never success
+(`no_evidence_no_advance`). A rollout pauses only on a box seen to fall back or to come
+back with something newly wrong (`pauses_only_on_failure`, `never_paused_without_failure`;
+`observedFailure` in the Worker): silence never pauses it, and a pause holds until an admin
+resumes (`pause_holds`). A box enrolled after the rollout began, and the first wave, go at
+once unless it is paused (`new_box_goes`). The model is of the decisions; the reports,
+their signatures, storage and the day's timing are the adapter's.
+
 ## Photos: dedup never loses an original (`Photos/Dedup.lean`; photos.md, Duplicates)
 
 A library's entries each point at a stored original. Sharing stored bytes with a new upload

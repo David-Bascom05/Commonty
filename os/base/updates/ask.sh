@@ -1,5 +1,5 @@
 # Ask the alerts service whether this box may start a release yet (workers/alerts,
-# docs/design/os.md, Update order and reboots). The question carries the
+# docs/design/os.md, Updates in waves). The question carries the
 # release exactly as the admin signed it, and is signed with the box's TPM key
 # as reports are. Prints the answer; fails when there is none.
 #

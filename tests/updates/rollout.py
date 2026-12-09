@@ -1,8 +1,14 @@
-# The box is second in each release's order. Ahead of it is "first", a box
-# that is not a machine here: the test makes its reports, signed with its key
+# The box takes releases in waves through the alerts service's own code. Beside
+# it are boxes that are not machines here, whose reports the test makes, signed
+# with their keys: "first", which takes each release and stays healthy;
+# "offline", which never reports; and "broken", which keeps the old release and
+# then falls back from a new one.
 import time
 
 ALERTS = "http://127.0.0.1:8001"
+OTHERS = ["first", "offline", "broken"]
+# the wave's day (tests/updates/releases.nix)
+WAVE = 40
 worker.wait_for_unit("alerts.service")
 worker.wait_for_open_port(8001)
 
@@ -18,29 +24,43 @@ def report():
     box.succeed("systemctl start commonty-report.service")
 
 
-def first(kept, trial=None, booted=True):
-    """a report from first, keeping release `kept`"""
+def other(name, kept, trial=None, booted=True, failed=None):
+    """a report from one of the others, keeping release `kept`"""
     checks = [
         {"name": "disks", "ok": True, "detail": ""},
         {"name": "release", "ok": True, "detail": "", "kept": kept, "trial": trial,
-         "booted": booted, "bootId": "00000000-0000-0000-0000-000000000001", "failed": None},
+         "booted": booted, "bootId": "00000000-0000-0000-0000-000000000001", "failed": failed},
     ]
     text = json.dumps(checks, separators=(",", ":"))
     worker.succeed(
         "sleep 1.1",
         f"cd /tmp/af && printf '%s' {shlex.quote(text)} > report "
         "&& at=$(date +%s) "
-        "&& printf 'commonty report v1\\0first\\0%s\\0%s' $at $(sha256sum < report | cut -d' ' -f1) > message "
-        "&& sig=$(openssl dgst -sha256 -sign first.pem message | base64 -w0 | tr '+/' '-_' | tr -d '=') "
+        f"&& printf 'commonty report v1\\0{name}\\0%s\\0%s' $at $(sha256sum < report | cut -d' ' -f1) > message "
+        f"&& sig=$(openssl dgst -sha256 -sign {name}.pem message | base64 -w0 | tr '+/' '-_' | tr -d '=') "
         "&& jq -cn --arg sig $sig --argjson at $at --rawfile report report "
-        "'{box: \"first\", at: $at, sig: $sig, report: $report}' "
+        f"'{{box: \"{name}\", at: $at, sig: $sig, report: $report}}' "
         f"| curl -sf -H 'content-type: application/json' --data-binary @- {ALERTS}/api/report",
     )
 
 
+def first(kept, trial=None, booted=True):
+    other("first", kept, trial, booted)
+
+
+def first_wave(names):
+    """the admin signs the published release again, with this first wave"""
+    worker.succeed(
+        f"jq -c --argjson o {shlex.quote(json.dumps(names))} '.order = $o' /srv/release/release.json > /tmp/r.json",
+        "ssh-keygen -q -Y sign -n commonty-release -f /tmp/admin-key /tmp/r.json",
+        "mv /tmp/r.json /srv/release/release.json && mv /tmp/r.json.sig /srv/release/release.json.sig",
+    )
+
+
 def with_first(build):
-    """the release has a system for first too, which goes before the box"""
-    build["boxes"]["first"] = dict(build["boxes"]["box"])
+    """the release has a system for the others too"""
+    for name in OTHERS:
+        build["boxes"][name] = dict(build["boxes"]["box"])
 
 
 def may(counter, order):
@@ -69,61 +89,78 @@ def may(counter, order):
     )
 
 
-with subtest("the alerts service watches the box and first"):
+with subtest("the alerts service watches the box and the others"):
     worker.succeed(
         f"install -m 600 {nix['adminKey']} /tmp/admin-key",
         "mkdir -p /tmp/af/fleet/boxes",
         f"echo '{{\"alertsUrl\": \"{ALERTS}\", \"adminKeys\": []}}' > /tmp/af/fleet/fleet.json",
-        "cd /tmp/af && openssl ecparam -name prime256v1 -genkey -noout -out first.pem "
-        "&& openssl pkey -in first.pem -pubout -outform DER | base64 -w0 > fleet/boxes/first.key",
     )
+    for name in OTHERS:
+        worker.succeed(
+            f"cd /tmp/af && openssl ecparam -name prime256v1 -genkey -noout -out {name}.pem "
+            f"&& openssl pkey -in {name}.pem -pubout -outform DER | base64 -w0 > fleet/boxes/{name}.key"
+        )
     key = laptop.succeed("cat /tmp/fleet/fleet/boxes/box.key").strip()
     worker.succeed(f"echo {shlex.quote(key)} > /tmp/af/fleet/boxes/box.key")
     worker.succeed("sleep 1.1", "commonty alerts publish --repo /tmp/af --key /tmp/admin-key")
-    # first is the least important box: it goes first
-    laptop.succeed("echo '{\"importance\": -1}' > /tmp/fleet/fleet/boxes/first.json")
     report()
     first(None)
+    other("broken", None)
 
-with subtest("the box waits until first has been healthy on the release a while"):
+with subtest("the box, in the tenth, waits a day for the first wave; offline and not updated boxes hold nobody"):
     n = publish("good", whole=with_first)
     signed = json.loads(laptop.succeed("cat /tmp/release/release.json"))
-    assert signed["order"] == ["first", "box"], signed
+    assert signed["order"] == sorted(["box", *OTHERS]), signed
+    # the first wave is the others; the box is the only other box: the tenth
+    first_wave(OTHERS)
+    began = time.time()
     assert update() == 0
-    said(f"release {n} waits: waiting for first")
+    said(f"release {n} waits: the tenth starts once the first wave has had a day on it")
     assert running() == installed
-    first(n, trial=n)
-    assert update() == 0 and running() == installed
-    first(n)
+    # told when, it does not ask again before then
     assert update() == 0
-    said(f"release {n} waits: waiting for first to stay healthy a while")
-    for _ in range(3):
-        time.sleep(15)
+    said("(asking again in 1 minutes)")
+    # first takes it and stays healthy; broken keeps the old one; offline is never heard
+    first(None, trial=n)
+    first(n)
+    other("broken", None)
+    while time.time() < began + WAVE + 20:
+        time.sleep(10)
         first(n)
+        other("broken", None)
     assert update() == 0
     assert running() == RELEASES["good"], running()
     assert state()["counter"] == n, state()
+    assert "rollout of" not in mail(), mail()
 
-with subtest("first starts a release and goes silent: the box waits, and it is mailed"):
+with subtest("a box that falls back pauses the rollout everywhere, and only that"):
     n = publish("flat", whole=with_first)
+    first_wave(OTHERS)
     first(n - 1, trial=n)
-    time.sleep(50)
+    other("broken", n - 1, trial=n)
+    other("broken", n - 1, failed=n)
+    # its first question begins the rollout, and finds broken's fallback
     assert update() == 0
-    said(f"release {n} waits: stopped at first: it went silent during the rollout")
+    said(f"release {n} waits: stopped at broken: it rolled it back; entire rollout paused")
+    worker.wait_until_succeeds(f"grep -q 'the rollout of 0.{n} stopped at broken' /tmp/mailbox")
+    assert "stopped at offline" not in mail(), mail()
     assert running() == RELEASES["good"]
-    worker.wait_until_succeeds(f"grep -q 'the rollout of 0.{n} stopped at first' /tmp/mailbox")
+    # resumed by an admin: the waves go on once first has been healthy a day on it
+    worker.succeed("sleep 1.1", f"commonty alerts resume-rollout --counter {n} --repo /tmp/af --key /tmp/admin-key")
+    first(n)
+    deadline = time.time() + WAVE + 180
+    while running() != RELEASES["flat"] and time.time() < deadline:
+        time.sleep(10)
+        first(n)
+        assert update() == 0
+    assert running() == RELEASES["flat"], running()
 
 with subtest("an urgent release goes to every box at once"):
-    n = publish("flat", whole=with_first, flags="--urgent")
+    n = publish("good", whole=with_first, flags="--urgent")
+    first_wave(OTHERS)
     assert update() == 0
-    assert running() == RELEASES["flat"], running()
-    assert state()["counter"] == n
-
-with subtest("first, silent since before a rollout began, is skipped"):
-    n = publish("good", whole=with_first)
-    assert update() == 0
-    said("skipped, offline before it began: first")
     assert running() == RELEASES["good"], running()
+    assert state()["counter"] == n
 
 with subtest("a release switched to is not healthy until the box has booted it"):
     # taken by an agent that does not prove booting; the next is not
@@ -133,8 +170,8 @@ with subtest("a release switched to is not healthy until the box has booted it")
     assert update() == 0 and running() == RELEASES["boot-proof-2"]
     assert state()["unbooted"]["trial"]["counter"] == n, state()
     report()
-    # a box after it in the order would wait for it
-    assert not may(n, ["box", "first"])["go"]
+    # a box in the wave after it would wait for it
+    assert not may(n, ["box"])["go"]
     # the next look restarts into it, and the boot proves it
     restart_into_release()
     settled()
@@ -143,12 +180,12 @@ with subtest("a release switched to is not healthy until the box has booted it")
     assert state()["unbooted"] is None and state()["counter"] == n, state()
     report()
     # healthy from the first report whose checks all pass, which after a
-    # restart can be a report or two later; then the settle time (SETTLE)
+    # restart can be a report or two later; then the wave's day (WAVE)
     deadline = time.time() + 240
     while True:
         time.sleep(15)
         report()
-        answer = may(n, ["box", "first"])
+        answer = may(n, ["box"])
         if answer == {"go": True, "why": ""} or time.time() > deadline:
             break
     assert answer == {"go": True, "why": ""}, answer

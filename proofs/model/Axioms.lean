@@ -427,6 +427,17 @@ import Photos
 #print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
 #print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
 
+#print axioms Fleet.Waves.unreachable_never_blocks
+#print axioms Fleet.Waves.not_updated_never_blocks
+#print axioms Fleet.Waves.only_weighed_decide
+#print axioms Fleet.Waves.no_evidence_no_advance
+#print axioms Fleet.Waves.proven_unweighed_wave_advances
+#print axioms Fleet.Waves.pauses_only_on_failure
+#print axioms Fleet.Waves.never_paused_without_failure
+#print axioms Fleet.Waves.failure_pauses
+#print axioms Fleet.Waves.pause_holds
+#print axioms Fleet.Waves.new_box_goes
+
 #print axioms Control.all_conserved
 #print axioms Control.all_or_none
 #print axioms Control.receipt_one_use
