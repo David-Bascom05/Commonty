@@ -10,3 +10,9 @@ rust-version.workspace = true
 
 [dev-dependencies]
 proptest = "1"
+
+# Aeneas translates these sources as written and the proofs pin them
+# (proofs/code/core-lean/SOURCE_HASHES): a newer clippy's style lint that
+# would rewrite proved code is allowed here, not by editing the code
+[lints.clippy]
+vec_init_then_push = "allow"
