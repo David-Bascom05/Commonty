@@ -1285,7 +1285,10 @@ impl DurableObject for Controller {
         let kept = self.snapshot.borrow().clone();
         if snapshot.worth_writing(kept.as_ref()) {
             if let Ok(kv) = self.env.kv("ROUTES") {
-                if let Ok(put) = kv.put(crate::fallback::KEY, &snapshot) {
+                // as a JSON string: a value handed over as it is goes through
+                // JavaScript, where a map with number keys is written as {}
+                let text = serde_json::to_string(&snapshot).map_err(fault)?;
+                if let Ok(put) = kv.put(crate::fallback::KEY, text) {
                     if put.execute().await.is_ok() {
                         *self.snapshot.borrow_mut() = Some(snapshot);
                     }
