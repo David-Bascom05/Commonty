@@ -48,10 +48,16 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
 
 - ZFS with its own encryption. Each pool has one encrypted root holding
   everything, and a check fails if anything sits outside it.
-- One pool for a single disk or for matching disks (mirror or RAIDZ).
-  A fast system disk plus other disks gives a system pool and a data pool.
-- Space is shared within a pool, with some reserved so a full pool cannot stop
-  services starting or an update installing.
+- No RAID inside a box: storage keeps its copies across disks and boxes. The
+  system disk is a pool of its own (`tank`); every other disk is a pool of its
+  own too (`data0`, `data1`, ...), encrypted the same way, opened after boot
+  and mounted at `/disks/<pool>`. Given more than one system disk, the first is
+  the system's and the rest are data disks.
+- A data disk that fails or is pulled out hurts only its own pool: the box
+  keeps running and boots without it, the report says which pool is missing,
+  and storage repairs its pieces elsewhere.
+- Space is shared within the system pool, with some reserved so a full pool
+  cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.
 - Compressed swap in memory, none on disk.
 - Encrypted copies sent off site are only trusted once restoring them has been

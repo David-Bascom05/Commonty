@@ -581,6 +581,15 @@ in
   access = vm "access" "access" { };
   secrets = vm "access" "secrets" { };
   install = vm "install" "install" { helpers = [ ./lib/installed.py ]; };
+  # several data disks, each a pool of its own; one pulled out
+  data-disks-2 = vm "disks" "data-disks-2" {
+    helpers = [ ./lib/installed.py ];
+    script = "data-disks";
+  };
+  data-disks-3 = vm "disks" "data-disks-3" {
+    helpers = [ ./lib/installed.py ];
+    script = "data-disks";
+  };
   inherit enrolled;
   # one command, from a booted stick to a proven box
   whole = vm "install" "whole" {
