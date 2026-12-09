@@ -153,6 +153,44 @@ window.__layoutCheck = () => {
     if (r.right > u.right + 1.5 || r.left < u.left - 1.5) out.add(`wider than its box: ${say(e)} in ${tag(up)}`);
   }
 
+  // a menu or pop-up past the window's sides
+  for (const e of document.body.querySelectorAll("*")) {
+    const p = css(e).position;
+    if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
+  }
+
+  // a missing part drawn as its JavaScript name
+  for (const it of items) {
+    if (it.node.nodeType === 3 && /^(null|undefined|NaN|\[object Object\])$/.test(it.node.data.trim())) out.add(`a stray word: ${say(it.node)}`);
+  }
+
+  // Settings: one section after another, with nothing between them, keeps
+  // the standard gap (--sect-gap), however the sections are grouped
+  const settings = document.querySelector(".settings");
+  if (settings && shown(settings)) {
+    const want = parseFloat(css(settings).getPropertyValue("--sect-gap"));
+    const sects = [...settings.querySelectorAll(".sect")].filter((e) => shown(e) && e.getBoundingClientRect().height);
+    for (let i = 0; i + 1 < sects.length; i++) {
+      const a = sects[i], b = sects[i + 1];
+      if (a.contains(b)) continue;
+      // anything with a size between the two in the page's order
+      const walk = document.createTreeWalker(settings, NodeFilter.SHOW_ELEMENT);
+      walk.currentNode = a;
+      let between = false;
+      for (let n = walk.nextNode(); n && n !== b; n = walk.nextNode()) {
+        if (a.contains(n) || n.contains(b)) continue;
+        if (shown(n) && n.getBoundingClientRect().height) { between = true; break; }
+      }
+      if (between) continue;
+      // side by side, as a pair of columns
+      if (b.getBoundingClientRect().top < a.getBoundingClientRect().bottom) continue;
+      const gap = b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+      if (Math.abs(gap - want) > 1) out.add(`sections ${Math.round(gap)}px apart, not ${want}: ${say(a.querySelector("h2") || a)} and ${say(b.querySelector("h2") || b)}`);
+    }
+  }
+
   // the page itself wider than the window
   const page = document.scrollingElement || document.documentElement;
   if (page.scrollWidth > vw + 1) out.add(`the page is ${page.scrollWidth} wide in a ${vw} window`);
@@ -162,29 +200,23 @@ window.__layoutCheck = () => {
   return [...out];
 };
 
-// After the window was set to `width`: once the page has that width and has
-// laid itself out again, looks (unless only settling back) and says so with
-// the name the walk waits for. What it finds is kept by size, with the steps
-// it was found on, for the walk's report.
+// Asked by the walk after it set the window to `width`: says "wait" until
+// the page has that width, else looks (when asked to) and says "done". What
+// it finds is kept by size, with the steps it was found on, for the report.
 window.__layoutAt = (step, size, width, look) => {
-  const t0 = Date.now();
-  const report = () => window.__TAURI__.core.invoke("set_setting", { name: "walk-step", value: `${step}@${size}` });
-  const ready = () => {
-    if (window.innerWidth !== width && Date.now() - t0 < 5000) return setTimeout(ready, 30);
-    setTimeout(() => {
-      if (look) {
-        let found;
-        try {
-          found = window.__layoutCheck();
-        } catch (e) {
-          found = [`the check failed: ${e}`];
-        }
-        if (window.innerWidth !== width) found.push(`the window is ${window.innerWidth} wide, not ${width}`);
-        const kept = (window.__layout ||= {});
-        for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
+  let said = "wait";
+  if (window.innerWidth === width) {
+    said = "done";
+    if (look) {
+      let found;
+      try {
+        found = window.__layoutCheck();
+      } catch (e) {
+        found = [`the check failed: ${e}`];
       }
-      report();
-    }, 120);
-  };
-  ready();
+      const kept = (window.__layout ||= {});
+      for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
+    }
+  }
+  window.__TAURI__.core.invoke("set_setting", { name: "walk-step", value: `${step}@${size}:${said}:${window.innerWidth}x${window.innerHeight}` });
 };

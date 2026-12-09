@@ -15,7 +15,7 @@ class Header extends Kit {
     const fire = (name, detail) => this.dispatchEvent(new CustomEvent(name, { detail }));
     const service = this.opt("service", "Commonty");
     const home = el("button", { type: "button", className: "home", ariaLabel: `${service}: go home`, onclick: () => fire("home") },
-      el("span", { className: "mark", ariaHidden: "true" }), icon("back", 22), el("span", { text: service }));
+      el("span", { className: "mark", ariaHidden: "true" }), icon("back", 22), el("span", { className: "name", text: service, title: service }));
     home.querySelector(".i-back").classList.add("back");
     const left = el("span", { className: "left" }, home);
     const pill = this.switcher(fire);
@@ -62,7 +62,7 @@ class Header extends Kit {
     const row = (s) => el("button", {
       type: "button", role: "menuitemradio", ariaChecked: String(s === at),
       onclick: () => { this.closeSpaces(); if (s !== at) fire("space", s.id); },
-    }, square(s), el("span", { className: "sname", text: s.title }), s === at ? icon("check", 16) : null);
+    }, square(s), el("span", { className: "sname", text: s.title, title: s.title }), s === at ? icon("check", 16) : null);
     const group = (title, list) => (list.length ? [el("span", { className: "group", text: title }), ...list.map(row)] : []);
     const own = sp.list.filter((s) => !s.id);
     const families = sp.list.filter((s) => s.id && s.kind === "family");
@@ -71,7 +71,7 @@ class Header extends Kit {
       ...own.map(row), ...group("Family", families), ...group("Organisations", orgs));
     this.spaceButton = el("button", { type: "button", className: "space", ariaHasPopup: "menu", ariaExpanded: "false", ariaLabel: `Space: ${at.title}`,
       onclick: () => (this.spaceMenu.hidden ? this.openSpaces() : this.closeSpaces()) },
-    square(at), el("span", { className: "sname", text: at.title }), icon("down", 14));
+    square(at), el("span", { className: "sname", text: at.title, title: at.title }), icon("down", 14));
     return el("span", { className: "pill" }, this.spaceButton, this.spaceMenu);
   }
   openSpaces() {
