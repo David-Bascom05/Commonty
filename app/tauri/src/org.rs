@@ -224,7 +224,7 @@ pub(crate) fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> V
         "sections": SERVICES.iter().map(|s| service_name(*s)).collect::<Vec<_>>(),
     });
     let list: Vec<Value> = std::iter::once(own)
-        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"] })))
+        .chain(orgs.iter().filter(|o| o["kind"] == "family").chain(orgs.iter().filter(|o| o["kind"] != "family")).map(|o| json!({ "id": o["id"], "name": o["name"], "kind": o["kind"], "title": o["title"], "sections": o["sections"], "manage": o["manage"] })))
         .collect();
     let current = current.filter(|c| orgs.iter().any(|o| o["id"] == *c));
     json!({ "current": current, "spaces": list })
@@ -347,6 +347,8 @@ pub(crate) fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) ->
         "can": {
             "add": manage_any,
             "teams": allows(a, me, &Where::Everything, Rung::Manage),
+            // the apps the organisation hides in its space (apps.rs)
+            "apps": allows(a, me, &Where::Everything, Rung::Manage),
             "configure": may(a, me, &Op::Configure(s)),
             "leave": may(a, me, &Op::Leave),
             "roles": ROLES.iter().filter(|r| may(a, me, &Op::Add(NEWCOMER, **r))).map(|r| role_name(*r)).collect::<Vec<_>>(),

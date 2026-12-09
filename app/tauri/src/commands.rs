@@ -17,11 +17,14 @@ pub fn status(device: State<'_, Device>) -> Status {
 
 #[tauri::command(async)]
 pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String> {
-    match space {
+    let mut things = match space {
         None => device.things(),
         Some(space) if space.is_empty() => device.personal_things(),
         Some(space) => device.shared_things(&space),
-    }
+    }?;
+    // an organisation's own settings (apps.rs) are not its files
+    things.retain(|t| !t.name.starts_with(commonty_app_core::apps::FOLDER));
+    Ok(things)
 }
 
 #[tauri::command(async)]
@@ -361,4 +364,12 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("openHidden") => device.photos_open_hidden(&pin),
         _ => device.photos(&action),
     }
+}
+
+/// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
+/// person and for an organisation's space
+#[tauri::command(async)]
+pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.apps(&action)
 }

@@ -48,3 +48,13 @@
 .flow .two > :first-child { flex: 1; min-width: 0; }
 .flow .two > :last-child { flex: 2; min-width: 0; }
 .developer c-row.program .meta { overflow-wrap: anywhere; }
+
+/* Apps: a switch a row; turning one off asks under it */
+.app-ask { display: flex; flex-direction: column; gap: 10px; padding: 4px 20px 18px 58px; font-size: 14px; }
+.app-ask p { margin: 0; max-width: 640px; }
+.app-ask .kept { font-weight: 600; }
+.app-ask .running { color: var(--ink-2); }
+.app-ask .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+@media (max-width: 720px) {
+  .app-ask { padding: 4px 16px 16px; }
+}

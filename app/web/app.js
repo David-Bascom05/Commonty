@@ -26,6 +26,7 @@ import * as git from "./screens/git/inapp.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
+import { screenOn, onApps, loadSpaceApps, settingsChanged } from "./apps.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -57,10 +58,14 @@ const screens = {
 
 let current = null;
 
-// show a screen; `params` are its own
+// show a screen; `params` are its own. An app turned off (Settings, Apps)
+// shows Home instead
 export function go(name, params = {}) {
-  const screen = screens[name];
+  let screen = screens[name];
   if (!screen) throw new Error(`no screen ${name}`);
+  if (screen.frame === "app" && !screenOn(screen.service)) {
+    [name, params, screen] = ["home", {}, screens.home];
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
@@ -84,6 +89,9 @@ export function go(name, params = {}) {
 
 export function here() { return current?.name; }
 
+// whether this build has a screen (an app's, for Home)
+export function hasScreen(name) { return Boolean(screens[name]); }
+
 // the header's space switcher: on every screen, once the person is in an
 // organisation (space.js; docs/design/app.md, Spaces)
 function spaceBar(screen) {
@@ -96,9 +104,17 @@ function spaceBar(screen) {
 // the spaces read: a screen that shows one space's things is drawn again in it
 const scoped = ["home", "search", "files", "file", "git"];
 onSpaces(() => {
+  loadSpaceApps(spaceList());
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);
   else header.update({ spaces: spaceBar(current.screen) });
+});
+
+// an app turned on or off, here or on another device: what shows it is drawn
+// again; a screen of one turned off goes Home
+onApps(() => {
+  if (current?.screen.frame !== "app") return;
+  if (["home", "search"].includes(current.name) || !screenOn(current.screen.service)) go(current.name, current.params);
 });
 
 // where the device's state says the person must be
@@ -120,7 +136,9 @@ function settle() {
 }
 
 export async function refresh() {
+  const before = status?.settings?.apps;
   status = await invoke("status");
+  settingsChanged(before, status.settings?.apps);
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();
@@ -280,7 +298,8 @@ window.addEventListener("keydown", (e) => {
 setInterval(async () => {
   const was = status?.unlocked;
   const now = await invoke("status");
-  if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline) await refresh();
+  if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})) await refresh();
 }, 15000);
 
 refresh().then(agentChanged).catch(fail);

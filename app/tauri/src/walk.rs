@@ -129,7 +129,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()) },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -142,6 +142,44 @@ fn status_now() -> Value {
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
         "developer": cfg!(desktop),
+        // the walk's account has Games too, with a server running
+        "apps": ["mail", "files", "photos", "git", "games"],
+    })
+}
+
+// Settings, Apps, made up: the account's choices, each organisation's, and
+// what still runs (a game server)
+type WalkApps = (Value, std::collections::BTreeMap<String, Value>, Vec<Value>);
+static APPS: Mutex<Option<WalkApps>> = Mutex::new(None);
+
+fn with_apps<T>(f: impl FnOnce(&mut WalkApps) -> T) -> T {
+    let mut a = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    f(a.get_or_insert_with(|| (json!({}), Default::default(), vec![json!({ "id": "g1", "name": "Valheim server" })])))
+}
+
+fn apps(action: &Value) -> Result<Value, String> {
+    let app = action["app"].as_str().unwrap_or_default().to_string();
+    if action["do"] != "read" && action["do"] != "space" && !commonty_app_core::apps::known(&app) {
+        return Err(format!("no app {app:?}"));
+    }
+    let choice = || json!({ "on": action["on"].as_bool() == Some(true), "at": now() });
+    with_apps(|a| match action["do"].as_str() {
+        Some("read") => Ok(json!({ "apps": a.0, "running": { "games": a.2 } })),
+        Some("set") => {
+            a.0[app.as_str()] = choice();
+            Ok(json!({ "apps": a.0 }))
+        }
+        Some("space") => Ok(json!({ "apps": a.1.get(action["space"].as_str().unwrap_or_default()).cloned().unwrap_or(json!({})) })),
+        Some("setSpace") => {
+            let space = a.1.entry(action["space"].as_str().unwrap_or_default().to_string()).or_insert(json!({}));
+            space[app.as_str()] = choice();
+            Ok(json!({ "apps": space }))
+        }
+        Some("stop") if app == "games" => {
+            a.2.clear();
+            Ok(json!({}))
+        }
+        _ => Err("not an apps action".into()),
     })
 }
 
@@ -302,6 +340,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
+        "apps" => apps(&args["action"]),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -891,6 +930,22 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
+        // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
+        // network is gone from Home within 100 ms, from search and from its
+        // own screen; a game server still running is asked about; an
+        // organisation hides Files in its space; all on again after
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 5 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In Family,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
+        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
+        s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files'"),
+        s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
+        s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
+        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Git' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsSpaceAsk", "__w.world({ netSlow: 0 }).then(() => { __w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=files] c-toggle button').click(), 400); })", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Files leaves Home and search in acme for everyone in it.' && [...document.querySelectorAll('.apps-tab .sect:first-child c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsSpaceOff", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); setTimeout(() => import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home')), 300)", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
+        s("AppsSpaceOn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => { __w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=files] c-toggle button').click(), 400); })", "=document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=files] c-toggle button')?.ariaChecked === 'true' && document.querySelector('#toast').textContent === 'Files is on in acme'"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -917,6 +972,8 @@ fn phone() -> Vec<Step> {
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
+        s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
     ]

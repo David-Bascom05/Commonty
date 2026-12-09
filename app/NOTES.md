@@ -498,3 +498,17 @@ is no Photos screen. Search looks everywhere, each result marked with its
 space, with a filter to one. The header's switcher is built
 (`kit/header.js`, `switcher`) and held off (`SWITCHER` in `app.js`) until
 its look is chosen.
+
+## Apps on and off
+
+- The account's choice (Settings, Apps) is `.commonty/apps` in its storage;
+  this device's copy is in `settings.json` beside the remembered space, in
+  the clear like it, so Home draws before anything is read. Files never
+  lists `.commonty/`.
+- An organisation's choice is `.commonty/apps` in its shared space. The app
+  offers the change only to someone with Manage on everything there and
+  checks it again before writing; the shared space itself lets any writer
+  of its files change the file, so another member's app could hide an app
+  there. It hides; it grants and takes away nothing.
+- Nothing runs on its own yet that turning an app off could stop: Games,
+  Computers and Sites report theirs once they are built.

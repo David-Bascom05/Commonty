@@ -32,6 +32,7 @@ pub const COMMANDS: &[&str] = &[
     "org",
     "agent",
     "photos",
+    "apps",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -84,6 +85,8 @@ pub struct Status {
     /// Developer settings is offered: a computer, whose terminal can use the
     /// app (docs/design/agent.md); phones have none
     pub developer: bool,
+    /// the apps this build has (apps::BUILT), for Settings, Apps
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

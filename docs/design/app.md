@@ -69,6 +69,31 @@ Decided 2026-12-05 (David).
 - Later: a view across spaces (notifications, recent activity), from the
   same menu.
 
+## Apps
+
+Decided 2026-12-08 (David): most people will not want every app.
+
+- Settings, Apps lists every app this build has (Mail, Files, Photos, Git,
+  and Games, Computers and Sites once they are built), each with its icon,
+  name, a line on what it is, and a switch. All are on to start with.
+- Off: the app leaves Home, search and its own screens (a link to one goes
+  Home), and its background work stops on the account's devices (Mail's
+  new-mail notifications and push address on phones; mail is still taken
+  in). Nothing is deleted: data, servers and sites are kept, and turning it
+  back on restores it as it was. The confirmation says exactly that, and
+  when something of the app is still running (a game server, a site) it
+  asks whether to stop it or leave it running.
+- The choice is the account's, not the device's: a file in the account's
+  own storage, sealed like any other, that every device syncs; each device
+  keeps a copy so Home draws at once, and the later choice per app wins
+  when two devices change it.
+- An organisation hides apps in its space the same way, by someone with
+  Manage on everything there: the same file in its shared space, offered to
+  them in Settings, Apps. Hiding is not access: grants decide who reaches
+  what, this only what shows.
+- Toggling is instant: Home is drawn from the choice at once and the app
+  saves it behind (the walk holds Home to 100 ms on a slow network).
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
@@ -164,6 +189,8 @@ Built (`app/NOTES.md` has where it differs from this page):
   data the app decoded), sent mail. Saving an attachment, attaching files
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.
+
+- Settings, Apps: apps on and off per account and per organisation space.
 
 Not yet:
 
