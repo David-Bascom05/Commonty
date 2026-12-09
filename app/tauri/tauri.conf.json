@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='; connect-src 'self' ipc: http://ipc.localhost https://storage.commonty.org; img-src 'self' data: photo: http://photo.localhost; object-src 'none'",
+      "csp": "default-src 'self'; script-src 'self' 'sha256-jrS9N+Jlaspn24CPqlBszmrhkkcly1ZSf1UUKrkQmWE='; connect-src 'self' ipc: http://ipc.localhost photo: http://photo.localhost https://storage.commonty.org; img-src 'self' data: photo: http://photo.localhost; media-src blob:; object-src 'none'",
       "freezePrototype": true,
       "pattern": {
         "use": "isolation",
@@ -32,12 +32,22 @@
           "dir": "../isolation"
         }
       },
-      "capabilities": ["main"]
+      "capabilities": [
+        "main"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "msi", "nsis", "dmg", "app"],
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage",
+      "msi",
+      "nsis",
+      "dmg",
+      "app"
+    ],
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
@@ -49,6 +59,55 @@
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-libav"
+        ],
+        "recommends": [
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-vaapi"
+        ],
+        "files": {
+          "/usr/share/doc/commonty/NOTICES.txt": "../web/licences/NOTICES.txt",
+          "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
+          "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
+          "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+        }
+      },
+      "rpm": {
+        "depends": [
+          "gstreamer1-plugins-base",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugin-libav"
+        ],
+        "recommends": [
+          "gstreamer1-plugins-bad-free",
+          "gstreamer1-vaapi",
+          "gstreamer1-plugin-openh264"
+        ],
+        "files": {
+          "/usr/share/doc/commonty/NOTICES.txt": "../web/licences/NOTICES.txt",
+          "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
+          "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
+          "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+        }
+      },
+      "appimage": {
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/doc/commonty/NOTICES.txt": "../web/licences/NOTICES.txt",
+          "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
+          "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
+          "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+        }
+      }
     }
   },
   "plugins": {

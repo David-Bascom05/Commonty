@@ -4,7 +4,8 @@
 //! it again against the original's hash.
 
 const MAGIC: &[u8; 4] = b"CPK1";
-const HEAD: usize = 4 + 1 + 8 + 32;
+/// The kept form's header: magic, codec, original length, hash.
+pub const HEAD: usize = 4 + 1 + 8 + 32;
 
 /// What a file is, from its first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

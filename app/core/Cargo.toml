@@ -27,5 +27,8 @@ ammonia = "4"
 # the message size the mail Worker and the sealed format take
 commonty-mail-core = { path = "../../core/mail/core" }
 proptest = "1"
+# the vendored scripts' pins (tests/config.rs)
+sha2 = "0.10"
+hex = "0.4"
 # test update keys, made in each test: the real key stays offline
 minisign = "0.7"

@@ -1,0 +1,17 @@
+mp4box.js 2.6.0 (GPAC, BSD-3-Clause, LICENSE beside this file), from
+https://registry.npmjs.org/mp4box/-/mp4box-2.6.0.tgz
+sha512-qsq+0GXcZfbrDpG6CrSsooha4R9+lMBnYGaaIjKgD/7dSddyERe9Q2FaGceXFvGfRLuAJkFrbI6MOZZInAVpGQ==
+
+Taken from dist/: mp4box.all.mjs as mp4box.js, styp-BbiO7KT1.mjs as
+boxes.js, rolldown-runtime-CNh9ExCG.mjs as runtime.js; imports renamed to
+match, source map comments dropped. Two changes, so the page audit holds
+over this copy too (app/core/src/audit.rs):
+- boxes.js: DataStream.save (a download through an anchor's attributes)
+  throws instead; Photos never calls it.
+- mp4box.js: the XML subtitle parser no longer builds a DOM document
+  (DOMParser); Photos never calls it.
+
+The files' sha256, checked by app/core/tests/config.rs:
+0c0530a6576fa1310ee16f43d8bda613af3460f7d8fc744e723e8e2412fdf512  boxes.js
+a99fe3663449bb00a70b8f0fe262789c0a395b25b5afe12e90f0e0403267a68f  mp4box.js
+be065d52a250755063b5b89dfa6786ad988b57ba020cb91c415afd1b15fdf635  runtime.js
