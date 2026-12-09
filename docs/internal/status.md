@@ -66,6 +66,10 @@ Deployed 2026-12-07:
   redeemed a grant yet: nothing sends jobs with `id-token: write` until the
   dispatcher exists.
 
+- From main at f5a291c5 (2026-12-09, organisations hide apps in their space):
+  the users Worker takes the `hide` change and keeps an organisation's
+  hidden apps in its snapshots (none for a snapshot from before). Every
+  binding and secret kept; the live wasm is the build's byte for byte.
 - From main at 2193457 (ownership records, bans with a download window):
   the users Worker (signed ban table at `/v1/policies`, `issued` in the names
   table), the mail Worker (bans checked from that table, no live permission
