@@ -53,6 +53,10 @@ const SWEEP = 60 * 60;
 const MOST_FETCHERS = 16;
 // a device is woken at most once a minute, and forgotten after five wakes failed running
 export const WAKE_EVERY = 60;
+// boxes watching one account's hold at once (Hold.watch)
+export const MOST_WATCHERS = 8;
+// a socket stands this long, then its box signs a new one
+export const WATCH_FOR = 24 * 60 * 60;
 export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
@@ -858,6 +862,7 @@ export class Hold {
     if (path === '/internal/receive') return this.receive(request);
     if (!account) return text(404, 'no such account');
     if (path === '/mail/deliver') return this.deliverSealed(request, account);
+    if (path === '/mail/watch') return this.watch(request, account);
     let body;
     try {
       body = await request.json();
@@ -875,9 +880,74 @@ export class Hold {
     if (msg.op === 'list') return json(await this.list());
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
-    if (msg.op === 'fetchers') return this.setFetchers(msg);
+    if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
     if (msg.op === 'push') return this.setPush(msg);
     return text(404, 'no such action');
+  }
+
+  // A box that fetches this account's mail keeps a socket here and is told
+  // "mail" when some comes, instead of asking every minute
+  // (docs/internal/cloudflare-budget.md). The socket hibernates: an idle one
+  // costs no Durable Object time, and the box's protocol pings are not billed.
+  async watch(request, account) {
+    if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
+    let signed;
+    try {
+      signed = JSON.parse(request.headers.get('x-commonty-signed') ?? '');
+    } catch {
+      return text(400, 'not a signed message');
+    }
+    const fetchers = (await this.storage.get('fetchers')) ?? [];
+    const [msg, refused] = await checkSigned(this.storage, signed, async (key, m) =>
+      m.account === account.id && (account.devices.includes(key) || fetchers.includes(key)));
+    if (refused) return refused;
+    if (msg.op !== 'watch') return text(400, 'signed for another action');
+    // one socket a key: a reconnect replaces the old one
+    for (const old of this.ctx.getWebSockets(msg.key)) old.close(1000, 'replaced');
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length >= MOST_WATCHERS) sockets[0].close(1000, 'too many');
+    const pair = new WebSocketPair();
+    // tagged with the key it was signed by, and when: what wakes it is checked against both
+    this.ctx.acceptWebSocket(pair[1], [msg.key, `at:${now()}`]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  // a watching socket's key and when it was opened
+  watcher(socket) {
+    const tags = this.ctx.getTags?.(socket) ?? [];
+    return { key: tags[0], at: Number(String(tags[1] ?? '').slice(3)) || 0 };
+  }
+
+  closeWatchers(gone) {
+    for (const socket of this.ctx.getWebSockets?.() ?? []) {
+      if (!gone(this.watcher(socket).key)) continue;
+      try {
+        socket.close(1000, 'no longer a fetcher');
+      } catch { /* closed */ }
+    }
+  }
+
+  // "mail" to each socket whose key is still the account's fetcher or
+  // device; a socket older than WATCH_FOR is closed (its box signs again)
+  async wakeBoxes(devices) {
+    const sockets = this.ctx.getWebSockets?.() ?? [];
+    if (!sockets.length) return;
+    const fetchers = (await this.storage.get('fetchers')) ?? [];
+    for (const socket of sockets) {
+      const { key, at } = this.watcher(socket);
+      try {
+        if (!(fetchers.includes(key) || (devices ?? []).includes(key)) || now() - at > WATCH_FOR) socket.close(1000, 'sign again');
+        else socket.send('mail');
+      } catch { /* gone: its box polls */ }
+    }
+  }
+
+  webSocketMessage() {}
+
+  webSocketClose(socket, code) {
+    try {
+      socket.close(code === 1005 ? 1000 : code, 'closed');
+    } catch { /* already closed */ }
   }
 
   // A device's push address, or null to stop: the device's own, kept by its key
@@ -1031,6 +1101,7 @@ export class Hold {
     meta.size = s.size;
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
+    await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
     await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices));
     return json({ id });
   }
@@ -1069,6 +1140,7 @@ export class Hold {
     await this.keep(`m:${id}`, {
       id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
     });
+    await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
     return json({ id });
   }
@@ -1102,14 +1174,17 @@ export class Hold {
     return json({ dropped: false, acks: m.acks.length });
   }
 
-  async setFetchers({ keys }) {
+  async setFetchers({ keys }, devices) {
     if (!Array.isArray(keys) || keys.length > MOST_FETCHERS || !keys.every((k) => HEX64.test(k))) return text(400, 'keys: up to 16 hex keys');
     await this.keep('fetchers', [...new Set(keys)]);
+    // a fetcher no longer named loses its socket at once
+    this.closeWatchers((key) => !keys.includes(key) && !(devices ?? []).includes(key));
     return json({ fetchers: keys.length });
   }
 
   async purge(terminal) {
     this.purged = true;
+    this.closeWatchers(() => true);
     await this.storage.put('terminal-purge', terminal);
     for (const key of (await this.storage.list({})).keys()) {
       if (key !== 'terminal-purge') await this.storage.delete(key);
@@ -1187,6 +1262,44 @@ export async function receive(message, env) {
   if (!answer.ok) throw new Error(`the hold refused: ${answer.status}`);
 }
 
+// a box's socket on an account's hold: signed as the hold's other requests,
+// in a header since an upgrade has no body
+async function watchHold(request, env) {
+  let account;
+  try {
+    account = JSON.parse(JSON.parse(request.headers.get('x-commonty-signed') ?? '{}').message).account;
+  } catch {
+    return text(400, 'not a signed message');
+  }
+  if (!HEX64.test(String(account))) return text(400, 'account: hex');
+  const a = await accountOf(env, account);
+  if (!a) return text(404, 'no such account');
+  if (!policyAllows(a.policy, 'read', now(), a.issued)) return text(403, 'mail operation refused');
+  const headers = new Headers(request.headers);
+  headers.set('x-account', JSON.stringify({ id: account, devices: a.devices }));
+  return hold(env, account).fetch(new Request(request.url, { headers }));
+}
+
+// The directory's word on an account, kept a little while per isolate, so a
+// box's or device's mail request costs one Durable Object request (its hold),
+// not two (docs/internal/cloudflare-budget.md). A ban or a new device reaches
+// the hold at most ACCOUNT_KEPT seconds later; the table it comes from is
+// itself up to TABLE_FRESH old.
+export const ACCOUNT_KEPT = 30;
+const MOST_ACCOUNTS = 1024;
+const accountCaches = new WeakMap();
+async function accountOf(env, account) {
+  const kept = accountCaches.get(env) ?? new Map();
+  accountCaches.set(env, kept);
+  const t = Date.now();
+  const hit = kept.get(account);
+  if (hit && t - hit.at < Number(env.ACCOUNT_KEPT ?? ACCOUNT_KEPT) * 1000) return hit.a;
+  const a = await (await directory(env).fetch(`https://mail/internal/account?account=${account}`)).json();
+  if (kept.size >= MOST_ACCOUNTS) kept.clear();
+  kept.set(account, { at: t, a });
+  return a;
+}
+
 const HOLD_OPS = ['list', 'get', 'ack', 'fetchers', 'push'];
 const DIRECTORY_OPS = ['lookup', 'aliases', 'alias-make', 'alias-switch'];
 
@@ -1199,6 +1312,7 @@ export default {
     try {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/mail/watch') return await watchHold(request, env);
     if (request.method !== 'POST') return text(405, 'POST only');
     if (path === '/directory/publish' || path === '/notice') return directory(env).fetch(request);
     const op = path.replace(/^\/mail\//, '');
@@ -1234,7 +1348,7 @@ export default {
         return text(400, 'not a signed message');
       }
       if (!HEX64.test(String(account))) return text(400, 'account: hex');
-      const a = await (await directory(env).fetch(`https://mail/internal/account?account=${account}`)).json();
+      const a = await accountOf(env, account);
       if (!a) return text(404, 'no such account');
       // Existing downloads and their fetcher/push setup stay available during
       // export. Acknowledgement can erase retained mail, so it needs write.

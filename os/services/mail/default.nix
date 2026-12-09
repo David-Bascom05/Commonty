@@ -41,8 +41,8 @@ in
     };
     every = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 60;
-      description = "Seconds between rounds.";
+      default = 7200;
+      description = "Seconds between rounds when the hold has not said there is mail: it wakes the box on a socket as mail comes (docs/internal/cloudflare-budget.md).";
     };
   };
 

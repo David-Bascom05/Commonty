@@ -284,3 +284,48 @@ pub fn round(
     }
     Ok(r)
 }
+
+// The hold's "mail" wake (workers/mail/worker.js, Hold.watch): a socket per
+// account, kept open, that says when to fetch instead of a round a minute
+// (docs/internal/cloudflare-budget.md). Each "mail" sends on `wake`; the
+// socket is pinged every PING seconds, which costs nothing at the Worker.
+// Returns when the socket ends; the caller waits and connects again.
+pub const PING: u64 = 50;
+pub fn watch(base: &str, key: &dyn KeySigner, account: &str, wake: &std::sync::mpsc::Sender<()>) -> Result<(), String> {
+    use tungstenite::{client::IntoClientRequest, Message};
+    let url = format!("{}/mail/watch", base.trim_end_matches('/'))
+        .replacen("https://", "wss://", 1)
+        .replacen("http://", "ws://", 1);
+    let mut request = url.into_client_request().map_err(|e| e.to_string())?;
+    let signed = signed(key, "watch", json!({ "account": account }))?;
+    request
+        .headers_mut()
+        .insert("x-commonty-signed", signed.parse().map_err(|_| "signed header")?);
+    let (mut socket, _) = tungstenite::connect(request).map_err(|e| e.to_string())?;
+    let timeout = Some(Duration::from_secs(PING));
+    match socket.get_mut() {
+        tungstenite::stream::MaybeTlsStream::Plain(s) => s.set_read_timeout(timeout),
+        tungstenite::stream::MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(timeout),
+        _ => return Err("unsupported transport".into()),
+    }
+    .map_err(|e| e.to_string())?;
+    // connected: whatever came while it was away is fetched now
+    let _ = wake.send(());
+    loop {
+        match socket.read() {
+            Ok(Message::Text(t)) if t.as_str() == "mail" => {
+                if wake.send(()).is_err() {
+                    return Ok(());
+                }
+            }
+            Ok(Message::Close(_)) => return Ok(()),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+            {
+                socket.send(Message::Ping(Vec::new().into())).map_err(|e| e.to_string())?;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
