@@ -1,0 +1,28 @@
+#!/bin/sh
+# The engine as GitHub runs a job's steps: as `runner` (sudo without a
+# password), not root. Run from the job's workspace by the executor; what
+# the engine reads and writes there becomes runner's first.
+set -eu
+# the executor's PATH has only its own tools: keep them for the steps, and
+# use Ubuntu's here
+nix=$PATH
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+engine=$1; shift
+root=$(dirname "$PWD")
+chmod 711 "$root"
+chown -R runner:runner "$PWD" "$root/artifacts"
+[ -e "$root/execution.yml" ] && chown runner:runner "$root/execution.yml"
+# HOME is runner's own, as on GitHub (tools such as setup-ruby's builds
+# expect /home/runner); the executor's git settings (the pinned actions'
+# redirects) go with it
+if [ -f "$HOME/.gitconfig" ]; then
+  install -o runner -g runner -m644 "$HOME/.gitconfig" /home/runner/.gitconfig
+fi
+HOME=/home/runner
+# GitHub's runner gives steps the image's /etc/environment (the tool cache,
+# JAVA_HOME_*, ANDROID_HOME, its PATH); the executor's tools stay reachable
+set -a
+. /etc/environment
+set +a
+PATH=$PATH:$nix
+exec runuser -p -u runner -- "$engine" "$@"

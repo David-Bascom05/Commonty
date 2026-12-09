@@ -34,6 +34,17 @@ pub struct Image {
     pub built: bool,
 }
 
+/// The full Ubuntu image's disk is 80 GiB (GitHub's tools take most of it);
+/// a job's disk must be at least that, and the executor gives a job's disk
+/// half of the job's scratch: so its jobs ask for this much.
+pub const UBUNTU_FULL_SCRATCH_GIB: u64 = 176;
+
+/// The scratch a job on `image` asks for: the default, or what the image's
+/// disk needs
+pub fn scratch_bytes(image: &Image, default: u64) -> u64 {
+    default.max(image.disk_gib << 30)
+}
+
 /// The built-in images. `built: false` are defined and placeable once a box
 /// carries them.
 pub fn builtin() -> Vec<Image> {
@@ -50,8 +61,10 @@ pub fn builtin() -> Vec<Image> {
     vec![
         i("nixos", Os::Linux, &["nixos", "nixos-latest", "self-hosted", "linux"], "core/ci/guest.nix", 8, false, false, true),
         i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 12, false, false, false),
-        i("ubuntu-slim", Os::Linux, &["ubuntu-slim", "ubuntu-latest", "ubuntu-24.04"], "core/ci/images/ubuntu.nix", 30, false, false, false),
-        i("ubuntu-full", Os::Linux, &["ubuntu-full", "ubuntu-24.04-full"], "core/ci/images/ubuntu.nix", 90, false, false, false),
+        i("ubuntu-slim", Os::Linux, &["ubuntu-slim"], "core/ci/images/ubuntu.nix", 30, false, false, false),
+        // GitHub's own ubuntu-24.04 build (core/ci/images/ubuntu-full): only
+        // boxes with the disk for it offer it (os/services/ci/images.nix)
+        i("ubuntu-full", Os::Linux, &["ubuntu-latest", "ubuntu-24.04", "ubuntu-full"], "core/ci/images/ubuntu-full", UBUNTU_FULL_SCRATCH_GIB, false, false, false),
         i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 40, false, false, false),
         i("android-device", Os::Android, &["android-device", "phone"], "", 0, false, true, false),
         i("windows-latest", Os::Windows, &["windows-latest", "windows-2025", "windows"], "core/ci/images/windows.nix", 80, true, false, false),
@@ -96,7 +109,12 @@ mod tests {
     #[test]
     fn labels_pick_images() {
         let all = builtin();
-        assert_eq!(pick(&all, &labels(&["ubuntu-latest"])).unwrap().name, "ubuntu-slim");
+        assert_eq!(pick(&all, &labels(&["ubuntu-latest"])).unwrap().name, "ubuntu-full");
+        assert_eq!(pick(&all, &labels(&["ubuntu-24.04"])).unwrap().name, "ubuntu-full");
+        assert_eq!(pick(&all, &labels(&["ubuntu-slim"])).unwrap().name, "ubuntu-slim");
+        let full = pick(&all, &labels(&["ubuntu-latest"])).unwrap();
+        assert_eq!(scratch_bytes(full, 32 << 30), 176 << 30);
+        assert_eq!(scratch_bytes(pick(&all, &labels(&["nixos"])).unwrap(), 32 << 30), 32 << 30);
         assert_eq!(pick(&all, &labels(&["self-hosted", "linux"])).unwrap().name, "nixos");
         assert_eq!(pick(&all, &labels(&["windows-latest"])).unwrap().name, "windows-latest");
         assert_eq!(pick(&all, &labels(&["commonty"])).unwrap().name, "commonty");

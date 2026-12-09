@@ -16,6 +16,15 @@ let
     commonty = { attribute = "ci-image-commonty"; disk = 12; };
     ubuntu-slim = { attribute = "ci-image-ubuntu-slim"; disk = 14; };
     android = { attribute = "ci-image-android"; disk = 40; };
+    # GitHub's full ubuntu-24.04 (core/ci/images/ubuntu-full): its layers,
+    # the downloads it replays and one stage's work at a time
+    ubuntu-full = { attribute = "ci-image-ubuntu-full"; disk = 120; };
+  };
+  # what a box must give to offer an image (an opt-in by capacity): the full
+  # Ubuntu image boots a 3.5 GiB VM (with swap) to build each layer, and its jobs need
+  # their scratch for an 80 GiB disk (core/ci/workflow/src/images.rs)
+  needs = {
+    ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 5; };
   };
   system = pkgs.stdenv.hostPlatform.system;
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}") img.build;
@@ -157,6 +166,11 @@ in
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
+      assertions = map (name: {
+        assertion = (cfg.installed.maximum_scratch_bytes or 0) >= needs.${name}.scratchGiB * 1073741824
+          && img.memoryGiB >= needs.${name}.buildMemoryGiB;
+        message = "the ${name} image needs ${toString needs.${name}.scratchGiB} GiB of job scratch (ci.scratchGiB) and ${toString needs.${name}.buildMemoryGiB} GiB to build in (ci.buildMemoryGiB)";
+      }) (builtins.filter (n: needs ? ${n}) img.build);
       systemd.tmpfiles.rules = [ "d ${img.installedDir} 0755 root root -" ];
     }
     (lib.mkIf (img.build != [ ] && img.revision != null) {

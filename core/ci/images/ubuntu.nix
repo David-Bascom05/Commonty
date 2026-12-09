@@ -1,4 +1,4 @@
-# The Ubuntu image (`runs-on: ubuntu-latest`, `ubuntu-24.04`, `ubuntu-slim`):
+# The slim Ubuntu image (`runs-on: ubuntu-slim`):
 # GitHub's ubuntu-slim recipe (actions/runner-images, images/ubuntu-slim: its
 # apt list and tools) as an Ubuntu 24.04 root, built reproducibly: every
 # package from a dated Ubuntu snapshot and every tool from a pinned download,

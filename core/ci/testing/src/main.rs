@@ -134,6 +134,10 @@ fn stage(saved: &Saved, execute: bool) {
     .unwrap();
     raw("secure-stage", &sealed);
 }
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
 fn prepare(root: &Path, repo: &Path, image: &str) {
     fs::create_dir_all(root).unwrap();
     let out = Command::new("git")
@@ -182,11 +186,12 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         },
         requirements: ResourceRequest {
             cpu_millis: 1000,
-            memory_bytes: 1536 * 1024 * 1024,
-            scratch_bytes: 32 * 1024 * 1024 * 1024,
+            // an image that needs more (the full Ubuntu image's disk) says so
+            memory_bytes: env_u64("COMMONTY_CI_FIXTURE_MEMORY_MIB", 1536) * 1024 * 1024,
+            scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", 32) * 1024 * 1024 * 1024,
             named: vec![],
         },
-        timeout_seconds: 300,
+        timeout_seconds: env_u64("COMMONTY_CI_FIXTURE_TIMEOUT", 300),
         private: true,
         deployment: false,
         fork: false,
@@ -221,7 +226,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         grants: vec!["aa".repeat(32)],
         effect: input.effect,
         checkpoint: None,
-        budget_minutes: 5,
+        budget_minutes: input.timeout_seconds.div_ceil(60),
     };
     let saved = Saved {
         manifest,

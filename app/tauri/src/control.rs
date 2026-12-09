@@ -748,7 +748,10 @@ impl Device {
             engine_revision: commonty_ci_client::ENGINE_REV.into(),
             target: Target { os: Os::Linux, architecture: Architecture::X86_64, image, entitlements: vec![] },
             requirements: commonty_control_worker::protocol::ResourceRequest {
-                cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 32 << 30, named: vec![],
+                cpu_millis: 1000,
+                memory_bytes: 1536 << 20,
+                scratch_bytes: commonty_ci_workflow::images::scratch_bytes(wanted, 32 << 30),
+                named: vec![],
             },
             timeout_seconds: 3600,
             private: true,
@@ -912,7 +915,14 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
         engine_revision: commonty_ci_client::ENGINE_REV.into(),
         target: Target { os: Os::Linux, architecture: Architecture::X86_64, image: spec.image.clone()?, entitlements: vec![] },
         requirements: commonty_control_worker::protocol::ResourceRequest {
-            cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 16 << 30, named: vec![],
+            cpu_millis: 1000,
+            memory_bytes: 1536 << 20,
+            // an image whose disk is larger asks for what it needs
+            scratch_bytes: commonty_ci_workflow::images::builtin()
+                .iter()
+                .find(|i| Some(&i.name) == spec.image.as_ref())
+                .map_or(16 << 30, |i| commonty_ci_workflow::images::scratch_bytes(i, 16 << 30)),
+            named: vec![],
         },
         timeout_seconds: PUBLIC_SECONDS,
         private: false,
