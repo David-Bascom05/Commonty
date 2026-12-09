@@ -251,7 +251,21 @@ unreachable (an outage, the quota), kept routes serve at most 10 minutes
 past their time, then the site answers 503: a removed box can receive
 traffic for up to 10 minutes during an outage, never longer, and a site
 stays up through a short one. Placement and every authorization stay with
-the controller; routing never grants anything. Until
+the controller; routing never grants anything.
+
+Past that, with the Durable Object still away (or before the Worker ever
+reached it), the Worker routes from the snapshot the Durable Object keeps in
+the Worker's own KV (`ROUTES`, key `routes-snapshot`, `fallback.rs`; written
+by the alarm when it changes, else hourly, so a few writes a day): the
+public services (never a job's or owner-hardware service) and their real
+readiness contracts, when each box was last seen Active, and every box
+excluded, removed, banned or departed. It uses only boxes the deploy pinned,
+never one in the excluded set, only ones seen Active in the last 24 hours,
+with origins checked as `Deployment::pin` checks them, each probed at the
+service's readiness path before use; with no such box, or no snapshot, the
+site answers 503. A box removed while the Durable Object is away stays
+usable only if the snapshot predates its removal: at most until the
+Durable Object is back and writes the next snapshot. Until
 2026-12-08 every visit was a Durable Object request, and a stale
 forgejo-runner on the house network polling the old Forgejo's Actions API
 once a second ran the free plan's 100,000 a day out by evening: everything

@@ -102,20 +102,25 @@ const ROUTES_SECONDS: u64 = 60;
 /// a removed box stops receiving traffic: docs/internal/control-plane.md)
 const ROUTES_GRACE: u64 = 600;
 
-/// The site with the controller away and nothing kept: the pinned boxes'
-/// origins for `service` from the deployment (DEPLOYMENT, the admin's
-/// pins), each probed first. Only boxes an admin pinned; a box an admin
-/// excluded is left out of the pins by its deploy.
+/// The site with the controller away and nothing usable kept: the snapshot
+/// the Durable Object keeps in KV (fallback.rs), against the pins this
+/// deploy names
 async fn route_static(incoming: Request, env: &Env, service: u64) -> Result<Response> {
+    let now = Date::now().as_millis() / 1000;
     let Some(deployment) = env.var("DEPLOYMENT").ok().and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok()) else {
         return Response::error("no ready service endpoint", 503);
     };
-    let origins: Vec<(bool, String)> = deployment.pins.iter().filter_map(|p| p.origins.get(&service).map(|o| (false, o.clone()))).collect();
-    if origins.is_empty() {
+    let snapshot = match env.kv("ROUTES") {
+        Ok(kv) => kv.get(crate::fallback::KEY).json::<crate::fallback::Snapshot>().await.ok().flatten(),
+        Err(_) => None,
+    };
+    let Some(snapshot) = snapshot else {
         return Response::error("no ready service endpoint", 503);
+    };
+    match crate::fallback::origins(&snapshot, &deployment, service, now) {
+        Ok((list, readiness)) => forward(incoming, list.into_iter().map(|o| (false, o)).collect(), readiness).await,
+        Err(why) => Response::error(why, 503),
     }
-    let readiness = crate::contracts::Readiness { path: "/api/v1/health".into(), digest: None, needs_data: false };
-    forward(incoming, origins, readiness).await
 }
 
 async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Response> {
@@ -307,6 +312,8 @@ pub struct Controller {
     traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
     /// when joined boxes' tunnels were last checked against the fleet
     swept: std::cell::Cell<u64>,
+    /// the routes snapshot last written to KV (fallback.rs)
+    snapshot: std::cell::RefCell<Option<crate::fallback::Snapshot>>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -1086,6 +1093,7 @@ impl DurableObject for Controller {
             accounts: std::cell::RefCell::new(None),
             traffic: std::cell::RefCell::new(Default::default()),
             swept: std::cell::Cell::new(0),
+            snapshot: std::cell::RefCell::new(None),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1272,6 +1280,18 @@ impl DurableObject for Controller {
             }
         }
         engine.reconcile(now).map_err(fault)?;
+        // what the Worker routes public sites by when this object is away
+        let snapshot = crate::fallback::Snapshot::of(&engine, now);
+        let kept = self.snapshot.borrow().clone();
+        if snapshot.worth_writing(kept.as_ref()) {
+            if let Ok(kv) = self.env.kv("ROUTES") {
+                if let Ok(put) = kv.put(crate::fallback::KEY, &snapshot) {
+                    if put.execute().await.is_ok() {
+                        *self.snapshot.borrow_mut() = Some(snapshot);
+                    }
+                }
+            }
+        }
         // boxes on a live socket keep seen/sequence there: not rewritten each
         // alarm (the budget in docs/internal/control-plane.md)
         if let Some(stored) = self.load_stored()? {
