@@ -14,7 +14,7 @@ export function arrange(row, done) {
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const said = document.createElement("span");
   said.className = "said";
-  said.setAttribute("aria-live", "polite");
+  said.ariaLive = "polite";
   row.after(said);
 
   // the tiles moved, each sliding from where it was
