@@ -539,19 +539,40 @@ in
         toString (map (c: "${c.src} (proofs/code/${c.lean})") stale)
       }";
 
-  # Cargo.nix matches Cargo.lock (else: nix run .#cargo-nix)
+  # Cargo.nix is what `nix run .#cargo-nix` makes now, byte for byte:
+  # versions, checksums and each crate's features (a rebase that kept another
+  # branch's Cargo.nix dropped features once and only a build found it).
+  # crate2nix is nixpkgs' (the flake's pin), the crates Cargo.lock's, vendored.
   cargo-nix =
     let
+      vendor = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
       rust = import ../core/rust.nix {
         inherit pkgs;
         inherit (pkgs) lib;
       };
-      stale = rust.stale ../Cargo.nix ../Cargo.lock;
     in
-    if stale == [ ] then
-      pkgs.runCommand "cargo-nix-current" { } "touch $out"
-    else
-      throw "Cargo.nix is behind Cargo.lock (run: nix run .#cargo-nix): ${toString stale}";
+    pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
+      cp -r ${rust.cargoSource [ ]} src
+      chmod -R u+w src
+      cd src
+      export CARGO_HOME=$TMPDIR/cargo-home
+      mkdir -p $CARGO_HOME
+      cat > $CARGO_HOME/config.toml <<EOF
+      [source.crates-io]
+      replace-with = "vendored-sources"
+      [source.vendored-sources]
+      directory = "${vendor}"
+      [net]
+      offline = true
+      EOF
+      crate2nix generate
+      if ! diff -u ${../Cargo.nix} Cargo.nix > $TMPDIR/diff; then
+        head -60 $TMPDIR/diff
+        echo "Cargo.nix is not what crate2nix makes from Cargo.lock (run: nix run .#cargo-nix)"
+        exit 1
+      fi
+      touch $out
+    '';
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   storage-boxes = vm "storage" "storage" { timeout = 1200; };

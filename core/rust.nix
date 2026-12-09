@@ -69,32 +69,4 @@ in
         ++ extra
       );
     };
-
-  # the crates Cargo.lock names that Cargo.nix does not have at the same
-  # version and checksum, and the other way round: empty when Cargo.nix is current
-  stale =
-    cargoNix: lockFile:
-    let
-      lock = (builtins.fromTOML (builtins.readFile lockFile)).package;
-      key =
-        name: version: hash:
-        "${name} ${version} ${hash}";
-      fromLock = map (
-        p:
-        key p.name p.version (
-          if p ? checksum then
-            builtins.convertHash {
-              hash = p.checksum;
-              hashAlgo = "sha256";
-              toHashFormat = "nix32";
-            }
-          else
-            "local"
-        )
-      ) lock;
-      fromNix =
-        lib.mapAttrsToList (_: c: key c.crateName c.version (c.sha256 or "local"))
-          (import cargoNix { inherit pkgs; }).internal.crates;
-    in
-    lib.subtractLists fromNix fromLock ++ lib.subtractLists fromLock fromNix;
 }
