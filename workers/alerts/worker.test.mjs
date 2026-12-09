@@ -41,9 +41,11 @@ const later = (s) => {
 };
 const now = () => Math.floor(clock / 1000);
 
-function service() {
+function service(own = false) {
   const { env, mail } = local(
-    { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}' },
+    // the timings these tests were written to; `own`: the service's own
+    own ? { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}' }
+      : { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', SILENCE: String(15 * 60), VIEW_KEPT: '0', GRACE: '0' },
     { timers: false },
   );
   const post = async (path, body) => {
@@ -77,8 +79,8 @@ function service() {
 const well = [{ name: 'disks', ok: true, detail: '' }];
 const sick = [{ name: 'disks', ok: false, detail: 'a pool is not healthy' }];
 
-async function one() {
-  const s = service();
+async function one(own = false) {
+  const s = service(own);
   const key = boxKey();
   assert.equal((await s.publish({ home: { key: key.public, owner: 'admin' } }))[0], 200);
   return [s, key];
@@ -156,15 +158,19 @@ test('what could not be mailed is said next time', async () => {
   assert.match(s.mail[0].text, /wrong: disks/);
 });
 
-test('the weekly mail says how every box is', async () => {
+test('the weekly says nothing when all is well, and what is wrong in the app unless mail is chosen', async () => {
   const [s, key] = await one();
   await s.report('home', key, well);
   await s.env.FLEET.get('fleet').ring();
-  assert.match(s.mail.at(-1).subject, /weekly: all is well/);
-  assert.match(s.mail.at(-1).text, /home: well/);
+  assert.equal(s.mail.length, 0);
   await s.report('home', key, sick);
+  const before = s.mail.length;
+  assert.equal((await s.order('weekly'))[0], 200);
+  assert.equal(s.mail.length, before, 'the weekly goes to the app by default');
+  assert.equal((await s.order('alert-prefs', { prefs: { weekly: 'email' } }))[0], 200);
   assert.equal((await s.order('weekly'))[0], 200);
   assert.match(s.mail.at(-1).subject, /1 to look at/);
+  assert.match(s.mail.at(-1).text, /home: disks: a pool is not healthy/);
   // the same signed order, recorded and sent again, mails nothing
   const sent = s.mail.length;
   assert.equal((await s.again())[0], 409);
@@ -172,6 +178,7 @@ test('the weekly mail says how every box is', async () => {
   const [status, body] = await s.order('status');
   assert.equal(status, 200);
   assert.deepEqual(JSON.parse(body)[0].open, { disks: 'a pool is not healthy' });
+  assert.equal((await s.order('alert-prefs', { prefs: { weekly: 'loud' } }))[0], 400);
 });
 
 test('a box taken off the list is forgotten', async () => {
@@ -220,8 +227,14 @@ test('a problem that stays open is said again once a day, and silence too', asyn
   assert.notEqual(s.env.BOX.get('home').alarmAt(), null);
 });
 
-test('a box waiting at boot to unlock is its own alert, mended when it runs', async () => {
+test('a box waiting at boot to unlock is kept for the app, and mailed if the admins choose', async () => {
   const [s, key] = await one();
+  await s.report('home', key, [{ name: 'unlock-wait', ok: false, detail: 'waiting at boot to unlock: approve it' }]);
+  assert.equal(s.mail.length, 0);
+  await s.report('home', key, [{ name: 'unlock-wait', ok: true }, ...well]);
+  const [, h] = await s.order('status');
+  assert.ok(JSON.parse(h)[0].history.some((e) => /wrong: unlock-wait: waiting at boot to unlock/.test(e.text)));
+  assert.equal((await s.order('alert-prefs', { prefs: { service: 'email' } }))[0], 200);
   await s.report('home', key, [{ name: 'unlock-wait', ok: false, detail: 'waiting at boot to unlock: approve it' }]);
   assert.match(s.mail[0].text, /wrong: unlock-wait: waiting at boot to unlock: approve it/);
   await s.report('home', key, [{ name: 'unlock-wait', ok: true }, ...well]);
@@ -494,21 +507,23 @@ test('a later box going silent halts the first box even if its alarm is delayed'
   assert.match((await may('first', 5, [])).why, /later.*entire rollout paused/);
 });
 
-test('rollback outcomes are per box, survive restart and retry mail failures', async () => {
+test('rollback outcomes are per box, survive restart and retry mail failures; only a failed one is mailed', async () => {
   const [s, k] = await fleet('a', 'b');
   const rollback = { counter: 9, target: 4, withdrawn: 8 };
-  s.env.MAIL.broken = true;
-  await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
-  s.env.MAIL.broken = false;
   await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
   s.env.FLEET.get('fleet').restart();
   await s.report('a', k.a, [...well, release(8, { authorized: 9, rollback })]);
   await s.report('a', k.a, [...well, release(9, { authorized: 9, rollback })]);
+  s.env.MAIL.broken = true;
+  await s.report('b', k.b, [...well, release(8, { authorized: 9, rollback, failed: 9 })]);
+  s.env.MAIL.broken = false;
+  await s.report('b', k.b, [...well, release(8, { authorized: 9, rollback, failed: 9 })]);
   await s.report('b', k.b, [...well, release(8, { authorized: 9, rollback, failed: 9 })]);
   const outcomes = s.mail.filter((m) => /: rollback/.test(m.subject));
-  assert.deepEqual(outcomes.map((m) => m.subject), [
-    'Commonty: a: rollback 0.9 pending', 'Commonty: a: rollback 0.9 kept', 'Commonty: b: rollback 0.9 failed',
-  ]);
+  assert.deepEqual(outcomes.map((m) => m.subject), ['Commonty: b: rollback 0.9 failed']);
+  const [, history] = await s.order('history');
+  const said = JSON.parse(history).history.map((h) => h.text);
+  assert.ok(said.some((t) => /a: rollback 0.9 pending/.test(t)) && said.some((t) => /a: rollback 0.9 kept/.test(t)), 'routine outcomes are in the app\'s history');
   const [status, body] = await s.order('status');
   assert.equal(status, 200);
   assert.equal(JSON.parse(body).find((b) => b.box === 'b').release.failed, 9);
@@ -698,4 +713,116 @@ test('silence detected by a query and its alarm has one incident alert', async (
   await s.ring('a');
   await may('a', 5, []);
   assert.equal(alerts().length, 1);
+});
+
+// ---- Cloudflare usage (docs/internal/cloudflare-budget.md)
+
+test('past half of a free limit is mailed once a day, each limit once', async () => {
+  const { FREE, usageTotals, overHalf, checkUsage } = await import('./worker.js');
+  const day = (workers, rowsWritten, ws = 0) => ({ viewer: { accounts: [{
+    w: [{ sum: { requests: workers } }],
+    o: [{ sum: { requests: 1000 } }],
+    p: [{ sum: { duration: 10, rowsRead: 5, rowsWritten, inboundWebsocketMsgCount: ws } }],
+    k: [{ dimensions: { actionType: 'read' }, sum: { requests: 3 } }, { dimensions: { actionType: 'write' }, sum: { requests: 600 } }],
+  }] } });
+  const t = usageTotals(day(10, 7, 2000));
+  assert.equal(t.objectRequests, 1100, 'incoming WebSocket messages count 1 in 20');
+  assert.deepEqual(overHalf(t).map(([k]) => k), ['kvWrites']);
+  assert.deepEqual(overHalf(usageTotals(day(FREE.workerRequests / 2, 0))).map(([k]) => k).sort(), ['kvWrites', 'workerRequests']);
+
+  const { env, mail } = local({ OWNERS: '{"admin":"me@example.org"}', FROM: 'alerts@example.org', USAGE_TOKEN: 't', ACCOUNT_ID: 'acct' }, { timers: false });
+  let answer = day(10, 7);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), 'https://api.cloudflare.com/client/v4/graphql');
+    assert.equal(init.headers.authorization, 'Bearer t');
+    assert.match(JSON.parse(init.body).query, /accountTag: "acct"/);
+    return new Response(JSON.stringify({ data: answer }));
+  };
+  try {
+    const at = new Date('2026-12-09T10:00:00Z');
+    await checkUsage(env, at);
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].subject, /KV writes/);
+    await checkUsage(env, at);
+    assert.equal(mail.length, 1, 'said once that day');
+    answer = day(60_000, 7);
+    await checkUsage(env, at);
+    assert.equal(mail.length, 2, 'a new limit past half is said');
+    assert.match(mail[1].subject, /Worker requests/);
+    await checkUsage(env, new Date('2026-12-10T10:00:00Z'));
+    assert.equal(mail.length, 3, 'and again the next day');
+    delete env.USAGE_TOKEN;
+    assert.deepEqual(await checkUsage(env, at), []);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+// ---- what is mailed (David, 2026-12-09): real problems only, once each
+
+test('a normal update and restart send nothing', async () => {
+  const [s, key] = await one(true);
+  const boot = (n) => `00000000-0000-0000-0000-00000000000${n}`;
+  const rel = (kept, more = {}) => ({ name: 'release', ok: true, detail: '', kept, trial: null, booted: true, bootId: boot(1), failed: null, ...more });
+  await s.report('home', key, [...well, rel(4)]);
+  later(5 * 60);
+  // the new release on trial, services restarting as it switches
+  await s.report('home', key, [...well, { name: 'services', ok: false, detail: 'failed: commonty-storage.service' }, rel(4, { trial: 5, booted: false })]);
+  // the box reboots into it: a few minutes without a report
+  later(4 * 60);
+  await s.ring('home');
+  later(2 * 60);
+  await s.report('home', key, [...well, { name: 'unlock-wait', ok: true }, rel(5, { bootId: boot(2) })]);
+  later(5 * 60);
+  await s.ring('home');
+  await s.report('home', key, [...well, rel(5, { bootId: boot(2) })]);
+  later(15 * 60);
+  await s.ring('home');
+  assert.deepEqual(s.mail, []);
+  const [, body] = await s.order('status');
+  assert.ok(JSON.parse(body)[0].history.some((e) => /wrong: services/.test(e.text)), 'the blip is in the app\'s history');
+});
+
+test('a storage problem that stays is mailed once, then once when mended', async () => {
+  const [s, key] = await one(true);
+  await s.report('home', key, well);
+  later(60);
+  await s.report('home', key, sick);
+  assert.equal(s.mail.length, 0, 'not at once: it may pass');
+  later(9 * 60);
+  await s.report('home', key, sick);
+  assert.equal(s.mail.length, 1);
+  assert.match(s.mail[0].subject, /home needs a look/);
+  later(9 * 60);
+  await s.report('home', key, sick);
+  assert.equal(s.mail.length, 1, `not again while it stays: ${s.mail.map((m) => m.subject + '|' + m.text).join(' // ')}`);
+  later(60);
+  await s.report('home', key, well);
+  assert.equal(s.mail.length, 2);
+  assert.match(s.mail[1].subject, /well again/);
+});
+
+test('a box down longer than its silence is mailed; a box in a reboot loop is kept for the app', async () => {
+  const [s, key] = await one(true);
+  await s.report('home', key, well);
+  later(21 * 60);
+  await s.ring('home');
+  assert.equal(s.mail.length, 1);
+  assert.match(s.mail[0].subject, /home is silent/);
+  const unclean = (n) => [{ name: 'restart', ok: false, detail: 'restarted without shutting down' }, { name: 'release', ok: true, detail: '', kept: 1, trial: null, booted: true, bootId: `00000000-0000-0000-0000-00000000001${n}`, failed: null }];
+  for (let n = 0; n < 5; n += 1) {
+    later(5 * 60);
+    await s.report('home', key, unclean(n));
+  }
+  assert.equal(s.mail.filter((m) => /reboot loop/.test(m.text)).length, 0);
+  const [, body] = await s.order('status');
+  assert.ok(JSON.parse(body)[0].history.some((e) => e.kind === 'reboot-loop'));
+  assert.equal((await s.order('alert-prefs', { prefs: { 'reboot-loop': 'email' } }))[0], 200);
+  later(61 * 60);
+  for (let n = 5; n < 10; n += 1) {
+    later(5 * 60);
+    await s.report('home', key, unclean(n));
+  }
+  assert.equal(s.mail.filter((m) => /reboot loop/.test(m.text)).length, 1);
 });
