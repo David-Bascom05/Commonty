@@ -63,6 +63,19 @@ struct Fleet {
     // the fleet's key at the users service: with it, boxes serve the log's members
     #[serde(default)]
     users_owner: Option<String>,
+    // where boxes and devices reach the service: a custom domain once one
+    // is set, which a deploy keeps
+    #[serde(default)]
+    storage_url: Option<String>,
+}
+
+/// The service's address for fleet.json: the one configured, else the
+/// workers.dev address it was just given
+fn service_url(configured: Option<&str>, workers_dev: String) -> String {
+    match configured {
+        Some(url) if url.starts_with("https://") => url.to_string(),
+        _ => workers_dev,
+    }
 }
 
 pub fn run(command: &Storage) -> Result<()> {
@@ -343,7 +356,10 @@ fn deploy(args: &Deploy) -> Result<()> {
         .as_str()
         .context("the account has no workers.dev subdomain")?;
     check_name(sub)?;
-    let url = format!("https://{}.{sub}.workers.dev", args.name);
+    let url = service_url(
+        fleet.storage_url.as_deref(),
+        format!("https://{}.{sub}.workers.dev", args.name),
+    );
 
     let after = api.call("GET", &format!("{script}/settings"), None)?;
     if !has(&after["bindings"], |b| b["name"] == "WORKER_SEED") {
@@ -468,6 +484,20 @@ mod tests {
             .find(|b| b["name"] == "TO")
             .unwrap();
         assert_eq!(to["type"], "secret_text");
+    }
+
+    #[test]
+    fn a_configured_address_is_kept_and_workers_dev_is_only_the_first() {
+        let dev = || "https://s.example.workers.dev".to_string();
+        assert_eq!(
+            service_url(Some("https://storage.commonty.org"), dev()),
+            "https://storage.commonty.org"
+        );
+        assert_eq!(service_url(None, dev()), dev());
+        assert_eq!(service_url(Some(""), dev()), dev());
+        let fleet: Fleet =
+            serde_json::from_str(r#"{"storageUrl": "https://storage.commonty.org"}"#).unwrap();
+        assert_eq!(fleet.storage_url.as_deref(), Some("https://storage.commonty.org"));
     }
 
     #[test]
