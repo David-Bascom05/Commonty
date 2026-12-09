@@ -221,6 +221,18 @@ WebSocket messages count 1 in 20), 100,000 SQLite rows written, 5 million
 rows read, 13,000 GB-s of duration. What the controller spends, for a fleet
 of N boxes on hibernated sockets:
 
+Since 2026-12-09 (the quota outage) the alarm comes back in 30 seconds only
+while there is work (jobs waiting, plans unacknowledged, assignments not yet
+applied, a box between suspect and lost, a recovery window, the names log's
+window nearly over), else in 10 to 15 minutes; a socket closing brings it
+back in 150 seconds to see whether the box is lost. It reads the state once,
+reads the names log only when its window nears its end (requests between
+use what was read within the last minute), collects unreferenced records
+once an hour, and probes readiness on the state it holds. Box agents take
+jobs on the controller's `job-v2` hint, while jobs run, or every ten
+minutes, and look at their owner on `owner-v2` or hourly. The table below is
+the earlier budget.
+
 ```
 alarm, every 30 s                2,880 requests   ~2 rows written each (manifest, outbox)   ~5,800 rows
 cron re-arm, every 5 min           288 requests

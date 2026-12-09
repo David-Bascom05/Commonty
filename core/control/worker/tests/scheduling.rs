@@ -1929,3 +1929,26 @@ fn a_public_job_reaches_the_box_it_was_placed_on_claimed_or_not() {
     assert_eq!(back.jobs.reports.len(), 1);
     assert_eq!(back.jobs.public.len(), e.jobs.public.len());
 }
+
+// The alarm comes back soon only with work in hand or a box going; a quiet
+// fleet costs an alarm every ten to fifteen minutes (the budget).
+#[test]
+fn a_quiet_fleet_is_not_busy_and_work_or_a_going_box_is() {
+    let (mut e, c) = setup();
+    e.reconcile(100).unwrap();
+    for a in e.state.assignments.values_mut() {
+        a.applied = true;
+    }
+    for ev in e.state.outbox.iter_mut() {
+        ev.acknowledged = true;
+    }
+    e.state.recovery_until = 0;
+    assert!(!e.busy(110));
+    // a box not heard for two minutes: soon, to see whether it is lost
+    assert!(e.busy(230));
+    // a job waiting
+    let mut f = e.clone();
+    submit(&mut f, &c, 70, 110);
+    f.state.jobs.get_mut(&hash(70)).unwrap().status = JobStatus::Queued;
+    assert!(f.busy(110));
+}
