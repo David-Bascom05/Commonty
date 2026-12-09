@@ -49,6 +49,11 @@ on an ordinary machine:
 The unlock service is live at `fleet.json`'s `unlockUrl`. It accepts orders signed
 by either admin key and refuses others.
 
+Deployed 2026-12-09 (from f1bfa8e, PR 92): the asset links Worker
+(`commonty-assetlinks`) on `id.commonty.org/.well-known/assetlinks.json`, the
+passkeys' new relying party (proxied AAAA 100:: made for it), and still on
+commonty.org's path while keys made before the move sign in once.
+
 Deployed 2026-12-07:
 
 - From main at c619f8c (CI secrets and the OIDC issuer): the controller

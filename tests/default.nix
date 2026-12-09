@@ -449,7 +449,7 @@ in
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
-  compute = pkgs.callPackage ../core/compute/package.nix { };
+  compute = pkgs.callPackage ../core/compute/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)
@@ -545,6 +545,8 @@ in
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  # a hosted VM's traffic: the internet only (docs/design/compute.md)
+  compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
   # the Ubuntu image's root and engine wrapper, on a plain machine

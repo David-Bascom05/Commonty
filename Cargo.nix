@@ -213,6 +213,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-compute-box" = rec {
+      packageId = "commonty-compute-box";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-compute-box";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-compute-core" = rec {
       packageId = "commonty-compute-core";
       build = internal.buildRustCrateWithFeatures {
@@ -5057,6 +5067,36 @@ rec {
         ];
 
       };
+      "commonty-compute-box" = rec {
+        crateName = "commonty-compute-box";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-compute-box";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/compute/box; };
+        libName = "commonty_compute_box";
+        dependencies = [
+          {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
       "commonty-compute-core" = rec {
         crateName = "commonty-compute-core";
         version = "0.1.0";
@@ -5067,6 +5107,10 @@ rec {
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
         devDependencies = [

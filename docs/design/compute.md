@@ -31,8 +31,8 @@ accounts (accounts.md) for grants, organisations and moderation.
   software with its normal package manager. A devcontainer.json is optional.
 - Reaching it (decided 2026-12-08):
   - SSH through the app, in Developer settings. The key stays in the app,
-    and the connection goes through the controller's relay, so no port is
-    open on any box.
+    and the connection goes over iroh to the box (Networking), which hands
+    it to that VM's own vsock socket, so no port is open on any box.
   - A terminal in the app.
   - VS Code over the same SSH.
   - An optional public web port per computer, on the sites addressing
@@ -126,6 +126,10 @@ accounts (accounts.md) for grants, organisations and moderation.
   a site or server that then falls short warns, then stops (a game server
   with its world saved). The owner sees who chipped in, others only the
   total. Guests cannot chip in (games.md, Chip in).
+  What is given leaves the giver's own allowance and never passes it; the
+  thing's pool is its owner's share plus every chip-in
+  (`placement::chip_in_allowed`, `kept`, `pool`; a guest's access never
+  counts as access for giving).
 - An organisation's own boxes are unlimited for it. On other people's boxes
   its pool is the allowance its members contribute; creating organisations
   gives no extra allowance.
@@ -293,11 +297,29 @@ says plainly what each protects.
   in front. A site on several boxes uses free Tunnel replicas; credentials
   are rotated when a copy moves.
 - No box opens a port for a site or a computer.
-- A private network per member, and per organisation: a WireGuard mesh
-  joining their computers, sites, databases and devices, through the app.
-  - Names under `.internal`.
-  - Not reachable from the internet or by other members.
-  - NAT traversal, with an encrypted relay through boxes, not Cloudflare.
+- One transport for everything box-to-box and app-to-box: iroh (decided
+  2026-12-09, David). A node's identity is its existing signed box or
+  device key; relays run on our own boxes; Cloudflare only helps nodes find
+  each other. There is no WireGuard mesh, Nebula or Headscale.
+- A private network per member, and per organisation: an IP layer on top
+  of iroh, joining their computers, sites, databases, game servers and
+  devices.
+  - Each VM gets a tun device on its box (and each device one in the app),
+    with a private address from the member's own range. IP packets travel
+    between the member's nodes over iroh connections, as datagrams on one
+    connection per pair of nodes.
+  - Who may connect is the isolation: a node accepts a connection, and
+    forwards a packet, only from nodes of the same member or organisation,
+    by their signed keys; a packet whose source address is not the sending
+    node's is dropped. Other members' and the internet's traffic never
+    reaches it.
+  - Names under `.internal` (`name.internal`), answered on each node from
+    the member's own list, MagicDNS-style.
+  - Placement keeps a site with its database in one home where it can;
+    across homes, the iroh connection is direct, or relayed through our
+    boxes, never through Cloudflare.
+  - It is built on the transport's interface (a node's key, connect and
+    accept by key, datagrams), as soon as that interface lands.
 - Outbound: Isolation and abuse.
 
 ## Logs and monitoring
@@ -382,9 +404,9 @@ Inferred while writing this page, not yet decided with David:
   out of their own allowance.
 - Whether a computer's disk counts against the member's storage limit, as
   the earlier remote-computer design said.
-- SSH goes through the controller's relay, while the private network relays
-  through boxes, not Cloudflare: whether SSH should ride the private network
-  instead.
+- SSH to a computer: the app reaches the box over iroh (one transport),
+  and the box hands the stream to that VM's own vsock socket. Whether it
+  also rides the private network's addresses is open.
 - Whether Safe Browsing's non-commercial terms fit Commonty, or Web Risk is
   needed.
 - Mining detection: what it measures.
@@ -406,4 +428,57 @@ Built:
   look-alike digits; at least 3 bytes, so no label has "--" at its 3rd and
   4th bytes; short enough for a preview's label.
 
-Not yet: everything else.
+- The placement and allowance rules (`core/compute/core`, placement):
+  where a computer, site or database may run (My hardware only never
+  leaves the member's boxes; another owner's box must be attested genuine
+  and hosting for others; a leaving box takes nothing), the 60% pin cap
+  per box, the two allowance modes and their charge (standby and own
+  hardware free), and chip-in. The numbers are fleet.json's `compute`.
+- The egress rules (`core/compute/core`, egress; `os/services/compute`):
+  the open internet only. Refused: the box's own addresses, LAN and WAN
+  (loopback too, which is where a guest's 10.0.2.2 lands); the home's
+  networks whatever addresses they use (every on-link route, IPv4 and
+  IPv6, kept in sync as the box's routes change); broadcast, multicast and
+  anycast; private, link-local, CGNAT and the fleet's 100.64/10,
+  documentation and other non-public ranges; port 25; stratum's ports and
+  the mining-pool address sets. The nftables table is generated from the
+  same lists and matches the sockets of the computers' users. The
+  `compute-egress` VM test checks it with a LAN on a public-looking range
+  and a global IPv6 prefix, and a network joined later.
+- Proved in Lean (`proofs/model/Compute`): My hardware only stays home;
+  others' boxes are genuine and willing; leaving boxes take nothing; pins
+  stay under the cap, so 40% of every box stays the fleet's; chip-ins stay
+  within the giver's allowance; one workload per VM and one VM per
+  workload on a box; a VM reaches only the public internet.
+- The VM (`core/compute/box`): a computer's saved settings, checked; its
+  LUKS-encrypted root disk on the chosen OS image and its own /home disk;
+  growing; the QEMU command (KVM, no display, no console file, user-mode
+  networking under the egress firewall, a QMP socket, the guest agent, the rescue
+  console as a socket, nested virtualisation only where offered); save
+  now's freeze, dirty-bitmap mark and thaw. Each computer's QEMU runs as
+  its own user from the box's range, never shared, in a transient unit
+  confined to its own files with `-sandbox on`; its vsock is its own
+  vhost-device-vsock daemon's sockets, and the box offers nothing on the
+  host-wide vsock (no vhost_vsock, no sshd-vsock).
+
+Not yet: running VMs on boxes (the service, the firewall loaded, the disk
+chunks into storage, SSH over iroh, the console and forwarding, the private network), the
+app's pages, and everything after remote computers in the order above.
+
+## Interfaces for other services
+
+Game servers (games.md) and later services build on these; they are kept
+stable, and changes are noted here.
+
+- `commonty_compute_core::placement`: `may_run(Choice, BoxFacts)`,
+  `pinned`, `pin_allowed(capacity, pinned, request, pin_percent)`,
+  `admit(Mode, Allowance, running, used, request)`,
+  `charge(used, res, minutes, standby, ours)`,
+  `chip_in_allowed(may_access, own, given, more)`, `kept`, `pool`.
+- `commonty_compute_core::egress`: `verdict(ip, port, mining_listed)` and
+  `nft(table, uid)`, the firewall for the hosting service's user.
+- `commonty_compute_box::computer::Computer`: the saved settings
+  (`check`, `resize`, `needs`); `qemu::Installed` (`make_root`,
+  `make_home`, `grow`, `launch(computer, dirs, vsock_cid)`, `memory_max`) and `qemu::Dirs`, and
+  `qemu::save_now`. A game server is a `Computer` whose image is the
+  game's.
