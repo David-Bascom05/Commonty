@@ -245,6 +245,10 @@ impl Engine {
             if engine.state.epoch != config.epoch {
                 return Err("explicit recovery epoch migration required".into());
             }
+            // the clock as reconcile keeps it: what storage holds of it may
+            // be an hour behind after a restart (persisted_form), and a job's
+            // finish and its minutes are taken from it
+            engine.state.last_clock = engine.state.last_clock.max(now);
             let payload = if req.operation == "challenge" {
                 if !crate::protocol::reference(&req.nonce) {
                     return Err("challenge request nonce required".into());
