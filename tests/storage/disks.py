@@ -147,4 +147,4 @@ with subtest("the box with the dead disk shuts down as any box does"):
     took = time.monotonic() - started
     # every wait on the dead disk is bounded: a stuck stop, the last sync, the
     # last kill (systemd-shutdown), each in its own timeout
-    assert took < 300, f"shutdown took {took:.0f} s"
+    assert took < 60, f"shutdown took {took:.0f} s"
