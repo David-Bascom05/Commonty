@@ -939,6 +939,7 @@ fn a_member_hears_which_boxes_serve_public_git() {
             resources: none(), desired: true, applied, ready: applied, reservation: ReservationState::Allocated, job: None,
         });
     }
+    engine.state.generation = 1;
     let st = w.u.state().unwrap();
     let count = w.u.records().len() as u64;
     let placed = ask(&mut engine, &signer, &key(2), "git-placement", "null".into(), Some((&st, count)), &w.fleet).unwrap();
