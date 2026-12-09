@@ -84,7 +84,8 @@ missed the repository going private writes nothing in the clear.
   reach in the device's own copy, each read whole, checked against its name
   and cut into parts by the device. A file a box made up, or a pack a
   force-push left behind, is not carried. At most 256 MB a look (a pack's
-  size is known from its parts before it is read), and only while the
+  size is known from its parts before it is read; a larger pack is not
+  carried yet), and only while the
   device may write in the clear. Large files, conversations and releases
   are not carried yet. Boxes still never talk to each other.
 - What this trusts: the users Worker (Cloudflare, the one partly trusted

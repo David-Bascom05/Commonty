@@ -426,7 +426,8 @@ pub fn reached_all(c: &dyn Storage) -> bool {
 // parts here. A file some box made up, or a pack a force-push left behind,
 // is not carried. Only while this device may write the repository in the
 // clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
-// parts before it is read); the rest the next time. Boxes never talk to each
+// parts before it is read; one larger than a pass is not carried); the rest
+// the next time. Boxes never talk to each
 // other: the device carries it. Large files, conversations, releases and the
 // like are not carried yet. How many files were written
 pub const REPAIR_BYTES: u64 = 256 << 20;
@@ -476,8 +477,13 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
     }
     let mut spent = 0u64;
     for (id, total) in packs {
+        // what a box lists is not read past the budget: a pack larger than
+        // a whole pass is not carried (a box can list a set of any size)
         let most = total as u64 * crate::area::PART as u64;
-        if spent > 0 && spent + most > REPAIR_BYTES {
+        if most > REPAIR_BYTES {
+            continue;
+        }
+        if spent + most > REPAIR_BYTES {
             break;
         }
         let Ok(bytes) = p.get_pack(&id) else { continue };
