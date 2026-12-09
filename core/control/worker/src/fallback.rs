@@ -69,18 +69,39 @@ impl Snapshot {
         let bytes = serde_json::to_vec(&(&self.services, &self.excluded, keys)).unwrap_or_default();
         sha2::Sha256::digest(&bytes).into()
     }
-    /// Worth writing: its content changed and the last write is a minute
-    /// old, or nothing changed for twelve hours (the pins' times)
-    pub fn worth_writing(&self, kept: Option<&Snapshot>) -> bool {
-        match kept {
-            None => true,
-            Some(k) => {
-                let changed = k.content() != self.content();
-                (changed && self.at >= k.at.saturating_add(GAP_SECONDS))
-                    || self.at >= k.at.saturating_add(REWRITE_SECONDS)
-            }
-        }
+    /// Whether this takes anything away that `last` allowed: a box newly
+    /// out, a box no longer seen Active, a public service gone, or a
+    /// readiness contract changed. Those are written at once.
+    pub fn removes_trust(&self, last: &Snapshot) -> bool {
+        self.excluded.difference(&last.excluded).next().is_some()
+            || last.active.keys().any(|k| !self.active.contains_key(k))
+            || last.services.iter().any(|(id, r)| self.services.get(id) != Some(r))
     }
+    /// When to write this, given the last one written (kept in the object's
+    /// own storage, never read back from KV): at once with nothing written
+    /// or trust taken away; an addition or other change once the last
+    /// write is a minute old, else at that time; unchanged, every twelve
+    /// hours (the pins' times)
+    pub fn decide(&self, last: Option<&Snapshot>) -> Write {
+        let Some(last) = last else { return Write::Now };
+        if last.content() == self.content() {
+            return if self.at >= last.at.saturating_add(REWRITE_SECONDS) { Write::Now } else { Write::No };
+        }
+        if self.removes_trust(last) {
+            return Write::Now;
+        }
+        let gap = last.at.saturating_add(GAP_SECONDS);
+        if self.at >= gap { Write::Now } else { Write::At(gap) }
+    }
+}
+
+/// What to do with a snapshot (`Snapshot::decide`)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Write {
+    Now,
+    /// a change held by the minute's gap: the alarm comes back at this time
+    At(u64),
+    No,
 }
 
 fn origin_ok(origin: &str) -> bool {

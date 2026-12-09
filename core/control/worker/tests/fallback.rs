@@ -5,7 +5,7 @@ use commonty_control_worker::{
     contracts::*,
     deployment::{Deployment, Pin},
     engine::{Config, Engine},
-    fallback::{origins, Snapshot},
+    fallback::{origins, Snapshot, Write},
     protocol::{EffectClass, ResourceRequest},
     scheduler::{Lifecycle, Node, Service},
 };
@@ -105,23 +105,75 @@ fn the_snapshot_is_written_only_when_its_content_changed_at_most_once_a_minute()
     let now = 1_800_000_000;
     let (mut e, _) = world(now);
     let a = Snapshot::of(&e, now);
-    assert!(a.worth_writing(None));
+    assert_eq!(a.decide(None), Write::Now);
     // boxes reporting move their times, not the content: nothing to write
     for n in e.state.nodes.values_mut() {
         n.seen = now + 3000;
     }
-    assert!(!Snapshot::of(&e, now + 3000).worth_writing(Some(&a)));
+    assert_eq!(Snapshot::of(&e, now + 3000).decide(Some(&a)), Write::No);
     // unchanged for twelve hours: once again, to keep the pins' times fresh
-    assert!(Snapshot::of(&e, now + 12 * 3600).worth_writing(Some(&a)));
-    // a change: written, but never twice within a minute
+    assert_eq!(Snapshot::of(&e, now + 12 * 3600).decide(Some(&a)), Write::Now);
+}
+
+// Taking trust away is never held: an exclusion inside the minute's gap is
+// written at once.
+#[test]
+fn an_exclusion_is_written_at_once_even_inside_the_gap() {
+    let now = 1_800_000_000;
+    let (mut e, _) = world(now);
+    let a = Snapshot::of(&e, now);
     e.state.exclude(1, 1, 1, Lifecycle::Revoked).unwrap();
-    assert!(!Snapshot::of(&e, now + 30).worth_writing(Some(&a)));
-    assert!(Snapshot::of(&e, now + 60).worth_writing(Some(&a)));
+    let b = Snapshot::of(&e, now + 5);
+    assert!(b.removes_trust(&a));
+    assert_eq!(b.decide(Some(&a)), Write::Now);
+    // a box no longer seen Active, or a public service gone: also at once
+    let mut c = a.clone();
+    c.at = now + 5;
+    c.active.remove(&hex::encode([2u8; 32]));
+    assert_eq!(c.decide(Some(&a)), Write::Now);
+    let mut d = a.clone();
+    d.at = now + 5;
+    d.services.clear();
+    assert_eq!(d.decide(Some(&a)), Write::Now);
+}
+
+// An addition inside the gap waits for it, and the alarm comes back then:
+// the change is written when the gap ends, never lost.
+#[test]
+fn a_deferred_change_is_written_when_the_gap_ends() {
+    let now = 1_800_000_000;
+    let (mut e, _) = world(now);
+    let mut a = Snapshot::of(&e, now);
+    a.active.remove(&hex::encode([3u8; 32]));
+    let b = Snapshot::of(&e, now + 20);
+    assert!(!b.removes_trust(&a));
+    assert_eq!(b.decide(Some(&a)), Write::At(now + 60));
+    for n in e.state.nodes.values_mut() {
+        n.seen = now + 60;
+    }
+    assert_eq!(Snapshot::of(&e, now + 60).decide(Some(&a)), Write::Now);
+}
+
+// What KV gives back is no proof of the last write (it is eventually
+// consistent): the decision is only against the object's own record, and
+// with none (a restart without one) it writes once.
+#[test]
+fn a_stale_kv_value_does_not_suppress_a_write() {
+    let now = 1_800_000_000;
+    let (e, _) = world(now);
+    // KV answers a value that matches what would be written now (another
+    // region's copy, or one a later write has not reached yet)
+    let from_kv = Snapshot::of(&e, now);
+    let current = Snapshot::of(&e, now + 30);
+    assert_eq!(current.decide(Some(&from_kv)), Write::No, "had KV been trusted, nothing would be written");
+    // the object's own record is what decides: none after a restart without
+    // one, so it writes once
+    assert_eq!(current.decide(None), Write::Now);
 }
 
 // The budget (KV writes are 1,000 a day): a steady fleet, its boxes
 // reporting every two minutes and the alarm every ten, writes nothing in an
-// hour; also after the object restarts and reads back what KV holds.
+// hour; also after the object restarts and reads back its own record.
 #[test]
 fn a_steady_fleet_writes_no_snapshot_in_an_hour() {
     let now = 1_800_000_000;
@@ -134,10 +186,9 @@ fn a_steady_fleet_writes_no_snapshot_in_an_hour() {
             n.seen = t;
         }
         if step % 5 == 0 {
-            // a restart: the kept copy is what KV gave back
             kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
             let s = Snapshot::of(&e, t);
-            if s.worth_writing(Some(&kept)) {
+            if s.decide(Some(&kept)) != Write::No {
                 writes += 1;
                 kept = s;
             }

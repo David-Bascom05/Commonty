@@ -276,10 +276,14 @@ Past that, with the Durable Object still away (or before the Worker ever
 reached it), the Worker routes from the snapshot the Durable Object keeps in
 the Worker's own KV (`ROUTES`, key `routes-snapshot`, `fallback.rs`; written
 by the alarm only when its content changes (services, boxes out, which
-boxes were seen Active: not their times), never twice within a minute, and
-once in twelve hours unchanged to keep the times fresh; a restarted object
-reads KV back rather than writing; KV allows 1,000 writes a day, and on
-2026-12-09 a write on every wake spent ~300 a day): the
+boxes were seen Active: not their times), and once in twelve hours
+unchanged to keep the times fresh. A change that takes trust away (a box
+out, a box no longer Active, a public service gone or its readiness
+changed) is written at once; any other change at most once a minute, the
+alarm coming back when the minute ends. What was last written is kept in
+the object's own SQLite (`routes_written`), never read back from KV, which
+is eventually consistent; with no record the object writes once. KV allows
+1,000 writes a day, and on 2026-12-09 a write on every wake spent ~300): the
 public services (never a job's or owner-hardware service) and their real
 readiness contracts, when each box was last seen Active, and every box
 excluded, removed, banned or departed. It uses only boxes the deploy pinned,

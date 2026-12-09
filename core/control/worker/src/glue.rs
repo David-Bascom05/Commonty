@@ -254,6 +254,8 @@ impl SqlStore<'_> {
             None,
         )?;
         sql.exec("CREATE TABLE IF NOT EXISTS manifest(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // the routes snapshot last written to KV (fallback.rs)
+        sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         Ok(())
     }
     fn gc(&self) -> Result<()> {
@@ -418,6 +420,13 @@ impl Controller {
     /// The alarm soon (30 s): after a request that may have left work
     async fn arm(&self) -> Result<()> {
         self.arm_in(30).await
+    }
+    /// The routes snapshot last written to KV, from this object's storage;
+    /// none after a restart without a record (then it is written once)
+    fn routes_written(&self) -> Option<crate::fallback::Snapshot> {
+        let rows = self.state.storage().sql().exec("SELECT value FROM routes_written WHERE id=1", None).ok()?;
+        let row = rows.to_array::<TextRow>().ok()?.into_iter().next()?;
+        serde_json::from_str(&row.value).ok()
     }
     /// The alarm in `seconds`, unless one is set sooner already
     async fn arm_in(&self, seconds: u64) -> Result<()> {
@@ -1319,27 +1328,34 @@ impl DurableObject for Controller {
         engine.reconcile(now).map_err(fault)?;
         // what the Worker routes public sites by when this object is away
         let snapshot = crate::fallback::Snapshot::of(&engine, now);
+        // the last one written is kept in this object's own storage (strongly
+        // consistent), never read back from KV (eventually consistent)
         let mut kept = self.snapshot.borrow().clone();
         if kept.is_none() {
-            // a new isolate: what KV holds, read (cheap), not written again
-            if let Ok(kv) = self.env.kv("ROUTES") {
-                if let Ok(Some(text)) = kv.get(crate::fallback::KEY).text().await {
-                    kept = serde_json::from_str(&text).ok();
-                    *self.snapshot.borrow_mut() = kept.clone();
-                }
-            }
+            kept = self.routes_written();
+            *self.snapshot.borrow_mut() = kept.clone();
         }
-        if snapshot.worth_writing(kept.as_ref()) {
-            if let Ok(kv) = self.env.kv("ROUTES") {
-                // as a JSON string: a value handed over as it is goes through
-                // JavaScript, where a map with number keys is written as {}
-                let text = serde_json::to_string(&snapshot).map_err(fault)?;
-                if let Ok(put) = kv.put(crate::fallback::KEY, text) {
-                    if put.execute().await.is_ok() {
-                        *self.snapshot.borrow_mut() = Some(snapshot);
+        let mut deferred = None;
+        match snapshot.decide(kept.as_ref()) {
+            crate::fallback::Write::Now => {
+                if let Ok(kv) = self.env.kv("ROUTES") {
+                    // as a JSON string: a value handed over as it is goes through
+                    // JavaScript, where a map with number keys is written as {}
+                    let text = serde_json::to_string(&snapshot).map_err(fault)?;
+                    if let Ok(put) = kv.put(crate::fallback::KEY, text.clone()) {
+                        if put.execute().await.is_ok() {
+                            self.state.storage().sql().exec(
+                                "INSERT INTO routes_written(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                                Some(vec![text.into()]),
+                            )?;
+                            *self.snapshot.borrow_mut() = Some(snapshot);
+                        }
                     }
                 }
             }
+            // held by the minute's gap: the alarm comes back when it ends
+            crate::fallback::Write::At(at) => deferred = Some(at.saturating_sub(now).max(1)),
+            crate::fallback::Write::No => {}
         }
         // boxes on a live socket keep seen/sequence there: not rewritten each
         // alarm (the budget in docs/internal/control-plane.md)
@@ -1362,6 +1378,7 @@ impl DurableObject for Controller {
         // soon while there is work or a box may be going; otherwise rarely,
         // with jitter (requests a react; the budget is quiet-time alarms)
         let wait = if engine.busy(Date::now().as_millis() / 1000) { 30 } else { 600 + (Date::now().as_millis() / 1000) % 300 };
+        let wait = deferred.map_or(wait, |d| wait.min(d));
         self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
         Response::ok("ok")
     }
