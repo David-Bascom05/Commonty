@@ -22,6 +22,12 @@ jobs:
           try { [IO.File]::OpenRead('\\\\.\\PhysicalDrive1').Close(); throw 'a step read a raw disk' } catch [UnauthorizedAccessException] { }
           $spp = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform'
           if ($spp.BackupProductKeyDefault) { throw 'the product key is in the registry' }
+          # the repository's symlink is a plain file here, and runner reads
+          # nothing of the guest's own work directory (runas.rs)
+          if ((Get-Item link).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'a checked-out symlink is a link' }
+          try { [IO.File]::ReadAllText('C:\\ProgramData\\Commonty\\ci\\work\\runner.password'); throw 'runner read its own password' } catch [UnauthorizedAccessException] { }
+          # a process left running: ended with the steps' job object
+          Start-Process -WindowStyle Hidden powershell -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 600'
           [IO.File]::WriteAllText("$PWD\\artifact.txt", "actual isolated job`n")
       - uses: actions/upload-artifact@0000000000000000000000000000000000000000
         with:
@@ -29,6 +35,7 @@ jobs:
           path: artifact.txt
 """
 box.succeed("printf %s " + __import__('shlex').quote(workflow) + " > /tmp/source/.commonty/workflows/check.yml")
+box.succeed("ln -s C:/ProgramData/Commonty/ci/work /tmp/source/link")
 box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid add . && git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 box.succeed("COMMONTY_CI_FIXTURE_OS=Windows commonty-ci-fixture prepare /tmp/owner /tmp/source " + nix["imageHash"])
 # keep the job's disks (the fixture's test keys only) for a look at the guest outside

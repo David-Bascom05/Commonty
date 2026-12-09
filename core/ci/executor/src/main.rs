@@ -177,12 +177,11 @@ fn run() -> Result<(), String> {
                 readable.push(derived);
             }
             let readable: Vec<&Path> = readable.iter().map(|p| p.as_path()).collect();
-            let code = commonty_ci_executor::runas::run(
-                Path::new(engine),
-                arguments,
-                &[&workspace, &tools.artifacts],
-                &readable,
-            )?;
+            // only the installed engine, never a program named by the caller
+            if Path::new(engine) != tools.engine.as_path() {
+                return Err("run-as starts the installed engine only".into());
+            }
+            let code = commonty_ci_executor::runas::run(Path::new(engine), arguments, &readable)?;
             std::process::exit(code)
         }
         [command] if command == "collect-artifacts" => {

@@ -205,6 +205,10 @@ pub fn oidc_env(
 /// the signed input's lock, made of checked names and commits.
 pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String> {
     let home = workspace.join(".ci-home");
+    // the checkout's own `.ci-home` is never a link to somewhere else
+    if crate::runas::reparse_point(&home) {
+        return Err("the job's home is a symlink or reparse point".into());
+    }
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let mut text = String::new();
     for (key, value) in redirects {

@@ -93,6 +93,9 @@ fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String
             "-c",
             "protocol.file.allow=always",
         ])
+        // Windows: a repository's symlinks are checked out as plain files,
+        // never links SYSTEM could later follow
+        .args(if cfg!(windows) { &["-c", "core.symlinks=false"][..] } else { &[][..] })
         .args(arguments)
         .status()
         .map_err(|e| e.to_string())?;
@@ -113,12 +116,22 @@ fn bundle_output(root: &Path, file: &Path) -> Result<(), String> {
         for entry in entries {
             let path = entry.path();
             let kind = entry.file_type().map_err(|e| e.to_string())?;
+            // a junction or any other reparse point runner made: never followed
+            if crate::runas::reparse_point(&path) {
+                return Err("artifact contains a symlink or non-regular file".into());
+            }
             if kind.is_dir() {
                 append(builder, base, &path)?;
             } else if kind.is_file() {
                 let name = path.strip_prefix(base).map_err(|e| e.to_string())?;
+                // opened once, checked on the handle, read from it (runas.rs)
+                let mut file = crate::runas::open_regular(&path)?;
+                let mut header = tar::Header::new_gnu();
+                header.set_size(file.metadata().map_err(|e| e.to_string())?.len());
+                header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
                 builder
-                    .append_path_with_name(&path, name)
+                    .append_data(&mut header, name, &mut file)
                     .map_err(|e| e.to_string())?;
             } else {
                 return Err("artifact contains a symlink or non-regular file".into());
@@ -205,6 +218,10 @@ pub fn execute(
     }
     let workspace = root.join("workspace");
     fs::create_dir(&workspace).map_err(|e| e.to_string())?;
+    let artifacts = root.join("artifacts");
+    fs::create_dir(&artifacts).map_err(|e| e.to_string())?;
+    // Windows: runner's, while they are still empty (runas.rs)
+    crate::runas::prepare(&[&workspace, &artifacts])?;
     git(tools, &workspace, &["init", "--quiet"])?;
     git(
         tools,
@@ -240,10 +257,10 @@ pub fn execute(
         git(tools, &workspace, &["remote", "add", "origin", &context.origin])?;
         git(tools, &workspace, &["config", "user.name", &context.actor])?;
     }
-    let artifacts = root.join("artifacts");
-    fs::create_dir(&artifacts).map_err(|e| e.to_string())?;
     let log = root.join("engine.log");
     let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log)?;
+    // Windows: runner gone before SYSTEM reads what the steps left (runas.rs)
+    crate::runas::seal_off(&artifacts)?;
     let archive = root.join("artifacts.tar");
     bundle_output(&artifacts, &archive)?;
     let sealed_artifacts = root.join("artifacts.sealed");
