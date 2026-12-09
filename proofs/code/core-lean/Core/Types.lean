@@ -37,7 +37,7 @@ structure account.Link where
   sealed_to : alloc.vec.Vec (Array Std.U8 32#usize)
 
 /-- [commonty_storage_core::disks::DiskSpace]
-    Source: 'core/storage/core/src/disks.rs', lines 50:0-55:1
+    Source: 'core/storage/core/src/disks.rs', lines 78:0-83:1
     Visibility: public -/
 structure disks.DiskSpace where
   disk : Std.U64

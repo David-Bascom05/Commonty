@@ -19,6 +19,7 @@ open StorageCore
 #print axioms disks.disk_place_zero
 #print axioms dp_inj
 #print axioms disks.box_of_place_finds
+#print axioms disks.admit_disk_safe
 #print axioms disks.disks_or_one_old_box
 #print axioms disks.one_disk_failure_rebuildable
 #print axioms repair.repairer_spec

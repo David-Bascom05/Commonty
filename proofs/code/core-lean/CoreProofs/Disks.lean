@@ -135,6 +135,66 @@ theorem disks.box_of_place_loop_spec (bases : Slice U64) (id : U64) (i : Usize)
 termination_by bases.length - i.val
 decreasing_by scalar_decr_tac
 
+@[step]
+theorem disks.is_taken_loop_spec (taken : Slice U64) (id : U64) (i : Usize)
+    (hi : i.val ≤ taken.length) :
+    disks.is_taken_loop taken id i ⦃ b =>
+      (b = true → ∃ j, i.val ≤ j ∧ j < taken.length ∧ taken.val[j]! = id) ∧
+      (b = false → ∀ j, i.val ≤ j → j < taken.length → taken.val[j]! ≠ id) ⦄ := by
+  unfold disks.is_taken_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    split
+    · rename_i hxid
+      simp only [WP.spec_ok]
+      refine ⟨fun _ => ⟨i.val, le_refl _, by scalar_tac, ?_⟩, fun h => by simp at h⟩
+      have hlt : i.val < taken.val.length := by scalar_tac
+      simp only [getElem!_def, List.getElem?_eq_getElem hlt, Option.getD_some]
+      simp_all
+    · rename_i hxid
+      step as ⟨ i3, hi3 ⟩
+      step as ⟨ r, h1, h2 ⟩
+      refine ⟨fun hb => ?_, fun hb j hij hj => ?_⟩
+      · obtain ⟨j, a, c, d⟩ := h1 hb; exact ⟨j, by omega, c, d⟩
+      · rcases Nat.lt_or_ge j i3.val with hlt | hge
+        · have : j = i.val := by omega
+          subst this
+          intro heq; apply hxid; simp_all
+        · exact h2 hb j hge hj
+  · simp only [WP.spec_ok]
+    refine ⟨fun h => by simp at h, fun _ j hij hj => by scalar_tac⟩
+termination_by taken.length - i.val
+decreasing_by scalar_decr_tac
+
+/-- Item 2 against a box that says what it likes: a disk is taken as a place only when its
+number is 1..MAX_DISKS, its place is that disk's, and no place in use (`taken`: every box's and
+disk's already known) is it. So no report can put a disk on another box's or disk's place, or
+take one place twice: each place taken is added to `taken` before the next is asked. -/
+theorem disks.admit_disk_safe (taken : Slice U64) (base disk : U64) :
+    disks.admit_disk taken base disk ⦃ r => ∀ id, r = some id →
+      1 ≤ disk.val ∧ disk.val < 16 ∧ id.bv = dp base disk ∧
+      ∀ j, j < taken.length → taken.val[j]! ≠ id ⦄ := by
+  unfold disks.admit_disk disks.is_taken
+  simp only [disks.MAX_DISKS]
+  split
+  · simp
+  · split
+    · simp
+    · rename_i h0 h16
+      step as ⟨ p, hp ⟩
+      step as ⟨ b, hb1, hb2 ⟩
+      split
+      · simp
+      · rename_i hbf
+        simp only [WP.spec_ok, Option.some.injEq]
+        intro id hid
+        subst hid
+        have h0' : disk.val ≠ 0 := by intro h; apply h0; scalar_tac
+        refine ⟨by omega, by scalar_tac, hp, ?_⟩
+        intro j hj
+        exact hb2 (by simpa using hbf) j (by simp) hj
+
 /-- Item 2, back to its box: a place that is disk `d` (below MAX_DISKS) of box `k`, and of no
 other box's disk, maps back to exactly that box and disk. -/
 theorem disks.box_of_place_finds (bases : Slice U64) (k : ℕ) (hk : k < bases.length) (d : U64)
