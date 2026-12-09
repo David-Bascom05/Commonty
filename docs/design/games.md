@@ -379,5 +379,15 @@ Built:
   secret, revoking by the inviter or a manager, guests refused anything a
   member does, tidying grants whose inviter left, closing unused guest
   accounts; property tests hold the model's theorems on the code.
+- The Games screen (`app/web/screens/games`): the library of covers with
+  search, the ribbon (460 px, the 450 px cover standing proud, the fields
+  scrolling with a fade, Start at the far right), My servers, and a
+  server's page (address and how to join, Start and Stop, then Players
+  with guest invites, Settings, Chip in, Worlds, Mods, Console). The walk
+  holds David's targets, failing: the library painted within 100 ms of
+  the tap, a search keystroke within a frame, a ribbon within 50 ms, a
+  server's page from My servers within 100 ms. The app's `games` command
+  has no servers until remote computers run on the fleet; the walk's are
+  made up (`app/tauri/src/walk_games.rs`).
 
 Not yet: everything else.
