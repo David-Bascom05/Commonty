@@ -189,6 +189,8 @@ let
         inherit usersOwner;
         adminKeys = [ usersAdmin ];
         removedGrace = 60;
+        # every read reaches the log: the test removes members and expects it at once
+        usersEvery = 0;
         peers = lib.mapAttrsToList (n: p: {
           inherit (p) key;
           name = n;

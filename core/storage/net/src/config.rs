@@ -76,6 +76,10 @@ pub struct BoxConfig {
     // seconds a removed member's pieces stay before they are erased
     #[serde(default = "default_removed_grace")]
     pub removed_grace: u64,
+    // seconds between reads of the users log (docs/internal/cloudflare-budget.md):
+    // a ban or a new root reaches this box at most this much later
+    #[serde(default = "default_users_every")]
+    pub users_every: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,6 +110,10 @@ fn default_staged_limit() -> u64 {
 
 fn one() -> u64 {
     1
+}
+
+fn default_users_every() -> u64 {
+    crate::removed::LOG_EVERY
 }
 
 fn default_removed_grace() -> u64 {
@@ -169,7 +177,7 @@ impl BoxConfig {
                         "a box reading the users service needs admin_keys, to check its log".into(),
                     ));
                 }
-                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone())))
+                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every)))
             }
             _ => Err(Error::Refused(
                 "users and users_owner come together: the service and the fleet's key there".into(),
