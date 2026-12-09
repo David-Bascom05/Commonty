@@ -104,7 +104,8 @@ impl World {
         c.sync().unwrap();
         let seen = commonty_git::device::Settings::seen(&self.p(device).join("agent-git"), repo);
         let fresh = commonty_git::repo::Fresh::with(commonty_git::repo::reached_all(&c), seen, commonty_git::order::get());
-        commonty_git::repo::repair_public(&mut c, repo, &fresh).unwrap()
+        let bare = self.p(device).join("agent-git/repos").join(format!("{repo}.git"));
+        commonty_git::repo::repair_public(&mut c, repo, &fresh, &bare).unwrap()
     }
 }
 
@@ -139,6 +140,31 @@ fn holds(w: &World, b: &str, needle: &[u8]) -> bool {
         files(&w.p(&d), &mut all);
     }
     all.iter().any(|f| std::fs::read(f).unwrap_or_default().windows(needle.len()).any(|x| x == needle))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+// a real pack of a commit no signed tip of the repository reaches
+fn stray_pack(w: &World) -> Vec<u8> {
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "stray"]);
+    w.commit("laptop", "stray", "other.txt", b"from elsewhere\n");
+    let objects = w.git("laptop", "stray", &["rev-list", "--objects", "--all"]);
+    let ids: String = objects.lines().map(|l| format!("{}\n", l.split(' ').next().unwrap())).collect();
+    let mut child = Command::new("git")
+        .args(["pack-objects", "--stdout"])
+        .current_dir(w.p("stray"))
+        .env("PATH", &w.path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(ids.as_bytes()).unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert!(o.status.success());
+    o.stdout
 }
 
 fn place_of(path: &Path) -> u64 {
@@ -202,10 +228,25 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     w.ok("laptop", w.tmp.path(), "git", &["clone", "-q", url, "c"]);
     assert_eq!(w.git("laptop", "c", &["rev-parse", "HEAD"]).trim(), pushed);
 
-    // box2 back: the next look carries the push over to it
+    // a box's own files beside it: a made-up record and pack, and a whole
+    // pack of objects no signed tip reaches, each named by its hash
+    let pubdir = |b: &str| w.p(b).join("git/pub/garden");
+    let junk = b"not a record".to_vec();
+    let junk_id = hex(blake3::hash(&junk).as_bytes());
+    std::fs::write(pubdir("box1").join("tips").join(&junk_id), &junk).unwrap();
+    std::fs::write(pubdir("box1").join("packs").join(format!("{junk_id}.1.0.{junk_id}")), &junk).unwrap();
+    let stray = stray_pack(&w);
+    let stray_id = hex(blake3::hash(&stray).as_bytes());
+    std::fs::write(pubdir("box1").join("packs").join(format!("{stray_id}.1.0.{stray_id}")), &stray).unwrap();
+
+    // box2 back: the next look carries the push over to it, and only what
+    // the signed records reach
     w.back("box2");
     assert!(w.repair("laptop", "garden") > 0);
     assert!(holds(&w, "box2", &beans[1000..1064]));
+    assert!(!pubdir("box2").join("tips").join(&junk_id).exists());
+    let box2_packs: Vec<String> = std::fs::read_dir(pubdir("box2").join("packs")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(!box2_packs.iter().any(|n| n.starts_with(&junk_id) || n.starts_with(&stray_id)), "{box2_packs:?}");
     assert_eq!(w.repair("laptop", "garden"), 0, "nothing left to carry");
 
     // the controller places public Git on box2 alone, and box2 is away: a

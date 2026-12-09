@@ -672,7 +672,7 @@ impl Local {
                 // a box that was away when it was pushed catches up now
                 if card.public {
                     let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get());
-                    match repo::repair_public(c, &repo, &fresh) {
+                    match repo::repair_public(c, &repo, &fresh, &self.bare(&repo)) {
                         Ok(0) => {}
                         Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
                         Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),

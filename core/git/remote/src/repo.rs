@@ -417,18 +417,26 @@ pub fn reached_all(c: &dyn Storage) -> bool {
 }
 
 // Repair: a box that was away when a public repository was written catches
-// up when this device next looks (git.md, Public and private). Every file of
-// the repository one answering box holds and another lacks is copied over,
-// its bytes checked against the hash its name carries, and only while this
-// device may write the repository in the clear. At most REPAIR_BYTES a pass;
-// the rest the next time. Boxes never talk to each other: the device carries
-// it. How many files were copied
+// up when this device next looks (git.md, Writing in the clear). Only what
+// this device's checked view of the repository references is carried, never
+// whatever a box lists: the newest repository record, the tip records that
+// check out (signed for this repository by a device of the owner), and the
+// packs whose every object the signed tips reach in the device's own copy
+// (`bare`), each pack read whole, checked against its name and cut into
+// parts here. A file some box made up, or a pack a force-push left behind,
+// is not carried. Only while this device may write the repository in the
+// clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
+// parts before it is read); the rest the next time. Boxes never talk to each
+// other: the device carries it. Large files, conversations, releases and the
+// like are not carried yet. How many files were written
 pub const REPAIR_BYTES: u64 = 256 << 20;
 
-pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<usize, String> {
+pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String> {
     let (meta, public) = locate(c, repo);
-    let Some((_, m)) = meta.filter(|_| public) else { return Ok(0) };
-    let p = Public::of(c, repo);
+    let Some((meta_id, m)) = meta.filter(|_| public) else { return Ok(0) };
+    let owner = c.owner();
+    let signers = c.signers();
+    let mut p = Public::of(c, repo);
     let base = p.base().to_string();
     // what each box that answers holds of it
     let held: Vec<Option<BTreeSet<String>>> = p
@@ -436,38 +444,92 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh) -> Result<u
         .iter()
         .map(|s| s.list(&base).ok().map(|v| v.into_iter().filter_map(|n| n.strip_prefix(&base).map(str::to_string)).collect()))
         .collect();
-    let all: BTreeSet<&String> = held.iter().flatten().flatten().collect();
-    let missing: Vec<(usize, &String)> = held
-        .iter()
-        .enumerate()
-        .filter_map(|(i, h)| h.as_ref().map(|h| (i, h)))
-        .flat_map(|(i, h)| all.iter().filter(move |n| !h.contains(**n)).map(move |n| (i, *n)))
+    let lacking = |name: &str| held.iter().any(|h| h.as_ref().is_some_and(|h| !h.contains(name)));
+    // the records, as checked
+    let l = Loaded::load(&mut p, &owner, repo, &signers);
+    let mut records: Vec<(String, Vec<u8>)> = vec![(format!("meta/{}", hex(&meta_id)), m.encode())];
+    for (id, t) in l.refs.values().flatten() {
+        records.push((format!("tips/{}", hex(id)), t.encode()));
+    }
+    records.retain(|(n, _)| lacking(n));
+    let packs: Vec<(String, u32)> = p
+        .parts("packs")
+        .into_keys()
+        .filter(|(id, total)| (0..*total).any(|i| held.iter().any(|h| h.as_ref().is_some_and(|h| !h.iter().any(|n| n.starts_with(&format!("packs/{id}.{total}.{i}.")))))))
         .collect();
-    if missing.is_empty() {
+    if records.is_empty() && packs.is_empty() {
         return Ok(0);
     }
     fresh.may_publish(c, Some(&m))?;
-    let mut copied = 0;
-    let mut bytes = 0u64;
-    for (to, name) in missing {
-        if bytes >= REPAIR_BYTES {
+    let reachable = reachable(bare, &l)?;
+    let stores = p.stores.clone();
+    let mut written = 0;
+    let mut put = |name: &str, bytes: &[u8]| {
+        for (s, h) in stores.iter().zip(&held) {
+            if h.as_ref().is_some_and(|h| !h.contains(name)) && s.put(&format!("{base}{name}"), bytes).is_ok() {
+                written += 1;
+            }
+        }
+    };
+    for (name, bytes) in &records {
+        put(name, bytes);
+    }
+    let mut spent = 0u64;
+    for (id, total) in packs {
+        let most = total as u64 * crate::area::PART as u64;
+        if spent > 0 && spent + most > REPAIR_BYTES {
             break;
         }
-        let full = format!("{base}{name}");
-        let from = held.iter().enumerate().filter(|(_, h)| h.as_ref().is_some_and(|h| h.contains(name))).map(|(j, _)| j);
-        for j in from {
-            let Ok(b) = p.stores[j].get(&full) else { continue };
-            if !crate::area::checks_out(name, &b) {
-                continue;
-            }
-            if p.stores[to].put(&full, &b).is_ok() {
-                copied += 1;
-                bytes += b.len() as u64;
-            }
-            break;
+        let Ok(bytes) = p.get_pack(&id) else { continue };
+        spent += bytes.len() as u64;
+        if !pack_reached(c, &bytes, &reachable)? {
+            continue;
+        }
+        for (i, chunk) in bytes.chunks(crate::area::PART).enumerate() {
+            put(&format!("packs/{id}.{total}.{i}.{}", hex(blake3::hash(chunk).as_bytes())), chunk);
         }
     }
-    Ok(copied)
+    Ok(written)
+}
+
+// every object the signed tips reach, in the device's own copy
+fn reachable(bare: &Path, l: &Loaded) -> Result<BTreeSet<String>, String> {
+    let git = Git::at(bare);
+    let tips: Vec<String> = l.refs.values().flatten().filter_map(|(_, t)| t.target.clone()).filter(|t| git.has(t)).collect();
+    if tips.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let o = git.cmd().arg("rev-list").arg("--objects").args(&tips).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split(' ').next()).map(str::to_string).collect())
+}
+
+// whether every object of a pack is one the signed tips reach
+fn pack_reached(c: &dyn Storage, bytes: &[u8], reachable: &BTreeSet<String>) -> Result<bool, String> {
+    let dir = c.dir().join("git-repair-tmp").join(format!("pack-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let r = (|| {
+        let git = Git::at(&dir);
+        let o = git.cmd().args(["init", "-q", "--bare"]).output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+        }
+        if git.index_pack(bytes).is_err() {
+            return Ok(false);
+        }
+        let o = git
+            .cmd()
+            .args(["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+        Ok(o.status.success() && !ids.is_empty() && ids.iter().all(|i| reachable.contains(i)))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
 // Every repository of the account ordered, once, from a whole view: each

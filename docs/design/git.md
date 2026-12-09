@@ -77,11 +77,16 @@ missed the repository going private writes nothing in the clear.
   and must reach one the controller places public Git on now (the
   controller's `git-placement`, by box name; a name matching no box the
   device knows is not used, and with no answer any box does). A box that
-  was away catches up when a device next looks at the repository: every
-  file one box holds and another lacks is copied over, checked against the
-  hash its name carries, at most 256 MB a look, and only while the device
-  may write in the clear (`repo::repair_public`). Boxes still never talk to
-  each other.
+  was away catches up when a device next looks at the repository
+  (`repo::repair_public`): only what the device's checked view references
+  is carried, never whatever a box lists: the newest repository record, the
+  tip records that check out, and packs whose every object the signed tips
+  reach in the device's own copy, each read whole, checked against its name
+  and cut into parts by the device. A file a box made up, or a pack a
+  force-push left behind, is not carried. At most 256 MB a look (a pack's
+  size is known from its parts before it is read), and only while the
+  device may write in the clear. Large files, conversations and releases
+  are not carried yet. Boxes still never talk to each other.
 - What this trusts: the users Worker (Cloudflare, the one partly trusted
   place) to keep the chain. A Worker that lies can refuse, delay or answer
   an older head; the device then holds a newer record than it says, or a
