@@ -95,7 +95,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
   }
 
   file.onError = (_, msg) => fail(msg ?? "the file does not read as a video");
-  // the first media the window holds, and from when
+  // the first media the window holds, and from when (for the walk's note)
   let started = false;
   const atFirstFrame = () => {
     if (started || !buffers.length) return;
@@ -104,12 +104,6 @@ export function play(video, source, url, cannot, turned = () => {}) {
     started = true;
     phase("buffered");
     phases.from = Math.round(from * 1000);
-    // a phone's video with B-frames shows its first picture a little after 0,
-    // and the window waits at that gap: it plays from that picture instead
-    // (after this append is done: never from inside one)
-    if (from > video.currentTime && from - video.currentTime < 1) {
-      setTimeout(() => { if (!stopped && video.currentTime < from) video.currentTime = from; }, 0);
-    }
   };
   // when each step of starting happened, for the walk's note
   const t0 = performance.now();
@@ -169,15 +163,9 @@ export function play(video, source, url, cannot, turned = () => {}) {
     file.releaseUsedSamples(id, sampleNumber);
   };
 
-  // what every track holds at `t`: a seek there needs nothing read again
-  const held = (t) => buffers.length > 0 && buffers.every((sb) => {
-    const b = sb.buffered;
-    for (let i = 0; i < b.length; i++) if (b.start(i) <= t && t < b.end(i)) return true;
-    return false;
-  });
-  // a seek reads from the keyframe before it, unless what it lands on is here
+  // a seek reads from the keyframe before it
   const seeking = () => {
-    if (!ready || stopped || held(video.currentTime)) return;
+    if (!ready || stopped) return;
     for (const sb of buffers) sb.queue.length = 0;
     const { offset } = file.seek(video.currentTime, true);
     next = offset;
