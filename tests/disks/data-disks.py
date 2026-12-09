@@ -60,5 +60,5 @@ with subtest("it boots with a blank disk in that one's place, and says which is 
             box.succeed(f"grep kept /disks/{pool}/proof")
     box.succeed("systemctl is-active commonty-disk-check.service")
     # the last shutdown let go of the failed pool instead of waiting on it
-    box.succeed(f"journalctl -b -1 -u commonty-data-pools-release -o cat | grep 'letting go of /disks/{gone}'")
+    box.succeed(f"journalctl -b -1 -u commonty-data-pools-release -o cat | grep 'failed data pool(s) {gone}: stopping without unmounting'")
     box.succeed(f"journalctl -u commonty-disk-check -o cat | grep '{gone} is not here'")
