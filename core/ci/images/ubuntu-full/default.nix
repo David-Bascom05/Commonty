@@ -164,10 +164,22 @@ let
     artifacts = "/var/lib/commonty-ci/artifacts";
   };
   closure = pkgs.closureInfo { rootPaths = [ executor engine pkgs.git wrkflw ]; };
+  # the guest reads its job through fw_cfg; Ubuntu ships that driver in
+  # linux-modules-extra, for the kernel GitHub's build left in the image
+  fwCfg = pkgs.runCommand "ubuntu-full-qemu-fw-cfg" { nativeBuildInputs = [ pkgs.dpkg ]; } ''
+    dpkg-deb --fsys-tarfile ${pkgs.fetchurl {
+      url = "https://snapshot.ubuntu.com/ubuntu/20261208T000000Z/pool/main/l/linux/linux-modules-extra-${source.kernel}_6.8.0-147.147_amd64.deb";
+      hash = "sha256-s/FtFrVHlkl4hLJ4ELCUIkO9xu8m2hzoIelI7OOalJI=";
+    }} | tar -x --wildcards '*/qemu_fw_cfg.ko*'
+    mkdir $out
+    cp lib/modules/${source.kernel}/kernel/drivers/firmware/qemu_fw_cfg.ko* $out/
+  '';
   ours = pkgs.runCommand "ubuntu-full-payload-commonty" { } ''
     cp -r ${payload} $out
     chmod -R u+w $out
     install -m644 ${./commonty.sh} $out/commonty.sh
+    mkdir $out/modules && cp ${fwCfg}/* $out/modules/
+    echo ${source.kernel} > $out/kernel
     # this stage's plan is ours alone (sourced by run.sh)
     echo 'bash $P/commonty.sh || finish 1' > $out/plan.sh
     install -m755 ${./engine-as-runner} $out/engine-as-runner

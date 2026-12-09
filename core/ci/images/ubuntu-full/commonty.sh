@@ -22,14 +22,19 @@ useradd -m -u 1001 -s /bin/bash -G adm,users,systemd-journal,docker runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 chmod 440 /etc/sudoers.d/runner
 
+# the job's request comes through fw_cfg: its driver, from the kernel's
+# extra modules, for the kernel the image boots
+kernel=$(cat $P/kernel)
+[ -d /lib/modules/$kernel ] || { echo "the image's kernel is not $kernel"; exit 1; }
+install -D -m644 -t /lib/modules/$kernel/kernel/drivers/firmware $P/modules/*
+depmod $kernel
 echo qemu_fw_cfg > /etc/modules-load.d/commonty-ci.conf
 
 # a job's disk is larger than the image: the root grows to it at boot
 cat > /etc/systemd/system/commonty-growroot.service <<'EOF'
 [Unit]
 Description=Grow the root file system to the job's disk
-DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target systemd-tmpfiles-setup.service
 Before=commonty-ci-guest.service
 [Service]
 Type=oneshot
