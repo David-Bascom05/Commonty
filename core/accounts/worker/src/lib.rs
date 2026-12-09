@@ -22,6 +22,7 @@ pub mod removed;
 pub mod service;
 pub mod snapshot;
 pub mod sshsig;
+pub mod visibility;
 pub mod wire;
 
 #[cfg(all(target_arch = "wasm32", not(feature = "library")))]

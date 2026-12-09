@@ -913,3 +913,37 @@ fn the_controller_says_whether_an_author_owns_a_runner_and_nothing_more() {
     assert!(over.contains("owner-asks"), "{over}");
     assert!(ask_by(&mut engine, 2, 180, w.ravi).is_ok(), "another asker is not stopped");
 }
+
+// Where public Git is served: a member's device asks, and hears the names of
+// the active boxes it is placed and running on, nothing else
+#[test]
+fn a_member_hears_which_boxes_serve_public_git() {
+    use commonty_control_worker::protocol::{ResourceRequest, GIT_SERVICE};
+    use commonty_control_worker::scheduler::{Assignment, Lifecycle as Life, Node, ReservationState};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    for (id, name, life) in [(1u64, "home1", Life::Active), (2, "home2", Life::Active), (3, "home3", Life::Revoked)] {
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: hexkey(id as u8 + 60), name: name.into(), endpoint: None, origins: Default::default(),
+            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: ResourceRequest { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 30, named: vec![] }, headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: life, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
+        });
+    }
+    // home1 runs it; home2's is desired but not running yet; home3 is out
+    for (id, box_id, applied) in [(10u64, 1u64, true), (11, 2, false), (12, 3, true)] {
+        engine.state.assignments.insert(id, Assignment {
+            id, service: GIT_SERVICE, box_id, box_epoch: 1, generation: 1, contract: String::new(), release: String::new(),
+            resources: none(), desired: true, applied, ready: applied, reservation: ReservationState::Allocated, job: None,
+        });
+    }
+    engine.state.generation = 1;
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let placed = ask(&mut engine, &signer, &key(2), "git-placement", "null".into(), Some((&st, count)), &w.fleet).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&placed).unwrap(), json!({ "boxes": ["home1"] }));
+    // a key that is no member's device: refused
+    assert!(ask(&mut engine, &signer, &key(77), "git-placement", "null".into(), Some((&st, count)), &w.fleet).is_err());
+}

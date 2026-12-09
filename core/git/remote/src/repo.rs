@@ -6,6 +6,7 @@ use crate::gitcli::Git;
 use crate::record::{hex, id_of, newest_meta, unhex32, Key, Meta, TipRecord};
 use commonty_git_core::name::{is_branch, ref_ok, repo_ok};
 use commonty_git_core::tips::{self, Id, Mark, Tip};
+use commonty_git_core::visibility::{self, Head, Newest, Refused};
 use crate::storage::Storage;
 use commonty_storage::keys::Signers;
 use std::collections::{BTreeMap, BTreeSet};
@@ -268,15 +269,38 @@ pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -> Box<dyn Are
     }
 }
 
-// Writing in the clear happens only on a view of the repository that is
-// known current: a sync that went through with every box this device knows
-// answering, and a repository record no older than the newest this device
-// has seen. A device that missed the repository going private, or reaches
-// only a box that missed it, writes nothing in the clear (git.md, Decided).
+// Writing in the clear happens only on a view of the repository known to be
+// current. Every record of a repository is ordered by the users Worker
+// before it is written anywhere (`Fresh::record`), and a device writes in the
+// clear only when the record the Worker says is current, read with a fresh
+// nonce, says public and is the newest record the device holds: a device
+// that missed the repository going private writes nothing in the clear, and
+// one box away stops nothing (git.md, Public and private). A repository with
+// no ordered record yet (made before records were ordered) is written in the
+// clear only on a whole view, every box this device knows answering, as
+// before; that first write orders its record.
 pub struct Fresh {
     pub synced: bool,
     // the newest repository record's number this device has seen
     pub seen_meta: u64,
+    order: Option<std::sync::Arc<dyn crate::order::Order>>,
+    // what the Worker answered in this run, by repository
+    views: std::sync::Mutex<BTreeMap<[u8; 32], View>>,
+}
+
+// the Worker's current record of a repository, and whether every repository
+// of the account is ordered
+type View = (Option<Head>, bool);
+
+pub const EVERY_BOX: &str = "a public repository with no ordered record is pushed only with every box answering: try again when they do";
+
+fn refused(r: Refused) -> String {
+    match r {
+        Refused::Private => "the repository is private now: nothing was published".into(),
+        Refused::NotCurrent | Refused::Behind => "this device has not seen the repository's newest record: sync and try again; nothing was published".into(),
+        Refused::Older => "the boxes answered with an older record of this repository than this device has seen: nothing was published".into(),
+        Refused::Unordered => EVERY_BOX.into(),
+    }
 }
 
 impl Fresh {
@@ -289,18 +313,102 @@ impl Fresh {
                 false
             }
         };
-        Fresh { synced, seen_meta }
+        Fresh::with(synced, seen_meta, crate::order::get(&c.owner()))
     }
 
-    pub fn may_publish(&self, c: &dyn Storage, m: Option<&Meta>) -> Result<(), String> {
-        let seq = m.map_or(0, |m| m.seq);
-        if !self.synced || !reached_all(c) {
-            return Err("a public repository is pushed only with every box answering: try again when they do".into());
+    pub fn with(synced: bool, seen_meta: u64, order: Option<std::sync::Arc<dyn crate::order::Order>>) -> Fresh {
+        Fresh { synced, seen_meta, order, views: Default::default() }
+    }
+
+    // every box this device knows answered the sync
+    pub fn whole(&self, c: &dyn Storage) -> bool {
+        self.synced && reached_all(c)
+    }
+
+    // the Worker's current record of the repository, asked once a run
+    fn view(&self, o: &dyn crate::order::Order, repo: &[u8; 32]) -> Result<(Option<Head>, bool), String> {
+        if let Some(v) = self.views.lock().unwrap_or_else(|e| e.into_inner()).get(repo) {
+            return Ok(*v);
         }
-        if seq < self.seen_meta {
-            return Err("the boxes answered with an older record of this repository than this device has seen: nothing was published".into());
+        let v = o.current(repo).map_err(|e| format!("the users service did not say which record is current ({e}): nothing was written"))?;
+        self.views.lock().unwrap_or_else(|e| e.into_inner()).insert(*repo, v);
+        Ok(v)
+    }
+
+    fn ordered(&self, o: &dyn crate::order::Order, repo: &[u8; 32], m: &Meta, migrated: bool) -> Result<Head, String> {
+        let h = o
+            .order(repo, m.seq, &id_of(&m.encode()), m.public)
+            .map_err(|e| format!("the users service did not order the repository's record ({e}): nothing was written"))?;
+        self.views.lock().unwrap_or_else(|e| e.into_inner()).insert(*repo, (Some(h), migrated));
+        Ok(h)
+    }
+
+    // Writing in the clear, `m` the newest record this device holds
+    pub fn may_publish(&self, c: &dyn Storage, m: Option<&Meta>) -> Result<(), String> {
+        let Some(o) = self.order.clone() else {
+            let seq = m.map_or(0, |m| m.seq);
+            if !self.whole(c) {
+                return Err(EVERY_BOX.into());
+            }
+            if seq < self.seen_meta {
+                return Err(refused(Refused::Older));
+            }
+            return Ok(());
+        };
+        let m = m.ok_or("no such repository")?;
+        let repo = crate::order::repo_hash(&m.owner, &m.repo);
+        let (head, migrated) = self.view(o.as_ref(), &repo)?;
+        let newest = Newest { seq: m.seq, id: id_of(&m.encode()), public: m.public };
+        visibility::may_publish(head.as_ref(), Some(&newest), self.seen_meta, self.whole(c)).map_err(refused)?;
+        // a repository made before ordering: its record ordered now, from
+        // the whole view this write had
+        if head.is_none() {
+            self.ordered(o.as_ref(), &repo, m, migrated)?;
         }
         Ok(())
+    }
+
+    // A new record of a repository, `m` unsigned and numbered one past the
+    // record it follows: numbered past the ordered one too, signed, and
+    // ordered before it is written anywhere. Going private is ordered before
+    // anything moves, so every device that asks after sees it.
+    pub fn record(&self, c: &dyn Storage, mut m: Meta) -> Result<Meta, String> {
+        let signer = c.device_key();
+        m.seq = m.seq.max(self.seen_meta + 1);
+        let Some(o) = self.order.clone() else {
+            if m.public && !self.whole(c) {
+                return Err(EVERY_BOX.into());
+            }
+            return Ok(m.sign(signer.as_ref()));
+        };
+        let repo = crate::order::repo_hash(&m.owner, &m.repo);
+        let (head, migrated) = self.view(o.as_ref(), &repo)?;
+        if let Some(h) = head {
+            m.seq = m.seq.max(h.seq + 1);
+        }
+        let m = m.sign(signer.as_ref());
+        if head.is_none() && !visibility::order_first(migrated, self.whole(c)) {
+            // as before ordering: a record saying private stays unordered
+            if m.public {
+                return Err(EVERY_BOX.into());
+            }
+            return Ok(m);
+        }
+        self.ordered(o.as_ref(), &repo, &m, migrated)?;
+        Ok(m)
+    }
+
+    // Still public, asked again with a fresh nonce (a long upload asks
+    // every few hundred MB): the ordered record says public, or there is
+    // none and the boxes say so
+    pub fn still_public(&self, m: &Meta) -> bool {
+        let Some(o) = self.order.clone() else { return true };
+        let repo = crate::order::repo_hash(&m.owner, &m.repo);
+        match o.current(&repo) {
+            Ok((Some(h), _)) => h.public && h.meta == id_of(&m.encode()),
+            Ok((None, _)) => true,
+            Err(_) => false,
+        }
     }
 }
 
@@ -310,6 +418,146 @@ pub fn reached_all(c: &dyn Storage) -> bool {
         && c.boxes()
             .iter()
             .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
+}
+
+// Repair: a box that was away when a public repository was written catches
+// up when this device next looks (git.md, Writing in the clear). Only what
+// this device's checked view of the repository references is carried, never
+// whatever a box lists: the newest repository record, the tip records that
+// check out (signed for this repository by a device of the owner), and the
+// packs whose every object the signed tips reach in the device's own copy
+// (`bare`), each pack read whole, checked against its name and cut into
+// parts here. A file some box made up, or a pack a force-push left behind,
+// is not carried. Only while this device may write the repository in the
+// clear, and at most REPAIR_BYTES a pass (a pack's size is known from its
+// parts before it is read; one larger than a pass is not carried); the rest
+// the next time. Boxes never talk to each
+// other: the device carries it. Large files, conversations, releases and the
+// like are not carried yet. How many files were written
+pub const REPAIR_BYTES: u64 = 256 << 20;
+
+pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String> {
+    let (meta, public) = locate(c, repo);
+    let Some((meta_id, m)) = meta.filter(|_| public) else { return Ok(0) };
+    let owner = c.owner();
+    let signers = c.signers();
+    let mut p = Public::of(c, repo);
+    let base = p.base().to_string();
+    // what each box that answers holds of it
+    let held: Vec<Option<BTreeSet<String>>> = p
+        .stores
+        .iter()
+        .map(|s| s.list(&base).ok().map(|v| v.into_iter().filter_map(|n| n.strip_prefix(&base).map(str::to_string)).collect()))
+        .collect();
+    let lacking = |name: &str| held.iter().any(|h| h.as_ref().is_some_and(|h| !h.contains(name)));
+    // the records, as checked
+    let l = Loaded::load(&mut p, &owner, repo, &signers);
+    let mut records: Vec<(String, Vec<u8>)> = vec![(format!("meta/{}", hex(&meta_id)), m.encode())];
+    for (id, t) in l.refs.values().flatten() {
+        records.push((format!("tips/{}", hex(id)), t.encode()));
+    }
+    records.retain(|(n, _)| lacking(n));
+    let packs: Vec<(String, u32)> = p
+        .parts("packs")
+        .into_keys()
+        .filter(|(id, total)| (0..*total).any(|i| held.iter().any(|h| h.as_ref().is_some_and(|h| !h.iter().any(|n| n.starts_with(&format!("packs/{id}.{total}.{i}.")))))))
+        .collect();
+    if records.is_empty() && packs.is_empty() {
+        return Ok(0);
+    }
+    fresh.may_publish(c, Some(&m))?;
+    let reachable = reachable(bare, &l)?;
+    let stores = p.stores.clone();
+    let mut written = 0;
+    let mut put = |name: &str, bytes: &[u8]| {
+        for (s, h) in stores.iter().zip(&held) {
+            if h.as_ref().is_some_and(|h| !h.contains(name)) && s.put(&format!("{base}{name}"), bytes).is_ok() {
+                written += 1;
+            }
+        }
+    };
+    for (name, bytes) in &records {
+        put(name, bytes);
+    }
+    let mut spent = 0u64;
+    for (id, total) in packs {
+        // what a box lists is not read past the budget: a pack larger than
+        // a whole pass is not carried (a box can list a set of any size)
+        let most = total as u64 * crate::area::PART as u64;
+        if most > REPAIR_BYTES {
+            continue;
+        }
+        if spent + most > REPAIR_BYTES {
+            break;
+        }
+        let Ok(bytes) = p.get_pack_set(&id, total, most.min(REPAIR_BYTES - spent)) else { continue };
+        spent += bytes.len() as u64;
+        if !pack_reached(c, &bytes, &reachable)? {
+            continue;
+        }
+        for (i, chunk) in bytes.chunks(crate::area::PART).enumerate() {
+            put(&format!("packs/{id}.{total}.{i}.{}", hex(blake3::hash(chunk).as_bytes())), chunk);
+        }
+    }
+    Ok(written)
+}
+
+// every object the signed tips reach, in the device's own copy
+fn reachable(bare: &Path, l: &Loaded) -> Result<BTreeSet<String>, String> {
+    let git = Git::at(bare);
+    let tips: Vec<String> = l.refs.values().flatten().filter_map(|(_, t)| t.target.clone()).filter(|t| git.has(t)).collect();
+    if tips.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let o = git.cmd().arg("rev-list").arg("--objects").args(&tips).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split(' ').next()).map(str::to_string).collect())
+}
+
+// whether every object of a pack is one the signed tips reach
+fn pack_reached(c: &dyn Storage, bytes: &[u8], reachable: &BTreeSet<String>) -> Result<bool, String> {
+    let dir = c.dir().join("git-repair-tmp").join(format!("pack-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let r = (|| {
+        let git = Git::at(&dir);
+        let o = git.cmd().args(["init", "-q", "--bare"]).output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+        }
+        if git.index_pack(bytes).is_err() {
+            return Ok(false);
+        }
+        let o = git
+            .cmd()
+            .args(["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        let ids: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect();
+        Ok(o.status.success() && !ids.is_empty() && ids.iter().all(|i| reachable.contains(i)))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+// Every repository of the account ordered, once, from a whole view: each
+// one's newest record ordered where the users service has none, then the
+// account said to be ordered, so a new repository's first record is
+// ordered from any view after (commonty_git_core::visibility::order_first)
+pub fn migrate(c: &mut dyn Storage, fresh: &Fresh) -> Result<(), String> {
+    if !fresh.whole(c) {
+        return Err(EVERY_BOX.into());
+    }
+    let Some(o) = crate::order::get(&c.owner()) else { return Ok(()) };
+    for m in list(c) {
+        let repo = crate::order::repo_hash(&m.owner, &m.repo);
+        if o.current(&repo)?.0.is_none() {
+            o.order(&repo, m.seq, &id_of(&m.encode()), m.public)?;
+        }
+    }
+    o.migrated()
 }
 
 pub struct Update {
@@ -559,7 +807,13 @@ pub fn push_with(
             .or_else(|| records.iter().map(|(d, _)| d.clone()).find(|d| is_branch(d.as_bytes())))
             .and_then(|d| d.strip_prefix("refs/heads/").map(str::to_string))
             .unwrap_or_else(|| "main".into());
-        let b = m.sign(signer.as_ref()).encode();
+        let b = match fresh.record(c, m) {
+            Ok(m) => m.encode(),
+            Err(e) => {
+                fail(&mut answers, e);
+                return (answers, l);
+            }
+        };
         out.push((format!("meta/{}", hex(&id_of(&b))), b));
     }
     let mut signed = Vec::new();
@@ -743,9 +997,6 @@ pub fn move_to_with(
     let signers = c.signers();
     let (meta, was_public) = locate(c, repo);
     let (_, m) = meta.ok_or("no such repository: push to it first")?;
-    if public {
-        fresh.may_publish(c, Some(&m))?;
-    }
     if was_public == public && m.public == public {
         if !public {
             // a public copy a box kept while it was away goes now
@@ -764,6 +1015,13 @@ pub fn move_to_with(
         }
         return Ok(m);
     }
+    // the new record, ordered before anything moves: once going private is
+    // ordered, no device that asks the users service publishes again
+    let mut next = m.clone();
+    next.public = public;
+    next.seq += 1;
+    next.time = now();
+    let next = fresh.record(c, next)?;
     let key = c.device_key();
     // what the old place holds, checked
     let mut from = area(c, repo, was_public);
@@ -816,7 +1074,7 @@ pub fn move_to_with(
     for (oid, size) in run_objects {
         named.entry(oid).or_insert(size);
     }
-    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, m, lose_missing);
+    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, next, lose_missing);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
         let mut p = Public::of(c, repo);
@@ -836,15 +1094,11 @@ fn finish_move(
     named: &BTreeMap<String, u64>,
     packs: &[(String, Vec<u8>)],
     tips: &[(String, Vec<u8>)],
-    mut m: Meta,
+    m: Meta,
     lose_missing: bool,
 ) -> Result<Meta, String> {
-    let signer = c.device_key();
     transfer_lfs(c, named, (repo, was_public), (repo, public), lose_missing)?;
-    m.public = public;
-    m.seq += 1;
-    m.time = now();
-    let mb = m.clone().sign(signer.as_ref()).encode();
+    let mb = m.encode();
     let meta_name = format!("meta/{}", hex(&id_of(&mb)));
     {
         let mut to = area(c, repo, public);
@@ -889,26 +1143,38 @@ fn finish_move(
 // and read for pointers. Only these are moved or copied, never what a box
 // lists (a box can list anything).
 fn named_lfs(c: &dyn Storage, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
+    named_in(&c.dir().join("git-lfs-tmp").join(format!("scan-{}", std::process::id())), packs, tips)
+}
+
+pub(crate) fn named_in(dir: &Path, packs: &[(String, Vec<u8>)], tips: &[String]) -> Result<BTreeMap<String, u64>, String> {
     if tips.is_empty() || packs.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let dir = c.dir().join("git-lfs-tmp").join(format!("scan-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let r = (|| {
-        let git = Git::at(&dir);
+        let git = Git::at(dir);
         let o = git.cmd().args(["init", "-q", "--bare"]).output().map_err(|e| e.to_string())?;
         if !o.status.success() {
             return Err(String::from_utf8_lossy(&o.stderr).into_owned());
         }
-        for (_, b) in packs {
-            git.index_pack(b)?;
+        // a pack git refuses (a box's made-up bytes) is passed over only while
+        // every signed tip is still whole without it: what is read here
+        // decides which objects move, so a real pack missing stops it all
+        let mut refused = Vec::new();
+        for (id, b) in packs {
+            if let Err(e) = git.index_pack(b) {
+                refused.push(format!("{} ({e})", &id[..id.len().min(12)]));
+            }
         }
-        let tips: Vec<String> = tips.iter().filter(|t| git.has(t)).cloned().collect();
+        if let Some(t) = tips.iter().find(|t| !git.has(t)) {
+            return Err(format!("the repository's packs do not hold commit {t} (refused: {}): nothing was moved", refused.join(", ")));
+        }
+        let tips: Vec<String> = tips.to_vec();
         let blobs = git.blobs(&tips, &[])?;
         Ok(git.pointers(&blobs)?.into_iter().map(|(_, o, n)| (o, n)).collect())
     })();
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
     r
 }
 
@@ -1030,10 +1296,10 @@ pub fn describe(
     }
     m.seq += 1;
     m.time = now();
-    let m = m.sign(signer.as_ref());
-    if !m.valid(&owner, repo, &signers) {
+    if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &signers) {
         return Err("a description is at most 350 characters, at most 20 topics of a-z 0-9 -, and the default branch a branch name".into());
     }
+    let m = fresh.record(c, m)?;
     let b = m.encode();
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
@@ -1111,9 +1377,6 @@ fn create_from(
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
     }
-    if public {
-        fresh.may_publish(c, None)?;
-    }
     let owner = c.owner();
     let signer = c.device_key();
     let mut m = Meta::new(owner, repo, username);
@@ -1125,10 +1388,10 @@ fn create_from(
     }
     m.seq = 1;
     m.time = now();
-    let m = m.sign(signer.as_ref());
-    if !m.valid(&owner, repo, &c.signers()) {
+    if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &c.signers()) {
         return Err("a description is at most 350 characters".into());
     }
+    let m = fresh.record(c, m)?;
     let b = m.encode();
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
@@ -1174,7 +1437,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         m.repo = to.to_string();
         m.seq += 1;
         m.time = now();
-        let m = m.sign(signer.as_ref());
+        let m = fresh.record(c, m)?;
         let b = m.encode();
         let mut a = area(c, repo, public);
         a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
@@ -1234,7 +1497,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     m.repo = to.to_string();
     m.seq += 1;
     m.time = now();
-    let mb = m.clone().sign(signer.as_ref()).encode();
+    // the new name's record ordered before anything is written under it
+    let m = fresh.record(c, m)?;
+    let mb = m.encode();
     out.push((format!("meta/{}", hex(&id_of(&mb))), mb));
     let resign = |files: Vec<(String, Vec<u8>)>| -> Vec<(String, Vec<u8>)> {
         files
@@ -1271,4 +1536,49 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     delete(c, repo)?;
     Ok(m)
+}
+
+#[cfg(test)]
+mod named {
+    use super::named_in;
+    use std::process::Command;
+
+    fn git(dir: &std::path::Path, args: &[&str], input: Option<&[u8]>) -> Vec<u8> {
+        use std::io::Write;
+        let mut c = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "a").env("GIT_AUTHOR_EMAIL", "a@x").env("GIT_COMMITTER_NAME", "a").env("GIT_COMMITTER_EMAIL", "a@x")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(input.unwrap_or(b"")).unwrap();
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        o.stdout
+    }
+
+    // A made-up pack beside the real one is passed over; without the real
+    // one the signed tip is not whole, and nothing is named, so nothing moves
+    #[test]
+    fn a_made_up_pack_is_passed_over_only_while_the_tips_are_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("w");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q"], None);
+        std::fs::write(work.join("a.txt"), b"hello\n").unwrap();
+        git(&work, &["add", "-A"], None);
+        git(&work, &["commit", "-q", "-m", "a"], None);
+        let tip = String::from_utf8(git(&work, &["rev-parse", "HEAD"], None)).unwrap().trim().to_string();
+        let objects = git(&work, &["rev-list", "--objects", "--all"], None);
+        let ids: String = String::from_utf8(objects).unwrap().lines().map(|l| format!("{}\n", l.split(' ').next().unwrap())).collect();
+        let pack = git(&work, &["pack-objects", "--stdout"], Some(ids.as_bytes()));
+        let real = ("r".repeat(64), pack);
+        let junk = ("j".repeat(64), b"not a pack".to_vec());
+        let scan = tmp.path().join("scan");
+        assert!(named_in(&scan, &[junk.clone(), real.clone()], std::slice::from_ref(&tip)).is_ok());
+        let e = named_in(&scan, &[junk], std::slice::from_ref(&tip)).unwrap_err();
+        assert!(e.contains("nothing was moved"), "{e}");
+    }
 }

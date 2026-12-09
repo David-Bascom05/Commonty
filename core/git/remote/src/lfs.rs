@@ -99,7 +99,8 @@ pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &P
     }
     if public {
         fresh.may_publish(c, meta.as_ref().map(|(_, m)| m))?;
-        return store_public(c, repo, oid, file);
+        let m = meta.map(|(_, m)| m).ok_or("no such repository")?;
+        return store_public(c, repo, oid, file, &|| fresh.still_public(&m));
     }
     let mut a = repo::area(c, repo, false);
     // storage's own list is trusted; what boxes list is not
@@ -113,12 +114,13 @@ pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &P
 // An upload may run for hours: the repository is looked up again before
 // the first part and every few hundred MB, and once more at the end; one
 // gone private since takes nothing more in the clear, and what this object
-// put in the clear is taken back.
-fn store_public(c: &mut dyn Storage, repo: &str, oid: &str, path: &Path) -> Result<(), String> {
+// put in the clear is taken back
+// (the boxes say public, and so does the users service's current record).
+fn store_public(c: &mut dyn Storage, repo: &str, oid: &str, path: &Path, ordered: &dyn Fn() -> bool) -> Result<(), String> {
     let size = crate::area::check_object(oid, path)?;
     let mut p = Public::of(c, repo);
     let name = repo.to_string();
-    let mut still = || repo::locate(c, &name).1;
+    let mut still = || repo::locate(c, &name).1 && ordered();
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     p.lfs_put_while(oid, size, f, &mut still)?;
     if !still() {

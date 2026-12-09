@@ -220,11 +220,33 @@ impl Area for Private<'_> {
     }
 }
 
+pub const NO_BOX: &str = "no box that serves public repositories took it: try again when one answers";
+
+// Which of the stores (by their boxes' names) the controller places public
+// Git on, `known` every box this device knows, reached now or not. Names it
+// gives that match no box this device knows say nothing; none matching, the
+// controller's answer is not used
+pub fn placed_of(names: &[String], known: &[String], placed: Option<&[String]>) -> Option<Vec<bool>> {
+    let placed = placed?;
+    if !known.iter().any(|k| placed.contains(k)) {
+        return None;
+    }
+    Some(names.iter().map(|n| placed.contains(n)).collect())
+}
+
 pub struct Public {
     pub stores: Vec<Arc<dyn PieceStore>>,
     base: String,
     // stores a write did not reach
     pub missed: usize,
+    // each store's box's name: a write must reach a box the controller
+    // places public Git on now, so the site serves it; the others catch up
+    // through repair (repo::repair_public)
+    pub names: Vec<String>,
+    // every box this device knows, reached now or not
+    pub known: Vec<String>,
+    // whose space it is, for where the controller places public Git
+    pub owner: Option<[u8; 32]>,
 }
 
 fn hash_hex(b: &[u8]) -> String {
@@ -235,7 +257,7 @@ fn hash_hex(b: &[u8]) -> String {
 // "meta/<id>"), pack parts ("packs/<pack>.<parts>.<i>.<part hash>") and
 // Git LFS object parts ("lfs/<oid>.<parts>.<i>.<part hash>"). Bytes a box
 // changed are found, and the next box is asked.
-fn checks_out(name: &str, bytes: &[u8]) -> bool {
+pub fn checks_out(name: &str, bytes: &[u8]) -> bool {
     let leaf = name.rsplit('/').next().unwrap_or("");
     let want = if name.starts_with("packs/") || name.starts_with("lfs/") {
         match part_name(leaf) {
@@ -254,13 +276,16 @@ impl Public {
             stores,
             base: format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)),
             missed: 0,
+            names: Vec::new(),
+            known: Vec::new(),
+            owner: None,
         }
     }
 
     // files under another base in the device's own space: a member's batches
     // for someone else's public repository (talk.rs)
     pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
-        Public { stores, base: base.to_string(), missed: 0 }
+        Public { stores, base: base.to_string(), missed: 0, names: Vec::new(), known: Vec::new(), owner: None }
     }
 
     // "git/pub/<repo>/", where its files are in an owner's space
@@ -269,11 +294,25 @@ impl Public {
     }
 
     pub fn of(c: &dyn Storage, repo: &str) -> Public {
-        let stores = c.boxes()
+        let (stores, names): (Vec<_>, Vec<_>) = c.boxes()
             .iter()
-            .filter_map(|b| c.store(b.place).cloned())
-            .collect();
-        Public::new(stores, repo)
+            .filter_map(|b| c.store(b.place).cloned().map(|s| (s, b.name.clone())))
+            .unzip();
+        let mut p = Public::new(stores, repo);
+        p.names = names;
+        p.known = c.boxes().iter().map(|b| b.name.clone()).collect();
+        p.owner = Some(c.owner());
+        p
+    }
+
+    // a write reached a box that serves the site, or, when the controller
+    // cannot say which do, any box
+    fn took(&self, ok: &[bool]) -> bool {
+        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, &self.known, self.owner.and_then(|o| crate::order::placed(&o)).as_deref()) } else { None };
+        match &placed {
+            Some(placed) => ok.iter().zip(placed).any(|(o, p)| *o && *p),
+            None => ok.iter().any(|o| *o),
+        }
     }
 
     fn listed(&self, s: &dyn PieceStore, dir: &str) -> Vec<String> {
@@ -309,6 +348,41 @@ impl Public {
 }
 
 impl Public {
+    // A pack's set of `total` parts, read with bounds: every part but the
+    // last exactly PART bytes and the last at most PART, each read no more
+    // than one byte past that and checked against the hash its name carries,
+    // never more than `most` bytes in all; the whole against the pack's
+    // name. A box that sends more than it listed is passed over.
+    pub fn get_pack_set(&self, id: &str, total: u32, most: u64) -> Result<Vec<u8>, String> {
+        let have = self.parts("packs").remove(&(id.to_string(), total)).ok_or_else(|| format!("no box lists pack {id} whole"))?;
+        let mut out: Vec<u8> = Vec::new();
+        for i in 0..total {
+            let last = i + 1 == total;
+            let hashes = have.get(&i).ok_or_else(|| format!("pack {id}: part {i} not listed"))?;
+            let mut got = None;
+            'found: for h in hashes.iter().take(MOST_LISTED) {
+                let name = format!("{}packs/{id}.{total}.{i}.{h}", self.base);
+                for s in &self.stores {
+                    let Ok(b) = s.get_range(&name, 0, PART as u64 + 1) else { continue };
+                    if b.is_empty() || b.len() > PART || (!last && b.len() != PART) || hash_hex(&b) != *h {
+                        continue;
+                    }
+                    got = Some(b);
+                    break 'found;
+                }
+            }
+            let b = got.ok_or_else(|| format!("no box gives part {i} of pack {id}"))?;
+            if out.len() as u64 + b.len() as u64 > most {
+                return Err(format!("pack {id} is larger than {most} bytes"));
+            }
+            out.extend(b);
+        }
+        if hash_hex(&out) != id {
+            return Err(format!("pack {id}: its parts are not the pack"));
+        }
+        Ok(out)
+    }
+
     // what the boxes list of one object's set of `total` parts, whole
     fn parts_any(&self, dir: &str, oid: &str, total: u64) -> Option<BTreeMap<u32, BTreeSet<String>>> {
         self.parts(dir)
@@ -373,8 +447,8 @@ impl Public {
             return Err(format!("{oid}: the bytes changed on their way to the boxes"));
         }
         self.missed = ok.iter().filter(|o| !**o).count();
-        if self.missed == self.stores.len() {
-            return Err("no box took it: a public repository needs a box to push to".into());
+        if !self.took(&ok) {
+            return Err(NO_BOX.into());
         }
         Ok(())
     }
@@ -672,7 +746,7 @@ impl Area for Public {
                 parts.push((format!("packs/{id}.{total}.{i}.{}", hash_hex(chunk)), chunk.to_vec()));
             }
         }
-        let mut reached = 0;
+        let mut took = Vec::new();
         self.missed = 0;
         for s in &self.stores {
             let mut ok = true;
@@ -687,14 +761,13 @@ impl Area for Public {
                     break;
                 }
             }
-            if ok {
-                reached += 1;
-            } else {
+            if !ok {
                 self.missed += 1;
             }
+            took.push(ok);
         }
-        if reached == 0 {
-            return Err("no box took it: a public repository needs a box to push to".into());
+        if !self.took(&took) {
+            return Err(NO_BOX.into());
         }
         Ok(())
     }

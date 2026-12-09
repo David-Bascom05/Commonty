@@ -58,7 +58,7 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
     git(work.path(), &["commit", "-qm", "private commit"]);
     let commit = git(work.path(), &["rev-parse", "HEAD"]);
     let cache = tempfile::tempdir().unwrap();
-    let fresh = Fresh { synced: true, seen_meta: 0 };
+    let fresh = Fresh::with(true, 0, None);
     {
         let mut content = Content::open(&users, &transport, owner, &owner_way, &mut owner_ring, namespace.clone(), &boxes).unwrap();
         let mut storage = SharedStorage::new(&mut content, owner_device.clone(), cache.path().to_owned()).unwrap();

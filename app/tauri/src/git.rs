@@ -165,6 +165,66 @@ impl Device {
     }
 }
 
+/// The order of repository records (docs/design/git.md, Public and private):
+/// the users Worker, asked by this device for its account, and where the
+/// controller places public Git
+struct Ordering {
+    users: std::sync::Arc<commonty_accounts::Users>,
+    account: [u8; 32],
+    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+    // what the controller last said, asked at most once a minute
+    placed: std::sync::Mutex<Option<(std::time::Instant, Option<Vec<String>>)>>,
+}
+
+impl commonty_git::order::Order for Ordering {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> {
+        self.users.git_current(&self.account, &Way(self.device.as_ref()), repo)
+    }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
+        self.users.git_order(&self.account, &Way(self.device.as_ref()), repo, seq, meta, public)
+    }
+    fn migrated(&self) -> Result<(), String> {
+        self.users.git_migrated(&self.account, &Way(self.device.as_ref()))
+    }
+    fn placed(&self) -> Option<Vec<String>> {
+        let mut kept = self.placed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, names)) = kept.as_ref().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(60)) {
+            return names.clone();
+        }
+        let names = self.ask_placed();
+        *kept = Some((std::time::Instant::now(), names.clone()));
+        names
+    }
+}
+
+impl Ordering {
+    fn ask_placed(&self) -> Option<Vec<String>> {
+        let control = crate::control::Control::from_fleet().ok()?;
+        let subject = hex::encode(self.device.public());
+        let sign = |m: &[u8]| self.device.sign(m);
+        #[derive(serde::Deserialize)]
+        struct Placed {
+            boxes: Vec<String>,
+        }
+        match control.call(&sign, &subject, "git-placement", "null".into()) {
+            Ok(a) => serde_json::from_str::<Placed>(&a).ok().map(|p| p.boxes),
+            Err(e) => {
+                eprintln!("git: where public Git is placed, not heard: {e}");
+                None
+            }
+        }
+    }
+}
+
+impl Device {
+    /// Git's way to the users Worker's order of records, while unlocked (lock
+    /// takes it away again)
+    pub(crate) fn order_git(&self) {
+        let (Ok(users), Ok(account)) = (self.users(), self.account_key()) else { return };
+        let Ok((device, owner)) = self.with_client(|c| Ok((c.device_key(), c.owner()))) else { return };
+        commonty_git::order::set(&owner, Some(std::sync::Arc::new(Ordering { users, account, device, placed: Default::default() })));
+    }
+}
 
 /// Issue and pull request numbers from the users Worker (docs/design/git.md,
 /// Numbers), asked with this device's key for its account

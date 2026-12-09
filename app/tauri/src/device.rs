@@ -338,6 +338,8 @@ impl Device {
         // who owns a check's runner: the controller says, signed, when asked
         // (branch protection's "a machine the author doesn't own")
         self.ask_runner_owners();
+        // the order of git repositories' records, at the users service
+        self.order_git();
         // the fleet owner's app takes the pinned boxes nobody owns yet
         match self.claim_pinned() {
             Ok(claimed) if !claimed.is_empty() => eprintln!("claimed {} pinned boxes", claimed.len()),
@@ -541,6 +543,8 @@ impl Device {
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
         crate::photos::forget(self);
+        // the users service's way for git held this device's key
+        commonty_git::order::clear();
         self.locking.fetch_sub(1, Ordering::SeqCst);
     }
 
