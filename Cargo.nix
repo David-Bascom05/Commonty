@@ -393,6 +393,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-photos-import" = rec {
+      packageId = "commonty-photos-import";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-photos-import";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-render" = rec {
       packageId = "commonty-photos-render";
       build = internal.buildRustCrateWithFeatures {
@@ -4339,6 +4349,10 @@ rec {
             packageId = "commonty-photos-core";
           }
           {
+            name = "commonty-photos-import";
+            packageId = "commonty-photos-import";
+          }
+          {
             name = "commonty-photos-render";
             packageId = "commonty-photos-render";
           }
@@ -5967,6 +5981,68 @@ rec {
         ];
 
       };
+      "commonty-photos-import" = rec {
+        crateName = "commonty-photos-import";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/import; };
+        libName = "commonty_photos_import";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.9.1";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "crypto_secretbox";
+            packageId = "crypto_secretbox";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-photos-render" = rec {
         crateName = "commonty-photos-render";
         version = "0.1.0";
@@ -6014,6 +6090,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/photos/store; };
         libName = "commonty_photos_store";
         dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
           {
             name = "commonty-photos-codecs";
             packageId = "commonty-photos-codecs";
@@ -7031,7 +7111,7 @@ rec {
           "std" = [ "aead/std" "alloc" ];
           "stream" = [ "aead/stream" ];
         };
-        resolvedDefaultFeatures = [ "salsa20" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "getrandom" "rand_core" "salsa20" ];
       };
       "cssparser" = rec {
         crateName = "cssparser";
