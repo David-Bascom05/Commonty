@@ -26,10 +26,11 @@ export const home = {
     const app = (name, label, tile, to, ...extra) =>
       el("button", { type: "button", className: "app", onclick: () => go(to) },
         el("span", { className: `tile ${tile}` }, icon(name), ...extra), el("span", { text: label }));
-    // the apps turned on (Settings, Apps) that this space has: Mail is the
-    // person's own, the others a space's services
+    // the apps turned on (Settings, Apps) that this space has: Mail and
+    // Photos are the person's own, Files and Git a space's services
+    const own = ["mail", "photos"];
     const shown = built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (a.key === "mail" ? status.account && !org : (!["files", "photos", "git"].includes(a.key) || hasService(a.key))));
+      && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key)));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     if (shown.some((a) => a.key === "mail")) {
