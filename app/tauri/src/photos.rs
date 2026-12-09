@@ -360,6 +360,7 @@ impl Device {
 /// the computer's hardware decoders first (VA-API, NVIDIA: the drivers'
 /// licensed decoders), FFmpeg's software ones in gst-libav only when none
 /// can. Set before the window starts GStreamer; a person's own setting wins.
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX,vavp9dec:MAX,\
 vaapih264dec:MAX,vaapih265dec:MAX,nvh264dec:MAX,nvh265dec:MAX,nvh264sldec:MAX,nvh265sldec:MAX,\
 avdec_h264:MARGINAL,avdec_h265:MARGINAL";
