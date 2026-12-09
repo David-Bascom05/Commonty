@@ -107,6 +107,22 @@ impl Device {
         }
     }
 
+    /// One file sent on its own (backup): streamed when too large to hold.
+    pub(crate) fn photos_send_one(&self, f: Found) -> Result<(), String> {
+        let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite };
+        let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
+        let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
+        let added = if size >= BIG {
+            let path = f.path.clone();
+            let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&path)?))) };
+            self.photos_add_big(&open, up)?
+        } else {
+            let bytes = std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?;
+            self.photos_add_uploads(vec![Upload { bytes, ..up }])?.pop().ok_or("nothing added")?
+        };
+        match added { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+    }
+
     /// Bring planned files in, a few at a time so the library is never held
     /// long; files too large to hold are streamed. Albums join by name at
     /// the end. Every failure is listed; the rest goes on.

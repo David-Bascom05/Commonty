@@ -148,6 +148,11 @@ impl Photos {
 
     pub fn library(&self) -> &Library { &self.lib }
 
+    /// This device's own small records (its backup's folders and what it has
+    /// sent), sealed on its disk with the rest, never in storage.
+    pub fn local(&self, name: &str) -> Option<Vec<u8>> { self.disk.get(&format!("local/{name}")) }
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.put(&format!("local/{name}"), bytes) }
+
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),

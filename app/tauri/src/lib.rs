@@ -17,6 +17,7 @@ mod org;
 mod photos;
 mod photos_fit;
 mod photos_import;
+mod photos_backup;
 mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only
@@ -210,6 +211,15 @@ pub fn run() {
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());
+            // Photos' watched folders, looked through every few minutes while
+            // unlocked (photos_backup.rs); not during the walk or tests
+            if !walk::on() && !agenttest::on() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(photos_backup::EVERY);
+                    handle.state::<Device>().photos_backup_pass(device::now() as i64);
+                });
+            }
 
             #[cfg(desktop)]
             {

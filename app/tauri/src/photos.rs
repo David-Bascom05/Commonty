@@ -64,6 +64,9 @@ impl Blobs for Store<'_> {
 }
 
 fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
+pub(crate) fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { photos(device) }
+/// Whether the person has used Photos on this device (its key is here).
+pub(crate) fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
 fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }

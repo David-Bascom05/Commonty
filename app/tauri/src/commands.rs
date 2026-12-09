@@ -384,6 +384,22 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // importing (photos_import.rs): what to import is picked here, in
         // the system's dialog; the Ente key, when given, comes as `pin` and
         // is used once in memory
+        // backup from this computer (photos_backup.rs)
+        Some("backupView") => device.photos_backup_view(),
+        Some("backupRemove") => device.photos_backup_remove(action["at"].as_u64().unwrap_or(u64::MAX) as usize),
+        #[cfg(not(target_os = "android"))]
+        Some("backupAdd") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.photos_unlocked()?;
+            let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
+            device.photos_backup_add(picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+        }
+        Some("backupNow") => {
+            device.photos_unlocked()?;
+            let app = app.clone();
+            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_backup_pass(crate::device::now() as i64));
+            Ok(serde_json::json!({ "ok": true }))
+        }
         Some("importState") => { device.photos_unlocked()?; Ok(device.photos_import_state()) }
         Some("importClear") => { device.photos_unlocked()?; Ok(device.photos_import_clear()) }
         #[cfg(not(target_os = "android"))]
