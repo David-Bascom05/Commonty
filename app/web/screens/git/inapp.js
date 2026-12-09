@@ -23,6 +23,8 @@ function redraw() {
   if (view) view.scrollTop = top;
 }
 const own = appData((action) => invoke("git", { action }), me, redraw);
+// the page's kept answers dropped, as after a restart (the UI walk's cold start)
+window.addEventListener("commonty-git-forget", () => own.forget());
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)

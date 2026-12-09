@@ -1722,6 +1722,8 @@ export function appData(call, me, onChange) {
   };
   const empty = { total: 0, page: 1, hits: [] };
   return {
+    // everything kept dropped, as after a restart
+    forget: () => { k.drop("\nrepos"); looked.clear(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (Date.now() - (looked.get("") ?? 0) > 30000) {
