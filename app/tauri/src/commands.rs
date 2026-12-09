@@ -356,12 +356,6 @@ pub fn agent(
 pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
     device.activity();
     match action["do"].as_str() {
-        Some("ahead") => {
-            let r = device.photos(&action);
-            let app = app.clone();
-            std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_warm_videos(&action));
-            r
-        }
         // the person picks files in the system's dialog, here: the window
         // never names a file to read
         #[cfg(not(target_os = "android"))]
@@ -384,16 +378,6 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             let files = crate::android::pick_files(500)?.into_iter().map(|(n, b)| (n, b, 0)).collect();
             device.photos_add(files)
-        }
-        // the original, saved where the person picks (a video this window
-        // cannot play, or any photo)
-        #[cfg(not(target_os = "android"))]
-        Some("download") => {
-            use tauri_plugin_dialog::DialogExt;
-            let (name, bytes) = device.photos_original(&action)?;
-            let Some(to) = app.dialog().file().set_title("Save the original").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
-            std::fs::write(to.into_path().map_err(|e| e.to_string())?, bytes).map_err(|e| e.to_string())?;
-            Ok(serde_json::json!({ "saved": true }))
         }
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),

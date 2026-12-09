@@ -4633,20 +4633,12 @@ rec {
             packageId = "commonty-mail-core";
           }
           {
-            name = "hex";
-            packageId = "hex";
-          }
-          {
             name = "minisign";
             packageId = "minisign";
           }
           {
             name = "proptest";
             packageId = "proptest";
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
           }
         ];
 
