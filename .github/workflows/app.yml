@@ -28,6 +28,12 @@ env:
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
     libtss2-dev libssl-dev libudev-dev patchelf
+  # Photos' videos: what the AppImage carries inside it (Tauri's
+  # bundleMediaFramework copies these from the builder), and what the walk
+  # plays with
+  LINUX_MEDIA: >-
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+    gstreamer1.0-libav gstreamer1.0-vaapi
 
 jobs:
   changes:
@@ -141,7 +147,7 @@ jobs:
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       - name: Build only, for the cache (a proven tree on main)
         if: env.MODE == 'cache' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
@@ -262,7 +268,7 @@ jobs:
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2
       # the commands Developer settings puts on PATH, bundled beside the app
       # (Tauri's sidecars: named for the target here, plain in the bundle)

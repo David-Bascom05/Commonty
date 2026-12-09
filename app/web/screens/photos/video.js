@@ -13,9 +13,18 @@ const CHUNK = 1 << 20;
 const AHEAD = 20;
 const BEHIND = 30;
 
+// how far a track's matrix turns its picture, in degrees as CSS turns them
+export function turn(matrix) {
+  if (!matrix || matrix.length < 2) return 0;
+  const deg = Math.round(Math.atan2(matrix[1], matrix[0]) * 180 / Math.PI);
+  return ((deg % 360) + 360) % 360;
+}
+
 /// Play `url` in `video` (made with a MediaSource address by the caller).
-/// `cannot(why)` when this window cannot play it; returns a stop function.
-export function play(video, source, url, cannot) {
+/// `cannot(why)` when this window cannot play it; `turned(degrees)` when the
+/// file's picture is turned and this window does not turn it itself (some
+/// engines ignore the matrix in a MediaSource). Returns a stop function.
+export function play(video, source, url, cannot, turned = () => {}) {
   const file = createFile();
   const buffers = [];
   let next = 0, total = Infinity, fetching = false, stopped = false, ready = false, failed = false;
@@ -49,7 +58,11 @@ export function play(video, source, url, cannot) {
       if (stopped || at !== next) { fetching = false; queueMicrotask(pump); return; }
       const end = at + ab.byteLength;
       next = file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(ab, at), end >= total) ?? end;
-      if (end >= total && next >= total) file.flush();
+      if (end >= total && next >= total) {
+        file.flush();
+        // read to its end and still no movie in it
+        if (!ready) { fetching = false; fail("the file does not read as a video"); return; }
+      }
     } catch (e) { fetching = false; fail(String(e)); return; }
     fetching = false;
     queueMicrotask(pump);
@@ -60,6 +73,16 @@ export function play(video, source, url, cannot) {
     const fps = (t) => (t.nb_samples && t.duration ? t.nb_samples / (t.duration / t.timescale) : 30);
     const videoTrack = info.videoTracks?.[0];
     if (!videoTrack) { fail("no picture in this file"); return; }
+    const deg = turn(videoTrack.matrix);
+    if (deg) {
+      video.addEventListener("loadedmetadata", () => {
+        const wide = (w, h) => w > h;
+        const quarter = deg === 90 || deg === 270;
+        // a quarter turn the window made shows as swapped sides
+        const done = quarter && wide(video.videoWidth, video.videoHeight) !== wide(videoTrack.track_width ?? videoTrack.video?.width, videoTrack.track_height ?? videoTrack.video?.height);
+        if (!done) turned(deg);
+      }, { once: true });
+    }
     const mime = (t) => `${t.type === "audio" ? "audio" : "video"}/mp4; codecs="${t.codec}"`;
     if (!window.MediaSource || !MediaSource.isTypeSupported(mime(videoTrack))) { fail(`this window cannot play ${videoTrack.codec}`); return; }
     // the sound, when the window can play it; else the picture alone

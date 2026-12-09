@@ -356,6 +356,21 @@ impl Device {
     }
 }
 
+/// GStreamer's order for decoding videos on Linux (photos.md, Browsing):
+/// the computer's hardware decoders first (VA-API, NVIDIA: the drivers'
+/// licensed decoders), FFmpeg's software ones in gst-libav only when none
+/// can. Set before the window starts GStreamer; a person's own setting wins.
+pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX,vavp9dec:MAX,\
+vaapih264dec:MAX,vaapih265dec:MAX,nvh264dec:MAX,nvh265dec:MAX,nvh264sldec:MAX,nvh265sldec:MAX,\
+avdec_h264:MARGINAL,avdec_h265:MARGINAL";
+
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub(crate) fn decoders_first() {
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", DECODER_RANKS);
+    }
+}
+
 /// The window's own page, as each system names its origin (Linux and Mac,
 /// Windows and Android): only it may read a video's bytes with fetch.
 pub(crate) fn app_origin(origin: &str) -> bool {

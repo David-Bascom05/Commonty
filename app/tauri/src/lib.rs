@@ -159,6 +159,8 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     headless::isolate();
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    photos::decoders_first();
     let context = tauri::generate_context!();
     if std::env::args().any(|a| a == "--audit") {
         let problems = smoke::audit(context.config());

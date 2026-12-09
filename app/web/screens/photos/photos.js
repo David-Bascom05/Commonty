@@ -341,6 +341,7 @@ export const photo = {
     photo.leave = () => stopVideo?.();
     const play = (e) => {
       stopVideo?.();
+      wrap.querySelector(".ph-controls")?.remove();
       const source = window.MediaSource ? new MediaSource() : null;
       const address = source ? URL.createObjectURL(source) : "";
       const v = el("video", { className: "ph-video", controls: true, autoplay: true, playsInline: true, src: address, ariaLabel: "Video", dataset: { id: e.id } });
@@ -353,7 +354,33 @@ export const photo = {
         URL.revokeObjectURL(address);
       };
       if (!source) { cannot("this window has no MediaSource"); return; }
-      stopVideo = playVideo(v, source, videoUrl(e.id), cannot);
+      // turned in the viewer when the window does not turn it: fitted to the
+      // stage the other way round
+      const turned = (deg) => {
+        const quarter = deg === 90 || deg === 270;
+        const box = stage.getBoundingClientRect();
+        const pad = 32;
+        const [w, h] = [v.videoWidth, v.videoHeight];
+        const s = quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h);
+        v.style.maxWidth = v.style.maxHeight = "none";
+        v.style.width = `${w * s}px`;
+        v.style.height = `${h * s}px`;
+        v.style.transform = `rotate(${deg}deg)`;
+        v.dataset.turned = String(deg);
+        // the window's own controls would turn with the picture: these stay upright
+        v.controls = false;
+        const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+        const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
+        const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
+        const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
+          oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
+        const time = el("span", { className: "ph-time", text: "0:00" });
+        v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
+        v.addEventListener("play", () => shows("pause"));
+        v.addEventListener("pause", () => shows("play"));
+        stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
+      };
+      stopVideo = playVideo(v, source, videoUrl(e.id), cannot, turned);
     };
     const show = (i) => {
       at = i;

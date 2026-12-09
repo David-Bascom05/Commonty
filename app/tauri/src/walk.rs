@@ -866,8 +866,12 @@ fn desktop() -> Vec<Step> {
         s("PhotoOpen", "(() => { const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms`) && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
-        s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms ${(() => { const v = document.querySelector('.ph-stage video'); return v ? [v.error && v.error.code, v.error && v.error.message, v.networkState, v.readyState, v.currentSrc].join(' ') : 'no video ' + document.querySelector('.ph-stage')?.innerHTML.slice(0, 80); })()}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
-        s("VideoSeek", "(() => { window.__seeked = -1; const v = document.querySelector('.ph-stage video'); const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; }, { once: true }); v.currentTime = 10; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms`) && window.__seeked >= 0 && Math.abs(document.querySelector('.ph-stage video').currentTime - 10) < 1"),
+        s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
+        s("VideoSeek", "(() => { window.__seeked = -1; const v = document.querySelector('.ph-stage video'); const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms`) && window.__seeked >= 0 && Math.abs(document.querySelector('.ph-stage video').currentTime - 6) < 1"),
+        // an iPhone's HEVC video plays in this window too
+        s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
+        // a file this window cannot play says so and offers the original
+        s("VideoCannot", "import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'ffff', month: 202512, media: 1 }))", "=[...document.querySelectorAll('.ph-cannot button')].some((b) => b.textContent === 'Download') && document.querySelector('.ph-cannot p').textContent === \"This video can't play here yet.\""),
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album').length === 2 && document.querySelector('.ph-cover img')"),
@@ -1311,8 +1315,20 @@ fn photos(action: &Value) -> Result<Value, String> {
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     if !path.starts_with("/walk/m/") { return Err("no such video".into()); }
-    let file = FILE.get_or_init(|| std::env::var_os("WALK_VIDEO").and_then(|p| std::fs::read(p).ok())).as_ref().ok_or("no video in this walk")?;
+    // a video no window can play: bytes that are not one
+    if path.ends_with("ffff") {
+        let junk = vec![7u8; 64 << 10];
+        let at = (start as usize).min(junk.len());
+        let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
+        if at >= to { return Err("past the video's end".into()); }
+        return Ok(crate::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64, keep: true });
+    }
+    // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
+    let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
+        .get_or_init(|| std::env::var_os(if path.ends_with("eeee") { "WALK_VIDEO_HEVC" } else { "WALK_VIDEO" }).and_then(|p| std::fs::read(p).ok()))
+        .as_ref().ok_or("no video in this walk")?;
     let total = file.len() as u64;
     if start >= total { return Err("past the video's end".into()); }
     let len = len.min(commonty_photos_store::library::MOST_READ).min(total - start);

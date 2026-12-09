@@ -214,10 +214,12 @@ if runTests then
         grep -q 'refused' refused
         if DISPLAY=:7 ${app}/bin/commonty-app --frame-test 2> refused; then exit 1; fi
         grep -q 'is not an Xvfb' refused
-        # a phone's kind of video for Photos: 12 s, 1280x720 H.264, index first
-        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=12 \
-          -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 4M -movflags +faststart walk-video.mp4
-        export WALK_VIDEO=$PWD/walk-video.mp4
+        # phones' kinds of video for Photos (tests/photos/samples.sh), index
+        # first as Photos keeps them
+        bash ${../tests/photos/samples.sh} ${ffmpeg-headless}/bin/ffmpeg samples
+        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart walk-pixel.mp4
+        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart walk-iphone.mov
+        export WALK_VIDEO=$PWD/walk-pixel.mp4 WALK_VIDEO_HEVC=$PWD/walk-iphone.mov
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \

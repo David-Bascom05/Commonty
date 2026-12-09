@@ -67,3 +67,6 @@
   .ph-info, .ph-edit-panel { width: auto; }
 }
 .ph-input { height: 38px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); min-width: 0; }
+.ph-controls { display: flex; align-items: center; gap: 12px; padding: 0 16px 16px; color: #fff; font-size: 13px; }
+.ph-seek { flex: 1; accent-color: var(--green); }
+.ph-time { font-variant-numeric: tabular-nums; }
