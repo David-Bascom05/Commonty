@@ -600,7 +600,28 @@ impl Device {
                 eprintln!("re-sealing box records: {e}");
             }
         }
-        Ok(serde_json::json!({ "published": mine.is_some_and(|m| admins.contains(&m)), "boxes": out }))
+        let view = serde_json::json!({ "published": mine.is_some_and(|m| admins.contains(&m)), "boxes": out });
+        // kept for the next time Settings opens, which draws from it at once
+        if let Ok(account) = self.account_key() {
+            if let Ok(b) = serde_json::to_vec(&serde_json::json!({ "account": hex::encode(account), "view": view })) {
+                let _ = commonty_storage::boxes::atomic_write(&self.dir, ADMIN_BOXES, &b, None);
+            }
+        }
+        Ok(view)
+    }
+
+    /// The fleet's boxes as this device last read them for this account,
+    /// with no call to the controller, the users service or the boxes:
+    /// Settings draws them at once and reads them again behind. Null when
+    /// none were read here
+    pub fn admin_boxes_kept(&self) -> Result<serde_json::Value, String> {
+        self.unlocked_now()?;
+        let account = hex::encode(self.account_key()?);
+        let kept: serde_json::Value = std::fs::read(self.dir.join(ADMIN_BOXES))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Ok(if kept["account"] == account.as_str() { kept["view"].clone() } else { serde_json::Value::Null })
     }
 
     /// An admin takes a box out of the fleet for good
@@ -609,6 +630,9 @@ impl Device {
         self.admin_order("remove", vec![box_key.to_string()], BTreeMap::new()).map(|_| ())
     }
 }
+
+/// The fleet's boxes as last read, in the app's folder (admin_boxes_kept)
+const ADMIN_BOXES: &str = "admin-boxes.json";
 
 fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
     st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())

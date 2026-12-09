@@ -211,10 +211,19 @@ const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired
 function fleetBoxes() {
   const key = rows(el("div", { className: "empty", text: "Loading…" }));
   const list = el("div", { className: "card rows fleet-boxes" }, el("div", { className: "empty", text: "Loading…" }));
+  // drawn at once from what this device read last, then read again behind
+  let shown = false;
   const draw = async () => {
     let v;
     try { v = await invoke("control", { action: { do: "adminBoxes" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null }; }
+    catch (e) {
+      if (shown) return;
+      list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null };
+    }
+    render(v);
+  };
+  const render = (v) => {
+    shown = true;
     const row = el("c-row", {
       icon: "key", title: "Your key for box records",
       badge: v.published ? "Published" : undefined, badgeTone: "green",
@@ -234,7 +243,7 @@ function fleetBoxes() {
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
       // added by a stick's ticket from a box nobody saw before: said plainly
-      if (b.notice) row.update({ meta: b.notice });
+      if (b.notice) r.update({ meta: b.notice });
       if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {
         r.update({ action: "Remove", danger: true, confirm: "Take this box out of the fleet for good? Its work moves to other boxes." });
         r.onaction = async () => {
@@ -245,7 +254,7 @@ function fleetBoxes() {
       return r;
     }));
   };
-  draw();
+  invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
   return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
 }
 
