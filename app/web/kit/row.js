@@ -17,7 +17,7 @@ class Row extends Kit {
         onkeydown: (e) => { if (e.key === "Enter") this.save(); if (e.key === "Escape") this.set("normal"); } });
       body.append(this.field);
     } else {
-      const t = el("span", { className: "title" }, el("span", { className: "text", text: title }));
+      const t = el("span", { className: "title" }, el("span", { className: "text", text: title, title }));
       if (this.opt("badge")) t.append(el("c-badge", { text: this.opt("badge"), tone: this.opt("badgeTone", "green") }));
       body.append(t);
       if (this.opt("meta")) body.append(el("span", { className: "meta", text: this.opt("meta") }));

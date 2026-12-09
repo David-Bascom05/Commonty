@@ -4242,7 +4242,7 @@ rec {
       };
       "commonty-app" = rec {
         crateName = "commonty-app";
-        version = "0.9.0";
+        version = "0.10.0";
         edition = "2021";
         crateBin = [
           {

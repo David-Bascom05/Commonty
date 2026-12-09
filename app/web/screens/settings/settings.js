@@ -6,6 +6,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here } from "../../app.js";
 import "../../kit/sidenav.js";
 import { orgsTab } from "./org.js";
+import { appsTab } from "./apps.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -211,10 +212,19 @@ const lifeWord = (l) => ({ active: "Active", paused: "Paused", retired: "Retired
 function fleetBoxes() {
   const key = rows(el("div", { className: "empty", text: "Loading…" }));
   const list = el("div", { className: "card rows fleet-boxes" }, el("div", { className: "empty", text: "Loading…" }));
+  // drawn at once from what this device read last, then read again behind
+  let shown = false;
   const draw = async () => {
     let v;
     try { v = await invoke("control", { action: { do: "adminBoxes" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null }; }
+    catch (e) {
+      if (shown) return;
+      list.replaceChildren(el("div", { className: "empty", text: String(e) })); v = { published: false, boxes: null };
+    }
+    render(v);
+  };
+  const render = (v) => {
+    shown = true;
     const row = el("c-row", {
       icon: "key", title: "Your key for box records",
       badge: v.published ? "Published" : undefined, badgeTone: "green",
@@ -234,7 +244,7 @@ function fleetBoxes() {
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
       // added by a stick's ticket from a box nobody saw before: said plainly
-      if (b.notice) row.update({ meta: b.notice });
+      if (b.notice) r.update({ meta: b.notice });
       if (b.lifecycle !== "removed" && b.lifecycle !== "retired") {
         r.update({ action: "Remove", danger: true, confirm: "Take this box out of the fleet for good? Its work moves to other boxes." });
         r.onaction = async () => {
@@ -245,7 +255,7 @@ function fleetBoxes() {
       return r;
     }));
   };
-  draw();
+  invoke("control", { action: { do: "adminBoxesKept" } }).then((v) => { if (v && !shown) render(v); }).catch(() => {}).finally(draw);
   return el("div", {}, section("Box records", key), section("Boxes in the fleet", list));
 }
 
@@ -438,13 +448,14 @@ export const settings = {
   service: "Settings",
   render(p) {
     const tabs = [{ key: "account", label: "Account", icon: "person" }];
+    if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "admin", "hardware"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "admin", "hardware"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
@@ -453,7 +464,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, admin, hardware, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, admin, hardware, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

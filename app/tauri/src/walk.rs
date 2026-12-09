@@ -55,8 +55,8 @@ fn begin() {
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
         // never wrong; only a walk that stopped altogether ends here
-        std::thread::sleep(Duration::from_secs(1200));
-        eprintln!("walk: no verdict within twenty minutes");
+        std::thread::sleep(Duration::from_secs(2400));
+        eprintln!("walk: no verdict within forty minutes");
         std::process::exit(1);
     });
 }
@@ -129,7 +129,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -142,6 +142,51 @@ fn status_now() -> Value {
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
         "developer": cfg!(desktop),
+        // the walk's account has Games too, with a server running
+        "apps": ["mail", "files", "photos", "git", "games"],
+    })
+}
+
+// Settings, Apps, made up: the account's choices and what still runs (a
+// game server)
+type WalkApps = (Value, Vec<Value>);
+static APPS: Mutex<Option<WalkApps>> = Mutex::new(None);
+
+fn with_apps<T>(f: impl FnOnce(&mut WalkApps) -> T) -> T {
+    let mut a = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    f(a.get_or_insert_with(|| (json!({}), vec![json!({ "id": "g1", "name": "Valheim server" })])))
+}
+
+// Home's order, made up: as the window last arranged it
+static ORDER: Mutex<Option<Value>> = Mutex::new(None);
+
+fn home_order() -> Value {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| json!({ "keys": [], "at": 0 }))
+}
+
+fn apps(action: &Value) -> Result<Value, String> {
+    if action["do"] == "order" {
+        let keys: Vec<String> = serde_json::from_value(action["keys"].clone()).map_err(|_| "keys are the apps in order")?;
+        let o = serde_json::to_value(commonty_app_core::apps::order_of(&keys, now())).map_err(|e| e.to_string())?;
+        *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o.clone());
+        return Ok(json!({ "homeOrder": o }));
+    }
+    let app = action["app"].as_str().unwrap_or_default().to_string();
+    if action["do"] != "read" && !commonty_app_core::apps::known(&app) {
+        return Err(format!("no app {app:?}"));
+    }
+    let choice = || json!({ "on": action["on"].as_bool() == Some(true), "at": now() });
+    with_apps(|a| match action["do"].as_str() {
+        Some("read") => Ok(json!({ "apps": a.0, "running": { "games": a.1 } })),
+        Some("set") => {
+            a.0[app.as_str()] = choice();
+            Ok(json!({ "apps": a.0 }))
+        }
+        Some("stop") if app == "games" => {
+            a.1.clear();
+            Ok(json!({}))
+        }
+        _ => Err("not an apps action".into()),
     })
 }
 
@@ -252,7 +297,9 @@ pub(crate) fn signed_in() {
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
     let slow = world().net_slow_ms;
-    if slow > 0 && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
+    // what the app answers from the device alone is not slowed
+    let local = command == "control" && args["action"]["do"] == "adminBoxesKept";
+    if slow > 0 && !local && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
         std::thread::sleep(Duration::from_millis(slow));
     }
     match command {
@@ -302,6 +349,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
+        "apps" => apps(&args["action"]),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -507,9 +555,15 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
             _ => Err("no such repository in this walk space".into()),
         };
     }
-    let slow = world().git_slow_ms;
-    if slow > 0 {
+    // as in the app: reads answer from the device's copies; a fresh look,
+    // the site and every change wait on the network, and fail without one
+    let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || crate::git::changes(&a);
+    let (slow, offline) = { let w = world(); (w.git_slow_ms, w.offline) };
+    if network && slow > 0 {
         std::thread::sleep(Duration::from_millis(slow));
+    }
+    if network && offline {
+        return Err("the boxes did not answer".into());
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
@@ -604,6 +658,8 @@ fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
 // by its code, and the fleet's joined boxes as an admin sees them
 static JOINED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
 static FLEET_BOXES: std::sync::Mutex<Option<(bool, Vec<Value>)>> = std::sync::Mutex::new(None);
+// the fleet's boxes as last read, as the app keeps them
+static ADMIN_KEPT: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 const WALK_BOX: &str = "f209c1751e57d3c451286af649fe5b85ca69083aa43c5f33de37101fb382235a";
 const WALK_BOX2: &str = "3b91d2aa07c4e5f6a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1";
 
@@ -644,7 +700,12 @@ fn control(action: &Value) -> Result<Value, String> {
             *published = true;
             Ok(json!("9c1f"))
         }
-        "adminBoxes" => Ok(json!({ "published": *published, "boxes": *boxes })),
+        "adminBoxes" => {
+            let v = json!({ "published": *published, "boxes": *boxes });
+            *ADMIN_KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+            Ok(v)
+        }
+        "adminBoxesKept" => Ok(ADMIN_KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(Value::Null)),
         "removeBox" => {
             boxes.iter_mut().filter(|b| b["key"] == key).for_each(|b| b["lifecycle"] = json!("removed"));
             Ok(Value::Null)
@@ -747,6 +808,9 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 }
 
 // small page helpers the steps use: click by text or selector, type, and the world changed
+// the page's layout check (walk_layout.js)
+const LAYOUT: &str = include_str!("walk_layout.js");
+
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
@@ -755,6 +819,9 @@ const HELPERS: &str = "window.__w = {\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
 };";
+
+// Git opened from Home, timed until its list of repositories shows
+const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
 fn desktop() -> Vec<Step> {
     vec![
@@ -842,6 +909,15 @@ fn desktop() -> Vec<Step> {
         s("GitMemberFork", "__w.click('.tools .gbtn', 'Fork')", "=!document.querySelector('.fork-pop').hidden && document.querySelector('.fork-pop .fork-name').value === 'garden-planner' && document.querySelector('.clone-pop').hidden"),
         s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
         s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
+        // Git's home after a restart (nothing kept in the page) with no
+        // network, then a slow one: the list draws within 300 ms from the
+        // device's own copy, the members' column and the fresh look after
+        s("GitHomeNoNetwork", "__w.world({ offline: true, gitSlow: 5000 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdOffline", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeSlowNetwork", "__w.world({ offline: false, gitSlow: 800 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
+        s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
@@ -851,7 +927,7 @@ fn desktop() -> Vec<Step> {
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
-        s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Admin' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
+        s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", "#toast:not([hidden])"),
@@ -865,6 +941,12 @@ fn desktop() -> Vec<Step> {
         s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')"),
         s("AdminRemoveBox", "[...document.querySelectorAll('.fleet-boxes c-row')].find((r) => r.textContent.includes('Added by ann')).querySelector('.act').click()", ".fleet-boxes c-row .ask"),
         s("AdminBoxRemoved", "document.querySelector('.fleet-boxes c-row .act.danger').click()", "=[...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed')"),
+        // the Admin tab opened again on a slow network: its box records and
+        // the fleet's boxes drawn within 300 ms from what the device read
+        // last, read again behind
+        s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidenav button', 'Account'))", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'"),
+        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
+        s("AdminBoxesFast", "__w.world({ netSlow: 0 })", ".fleet-boxes c-row"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
@@ -891,6 +973,26 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
+        // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
+        // network is gone from Home within 100 ms, from search and from its
+        // own screen; a game server still running is asked about; all on
+        // again after
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 5 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
+        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
+        s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files'"),
+        s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
+        s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
+        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
+        // front of Mail, the others moving aside while it passes, drawn
+        // within 50 ms, kept for the account; then back with the keyboard
+        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.children].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.children].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos' && !document.querySelector('.home-page .app.dragging')"),
+        s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos'"),
+        s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 4'"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -917,6 +1019,8 @@ fn phone() -> Vec<Step> {
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
+        s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
     ]
@@ -957,6 +1061,46 @@ fn total() -> usize {
     return android().len();
     #[cfg(not(target_os = "android"))]
     return desktop_all().len() + phone_all().len();
+}
+
+// the window sizes every desktop screen is looked at in, beside the walk's
+// own: a big screen, smaller laptops, a window made narrow, a phone
+#[cfg(not(target_os = "android"))]
+const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
+
+// the window at `w`×`h`, then, once the page has that width and has had a
+// moment to lay itself out again, its layout check (walk_layout.js)
+fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
+    let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
+    let size = format!("{w}x{h}");
+    let ask = |look: bool| {
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let start = std::time::Instant::now();
+        let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+        while seen.is_none() && start.elapsed() < STEP_MOST {
+            seen = STEP.1.wait_timeout(seen, STEP_MOST).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        seen.clone().unwrap_or_default()
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let said = ask(false);
+        if said.contains(":done:") {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            eprintln!("walk: {step}: the window never became {size} ({said})");
+            let _ = win.eval(format!("window.__errors.push('walk: {step}: the window never became {size} ({said})')"));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if look {
+        std::thread::sleep(Duration::from_millis(150));
+        ask(true);
+        shot(&format!("{step}@{size}"));
+    }
 }
 
 fn shot(name: &str) {
@@ -1005,11 +1149,13 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
-             {HELPERS}"
+             {HELPERS}{LAYOUT}"
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
-        let walk = |steps: Vec<Step>| {
+        // after each step: at desktop size, the screen at every size and
+        // back; at phone width, as it is
+        let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
             for st in steps {
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
@@ -1035,6 +1181,12 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
+                for &(sw, sh) in sizes {
+                    layout_at(&w, st.name, sw, sh, true);
+                }
+                if sizes.last().is_some_and(|&last| last != home) {
+                    layout_at(&w, st.name, home.0, home.1, false);
+                }
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
                     eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
@@ -1044,17 +1196,18 @@ pub fn run(app: tauri::AppHandle) {
         };
         #[cfg(not(target_os = "android"))]
         {
-            walk(desktop_all());
+            walk(desktop_all(), &SIZES, (1280, 800));
             let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
             std::thread::sleep(Duration::from_millis(800));
-            walk(phone_all());
+            walk(phone_all(), &[(390, 844)], (390, 844));
         }
         #[cfg(target_os = "android")]
-        walk(android());
+        walk(android(), &[], (0, 0));
         let _ = w.eval(
             "document.fonts.ready.then(() => {\
                if (!document.fonts.check(\"15px 'Public Sans'\")) window.__errors.push('Public Sans did not load');\
                if (!document.fonts.check(\"16px 'IBM Plex Mono'\")) window.__errors.push('IBM Plex Mono did not load');\
+               for (const [what, steps] of Object.entries(window.__layout || {})) window.__errors.push('layout at ' + what + ' (on ' + steps.length + ': ' + steps.slice(0, 5).join(', ') + ')');\
                window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors } });\
              });",
         );

@@ -27,6 +27,7 @@
     "allow-scan-code",
     "allow-org",
     "allow-agent",
-    "allow-photos"
+    "allow-photos",
+    "allow-apps"
   ]
 }

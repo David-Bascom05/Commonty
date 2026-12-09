@@ -16,6 +16,13 @@ pub struct Settings {
     /// Developer settings: programs on this computer may use the app
     /// (docs/design/agent.md). Turned on with the PIN, never by `set`
     pub developer: bool,
+    /// the account's apps turned on and off (apps.rs), this device's copy
+    /// of its storage's, so Home draws at once. Changed by the `apps`
+    /// command, never by `set`
+    pub apps: crate::apps::Choices,
+    /// Home's order of the apps (apps.rs), this device's copy of the
+    /// account's; changed by the `apps` command, never by `set`
+    pub home_order: crate::apps::Order,
 }
 
 impl Default for Settings {
@@ -26,6 +33,8 @@ impl Default for Settings {
             idle_minutes: DEFAULT_IDLE_MINUTES,
             space: None,
             developer: false,
+            apps: Default::default(),
+            home_order: Default::default(),
         }
     }
 }
@@ -60,6 +69,7 @@ impl Settings {
                 };
             }
             "developer" => return Err("turned on in Developer settings, with the PIN".into()),
+            "apps" | "homeOrder" => return Err("changed by arranging Home or in Settings, Apps".into()),
             _ => return Err(format!("no setting {name:?}")),
         }
         Ok(())
@@ -92,6 +102,7 @@ mod tests {
         assert!(s.set("updates", &json!(false)).is_err());
         assert!(s.set("developer", &json!(true)).is_err(), "only with the PIN");
         assert!(!s.developer);
+        assert!(s.set("apps", &json!({ "git": { "on": false, "at": 1 } })).is_err(), "only by the apps command");
         assert_eq!(s.idle_minutes, 5);
         let k = "ab".repeat(32);
         s.set("space", &json!(k)).unwrap();

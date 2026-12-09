@@ -827,3 +827,160 @@ fn another_owners_account_is_never_taken() {
         &Account::decode(&foreign).unwrap()
     ));
 }
+
+// A store that counts what is asked of it, by kind, for catalogs
+#[derive(Default)]
+struct Counted {
+    inner: Arc<MemStore>,
+    index_puts: std::sync::atomic::AtomicU64,
+    index_gets: std::sync::atomic::AtomicU64,
+}
+
+impl PieceStore for Counted {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        if name.starts_with("index/") {
+            self.index_puts.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if name.starts_with("index/") {
+            self.index_gets.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// A sync with nothing new writes and reads no catalog: a device's own is
+// sent again only when it changed (or an hour on), another's read only when
+// its mark changed, so a sync costs a list, not the library's size
+#[test]
+fn a_sync_with_nothing_new_moves_no_catalog() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    a.put("doc", &data(50_000, 3)).unwrap();
+    a.sync().unwrap();
+    let mut phone = reader(&dir, &root(&a), &bs, "phone");
+    // the laptop's view through counting stores, the phone's catalog taken in once
+    let counted: Vec<Arc<Counted>> = bs.iter().map(|b| Arc::new(Counted { inner: b.clone(), ..Default::default() })).collect();
+    for (i, c) in counted.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, c.clone());
+    }
+    a.sync().unwrap();
+    let total = |f: &dyn Fn(&Counted) -> u64| counted.iter().map(|c| f(c)).sum::<u64>();
+    let gets = |c: &Counted| c.index_gets.load(Ordering::SeqCst);
+    let puts = |c: &Counted| c.index_puts.load(Ordering::SeqCst);
+    let (g0, p0) = (total(&gets), total(&puts));
+    for _ in 0..3 {
+        a.sync().unwrap();
+    }
+    assert_eq!((total(&gets), total(&puts)), (g0, p0), "nothing new: no catalog moved");
+    // the phone writes: its catalog is read again, once a place
+    phone.put("note", &data(10_000, 4)).unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    assert!(total(&gets) > g0 && total(&gets) <= g0 + 2, "{} {g0}", total(&gets));
+    assert_eq!(a.get("note").unwrap(), data(10_000, 4));
+    // the laptop writes: its own is sent, once a place
+    a.put("more", &data(10_000, 5)).unwrap();
+    a.sync().unwrap();
+    assert!(total(&puts) > p0);
+    let p1 = total(&puts);
+    a.sync().unwrap();
+    assert_eq!(total(&puts), p1);
+}
+
+// A box whose list of index/ carries names of its own making
+struct Hostile(Arc<MemStore>);
+
+impl PieceStore for Hostile {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        let mut names = self.0.list(prefix)?;
+        if prefix == "index/" {
+            for n in ["ix", "index", "index/", "index/é", "index/ZZZZZZZZZZZZZZZZ", "index/0123.x", "index/../x", "pieces/a"] {
+                names.push(n.to_string());
+            }
+        }
+        Ok(names)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.0.free()
+    }
+}
+
+// What a box lists is not trusted: names that are no device's catalog are
+// passed over, never sliced into
+#[test]
+fn a_box_s_made_up_index_names_are_passed_over() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(1);
+    let mut a = laptop(&dir, &bs);
+    a.put("doc", &data(20_000, 6)).unwrap();
+    a.sync().unwrap();
+    let r = rec(0);
+    a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Hostile(bs[0].clone())));
+    a.sync().unwrap();
+    assert_eq!(a.get("doc").unwrap(), data(20_000, 6));
+}
+
+// Nothing is taken in unless this device's own catalog is on some place:
+// a box that lost it gets it again, and while none will take it, the other
+// devices' catalogs wait
+#[test]
+fn nothing_is_taken_in_before_this_device_is_known() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    a.put("doc", &data(20_000, 7)).unwrap();
+    a.sync().unwrap();
+    let mut phone = reader(&dir, &root(&a), &bs, "phone");
+    a.sync().unwrap();
+    phone.put("note", &data(9_000, 8)).unwrap();
+    phone.sync().unwrap();
+    // the boxes lose the laptop's catalog and take nothing new
+    let mine = format!("index/{:016x}", a.cat.device);
+    for b in &bs {
+        b.delete(&mine).unwrap();
+        b.fail_puts.store(true, Ordering::SeqCst);
+    }
+    a.sync().unwrap();
+    assert!(a.get("note").is_err(), "taken in while no place knows this device");
+    for b in &bs {
+        b.fail_puts.store(false, Ordering::SeqCst);
+    }
+    a.sync().unwrap();
+    assert!(bs.iter().all(|b| b.exists(&mine).unwrap()), "told again where it was lost");
+    assert_eq!(a.get("note").unwrap(), data(9_000, 8));
+}

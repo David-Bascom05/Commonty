@@ -35,7 +35,7 @@ export const files = {
     const find = el("input", { type: "search", ariaLabel: "Search files", placeholder: "Search", autocomplete: "off" });
     let things = [];
     const row = (name, kind, time, sz, onclick) => el("button", { type: "button", className: "frow", onclick },
-      el("span", { className: "fname" }, icon(kind), el("span", { text: name })),
+      el("span", { className: "fname" }, icon(kind), el("span", { text: name, title: name })),
       el("span", { className: "when", text: time ? when(time, false) : "" }),
       el("span", { className: "fsize", text: sz }));
     const draw = () => {
@@ -97,7 +97,7 @@ export const file = {
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
         el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
-        el("span", { className: "vname", text: name.slice(cut + 1) }),
+        el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
         el("span", { className: "fill" })),
       main);
   },

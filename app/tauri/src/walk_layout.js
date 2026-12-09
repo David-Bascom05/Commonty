@@ -1,0 +1,237 @@
+// The walk's layout check (walk.rs), run in the page at each window size:
+// nothing on the screen sits on anything else, no text is cut off without
+// an ellipsis and a title, and nothing runs past the edge of the box it is
+// in or the window. window.__layoutCheck() returns one line per fault.
+window.__layoutCheck = () => {
+  const vw = document.documentElement.clientWidth;
+  const out = new Set();
+  const styles = new Map();
+  const css = (e) => {
+    let s = styles.get(e);
+    if (!s) styles.set(e, (s = getComputedStyle(e)));
+    return s;
+  };
+  const scrolls = (v) => v === "auto" || v === "scroll";
+  const clips = (v) => v !== "visible";
+
+  // a short name for a node: its element's tag and first class, the nearest
+  // classed ancestor, and the start of its text
+  const words = (s) => s.replace(/\s+/g, " ").trim().slice(0, 28);
+  const tag = (e) => e.localName + (e.classList.length ? "." + e.classList[0] : "");
+  const say = (node) => {
+    const e = node.nodeType === 3 ? node.parentElement : node;
+    let up = e.parentElement;
+    while (up && up !== document.body && !up.classList.length) up = up.parentElement;
+    const where = up && up !== document.body ? tag(up) + " " : "";
+    const text = words(node.nodeType === 3 ? node.data : e.value || e.textContent || e.getAttribute("aria-label") || "");
+    return where + tag(e) + (text ? ` "${text}"` : "");
+  };
+
+  const seen = new Map();
+  const shown = (e) => {
+    if (!e || e === document.body) return true;
+    if (seen.has(e)) return seen.get(e);
+    const s = css(e);
+    const ok = s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && shown(e.parentElement);
+    seen.set(e, ok);
+    return ok;
+  };
+
+  const meet = (a, b) => ({ l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.min(a.r, b.r), b: Math.min(a.b, b.b) });
+  const box = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+  const all = { l: -1e9, t: -1e9, r: 1e9, b: 1e9 };
+  // the inside of e's padding box, on the axes it clips
+  const own = (e, s) => {
+    const r = e.getBoundingClientRect();
+    const l = r.left + e.clientLeft, t = r.top + e.clientTop;
+    return { l: clips(s.overflowX) ? l : -1e9, r: clips(s.overflowX) ? l + e.clientWidth : 1e9, t: clips(s.overflowY) ? t : -1e9, b: clips(s.overflowY) ? t + e.clientHeight : 1e9 };
+  };
+  // what e is laid out in: its parent, or for a positioned box its
+  // containing block, or the window
+  const holder = (e) => {
+    const p = css(e).position;
+    if (p === "fixed") return null;
+    let up = e.parentElement;
+    if (p === "absolute") while (up && up !== document.body && css(up).position === "static") up = up.parentElement;
+    return up;
+  };
+  // the part of the window e's contents can be seen in: `vis` through every
+  // box that clips, `in` up to the nearest box that scrolls (whose contents
+  // can sit anywhere in it) and `sc` that box
+  const views = new Map();
+  const view = (e) => {
+    if (!e || e === document.documentElement) return { vis: all, in: all, sc: null };
+    if (views.has(e)) return views.get(e);
+    const up = e === document.body ? { vis: all, in: all, sc: null } : view(holder(e));
+    const s = css(e);
+    let v = up;
+    if (clips(s.overflowX) || clips(s.overflowY)) {
+      const o = own(e, s);
+      v = scrolls(s.overflowX) || scrolls(s.overflowY)
+        ? { vis: meet(up.vis, o), in: all, sc: e }
+        : { vis: meet(up.vis, o), in: meet(up.in, o), sc: up.sc };
+    }
+    views.set(e, v);
+    return v;
+  };
+  // the floating box e belongs to (a menu, a pop-up, the toast), whose
+  // contents may sit over the page under it
+  const layers = new Map();
+  const layer = (e) => {
+    if (!e || e === document.body) return document.body;
+    if (layers.has(e)) return layers.get(e);
+    const p = css(e).position;
+    const l = p === "absolute" || p === "fixed" || p === "sticky" ? e : layer(e.parentElement);
+    layers.set(e, l);
+    return l;
+  };
+
+  // what can be seen: each line of text, and each control
+  const items = [];
+  const add = (node, e, r, sizeOf) => {
+    const v = view(sizeOf);
+    const vis = meet(r, v.vis), inn = meet(r, v.in);
+    if (vis.r - vis.l < 2 || vis.b - vis.t < 2) return;
+    items.push({ node, e, vis, in: inn, sc: v.sc, layer: layer(e) });
+  };
+  const skip = "script,style,template,select,option,textarea,iframe,svg";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const e = n.parentElement;
+    if (!e || !n.data.trim() || e.closest(skip) || !shown(e)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    for (const r of range.getClientRects()) add(n, e, box(r), e);
+  }
+  for (const e of document.body.querySelectorAll("button, input:not([type=hidden]), select, textarea, img, canvas")) {
+    if (!shown(e) || e.closest("template")) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width && r.height) add(e, e, box(r), holder(e) || document.documentElement);
+  }
+
+  // two things on top of each other, neither inside the other
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i];
+    for (let j = i + 1; j < items.length; j++) {
+      const b = items[j];
+      if (a.layer !== b.layer || a.node === b.node) continue;
+      const x = a.sc && a.sc === b.sc ? meet(a.in, b.in) : meet(a.vis, b.vis);
+      if (x.r - x.l <= 2 || x.b - x.t <= 2 || a.node.contains(b.node) || b.node.contains(a.node)) continue;
+      out.add(`overlap: ${say(a.node)} and ${say(b.node)}`);
+    }
+  }
+
+  // text past the edge of its own box: cut off where the box clips, sitting
+  // on its neighbours where it does not; an ellipsis needs a title
+  for (const it of items) {
+    if (it.node.nodeType !== 3) continue;
+    const e = it.e, s = css(e);
+    if (s.display === "inline") continue;
+    const r = e.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(it.node);
+    let t = range.getBoundingClientRect();
+    const past = (t) => t.right > r.right + 1.5 || t.left < r.left - 1.5 || t.bottom > r.bottom + 2 || t.top < r.top - 2;
+    // past its box: measured again by its words alone, as kept spaces at a
+    // line's end hang past the edge (pre-wrap) and draw nothing
+    if (past(t)) {
+      const words = { left: 1e9, top: 1e9, right: -1e9, bottom: -1e9 };
+      for (const m of it.node.data.matchAll(/\S+/g)) {
+        range.setStart(it.node, m.index);
+        range.setEnd(it.node, m.index + m[0].length);
+        for (const w of range.getClientRects()) {
+          words.left = Math.min(words.left, w.left); words.top = Math.min(words.top, w.top);
+          words.right = Math.max(words.right, w.right); words.bottom = Math.max(words.bottom, w.bottom);
+        }
+      }
+      t = words;
+    }
+    const wide = t.right > r.right + 1.5 || t.left < r.left - 1.5;
+    const tall = t.bottom > r.bottom + 2 || t.top < r.top - 2;
+    if (wide && s.textOverflow === "ellipsis" && clips(s.overflowX)) {
+      if (!e.closest("[title]")) out.add(`cut short without a title: ${say(it.node)}`);
+    } else if ((wide && !scrolls(s.overflowX)) || (tall && !scrolls(s.overflowY) && clips(s.overflowY))) {
+      out.add(`${clips(wide ? s.overflowX : s.overflowY) ? "cut off" : "out of its box"}: ${say(it.node)}`);
+    }
+  }
+
+  // a box wider than the box it sits in, where that box does not scroll
+  for (const e of document.body.querySelectorAll("*")) {
+    const s = css(e);
+    if (s.display === "inline" || s.display === "contents" || s.position === "absolute" || s.position === "fixed") continue;
+    const up = e.parentElement;
+    if (!up || up === document.body || !shown(e) || e.closest(skip) || e.closest("c-header [role=menu], .pop")) continue;
+    const us = css(up);
+    if (scrolls(us.overflowX) || us.display === "inline" || us.display === "contents") continue;
+    const r = e.getBoundingClientRect(), u = up.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (r.right > u.right + 1.5 || r.left < u.left - 1.5) out.add(`wider than its box: ${say(e)} in ${tag(up)}`);
+  }
+
+  // a menu or pop-up past the window's sides
+  for (const e of document.body.querySelectorAll("*")) {
+    const p = css(e).position;
+    if ((p !== "absolute" && p !== "fixed") || !shown(e) || e.closest(skip)) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width > 2 && r.height > 2 && (r.left < -1 || r.right > vw + 1)) out.add(`past the window's side: ${say(e)}`);
+  }
+
+  // a missing part drawn as its JavaScript name
+  for (const it of items) {
+    if (it.node.nodeType === 3 && /^(null|undefined|NaN|\[object Object\])$/.test(it.node.data.trim())) out.add(`a stray word: ${say(it.node)}`);
+  }
+
+  // Settings: one section after another, with nothing between them, keeps
+  // the standard gap (--sect-gap), however the sections are grouped
+  const settings = document.querySelector(".settings");
+  if (settings && shown(settings)) {
+    const want = parseFloat(css(settings).getPropertyValue("--sect-gap"));
+    const sects = [...settings.querySelectorAll(".sect")].filter((e) => shown(e) && e.getBoundingClientRect().height);
+    for (let i = 0; i + 1 < sects.length; i++) {
+      const a = sects[i], b = sects[i + 1];
+      if (a.contains(b)) continue;
+      // anything with a size between the two in the page's order
+      const walk = document.createTreeWalker(settings, NodeFilter.SHOW_ELEMENT);
+      walk.currentNode = a;
+      let between = false;
+      for (let n = walk.nextNode(); n && n !== b; n = walk.nextNode()) {
+        if (a.contains(n) || n.contains(b)) continue;
+        if (shown(n) && n.getBoundingClientRect().height) { between = true; break; }
+      }
+      if (between) continue;
+      // side by side, as a pair of columns
+      if (b.getBoundingClientRect().top < a.getBoundingClientRect().bottom) continue;
+      const gap = b.getBoundingClientRect().top - a.getBoundingClientRect().bottom;
+      if (Math.abs(gap - want) > 1) out.add(`sections ${Math.round(gap)}px apart, not ${want}: ${say(a.querySelector("h2") || a)} and ${say(b.querySelector("h2") || b)}`);
+    }
+  }
+
+  // the page itself wider than the window
+  const page = document.scrollingElement || document.documentElement;
+  if (page.scrollWidth > vw + 1) out.add(`the page is ${page.scrollWidth} wide in a ${vw} window`);
+  for (const e of [document.body, document.getElementById("view")]) {
+    if (e && e.scrollWidth > e.clientWidth + 1) out.add(`${tag(e)} scrolls sideways: ${e.scrollWidth} in ${e.clientWidth}`);
+  }
+  return [...out];
+};
+
+// Asked by the walk after it set the window to `width`: says "wait" until
+// the page has that width, else looks (when asked to) and says "done". What
+// it finds is kept by size, with the steps it was found on, for the report.
+window.__layoutAt = (step, size, width, look) => {
+  let said = "wait";
+  if (window.innerWidth === width) {
+    said = "done";
+    if (look) {
+      let found;
+      try {
+        found = window.__layoutCheck();
+      } catch (e) {
+        found = [`the check failed: ${e}`];
+      }
+      const kept = (window.__layout ||= {});
+      for (const f of found) (kept[`${size}: ${f}`] ||= []).push(step);
+    }
+  }
+  window.__TAURI__.core.invoke("set_setting", { name: "walk-step", value: `${step}@${size}:${said}:${window.innerWidth}x${window.innerHeight}` });
+};

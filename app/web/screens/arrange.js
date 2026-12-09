@@ -1,0 +1,140 @@
+// Arranging a row of tiles by hand (Home's apps): pressed and dragged with a
+// mouse or a pen, or, with a finger, held a moment first so the page still
+// scrolls; the others move aside as it passes. From the keyboard, a tile
+// focused and Alt with an arrow key moves it one place; the arrows alone
+// move between tiles. `done(keys)` gets the new order, once it changed.
+"use strict";
+
+const HOLD = 350;
+const SLOP = 6;
+
+export function arrange(row, done) {
+  const tiles = () => [...row.children].filter((c) => c.dataset.key);
+  const keys = () => tiles().map((t) => t.dataset.key);
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const said = document.createElement("span");
+  said.className = "said";
+  said.setAttribute("aria-live", "polite");
+  row.after(said);
+
+  // the tiles moved, each sliding from where it was
+  const flip = (change, skip) => {
+    const before = new Map(tiles().map((t) => [t, t.getBoundingClientRect()]));
+    change();
+    if (still()) return;
+    for (const t of tiles()) {
+      if (t === skip) continue;
+      const a = before.get(t);
+      const b = t.getBoundingClientRect();
+      const dx = a.left - b.left;
+      const dy = a.top - b.top;
+      if (dx || dy) t.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+    }
+  };
+
+  let drag = null;
+  let dragged = false;
+
+  // where among the others the pointer is: how many come before it
+  const slot = (tile, x, y) => tiles().filter((t) => t !== tile).filter((t) => {
+    const r = t.getBoundingClientRect();
+    return y > r.bottom || (y >= r.top && x > r.left + r.width / 2);
+  }).length;
+
+  const follow = (x, y) => {
+    const { tile } = drag;
+    const others = tiles().filter((t) => t !== tile);
+    const want = slot(tile, x, y);
+    if (tiles().indexOf(tile) !== want) {
+      flip(() => row.insertBefore(tile, others[want] ?? null), tile);
+    }
+    tile.style.transform = "none";
+    const r = tile.getBoundingClientRect();
+    tile.style.transform = `translate(${x - drag.gx - r.left}px, ${y - drag.gy - r.top}px)`;
+  };
+
+  const begin = () => {
+    drag.started = true;
+    dragged = true;
+    // the row, which never moves, keeps the pointer while tiles move in it
+    try { row.setPointerCapture(drag.id); } catch { /* the pointer is gone */ }
+    row.classList.add("arranging");
+    drag.tile.classList.add("dragging");
+    follow(drag.x, drag.y);
+  };
+
+  const end = (keep) => {
+    if (!drag) return;
+    const { tile, started, before, timer } = drag;
+    clearTimeout(timer);
+    drag = null;
+    if (!started) return;
+    if (!keep) flip(() => before.forEach((t) => row.append(t)), null);
+    const from = tile.style.transform;
+    tile.style.transform = "";
+    tile.classList.remove("dragging");
+    row.classList.remove("arranging");
+    if (!still() && from && from !== "none") tile.animate([{ transform: from }, { transform: "none" }], { duration: 160, easing: "ease-out" });
+    const now = keys();
+    if (keep && now.join() !== before.map((t) => t.dataset.key).join()) done(now);
+  };
+
+  row.addEventListener("pointerdown", (e) => {
+    const tile = e.target.closest?.("[data-key]");
+    if (!tile || drag || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const r = tile.getBoundingClientRect();
+    dragged = false;
+    drag = { tile, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, started: false, before: tiles(), touch: e.pointerType === "touch", timer: 0 };
+    if (drag.touch) drag.timer = setTimeout(() => { if (drag && !drag.started) begin(); }, HOLD);
+  });
+  row.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > SLOP;
+    if (!drag.started) {
+      // a finger that moves before the hold is scrolling
+      if (far && drag.touch) end(false);
+      else if (far) begin();
+      return;
+    }
+    follow(e.clientX, e.clientY);
+  });
+  row.addEventListener("pointerup", (e) => { if (drag && e.pointerId === drag.id) end(true); });
+  row.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) end(false); });
+  // while dragging with a finger the page stays where it is
+  row.addEventListener("touchmove", (e) => { if (drag?.started) e.preventDefault(); }, { passive: false });
+  row.addEventListener("contextmenu", (e) => { if (drag) e.preventDefault(); });
+  // a drag is not a tap
+  row.addEventListener("click", (e) => {
+    if (dragged) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragged = false;
+    }
+  }, true);
+
+  row.addEventListener("keydown", (e) => {
+    const tile = e.target.closest?.("[data-key]");
+    if (!tile) return;
+    if (e.key === "Escape" && drag) {
+      end(false);
+      return;
+    }
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (!step || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const all = tiles();
+    const i = all.indexOf(tile);
+    const to = i + step;
+    if (to < 0 || to >= all.length) return;
+    if (!e.altKey) {
+      all[to].focus();
+      return;
+    }
+    flip(() => row.insertBefore(tile, step < 0 ? all[to] : all[to].nextSibling), null);
+    tile.focus();
+    said.textContent = `${tile.dataset.name}, ${to + 1} of ${all.length}`;
+    done(keys());
+  });
+}
