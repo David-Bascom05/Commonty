@@ -150,8 +150,9 @@ Walls hit so far:
       Microsoft's own certificates, so it cannot be recorded), .NET 3.5
       (Windows Update only), Visual Studio's SSIS extension (its own
       installer never finished in the build VM; the other extensions go in
-      with VSIXInstaller's `/admin /shutdownprocesses`, which GitHub's helper
-      leaves out) or Sysprep
+      with VSIXInstaller's `/admin /shutdownprocesses`, waited for by itself:
+      GitHub's helper's `Start-Process -Wait` also waits for a process it
+      leaves running) or Sysprep
       (the image keeps the box's activation). A stage runs only from a
       disk whose manifest carries the build's own key's MAC, from a copy
       only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA

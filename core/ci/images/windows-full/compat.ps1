@@ -23,6 +23,15 @@ $vs = "$Helpers\VisualStudioHelpers.ps1"
 # with /quiet alone it never finished in the build VM
 (Get-Content -Raw $vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}' `
     -replace "@\('/quiet', ", "@('/quiet', '/admin', '/shutdownprocesses', " | Set-Content -Encoding utf8 $vs
+# and waited for itself only: Start-Process -Wait waits for every process it
+# leaves behind too, and one of those never ends in the build VM
+$text = Get-Content -Raw $vs
+$at = $text.IndexOf('VSIXInstaller.exe')
+$wait = $text.IndexOf('-Wait -PassThru', [Math]::Max($at, 0))
+if ($at -ge 0 -and $wait -gt $at) {
+    $text = $text.Substring(0, $wait) + "-PassThru`r`n            `$process.WaitForExit()" + $text.Substring($wait + '-Wait -PassThru'.Length)
+    Set-Content -Encoding utf8 -NoNewline $vs $text
+}
 
 $t = Get-Content -Raw $Toolset | ConvertFrom-Json
 $t.visualStudio.edition = 'Community'
