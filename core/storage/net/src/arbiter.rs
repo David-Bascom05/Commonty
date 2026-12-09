@@ -257,19 +257,25 @@ pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String {
     format!("commonty storage addrs v1\n{}\n{at}\n{}", hex(key), addrs.join(","))
 }
 
-// the piece server's port: the only one a box may name for itself
+// the piece server's port: with the transport's (link::PORT), the only
+// ones a box may name for itself
 pub const PIECE_PORT: u16 = 7480;
 
 // an address a box may name: http to a unicast IP others can reach, on the
-// piece server's port; never this machine, link-local, multicast,
-// broadcast, documentation or IPv4-mapped forms, so a hostile box cannot
-// point peers at their own local services
+// piece server's port, or udp on the transport's; never this machine,
+// link-local, multicast, broadcast, documentation or IPv4-mapped forms, so a
+// hostile box cannot point peers at their own local services
 pub fn addr_ok(a: &str) -> bool {
     use std::net::IpAddr;
-    let Some(sa) = (a.len() <= 64).then(|| a.strip_prefix("http://")).flatten().and_then(|r| r.parse::<std::net::SocketAddr>().ok()) else {
+    let (rest, port) = match (a.strip_prefix("http://"), a.strip_prefix("udp://")) {
+        (Some(r), _) => (r, PIECE_PORT),
+        (_, Some(r)) => (r, crate::link::PORT),
+        _ => return false,
+    };
+    let Some(sa) = (a.len() <= 64).then(|| rest.parse::<std::net::SocketAddr>().ok()).flatten() else {
         return false;
     };
-    if sa.port() != PIECE_PORT {
+    if sa.port() != port {
         return false;
     }
     match sa.ip() {
@@ -511,7 +517,8 @@ mod boxes_tests {
     #[test]
     fn a_box_may_not_point_at_local_services() {
         use super::addr_ok;
-        for good in ["http://192.168.1.21:7480", "http://10.0.0.2:7480", "http://8.8.4.4:7480", "http://[2600:1700::21]:7480", "http://[fd00::2]:7480"] {
+        for good in ["http://192.168.1.21:7480", "http://10.0.0.2:7480", "http://8.8.4.4:7480", "http://[2600:1700::21]:7480", "http://[fd00::2]:7480",
+            "udp://192.168.1.21:7481", "udp://[2600:1700::21]:7481"] {
             assert!(addr_ok(good), "{good}");
         }
         for bad in [
@@ -520,6 +527,7 @@ mod boxes_tests {
             "http://[::1]:7480", "http://[::]:7480", "http://[fe80::1]:7480", "http://[ff02::1]:7480", "http://[2001:db8::1]:7480",
             "http://[::ffff:127.0.0.1]:7480", "http://[::ffff:192.168.1.21]:7480", "http://[::127.0.0.1]:7480",
             "http://192.168.1.21:22", "http://192.168.1.21:7490", "https://192.168.1.21:7480", "http://host:7480",
+            "udp://192.168.1.21:7480", "http://192.168.1.21:7481", "udp://127.0.0.1:7481", "udp://[::1]:7481", "tcp://192.168.1.21:7481",
         ] {
             assert!(!addr_ok(bad), "{bad}");
         }

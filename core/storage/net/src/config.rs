@@ -89,6 +89,17 @@ pub struct BoxConfig {
     // a ban or a new root reaches this box at most this much later
     #[serde(default = "default_users_every")]
     pub users_every: u64,
+    // the transport (docs/design/transport.md): off, the box answers on
+    // Noise and the relay only
+    #[serde(default = "yes")]
+    pub transport: bool,
+    // relays on our boxes, https URLs, for the transport
+    #[serde(default)]
+    pub via: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

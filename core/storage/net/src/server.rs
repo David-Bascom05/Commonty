@@ -257,6 +257,16 @@ impl PieceServer {
         self.me
     }
 
+    // what this box's records make of a key, for the transport: another box
+    // by its settings, or a device of an owner it serves by that owner's
+    // account; None for anyone else (the Worker never connects)
+    pub fn knows(&self, key: &Key) -> Option<commonty_transport::Kind> {
+        if self.roles.get(key) == Some(&Role::Peer) {
+            return Some(commonty_transport::Kind::Box);
+        }
+        self.signs_for_any(key).then_some(commonty_transport::Kind::Device)
+    }
+
     // one frame in, one signed answer out, whatever arrives
     pub fn handle(&self, frame: &[u8]) -> Vec<u8> {
         if frame.len() > MOST_FRAME {

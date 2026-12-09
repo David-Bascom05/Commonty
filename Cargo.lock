@@ -1811,6 +1811,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-storage",
  "commonty-storage-core",
+ "commonty-transport",
  "curve25519-dalek 4.1.3",
  "ed25519-dalek 2.2.0",
  "futures-util",

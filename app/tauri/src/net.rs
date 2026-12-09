@@ -148,7 +148,7 @@ pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_stora
             place: place_id(&b.key),
             // the box's own addresses first (on the same network, no
             // Cloudflare request per piece), the relay after
-            path: spec(&b.key, &commonty_storage_net::remote::fleet_routes(&b.addrs, url)),
+            path: spec(&b.key, &commonty_storage_net::remote::fleet_routes(&b.key, &b.addrs, url, &[])),
             region: unknown.clone(),
             home: unknown.clone(),
             name: b.name,

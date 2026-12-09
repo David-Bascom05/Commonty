@@ -163,6 +163,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 };
                 stores.push((d, s.map(Arc::new)));
             }
+            // the transport (docs/design/transport.md): its runtime and link
+            // first, so every disk's repair reaches the other boxes on it
+            let rt = tokio::runtime::Runtime::new()?;
+            let link = cfg.transport.then(|| commonty_storage_net::link::Link::new(rt.handle().clone()));
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
             for (d, store) in stores {
@@ -181,7 +185,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(st) => Arc::new(Watched { inner: store.clone(), state: st.clone() }),
                     None => store.clone(),
                 };
-                let mut repairer = Repairer::new(&dcfg, &key, local)?.on_disk(d);
+                let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
                     .with_removed(repairer.removed.clone())
@@ -241,11 +245,32 @@ fn run(cli: Cli) -> Result<(), Error> {
             let boxed = DiskServers::new(key.clone(), servers, states);
             let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
             let server: Arc<dyn Handle> = Arc::new(boxed);
+            // the transport, before the binding names its addresses
+            if let Some(link) = &link {
+                let peers: Vec<(String, [u8; 32])> = cfg
+                    .peers
+                    .iter()
+                    .map(|p| p.key().map(|k| (p.name.clone(), k)))
+                    .collect::<Result<_, _>>()?;
+                let boxes = commonty_transport::Roster::new();
+                boxes.replace(commonty_storage_net::link::roster_of(&peers));
+                let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes, servers: disk_servers.clone() });
+                let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
+                c.alpns = vec![commonty_storage_net::link::ALPN.to_vec()];
+                c.relays = cfg.via.clone();
+                let port = commonty_storage_net::link::PORT;
+                c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
+                let t = rt
+                    .block_on(commonty_transport::iroh::IrohTransport::bind(c))
+                    .map_err(|e| Error::Refused(format!("transport: {e}")))?;
+                eprintln!("transport on udp {port}");
+                link.set(t.clone());
+                rt.spawn(commonty_storage_net::link::serve(t, server.clone()));
+            }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();
                 std::thread::spawn(move || first.bind());
             }
-            let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
                 eprintln!(

@@ -7,6 +7,7 @@
 pub mod arbiter;
 pub mod config;
 pub mod disks;
+pub mod link;
 pub mod mine;
 pub mod noise;
 pub mod removed;

@@ -154,6 +154,8 @@ pub struct Repairer {
     peer_ways: Vec<(Key, Vec<Route>)>,
     own_key: Arc<SigningKey>,
     peer_disks: Mutex<HashMap<(usize, u64), Arc<dyn PieceStore>>>,
+    // the transport the other boxes are reached on first, when it runs
+    pub link: Option<Arc<crate::link::Link>>,
 }
 
 impl Repairer {
@@ -161,6 +163,16 @@ impl Repairer {
         cfg: &BoxConfig,
         key: &SigningKey,
         local: Arc<dyn PieceStore>,
+    ) -> Result<Repairer, commonty_storage::Error> {
+        Repairer::linked(cfg, key, local, None)
+    }
+
+    // with the transport: each other box on it first, then as before
+    pub fn linked(
+        cfg: &BoxConfig,
+        key: &SigningKey,
+        local: Arc<dyn PieceStore>,
+        link: Option<Arc<crate::link::Link>>,
     ) -> Result<Repairer, commonty_storage::Error> {
         let me = key.verifying_key().to_bytes();
         let mut stores: Vec<Arc<dyn PieceStore>> = vec![local];
@@ -170,15 +182,24 @@ impl Repairer {
         for p in &cfg.peers {
             names.push(p.name.clone());
             let pk = p.key()?;
-            let mut routes: Vec<Route> = p.addrs.iter().cloned().map(Route::Direct).collect();
+            let mut routes = Vec::new();
+            if link.is_some() {
+                let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(pk));
+                net.direct = p.addrs.iter().filter_map(|a| a.strip_prefix("udp://")?.parse().ok()).collect();
+                net.relays = cfg.via.clone();
+                if !net.direct.is_empty() || !net.relays.is_empty() {
+                    routes.push(Route::Net(net));
+                }
+            }
+            routes.extend(p.addrs.iter().filter(|a| !a.starts_with("udp://")).cloned().map(Route::Direct));
             if let Some(r) = &cfg.relay {
                 routes.push(Route::Relay(r.clone()));
             }
-            stores.push(Arc::new(RemoteStore::new(
-                pk,
-                Arc::new(key.clone()),
-                routes.clone(),
-            )));
+            let remote = RemoteStore::new(pk, Arc::new(key.clone()), routes.clone());
+            stores.push(Arc::new(match &link {
+                Some(l) => remote.with_link(l.clone()),
+                None => remote,
+            }));
             peer_ways.push((pk, routes));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
@@ -217,6 +238,7 @@ impl Repairer {
             peer_ways,
             own_key: Arc::new(key.clone()),
             peer_disks: Mutex::new(HashMap::new()),
+            link,
         })
     }
 
@@ -344,7 +366,13 @@ impl Repairer {
             if let Some(disks) = &said {
                 for (d, ..) in disks.iter().filter(|x| x.0 > 0 && x.0 < MAX_DISKS) {
                     known.entry((i, *d)).or_insert_with(|| {
-                        Arc::new(RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d))
+                        Arc::new({
+                            let r = RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d);
+                            match &self.link {
+                                Some(l) => r.with_link(l.clone()),
+                                None => r,
+                            }
+                        })
                     });
                 }
             }
@@ -378,7 +406,10 @@ impl Repairer {
         let (Some(w), Some((at, sig))) = (&self.worker, &self.binding) else {
             return;
         };
-        let addrs = lan_addrs(&self.cfg.listen);
+        let mut addrs = lan_addrs(&self.cfg.listen);
+        if self.link.is_some() {
+            addrs.extend(udp_addrs(&addrs));
+        }
         let told = self.told.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if self.bound.load(Ordering::Relaxed) && told.as_ref() == Some(&addrs) {
             return;
@@ -519,6 +550,17 @@ pub fn my_place(key: &SigningKey) -> u64 {
 // one, on the piece server's port. No packet is sent: a UDP socket is only
 // pointed at documentation addresses to ask the kernel which source it
 // would use. A device or box there still checks the box's key (Noise).
+// The same hosts on the transport's UDP port (link::PORT)
+pub fn udp_addrs(http: &[String]) -> Vec<String> {
+    http.iter()
+        .filter_map(|a| a.strip_prefix("http://")?.parse::<std::net::SocketAddr>().ok())
+        .map(|mut a| {
+            a.set_port(crate::link::PORT);
+            format!("udp://{a}")
+        })
+        .collect()
+}
+
 pub fn lan_addrs(listen: &str) -> Vec<String> {
     use std::net::{IpAddr, UdpSocket};
     let Some(port) = listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else {

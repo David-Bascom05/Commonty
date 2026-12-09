@@ -2254,22 +2254,26 @@ export const whereMessage = (box, region, home, at) => `commonty storage where v
 // network key its TPM key bound at `at` (storage/net/src/arbiter.rs, box_message)
 // An address a box may name for itself (storage/net/src/arbiter.rs,
 // addr_ok): http to a unicast address others can reach, on the piece
-// server's port; never loopback, unspecified, link-local, multicast,
-// broadcast, documentation or IPv4-mapped forms
+// server's port, or udp on the transport's (docs/design/transport.md);
+// never loopback, unspecified, link-local, multicast, broadcast,
+// documentation or IPv4-mapped forms
 export const PIECE_PORT = 7480;
+export const TRANSPORT_PORT = 7481;
 export function addrOk(a) {
   if (typeof a !== 'string' || a.length > 64) return false;
-  const v4 = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(a);
+  const port = a.startsWith('http://') ? PIECE_PORT : a.startsWith('udp://') ? TRANSPORT_PORT : null;
+  if (port === null) return false;
+  const v4 = /^(?:http|udp):\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(a);
   if (v4) {
     const [o0, o1, o2, o3] = v4.slice(1, 5).map(Number);
-    if ([o0, o1, o2, o3].some((o) => o > 255) || Number(v4[5]) !== PIECE_PORT) return false;
+    if ([o0, o1, o2, o3].some((o) => o > 255) || Number(v4[5]) !== port) return false;
     if (o0 === 0 || o0 === 127 || o0 >= 224) return false;
     if (o0 === 169 && o1 === 254) return false;
     if ((o0 === 192 && o1 === 0 && o2 === 2) || (o0 === 198 && o1 === 51 && o2 === 100) || (o0 === 203 && o1 === 0 && o2 === 113)) return false;
     return true;
   }
-  const v6 = /^http:\/\/\[([0-9a-f:]+)\]:(\d{1,5})$/.exec(a);
-  if (!v6 || Number(v6[2]) !== PIECE_PORT) return false;
+  const v6 = /^(?:http|udp):\/\/\[([0-9a-f:]+)\]:(\d{1,5})$/.exec(a);
+  if (!v6 || Number(v6[2]) !== port) return false;
   const groups = expand6(v6[1]);
   if (!groups) return false;
   if (groups.slice(0, 6).every((g) => g === 0)) return false; // ::, ::1, ::a.b.c.d
