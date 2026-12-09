@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
+// one disk as a box tells of it: its number, free and total bytes, and whether it is up
+type DiskSaid = (u64, u64, u64, bool);
+
 pub const RELAY_CONTEXT: &str = "commonty relay connect v1\n";
 
 // The box on the house network: Noise over TCP (noise.rs), one frame in and
@@ -324,7 +327,8 @@ impl Repairer {
             places.push(Place { id: *id, up: f.is_some(), free: f.unwrap_or(0), ..base[0] });
             stores.push(st.clone());
         }
-        let said: Vec<Option<Vec<(u64, u64, u64, bool)>>> = std::thread::scope(|s| {
+        // what each peer box says of its disks, or nothing from one that is down
+        let said: Vec<Option<Vec<DiskSaid>>> = std::thread::scope(|s| {
             let asks: Vec<_> = (1..self.stores.len())
                 .map(|i| {
                     let st = &self.stores[i];
