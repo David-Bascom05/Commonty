@@ -296,3 +296,29 @@ jobs:
           path: |
             target/app/bundle/**/*
           if-no-files-found: error
+
+  # Photos' videos on a Linux with nothing for them installed: the .deb and
+  # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
+  linux-clean:
+    needs: [bundle]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: app-linux-x86_64
+          path: bundle
+      - name: Samples, made outside the containers
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          bash tests/photos/samples.sh ffmpeg samples
+          ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
+          ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
+      - name: The .deb
+        run: |
+          deb=$(find bundle -name '*.deb' | head -1)
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
+      - name: The AppImage
+        run: |
+          img=$(find bundle -name '*.AppImage' | head -1)
+          docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples
