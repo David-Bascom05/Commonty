@@ -146,7 +146,10 @@ pub fn on_link(routes4: &str, routes6: &str) -> Result<(Vec<String>, Vec<String>
             if ip.is_ipv6() != v6 || len > if v6 { 128 } else { 32 } {
                 return Err(format!("an odd route: {dst}"));
             }
-            out.push(format!("{ip}/{len}"));
+            let p = format!("{ip}/{len}");
+            if !out.contains(&p) {
+                out.push(p);
+            }
         }
         Ok(out)
     }
