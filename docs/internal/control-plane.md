@@ -231,7 +231,11 @@ with nothing awaited in between, and the KV snapshot written after. (Until
 2026-12-09 it probed between the read and the save: a box's report saved in
 those seconds was overwritten, its reply sequence handed out again, and the
 box refused every later plan as stale. Reply sequences now also stay above
-a thousand a second of the clock.) It reads the state once,
+a thousand a second of the clock. A box that sent its report twice before
+the reply came, after the alarm's report-v2 hint, was answered twice from
+the replay journal and dropped its connection over the second copy: the
+controller now answers a report once per socket, and a box takes the reply
+it already took again as nothing.) It reads the state once,
 reads the names log only when its window nears its end (requests between
 use what was read within the last minute), collects unreferenced records
 once an hour, and probes readiness on the state it holds. Box agents take

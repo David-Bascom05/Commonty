@@ -1431,6 +1431,14 @@ impl DurableObject for Controller {
                 }
             }
         }
+        // a report this socket already carried (the box sent it again before
+        // its reply came): the reply is on its way on the same socket, and a
+        // second copy would only be refused by the box as stale
+        if let Ok(req) = serde_json::from_slice::<Envelope>(&bytes) {
+            if connection.sequence > 0 && req.sender == connection.box_id && req.sequence == connection.sequence {
+                return Ok(());
+            }
+        }
         match self
             .report(&bytes, Some((connection.box_id, connection.epoch)))
             .await

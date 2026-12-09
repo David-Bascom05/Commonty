@@ -92,11 +92,19 @@ fn only_a_fresh_plan_from_the_pinned_controller_for_this_box_is_taken() {
     let mut tampered = plan_reply(&c, 1, &me, 10, pending.sequence, now);
     tampered.payload = tampered.payload.replace("\"stops\":[]", "\"stops\":[1]");
     assert!(v2::receive(&c, &mut j, &tampered, now).is_err());
-    // the real one is taken; the same again, or an older one, is not
+    // the real one is taken; the same again changes nothing and is no error
+    // (a report sent twice before its reply came is answered twice by the
+    // controller's replay journal); an older one is refused
     let good = plan_reply(&c, 1, &me, 10, pending.sequence, now);
     v2::receive(&c, &mut j, &good, now).unwrap();
-    assert!(v2::receive(&c, &mut j, &good, now).is_err());
     let next = v2::report(&c, &mut j, now, &key(9)).unwrap();
+    let before = serde_json::to_string(&j).unwrap();
+    v2::receive(&c, &mut j, &good, now).unwrap();
+    assert_eq!(serde_json::to_string(&j).unwrap(), before, "a repeated reply changed the journal");
+    let mut forged = plan_reply(&c, 2, &me, 10, pending.sequence, now);
+    forged.payload = forged.payload.replace("\"stops\":[]", "\"stops\":[1]");
+    v2::receive(&c, &mut j, &forged, now).unwrap();
+    assert_eq!(serde_json::to_string(&j).unwrap(), before, "a reply at the taken sequence is never applied");
     assert!(v2::receive(&c, &mut j, &plan_reply(&c, 1, &me, 9, next.sequence, now), now).is_err());
     // an expired one is not either
     assert!(v2::receive(&c, &mut j, &plan_reply(&c, 1, &me, 11, next.sequence, now - 200), now).is_err());

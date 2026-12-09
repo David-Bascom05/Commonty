@@ -419,6 +419,12 @@ pub fn receive(
     reply: &Envelope,
     now: u64,
 ) -> Result<(), String> {
+    // the reply already taken, again (a report sent twice before its reply
+    // came: the controller answers the second from its replay journal):
+    // nothing new in it, and no reason to drop the connection
+    if journal.reply_sequence > 0 && reply.sequence == journal.reply_sequence && reply.sender == 0 {
+        return Ok(());
+    }
     let plan = verify(config, journal, reply, now)?;
     journal.reply_sequence = reply.sequence;
     journal.desired = Some(plan);
