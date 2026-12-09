@@ -102,6 +102,22 @@ const ROUTES_SECONDS: u64 = 60;
 /// a removed box stops receiving traffic: docs/internal/control-plane.md)
 const ROUTES_GRACE: u64 = 600;
 
+/// The site with the controller away and nothing kept: the pinned boxes'
+/// origins for `service` from the deployment (DEPLOYMENT, the admin's
+/// pins), each probed first. Only boxes an admin pinned; a box an admin
+/// excluded is left out of the pins by its deploy.
+async fn route_static(incoming: Request, env: &Env, service: u64) -> Result<Response> {
+    let Some(deployment) = env.var("DEPLOYMENT").ok().and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok()) else {
+        return Response::error("no ready service endpoint", 503);
+    };
+    let origins: Vec<(bool, String)> = deployment.pins.iter().filter_map(|p| p.origins.get(&service).map(|o| (false, o.clone()))).collect();
+    if origins.is_empty() {
+        return Response::error("no ready service endpoint", 503);
+    }
+    let readiness = crate::contracts::Readiness { path: "/api/v1/health".into(), digest: None, needs_data: false };
+    forward(incoming, origins, readiness).await
+}
+
 async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Response> {
     let now = Date::now().as_millis() / 1000;
     let stale = ROUTES.with(|r| r.borrow().get(&service).is_none_or(|x| now >= x.until));
@@ -134,7 +150,10 @@ async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Re
                 let usable = ROUTES.with(|m| m.borrow().get(&service).is_some_and(|x| now < x.until.saturating_add(ROUTES_GRACE)));
                 if !usable {
                     ROUTES.with(|m| m.borrow_mut().remove(&service));
-                    return Response::error("no ready service endpoint", 503);
+                    // nothing kept: the admin's pinned boxes for this
+                    // service, as the deploy names them, each probed before
+                    // use, so the site survives any controller outage
+                    return route_static(incoming, env, service).await;
                 }
             }
         }
@@ -150,6 +169,12 @@ async fn route_site(mut incoming: Request, env: &Env, service: u64) -> Result<Re
         let turn = (Date::now().as_millis() as usize) % ready;
         candidates[..ready].rotate_left(turn);
     }
+    forward(incoming, candidates, readiness).await
+}
+
+/// One visit to the first of `candidates` that answers (a not-ready one is
+/// probed first); reads and heads move on past a failure, others do not
+async fn forward(mut incoming: Request, candidates: Vec<(bool, String)>, readiness: crate::contracts::Readiness) -> Result<Response> {
     let suffix = incoming.path().trim_start_matches('/').to_string();
     let method = incoming.method();
     let safe_retry = matches!(method, Method::Get | Method::Head);
