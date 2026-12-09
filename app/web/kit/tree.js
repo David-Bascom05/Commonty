@@ -26,7 +26,7 @@ class Tree extends Kit {
   }
   row(e, depth) {
     const on = e.path === this.opt("current");
-    const inner = [icon(e.dir ? "folder" : "file", 16), el("span", { className: "label", text: e.name })];
+    const inner = [icon(e.dir ? "folder" : "file", 16), el("span", { className: "label", text: e.name, title: e.path ?? e.name })];
     const r = e.dir
       ? el("button", { type: "button", className: "tr dir", ariaExpanded: String(this.opened.has(e.path)), onclick: () => this.toggle(e.path) }, ...inner)
       : link(this._href ? this._href(e.path, false) : "#", { className: "tr file" }, ...inner);

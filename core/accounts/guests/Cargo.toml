@@ -1,0 +1,13 @@
+[package]
+name = "commonty-accounts-guests"
+description = "The rules of Commonty's guest accounts: invites by link to one thing, no creating or inviting, revoking at once"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ed25519-dalek = "2"
+
+[dev-dependencies]
+proptest = "1"

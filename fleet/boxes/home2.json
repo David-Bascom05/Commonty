@@ -8,6 +8,7 @@
     "data": []
   },
   "initrdModules": [
+    "amdgpu",
     "nvme",
     "r8152",
     "sd_mod",

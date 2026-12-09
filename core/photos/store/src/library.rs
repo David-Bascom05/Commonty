@@ -27,6 +27,11 @@ use std::sync::Arc;
 pub const LAG: i64 = 86_400;
 /// How long an original marked unreferenced is kept before it is freed.
 pub const GRACE: i64 = 7 * 86_400;
+/// How often the freeing pass runs on a device by itself (`weekly`).
+pub const WEEK: i64 = 7 * 86_400;
+/// A mark dated this far past this device's clock means the clocks
+/// disagree: nothing is freed while they do.
+pub const CLOCK_DOUBT: i64 = 3600;
 
 /// The account's storage, as the app gives it.
 pub trait Blobs: Sync {
@@ -64,6 +69,14 @@ struct Local {
     packs: Packs,
     // each entry object's stamp when last read
     stamps: BTreeMap<String, String>,
+    // when this device first saw each mark, by its own clock: GRACE is
+    // waited on this clock too, so a device whose clock runs ahead frees
+    // nothing early
+    #[serde(default)]
+    seen_marks: BTreeMap<String, i64>,
+    // when the freeing pass last ran here
+    #[serde(default)]
+    last_weekly: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -77,7 +90,13 @@ pub struct Photos {
     lib: Library,
     packs: Packs,
     stamps: BTreeMap<String, String>,
+    seen_marks: BTreeMap<String, i64>,
+    last_weekly: i64,
 }
+
+/// What a freeing pass did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Freed { pub left_trash: usize, pub originals: usize }
 
 // a month's tiles of one size: entry id and picture
 type Tiles = Vec<([u8; 32], Vec<u8>)>;
@@ -88,6 +107,7 @@ fn album_name(id: &str) -> String { format!("photos/a/{id}") }
 fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
+fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
@@ -96,11 +116,11 @@ impl Photos {
     pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, tiles: Memory::new(512 << 20), screens: Memory::new(256 << 20), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps })
+        Ok(Photos { disk, tiles: Memory::new(512 << 20), screens: Memory::new(256 << 20), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
     }
 
     fn save(&self) -> Result<(), String> {
-        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone() };
+        let local = Local { lib: self.lib.clone(), packs: self.packs.clone(), stamps: self.stamps.clone(), seen_marks: self.seen_marks.clone(), last_weekly: self.last_weekly };
         self.disk.put(STATE, &serde_json::to_vec(&local).map_err(|e| e.to_string())?)
     }
 
@@ -227,6 +247,8 @@ impl Photos {
             if let Some(r) = &m.renditions {
                 b.put(&screen_name(&id), &r.screen)?;
                 self.disk.put(&screen_name(&id), &r.screen)?;
+                b.put(&half_name(&id), &r.half)?;
+                self.disk.put(&half_name(&id), &r.half)?;
                 tiles.entry((Size::Grid.name(), month)).or_default().push((id, r.grid.clone()));
                 tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, r.grid2x.clone()));
             }
@@ -294,12 +316,17 @@ impl Photos {
     pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
         if self.get(id, open).is_none() { return Err("no such photo".into()); }
         match size {
-            Size::Screen => {
-                let name = screen_name(id);
+            Size::Screen | Size::Half => {
+                let name = if size == Size::Half { half_name(id) } else { screen_name(id) };
                 if let Some(hit) = self.screens.get(&name) { return Ok(hit.to_vec()); }
                 let bytes = match self.disk.get(&name) {
                     Some(have) => have,
-                    None => { let got = b.get(&name)?; self.disk.put(&name, &got)?; got }
+                    None => match b.get(&name) {
+                        Ok(got) => { self.disk.put(&name, &got)?; got }
+                        // a photo kept before halves were made: its whole one
+                        Err(_) if size == Size::Half => return self.image(b, Size::Screen, id, open),
+                        Err(e) => return Err(e),
+                    },
                 };
                 self.screens.put(&name, Arc::new(bytes.clone()));
                 Ok(bytes)
@@ -310,6 +337,18 @@ impl Photos {
                 let range = pack::table(&pack)?.into_iter().find(|(i, _)| i == id).map(|(_, r)| r).ok_or("no tile for that photo")?;
                 Ok(pack[range].to_vec())
             }
+        }
+    }
+
+    /// A screen picture this device already holds (memory or its own
+    /// disk), never a hidden photo's and never from the network: what
+    /// fitting ahead works from.
+    pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>> {
+        self.get(id, false)?;
+        let local = |name: String| self.screens.get(&name).or_else(|| self.disk.get(&name).map(Arc::new));
+        match size {
+            Size::Half => local(half_name(id)).or_else(|| local(screen_name(id))),
+            _ => local(screen_name(id)),
         }
     }
 
@@ -412,12 +451,18 @@ impl Photos {
             let _ = b.delete(&screen_name(&id));
             self.disk.remove(&screen_name(&id));
             self.screens.forget(&screen_name(&id));
+            let _ = b.delete(&half_name(&id));
+            self.disk.remove(&half_name(&id));
+            self.screens.forget(&half_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }
         for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
         // mark originals nothing here refers to now; gc decides later
         let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
-        for c in self.lib.unreferenced(&contents) { b.put(&mark(&c), now.to_string().as_bytes())?; }
+        for c in self.lib.unreferenced(&contents) {
+            b.put(&mark(&c), now.to_string().as_bytes())?;
+            self.seen_marks.insert(c, now);
+        }
         // the purged photos' tiles leave their packs
         let months: BTreeSet<u32> = gone.iter().map(month_of).collect();
         let ids: BTreeSet<[u8; 32]> = gone.iter().map(|i| i.id).collect();
@@ -439,23 +484,48 @@ impl Photos {
 
     /// Free originals marked at least GRACE ago that no entry in storage
     /// refers to, read again from storage now. Anything unsure is kept: a
-    /// mark that is too young, an entry that refers, any error.
+    /// mark that is too young by its date or by when this device first saw
+    /// it, an entry that refers, clocks that disagree, any error.
     pub fn gc(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String> {
         Self::writable(b)?;
         self.refresh(b)?;
         let referenced: BTreeSet<String> = self.lib.items.values().map(|i| i.content.clone()).collect();
-        let mut freed = 0;
+        let mut marks = Vec::new();
         for (name, _) in b.list("photos/gone/")? {
             let content = name.trim_start_matches("photos/gone/").to_string();
-            let Ok(when) = b.get(&name).map(|x| String::from_utf8_lossy(&x).parse::<i64>()) else { continue };
-            let Ok(when) = when else { continue };
-            if referenced.contains(&content) { b.delete(&name)?; continue; }
-            if now.saturating_sub(when) < GRACE { continue; }
+            let Ok(Ok(when)) = b.get(&name).map(|x| String::from_utf8_lossy(&x).parse::<i64>()) else { continue };
+            marks.push((name, content, when));
+        }
+        // a mark from this device's future: its clock or another's is wrong,
+        // so this pass frees nothing at all
+        let doubt = marks.iter().any(|(_, _, when)| *when > now.saturating_add(CLOCK_DOUBT));
+        let listed: BTreeSet<String> = marks.iter().map(|(_, c, _)| c.clone()).collect();
+        self.seen_marks.retain(|c, _| listed.contains(c));
+        let mut freed = 0;
+        for (name, content, when) in marks {
+            let first = *self.seen_marks.entry(content.clone()).or_insert(now);
+            if referenced.contains(&content) { b.delete(&name)?; self.seen_marks.remove(&content); continue; }
+            if doubt || now.saturating_sub(when) < GRACE || now.saturating_sub(first) < GRACE { continue; }
             b.delete(&original(&content))?;
             b.delete(&name)?;
+            self.seen_marks.remove(&content);
             freed += 1;
         }
+        self.save()?;
         Ok(freed)
+    }
+
+    /// The freeing pass a device runs by itself, at most once a WEEK: Trash
+    /// entries whose time is up leave (Hidden ones too; emptying by hand
+    /// is what asks for Hidden), then `gc`. None when it is not due; a pass
+    /// that fails is tried again next time.
+    pub fn weekly(&mut self, b: &dyn Blobs, now: i64) -> Result<Option<Freed>, String> {
+        if now.saturating_sub(self.last_weekly) < WEEK && now >= self.last_weekly { return Ok(None); }
+        let left_trash = self.purge(b, now, false, false)?;
+        let originals = self.gc(b, now)?;
+        self.last_weekly = now;
+        self.save()?;
+        Ok(Some(Freed { left_trash, originals }))
     }
 
     pub fn is_empty(&self) -> bool { self.lib.items.is_empty() }

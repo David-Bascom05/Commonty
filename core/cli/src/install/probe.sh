@@ -44,6 +44,15 @@ for b in /sys/block/*; do
   done
 done
 
+# an AMD GPU's driver, wherever there is one: on AMD's processors with one
+# built in, the firmware TPM corrupts a core until the GPU has been brought up,
+# so the early boot brings it up before it opens the disks
+# (os/base/system/tpm.nix)
+for p in /sys/bus/pci/devices/*; do
+  case "$(cat "$p/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+  [ "$(cat "$p/vendor" 2>/dev/null)" = 0x1002 ] && echo "module amdgpu" && break
+done
+
 # disks: a stable name, the size, whether it is in use, and what it calls itself
 for b in /sys/block/*; do
   name=$(basename "$b")

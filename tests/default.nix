@@ -194,6 +194,11 @@ in
     python3 ${./docs-links.py} ${self} > $out
   '';
 
+  # no cookie for the whole domain anywhere (docs/design/compute.md)
+  cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    python3 ${./cookies.py} ${self} > $out
+  '';
+
   # git.commonty.org's page, for an anonymous visitor in a real browser
   # (tests/git/site-test.sh)
   git-site =
@@ -368,9 +373,11 @@ in
         cp ${../workers/alerts/worker.test.mjs} alerts/worker.test.mjs
         HOME=$TMPDIR node --test unlock/worker.test.mjs alerts/worker.test.mjs storage/worker.test.mjs mail/worker.test.mjs
         # the app's asset links, beside the file the Worker must match
-        mkdir -p links/workers/assetlinks links/app/android
+        mkdir -p links/workers/assetlinks links/app/android links/app/authn/src
         cp ${../workers/assetlinks/worker.js} links/workers/assetlinks/worker.js
         cp ${../workers/assetlinks/worker.test.mjs} links/workers/assetlinks/worker.test.mjs
+        cp ${../workers/assetlinks/deploy.sh} links/workers/assetlinks/deploy.sh
+        cp ${../app/authn/src/lib.rs} links/app/authn/src/lib.rs
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
         touch $out
@@ -394,6 +401,17 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
+  # runtimes eggs call (building it is the image's own job)
+  games-guest = pkgs.writeText "games-guest" (
+    builtins.unsafeDiscardStringContext
+      (import (pkgs.path + "/nixos") {
+        system = pkgs.stdenv.hostPlatform.system;
+        configuration = {
+          imports = [ ../core/games/guest.nix ];
+        };
+      }).config.system.build.toplevel.drvPath
+  );
 
   # git: the rules' property tests, the records, stock git end to end
   git = pkgs.callPackage ../core/git/package.nix { runTests = true; };
@@ -431,6 +449,7 @@ in
   # the Rust the proofs were extracted from is the Rust in this tree: each
   # SOURCE_HASHES (proofs/code/record-source.sh) against the files, without Lean
   control = pkgs.callPackage ../core/control/package.nix { runTests = true; };
+  compute = pkgs.callPackage ../core/compute/package.nix { };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)
@@ -518,6 +537,9 @@ in
 
   # a message into the hold, sealed, taken by a box, opened by the member
   mail-vm = vm "mail" "mail-vm" { };
+
+  # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
+  games-vm = vm "games" "games-vm" { };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };

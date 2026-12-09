@@ -337,6 +337,15 @@ import Photos
 #print axioms Storage.Room.run_bounded
 #print axioms Storage.Room.root_resets
 #print axioms Storage.Room.device_refused_at_run
+#print axioms Accounts.Guests.guest_step_keeps_things
+#print axioms Accounts.Guests.guest_invites_nobody
+#print axioms Accounts.Guests.guest_chips_in_nothing
+#print axioms Accounts.Guests.guest_grants_only_itself
+#print axioms Accounts.Guests.accept_needs_secret
+#print axioms Accounts.Guests.record_alone_not_enough
+#print axioms Accounts.Guests.revoke_is_immediate
+#print axioms Accounts.Guests.revoked_stays_out
+#print axioms Accounts.Guests.granted_kept
 #print axioms Accounts.Removals.gone_only_by_completion
 #print axioms Accounts.Removals.one_device_silences_none
 #print axioms Accounts.Removals.device_completion_waits
@@ -417,6 +426,17 @@ import Photos
 #print axioms Fleet.RolloutIdentity.fresh_identity_not_suppressed
 #print axioms Fleet.RolloutIdentity.fresh_sequence_not_suppressed
 #print axioms Fleet.RolloutIdentity.interrupted_reset_preserves_identity
+
+#print axioms Fleet.Waves.unreachable_never_blocks
+#print axioms Fleet.Waves.not_updated_never_blocks
+#print axioms Fleet.Waves.only_weighed_decide
+#print axioms Fleet.Waves.no_evidence_no_advance
+#print axioms Fleet.Waves.proven_unweighed_wave_advances
+#print axioms Fleet.Waves.pauses_only_on_failure
+#print axioms Fleet.Waves.never_paused_without_failure
+#print axioms Fleet.Waves.failure_pauses
+#print axioms Fleet.Waves.pause_holds
+#print axioms Fleet.Waves.new_box_goes
 
 #print axioms Control.all_conserved
 #print axioms Control.all_or_none

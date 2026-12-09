@@ -88,9 +88,12 @@ still ask for approval.
 
 **The TPM.** Whatever talks to the TPM (the unlock, enrolling, the report, the
 rollout question, storage's vouching, systemd's own setup) does it from the first
-CPU, one at a time. home2's firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28,
-started through ACPI) corrupted the programs on its second core when a command
-was sent from that core, and never from the others.
+CPU, one at a time. On AMD's processors with a GPU built in, the early boot
+brings the GPU up (amdgpu, with its firmware) before it uses the TPM: home2's
+firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28, started through ACPI)
+corrupted what ran on its second core whenever the GPU driver had not brought
+the GPU up, as in every early boot, and never once it had. The install's probe
+records such a GPU among the box's early-boot drivers.
 
 Between install and first boot the box opens with a one-time key held in its
 TPM's own storage under no condition, because the signed boot it will be tied to
@@ -125,11 +128,19 @@ recovery copy changes too, and erases the one-time key from the TPM.
 
 ## Alerts
 
-Every five minutes a box says how it is: a list of named checks, signed with its
-TPM key, to a Cloudflare Worker of its own. The Worker emails when a check starts
-failing, when it passes again, when a box has been silent for fifteen minutes or
-comes back, and once a week. Each box in the admin's signed list has an owner;
-addresses are the Worker's secret, never in the repository.
+A box looks at itself every five minutes: a list of named checks, signed with
+its TPM key, sent to a Cloudflare Worker of its own when the list changes and at
+least every ten minutes besides. Each box in the admin's signed list has an
+owner; addresses are the Worker's secret, never in the repository.
+
+Only real problems are mailed, each once when it starts and once when it is
+mended, with a daily reminder while it stays: a box silent for twenty minutes,
+an update that failed or rolled back and a paused rollout, a disk or storage
+problem, and the Cloudflare plan past half of a free limit. Everything else (an
+update, a restart that comes back well, a check that fails for less than eight
+minutes, another service down, a reboot loop, the weekly summary) goes only to
+the history admins read in the app. Admins choose mail or app-only for each kind
+(the signed `alert-prefs` order); the defaults are as above.
 
 ## Releases
 
@@ -190,12 +201,18 @@ driver is not harmless: Intel's lifts the chipset's reboot guard while it loads,
 and a box restarted by the watchdog was seen to restart again mid-boot that way
 (in QEMU). ARM boards load theirs from the firmware's description. With none,
 the kernel's software watchdog stands in: it catches a stuck system, not a dead
-kernel. The early boot has no hardware watchdog; a failed early boot restarts
-by itself, and one waiting to unlock waits on purpose. A restarted box unlocks as after any restart. Each boot
-notes why the last one ended: the watchdog fired (the timer says so), it never
-shut down (a power cut, crash or hang), or cleanly. For the first hour after
-either of the first two the report says so, which also holds a rollout behind
-the box for that hour. A restart that hangs is forced after ten minutes.
+kernel. The timer is armed in the first two seconds of the early boot, before
+the disks are opened, so a hang there restarts the box too and a release on
+trial uses up a try; waiting to unlock still feeds it. A kernel oops, soft or
+hard lockup, and systemd itself crashing restart the box rather than leave it
+limping or frozen. A failed early boot restarts by itself, and one waiting to
+unlock waits on purpose. A restarted box unlocks as after any restart. Each boot
+notes why the last one ended: the kernel crashed (its log, kept by the firmware
+through the restart and put back together, early boot included), the watchdog
+fired (the timer says so), it never shut down (a power cut, crash or hang), or
+cleanly. For the first hour after any but the last the report says so, which
+also keeps the box from counting as healthy on a release for that hour. A restart that hangs is
+forced after ten minutes.
 
 **ZFS cache.** A sixteenth of memory, at least 256 MiB and at most 1 GiB, set
 at boot from the memory the box has. Caching buys little here: pieces are
@@ -236,17 +253,19 @@ Restarting is recovery; what keeps the job done while a service is down:
 
 ## Update order and reboots
 
-- The signed release lists the boxes, least important first: by an
-  `importance` number in each box's facts (0 if unset, lower first), then by
-  name.
-- A box starts only after the earlier ones have reported healthy for a while
-  (half an hour), through the alerts Worker. If it cannot read that, it waits.
-  The box asks with its TPM key, as it reports, carrying the release as the
-  admin signed it: the Worker takes the release's number and order from that
-  signature, never from the box, and keeps nothing for a question it refuses.
-  Healthy on a release means its report says it keeps that release or a newer
+- Releases go out in waves (Updates in waves): the boxes the signed release
+  lists first, all at once, then a tenth of the other boxes, then everyone, a
+  day apart. Boxes within a wave never wait for each other.
+- A box asks the alerts Worker whether its wave has started, with its TPM key,
+  as it reports, carrying the release as the admin signed it: the Worker takes
+  the release's number, first wave and urgency from that signature, never from
+  the box, and keeps nothing for a question it refuses. If it cannot read the
+  answer, it waits. It asks only once nothing else holds it (the restart
+  window), and an answer to wait says when asking again could change it.
+- Healthy on a release means its report says it keeps that release or a newer
   one, nothing is on trial, it has booted what it keeps, and no check fails
-  but the 80% space warning and storage.
+  but the 80% space warning. Storage counts; trouble it had before the release
+  holds health back but is not blamed on the release.
 - A box reboots by itself only when the kernel or early boot changed, in a
   nightly window, after confirming it can unlock again. The window is 3 to 5 in
   the morning where the box is: the install records its time zone.
@@ -254,19 +273,18 @@ Restarting is recovery; what keeps the job done while a service is down:
   restart is switched to and kept, then restarted into once in the next window.
   If that boot fails, the boot loader goes back, the release counts as failed
   and the box keeps the one before.
-- A box that is offline and never started the release is skipped: silent for
-  fifteen minutes when the rollout began, and its last report did not show it
-  starting. One that started, or went silent once the rollout began, stops the
-  rollout, and an email says so.
+- A box that is offline, broken or has not taken the release never holds
+  anyone back: it takes the release whenever it can. Only a box seen to fail
+  on it pauses the rollout (Updates in waves).
 - A release can be signed for all boxes at once, for urgent fixes.
 - The admin can have one box update now: `commonty update <box>` starts its
   `commonty-update-now`, the timer's update without the window, holding the
   same lock so only one runs. A release that needs a restart is restarted into
   at once, and one switched to is restarted into to prove it boots. Nothing
   else is skipped: the signature, room for both releases, confirming the disks
-  unlock again, the trial and going back, and the box's place in the order. A
-  box waiting for those before it waits; there is no override for one box. A
-  fix that cannot wait is signed urgent.
+  unlock again, the trial and going back, and the box's wave. A box whose wave
+  has not started, or whose rollout is paused, waits; there is no override for
+  one box. A fix that cannot wait is signed urgent.
 - Old and new releases must work side by side.
 
 ## Admin rollback
@@ -385,7 +403,7 @@ code.
 
 ## What depends on Cloudflare
 
-Unlock, remote access, rollout order, alerts, and boxes joining and leaving.
+Unlock, remote access, rollout waves, alerts, and boxes joining and leaving.
 Everything made there is declared ([cloudflare.md](cloudflare.md)). During an
 outage, running boxes keep running, but updates pause, no box joins or leaves,
 and a rebooted admin box stays locked until its disk key is typed in; another
@@ -494,32 +512,47 @@ not sufficient authority forever.
 
 ### Updates in waves
 
-- A release rolls out in waves: David's own boxes first, then 10% of the
-  others, then everyone.
-- Each wave must have booted the release and reported healthy for a full
-  day before the next starts, with fresh reports throughout. Elapsed time
-  without observations is not success. A day covers the daily cycles: a
-  fault in the nightly window is not seen an hour after a release.
+Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean).
+
+- A release rolls out in waves: the first wave is the boxes the signed
+  release lists (today every admin box), then a tenth of the other boxes the
+  alerts Worker knows (at least one), then everyone.
+- The waves are fixed when the rollout begins, at the first question about
+  the release. The tenth are picked from each box's key and the release
+  number, so each release picks different boxes and nobody chooses them.
+- A wave is a group, not a chain: its boxes update independently and at once.
+- The next wave starts a day after the one before began, once nine in ten of
+  that wave's weighed boxes have been healthy on the release for a full day,
+  with fresh reports throughout; a reboot or a gap starts the day again.
+  Weighed: reachable (reported in the last 15 minutes) and on or trying the
+  release. A box that is offline, or has not taken the release, is not
+  weighed, so it never blocks a wave. Elapsed time is not success: some box
+  must have been healthy on it for a day, in that wave or one before.
+- A box that is silent is noted as waiting, never as a failure. When it
+  comes back it takes the release as soon as its wave has started.
+- A box enrolled after the rollout began is in no wave: it takes the release
+  when it asks.
+- Only an observed failure pauses the rollout, across all hardware: a box
+  that took the release and fell back (its trial failed, or the boot loader
+  went back), or came back on it with a check newly failing. The pause is
+  kept until an admin resumes the rollout (`commonty alerts resume-rollout`)
+  or publishes a newer release, and every admin is mailed. The affected box
+  goes back by itself; boxes that updated stay on the release unless an admin
+  orders a rollback (Admin rollback). A hostile box's assertion can pause a
+  rollout, never roll other boxes back.
 - Health checks apply to the box's actual role: no SSH requirement on a box
-  with no login. Storage/service regressions count; the current blanket
-  exclusion of the storage check must not conceal a release failure.
-- The 10% are picked from each box's key and the release number, so each
-  release picks different boxes and nobody chooses them.
-- A serious release-related failure pauses the entire rollout, across all
-  hardware, and alerts admins. The affected box attempts its automatic
-  rollback. Boxes that updated successfully stay on the new release unless
-  an admin explicitly orders rollback (Admin rollback).
-- Pause stays recorded until an admin explicitly resumes or supersedes the
-  rollout. Specify the cohort snapshot, a nonempty trial for small fleets,
-  treatment of offline/new boxes, and the checks that establish a serious
-  release-related failure. A hostile box's unverified assertion is not
-  evidence that every other box must roll back.
-- Admin boxes keep their order within the first wave (Update order and
-  reboots). Joined boxes are not listed in the release: they learn their wave
-  from the alerts Worker, which takes it from the release as the admin signed
-  it.
-- An urgent security fix can be signed for every box at once, skipping the
-  waves.
+  with no login. Storage regressions count; a capacity warning does not.
+- Nothing polls Cloudflare. A box's failure reaches the Worker with its
+  report, and is sent again with each report until the pause is mailed. A
+  question reads no other box, except once per release (failures seen before
+  it began) and, when a wave is due to end, that wave's boxes, at most once an
+  hour. An answer to wait says when to ask again: the end of the wave's day,
+  or an hour.
+- Joined boxes are not listed in the release: they learn their wave from the
+  alerts Worker, which takes the first wave from the release as the admin
+  signed it.
+- An urgent fix can be signed for every box at once, skipping the waves; a
+  paused rollout still holds it.
 
 ### Unlock
 
@@ -659,9 +692,10 @@ run on real hardware): everything above except what follows.
 
 Not yet:
 
-- Complete account-admin fleet rollback and day-long joined-box waves. The
-  initial release-key CLI rollback and durable whole-rollout pause are
-  implemented; the authority bridge and automated compatibility checks remain.
+- Complete account-admin fleet rollback. The initial release-key CLI rollback,
+  the day-long waves and the durable whole-rollout pause are implemented; the
+  authority bridge, automated compatibility checks and joined boxes (who are
+  in the later waves) remain.
 - The graphical installer.
 - The self-hosted git and the two admin builders: boxes pull from the second
   source, and the laptop stands in as the only builder.

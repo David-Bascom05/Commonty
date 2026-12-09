@@ -801,6 +801,16 @@ what it shows, at most every 30 seconds a repository. A new repository
 shows at once as saving while its records reach the boxes; a refusal (the
 users service did not answer, say) takes it away and says why.
 
+Git's home draws the member's list from the copy of it kept on the device
+(`cards.json` beside the copies, rewritten by every fresh look), with no
+storage, box or network; measured in the live app 0.9 on 2026-12-08 it
+waited 1.7 to 2 s, listing every box and the repository record on each
+one, while a fresh look held the device's state for 3 to 5 s and every
+other call (the members' column, the bell, each tab) queued behind it. A
+call now borrows the device's client and holds nothing else while it waits
+on the boxes, and the site's reads wait for no client at all. The UI walk
+times Git's home after a restart with no network and with a slow one.
+
 In the app only (the site has no reader of collaboration records yet):
 
 ```

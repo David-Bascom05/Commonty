@@ -134,10 +134,10 @@ BiometricPrompt with strong biometrics or the device credential, bound to
 the AES key `commonty-presence` that needs the person for every use,
 StrongBox where there is one); then the device key as before.
 
-Passkeys: commonty.org's `/.well-known/assetlinks.json` names the release
-APK key (`workers/assetlinks`, a Worker on that one path; the rest of
-commonty.org is not its). Builds signed with other keys cannot use
-passkeys for commonty.org.
+Passkeys: id.commonty.org's `/.well-known/assetlinks.json` names the release
+APK key (`workers/assetlinks`, a Worker on that one path, and on
+commonty.org's while keys made before the move are signed in with). Builds
+signed with other keys cannot use passkeys there.
 Adding one asks for the PRF output when the passkey is made; when a provider
 gives none then, the app asks for the new passkey on the phone only
 (`getNow`) a few times over about 7 seconds, since the manager lists it a
@@ -498,3 +498,12 @@ is no Photos screen. Search looks everywhere, each result marked with its
 space, with a filter to one. The header's switcher is built
 (`kit/header.js`, `switcher`) and held off (`SWITCHER` in `app.js`) until
 its look is chosen.
+
+## Apps on and off
+
+- The account's choice (Settings, Apps) is `.commonty/apps` in its storage;
+  this device's copy is in `settings.json` beside the remembered space, in
+  the clear like it, so Home draws before anything is read. Files never
+  lists `.commonty/`.
+- Nothing runs on its own yet that turning an app off could stop: Games,
+  Computers and Sites report theirs once they are built.

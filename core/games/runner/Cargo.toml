@@ -1,0 +1,23 @@
+[package]
+name = "commonty-games-runner"
+description = "What runs inside a game server's VM: the egg's install and startup, config files, the console, RCON, saves, mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "commonty-game-runner"
+path = "src/main.rs"
+
+[dependencies]
+commonty-games-core = { path = "../core" }
+cap-std = "4"
+getrandom = "0.2"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

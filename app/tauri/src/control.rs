@@ -600,7 +600,28 @@ impl Device {
                 eprintln!("re-sealing box records: {e}");
             }
         }
-        Ok(serde_json::json!({ "published": mine.is_some_and(|m| admins.contains(&m)), "boxes": out }))
+        let view = serde_json::json!({ "published": mine.is_some_and(|m| admins.contains(&m)), "boxes": out });
+        // kept for the next time Settings opens, which draws from it at once
+        if let Ok(account) = self.account_key() {
+            if let Ok(b) = serde_json::to_vec(&serde_json::json!({ "account": hex::encode(account), "view": view })) {
+                let _ = commonty_storage::boxes::atomic_write(&self.dir, ADMIN_BOXES, &b, None);
+            }
+        }
+        Ok(view)
+    }
+
+    /// The fleet's boxes as this device last read them for this account,
+    /// with no call to the controller, the users service or the boxes:
+    /// Settings draws them at once and reads them again behind. Null when
+    /// none were read here
+    pub fn admin_boxes_kept(&self) -> Result<serde_json::Value, String> {
+        self.unlocked_now()?;
+        let account = hex::encode(self.account_key()?);
+        let kept: serde_json::Value = std::fs::read(self.dir.join(ADMIN_BOXES))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Ok(if kept["account"] == account.as_str() { kept["view"].clone() } else { serde_json::Value::Null })
     }
 
     /// An admin takes a box out of the fleet for good
@@ -609,6 +630,9 @@ impl Device {
         self.admin_order("remove", vec![box_key.to_string()], BTreeMap::new()).map(|_| ())
     }
 }
+
+/// The fleet's boxes as last read, in the app's folder (admin_boxes_kept)
+const ADMIN_BOXES: &str = "admin-boxes.json";
 
 fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
     st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
@@ -911,8 +935,13 @@ impl Device {
     /// placed, its deliveries sealed to the placed box, put in this
     /// account's space on that box, and the box told; once the box reported,
     /// its results read back, the run stored, its check kept and the attempt
-    /// approved
-    pub fn ci_tick(&self) -> Result<(), String> {
+    /// approved.
+    ///
+    /// Public CI, behind the window: with `scan`, the repositories' pull
+    /// requests read for jobs to queue (storage, so only as part of a sync);
+    /// then queued and sent jobs moved on, which asks the controller only
+    /// while there are any
+    pub fn ci_tick(&self, scan: bool) -> Result<(), String> {
         let me = match self.bound().filter(|b| !b.joining) {
             Some(b) => b.username,
             None => return Ok(()),
@@ -923,26 +952,34 @@ impl Device {
         let account = hex::encode(self.account_key()?);
         let local = crate::git::local(&self.dir.join("git"), &me);
         let at = now();
-        let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
-            .map_err(|e| e.to_string())?;
-        commonty_git::dispatch::save_allowance(&local.dir, left, at)?;
-        // pull requests and their approvals, from the collaboration records
-        let names = self.users().and_then(|u| u.state()).ok();
-        let name_of = |k: &[u8; 32]| -> Option<String> {
-            let st = names.as_ref()?;
-            st.names.accounts.iter().find(|a| {
-                commonty_accounts_core::signin::find(&st.signin, &a.key).is_some_and(|i| st.signin.accounts[i].storage == *k)
-                    && st.member_named(&String::from_utf8_lossy(a.name.bytes())) == Some(a.key)
-            }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
-        };
-        let repos: Vec<String> = self.with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
-        for repo in repos {
-            if let Err(e) = self.with_client_mut(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
-                eprintln!("pull requests of {repo}: {e}");
+        if scan {
+            let left: u64 = serde_json::from_str(&control.call(&sign, &subject, "allowance", serde_json::to_string(&account).map_err(|e| e.to_string())?)?)
+                .map_err(|e| e.to_string())?;
+            commonty_git::dispatch::save_allowance(&local.dir, left, at)?;
+            // pull requests and their approvals, from the collaboration records
+            let names = self.users().and_then(|u| u.state()).ok();
+            let name_of = |k: &[u8; 32]| -> Option<String> {
+                let st = names.as_ref()?;
+                st.names.accounts.iter().find(|a| {
+                    commonty_accounts_core::signin::find(&st.signin, &a.key).is_some_and(|i| st.signin.accounts[i].storage == *k)
+                        && st.member_named(&String::from_utf8_lossy(a.name.bytes())) == Some(a.key)
+                }).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+            };
+            let repos: Vec<String> = self.with_client_mut(|c| Ok(commonty_git::repo::list(c).into_iter().filter(|m| m.rid.is_some()).map(|m| m.repo).collect()))?;
+            for repo in repos {
+                if let Err(e) = self.with_client_mut(|c| commonty_git::pulls::queue(c, &local, &repo, &name_of, left > 0, at)) {
+                    eprintln!("pull requests of {repo}: {e}");
+                }
             }
         }
         let queue = commonty_git::dispatch::Queue::at(&local.dir);
-        let mut list = self.public_pending()?;
+        // nothing queued and nothing sent: nothing to ask anyone (a pending
+        // list that cannot be opened counts as none here)
+        let pending = self.public_pending();
+        if pending.as_ref().map_or(true, |p| p.is_empty()) && !queue.list().into_iter().any(|s| goes_public(&s)) {
+            return Ok(());
+        }
+        let mut list = pending?;
         for spec in queue.list().into_iter().filter(goes_public) {
             let Some(input) = public_input(&spec) else { continue };
             // gone private, or its commit no longer on a tip: not sent

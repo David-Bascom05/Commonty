@@ -12,6 +12,8 @@ pub struct Renditions {
     pub grid: Vec<u8>,
     pub grid2x: Vec<u8>,
     pub screen: Vec<u8>,
+    // the screen's picture at half, 1280 pixels on the long side
+    pub half: Vec<u8>,
     // the upright picture's size, as shot (or as its preview, for raw)
     pub width: u32,
     pub height: u32,
@@ -89,5 +91,41 @@ pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let grid2x = resize(&screen, g2, g2, crop)?;
     let g = Size::Grid.pixels().min(side);
     let grid = resize(&grid2x, g, g, None)?;
-    Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, width: w, height: h })
+    let half = Size::Half.pixels();
+    let half = if screen.width().max(screen.height()) > half {
+        let (w2, h2) = if screen.width() >= screen.height() { (half, (u64::from(screen.height()) * u64::from(half) / u64::from(screen.width())).max(1) as u32) } else { ((u64::from(screen.width()) * u64::from(half) / u64::from(screen.height())).max(1) as u32, half) };
+        jpeg(&resize(&screen, w2, h2, None)?, 85)?
+    } else { jpeg(&screen, 85)? };
+    Ok(Renditions { grid: jpeg(&grid, 80)?, grid2x: jpeg(&grid2x, 80)?, screen: jpeg(&screen, 85)?, half, width: w, height: h })
+}
+
+/// The most a fitted picture may be on either side (a 4K screen at 2x is
+/// under it); larger asks are refused, not made.
+pub const MOST_FIT: u32 = 8192;
+
+/// A picture fitted inside `box_w` x `box_h` device pixels (never made
+/// larger): what opening a photo draws, one for one. Made from the screen
+/// rendition on the device, off the window's thread, as a small JPEG of high
+/// quality so the window receives and decodes it in a few milliseconds
+/// (photos.md, Browsing).
+pub fn fit(picture: &[u8], box_w: u32, box_h: u32) -> Result<Vec<u8>, String> {
+    if box_w == 0 || box_h == 0 || box_w > MOST_FIT || box_h > MOST_FIT { return Err("no such size".into()); }
+    let img = decode(picture)?.into_rgb8();
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 { return Err("an empty picture".into()); }
+    let scale = (f64::from(box_w) / f64::from(w)).min(f64::from(box_h) / f64::from(h)).min(1.0);
+    let (fw, fh) = (((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1));
+    let fitted = if (fw, fh) == (w, h) { img } else { resize(&img, fw, fh, None)? };
+    jpeg(&fitted, 92)
+}
+
+/// A made-up picture, for tests and the UI walk: a gradient in one shade,
+/// with fine grain so it is as much work to decode as a photo.
+pub fn sample(width: u32, height: u32, shade: u8) -> Vec<u8> {
+    let grain = |x: u32, y: u32| (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)).wrapping_mul(83_492_791) >> 27;
+    let img = RgbImage::from_fn(width, height, |x, y| {
+        let g = grain(x, y) as u8;
+        image::Rgb([((x * 223 / width.max(1)) as u8).saturating_add(g), ((y * 223 / height.max(1)) as u8).saturating_add(g), shade.saturating_add(g)])
+    });
+    jpeg(&img, 80).unwrap_or_default()
 }

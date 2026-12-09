@@ -43,8 +43,8 @@ impl Authenticator for Plugged {
     fn enroll(&self, user: &[u8], name: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
         self.0.enroll(user, name, salt, pin)
     }
-    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
-        self.0.unlock(salt, pin)
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.unlock_at(rp, salt, pin)
     }
 }
 
@@ -263,6 +263,38 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
         .unwrap();
     assert_eq!(desk.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 
+    // a key made before keys moved to their own host: signed in with once at
+    // the old relying party, made again at the new one, the old way's
+    // removal asked
+    w.key.age_to_legacy();
+    let old_way = {
+        let s = commonty_accounts::ways::salt(&w.owner, commonty_accounts_core::signin::SECURITY_KEY);
+        let out = w.key.unlock_at(commonty_app_authn::LEGACY_RP_ID, &s, Some("2468")).unwrap();
+        let secret = commonty_accounts::ways::way_secret(commonty_accounts_core::signin::SECURITY_KEY, out.secret.as_ref());
+        commonty_storage::keys::KeySigner::public(&commonty_storage::keys::FileDeviceKey::from_secret(*secret))
+    };
+    let den = w.device("den");
+    let moved = den
+        .sign_in(&SignIn::SecurityKey { name: "ann".into(), pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
+        .unwrap();
+    assert!(moved.done);
+    assert!(moved.pending.as_deref().unwrap_or_default().contains("now belongs"), "{moved:?}");
+    assert_eq!(w.key.rps().last().map(String::as_str), Some(commonty_app_authn::RP_ID));
+    {
+        let st = service.lock().unwrap().state().clone();
+        let ann = st.account_named("ann").unwrap();
+        let i = commonty_accounts_core::signin::find(&st.signin, &ann).unwrap();
+        let a = &st.signin.accounts[i];
+        let gone = !commonty_accounts_core::signin::listed(&a.ways, &old_way);
+        assert!(gone || commonty_accounts_core::signin::pending_of(&a.pending, &old_way).is_some(), "the old way's removal is asked");
+    }
+    // the key signs in at its new host from now on
+    let attic = w.device("attic");
+    let plain = attic
+        .sign_in(&SignIn::SecurityKey { name: "ann".into(), pin: pin(), key_pin: Some(Zeroizing::new("2468".into())) })
+        .unwrap();
+    assert!(plain.done && plain.pending.is_none(), "{plain:?}");
+
     // a password: weak ones refused; then a new device signs in with it
     let weak = phone.manage(&Manage::SetPassword { password: Zeroizing::new("password1234".into()), pin: pin() });
     assert!(weak.is_err());
@@ -467,8 +499,14 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
     assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
-    let (bytes, keep) = pic("g", &id).unwrap();
-    assert!(bytes.starts_with(&[0xff, 0xd8]) && keep);
+    let (bytes, kind, keep) = pic("g", &id).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
+    // fitted to the viewer: asked ahead, then opened at that size
+    ask(serde_json::json!({ "do": "ahead", "ids": [id], "fit": "160x100" })).unwrap();
+    let (fitted, _, keep) = pic("v/160x100", &id).unwrap();
+    let f = image::load_from_memory(&fitted).unwrap();
+    assert!((f.width(), f.height()) == (133, 100) && keep);
+    for bad in ["v/0x100", "v/160x", "v/99999x100", "v/160x100x3", "v"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(laptop.photo_bytes(&format!("/{}/g/{id}", "0".repeat(32))).is_err(), "another opening's token");
     // the window cannot name a file to read
     assert!(ask(serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
@@ -496,17 +534,22 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumRemove", "album": "a".repeat(32), "ids": [secret] })).is_err());
     assert!(ask(serde_json::json!({ "do": "albumAdd", "album": "a".repeat(32), "ids": [secret] })).is_err());
-    for size in ["g", "g2", "s"] { assert!(pic(size, &secret).is_err()); }
+    for size in ["g", "g2", "s", "v/160x100"] { assert!(pic(size, &secret).is_err()); }
+    // asked ahead while closed, it is never made for later
+    ask(serde_json::json!({ "do": "ahead", "ids": [secret], "fit": "160x100" })).unwrap();
     // open: there, never kept by the window's cache; Empty Trash with it in
     // Trash asks for Hidden too
     assert!(laptop.photos_open_hidden(&Some(Zeroizing::new("000000".into()))).is_err());
     laptop.photos_open_hidden(&pin()).unwrap();
-    let (_, keep) = pic("s", &secret).unwrap();
+    let (_, _, keep) = pic("s", &secret).unwrap();
     assert!(!keep, "a hidden picture is no-store");
+    let (_, _, keep) = pic("v/160x100", &secret).unwrap();
+    assert!(!keep, "a hidden fitted picture is no-store");
     ask(serde_json::json!({ "do": "trash", "id": secret })).unwrap();
     laptop.lock(Why::Asked);
     assert!(ask(serde_json::json!({ "do": "summary" })).is_err());
     assert!(pic("g", &id).is_err());
+    assert!(pic("v/160x100", &id).is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     assert_eq!(ask(serde_json::json!({ "do": "emptyTrash" })).unwrap()["gone"], 0, "Hidden closed: the hidden photo stays");

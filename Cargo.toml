@@ -7,12 +7,14 @@ members = [
     "core/ci/executor",
   "core/ci/testing",
     "core/control/core",
+    "core/compute/core",
     "core/control/worker",
     "core/control/agent",
     "core/storage/core",
     "core/storage/store",
     "core/storage/net",
     "core/accounts/core",
+    "core/accounts/guests",
     "core/accounts/worker",
     "core/accounts/client",
     "core/accounts/mailtest",
@@ -23,6 +25,8 @@ members = [
     "core/photos/render",
     "core/photos/store",
     "core/games/core",
+    "core/games/mods",
+    "core/games/runner",
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",
@@ -54,6 +58,11 @@ debug = 1
 opt-level = 1
 
 [profile.dev.package."*"]
+opt-level = 3
+
+# Photos' pictures are made on the device as it shows them: built fast in
+# every profile, so the walk's timing targets hold in a debug build too
+[profile.dev.package.commonty-photos-render]
 opt-level = 3
 
 # the app as it ships: cargo build --profile app

@@ -78,6 +78,13 @@ lost to a bug.
   mark, after reading the whole library from storage again, and uploads and
   restores never lean on a marked original. A device writes only when its
   view of storage is under a day old (`proofs/model/Photos/Devices.lean`).
+- The freeing pass runs by itself on each device that uses Photos, at most
+  once a week, after an unlock has taken storage's state: Trash entries
+  whose time is up leave, then marked originals are freed. The week is
+  waited twice, by the mark's date and by this device's own clock since it
+  first saw the mark, so a clock running ahead frees nothing early; a mark
+  dated in the device's future means the clocks disagree, and that pass
+  frees nothing.
 - Emptied photos' thumbnails leave their packs at once.
 - Checked by tests (a forced fingerprint collision keeps both, deleting one
   of two duplicates keeps the other, a crash anywhere in freeing keeps every
@@ -129,11 +136,16 @@ at the size it is shown. It is met by making loading and drawing fast:
   decoded by the time it is on screen is a bug to fix, never something to
   mask.
 - Open: a screen-resolution rendition (2560 pixels on the long side, good
-  quality) made at upload and stored beside the original. It is what opening
+  quality, and the same at 1280 for viewers that fit within it, a quarter
+  of the decoding) made at upload and stored beside the original. It is what opening
   a photo shows, not a preview. Computers keep all of them (tens of GB per
   100,000 photos); phones keep recent ones, favourites, albums and those
   near the scroll position, fetched ahead. The original is fetched only to
-  zoom past screen resolution or to export.
+  zoom past screen resolution or to export. The device fits it to the
+  viewer's size (a small, high-quality JPEG) ahead of time on its own
+  threads for the photos on screen and near it, kept in memory within a
+  budget, and the window decodes those on screen within its own budget, so
+  a tap or click only draws (`app/tauri/src/photos_fit.rs`).
 - Videos are kept streamable (the file's index first, `mp4.rs`, rebuilt to
   the original byte for byte), with their first seconds at full quality
   kept on the device for recent and visible videos. Playback starts from

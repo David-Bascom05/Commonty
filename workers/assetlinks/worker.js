@@ -1,7 +1,6 @@
-// commonty.org/.well-known/assetlinks.json and nothing else (the Worker's one
-// route): which Android app may use passkeys for commonty.org, by its APK
-// key (app/android/assetlinks.json, docs/design/app.md). The rest of
-// commonty.org is not this Worker's
+// /.well-known/assetlinks.json at the passkeys' host and nothing else (the
+// Worker's routes, deploy.sh): which Android app may use passkeys there, by
+// its APK key (app/android/assetlinks.json, docs/design/app.md)
 const LINKS = `[
   {
     "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],

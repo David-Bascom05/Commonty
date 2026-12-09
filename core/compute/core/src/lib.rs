@@ -1,0 +1,5 @@
+//! The pure rules of remote computers and sites (docs/design/compute.md).
+//! No I/O and no dependencies beyond the accounts rules, written so Aeneas
+//! can translate them: bytes, `while` loops, no iterators.
+
+pub mod sites;

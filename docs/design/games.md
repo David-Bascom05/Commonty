@@ -101,10 +101,16 @@ hack: Git's guests use it later (git.md, Who may post).
 - Guests do not take usernames from the names log: a guest is named by the
   inviter's view ("Sam, guest of david") and by its key, so guests never
   squat names.
-- To be proved, in the model (proofs/model/Accounts): a guest cannot create or
-  invite anything, whatever it signs; a guest reaches only what an invite
-  names; after a revoke, no check lets the guest in again until a new
-  invite.
+- The link carries a secret; the invite record keeps only the public key
+  the secret makes. Accepting is a signature by that key over the guest's
+  own key, so the record alone grants nothing and an accept seen by
+  someone else cannot be replayed under another key. A link works once,
+  for 7 days.
+- Proved, in the model (`proofs/model/Accounts/Guests.lean`): a guest's
+  step adds no thing, invite or chip-in, and grants only itself; accepting
+  needs the link's secret, and the record alone changes nothing; after a
+  revoke the guest does not reach the thing, and stays out until they take
+  a new link to it; every grant was made by a member, to a non-member.
 
 ## The catalogue
 
@@ -341,5 +347,37 @@ Built:
   lines name variables, never values), who may do what at a server (a
   guest joins and nothing more), chipping in and the allowance, auto-stop,
   and the state words.
+- Mods from their sources (`core/games/mods`, `commonty-games-mods`):
+  Modrinth search by loader and game version, the newest matching version's
+  primary file and its required dependencies; Thunderstore search by
+  community, a package's latest version and its dependencies (the BepInEx
+  pack left to the game's egg); every file fetched only over https from
+  the sources' own hosts, capped in size, and checked against the sha512
+  Modrinth lists. Tested on recorded answers.
+- The runner in the VM image (`core/games/runner`,
+  `commonty-game-runner`; the image `core/games/guest.nix`): the egg's
+  install script once (again only with "update on start"), with `apt`,
+  `chown` and `sudo` stubbed and SteamCMD inside steam-run; the egg's config
+  files rewritten (properties, ini, json, yaml, xml, plain); the startup
+  line run as the `container` user in `/home/container`, ready at the egg's
+  line or the port bound; three tries, then failed with why; Windows
+  servers under Wine with a virtual display; the egg's stop, then a minute,
+  then terminate; whatever the game left running goes with it. The live console (numbered lines, the log turned over at
+  8 MiB), commands down the console or over RCON on the VM's loopback,
+  players read from the game's list, kick, ban, say and the whitelist with
+  checked names, saves after the game's own save command (every 15 minutes,
+  and on asking), rolling back to a save, mods put in, switched and
+  removed, auto-stop when empty. Every file the runner touches in the
+  server's folder goes through a confined directory handle (cap-std): no
+  write or read escapes it by `..`, an absolute path or a planted link, and
+  archives are checked entry by entry before anything is written. The host
+  speaks to it on a socket, one JSON request a line.
+- Checks `games-guest` (the image evaluates) and `games-vm` (the runner in
+  a NixOS VM installs, configures, runs, saves and stops a stand-in game).
+- The guest rules (`core/accounts/guests`, `commonty-accounts-guests`):
+  invites by members who manage the thing, accepting with the link's
+  secret, revoking by the inviter or a manager, guests refused anything a
+  member does, tidying grants whose inviter left, closing unused guest
+  accounts; property tests hold the model's theorems on the code.
 
 Not yet: everything else.

@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::devkey::HeldKey;
-use commonty_app_core::sync::sync_due;
 use crate::account::Pending;
 use crate::net::Net;
 use crate::signin::{Config, Users};
@@ -42,6 +41,8 @@ pub(crate) struct Inner {
     // the client is out for work on the network (`with_client_away`): calls
     // that need it wait for it rather than finding the app locked
     away: bool,
+    // out for one call (`with_client_lent`), not a sync: a sync waits for it
+    lent: bool,
 }
 
 pub struct Device {
@@ -65,6 +66,9 @@ pub struct Device {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub(crate) locking: std::sync::atomic::AtomicUsize,
+    /// the window in front (desktop: focused); behind others, nothing reads
+    /// storage on a timer
+    pub(crate) in_front: std::sync::atomic::AtomicBool,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the settings as last written, read without waiting on the state
@@ -139,6 +143,7 @@ impl Device {
                 draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
+                lent: false,
             }),
             cfg,
             users: Mutex::new(None),
@@ -149,6 +154,7 @@ impl Device {
             passkey,
             online: Default::default(),
             locking: Default::default(),
+            in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
@@ -206,6 +212,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
+            apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
         }
     }
 
@@ -348,6 +355,8 @@ impl Device {
         if crate::org::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
         }
+        // Photos' weekly freeing pass, with storage just taken (photos.rs)
+        self.photos_weekly();
     }
 
     /// Work on the network with the client, without holding the state while
@@ -357,6 +366,11 @@ impl Device {
     pub(crate) fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let mut client = {
             let mut inner = self.inner();
+            // a call that borrowed it gives it back soon; a sync under way
+            // is this sync already
+            while inner.lent {
+                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            }
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
@@ -375,6 +389,62 @@ impl Device {
         Some(out)
     }
 
+    /// Unlocked now, without waiting for the client while it is out on
+    /// the network
+    pub(crate) fn unlocked_now(&self) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        inner.locked(why);
+        if !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+            return Err("locked".into());
+        }
+        Ok(())
+    }
+
+    /// The client lent out for `f`, waited for if it is out already, and the
+    /// device's state not held while `f` runs (it may wait on the boxes); a
+    /// lock meanwhile keeps it from coming back
+    pub(crate) fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let began = std::time::Instant::now();
+        let client = {
+            let mut inner = self.client_inner()?;
+            if !inner.lock.is_unlocked() {
+                return Err("locked".into());
+            }
+            let c = inner.client.take().ok_or("locked")?;
+            inner.away = true;
+            inner.lent = true;
+            c
+        };
+        let waited = began.elapsed().as_millis();
+        if waited >= 150 {
+            eprintln!("the client waited for {waited} ms");
+        }
+        // back on every way out, a panic included
+        struct Lent<'a> {
+            device: &'a Device,
+            client: Option<Client>,
+        }
+        impl Drop for Lent<'_> {
+            fn drop(&mut self) {
+                let mut inner = self.device.inner();
+                inner.away = false;
+                inner.lent = false;
+                if inner.lock.is_unlocked() {
+                    inner.client = self.client.take();
+                }
+                drop(inner);
+                self.device.back.notify_all();
+            }
+        }
+        let mut lent = Lent { device: self, client: Some(client) };
+        f(lent.client.as_mut().ok_or("locked")?)
+    }
+
     /// A sync, with the boxes tried side by side first: offline is not an
     /// error, being dropped from the account is
     fn sync_client(&self, client: &mut Client) -> Result<(), String> {
@@ -382,6 +452,8 @@ impl Device {
         if let Err(e) = client.sync() {
             eprintln!("sync: {e}");
         }
+        // apps turned on or off on another device, and this one's to keep
+        self.sync_apps(client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -416,7 +488,10 @@ impl Device {
                 return false;
             }
             let changed = inner.network != network;
-            if !sync_due(inner.synced, now(), changed) {
+            // a different wait after each sync, so devices do not sync together
+            let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
+            let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter).sync {
                 return false;
             }
             changed
@@ -550,8 +625,9 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
-                // the inbox's own files show in the inbox
-                .filter(|l| !l.name.starts_with("mail/"))
+                // the inbox's own files show in the inbox, the app's own
+                // settings nowhere
+                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
@@ -640,6 +716,38 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         next.developer = on;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
+    /// The account's apps, this device's copy (apps.rs); only apps.rs
+    pub(crate) fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String> {
+        let mut inner = self.inner();
+        if inner.settings.apps == apps {
+            return Ok(());
+        }
+        let mut next = inner.settings.clone();
+        next.apps = apps;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
+    /// Home's order, this device's copy (apps.rs); only apps.rs
+    pub(crate) fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String> {
+        let mut inner = self.inner();
+        if inner.settings.home_order == order {
+            return Ok(());
+        }
+        let mut next = inner.settings.clone();
+        next.home_order = order;
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
@@ -781,6 +889,46 @@ mod tests {
         }
         assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
         assert_eq!(d.with_client_mut(|_| Ok("ran")), Ok("ran"));
+    }
+
+    // Git's reads that need only the device (its home page's list) answer
+    // while another call has the client out waiting on the boxes; a lock
+    // meanwhile keeps the client from coming back
+    #[test]
+    fn a_lent_client_holds_nothing_else_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let (out, back) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (o, b, lender) = (out.clone(), back.clone(), d.clone());
+        let slow = std::thread::spawn(move || lender.with_client_lent(|_| {
+            o.wait();
+            b.wait();
+            Ok("synced")
+        }));
+        out.wait();
+        let began = std::time::Instant::now();
+        assert_eq!(d.unlocked_now(), Ok(()));
+        assert!(d.inner().client.is_none(), "the client is out");
+        assert!(began.elapsed() < std::time::Duration::from_millis(100), "answered at once");
+        back.wait();
+        assert_eq!(slow.join().unwrap(), Ok("synced"));
+        assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
+        // locked while lent: refused at once, and the client stays gone
+        let (out, back) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (o, b, lender) = (out.clone(), back.clone(), d.clone());
+        let slow = std::thread::spawn(move || lender.with_client_lent(|_| {
+            o.wait();
+            b.wait();
+            Ok(())
+        }));
+        out.wait();
+        d.lock(Why::Asked);
+        assert_eq!(d.unlocked_now(), Err("locked".into()));
+        back.wait();
+        slow.join().unwrap().unwrap();
+        assert!(d.inner().client.is_none());
     }
 
     #[test]

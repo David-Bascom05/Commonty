@@ -6,7 +6,8 @@
 //! error or rejected promise, nothing written to its console as an error or
 //! warning, no content policy refusal, and the fonts loaded. With
 //! `WALK_SHOT` set, it runs `sh -c "$WALK_SHOT <step>"` after each step (a
-//! screenshot). Run under Xvfb (app/package.nix, the app check).
+//! screenshot); with `WALK_UNTIL=<step>`, it stops there without a verdict.
+//! Run under Xvfb (app/package.nix, the app check).
 use commonty_app_core::message;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,8 +55,8 @@ fn begin() {
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
         // never wrong; only a walk that stopped altogether ends here
-        std::thread::sleep(Duration::from_secs(1200));
-        eprintln!("walk: no verdict within twenty minutes");
+        std::thread::sleep(Duration::from_secs(2400));
+        eprintln!("walk: no verdict within forty minutes");
         std::process::exit(1);
     });
 }
@@ -128,7 +129,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -141,6 +142,51 @@ fn status_now() -> Value {
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
         "developer": cfg!(desktop),
+        // the walk's account has Games too, with a server running
+        "apps": ["mail", "files", "photos", "git", "games"],
+    })
+}
+
+// Settings, Apps, made up: the account's choices and what still runs (a
+// game server)
+type WalkApps = (Value, Vec<Value>);
+static APPS: Mutex<Option<WalkApps>> = Mutex::new(None);
+
+fn with_apps<T>(f: impl FnOnce(&mut WalkApps) -> T) -> T {
+    let mut a = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    f(a.get_or_insert_with(|| (json!({}), vec![json!({ "id": "g1", "name": "Valheim server" })])))
+}
+
+// Home's order, made up: as the window last arranged it
+static ORDER: Mutex<Option<Value>> = Mutex::new(None);
+
+fn home_order() -> Value {
+    ORDER.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| json!({ "keys": [], "at": 0 }))
+}
+
+fn apps(action: &Value) -> Result<Value, String> {
+    if action["do"] == "order" {
+        let keys: Vec<String> = serde_json::from_value(action["keys"].clone()).map_err(|_| "keys are the apps in order")?;
+        let o = serde_json::to_value(commonty_app_core::apps::order_of(&keys, now())).map_err(|e| e.to_string())?;
+        *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o.clone());
+        return Ok(json!({ "homeOrder": o }));
+    }
+    let app = action["app"].as_str().unwrap_or_default().to_string();
+    if action["do"] != "read" && !commonty_app_core::apps::known(&app) {
+        return Err(format!("no app {app:?}"));
+    }
+    let choice = || json!({ "on": action["on"].as_bool() == Some(true), "at": now() });
+    with_apps(|a| match action["do"].as_str() {
+        Some("read") => Ok(json!({ "apps": a.0, "running": { "games": a.1 } })),
+        Some("set") => {
+            a.0[app.as_str()] = choice();
+            Ok(json!({ "apps": a.0 }))
+        }
+        Some("stop") if app == "games" => {
+            a.1.clear();
+            Ok(json!({}))
+        }
+        _ => Err("not an apps action".into()),
     })
 }
 
@@ -251,7 +297,9 @@ pub(crate) fn signed_in() {
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
     let slow = world().net_slow_ms;
-    if slow > 0 && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
+    // what the app answers from the device alone is not slowed
+    let local = command == "control" && args["action"]["do"] == "adminBoxesKept";
+    if slow > 0 && !local && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
         std::thread::sleep(Duration::from_millis(slow));
     }
     match command {
@@ -294,12 +342,14 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "git" => git(args["action"].clone(), args["space"].as_str()),
+        "photos" => photos(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
         }
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
+        "apps" => apps(&args["action"]),
         "try_now" => {
             world().offline = false;
             if let Some(app) = APP.get() {
@@ -505,9 +555,15 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
             _ => Err("no such repository in this walk space".into()),
         };
     }
-    let slow = world().git_slow_ms;
-    if slow > 0 {
+    // as in the app: reads answer from the device's copies; a fresh look,
+    // the site and every change wait on the network, and fail without one
+    let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || crate::git::changes(&a);
+    let (slow, offline) = { let w = world(); (w.git_slow_ms, w.offline) };
+    if network && slow > 0 {
         std::thread::sleep(Duration::from_millis(slow));
+    }
+    if network && offline {
+        return Err("the boxes did not answer".into());
     }
     match a {
         commonty_git::app::Action::Public { path, query } => site(&path, &query),
@@ -602,6 +658,8 @@ fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
 // by its code, and the fleet's joined boxes as an admin sees them
 static JOINED: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new());
 static FLEET_BOXES: std::sync::Mutex<Option<(bool, Vec<Value>)>> = std::sync::Mutex::new(None);
+// the fleet's boxes as last read, as the app keeps them
+static ADMIN_KEPT: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 const WALK_BOX: &str = "f209c1751e57d3c451286af649fe5b85ca69083aa43c5f33de37101fb382235a";
 const WALK_BOX2: &str = "3b91d2aa07c4e5f6a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1";
 
@@ -642,7 +700,12 @@ fn control(action: &Value) -> Result<Value, String> {
             *published = true;
             Ok(json!("9c1f"))
         }
-        "adminBoxes" => Ok(json!({ "published": *published, "boxes": *boxes })),
+        "adminBoxes" => {
+            let v = json!({ "published": *published, "boxes": *boxes });
+            *ADMIN_KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+            Ok(v)
+        }
+        "adminBoxesKept" => Ok(ADMIN_KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(Value::Null)),
         "removeBox" => {
             boxes.iter_mut().filter(|b| b["key"] == key).for_each(|b| b["lifecycle"] = json!("removed"));
             Ok(Value::Null)
@@ -665,6 +728,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     }
     if name == "walk" {
         verdict(&value);
+    }
+    // a step's measurement, for the log beside its name
+    if name == "walk-note" {
+        eprintln!("walk:   {}", value.as_str().unwrap_or_default());
+        return Ok(json!({}));
     }
     if name == "walk-step" {
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -740,6 +808,9 @@ const fn s(name: &'static str, act: &'static str, expect: &'static str) -> Step 
 }
 
 // small page helpers the steps use: click by text or selector, type, and the world changed
+// the page's layout check (walk_layout.js)
+const LAYOUT: &str = include_str!("walk_layout.js");
+
 const HELPERS: &str = "window.__w = {\
   click(sel, text) { const all = [...document.querySelectorAll(sel)]; const e = text ? all.find((x) => x.textContent.trim() === text) || all.find((x) => x.textContent.includes(text)) : all[0];\
     if (!e) { window.__errors.push('walk: nothing to click: ' + sel + ' ' + (text || '')); return; } e.click(); },\
@@ -748,6 +819,9 @@ const HELPERS: &str = "window.__w = {\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
 };";
+
+// Git opened from Home, timed until its list of repositories shows
+const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
 fn desktop() -> Vec<Step> {
     vec![
@@ -768,6 +842,18 @@ fn desktop() -> Vec<Step> {
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
         s("MailCompose", "__w.click('.cmd.new')", ".compose textarea"),
         s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
+        // Photos (photos.md, Browsing): David's targets, as failing checks
+        s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0"),
+        s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms`) && window.__photos.first < 100"),
+        // a fling at 50 photos a second for two seconds: no tile on screen
+        // without its picture, and drawing never takes a frame
+        s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
+        // a plain click on the photo on screen farthest from its middle, the
+        // last the grid gets ready: no hover, as on a phone
+        s("PhotoOpen", "(() => { const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms`) && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
+        s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album').length === 2 && document.querySelector('.ph-cover img')"),
+        s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
@@ -823,6 +909,15 @@ fn desktop() -> Vec<Step> {
         s("GitMemberFork", "__w.click('.tools .gbtn', 'Fork')", "=!document.querySelector('.fork-pop').hidden && document.querySelector('.fork-pop .fork-name').value === 'garden-planner' && document.querySelector('.clone-pop').hidden"),
         s("GitProfile", "__w.click('c-repohead .owner')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann' && document.querySelectorAll('.git-profile .repo-row').length === 2"),
         s("GitYours", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).join() === 'garden'"),
+        // Git's home after a restart (nothing kept in the page) with no
+        // network, then a slow one: the list draws within 300 ms from the
+        // device's own copy, the members' column and the fresh look after
+        s("GitHomeNoNetwork", "__w.world({ offline: true, gitSlow: 5000 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdOffline", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeSlowNetwork", "__w.world({ offline: false, gitSlow: 800 }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); })", ".home-page .apps"),
+        s("GitHomeColdSlow", GIT_HOME_TIMED, "=window.__home >= 0 && window.__home < 300 && document.querySelector('.git-home .main-col .repo-row .rname')?.textContent === 'garden'"),
+        s("GitHomeMembersLate", "", "=document.querySelectorAll('.git-home .member-row').length > 0"),
+        s("GitHomeFast", "__w.world({ gitSlow: 0 })", ".git-home .repo-row"),
         s("GitNotifications", "__w.click('.git-home .gbtn.bell')", "=document.querySelector('.notif-page h1')?.textContent === 'Notifications' && document.querySelector('.nrows .empty')?.textContent === 'Nothing yet'"),
         s("GitBackHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", ".git-home .repo-row"),
         s("GitOpenAgain", "__w.click('.repo-row .rname', 'garden')", "=document.querySelector('c-repohead .repo')?.textContent === 'garden'"),
@@ -832,7 +927,7 @@ fn desktop() -> Vec<Step> {
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
-        s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Admin' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
+        s("SettingsKeys", "document.querySelector('c-sidenav [aria-selected=true]').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))", "=document.activeElement?.textContent === 'Apps' && document.activeElement.tabIndex === 0 && document.querySelector('c-sidenav [aria-selected=true]').tabIndex === -1"),
         s("SettingsRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsAdmin", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Admin')", "=document.querySelector('.invite-form') && document.activeElement === document.querySelector('c-sidenav [aria-selected=true]') && document.activeElement.textContent === 'Admin'"),
         s("StateToast", "__w.click('c-row .act', 'Make admin')", "#toast:not([hidden])"),
@@ -846,6 +941,12 @@ fn desktop() -> Vec<Step> {
         s("AdminKeyPublished", "__w.click('c-row .act', 'Publish')", "=[...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')"),
         s("AdminRemoveBox", "[...document.querySelectorAll('.fleet-boxes c-row')].find((r) => r.textContent.includes('Added by ann')).querySelector('.act').click()", ".fleet-boxes c-row .ask"),
         s("AdminBoxRemoved", "document.querySelector('.fleet-boxes c-row .act.danger').click()", "=[...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed')"),
+        // the Admin tab opened again on a slow network: its box records and
+        // the fleet's boxes drawn within 300 ms from what the device read
+        // last, read again behind
+        s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidenav button', 'Account'))", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'"),
+        s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
+        s("AdminBoxesFast", "__w.world({ netSlow: 0 })", ".fleet-boxes c-row"),
         s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
@@ -872,6 +973,26 @@ fn desktop() -> Vec<Step> {
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
         s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
+        // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
+        // network is gone from Home within 100 ms, from search and from its
+        // own screen; a game server still running is asked about; all on
+        // again after
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 5 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
+        s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
+        s("AppsSearch", "__w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
+        s("AppsSearchOwn", "__w.click('.results c-tabs button', 'david')", "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files'"),
+        s("AppsGamesAsk", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .running')?.textContent === 'Still running: Valheim server. Stop it, or leave it running?' && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.leave') && document.querySelector('.apps-tab .app-ask:not([hidden]) c-button.stop')"),
+        s("AppsGamesStopped", "__w.click('.apps-tab .app-ask:not([hidden]) c-button.stop button')", "=document.querySelector('#toast').textContent === 'Games is off, and what it ran is stopped' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').ariaChecked === 'false' && !document.querySelector('.apps-tab .app-ask:not([hidden])')"),
+        s("AppsOnHome", "(() => { window.__apps = -1; document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click(); document.querySelector('.apps-tab .sect:first-child c-row[data-app=games] c-toggle button').click(); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
+        s("AppsFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
+        // front of Mail, the others moving aside while it passes, drawn
+        // within 50 ms, kept for the account; then back with the keyboard
+        s("HomeDrag", "(() => { window.__drag = -1; const row = document.querySelector('.home-page .apps'); const tile = (n) => [...row.children].find((b) => b.dataset.name === n); const g = tile('Git').getBoundingClientRect(); const m = tile('Mail').getBoundingClientRect(); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, m.left + 5, m.top + 40); window.__mid = [...row.children].map((b) => b.dataset.name).join() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, m.left + 5, m.top + 40); window.__drag = performance.now() - t; })()", "=window.__mid === 'Git,Mail,Files,Photos dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos' && !document.querySelector('.home-page .app.dragging')"),
+        s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos'"),
+        s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 4'"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -898,6 +1019,8 @@ fn phone() -> Vec<Step> {
         s("PhoneSettings", "__w.menu('Settings')", "=document.querySelector('.settings:not(.open) c-sidenav') && getComputedStyle(document.querySelector('.settings > .page')).display === 'none' && !document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsOpen", "__w.click('c-sidenav button', 'This device')", "=document.querySelector('.settings.open c-toggle') && document.querySelector('.settings .page-title').textContent === 'This device' && getComputedStyle(document.querySelector('.settings > .side')).display === 'none' && document.querySelector('c-header').classList.contains('sub')"),
         s("PhoneSettingsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav') && !document.querySelector('c-header').classList.contains('sub')"),
+        s("PhoneApps", "__w.click('c-sidenav button', 'Apps')", "=document.querySelector('.settings.open .apps-tab') && document.querySelector('.settings .page-title').textContent === 'Apps' && document.querySelector('.apps-tab c-row[data-app=git] c-toggle').getBoundingClientRect().right <= 390"),
+        s("PhoneAppsBack", "__w.click('c-header .home')", "=document.querySelector('.settings:not(.open) c-sidenav')"),
         s("PhoneLocked", "__w.menu('Lock')", ".locked c-button"),
         s("PhoneUnlocked", "__w.click('.locked c-button button')", ".home-page .apps"),
     ]
@@ -940,6 +1063,46 @@ fn total() -> usize {
     return desktop_all().len() + phone_all().len();
 }
 
+// the window sizes every desktop screen is looked at in, beside the walk's
+// own: a big screen, smaller laptops, a window made narrow, a phone
+#[cfg(not(target_os = "android"))]
+const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
+
+// the window at `w`×`h`, then, once the page has that width and has had a
+// moment to lay itself out again, its layout check (walk_layout.js)
+fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
+    let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
+    let size = format!("{w}x{h}");
+    let ask = |look: bool| {
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let start = std::time::Instant::now();
+        let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+        while seen.is_none() && start.elapsed() < STEP_MOST {
+            seen = STEP.1.wait_timeout(seen, STEP_MOST).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        seen.clone().unwrap_or_default()
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let said = ask(false);
+        if said.contains(":done:") {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            eprintln!("walk: {step}: the window never became {size} ({said})");
+            let _ = win.eval(format!("window.__errors.push('walk: {step}: the window never became {size} ({said})')"));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if look {
+        std::thread::sleep(Duration::from_millis(150));
+        ask(true);
+        shot(&format!("{step}@{size}"));
+    }
+}
+
 fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
@@ -959,6 +1122,7 @@ pub fn run(app: tauri::AppHandle) {
             eprintln!("walk: no git world: {e}");
             std::process::exit(1);
         }
+        walk_pictures();
         // the page may have asked the real device before the walk began
         #[cfg(target_os = "android")]
         if let Some(w) = app.get_webview_window("main") {
@@ -985,11 +1149,13 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
-             {HELPERS}"
+             {HELPERS}{LAYOUT}"
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
-        let walk = |steps: Vec<Step>| {
+        // after each step: at desktop size, the screen at every size and
+        // back; at phone width, as it is
+        let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
             for st in steps {
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
@@ -1005,7 +1171,7 @@ pub fn run(app: tauri::AppHandle) {
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
@@ -1015,21 +1181,33 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 eprintln!("walk: {}", st.name);
                 shot(st.name);
+                for &(sw, sh) in sizes {
+                    layout_at(&w, st.name, sw, sh, true);
+                }
+                if sizes.last().is_some_and(|&last| last != home) {
+                    layout_at(&w, st.name, home.0, home.1, false);
+                }
+                // a shorter walk while working on one screen: no verdict
+                if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
+                    eprintln!("walk: stopped after {} (WALK_UNTIL)", st.name);
+                    std::process::exit(2);
+                }
             }
         };
         #[cfg(not(target_os = "android"))]
         {
-            walk(desktop_all());
+            walk(desktop_all(), &SIZES, (1280, 800));
             let _ = w.set_size(tauri::LogicalSize::new(390.0, 844.0));
             std::thread::sleep(Duration::from_millis(800));
-            walk(phone_all());
+            walk(phone_all(), &[(390, 844)], (390, 844));
         }
         #[cfg(target_os = "android")]
-        walk(android());
+        walk(android(), &[], (0, 0));
         let _ = w.eval(
             "document.fonts.ready.then(() => {\
                if (!document.fonts.check(\"15px 'Public Sans'\")) window.__errors.push('Public Sans did not load');\
                if (!document.fonts.check(\"16px 'IBM Plex Mono'\")) window.__errors.push('IBM Plex Mono did not load');\
+               for (const [what, steps] of Object.entries(window.__layout || {})) window.__errors.push('layout at ' + what + ' (on ' + steps.length + ': ' + steps.slice(0, 5).join(', ') + ')');\
                window.__TAURI__.core.invoke('set_setting', { name: 'walk', value: { steps: window.__steps, errors: window.__errors } });\
              });",
         );
@@ -1058,4 +1236,90 @@ fn verdict(value: &Value) {
         eprintln!("walk: {b}");
     }
     std::process::exit(1);
+}
+
+// Photos' made-up library: 12 months of 300 photos, enough to fling through,
+// and a few real pictures the `photo:` scheme answers with
+const PHOTO_MONTHS: u32 = 12;
+const PER_MONTH: u32 = 300;
+fn photo_id(month: u32, i: u32) -> String { format!("{:032x}{:032x}", month, i) }
+fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
+    json!((0..PHOTO_MONTHS).map(|k| json!({ "month": month_of(k), "count": PER_MONTH })).collect::<Vec<_>>())
+}
+fn walk_month(m: u32) -> Value {
+    json!((0..PER_MONTH).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
+        "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5), "flags": u8::from(i % 11 == 0), "duration": 42_000 })).collect::<Vec<_>>())
+}
+fn photos(action: &Value) -> Result<Value, String> {
+    let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
+    match action["do"].as_str().unwrap_or("") {
+        "session" => Ok(json!({ "token": "walk" })),
+        "openHidden" => Ok(json!({ "ok": true })),
+        "ahead" => {
+            let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
+            Ok(json!({ "ok": true }))
+        }
+        "summary" => Ok(walk_summary(month_of)),
+        "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
+        "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
+            "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
+        "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
+            { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
+        _ => Ok(json!({ "ok": true })),
+    }
+}
+
+fn walk_screen(size: commonty_photos_core::pack::Size) -> &'static Vec<u8> {
+    static SCREEN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    static HALF: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    if size == commonty_photos_core::pack::Size::Half { HALF.get_or_init(|| commonty_photos_render::sample(1280, 853, 120)) }
+    else { SCREEN.get_or_init(|| commonty_photos_render::sample(2560, 1706, 120)) }
+}
+
+// the walk's fitted pictures, made as the device makes them (photos_fit.rs)
+fn walk_fitted() -> &'static std::sync::Arc<crate::photos_fit::Fitted> {
+    static F: std::sync::OnceLock<std::sync::Arc<crate::photos_fit::Fitted>> = std::sync::OnceLock::new();
+    F.get_or_init(|| crate::photos_fit::Fitted::new(192 << 20, Box::new(|_, size| Some(std::sync::Arc::new(walk_screen(size).clone())))))
+}
+
+/// A picture for the walk: "/walk/<size>/<id>" or "/walk/v/<w>x<h>/<id>",
+/// from a few made once, as the device's own `photo_bytes` answers.
+// the grid's made-up tiles, sixteen of each size
+fn walk_tiles(px: u32) -> &'static Vec<Vec<u8>> {
+    static PICS: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    static PICS2: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
+    let lock = if px == 256 { &PICS } else { &PICS2 };
+    lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect())
+}
+
+/// The walk's pictures, made before its steps as a device's are made at
+/// upload: making them is no part of what a step measures.
+fn walk_pictures() {
+    walk_tiles(256);
+    walk_tiles(512);
+    walk_screen(commonty_photos_core::pack::Size::Screen);
+    walk_screen(commonty_photos_core::pack::Size::Half);
+}
+
+pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
+    let mut parts = path.trim_start_matches('/').splitn(3, '/');
+    if parts.next() != Some("walk") { return Err("no such picture".into()); }
+    let size = parts.next().unwrap_or("");
+    let rest = parts.next().unwrap_or("");
+    let id = rest.rsplit('/').next().unwrap_or("");
+    let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    match size {
+        "g" | "g2" => {
+            let pics = walk_tiles(if size == "g" { 256 } else { 512 });
+            Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
+        }
+        "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
+        "v" => {
+            let size = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
+            Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))
+        }
+        _ => Err("no such picture".into()),
+    }
 }

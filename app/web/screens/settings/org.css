@@ -17,7 +17,7 @@
 .org-select { width: 100%; height: 46px; padding: 0 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); color: var(--ink); font: 15px var(--sans); }
 
 @media (max-width: 720px) {
-  .org-pair { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .org-pair { grid-template-columns: minmax(0, 1fr); gap: var(--sect-gap); }
   /* a row's actions under its name, so the name is never cut short */
   .org-tab c-row, .org-list c-row { flex-wrap: wrap; }
   .org-tab c-row .body, .org-list c-row .body { flex-basis: calc(100% - 48px); }

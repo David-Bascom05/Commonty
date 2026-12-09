@@ -3,7 +3,7 @@
 "use strict";
 
 import { invoke, status, go, toast, fail } from "../../app.js";
-import { render, to, up, appData } from "./git.js";
+import { render, to, up, appData, redrawn } from "./git.js";
 import { currentSpace } from "../../space.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -17,12 +17,14 @@ function redraw() {
   if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
-  const next = render(at, host);
+  const next = redrawn(() => render(at, host));
   shown.replaceWith(next);
   shown = next;
   if (view) view.scrollTop = top;
 }
 const own = appData((action) => invoke("git", { action }), me, redraw);
+// the page's kept answers dropped, as after a restart (the UI walk's cold start)
+window.addEventListener("commonty-git-forget", () => own.forget());
 const host = {
   web: false,
   // phones read repositories and change nothing (no git there to push with)

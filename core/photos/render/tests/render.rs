@@ -1,4 +1,4 @@
-use commonty_photos_render::make;
+use commonty_photos_render::{fit, make};
 
 fn jpeg(w: u32, h: u32, orientation: Option<u16>) -> Vec<u8> {
     let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]));
@@ -31,11 +31,13 @@ fn the_grid_is_square_and_the_screen_is_the_long_edge() {
     let r = make(&jpeg(4000, 3000, None)).unwrap();
     assert_eq!((r.width, r.height), (4000, 3000));
     assert_eq!(size(&r.screen), (2560, 1920));
+    assert_eq!(size(&r.half), (1280, 960));
     assert_eq!(size(&r.grid2x), (512, 512));
     assert_eq!(size(&r.grid), (256, 256));
     // smaller than the screen: never made larger
     let r = make(&jpeg(800, 600, None)).unwrap();
     assert_eq!(size(&r.screen), (800, 600));
+    assert_eq!(size(&r.half), (800, 600));
 }
 
 #[test]
@@ -44,6 +46,7 @@ fn upright_by_its_orientation() {
     let r = make(&jpeg(3000, 2000, Some(6))).unwrap();
     assert_eq!((r.width, r.height), (2000, 3000));
     assert_eq!(size(&r.screen), (1706, 2560));
+    assert_eq!(size(&r.half), (853, 1280));
 }
 
 #[test]
@@ -53,4 +56,33 @@ fn not_a_picture_is_an_error_not_a_crash() {
     // cut short: drawn as far as it goes, or refused; never a crash
     let _ = make(&j[..j.len() / 3]);
     assert!(make(b"\xff\xd8\xff garbage").is_err());
+}
+
+// a fitted picture's size and its pixel at (x, y)
+fn at(j: &[u8], x: u32, y: u32) -> ((u32, u32), [u8; 3]) {
+    let i = image::load_from_memory(j).unwrap().into_rgb8();
+    ((i.width(), i.height()), i.get_pixel(x, y).0)
+}
+
+#[test]
+fn a_fitted_picture_fills_its_box_without_growing() {
+    let screen = make(&jpeg(4000, 3000, None)).unwrap().screen;
+    assert_eq!(at(&fit(&screen, 900, 600).unwrap(), 0, 0).0, (800, 600));
+    assert_eq!(at(&fit(&screen, 1001, 4000).unwrap(), 0, 0).0, (1001, 751));
+    // never larger than the picture
+    assert_eq!(at(&fit(&jpeg(640, 480, None), 3000, 3000).unwrap(), 0, 0).0, (640, 480));
+    // the colours where they were: red grows left to right, green top to bottom
+    let b = fit(&screen, 800, 600).unwrap();
+    let (_, tl) = at(&b, 2, 2);
+    let (_, br) = at(&b, 797, 597);
+    assert!(tl[0] < 20 && tl[1] < 20 && br[0] > 230 && br[1] > 230 && (80..=100).contains(&tl[2]), "{tl:?} {br:?}");
+}
+
+#[test]
+fn a_fit_with_no_size_or_too_large_is_refused() {
+    let screen = make(&jpeg(400, 300, None)).unwrap().screen;
+    assert!(fit(&screen, 0, 100).is_err());
+    assert!(fit(&screen, 100, 0).is_err());
+    assert!(fit(&screen, 9000, 100).is_err());
+    assert!(fit(b"not a picture", 100, 100).is_err());
 }

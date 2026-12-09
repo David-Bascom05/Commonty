@@ -156,7 +156,9 @@ impl Users {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = known.clone();
         loop {
-            let v = self.call("GET", &format!("/v1/log?from={}&limit={PAGE}", all.len()), b"")?;
+            // fresh: past the Worker's kept answers (answers.rs), so a device
+            // reads its own writes at once
+            let v = self.call("GET", &format!("/v1/log?from={}&limit={PAGE}&fresh=1", all.len()), b"")?;
             let page: Vec<Record> = serde_json::from_value(v["entries"].clone())
                 .map_err(|_| "the users service's log is not a log")?;
             let count = v["count"].as_u64().unwrap_or(0);

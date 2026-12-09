@@ -186,7 +186,16 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "joined" => json(device.joined_boxes()),
         "change" => json(device.change_box(&text("key")?, &text("change")?)),
         "publishKey" => json(device.publish_admin_key()),
-        "adminBoxes" => device.admin_boxes(),
+        "adminBoxes" => {
+            let began = std::time::Instant::now();
+            let r = device.admin_boxes();
+            let took = began.elapsed().as_millis();
+            if took >= 150 {
+                eprintln!("control: adminBoxes took {took} ms");
+            }
+            r
+        }
+        "adminBoxesKept" => device.admin_boxes_kept(),
         "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
         "runJob" => json(device.run_private_job(&text("repo")?, &text("branch")?, &text("workflow")?, &text("job")?, &text("key")?)),
         "collectJobs" => device.collect_private_jobs(),
@@ -361,4 +370,12 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("openHidden") => device.photos_open_hidden(&pin),
         _ => device.photos(&action),
     }
+}
+
+/// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
+/// person and for an organisation's space
+#[tauri::command(async)]
+pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.apps(&action)
 }

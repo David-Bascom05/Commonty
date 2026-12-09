@@ -111,9 +111,21 @@ impl Device {
         let local = local(&self.dir.join("git"), &me);
         if let Action::Public { path, query } = &action {
             // the site's public reads need no key, so the device is not held
-            // while the site answers; still only while unlocked
-            self.with_client(|_| Ok(()))?;
+            // while the site answers, nor waited for; still only while unlocked
+            self.unlocked_now()?;
             return local.public(path, query);
+        }
+        // Git's home page draws from the list kept on the device, while the
+        // client is out syncing or the boxes are away; a fresh look behind
+        // it brings the list up to date
+        if matches!(action, Action::Repos) {
+            self.unlocked_now()?;
+            if let Some(cards) = local.kept_cards() {
+                return Ok(cards);
+            }
+        }
+        if changes(&action) {
+            local.forget_cards();
         }
         let sync = wants_sync(&action);
         // the number counter, for a new issue or pull request: the users
@@ -123,7 +135,9 @@ impl Device {
         let names_key = crate::signin::Config::from_fleet().names_key;
         // whose another member's repository is, from the names log checked whole
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
-        self.with_client_mut(|c| {
+        // the client lent out while it works, so the device's state is not
+        // held meanwhile: what reads only the device answers at once
+        self.with_client_lent(|c| {
             if sync {
                 if let Err(e) = c.sync() {
                     eprintln!("git: not synced first: {e}");

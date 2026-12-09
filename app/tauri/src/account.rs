@@ -16,6 +16,7 @@ use commonty_accounts_core::signin::{
 };
 use commonty_accounts_worker::service::{way_name, State};
 use commonty_accounts_worker::wire::way_bytes;
+use commonty_app_authn::{Authenticator, LEGACY_RP_ID, RP_ID};
 use commonty_app_core::commands::{
     AccountView, Admin, Holding, Joining, Manage, Member, OpenInvite, RemovalView, SignIn, Step, WayView,
 };
@@ -663,13 +664,11 @@ impl Device {
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
-                let out = a.unlock(&salt(&self.users()?.owner(), SECURITY_KEY), key_pin.as_ref().map(|p| p.as_str()))?;
-                self.through_way(name, way_secret(SECURITY_KEY, out.secret.as_ref()), pin)
+                self.through_key(a.as_ref(), SECURITY_KEY, name, pin, key_pin.as_ref().map(|p| p.as_str()))
             }
             SignIn::NativePasskey { name, pin } => {
                 let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
-                let out = a.unlock(&salt(&self.users()?.owner(), PASSKEY), None)?;
-                self.through_way(name, way_secret(PASSKEY, out.secret.as_ref()), pin)
+                self.through_key(a.as_ref(), PASSKEY, name, pin, None)
             }
             SignIn::Password {
                 name,
@@ -869,6 +868,57 @@ impl Device {
 
     // a security key, a passkey or a password on a new device: its key
     // pair opens the account and adds this device
+    // a key or passkey at RP_ID; one made before the move to its own host is
+    // found at LEGACY_RP_ID, signed in with once, made again at RP_ID and its
+    // old way removed
+    fn through_key(
+        &self,
+        a: &dyn Authenticator,
+        kind: u8,
+        name: &str,
+        pin: &Option<Zeroizing<String>>,
+        key_pin: Option<&str>,
+    ) -> Result<Step, String> {
+        let s = salt(&self.users()?.owner(), kind);
+        let first = match a.unlock(&s, key_pin) {
+            Ok(out) => return self.through_way(name, way_secret(kind, out.secret.as_ref()), pin),
+            Err(e) => e,
+        };
+        let Ok(old) = a.unlock_at(LEGACY_RP_ID, &s, key_pin) else {
+            return Err(first);
+        };
+        let secret = way_secret(kind, old.secret.as_ref());
+        let old_way = FileDeviceKey::from_secret(*secret).public();
+        let mut step = self.through_way(name, secret, pin)?;
+        step.pending = Some(match self.remake(a, kind, &old_way, pin, key_pin) {
+            Ok(()) => format!("Your key now belongs to {RP_ID}. The copy made for {LEGACY_RP_ID} stops working once its removal goes through."),
+            Err(e) => format!("Signed in, but your key still belongs to {LEGACY_RP_ID}: remove it in Settings and add it again ({e})"),
+        });
+        Ok(step)
+    }
+
+    fn remake(
+        &self,
+        a: &dyn Authenticator,
+        kind: u8,
+        old: &Key,
+        pin: &Option<Zeroizing<String>>,
+        key_pin: Option<&str>,
+    ) -> Result<(), String> {
+        let b = self.bound().ok_or("not signed in")?;
+        let account = b.key().ok_or("account.json is damaged")?;
+        let users = self.users()?;
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        self.boxes_first()?;
+        let out = a.enroll(&account, &b.username, &salt(&users.owner(), kind), key_pin)?;
+        self.add_way(&users, &account, me.as_ref(), kind, way_secret(kind, out.secret.as_ref()), None)?;
+        self.manage(&Manage::Revoke {
+            key: hex::encode(old),
+            pin: pin.clone(),
+        })
+        .map(|_| ())
+    }
+
     fn through_way(
         &self,
         name: &str,

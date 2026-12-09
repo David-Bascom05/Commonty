@@ -1,0 +1,424 @@
+//! One game server's life inside its VM: install with the egg's script
+//! (SteamCMD inside it), rewrite its config files, run its startup line,
+//! know when it is ready, take commands, and stop it the egg's way.
+use crate::confined::Folder;
+use crate::console::Console;
+use crate::{files, players};
+use commonty_games_core::catalogue::Game;
+use commonty_games_core::render;
+use commonty_games_core::settings::Env;
+use commonty_games_core::state::Status;
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// What the host hands the VM: the game's recipe and the server's settings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Spec {
+    pub game: Game,
+    pub env: Env,
+    #[serde(default)]
+    pub update_on_start: bool,
+    // cores and memory the VM was given, for the eggs' SERVER_MEMORY
+    pub memory_mib: u32,
+}
+
+/// Where things are, and the commands the image provides.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    // the runner's own folder: status, tries, the log
+    pub state: PathBuf,
+    // the egg's /home/container
+    pub server: PathBuf,
+    // run before every install and startup line (steam-run on NixOS: SteamCMD
+    // and the games want a usual Linux's libraries)
+    pub wrap: Vec<String>,
+    // a virtual display for Windows servers
+    pub xvfb: Option<String>,
+}
+
+pub const TRIES_MAX: u32 = 3;
+const STOP_GRACE: Duration = Duration::from_secs(60);
+
+pub struct Running {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    xvfb: Option<Child>,
+}
+
+pub struct Server {
+    pub spec: Spec,
+    pub layout: Layout,
+    pub console: Console,
+    pub folder: Folder,
+    status: Arc<Mutex<Status>>,
+    running: Arc<Mutex<Option<Running>>>,
+    stopping: Arc<Mutex<bool>>,
+}
+
+impl Server {
+    pub fn new(spec: Spec, layout: Layout) -> std::io::Result<Server> {
+        std::fs::create_dir_all(&layout.state)?;
+        std::fs::create_dir_all(&layout.server)?;
+        let console = Console::with_log(layout.state.join("game.log"))?;
+        let folder = Folder::open(&layout.server)?;
+        Ok(Server {
+            spec,
+            layout,
+            console,
+            folder,
+            status: Arc::new(Mutex::new(Status::Starting)),
+            running: Arc::new(Mutex::new(None)),
+            stopping: Arc::new(Mutex::new(false)),
+        })
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+
+    fn say(&self, s: Status) {
+        let _ = std::fs::write(self.layout.state.join("status.json"), serde_json::to_vec(&s).unwrap_or_default());
+        *self.status.lock().unwrap() = s;
+    }
+
+    /// The game's environment: the server's settings and what eggs expect of
+    /// the panel. Only these reach the game: none of the runner's own.
+    pub fn environment(&self) -> Env {
+        let mut env = self.spec.env.clone();
+        let home = self.layout.server.to_string_lossy().into_owned();
+        env.insert("SERVER_IP".into(), "0.0.0.0".into());
+        env.insert("SERVER_MEMORY".into(), self.spec.memory_mib.to_string());
+        env.insert("HOME".into(), home.clone());
+        env.insert("USER".into(), "container".into());
+        env.insert("TZ".into(), "UTC".into());
+        env.insert("PATH".into(), std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()));
+        env.insert("STARTUP".into(), self.spec.game.recipe.startup.clone());
+        if self.spec.game.wine {
+            env.insert("WINEPREFIX".into(), format!("{home}/.wine"));
+            env.insert("WINEDEBUG".into(), "-all".into());
+            env.insert("DISPLAY".into(), ":99".into());
+        }
+        env
+    }
+
+    fn command(&self, script: &str) -> Command {
+        let mut argv: Vec<&str> = self.layout.wrap.iter().map(String::as_str).collect();
+        argv.extend(["bash", "-c", script]);
+        let mut c = Command::new(argv[0]);
+        c.args(&argv[1..])
+            .env_clear()
+            .envs(self.environment())
+            .current_dir(&self.layout.server)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        c
+    }
+
+    fn pipe_output(&self, child: &mut Child, ready: Option<Arc<Mutex<bool>>>, ready_line: Option<String>) -> Vec<std::thread::JoinHandle<()>> {
+        let mut handles = Vec::new();
+        let outs: Vec<Box<dyn std::io::Read + Send>> = [
+            child.stdout.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+            child.stderr.take().map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for out in outs {
+            let console = self.console.clone();
+            let ready = ready.clone();
+            let line = ready_line.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut r = BufReader::new(out);
+                let mut buf = Vec::new();
+                while r.read_until(b'\n', &mut buf).map(|n| n > 0).unwrap_or(false) {
+                    let s = String::from_utf8_lossy(&buf);
+                    let s = s.trim_end_matches(['\n', '\r']);
+                    if let (Some(ready), Some(line)) = (&ready, &line) {
+                        if s.contains(line.as_str()) {
+                            *ready.lock().unwrap() = true;
+                        }
+                    }
+                    console.push(s);
+                    buf.clear();
+                }
+            }));
+        }
+        handles
+    }
+
+    const INSTALLED: &'static str = ".commonty-installed";
+
+    /// The egg's install script, once, and again only when the owner asks
+    /// for updates on start. `chown`, `apt` and `apt-get` do nothing and
+    /// `sudo` runs its command: the VM is the game's alone, already set up.
+    pub fn install(&self) -> Result<(), String> {
+        if self.folder.exists(Self::INSTALLED) && !self.spec.update_on_start {
+            return Ok(());
+        }
+        self.say(Status::Installing);
+        let script = self.spec.game.recipe.install.replace("\r\n", "\n").replace('\r', "\n");
+        let stubs = "chown() { :; }; apt() { :; }; apt-get() { :; }; sudo() { \"$@\"; }\nexport -f chown apt apt-get sudo\n";
+        self.console.push("== installing");
+        let mut child = self.command(&format!("{stubs}{script}")).stdin(Stdio::null()).spawn().map_err(|e| format!("the install could not start: {e}"))?;
+        let readers = self.pipe_output(&mut child, None, None);
+        let status = child.wait().map_err(|e| e.to_string())?;
+        for r in readers {
+            let _ = r.join();
+        }
+        if !status.success() {
+            return Err(format!("the install script failed ({status})"));
+        }
+        self.folder.write(Self::INSTALLED, b"").map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn configure(&self) {
+        let env = self.environment();
+        for p in files::rewrite_all(&self.folder, &self.spec.game.recipe.files, &env) {
+            self.console.push(&format!("== config {p}"));
+        }
+        if let Some(enable) = self.spec.game.rcon.as_ref().and_then(|r| r.enable.as_ref()) {
+            for p in files::rewrite_all(&self.folder, enable, &env) {
+                self.console.push(&format!("== config {p}"));
+            }
+        }
+    }
+
+    /// Start the game and wait until it is ready, or exits, or `timeout`.
+    pub fn start(&self, timeout: Duration) -> Result<(), String> {
+        // never a second copy beside one that runs
+        if self.up() && self.exited().is_none() {
+            return Ok(());
+        }
+        *self.stopping.lock().unwrap() = false;
+        self.say(Status::Starting);
+        let env = self.environment();
+        let (line, missing) = render::startup(&self.spec.game.recipe.startup, &env);
+        for m in missing {
+            self.console.push(&format!("== the startup line names {m}, which is not set"));
+        }
+        let xvfb = match (&self.layout.xvfb, self.spec.game.wine) {
+            (Some(x), true) => Command::new(x)
+                .args([":99", "-screen", "0", "1024x768x16", "-nolisten", "tcp"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok(),
+            _ => None,
+        };
+        self.console.push("== starting");
+        let mut child = self.command(&line).stdin(Stdio::piped()).spawn().map_err(|e| format!("the game could not start: {e}"))?;
+        let ready = Arc::new(Mutex::new(self.spec.game.recipe.ready.is_none()));
+        self.pipe_output(&mut child, Some(ready.clone()), self.spec.game.recipe.ready.clone());
+        let stdin = child.stdin.take();
+        *self.running.lock().unwrap() = Some(Running { child, stdin, xvfb });
+        let port: u16 = env.get("SERVER_PORT").and_then(|p| p.parse().ok()).unwrap_or(0);
+        let deadline = Instant::now() + timeout;
+        loop {
+            // some eggs' ready lines are stale: the port bound counts too
+            if *ready.lock().unwrap() || (port != 0 && players::listening(port)) {
+                self.say(Status::Running);
+                let _ = std::fs::remove_file(self.layout.state.join("tries"));
+                return Ok(());
+            }
+            if let Some(code) = self.exited() {
+                return Err(format!("the game exited before it was ready ({code})"));
+            }
+            if Instant::now() >= deadline {
+                return Err("the game was not ready in time".into());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    /// Whether the game's process is up (whatever the status says: a save
+    /// or a stop in progress is still the same game).
+    pub fn up(&self) -> bool {
+        self.running.lock().unwrap().is_some()
+    }
+
+    /// The game's exit, if it has exited.
+    pub fn exited(&self) -> Option<String> {
+        let mut r = self.running.lock().unwrap();
+        let run = r.as_mut()?;
+        match run.child.try_wait() {
+            Ok(Some(s)) => {
+                // what the game started and left behind goes with it: the
+                // whole group, so a stopped server holds no port and no file
+                unsafe { libc::kill(-(run.child.id() as i32), libc::SIGKILL) };
+                if let Some(mut x) = run.xvfb.take() {
+                    let _ = x.kill();
+                    let _ = x.wait();
+                }
+                *r = None;
+                Some(s.to_string())
+            }
+            _ => None,
+        }
+    }
+
+    /// One line down the game's own console.
+    pub fn send(&self, line: &str) -> Result<(), String> {
+        if line.chars().any(char::is_control) || line.len() > 1000 {
+            return Err("a command is one line".into());
+        }
+        let mut r = self.running.lock().unwrap();
+        let stdin = r.as_mut().and_then(|r| r.stdin.as_mut()).ok_or("the game is not running")?;
+        stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|e| e.to_string())
+    }
+
+    fn signal(&self, sig: i32) {
+        if let Some(r) = self.running.lock().unwrap().as_ref() {
+            // the whole group: the shell, the game and anything it started
+            unsafe { libc::kill(-(r.child.id() as i32), sig) };
+        }
+    }
+
+    /// The egg's stop: its command, or ^C as an interrupt; then a minute,
+    /// then terminate, then kill.
+    pub fn stop(&self) {
+        *self.stopping.lock().unwrap() = true;
+        if self.exited().is_some() || self.running.lock().unwrap().is_none() {
+            self.say(Status::Stopped);
+            return;
+        }
+        self.say(Status::Stopping);
+        let stop = self.spec.game.recipe.stop.trim().to_string();
+        if stop == "^C" || stop == "^^C" || stop.is_empty() || self.send(&stop).is_err() {
+            self.signal(libc::SIGINT);
+        }
+        for (wait, then) in [(STOP_GRACE, libc::SIGTERM), (Duration::from_secs(10), libc::SIGKILL)] {
+            let deadline = Instant::now() + wait;
+            while Instant::now() < deadline {
+                if self.exited().is_some() {
+                    self.say(Status::Stopped);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            self.signal(then);
+        }
+        let _ = self.exited();
+        self.say(Status::Stopped);
+    }
+
+    pub fn stopping(&self) -> bool {
+        *self.stopping.lock().unwrap()
+    }
+
+    /// A try that came to nothing; true while another is allowed.
+    pub fn failed_try(&self, why: &str) -> bool {
+        let path = self.layout.state.join("tries");
+        let tries = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+        let _ = std::fs::write(&path, tries.to_string());
+        self.console.push(&format!("== {why}"));
+        if tries >= TRIES_MAX {
+            self.say(Status::Failed { why: format!("{why}, {tries} times") });
+            false
+        } else {
+            self.say(Status::Retrying { why: why.to_string(), tries });
+            true
+        }
+    }
+
+    pub fn server_dir(&self) -> &Path {
+        &self.layout.server
+    }
+
+    pub fn mark(&self, s: Status) {
+        self.say(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_games_core::catalogue::bundled;
+
+    pub fn probe(dir: &Path, startup: &str, install: &str, ready: Option<&str>, stop: &str) -> Server {
+        let mut game = bundled().game("terraria").unwrap().clone();
+        game.recipe.startup = startup.into();
+        game.recipe.install = install.into();
+        game.recipe.ready = ready.map(str::to_string);
+        game.recipe.stop = stop.into();
+        game.recipe.files = serde_json::json!({"serverconfig.txt": {"parser": "properties", "find": {"motd": "{{server.build.env.SERVER_MOTD}}"}}});
+        game.ports.insert("SERVER_PORT".into(), 0);
+        let env: Env = [("SERVER_MOTD", "hello; rm -rf /"), ("SERVER_PORT", "0"), ("WORLD_NAME", "w")]
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024 };
+        let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
+        Server::new(spec, layout).unwrap()
+    }
+
+    #[test]
+    fn install_once_configure_run_and_stop_by_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = probe(
+            dir.path(),
+            "echo booting; echo \"motd ${SERVER_MOTD}\"; echo ready now; while read l; do echo \"got $l\"; [ \"$l\" = exit ] && exit 0; done",
+            "apt-get install -y x; chown 1:1 .; echo installed > made-by-install",
+            Some("ready now"),
+            "exit",
+        );
+        s.install().unwrap();
+        assert!(dir.path().join("server/made-by-install").exists());
+        std::fs::write(dir.path().join("server/made-by-install"), "kept").unwrap();
+        s.install().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("server/made-by-install")).unwrap(), "kept", "installed once");
+        s.configure();
+        assert_eq!(std::fs::read_to_string(dir.path().join("server/serverconfig.txt")).unwrap(), "motd=hello; rm -rf /\n");
+        s.start(Duration::from_secs(20)).unwrap();
+        assert_eq!(s.status(), Status::Running);
+        let at = s.console.next();
+        s.send("say hi").unwrap();
+        assert!(s.console.wait_for(at, "got say hi", Duration::from_secs(10)));
+        assert!(s.send("two\nlines").is_err());
+        assert!(s.console.wait_for(0, "motd hello; rm -rf /", Duration::from_secs(5)), "the value reached the game as data");
+        s.stop();
+        assert_eq!(s.status(), Status::Stopped);
+        assert!(s.console.wait_for(0, "got exit", Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn interrupt_stop_and_failed_tries() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = probe(dir.path(), "trap 'echo bye; exit 0' INT; echo up; while :; do sleep 0.1; done", "", Some("up"), "^C");
+        s.install().unwrap();
+        s.start(Duration::from_secs(20)).unwrap();
+        s.stop();
+        assert!(s.console.wait_for(0, "bye", Duration::from_secs(5)));
+        // a helper the game left running goes with it
+        let left = probe(dir.path(), "sleep 300 & echo $! > helper.pid; echo up; read l; exit 0", "", Some("up"), "stop");
+        left.start(Duration::from_secs(20)).unwrap();
+        let pid: i32 = std::fs::read_to_string(dir.path().join("server/helper.pid")).unwrap().trim().parse().unwrap();
+        left.stop();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(pid, 0) } == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the game's helper outlived it");
+        let bad = probe(dir.path(), "exit 3", "", Some("never"), "^C");
+        let err = bad.start(Duration::from_secs(20)).unwrap_err();
+        assert!(err.contains("exited"), "{err}");
+        assert!(bad.failed_try(&err));
+        assert!(bad.failed_try(&err));
+        assert!(!bad.failed_try(&err));
+        assert!(matches!(bad.status(), Status::Failed { .. }));
+    }
+
+    #[test]
+    fn a_failing_install_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = probe(dir.path(), "true", "exit 4", None, "^C");
+        assert!(s.install().unwrap_err().contains("install script failed"));
+        assert!(!dir.path().join("server/.commonty-installed").exists());
+    }
+}

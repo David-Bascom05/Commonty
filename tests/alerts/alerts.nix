@@ -24,8 +24,12 @@ in
           OWNERS = builtins.toJSON { admin = "me@example.org"; };
           FROM = "alerts@example.org";
           MAILBOX = "/tmp/mailbox";
-          # a quarter of an hour, shortened
+          # twenty minutes, shortened
           SILENCE = "45";
+          # every failing check said at once, and services mailed (by
+          # default they wait eight minutes and go only to the app)
+          GRACE = "0";
+          ALERT_PREFS = builtins.toJSON { service = "email"; };
         };
         serviceConfig.ExecStart = "${pkgs.nodejs}/bin/node ${service}/alerts/serve.mjs";
       };

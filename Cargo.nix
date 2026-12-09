@@ -73,6 +73,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-guests" = rec {
+      packageId = "commonty-accounts-guests";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-guests";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-keys" = rec {
       packageId = "commonty-accounts-keys";
       build = internal.buildRustCrateWithFeatures {
@@ -203,6 +213,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-compute-core" = rec {
+      packageId = "commonty-compute-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-compute-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-agent" = rec {
       packageId = "commonty-control-agent";
       build = internal.buildRustCrateWithFeatures {
@@ -237,6 +257,26 @@ rec {
       packageId = "commonty-games-core";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-games-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-games-mods" = rec {
+      packageId = "commonty-games-mods";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-games-mods";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-games-runner" = rec {
+      packageId = "commonty-games-runner";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-games-runner";
       };
 
       # Debug support which might change between releases.
@@ -768,6 +808,17 @@ rec {
           "std" = [ "alloc" ];
         };
         resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "ambient-authority" = rec {
+        crateName = "ambient-authority";
+        version = "0.0.2";
+        edition = "2018";
+        sha256 = "0fxsfyhy64jx7zrkb85h1vhr5nfqncja3pwpikid471d8w6yxm79";
+        libName = "ambient_authority";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+
       };
       "ammonia" = rec {
         crateName = "ammonia";
@@ -2805,6 +2856,108 @@ rec {
         };
         resolvedDefaultFeatures = [ "serde1" ];
       };
+      "cap-primitives" = rec {
+        crateName = "cap-primitives";
+        version = "4.0.3";
+        edition = "2021";
+        sha256 = "060bjj8vfi57hnnvl0hgxkcwrcyd0vllgsx8s40lgx6jkxr78pwb";
+        libName = "cap_primitives";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+          "Jakub Konka <kubkon@jakubkonka.com>"
+        ];
+        dependencies = [
+          {
+            name = "ambient-authority";
+            packageId = "ambient-authority";
+          }
+          {
+            name = "fs-set-times";
+            packageId = "fs-set-times";
+          }
+          {
+            name = "io-extras";
+            packageId = "io-extras";
+          }
+          {
+            name = "io-lifetimes";
+            packageId = "io-lifetimes 3.0.2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ipnet";
+            packageId = "ipnet";
+          }
+          {
+            name = "maybe-owned";
+            packageId = "maybe-owned";
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (!(target."windows" or false));
+            features = [ "fs" "process" "termios" "time" ];
+          }
+          {
+            name = "rustix-linux-procfs";
+            packageId = "rustix-linux-procfs";
+            target = { target, features }: (("android" == target."os" or null) || ("linux" == target."os" or null));
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Security" "Win32_Storage_FileSystem" "Win32_System_Kernel" "Win32_System_WindowsProgramming" "Win32_System_IO" "Wdk_Storage_FileSystem" "Wdk_Foundation" ];
+          }
+          {
+            name = "winx";
+            packageId = "winx";
+            target = { target, features }: (target."windows" or false);
+          }
+        ];
+        features = {
+          "arbitrary" = [ "dep:arbitrary" ];
+        };
+      };
+      "cap-std" = rec {
+        crateName = "cap-std";
+        version = "4.0.3";
+        edition = "2021";
+        sha256 = "1f4idhxrdhyipha795w6fz4sc583q3nc4yl0fvicz8ng8bi7iv61";
+        libName = "cap_std";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+          "Jakub Konka <kubkon@jakubkonka.com>"
+        ];
+        dependencies = [
+          {
+            name = "cap-primitives";
+            packageId = "cap-primitives";
+          }
+          {
+            name = "io-extras";
+            packageId = "io-extras";
+          }
+          {
+            name = "io-lifetimes";
+            packageId = "io-lifetimes 3.0.2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (!(target."windows" or false));
+            features = [ "fs" ];
+          }
+        ];
+        features = {
+          "arf-strings" = [ "dep:arf-strings" ];
+          "arf_strings" = [ "fs_utf8" "arf-strings" ];
+          "camino" = [ "dep:camino" ];
+          "fs_utf8" = [ "camino" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
       "cargo-platform" = rec {
         crateName = "cargo-platform";
         version = "0.3.3";
@@ -3773,6 +3926,26 @@ rec {
         ];
 
       };
+      "commonty-accounts-guests" = rec {
+        crateName = "commonty-accounts-guests";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/guests; };
+        libName = "commonty_accounts_guests";
+        dependencies = [
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-accounts-keys" = rec {
         crateName = "commonty-accounts-keys";
         version = "0.1.0";
@@ -4069,7 +4242,7 @@ rec {
       };
       "commonty-app" = rec {
         crateName = "commonty-app";
-        version = "0.9.0";
+        version = "0.10.0";
         edition = "2021";
         crateBin = [
           {
@@ -4154,6 +4327,10 @@ rec {
           {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-render";
+            packageId = "commonty-photos-render";
           }
           {
             name = "commonty-photos-store";
@@ -4880,6 +5057,26 @@ rec {
         ];
 
       };
+      "commonty-compute-core" = rec {
+        crateName = "commonty-compute-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/compute/core; };
+        libName = "commonty_compute_core";
+        dependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-control-agent" = rec {
         crateName = "commonty-control-agent";
         version = "0.1.0";
@@ -5080,6 +5277,89 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-games-mods" = rec {
+        crateName = "commonty-games-mods";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/games/mods; };
+        libName = "commonty_games_mods";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-games-runner" = rec {
+        crateName = "commonty-games-runner";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-game-runner";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/games/runner; };
+        libName = "commonty_games_runner";
+        dependencies = [
+          {
+            name = "cap-std";
+            packageId = "cap-std";
+          }
+          {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            usesDefaultFeatures = false;
+            features = [ "deflate" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
@@ -5555,6 +5835,12 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" "rustls-tls-webpki-roots" ];
           }
           {
             name = "ureq";
@@ -9331,7 +9617,7 @@ rec {
           "zlib-ng-compat" = [ "zlib" "libz-sys/zlib-ng" "dep:crc32fast" ];
           "zlib-rs" = [ "any_zlib" "dep:zlib-rs" ];
         };
-        resolvedDefaultFeatures = [ "any_impl" "default" "miniz_oxide" "runtime_detection" "rust_backend" ];
+        resolvedDefaultFeatures = [ "any_impl" "any_zlib" "default" "miniz_oxide" "runtime_detection" "rust_backend" "zlib-rs" ];
       };
       "fnv" = rec {
         crateName = "fnv";
@@ -9446,6 +9732,36 @@ rec {
           "std" = [ "alloc" "percent-encoding/std" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "std" ];
+      };
+      "fs-set-times" = rec {
+        crateName = "fs-set-times";
+        version = "0.20.4";
+        edition = "2021";
+        sha256 = "01zfaq96jfkqpi6xix7rz8k7raq4fkzhkysaa4szfic8wn24dbvz";
+        libName = "fs_set_times";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        dependencies = [
+          {
+            name = "io-lifetimes";
+            packageId = "io-lifetimes 2.0.4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (!(target."windows" or false));
+            features = [ "fs" "time" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Storage_FileSystem" ];
+          }
+        ];
+
       };
       "fs2" = rec {
         crateName = "fs2";
@@ -15731,6 +16047,85 @@ rec {
         };
         resolvedDefaultFeatures = [ "block-padding" ];
       };
+      "io-extras" = rec {
+        crateName = "io-extras";
+        version = "0.19.1";
+        edition = "2021";
+        sha256 = "09ny07ca6q57kdyrii76hd7j0vs75j3r7rcb1iz4sdf8582n4hqp";
+        libName = "io_extras";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        dependencies = [
+          {
+            name = "io-lifetimes";
+            packageId = "io-lifetimes 3.0.2";
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Networking_WinSock" "Win32_System_Console" ];
+          }
+        ];
+        features = {
+          "async-std" = [ "dep:async-std" ];
+          "mio" = [ "dep:mio" ];
+          "os_pipe" = [ "dep:os_pipe" ];
+          "socket2" = [ "dep:socket2" ];
+          "tokio" = [ "dep:tokio" ];
+          "use_async_std" = [ "async-std" ];
+          "use_mio_net" = [ "mio" "mio/net" ];
+          "use_mio_os_ext" = [ "mio" "mio/os-ext" ];
+          "use_os_pipe" = [ "os_pipe" ];
+          "use_socket2" = [ "socket2" ];
+          "use_tokio" = [ "tokio" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
+      "io-lifetimes 2.0.4" = rec {
+        crateName = "io-lifetimes";
+        version = "2.0.4";
+        edition = "2021";
+        sha256 = "10s9fyfksnzn056c7zj75y1v43gqvly26j9nrm79drrv9nsjyhq6";
+        libName = "io_lifetimes";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        features = {
+          "async-std" = [ "dep:async-std" ];
+          "close" = [ "libc" "hermit-abi" "windows-sys" ];
+          "hermit-abi" = [ "dep:hermit-abi" ];
+          "libc" = [ "dep:libc" ];
+          "mio" = [ "dep:mio" ];
+          "os_pipe" = [ "dep:os_pipe" ];
+          "socket2" = [ "dep:socket2" ];
+          "tokio" = [ "dep:tokio" ];
+          "windows-sys" = [ "dep:windows-sys" ];
+        };
+      };
+      "io-lifetimes 3.0.2" = rec {
+        crateName = "io-lifetimes";
+        version = "3.0.2";
+        edition = "2021";
+        sha256 = "1084ldm4ky1zn4y4r4qf7a7br94ln7piwd93dkqc1djzmbg5d0dj";
+        libName = "io_lifetimes";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        features = {
+          "async-std" = [ "dep:async-std" ];
+          "close" = [ "libc" "hermit-abi" "windows-sys" ];
+          "hermit-abi" = [ "dep:hermit-abi" ];
+          "libc" = [ "dep:libc" ];
+          "mio" = [ "dep:mio" ];
+          "os_pipe" = [ "dep:os_pipe" ];
+          "socket2" = [ "dep:socket2" ];
+          "tokio" = [ "dep:tokio" ];
+          "windows-sys" = [ "dep:windows-sys" ];
+        };
+        resolvedDefaultFeatures = [ "default" ];
+      };
       "ipnet" = rec {
         crateName = "ipnet";
         version = "2.12.3";
@@ -17783,6 +18178,22 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "default" ];
+      };
+      "maybe-owned" = rec {
+        crateName = "maybe-owned";
+        version = "0.3.4";
+        edition = "2015";
+        sha256 = "1d3sqiv59i06k73x6p7mf294zgdfb2qkky127ipfnjj9mr9wgb2g";
+        libName = "maybe_owned";
+        authors = [
+          "Philipp korber <philippkorber@gmail.com>"
+          "darkstalker <slayerbeast@gmail.com>"
+          "daboross <daboross@daboross.net>"
+          "Zac Burns (That3Percent) <that3percent@gmail.com>"
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+        };
       };
       "mbox" = rec {
         crateName = "mbox";
@@ -24848,7 +25259,42 @@ rec {
           "thread" = [ "linux-raw-sys/prctl" ];
           "use-libc" = [ "libc_errno" "libc" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "event" "fs" "net" "pipe" "process" "std" "time" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "event" "fs" "net" "pipe" "process" "std" "termios" "time" ];
+      };
+      "rustix-linux-procfs" = rec {
+        crateName = "rustix-linux-procfs";
+        version = "0.1.1";
+        edition = "2021";
+        sha256 = "0mi0w4zgw263gaf2ss5a2qg38hcqvh979wjqqzrc85max7vlpj1g";
+        libName = "rustix_linux_procfs";
+        authors = [
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        dependencies = [
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "fs" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustix";
+            packageId = "rustix";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+        ];
+        features = {
+          "default" = [ "std" ];
+          "std" = [ "rustix/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "rustls" = rec {
         crateName = "rustls";
@@ -34521,7 +34967,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Threading" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Shell" "default" ];
+        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_IO" "Win32_System_Ioctl" "Win32_System_LibraryLoader" "Win32_System_Performance" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Shell" "default" ];
       };
       "windows-sys 0.45.0" = rec {
         crateName = "windows-sys";
@@ -35318,7 +35764,7 @@ rec {
           "Win32_Web" = [ "Win32" ];
           "Win32_Web_InternetExplorer" = [ "Win32_Web" ];
         };
-        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" "default" ];
+        resolvedDefaultFeatures = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_IO" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" "default" ];
       };
       "windows-targets 0.42.2" = rec {
         crateName = "windows-targets";
@@ -35675,6 +36121,29 @@ rec {
           "serde" = [ "dep:serde" ];
           "serialization-serde" = [ "transactions" "serde" ];
         };
+      };
+      "winx" = rec {
+        crateName = "winx";
+        version = "0.36.5";
+        edition = "2021";
+        sha256 = "0x57bd8fdm1f2j7yrbqbdzrj8b60b7wyvjj1jpwhqsgh3gi43qhq";
+        authors = [
+          "Jakub Konka <kubkon@jakubkonka.com>"
+          "Dan Gohman <dev@sunfishcode.online>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_Storage_FileSystem" "Win32_System_IO" "Win32_System_Ioctl" "Win32_System_LibraryLoader" "Win32_System_Performance" "Win32_System_SystemServices" ];
+          }
+        ];
+
       };
       "wit-bindgen" = rec {
         crateName = "wit-bindgen";
@@ -37043,6 +37512,12 @@ rec {
             packageId = "crc32fast";
           }
           {
+            name = "flate2";
+            packageId = "flate2";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.4.3";
             usesDefaultFeatures = false;
@@ -37091,6 +37566,11 @@ rec {
             packageId = "zeroize";
             features = [ "derive" ];
           }
+          {
+            name = "zopfli";
+            packageId = "zopfli";
+            optional = true;
+          }
         ];
         devDependencies = [
           {
@@ -37131,6 +37611,7 @@ rec {
           "zstd" = [ "dep:zstd" ];
           "zstd-rs" = [ "zstd" "zstd/rust-backend" ];
         };
+        resolvedDefaultFeatures = [ "_deflate-any" "deflate" "deflate-flate2" "deflate-flate2-zlib-rs" "deflate-zopfli" ];
       };
       "zlib-rs" = rec {
         crateName = "zlib-rs";
@@ -37160,6 +37641,44 @@ rec {
         features = {
           "no-panic" = [ "dep:no-panic" ];
         };
+      };
+      "zopfli" = rec {
+        crateName = "zopfli";
+        version = "0.8.4";
+        edition = "2021";
+        crateBin = [];
+        sha256 = "04gv076p88smppwcarzs0wjbbfq55ghsbi0573cq716261fzrxxa";
+        dependencies = [
+          {
+            name = "bumpalo";
+            packageId = "bumpalo";
+          }
+          {
+            name = "crc32fast";
+            packageId = "crc32fast";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "log";
+            packageId = "log";
+            optional = true;
+          }
+          {
+            name = "simd-adler32";
+            packageId = "simd-adler32";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "gzip" "std" "zlib" ];
+          "gzip" = [ "dep:crc32fast" ];
+          "nightly" = [ "crc32fast?/nightly" ];
+          "std" = [ "crc32fast?/std" "dep:log" "simd-adler32?/std" ];
+          "zlib" = [ "dep:simd-adler32" ];
+        };
+        resolvedDefaultFeatures = [ "default" "gzip" "std" "zlib" ];
       };
       "zstd" = rec {
         crateName = "zstd";

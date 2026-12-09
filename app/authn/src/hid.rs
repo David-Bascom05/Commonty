@@ -36,13 +36,14 @@ fn device() -> Result<FidoKeyHid, String> {
 
 fn evaluate(
     dev: &FidoKeyHid,
+    rp: &str,
     credential: Option<&[u8]>,
     salt: &[u8; 32],
     pin: Option<&str>,
 ) -> Result<Unlocked, String> {
     let c = challenge()?;
     let ext = [AssertionExtension::HmacSecret(Some(prf_salt(salt)))];
-    let mut b = GetAssertionArgsBuilder::new(RP_ID, &c).extensions(&ext);
+    let mut b = GetAssertionArgsBuilder::new(rp, &c).extensions(&ext);
     if let Some(id) = credential {
         b = b.credential_id(id);
     }
@@ -115,10 +116,10 @@ impl Authenticator for Hid {
         }
         let id = made.credential_descriptor.id;
         // a second touch: the output for this credential
-        evaluate(&dev, Some(&id), salt, pin)
+        evaluate(&dev, RP_ID, Some(&id), salt, pin)
     }
 
-    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
-        evaluate(&device()?, None, salt, pin)
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        evaluate(&device()?, rp, None, salt, pin)
     }
 }

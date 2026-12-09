@@ -476,6 +476,25 @@ Decided 2026-12-07 (David):
 - Caches written on other people's boxes: whether jobs on the owner's
   hardware, with secrets, use them.
 
+## Pull request checks of this repository
+
+Decided 2026-12-09. `app.yml` and `proofs.yml` start on every pull request
+and merge. Their `changes` job (`.github/changes.py`) says which jobs the
+change needs, and their `required` job is the one result per workflow: it
+passes when every job passed or was skipped. A newer push to a pull request
+cancels its older run; merges to main, tags and dispatches are never
+cancelled. Rust and Lean caches are written by main's runs only and read by
+every run.
+
+The agents share one GitHub API limit (5,000 calls an hour). To wait for a
+pull request, ask for both `required` results in one call, at most every
+five minutes:
+
+```
+gh api repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?check_name=required \
+  --jq '.check_runs[] | [.status, .conclusion] | @tsv'
+```
+
 ## VM tests of this repository
 
 Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in

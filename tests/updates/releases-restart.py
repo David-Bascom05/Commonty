@@ -39,13 +39,17 @@ with subtest("unhealthy after the restart: tried twice, then the one before"):
     stays_on_restart()
     assert n in state()["failed"], state()
 
-for name in ["never-boots", "no-unlock"]:
+for name in ["never-boots", "no-unlock", "hangs-early"]:
     with subtest(f"{name}: the box comes back by itself, and gives it one more chance"):
         n = publish(name)
         restart_into_release()
         settled()
         stays_on_restart()
         assert n not in state()["failed"], state()
+        if name == "hangs-early":
+            # the early boot armed the watchdog, which restarted it; the boot
+            # after says so
+            box.succeed("grep -qE '^(watchdog|crashed) ' /var/lib/commonty/watchdog/last")
         restart_into_release()
         settled()
         stays_on_restart()

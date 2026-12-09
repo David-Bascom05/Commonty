@@ -1,7 +1,8 @@
 // The alerts service on an ordinary machine, for tests: the same worker.js.
 // Mail is appended to MAILBOX, one message a line.
 //
-// From the environment: ADMIN_KEYS, OWNERS, FROM, PORT, MAILBOX, SILENCE, WEEK.
+// From the environment: ADMIN_KEYS, OWNERS, FROM, PORT, MAILBOX, SILENCE, WEEK,
+// WAVE, ASK.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { local } from './local.mjs';

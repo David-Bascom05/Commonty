@@ -3,8 +3,10 @@
 "use strict";
 
 import { el, icon } from "../kit/dom.js";
-import { invoke, status, go, when, fail } from "../app.js";
+import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder } from "../apps.js";
+import { arrange } from "./arrange.js";
 
 function greeting() {
   const h = new Date().getHours();
@@ -22,14 +24,27 @@ export const home = {
     const query = el("input", { type: "search", ariaLabel: words, placeholder: words, autocomplete: "off", autofocus: true,
       onkeydown: (e) => { if (e.key === "Enter" && query.value.trim()) go("search", { query: query.value.trim() }); } });
     const count = el("span", { className: "count", hidden: true });
-    const app = (name, label, tile, to, ...extra) =>
-      el("button", { type: "button", className: "app", onclick: () => go(to) },
+    const app = (key, name, label, tile, to, ...extra) => {
+      const b = el("button", { type: "button", className: "app", onclick: () => go(to), ariaKeyShortcuts: "Alt+ArrowLeft Alt+ArrowRight" },
         el("span", { className: `tile ${tile}` }, icon(name), ...extra), el("span", { text: label }));
+      b.dataset.key = key;
+      b.dataset.name = label;
+      return b;
+    };
+    // the apps turned on (Settings, Apps) that this space has: Mail and
+    // Photos are the person's own, Files and Git a space's services
+    const own = ["mail", "photos"];
+    const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
+      && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key))));
     const apps = el("div", { className: "apps" },
-      status.account && !org ? app("mail", "Mail", "", "mail", count) : null,
-      hasService("files") ? app("folder", "Files", "files", "files") : null,
-      hasService("git") ? app("branch", "Git", "git", "git") : null);
-    if (status.account && !org) {
+      ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
+    // arranged by hand: the apps not shown here keep their places
+    arrange(apps, (keys) => {
+      let i = 0;
+      const all = inHomeOrder(catalog).map((a) => a.key);
+      setHomeOrder(all.map((k) => (keys.includes(k) ? keys[i++] : k))).catch(fail);
+    });
+    if (shown.some((a) => a.key === "mail")) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
         .catch(() => {});
@@ -68,6 +83,8 @@ export const search = {
     const page = (...parts) => el("div", { className: "results" }, el("h1", { text: `Results for “${q}”` }), filter, ...parts);
     const selected = spaces.length ? spaces.filter((s) => only === "all" || (s.id ?? "") === only)
       : [{ id: null, title: status.username, sections: ["mail", "files", "git"] }];
+    // an app turned off is not searched (Settings, Apps)
+    const looks = (space, key) => space.sections.includes(key) && appOn(key);
     const sections = new Map();
     const results = page();
     const list = (service) => {
@@ -83,7 +100,7 @@ export const search = {
         spaces.length > 1 ? el("c-badge", { text: space.title, tone: "grey", className: "space-of" }) : null), el("span", { className: "at", text: at }));
     const show = (service, rows) => { if (rows.length) list(service).append(...rows); };
     const jobs = [];
-    if (selected.some((s) => !s.id) && status.account) {
+    if (selected.some((s) => !s.id) && status.account && appOn("mail")) {
       list("Mail");
       jobs.push(invoke("mail", { action: { do: "list", filter: { text: q } } }).then((l) => {
         show("Mail", l.entries.slice(0, 50).map((m) => hit(own ?? selected[0], "mail", m.subject || "(no subject)",
@@ -93,7 +110,7 @@ export const search = {
       }));
     }
     for (const space of selected) {
-      if (space.sections.includes("files")) {
+      if (looks(space, "files")) {
         list("Files");
         jobs.push(invoke("list_things", { space: space.id ?? "" }).then((things) => {
           const found = things.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
@@ -105,7 +122,7 @@ export const search = {
           }));
         }));
       }
-      if (space.sections.includes("git")) {
+      if (looks(space, "git")) {
         if (only !== "all") list("Git");
         jobs.push(invoke("git", { space: space.id ?? "", action: { do: "search", q } }).then((answer) => {
           show("Git", (answer.hits ?? []).slice(0, 50).map((r) => hit(space, "git", r.name, r.description, when(r.updated), async () => {

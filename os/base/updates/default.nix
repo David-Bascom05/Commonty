@@ -53,7 +53,7 @@ let
       ++ lib.optional (cfg.window != null) "--window=${cfg.window}"
       # never restart into disks that could not be opened again
       ++ lib.optional config.commonty.unlock.enable "--before-restart=systemctl start commonty-enrol.service"
-      # the boxes before this one in a release's order, as the alerts service has them
+      # whether this box's wave of a release has started, as the alerts service has it
       # one user of the TPM at a time (os/base/alerts)
       ++ lib.optional (
         fleet.alertsUrl != null && config.commonty.unlock.enable
@@ -136,9 +136,8 @@ in
     boot.lanzaboote.bootCounting.initialTries = 2;
 
     # an early boot that fails restarts, and so uses up a try, instead of
-    # sitting at a dead prompt
-    boot.kernelParams = [ "panic=30" ];
-    boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = "60s";
+    # sitting at a dead prompt (and one that crashes or hangs:
+    # os/base/system/watchdog.nix)
     boot.initrd.systemd.services.commonty-initrd-failed = {
       description = "Restart after a failed early boot";
       wantedBy = [ "emergency.target" ];

@@ -1113,3 +1113,94 @@ test('a table without its issue time allows reading only', async () => {
   assert.match(inbound.rejected, /not accepting/);
   assert.ok(t.issued);
 });
+
+// ---- the budget (docs/internal/cloudflare-budget.md)
+
+// what the runtime gives an accepted socket, enough to see what is sent
+class FakeSocket {
+  constructor() { this.sent = []; }
+  send(m) { this.sent.push(m); }
+  close() {}
+}
+async function watch(env, who, acct = ANN, { upgrade = true } = {}) {
+  globalThis.WebSocketPair = function WebSocketPair() { this[0] = new FakeSocket(); this[1] = new FakeSocket(); };
+  const OriginalResponse = globalThis.Response;
+  const message = JSON.stringify({ op: 'watch', account: acct, at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(16))) });
+  const signed = JSON.stringify({ key: who.pub, message, sig: hex(who.sign(encoder.encode(CONTEXT + message))) });
+  const headers = { 'x-commonty-signed': signed, ...(upgrade ? { upgrade: 'websocket' } : {}) };
+  // a 101 with a socket is the runtime's; node's Response takes neither
+  globalThis.Response = class extends OriginalResponse {
+    constructor(body, init = {}) {
+      super(body, init.status === 101 ? { status: 200 } : init);
+      if (init.status === 101) { this.upgraded = true; this.socket = init.webSocket; }
+    }
+  };
+  try {
+    const answer = await worker.fetch(new Request('https://mail/mail/watch', { headers }), env);
+    return answer;
+  } finally {
+    globalThis.Response = OriginalResponse;
+  }
+}
+
+test('a box watching its member\'s hold is told of new mail at once, and only a named fetcher may watch', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  assert.equal((await watch(env, annBox)).status, 403, 'not a fetcher yet');
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub] }))[0], 200);
+  assert.equal((await watch(env, annBox, ANN, { upgrade: false })).status, 426);
+  assert.equal((await watch(env, stranger)).status, 403);
+  assert.equal((await watch(env, annBox, BOB)).status, 403, 'another account\'s hold');
+  const answer = await watch(env, annBox);
+  assert.ok(answer.upgraded);
+  const hold = env.HOLD.get(ANN);
+  assert.equal(hold.sockets.length, 1);
+  // a reconnect replaces the box's socket, never adds one
+  assert.ok((await watch(env, annBox)).upgraded);
+  assert.equal(hold.sockets.length, 1);
+  const socket = hold.sockets[0].ws;
+  await worker.email(incoming('ann@commonty.org', bytes(100)), env);
+  assert.deepEqual(socket.sent, ['mail']);
+  // bob's mail wakes no one watching ann's
+  await worker.email(incoming('bob@commonty.org', bytes(100)), env);
+  assert.deepEqual(socket.sent, ['mail']);
+});
+
+test('a hold request asks the directory once a window, not once a request', async () => {
+  const { env } = service({ ACCOUNT_KEPT: '30' });
+  await publish(env, ANN_AND_BOB());
+  const dir = env.DIRECTORY.get('directory');
+  const asked = [];
+  const fetch = dir.fetch.bind(dir);
+  dir.fetch = (url, init) => { if (String(url instanceof Request ? url.url : url).includes('/internal/account')) asked.push(url); return fetch(url, init); };
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub] }))[0], 200);
+  for (let i = 0; i < 10; i += 1) assert.equal((await call(env, annBox, 'list', { account: ANN }))[0], 200);
+  assert.equal(asked.length, 1);
+});
+
+test('a fetcher no longer named, a purged account, or a socket a day old gets no wake', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub, annBox2.pub] }))[0], 200);
+  assert.ok((await watch(env, annBox)).upgraded);
+  assert.ok((await watch(env, annBox2)).upgraded);
+  const hold = env.HOLD.get(ANN);
+  const [one, two] = hold.sockets.map((x) => x.ws);
+  // the member names only the second box now: the first's socket closes
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox2.pub] }))[0], 200);
+  assert.ok(one.closed);
+  await worker.email(incoming('ann@commonty.org', bytes(100)), env);
+  assert.deepEqual(one.sent, []);
+  assert.deepEqual(two.sent, ['mail']);
+  // a day on, the socket is closed instead of woken: its box signs again
+  later(24 * 60 * 60 + 1);
+  await publish(env, ANN_AND_BOB(2));
+  await worker.email(incoming('ann@commonty.org', bytes(100)), env);
+  assert.deepEqual(two.sent, ['mail']);
+  assert.ok(two.closed);
+  // purged: every socket goes
+  assert.ok((await watch(env, annBox2)).upgraded);
+  const three = hold.sockets[0].ws;
+  await hold.fetch('https://mail/internal/policy', { method: 'POST', headers: { 'x-account': JSON.stringify({ id: ANN }) } });
+  assert.ok(three.closed);
+});

@@ -29,7 +29,7 @@
 // (seconds a slot written once, and one written since, is kept unwritten),
 // USERS (the users Worker, a service binding; USERS_URL on an ordinary
 // machine), NAMES_KEY (hex: the users Worker's names key), REMOVED_EVERY and
-// REMOVED_GRACE and POLICY_EVERY (seconds, for tests).
+// REMOVED_GRACE, POLICY_EVERY and ROOTS_EVERY (seconds, for tests).
 //
 // Members an admin removed (docs/design/storage.md, Removing a member): the
 // users Worker's table of their storage keys, signed with its names key as
@@ -75,11 +75,11 @@ export const ROOTS_CONTEXT = 'commonty users roots v1\n';
 export const POLICY_CONTEXT = 'commonty users storage policy v1\n';
 // an answer of the users Worker's roots is good this long for a match; a
 // mismatch asks again after ROOTS_RETRY (storage/net/src/removed.rs, RootGate)
-const ROOTS_EVERY = 10;
+const ROOTS_EVERY = 60;
 const ROOTS_RETRY = 2;
 // how often the users Worker's signed ban table is read again; how old a
 // table may be for an upload, and for a download (users Worker out of reach)
-const POLICY_EVERY = 30;
+const POLICY_EVERY = 120;
 const POLICY_FRESH = 300;
 const POLICY_STALE_READ = 24 * 60 * 60;
 const REMOVED_EVERY = 5 * 60;
@@ -1173,13 +1173,12 @@ export class Storage {
     } catch { return false; }
   }
   async relayPolicy({ from, op, name }) {
-    const match = typeof name === 'string' && /^o\/([0-9a-f]{64})\/(.*)$/.exec(name);
+    const scope = relayScope(op, name);
     // Shared namespaces verify way/ACL and the fresh account policy at their
     // content-head authority and box edge, rather than guessing a person
     // from an organisation/access-record identifier here.
-    if (!match) return true;
-    const [, owner, path] = match;
-    const credential = (path === 'account' || path === 'account-head') && op !== OP.delete;
+    if (!scope) return true;
+    const { owner, credential } = scope;
     // These exact paths carry only the independently checked account chain;
     // every export/purge policy preserves safe credential maintenance. Do
     // not turn policy-service downtime into permission to upload other data.
@@ -1211,7 +1210,7 @@ export class Storage {
     if (!usable) return [];
     const t = now();
     const failed = this.rootsFailed !== undefined && t < this.rootsFailed + ROOTS_RETRY;
-    const known = this.rootsTable !== undefined && t < this.rootsAt + ROOTS_EVERY;
+    const known = this.rootsTable !== undefined && t < this.rootsAt + Number(this.env.ROOTS_EVERY ?? ROOTS_EVERY);
     const asked = want !== undefined && this.rootsTable !== undefined && this.rootsTable[want] === undefined
       && t >= this.rootsAt + ROOTS_RETRY;
     this.membersSince ??= t;
@@ -1437,7 +1436,7 @@ export class Storage {
     if (this.rootsFailed !== undefined && t < this.rootsFailed + ROOTS_RETRY) return null;
     if (this.rootsTable) {
       const yes = says(this.rootsTable);
-      if (t < this.rootsAt + (yes ? ROOTS_EVERY : ROOTS_RETRY)) return yes;
+      if (t < this.rootsAt + (yes ? Number(this.env.ROOTS_EVERY ?? ROOTS_EVERY) : ROOTS_RETRY)) return yes;
     }
     if (!(await this.readRoots(t))) return null;
     return says(this.rootsTable);
@@ -2243,6 +2242,50 @@ export async function connecting(url, env) {
   }
 }
 
+// What a relay decision depends on, besides the sender and the operation:
+// the owner a name is under and whether it is the account chain's own path.
+// Null for a name under no owner. The one parse both the fleet object's
+// decision and the Worker's kept decisions use.
+export function relayScope(op, name) {
+  const match = typeof name === 'string' && /^o\/([0-9a-f]{64})\/([\s\S]*)$/.exec(name);
+  if (!match) return null;
+  const [, owner, path] = match;
+  return { owner, credential: (path === 'account' || path === 'account-head') && op !== OP.delete };
+}
+
+// The fleet object's word on a relay request (its ban table), kept a little
+// while per isolate (POLICY_EVERY, as the object rereads the table) so each
+// relay frame costs one Durable Object request, the box's own, not two
+// (docs/internal/cloudflare-budget.md). A ban reaches the relay at most
+// POLICY_EVERY (120 s) later; the box itself checks the users log on every
+// request it serves.
+export const POLICY_KEPT = 30;
+const MOST_POLICIES = 1024;
+const policyCaches = new WeakMap();
+async function policyFor(env, from, op, name) {
+  const kept = policyCaches.get(env) ?? new Map();
+  policyCaches.set(env, kept);
+  // what the decision depends on (Storage.relayPolicy, relayScope): the
+  // sender, the operation, the owner and whether it is the chain's own path;
+  // a name under no owner is its own entry
+  const scope = relayScope(op, name);
+  const key = JSON.stringify(scope ? [from, op, scope.owner, scope.credential] : [from, op, 'name', String(name)]);
+  const t = Date.now();
+  const hit = kept.get(key);
+  if (hit && t - hit.at < Number(env.POLICY_EVERY ?? POLICY_KEPT) * 1000) return hit.allowed;
+  const policy = await object(env.STORAGE, 'fleet').fetch('https://storage/internal/policy', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, op, name }),
+  });
+  const allowed = policy.status === 200 && (await policy.json()).allowed === true;
+  // only a yes is kept: a refusal is asked again each time, and a ban turns a
+  // kept yes into a no within POLICY_EVERY
+  if (allowed) {
+    if (kept.size >= MOST_POLICIES) kept.clear();
+    kept.set(key, { at: t, allowed });
+  }
+  return allowed;
+}
+
 // whoever sends through the relay signs for a box of the fleet: the owner or
 // one of its devices, another box, or this service
 export async function sending(box, frame, env) {
@@ -2253,10 +2296,7 @@ export async function sending(box, frame, env) {
     const allowed = from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from)
       || Object.hasOwn(await fleetBoxes(env, from), from);
     if (to !== box || !allowed || Math.abs(now() - time) > SKEW) return false;
-    const policy = await object(env.STORAGE, 'fleet').fetch('https://storage/internal/policy', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, op, name }),
-    });
-    return policy.status === 200 && (await policy.json()).allowed === true;
+    return await policyFor(env, from, op, name);
   } catch {
     return false;
   }

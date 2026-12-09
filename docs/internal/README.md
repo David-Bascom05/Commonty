@@ -12,7 +12,8 @@ Code, tests and OS use the same areas.
     `proofs/code/`), `store` and `net`.
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
-    `proofs/model/Accounts`) and `worker` (the users Worker, a Durable Object
+    `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
+    `proofs/model/Accounts/Guests.lean`) and `worker` (the users Worker, a Durable Object
     in Rust; `accounts/worker.nix` builds its wasm, `nix build .#accounts-worker`).
   - `mail/`: three crates: `core` (pure: addresses, aliases, the directory,
     pieces in order, the hold; proved in `proofs/code/` and modelled in
@@ -33,7 +34,9 @@ Code, tests and OS use the same areas.
     RCON, the game's commands), and the app's `app/web/screens/games/`
     `library.json` and covers; run by hand, the result committed. `core`:
     the pure rules (the catalogue's checks, the settings form, who may do
-    what, chipping in, auto-stop).
+    what, chipping in, auto-stop). `mods`: Modrinth and Thunderstore,
+    read and fetched. `runner`: `commonty-game-runner`, what
+    runs inside a game server's VM; `guest.nix` is that VM's image.
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -109,7 +112,9 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `git`              | Git: the rules' property tests, stock git end to end, the box serving signed tips |
 | `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
-| `games`            | Game servers' rules: the catalogue, settings, access, chip in |
+| `games`            | Game servers' rules, and the runner's unit tests |
+| `games-guest`      | A game server's VM image evaluates            |
+| `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
@@ -120,4 +125,4 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [home3's watchdog](home3-watchdog.md)

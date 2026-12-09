@@ -24,3 +24,18 @@ test("nothing else", async () => {
   }
   assert.equal((await fetchOf(PATH, "POST")).status, 405);
 });
+
+test("the passkeys' host is its own, and the deploy routes it", () => {
+  const lib = readFileSync(new URL("../../app/authn/src/lib.rs", import.meta.url), "utf8");
+  const rp = lib.match(/^pub const RP_ID: &str = "(.*)";$/m)[1];
+  assert.notEqual(rp, "commonty.org", "a member's site under commonty.org could ask for the whole domain's passkeys");
+  assert.ok(rp.endsWith(".commonty.org"));
+  assert.ok(!rp.includes("--"), "never a name sites are given");
+  const deploy = readFileSync(new URL("./deploy.sh", import.meta.url), "utf8");
+  assert.match(deploy, /RP_ID/);
+});
+
+test("served at any host it is routed for", async () => {
+  const r = await worker.fetch(new Request(`https://id.commonty.org${PATH}`));
+  assert.equal(r.status, 200);
+});

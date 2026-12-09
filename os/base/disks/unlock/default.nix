@@ -70,13 +70,13 @@ in
     };
     giveUp = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 1800;
-      description = "Seconds a release still on trial waits to unlock before it restarts.";
+      default = 600;
+      description = "Seconds a release still on trial waits to unlock before it restarts: two tries, then the release before it.";
     };
     wait = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30;
-      description = "Seconds between asks at boot, during which a key can be typed.";
+      description = "Seconds between asks at boot, during which a key can be typed. Doubles, up to five minutes, while the unlock service cannot be reached or the TPM fails.";
     };
   };
 
@@ -171,7 +171,9 @@ in
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnActiveSec = "1min";
-        OnUnitActiveSec = "10min";
+        # each check-in is a Worker request and three KV reads
+        # (docs/internal/cloudflare-budget.md); where the box is changes rarely
+        OnUnitActiveSec = "60min";
       };
     };
   };

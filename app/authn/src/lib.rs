@@ -24,7 +24,15 @@ mod hid;
 #[cfg(windows)]
 mod windows;
 
-pub const RP_ID: &str = "commonty.org";
+/// Passkeys and security keys belong to id.commonty.org, a host of
+/// its own: a page on any other commonty.org name (a member's site) cannot
+/// ask for them, so it cannot get their PRF output (docs/design/compute.md,
+/// before hosting)
+pub const RP_ID: &str = "id.commonty.org";
+/// Where keys made before the move belong. Signing in tries it only after
+/// RP_ID finds nothing, then makes the key again at RP_ID and removes the
+/// old way (account.rs, `remake`). Taken out before sites go live
+pub const LEGACY_RP_ID: &str = "commonty.org";
 pub const RP_NAME: &str = "Commonty";
 
 pub struct Unlocked {
@@ -57,7 +65,11 @@ pub trait Authenticator: Send + Sync {
         pin: Option<&str>,
     ) -> Result<Unlocked, String>;
     /// evaluate any discoverable credential for RP_ID with `salt`
-    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String>;
+    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.unlock_at(RP_ID, salt, pin)
+    }
+    /// the same at `rp`: RP_ID, or LEGACY_RP_ID while keys move
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String>;
 }
 
 /// The salt a key's hmac-secret is given for the PRF input `salt` (WebAuthn
@@ -140,7 +152,7 @@ pub struct Fake {
 
 #[derive(Default)]
 struct FakeState {
-    credentials: Vec<(Vec<u8>, Vec<u8>)>,
+    credentials: Vec<(Vec<u8>, Vec<u8>, String)>,
     plugged: bool,
     pin: Option<String>,
     builtin_uv: bool,
@@ -174,6 +186,25 @@ impl Fake {
     pub fn dropping_uv_flag(self) -> Fake {
         self.lock().drop_uv_flag = true;
         self
+    }
+
+    /// a credential made before the move, at LEGACY_RP_ID
+    pub fn with_legacy(self, user: &[u8]) -> Fake {
+        let id = challenge().expect("randomness").to_vec();
+        self.lock().credentials.push((id, user.to_vec(), LEGACY_RP_ID.to_string()));
+        self
+    }
+
+    /// every credential on it as if made before the move, at LEGACY_RP_ID
+    pub fn age_to_legacy(&self) {
+        for c in self.lock().credentials.iter_mut() {
+            c.2 = LEGACY_RP_ID.to_string();
+        }
+    }
+
+    /// the relying parties this key holds credentials for, oldest first
+    pub fn rps(&self) -> Vec<String> {
+        self.lock().credentials.iter().map(|c| c.2.clone()).collect()
     }
 
     pub fn unplug(&self) {
@@ -235,17 +266,17 @@ impl Authenticator for Fake {
         let credential = challenge()?.to_vec();
         let mut s = self.lock();
         // one discoverable credential per account on a key, as a real key keeps it
-        s.credentials.retain(|(_, u)| u != user);
-        s.credentials.push((credential.clone(), user.to_vec()));
+        s.credentials.retain(|(_, u, rp)| u != user || rp != RP_ID);
+        s.credentials.push((credential.clone(), user.to_vec(), RP_ID.to_string()));
         drop(s);
         let secret = self.output(&credential, salt);
         require_uv(&data, Unlocked { credential, secret })
     }
 
-    fn unlock(&self, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
         let data = self.ready(pin)?;
-        let credential = match self.lock().credentials.last() {
-            Some((c, _)) => c.clone(),
+        let credential = match self.lock().credentials.iter().rev().find(|c| c.2 == rp) {
+            Some((c, _, _)) => c.clone(),
             None => return Err("this key holds no Commonty sign-in".into()),
         };
         let secret = self.output(&credential, salt);
@@ -273,6 +304,20 @@ mod tests {
         k.unplug();
         assert!(!k.available());
         assert!(k.unlock(&[1; 32], None).is_err());
+    }
+
+    #[test]
+    fn keys_belong_to_their_own_host() {
+        // not a name a member's site could have, and not the whole domain
+        assert_eq!(RP_ID, "id.commonty.org");
+        assert_ne!(RP_ID, LEGACY_RP_ID);
+        let k = Fake::new("securityKey", [7; 32]).with_builtin_uv().with_legacy(b"a");
+        assert!(k.unlock(&[1; 32], None).is_err(), "nothing at the new host yet");
+        let old = k.unlock_at(LEGACY_RP_ID, &[1; 32], None).unwrap();
+        let new = k.enroll(b"a", "ann", &[1; 32], None).unwrap();
+        assert_ne!(old.credential, new.credential);
+        assert_eq!(k.unlock(&[1; 32], None).unwrap().credential, new.credential);
+        assert_eq!(k.rps(), [LEGACY_RP_ID, RP_ID]);
     }
 
     #[test]

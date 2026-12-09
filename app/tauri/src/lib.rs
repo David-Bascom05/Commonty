@@ -3,6 +3,7 @@
 mod account;
 mod agent;
 mod agenttest;
+mod apps;
 mod background;
 mod boxes;
 mod commands;
@@ -14,6 +15,7 @@ mod gitworld;
 mod mail;
 mod org;
 mod photos;
+mod photos_fit;
 mod ownership;
 mod shared;
 // the admin's command runs on Linux and Mac only
@@ -81,6 +83,7 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::photos,
+        commands::apps,
         commands::agent,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -97,11 +100,18 @@ fn handler() -> Handler {
 /// while it is, so these syncs run
 #[cfg(target_os = "android")]
 fn new_mail(_: &tauri::AppHandle, device: &Device) {
-    android::new_mail(|| device.take_in_mail());
+    // Mail turned off in Settings, Apps: taken in still, nothing said, and
+    // the push address taken back (docs/design/app.md, Apps)
+    let on = device.app_on("mail");
+    if on {
+        android::new_mail(|| device.take_in_mail());
+    } else if let Err(e) = device.take_in_mail() {
+        eprintln!("mail not taken in: {e}");
+    }
     // while the phone is locked the app is too: the mail service wakes the
     // phone through its push distributor instead, and the phone says "New mail"
     let vapid = signin::fleet_str("mailPushVapid");
-    let address = android::push_address(vapid.as_deref());
+    let address = if on { android::push_address(vapid.as_deref()) } else { None };
     if let Err(e) = device.leave_push_address(address) {
         eprintln!("push: address not left with the mail service: {e}");
     }
@@ -135,6 +145,9 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // (Android keeps it for the idle window while the phone is unlocked)
         #[cfg(all(mobile, not(target_os = "android")))]
         WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        // behind other windows, nothing reads storage on a timer
+        #[cfg(desktop)]
+        WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         _ => {}
     }
 }
@@ -167,9 +180,10 @@ pub fn run() {
             let path = request.uri().path().to_string();
             std::thread::spawn(move || {
                 let device = handle.state::<Device>();
-                let answer = match device.photo_bytes(&path) {
-                    Ok((bytes, keep)) => tauri::http::Response::builder()
-                        .header("content-type", "image/jpeg")
+                let found = if walk::on() { walk::photo(&path) } else { device.photo_bytes(&path) };
+                let answer = match found {
+                    Ok((bytes, kind, keep)) => tauri::http::Response::builder()
+                        .header("content-type", kind)
                         // a picture's address is a random id under this
                         // opening's token and never changes; hidden ones are
                         // never kept
@@ -248,22 +262,26 @@ pub fn run() {
                 std::thread::sleep(Duration::from_secs(15));
                 let device = handle.state::<Device>();
                 device.tick();
-                // a sync every few minutes, and at once on a new network
-                if device.sync_if_due(net::network_now()) {
+                // a sync every ten minutes or so while in front, and at
+                // once on a new network (core::sync)
+                let synced = device.sync_if_due(net::network_now());
+                if synced {
                     new_mail(&handle, &device);
                 }
-                // public CI jobs sent and collected, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && control::ci_due(device::now()) {
+                // public CI: pull requests looked at with that sync; jobs
+                // already queued or sent moved on, off this loop
+                if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {
                     let h = handle.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = h.state::<Device>().ci_tick() {
+                        if let Err(e) = h.state::<Device>().ci_tick(synced) {
                             eprintln!("public CI: {e}");
                         }
                         control::ci_done();
                     });
                 }
-                // the page told when a service stops or starts answering
-                if device.online.due(device::now()) {
+                // the page told when a service stops or starts answering,
+                // asked only while the window is in front
+                if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {
                         online::tell(&handle, offline);
                     }

@@ -470,6 +470,28 @@ impl Local {
         got
     }
 
+    // The list of the member's repositories as last drawn, kept on the
+    // device (`cards.json`): Git's home page draws from it at once, with no
+    // storage, no box and no network, and a fresh look rewrites it
+    pub fn kept_cards(&self) -> Option<Value> {
+        let b = std::fs::read(self.dir.join("cards.json")).ok()?;
+        let cards: Vec<Card> = serde_json::from_slice(&b).ok()?;
+        to_json(cards).ok()
+    }
+
+    fn keep_cards(&self, cards: &[Card]) {
+        if let Ok(b) = serde_json::to_vec(cards) {
+            let _ = std::fs::create_dir_all(&self.dir);
+            let _ = commonty_storage::boxes::atomic_write(&self.dir, "cards.json", &b, None);
+        }
+    }
+
+    // a repository made, renamed, deleted or changed here: the kept list is
+    // read again from the copies before it is drawn next
+    pub fn forget_cards(&self) {
+        let _ = std::fs::remove_file(self.dir.join("cards.json"));
+    }
+
     // The card and conflict branches as the copy last had them, without
     // asking storage; mirrored first only when this app has not yet
     pub fn known(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
@@ -671,6 +693,7 @@ impl Local {
                         Err(e) => eprintln!("git: repositories' records not all ordered yet: {e}"),
                     }
                 }
+                self.keep_cards(&cards);
                 to_json(cards)
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),

@@ -43,6 +43,24 @@ people's homes, so private things open only in code installed on the device.
   it, and a device the boxes say was dropped locks as at any sync. The
   window's calls that need the files wait for them meanwhile; its status
   never does.
+- Idle, the app leaves storage alone (2026-12-09: a 30-second loop on one
+  idle desktop, public CI's look at every pull request, listed and read
+  David's whole space on two boxes, about 23,000 Cloudflare requests a day).
+  It syncs every 10 to 15 minutes (a different wait each time), at once on a
+  new network, and never while locked or while its window is behind
+  others. Pull requests are looked at for CI jobs with that sync, not on
+  their own; jobs already queued or sent are moved on every 30 seconds,
+  asking nothing while there are none. A Git page looks at the boxes again
+  only when the person opens it with the window shown, at most every five
+  minutes a repository, never when it is drawn again for an answer that
+  changed. A test drives a day of the loop and
+  holds it to one storage read in any five minutes (core's sync.rs). A
+  sync moves no catalog when nothing changed: each device's catalog has a
+  mark beside it naming what it holds (`index/<device>.<change key>`), one
+  list reads the marks, and only a catalog whose mark moved is read; a
+  device's own is sent only when it changed, or an hour on (storage's
+  client.rs). Still to come: a box's hint over a socket, so a change shows
+  sooner.
 - It runs in the background and starts with the computer, quietly in the tray,
   each with a setting to turn it off. While locked it can still save and
   upload: new files are encrypted to the account's public key, which needs no
@@ -68,6 +86,41 @@ Decided 2026-12-05 (David).
   from its Organisations tab (accounts.md, Organisations).
 - Later: a view across spaces (notifications, recent activity), from the
   same menu.
+
+## Apps
+
+Decided 2026-12-08 (David): most people will not want every app.
+
+- Settings, Apps lists every app this build has (Mail, Files, Photos, Git,
+  and Games, Computers and Sites once they are built), each with its icon,
+  name, a line on what it is, and a switch. All are on to start with.
+- Off: the app leaves Home, search and its own screens (a link to one goes
+  Home), and its background work stops on the account's devices (Mail's
+  new-mail notifications and push address on phones; mail is still taken
+  in). Nothing is deleted: data, servers and sites are kept, and turning it
+  back on restores it as it was. The confirmation says exactly that, and
+  when something of the app is still running (a game server, a site) it
+  asks whether to stop it or leave it running.
+- The choice is the account's, not the device's: a file in the account's
+  own storage, sealed like any other, that every device syncs; each device
+  keeps a copy so Home draws at once, and the later choice per app wins
+  when two devices change it.
+- A choice's time is held to at most five minutes past the reading
+  device's clock, so a device whose clock runs fast cannot pin it.
+- Later: an organisation hides apps in its space for everyone in it, by
+  someone with Manage on everything there, kept in its signed record
+  (accounts.md, Organisations) beside its other settings.
+- Toggling is instant: Home is drawn from the choice at once and the app
+  saves it behind (the walk holds Home to 100 ms on a slow network).
+- Home's apps are arranged by hand (David, 2026-12-08): pressed and dragged
+  with a mouse or a pen, or held a moment with a finger first (so the page
+  still scrolls), the others sliding aside as it passes; from the keyboard,
+  Alt and an arrow key move the focused app one place (the arrows alone move
+  between apps), said aloud to screen readers. The order is the account's,
+  a second file beside the choices (`.commonty/home-order`), synced and
+  sealed the same way, the later order winning; apps turned off keep their
+  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  a drag to 50 ms).
 
 ## Getting it and updating
 
@@ -165,12 +218,14 @@ Built (`app/NOTES.md` has where it differs from this page):
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.
 
+- Settings, Apps: apps on and off for the account, on every device.
+
 Not yet:
 
 - Scanning a new device's QR code with the camera on computers: there the
   approving device types the code.
 - Security keys and passkeys on real hardware (stand-in key in the tests).
-  On Android, commonty.org names the app's APK key for passkeys
+  On Android, id.commonty.org names the app's APK key for passkeys
   (`/.well-known/assetlinks.json`, served by `workers/assetlinks`).
 - The download page on commonty.org.
 - Showing a box that is away.

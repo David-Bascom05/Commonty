@@ -6,21 +6,22 @@ name: app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
     tags: ["app-v*"]
   pull_request:
-    paths: ["app/**", "core/storage/**", "core/accounts/**", "core/mail/**", "core/git/**", "workers/mail/**", "core/cli/**", "Cargo.toml", "Cargo.lock", "fleet/fleet.json", ".github/workflows/app.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its older run; on main every merge
-# keeps its own run to the end (cancelling them left main without a finished
-# run for a day while merges landed one after another)
+# Every pull request and merge starts this workflow, and the changes job says
+# which jobs the change needs (.github/changes.py); "required" reports for the
+# whole run, so a skipped job still ends in a result.
+# A newer push to a pull request replaces its older run. Merges to main, tags
+# and dispatches each keep their own run to the end (cancelling main's left it
+# without a finished run for a day while merges landed one after another)
 concurrency:
-  group: app-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'pr' }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,7 +30,90 @@ env:
     libtss2-dev libssl-dev libudev-dev patchelf
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      app: ${{ steps.changes.outputs.app }}
+      android: ${{ steps.changes.outputs.android }}
+      tree: ${{ steps.proven.outputs.tree }}
+      test_proven: ${{ steps.proven.outputs.test_proven }}
+      android_proven: ${{ steps.proven.outputs.android_proven }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+      # A tree is proven when an earlier run of this repository's own (not a
+      # fork's) tested it and passed: required leaves a proven-app-<tree>-<job>
+      # artifact. A merge or tag of a proven tree does not test it again.
+      - id: proven
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH: ${{ github.event_name == 'push' }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          for job in test android; do
+            n=0
+            if [ "$PUSH" = true ]; then
+              n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=proven-app-$tree-$job&per_page=100" \
+                --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') || n=0
+            fi
+            echo "$job proven for tree $tree: $n run(s)"
+            echo "${job}_proven=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          done
+
+  required:
+    if: always()
+    needs: [changes, test, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes, test, android: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success|skipped) ;; *) exit 1 ;; esac
+          done
+      # what this run tested and passed, for later runs of the same tree
+      - env:
+          TREE: ${{ needs.changes.outputs.tree }}
+        run: echo "$TREE" > "$RUNNER_TEMP/tree"
+      - if: needs.test.result == 'success' && needs.changes.outputs.test_proven != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: proven-app-${{ needs.changes.outputs.tree }}-test
+          path: ${{ runner.temp }}/tree
+          retention-days: 90
+      - if: needs.android.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: proven-app-${{ needs.changes.outputs.tree }}-android
+          path: ${{ runner.temp }}/tree
+          retention-days: 90
+
+  # On a proven tree: a tag skips the tests, main only builds them so its
+  # cache stays current for the pull requests (MODE cache)
   test:
+    needs: changes
+    if: >-
+      needs.changes.outputs.app == 'true' &&
+      !(startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.test_proven == 'true')
+    # line tables are enough for a test's backtrace; full debug info only made
+    # the build, the link and the cache bigger
+    env:
+      MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.test_proven == 'true') && 'cache' || 'test' }}
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     strategy:
       fail-fast: false
       matrix:
@@ -39,28 +123,42 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      # written by main's runs only, read by every run: pull requests' own
+      # copies pushed main's out of the 10 GB the repository is given
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A failing UI assertion must still rerun, but need not rebuild dependencies.
           cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux libraries, a software TPM and a keyring for the tests
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true')
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS swtpm swtpm-tools gnome-keyring dbus xvfb
-      - run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
+      - name: Build only, for the cache (a proven tree on main)
+        if: env.MODE == 'cache' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo test --no-run -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app
+          cargo build -p commonty -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+      - if: env.MODE == 'test'
+        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command (Linux and Mac)
       - name: The admin's command, for the sign-in test
-        if: runner.os != 'Windows'
+        if: env.MODE == 'test' && runner.os != 'Windows'
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
       # PATH, answered by the test agent (keys in files, tests only)
       - name: The bundled commands and the test agent
+        if: env.MODE == 'test'
         shell: bash
         run: |
           cargo build -p commonty-git -p commonty-agent --bins
@@ -70,51 +168,69 @@ jobs:
       # and its ACL (Windows), the caller's identity from the kernel, another
       # user refused (sudo -u nobody, Linux and Mac), choosing the program
       - name: The agent
+        if: env.MODE == 'test'
         run: cargo test -p commonty-agent
       - name: Tests
-        if: runner.os != 'Linux'
+        if: env.MODE == 'test' && runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
       - name: Tests, the key store's against a software TPM and a private keyring
-        if: runner.os == 'Linux'
+        if: env.MODE == 'test' && runner.os == 'Linux'
         run: |
           cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app
           sh keystore/test-session.sh cargo test -p commonty-app-keystore
       - name: The configuration audit
+        if: env.MODE == 'test'
         shell: bash
         run: cargo run -q -p commonty-app -- --audit
       - name: The window, loaded and driven
-        if: runner.os == 'Linux'
+        if: env.MODE == 'test' && runner.os == 'Linux'
         run: |
           cargo build -p commonty-app
           ./check-native-ui.sh
       - name: Native window test logs
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        if: env.MODE == 'test' && always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: native-ui-logs
           path: ${{ runner.temp }}/commonty-native-ui
           if-no-files-found: ignore
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.android_proven != 'true'
     runs-on: ubuntu-24.04
+    # line tables are enough for a test's backtrace; full debug info only made
+    # the build, the link and the cache bigger
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: aarch64-linux-android
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The key store and the logic, for Android
         run: >-
           cargo clippy --target aarch64-linux-android
           -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
 
+  # only from a tree tested here or proven by an earlier run
   bundle:
-    if: startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch'
-    needs: [test, android]
+    if: >-
+      always() &&
+      (startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch') &&
+      needs.changes.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.changes.outputs.test_proven == 'true')) &&
+      (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.android_proven == 'true'))
+    needs: [changes, test, android]
     strategy:
       fail-fast: false
       matrix:
@@ -133,9 +249,14 @@ jobs:
         working-directory: app
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # a tag's cache is never read again
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -163,7 +284,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
             cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
           find ../target/app/bundle -name '*.sig' -delete
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-${{ matrix.platform }}
           path: |
