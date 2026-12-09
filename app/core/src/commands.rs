@@ -460,7 +460,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 24);
+        assert_eq!(COMMANDS.len(), 25);
+        assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"control"));
         assert!(COMMANDS.contains(&"org"));
         assert!(COMMANDS.contains(&"agent"));
