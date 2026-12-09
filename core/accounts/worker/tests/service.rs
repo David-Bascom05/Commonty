@@ -2412,3 +2412,90 @@ fn git_numbers_go_one_after_another_and_are_signed() {
     let r = w.call("GET", &format!("/v1/git/number/{}", hex::encode(a)), None, b"");
     assert!(r.status == 200 || !r.need.is_empty());
 }
+
+// Git repository records ordered (visibility.rs): a device of the account
+// orders each record; the chain only goes forward; a read answers the head
+// with the asker's nonce under the names key, so it cannot be replayed
+#[test]
+fn git_records_are_ordered_and_read_fresh() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_git_core::visibility::{self as rule, Head};
+    let mut w = World::new();
+    owner_in(&mut w);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    let side = || Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() });
+    w.s.set_mail(side());
+    let fleet = w.s.owner();
+    let account = public(OWNER);
+    let call = |w: &mut World, path: &str, body: Value| -> Result<Value, (u16, String)> {
+        for _ in 0..3 {
+            let r = w.call("POST", path, None, body.to_string().as_bytes());
+            if r.need.is_empty() {
+                return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let order = |w: &mut World, repo: [u8; 32], seq: u64, meta: u8, public_: bool, device: u8| {
+        let time = w.now;
+        let sig = signing(device).sign(&rule::order_bytes(&fleet, &account, &repo, seq, &[meta; 32], public_, time));
+        call(w, "/v1/git/visibility", json!({ "account": hex::encode(account), "by": hex::encode(public(device)), "repo": hex::encode(repo),
+            "seq": seq, "meta": hex::encode([meta; 32]), "public": public_, "time": time, "signature": hex::encode(sig.to_bytes()) }))
+    };
+    let read = |w: &mut World, repo: [u8; 32], nonce: [u8; 32]| -> Value {
+        let time = w.now;
+        let sig = signing(50).sign(&rule::read_bytes(&fleet, &account, &repo, &nonce, time));
+        let v = call(w, "/v1/git/visibility/read", json!({ "account": hex::encode(account), "by": hex::encode(public(50)), "repo": hex::encode(repo),
+            "nonce": hex::encode(nonce), "time": time, "signature": hex::encode(sig.to_bytes()) })).unwrap();
+        // the answer is the names key's, for this nonce
+        let head: Option<Head> = serde_json::from_value::<Option<commonty_accounts_worker::visibility::HeadJson>>(v["head"].clone()).unwrap().map(|h| h.head().unwrap());
+        let mut s = [0u8; 64];
+        hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut s).unwrap();
+        let bytes = rule::view_bytes(&fleet, &account, &repo, head.as_ref(), v["migrated"].as_bool().unwrap(), &nonce, v["at"].as_u64().unwrap());
+        names.verifying_key().verify_strict(&bytes, &ed25519_dalek::Signature::from_bytes(&s)).unwrap();
+        assert!(names.verifying_key().verify_strict(&rule::view_bytes(&fleet, &account, &repo, head.as_ref(), v["migrated"].as_bool().unwrap(), &[0; 32], v["at"].as_u64().unwrap()), &ed25519_dalek::Signature::from_bytes(&s)).is_err());
+        v
+    };
+    let repo = [7u8; 32];
+    assert!(read(&mut w, repo, [1; 32])["head"].is_null());
+    let first = order(&mut w, repo, 1, 10, false, 50).unwrap();
+    assert_eq!(first["head"]["index"], 1);
+    // each place signed by the names key, naming the one before
+    let place = |v: &Value| -> (Head, [u8; 64]) {
+        let h: commonty_accounts_worker::visibility::HeadJson = serde_json::from_value(v.clone()).unwrap();
+        let mut a = [0u8; 64];
+        hex::decode_to_slice(&h.attest, &mut a).unwrap();
+        (h.head().unwrap(), a)
+    };
+    let (h1, a1) = place(&first["head"]);
+    names.verifying_key().verify_strict(&rule::place_bytes(&fleet, &account, &repo, &h1), &ed25519_dalek::Signature::from_bytes(&a1)).unwrap();
+    // a retry answers the same; a record at or below the head is behind
+    assert_eq!(order(&mut w, repo, 1, 10, false, 50).unwrap()["head"], first["head"]);
+    let behind = order(&mut w, repo, 1, 11, true, 50).unwrap_err();
+    assert_eq!(behind.0, 409);
+    let second = order(&mut w, repo, 3, 12, true, 50).unwrap();
+    let (h2, _) = place(&second["head"]);
+    assert_eq!((h2.index, h2.seq, h2.public), (2, 3, true));
+    assert_eq!(h2.prev, commonty_accounts_worker::visibility::place_hash(&fleet, &account, &repo, &h1));
+    let now = read(&mut w, repo, [2; 32]);
+    assert_eq!(now["head"]["meta"], hex::encode([12u8; 32]));
+    assert_eq!(now["migrated"], false);
+    // after a restart the chain goes on from its head
+    let mut back = w.restarted();
+    back.set_mail(side());
+    w.s = back;
+    assert_eq!(read(&mut w, repo, [3; 32])["head"]["index"], 2);
+    let third = order(&mut w, repo, 4, 13, false, 50).unwrap();
+    assert_eq!(third["head"]["index"], 3);
+    // only a device of the account
+    refused(order(&mut w, repo, 9, 14, true, 77), "NotSpeaker");
+    // every repository ordered: said once, kept
+    let time = w.now;
+    let sig = signing(50).sign(&rule::migrated_bytes(&fleet, &account, time));
+    call(&mut w, "/v1/git/visibility/migrated", json!({ "account": hex::encode(account), "by": hex::encode(public(50)), "time": time, "signature": hex::encode(sig.to_bytes()) })).unwrap();
+    assert_eq!(read(&mut w, [8; 32], [4; 32])["migrated"], true);
+}

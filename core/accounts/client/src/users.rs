@@ -14,6 +14,7 @@ use commonty_accounts_worker::service::{check_log, State, PAGE};
 use commonty_accounts_worker::wire::{
     hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
 };
+use commonty_accounts_worker::visibility::rule::Head;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -737,6 +738,93 @@ impl Users {
         Ok((n, t))
     }
 
+    // A Git repository record ordered as the repository's next (git.md,
+    // Public and private): the head the Worker answers, its place checked
+    // against the names key. `repo` is the opaque hash of owner and name.
+    pub fn git_order(&self, account: &Key, by: &dyn Speaker, repo: &Key, seq: u64, meta: &Key, public: bool) -> Result<Head, String> {
+        use commonty_accounts_worker::visibility::rule::order_bytes;
+        let body = |time: u64| {
+            let sig = by.sign(&order_bytes(&self.owner, account, repo, seq, meta, public, time));
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "repo": hex::encode(repo), "seq": seq,
+                    "meta": hex::encode(meta), "public": public, "time": time, "signature": hex::encode(sig) })
+            .to_string()
+        };
+        let v = self.timed(&|t| self.call("POST", "/v1/git/visibility", body(t).as_bytes()))?;
+        let h = self.checked_head(account, repo, &v["head"])?.ok_or("the users service ordered nothing")?;
+        if h.seq != seq || h.meta != *meta || h.public != public {
+            return Err("the users service ordered another record".into());
+        }
+        Ok(h)
+    }
+
+    // The repository's current ordered record, read with a fresh nonce: an
+    // answer the names key signed for this nonce, so never an old one
+    // replayed. Also whether every repository of the account is ordered.
+    pub fn git_current(&self, account: &Key, by: &dyn Speaker, repo: &Key) -> Result<(Option<Head>, bool), String> {
+        use commonty_accounts_worker::visibility::rule::{read_bytes, view_bytes};
+        let mut nonce = [0u8; 32];
+        getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+        let body = |time: u64| {
+            let sig = by.sign(&read_bytes(&self.owner, account, repo, &nonce, time));
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "repo": hex::encode(repo),
+                    "nonce": hex::encode(nonce), "time": time, "signature": hex::encode(sig) })
+            .to_string()
+        };
+        let v = self.timed(&|t| self.call("POST", "/v1/git/visibility/read", body(t).as_bytes()))?;
+        let head = self.checked_head(account, repo, &v["head"])?;
+        let migrated = v["migrated"].as_bool().ok_or("the users service answered oddly")?;
+        let at = v["at"].as_u64().ok_or("the users service answered oddly")?;
+        if v["nonce"].as_str() != Some(hex::encode(nonce).as_str()) {
+            return Err("the users service answered another question".into());
+        }
+        let names = self.names_key()?;
+        let sig = sig_of(&v["signature"])?;
+        if !commonty_accounts_worker::wire::ed_ok(&names, &view_bytes(&self.owner, account, repo, head.as_ref(), migrated, &nonce, at), &sig) {
+            return Err("the users service's answer is not signed by its names key".into());
+        }
+        Ok((head, migrated))
+    }
+
+    // Every repository of the account ordered: said by a device that saw
+    // every box and ordered each one's newest record
+    pub fn git_migrated(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        use commonty_accounts_worker::visibility::rule::migrated_bytes;
+        let body = |time: u64| {
+            let sig = by.sign(&migrated_bytes(&self.owner, account, time));
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) }).to_string()
+        };
+        self.timed(&|t| self.call("POST", "/v1/git/visibility/migrated", body(t).as_bytes())).map(|_| ())
+    }
+
+    fn names_key(&self) -> Result<Key, String> {
+        self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or_else(|| "no names key to check the users service with".into())
+    }
+
+    // a signed request at this device's time, or at the Worker's when the
+    // two are too far apart
+    fn timed(&self, f: &dyn Fn(u64) -> Result<Value, String>) -> Result<Value, String> {
+        let mine = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        match f(mine) {
+            Err(e) if e.contains("clock") => f(self.info()?["now"].as_u64().ok_or("users service omitted its time")?),
+            r => r,
+        }
+    }
+
+    // a head the Worker sent, its place signed by the names key
+    fn checked_head(&self, account: &Key, repo: &Key, v: &Value) -> Result<Option<Head>, String> {
+        if v.is_null() {
+            return Ok(None);
+        }
+        let j: commonty_accounts_worker::visibility::HeadJson = serde_json::from_value(v.clone()).map_err(|_| "the users service answered oddly")?;
+        let h = j.head().ok_or("the users service answered oddly")?;
+        let names = self.names_key()?;
+        let sig = sig_of(&json!(j.attest))?;
+        if !commonty_accounts_worker::wire::ed_ok(&names, &commonty_accounts_worker::visibility::rule::place_bytes(&self.owner, account, repo, &h), &sig) {
+            return Err("an ordered record not signed by the users service's names key".into());
+        }
+        Ok(Some(h))
+    }
+
     pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
         let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
         answer(r).map(|_| ())
@@ -839,4 +927,10 @@ impl Users {
         }
         Ok((account, crate::ways::way_secret(PASSWORD, &export)))
     }
+}
+
+fn sig_of(v: &Value) -> Result<[u8; 64], String> {
+    let mut sig = [0u8; 64];
+    hex::decode_to_slice(v.as_str().unwrap_or(""), &mut sig).map_err(|_| "the users service answered without a signature")?;
+    Ok(sig)
 }

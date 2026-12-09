@@ -651,10 +651,35 @@ impl Local {
                     MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d));
                 }
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
+                // once, from a fresh look with every box answering: every
+                // repository's record ordered (repo::migrate)
+                if fresh && crate::order::get().is_some() && !Settings::read(&self.dir).migrated && repo::reached_all(c) {
+                    let f = Fresh::with(true, 0, crate::order::get());
+                    match repo::migrate(c, &f) {
+                        Ok(()) => {
+                            let mut s = Settings::read(&self.dir);
+                            s.migrated = true;
+                            let _ = s.write(&self.dir);
+                        }
+                        Err(e) => eprintln!("git: repositories' records not all ordered yet: {e}"),
+                    }
+                }
                 to_json(cards)
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
-            Action::Refresh { repo: Some(repo) } => to_json(self.mirror(c, &repo)?.0),
+            Action::Refresh { repo: Some(repo) } => {
+                let card = self.mirror(c, &repo)?.0;
+                // a box that was away when it was pushed catches up now
+                if card.public {
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get());
+                    match repo::repair_public(c, &repo, &fresh) {
+                        Ok(0) => {}
+                        Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
+                        Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
+                    }
+                }
+                to_json(card)
+            }
             Action::Branches { repo } => self.refs(c, &repo, "refs/heads/"),
             Action::Tags { repo } => self.refs(c, &repo, "refs/tags/"),
             Action::Tree { repo, reference, path } => self.read_copy(c, &repo, &|card, _| {

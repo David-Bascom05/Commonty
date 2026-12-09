@@ -523,6 +523,29 @@ impl Engine {
                         st.signature = hex::encode(signer.sign(&st.bytes()).to_bytes());
                         serde_json::to_string(&st).map_err(|e| e.to_string())?
                     }
+                    // where public Git is served now: the names of the boxes
+                    // it is placed on, so a member's device pushes a public
+                    // repository to one that serves it (git.md); the others
+                    // catch up from the device later
+                    "git-placement" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let member = accounts.signin.accounts.iter().any(|w| commonty_accounts_core::signin::speaks(w, &device)
+                            && accounts.access(&w.account, Purpose::ReadExisting, now));
+                        if !member {
+                            return Err(refuse(403, "not-member", "only members' devices ask this"));
+                        }
+                        let mut boxes: Vec<String> = engine.state.assignments.values()
+                            .filter(|a| a.service == crate::protocol::GIT_SERVICE && a.desired && a.applied)
+                            .filter_map(|a| engine.state.nodes.get(&a.box_id)
+                                .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && n.epoch == a.box_epoch && !n.name.is_empty())
+                                .map(|n| n.name.clone()))
+                            .collect();
+                        boxes.sort();
+                        boxes.dedup();
+                        serde_json::to_string(&serde_json::json!({ "boxes": boxes })).map_err(|e| e.to_string())?
+                    }
                     // a box offers the claim ticket its install stick carried
                     "ticket-offer" => {
                         use crate::admin::refuse;

@@ -12,6 +12,9 @@ pub struct Settings {
     // per repository, the newest repository record's number seen here
     #[serde(default)]
     pub seen_meta: std::collections::BTreeMap<String, u64>,
+    // every repository's record ordered by the users service (repo::migrate)
+    #[serde(default)]
+    pub migrated: bool,
 }
 
 impl Settings {

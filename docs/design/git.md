@@ -50,6 +50,59 @@ owner's device.
   private access for now.
 - A web page never offers sign-in.
 
+### Writing in the clear
+
+Redesigned 2026-12-08 (David): a public push needed every box the device
+knew to answer, so one box down (home2 waiting on a boot fix, home3 not yet
+in) stopped every public push. The rule it kept is kept: a device that
+missed the repository going private writes nothing in the clear.
+
+- Every repository record (made, described, renamed, going public or
+  private) is ordered by the users Worker before it is written anywhere:
+  `POST /v1/git/visibility`. The Worker keeps one chain per repository of an
+  account, knows the repository only by a hash of its owner and name, and a
+  record only by its number, its id and whether it says public. It takes a
+  record only from a device of the account, only with a higher number than
+  its current one, and signs each place (the record, its index, the place
+  before) with its names key.
+- Before writing in the clear, a device asks for the current record with a
+  fresh random nonce (`POST /v1/git/visibility/read`); the answer is signed
+  with the names key over the nonce, so an old answer cannot be replayed.
+  It writes only when that record says public and is the newest record the
+  device holds (the same number and id). One that missed going private
+  holds an older record, or the private one: either way it writes nothing.
+  Going private is ordered before anything moves, so every device that asks
+  after it sees it.
+- So no box needs to answer. A public push goes to every box that answers,
+  and must reach one the controller places public Git on now (the
+  controller's `git-placement`, by box name; a name matching no box the
+  device knows is not used, and with no answer any box does). A box that
+  was away catches up when a device next looks at the repository: every
+  file one box holds and another lacks is copied over, checked against the
+  hash its name carries, at most 256 MB a look, and only while the device
+  may write in the clear (`repo::repair_public`). Boxes still never talk to
+  each other.
+- What this trusts: the users Worker (Cloudflare, the one partly trusted
+  place) to keep the chain. A Worker that lies can refuse, delay or answer
+  an older head; the device then holds a newer record than it says, or a
+  different one, and writes nothing. It can withhold a going-private record
+  it took only by holding back the newest place it signed, the same trust
+  the access records give it (accounts.md, The access record).
+- Repositories made before records were ordered have no chain. For them
+  the old rule stands: a clear write needs every box answering, and that
+  first write orders the device's newest record. A device that saw every
+  box also orders every repository it has and then tells the Worker the
+  account is ordered (`POST /v1/git/visibility/migrated`); after that a new
+  repository's first record is ordered from any view. Before it, a first
+  record saying private is left unordered (an old-rule repository), since
+  from a partial view it might not be the newest.
+- Not covered: an app from before this release writes records the Worker
+  never ordered; a device that holds one refuses to write in the clear, and
+  one that does not see it relies on the Worker's chain.
+- Modelled in Lean (`proofs/model/Git/Lfs.lean`, `Step.plainOrdered`,
+  `St.OrdInv`), with the rules in `commonty_git_core::visibility` property
+  tested against runs of devices with partial views.
+
 ## Large files
 
 Decided 2026-12-05 (David approved the direction).
@@ -68,8 +121,7 @@ Decided 2026-12-05 (David approved the direction).
   any private data. Nothing of it is plaintext on a box.
 - Public repository: each object is written to every box, in the clear, as
   public packs are: parts of 16 MB, `git/pub/<repo>/lfs/<oid>.<parts>.<i>.<part
-  BLAKE3>`. Writing needs what a public push needs (every box answering, a
-  repository record no older than the device has seen). What a box lists
+  BLAKE3>`. Writing needs what a public push needs (Writing in the clear). What a box lists
   never makes a write skip an object: a box can list parts it does not
   hold, so every part is sent to every box, and the storage copy is
   deleted only after. Reading, only sets of as many parts as the pointer's
@@ -526,8 +578,8 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   gone too, it refuses an older answer than it saw. A box keeps every record
   it ever checked and folds those, so a record taken away or an older one
   put back changes nothing it serves. A box that missed
-  a push serves the older tip until the owner's device reaches it again; the
-  device writes a public repository to every box it reaches.
+  a push serves the older tip until a device of the owner's looks at the
+  repository again and carries the push over (Writing in the clear).
 - Going public: `commonty git public <repo>` copies its packs and records,
   unencrypted, into `git/pub/<repo>/` in the owner's space on every box the
   device reaches, with a newer repository record saying public. Going back:
@@ -740,8 +792,8 @@ shown. The app's reads answer from its copy of the repository with no call
 to storage; only a fresh look (`refresh`, storage synced and the copy
 brought up to date) waits on the boxes, and the window asks for it behind
 what it shows, at most every 30 seconds a repository. A new repository
-shows at once as saving while its records reach the boxes; a refusal (a
-public one needs every box answering) takes it away and says why.
+shows at once as saving while its records reach the boxes; a refusal (the
+users service did not answer, say) takes it away and says why.
 
 In the app only (the site has no reader of collaboration records yet):
 
@@ -784,10 +836,11 @@ Built (`core/git/`):
   command (agent.md). The file-key `commonty-git` is gone;
   `core/git/testing` answers the tests for devices whose keys are in files,
   never in a member's build.
-  A public push, going public and a public description need every box the
-  device knows to answer and a repository record no older than the device
-  has seen, so a device that missed the repository going private writes
-  nothing in the clear. Reads from boxes are checked against the hashes the
+  A public push, going public and a public description need the users
+  Worker's current record of the repository to say public and be the
+  device's newest (Writing in the clear), so a device that missed the
+  repository going private writes nothing in the clear and one box away
+  stops nothing; a box that was away is caught up at the next look. Reads from boxes are checked against the hashes the
   names carry, and a box's bytes that do not match are passed over.
 - `commonty-git-view`: trees, files, history, diffs and README in the API's
   shapes, read with gitoxide, and the search library (repositories and code,
@@ -830,8 +883,8 @@ Not yet:
 - The tunnel and DNS for git.commonty.org (proposed below, not made).
 - The app mirrors with the git command (`commonty_git::app`), so Windows and
   Android need git beside the app for now, and git-lfs for large files.
-- Boxes telling each other of a push: a box that missed one serves the older
-  tip until the owner's device reaches it.
+- Boxes never tell each other of a push: a box that missed one serves the
+  older tip until a device of the owner's looks at the repository again.
 - A packed history in a public repository's old packs stays on the boxes'
   stores after a force-push (the box serves none of it): a leaked secret must
   be rotated, as on GitHub.

@@ -1,6 +1,7 @@
 //! The pure rules of Commonty git (docs/design/git.md): which repository and
 //! ref names are taken, which of a branch's signed tip records is its
-//! tip, what a Git LFS pointer names, and collaboration: the records issues
+//! tip, what a Git LFS pointer names, when a device may write in the clear
+//! (`visibility`), and collaboration: the records issues
 //! and pull requests are made of and their fold, branch protection, and
 //! stacked pull requests.
 //!
@@ -26,4 +27,5 @@ pub mod protect;
 pub mod rules;
 pub mod stack;
 pub mod tips;
+pub mod visibility;
 pub mod wire;

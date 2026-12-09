@@ -243,10 +243,10 @@ pub fn ensure_rid(c: &mut dyn crate::storage::Storage, repo: &str, fresh: &crate
     m.rid = Some(rid);
     m.seq += 1;
     m.time = crate::repo::now();
-    let m = m.sign(signer.as_ref());
-    if !m.valid(&owner, repo, &signers) {
+    if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &signers) {
         return Err("the repository's record did not check out".into());
     }
+    let m = fresh.record(c, m)?;
     let b = m.encode();
     let mut a = crate::repo::area(c, repo, public);
     a.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;

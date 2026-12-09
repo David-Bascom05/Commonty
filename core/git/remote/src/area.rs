@@ -220,11 +220,26 @@ impl Area for Private<'_> {
     }
 }
 
+pub const NO_BOX: &str = "no box that serves public repositories took it: try again when one answers";
+
+// Which of the stores (by their boxes' names) the controller places public
+// Git on. A name it gives that matches no box this device knows says
+// nothing; none matching, the controller's answer is not used
+pub fn placed_of(names: &[String], placed: Option<&[String]>) -> Option<Vec<bool>> {
+    let placed = placed?;
+    let v: Vec<bool> = names.iter().map(|n| placed.iter().any(|p| p == n)).collect();
+    v.iter().any(|x| *x).then_some(v)
+}
+
 pub struct Public {
     pub stores: Vec<Arc<dyn PieceStore>>,
     base: String,
     // stores a write did not reach
     pub missed: usize,
+    // each store's box's name: a write must reach a box the controller
+    // places public Git on now, so the site serves it; the others catch up
+    // through repair (repo::repair_public)
+    pub names: Vec<String>,
 }
 
 fn hash_hex(b: &[u8]) -> String {
@@ -235,7 +250,7 @@ fn hash_hex(b: &[u8]) -> String {
 // "meta/<id>"), pack parts ("packs/<pack>.<parts>.<i>.<part hash>") and
 // Git LFS object parts ("lfs/<oid>.<parts>.<i>.<part hash>"). Bytes a box
 // changed are found, and the next box is asked.
-fn checks_out(name: &str, bytes: &[u8]) -> bool {
+pub fn checks_out(name: &str, bytes: &[u8]) -> bool {
     let leaf = name.rsplit('/').next().unwrap_or("");
     let want = if name.starts_with("packs/") || name.starts_with("lfs/") {
         match part_name(leaf) {
@@ -254,13 +269,14 @@ impl Public {
             stores,
             base: format!("git/pub/{}/", commonty_git_core::name::repo_key(repo)),
             missed: 0,
+            names: Vec::new(),
         }
     }
 
     // files under another base in the device's own space: a member's batches
     // for someone else's public repository (talk.rs)
     pub fn at(stores: Vec<Arc<dyn PieceStore>>, base: &str) -> Public {
-        Public { stores, base: base.to_string(), missed: 0 }
+        Public { stores, base: base.to_string(), missed: 0, names: Vec::new() }
     }
 
     // "git/pub/<repo>/", where its files are in an owner's space
@@ -269,11 +285,23 @@ impl Public {
     }
 
     pub fn of(c: &dyn Storage, repo: &str) -> Public {
-        let stores = c.boxes()
+        let (stores, names): (Vec<_>, Vec<_>) = c.boxes()
             .iter()
-            .filter_map(|b| c.store(b.place).cloned())
-            .collect();
-        Public::new(stores, repo)
+            .filter_map(|b| c.store(b.place).cloned().map(|s| (s, b.name.clone())))
+            .unzip();
+        let mut p = Public::new(stores, repo);
+        p.names = names;
+        p
+    }
+
+    // a write reached a box that serves the site, or, when the controller
+    // cannot say which do, any box
+    fn took(&self, ok: &[bool]) -> bool {
+        let placed = if self.names.len() == self.stores.len() { placed_of(&self.names, crate::order::placed().as_deref()) } else { None };
+        match &placed {
+            Some(placed) => ok.iter().zip(placed).any(|(o, p)| *o && *p),
+            None => ok.iter().any(|o| *o),
+        }
     }
 
     fn listed(&self, s: &dyn PieceStore, dir: &str) -> Vec<String> {
@@ -373,8 +401,8 @@ impl Public {
             return Err(format!("{oid}: the bytes changed on their way to the boxes"));
         }
         self.missed = ok.iter().filter(|o| !**o).count();
-        if self.missed == self.stores.len() {
-            return Err("no box took it: a public repository needs a box to push to".into());
+        if !self.took(&ok) {
+            return Err(NO_BOX.into());
         }
         Ok(())
     }
@@ -672,7 +700,7 @@ impl Area for Public {
                 parts.push((format!("packs/{id}.{total}.{i}.{}", hash_hex(chunk)), chunk.to_vec()));
             }
         }
-        let mut reached = 0;
+        let mut took = Vec::new();
         self.missed = 0;
         for s in &self.stores {
             let mut ok = true;
@@ -687,14 +715,13 @@ impl Area for Public {
                     break;
                 }
             }
-            if ok {
-                reached += 1;
-            } else {
+            if !ok {
                 self.missed += 1;
             }
+            took.push(ok);
         }
-        if reached == 0 {
-            return Err("no box took it: a public repository needs a box to push to".into());
+        if !self.took(&took) {
+            return Err(NO_BOX.into());
         }
         Ok(())
     }

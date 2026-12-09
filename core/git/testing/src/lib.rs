@@ -193,3 +193,43 @@ pub fn command(storage: &Path, username: &str, args: &[&str]) -> Result<serde_js
     let (mut a, _) = commonty_agent::client::Client::connect_at(&address, Service::Git, false)?;
     a.call(&req)
 }
+
+/// The users Worker's order of repository records, in memory, for every
+/// device of a test at once (commonty_git::order; the Worker's own code,
+/// signatures included, is tested in core/accounts/worker): the chain only
+/// goes forward, and a read answers what is current now
+#[derive(Default)]
+pub struct MemoryOrder {
+    heads: Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>,
+    migrated: AtomicBool,
+    // the boxes the controller places public Git on, by name; None: it cannot say
+    pub placed: Mutex<Option<Vec<String>>>,
+    // the Worker away: every request fails
+    pub away: AtomicBool,
+}
+
+impl commonty_git::order::Order for MemoryOrder {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> {
+        if self.away.load(Ordering::SeqCst) {
+            return Err("away".into());
+        }
+        let h = self.heads.lock().unwrap_or_else(|e| e.into_inner()).get(repo).copied();
+        Ok((h, self.migrated.load(Ordering::SeqCst)))
+    }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
+        if self.away.load(Ordering::SeqCst) {
+            return Err("away".into());
+        }
+        let mut heads = self.heads.lock().unwrap_or_else(|e| e.into_inner());
+        let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
+        heads.insert(*repo, next);
+        Ok(next)
+    }
+    fn migrated(&self) -> Result<(), String> {
+        self.migrated.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn placed(&self) -> Option<Vec<String>> {
+        self.placed.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}

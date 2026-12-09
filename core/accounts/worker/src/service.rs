@@ -485,6 +485,8 @@ pub struct Service {
     pub content: crate::content::Store,
     // the Git number counter (numbers.rs)
     pub(crate) numbers: crate::numbers::Numbers,
+    // the order of Git repository records (visibility.rs)
+    pub(crate) visibility: crate::visibility::Visibility,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -537,6 +539,7 @@ impl Service {
             mls: crate::mls::Store::default(),
             content: crate::content::Store::default(),
             numbers: crate::numbers::Numbers::default(),
+            visibility: crate::visibility::Visibility::default(),
         }
     }
 
@@ -655,6 +658,7 @@ impl Service {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
         self.content.supply(key, value.clone());
         self.numbers.supply(key, value.clone());
+        self.visibility.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -1782,6 +1786,9 @@ impl Service {
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
+            "git/visibility" if post => self.git_visibility(body, now),
+            "git/visibility/read" if post => self.git_visibility_read(body, now),
+            "git/visibility/migrated" if post => self.git_visibility_migrated(body, now),
             "access" if post && crate::orgs::ROUTES => {
                 if let Some(r) = self.record_needed(body) {
                     return r;
