@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::devkey::HeldKey;
-use commonty_app_core::sync::sync_due;
 use crate::account::Pending;
 use crate::net::Net;
 use crate::signin::{Config, Users};
@@ -65,6 +64,9 @@ pub struct Device {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub(crate) locking: std::sync::atomic::AtomicUsize,
+    /// the window in front (desktop: focused); behind others, nothing reads
+    /// storage on a timer
+    pub(crate) in_front: std::sync::atomic::AtomicBool,
     // the sitting as last read, for when the state is held (0: locked)
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the settings as last written, read without waiting on the state
@@ -149,6 +151,7 @@ impl Device {
             passkey,
             online: Default::default(),
             locking: Default::default(),
+            in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
@@ -414,7 +417,10 @@ impl Device {
                 return false;
             }
             let changed = inner.network != network;
-            if !sync_due(inner.synced, now(), changed) {
+            // a different wait after each sync, so devices do not sync together
+            let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
+            let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter).sync {
                 return false;
             }
             changed

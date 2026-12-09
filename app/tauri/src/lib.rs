@@ -136,6 +136,9 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // (Android keeps it for the idle window while the phone is unlocked)
         #[cfg(all(mobile, not(target_os = "android")))]
         WindowEvent::Focused(false) => window.state::<Device>().lock(Why::WindowClosed),
+        // behind other windows, nothing reads storage on a timer
+        #[cfg(desktop)]
+        WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
         _ => {}
     }
 }
@@ -250,22 +253,26 @@ pub fn run() {
                 std::thread::sleep(Duration::from_secs(15));
                 let device = handle.state::<Device>();
                 device.tick();
-                // a sync every few minutes, and at once on a new network
-                if device.sync_if_due(net::network_now()) {
+                // a sync every ten minutes or so while in front, and at
+                // once on a new network (core::sync)
+                let synced = device.sync_if_due(net::network_now());
+                if synced {
                     new_mail(&handle, &device);
                 }
-                // public CI jobs sent and collected, off this loop
-                if device.with_client(|_| Ok(())).is_ok() && control::ci_due(device::now()) {
+                // public CI: pull requests looked at with that sync; jobs
+                // already queued or sent moved on, off this loop
+                if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {
                     let h = handle.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = h.state::<Device>().ci_tick() {
+                        if let Err(e) = h.state::<Device>().ci_tick(synced) {
                             eprintln!("public CI: {e}");
                         }
                         control::ci_done();
                     });
                 }
-                // the page told when a service stops or starts answering
-                if device.online.due(device::now()) {
+                // the page told when a service stops or starts answering,
+                // asked only while the window is in front
+                if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {
                         online::tell(&handle, offline);
                     }
