@@ -12,7 +12,7 @@
       runtimeInputs = [ config.boot.zfs.package ];
       text = ''
         mkdir -p /boot/test-keys /run/commonty
-        for pool in tank data; do
+        for pool in ${toString config.commonty.disks.pools}; do
           head -c 32 /dev/urandom >"/boot/test-keys/$pool.key"
           cp "/boot/test-keys/$pool.key" "/run/commonty/$pool.new"
           zfs change-key -o keyformat=raw -o "keylocation=file:///run/commonty/$pool.new" "$pool/enc"
