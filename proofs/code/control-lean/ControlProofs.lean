@@ -89,7 +89,7 @@ theorem incident_holds (last now recovery : U64) :
 /-- No panics, and a timeout is only true after grace and the failure window. -/
 @[step] theorem lost_spec (last now recovery : U64) (incident : Bool) :
     lost last now recovery incident ⦃ b => b = true ↔
-      incident = false ∧ recovery.val ≤ now.val ∧ last.val + 120 ≤ now.val ⦄ := by
+      incident = false ∧ recovery.val ≤ now.val ∧ last.val + 360 ≤ now.val ⦄ := by
   unfold lost
   cases incident
   · simp only [Bool.false_eq_true, ↓reduceIte]
