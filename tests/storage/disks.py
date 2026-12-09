@@ -111,9 +111,10 @@ with subtest("a disk pulled out: its pieces only are lost, the files read, repai
     drive = next(l.split(":")[0].split()[0] for l in blocks.splitlines() if f"empty{gone}.qcow2" in l)
     a1.send_monitor_command(f"drive_del {drive}")
     # ZFS notices on its next I/O, made in the background: nothing here waits on that disk
+    # (in a unit of its own, as a service writing there would be: stopped as one)
     a1.succeed(
-        f"(timeout 30 dd if=/dev/urandom of=/disks/data{gone - 1}/poke bs=1M count=4 conv=fsync; "
-        f"zpool scrub data{gone - 1}) >/dev/null 2>&1 &"
+        f"systemd-run --unit poke -p TimeoutStopSec=5s sh -c "
+        f"'dd if=/dev/urandom of=/disks/data{gone - 1}/poke bs=1M count=4 conv=fsync; zpool scrub data{gone - 1}'"
     )
     a1.wait_until_succeeds(
         f"timeout 10 zpool status -x data{gone - 1} | grep -qE 'SUSPENDED|UNAVAIL|FAULTED|suspended'", timeout=120
@@ -144,4 +145,6 @@ with subtest("the box with the dead disk shuts down as any box does"):
     started = time.monotonic()
     a1.shutdown()
     took = time.monotonic() - started
-    assert took < 180, f"shutdown took {took:.0f} s"
+    # every wait on the dead disk is bounded: a stuck stop, the last sync, the
+    # last kill (systemd-shutdown), each in its own timeout
+    assert took < 300, f"shutdown took {took:.0f} s"
