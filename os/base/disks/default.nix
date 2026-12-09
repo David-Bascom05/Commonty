@@ -84,6 +84,8 @@ let
   };
 in
 {
+  imports = [ ./release.nix ];
+
   options.commonty.disks = {
     system = lib.mkOption {
       type = lib.types.nonEmptyListOf lib.types.str;
@@ -151,33 +153,7 @@ in
     boot.zfs.forceImportRoot = false;
     services.zfs.autoScrub.enable = true;
 
-    # A data disk that failed under a running box leaves its pool suspended:
-    # unmounting it, or syncing it, would wait on the disk for ever, and every
-    # shutdown and update reboot with it. Before the mounts go, each data pool
-    # its state calls broken is let go of at once (a lazy unmount: nothing
-    # waits on it), so the box stops as if the disk were not there.
-    systemd.services.commonty-data-pools-release = lib.mkIf (dataPools != [ ]) {
-      description = "Let go of failed data disks at shutdown";
-      wantedBy = [ "multi-user.target" ];
-      after = map (p: "disks-${p}.mount") dataPools ++ [ "local-fs.target" ];
-      unitConfig.DefaultDependencies = false;
-      before = [ "shutdown.target" ];
-      conflicts = [ "shutdown.target" ];
-      path = [ pkgs.util-linux ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${pkgs.coreutils}/bin/true";
-        TimeoutStopSec = "20s";
-        ExecStop = "${
-          pkgs.writeShellApplication {
-            name = "commonty-data-pools-release";
-            runtimeInputs = [ pkgs.util-linux pkgs.coreutils ];
-            text = builtins.readFile ./release.sh;
-          }
-        }/bin/commonty-data-pools-release ${toString dataPools}";
-      };
-    };
+    commonty.disks.release = dataPools;
 
     systemd.services.commonty-disk-check = {
       description = "Nothing on this box's pools sits outside their encrypted root";
