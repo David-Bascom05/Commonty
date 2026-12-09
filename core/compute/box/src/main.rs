@@ -9,9 +9,8 @@ pub const TABLE: &str = "commonty-compute";
 fn routes(v6: bool) -> Result<String, String> {
     let mut c = Command::new("ip");
     c.env_clear().env("PATH", std::env::var("PATH").unwrap_or_default());
-    if v6 {
-        c.arg("-6");
-    }
+    // `table all` lists both families unless one is named
+    c.arg(if v6 { "-6" } else { "-4" });
     let out = c.args(["-j", "route", "show", "table", "all"]).output().map_err(|e| format!("ip: {e}"))?;
     if !out.status.success() {
         return Err(format!("ip route: {}", String::from_utf8_lossy(&out.stderr)));

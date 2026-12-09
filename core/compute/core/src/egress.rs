@@ -132,7 +132,10 @@ pub fn on_link(routes4: &str, routes6: &str) -> Result<(Vec<String>, Vec<String>
         let mut out = Vec::new();
         for r in routes {
             let dst = r["dst"].as_str().unwrap_or("default");
-            if dst == "default" || r.get("gateway").is_some() || r.get("via").is_some() {
+            // the box's own addresses (the local table) are refused apart, by
+            // `fib daddr type local`; unreachable and the like go nowhere
+            let kind = r["type"].as_str().unwrap_or("unicast");
+            if dst == "default" || r.get("gateway").is_some() || r.get("via").is_some() || kind != "unicast" || r["table"] == "local" {
                 continue;
             }
             let (addr, len) = match dst.split_once('/') {
@@ -192,8 +195,8 @@ pub fn nft(table: &str, uids: (u32, u32)) -> String {
         "table inet {table} {{
   set mining4 {{ type ipv4_addr; flags interval; }}
   set mining6 {{ type ipv6_addr; flags interval; }}
-  set lan4 {{ type ipv4_addr; flags interval; }}
-  set lan6 {{ type ipv6_addr; flags interval; }}
+  set lan4 {{ type ipv4_addr; flags interval; auto-merge; }}
+  set lan6 {{ type ipv6_addr; flags interval; auto-merge; }}
   chain output {{
     type filter hook output priority filter - 1; policy accept;
     meta skuid {uid} fib daddr type local reject with icmpx admin-prohibited
@@ -271,10 +274,15 @@ mod tests {
         let r4 = r#"[{"dst":"default","gateway":"203.0.113.1","dev":"eth0"},
                     {"dst":"44.10.0.0/16","dev":"eth0","protocol":"kernel","scope":"link","prefsrc":"44.10.0.5"},
                     {"dst":"100.64.0.0/10","dev":"tailscale0"},
-                    {"dst":"8.8.8.0/24","gateway":"44.10.0.1","dev":"eth0"}]"#;
+                    {"dst":"8.8.8.0/24","gateway":"44.10.0.1","dev":"eth0"},
+                    {"type":"local","dst":"44.10.0.5","table":"local","dev":"eth0"},
+                    {"type":"broadcast","dst":"44.10.0.255","table":"local","dev":"eth0"},
+                    {"type":"unreachable","dst":"10.9.0.0/16"}]"#;
         let r6 = r#"[{"dst":"2a02:1234:5678::/64","dev":"eth0","protocol":"ra"},
                     {"dst":"fe80::/64","dev":"eth0"},
-                    {"dst":"default","gateway":"fe80::1","dev":"eth0"}]"#;
+                    {"dst":"default","gateway":"fe80::1","dev":"eth0"},
+                    {"type":"multicast","dst":"ff00::/8","table":"local","dev":"eth0"},
+                    {"type":"local","dst":"2a02:1234:5678::5","table":"local","dev":"eth0"}]"#;
         let (l4, l6) = on_link(r4, r6).unwrap();
         assert_eq!(l4, ["44.10.0.0/16", "100.64.0.0/10"]);
         assert_eq!(l6, ["2a02:1234:5678::/64", "fe80::/64"]);
