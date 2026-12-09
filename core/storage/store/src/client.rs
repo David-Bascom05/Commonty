@@ -157,6 +157,29 @@ pub struct RatioLine {
 // how long a hand-over waits before it offers the chain to the boxes again
 pub const HAND_OVER_RETRY: u64 = 3;
 
+// a device's catalog's mark is kept beside it, `index/<device>.<change key>`
+// (one list reads both); a release before marks takes one for a catalog it
+// cannot open, and passes over it
+const MARKS: &str = "index/";
+// a place told of an unchanged catalog again after this long (seconds)
+const TELL_AGAIN: u64 = 3600;
+// a device's catalog's name under index/: its device id, 16 hex digits
+fn device_name_ok(d: &str) -> bool {
+    d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+// what a health record says, its time aside
+type HealthSaid = (u64, u64, u64, u64);
+
+// what changed in a shared catalog, leaving out the times places last
+// answered and the save count, which move every sync
+fn change_key_of(c: &Catalog) -> String {
+    let mut quiet = c.clone();
+    quiet.seen.clear();
+    quiet.snapshot = 0;
+    crate::stripe::hex(&blake3::hash(&quiet.encode(true)).as_bytes()[..12])
+}
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -175,6 +198,12 @@ pub struct Client {
     // vouched one taking part: not followed (`Account::strips_vouched`); the
     // owner answers it by replacing the recovery key from here
     pub stripped: bool,
+    // what a sync last told each place of this device's catalog (its change
+    // key, when), and which of the other devices' catalogs it took in (their
+    // marks): a sync with nothing new writes and reads no catalog
+    told: HashMap<u64, (String, u64)>,
+    taken: HashMap<u64, String>,
+    health_told: Mutex<Option<(HealthSaid, u64)>>,
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
@@ -587,6 +616,9 @@ impl Client {
             root: None,
             held: false,
             stripped: false,
+            told: HashMap::new(),
+            taken: HashMap::new(),
+            health_told: Mutex::new(None),
             local: None,
             cat,
             stores: HashMap::new(),
@@ -1257,7 +1289,15 @@ impl Client {
         self.cat.retired.insert(d);
         for s in self.stores.values() {
             let _ = s.delete(&format!("index/{d:016x}"));
+            let marks = format!("{d:016x}.");
+            for n in s.list("index/").unwrap_or_default() {
+                if n.strip_prefix(MARKS).is_some_and(|x| x.starts_with(&marks)) {
+                    let _ = s.delete(&n);
+                }
+            }
         }
+        // sealed again under the new generation at the next sync, everywhere
+        self.told.clear();
         // the open bundle is closed: what is written next starts a new one
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
@@ -3787,6 +3827,8 @@ impl Client {
             }
             report.resynced = true;
             self.resync = false;
+            self.told.clear();
+            self.taken.clear();
             self.save()?;
             fs::remove_file(self.dir.join("resync"))?;
         }
@@ -3794,32 +3836,49 @@ impl Client {
             report.flush = Some(e.to_string());
         }
         let mine = format!("index/{:016x}", self.cat.device);
-        // Published before taking anything in: a device must be known to the
-        // others before it can reuse their chunks, or cleanup would not wait for it.
-        let first = seal(
-            &self.ring.current().1.index,
-            mine.as_bytes(),
-            &self.cat.encode(true),
-        )?;
-        let mut reached = 0;
-        for s in self.stores.values() {
-            if s.put(&mine, &first).is_ok() {
-                reached += 1;
+        // What each place holds of the devices' catalogs and their marks
+        // (`index/<device>.<change key>`): one list a place. A place that no
+        // longer lists this device's catalog is told again
+        let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
+        for (place, s) in &self.stores {
+            if let Ok(names) = s.list("index/") {
+                if !names.contains(&mine) {
+                    self.told.remove(place);
+                }
+                listed.insert(*place, names);
             }
         }
-        if reached == 0 {
+        // Published before taking anything in: a device must be known to the
+        // others before it can reuse their chunks, or cleanup would not wait
+        // for it. Nothing is taken in unless some place holds it now
+        let key = self.change_key();
+        if self.tell(&key, &listed)? == 0 {
             return Ok(report);
         }
+        // Only a catalog whose mark is not the one taken in last is read; a
+        // device that writes no mark (an older release) is read every time.
+        // A box's list is not trusted: a name that is not a device's catalog
+        // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
-        for s in self.stores.values() {
-            let Ok(names) = s.list("index/") else {
-                continue;
-            };
+        for (place, names) in &listed {
+            let Some(s) = self.stores.get(place) else { continue };
+            let marks: HashMap<&str, &str> = names
+                .iter()
+                .filter_map(|n| n.strip_prefix(MARKS)?.split_once('.'))
+                .collect();
             for name in names {
-                if name == mine {
+                if *name == mine {
                     continue;
                 }
-                let Ok(sealed) = s.get(&name) else { continue };
+                let Some(dev) = name.strip_prefix("index/").filter(|d| device_name_ok(d)) else {
+                    continue;
+                };
+                let mark = marks.get(dev).copied();
+                let known = u64::from_str_radix(dev, 16).ok().and_then(|d| self.taken.get(&d));
+                if mark.is_some() && known.map(String::as_str) == mark {
+                    continue;
+                }
+                let Ok(sealed) = s.get(name) else { continue };
                 // sealed under the newest generation its device knew
                 let Some(plain) = self
                     .ring
@@ -3833,6 +3892,10 @@ impl Client {
                 let Ok(c) = Catalog::decode(&plain) else {
                     continue;
                 };
+                // a mark counts only for the catalog it names
+                if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
+                    self.taken.insert(c.device, m.to_string());
+                }
                 if theirs.get(&c.device).is_none_or(|old| old.seq < c.seq) {
                     theirs.insert(c.device, c);
                 }
@@ -3867,9 +3930,58 @@ impl Client {
                 report.flush.get_or_insert(e.to_string());
             }
         }
-        report.published = self.publish()?;
+        let key = self.change_key();
+        report.published = self.tell(&key, &listed)?;
         self.publish_health();
         Ok(report)
+    }
+
+    // What changed in the shared catalog, as a short hash of it without the
+    // times places last answered (which move every sync)
+    fn change_key(&self) -> String {
+        change_key_of(&self.cat)
+    }
+
+    // This device's catalog, sealed, and its mark, on every reachable place
+    // not told of this one yet (or told more than TELL_AGAIN ago, so the
+    // times places answered spread too); its older marks taken away. How
+    // many places have it now
+    fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
+        let now = self.now();
+        let name = format!("index/{:016x}", self.cat.device);
+        let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
+        let mut sealed = None;
+        let mut have = 0;
+        let mut told = Vec::new();
+        for (place, s) in &self.stores {
+            // a place that did not answer the list is not written to
+            if !listed.contains_key(place) {
+                continue;
+            }
+            if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
+                have += 1;
+                continue;
+            }
+            if sealed.is_none() {
+                sealed = Some(seal(&self.ring.current().1.index, name.as_bytes(), &self.cat.encode(true))?);
+            }
+            let Some(b) = &sealed else { continue };
+            if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
+                continue;
+            }
+            let old = format!("{MARKS}{:016x}.", self.cat.device);
+            for n in s.list(&old).unwrap_or_default() {
+                if n != mark {
+                    let _ = s.delete(&n);
+                }
+            }
+            told.push(*place);
+            have += 1;
+        }
+        for place in told {
+            self.told.insert(place, (key.to_string(), now));
+        }
+        Ok(have)
     }
 
     // What the boxes' alerts need from this owner (health.rs): history's
@@ -3921,16 +4033,27 @@ impl Client {
         out
     }
 
-    // the health record on every reachable box; how many took it
+    // the health record on every reachable box, when what it says changed
+    // or an hour after it was last put; how many took it
     pub fn publish_health(&self) -> usize {
-        let bytes = self.health().encode();
+        let h = self.health();
+        let said = (h.history_bytes, h.current_bytes, h.under_target_files, h.missing_pieces);
+        {
+            let mut last = self.health_told.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|(s, at)| s == said && h.at.saturating_sub(at) < TELL_AGAIN) {
+                return 0;
+            }
+            *last = Some((said, h.at));
+        }
+        let bytes = h.encode();
         self.stores
             .values()
             .filter(|s| s.put(HEALTH, &bytes).is_ok())
             .count()
     }
 
-    // this device's catalog, sealed, on every reachable box; how many took it
+    // this device's catalog, sealed, on every reachable box, told or not;
+    // how many took it
     pub fn publish(&self) -> Result<usize, Error> {
         let name = format!("index/{:016x}", self.cat.device);
         let sealed = seal(

@@ -3,7 +3,7 @@
 "use strict";
 
 import { invoke, status, go, toast, fail } from "../../app.js";
-import { render, to, up, appData } from "./git.js";
+import { render, to, up, appData, redrawn } from "./git.js";
 import { currentSpace } from "../../space.js";
 
 const me = () => currentSpace()?.name ?? status?.username ?? "";
@@ -17,7 +17,7 @@ function redraw() {
   if (shown.querySelector(".pop:not([hidden]), form:not([hidden]) input:focus")) return;
   const view = shown.parentElement;
   const top = view?.scrollTop ?? 0;
-  const next = render(at, host);
+  const next = redrawn(() => render(at, host));
   shown.replaceWith(next);
   shown = next;
   if (view) view.scrollTop = top;
