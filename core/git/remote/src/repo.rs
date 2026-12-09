@@ -486,7 +486,7 @@ pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path
         if spent + most > REPAIR_BYTES {
             break;
         }
-        let Ok(bytes) = p.get_pack(&id) else { continue };
+        let Ok(bytes) = p.get_pack_set(&id, total, most.min(REPAIR_BYTES - spent)) else { continue };
         spent += bytes.len() as u64;
         if !pack_reached(c, &bytes, &reachable)? {
             continue;

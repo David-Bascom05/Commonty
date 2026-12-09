@@ -235,6 +235,11 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     let junk_id = hex(blake3::hash(&junk).as_bytes());
     std::fs::write(pubdir("box1").join("tips").join(&junk_id), &junk).unwrap();
     std::fs::write(pubdir("box1").join("packs").join(format!("{junk_id}.1.0.{junk_id}")), &junk).unwrap();
+    // a box that sends more than the set it lists: one part claimed, the
+    // bytes past a part's most, named by their own hash
+    let big = noise(16 * 1024 * 1024 + 1, 3);
+    let big_id = hex(blake3::hash(&big).as_bytes());
+    std::fs::write(pubdir("box1").join("packs").join(format!("{big_id}.1.0.{big_id}")), &big).unwrap();
     let stray = stray_pack(&w);
     let stray_id = hex(blake3::hash(&stray).as_bytes());
     std::fs::write(pubdir("box1").join("packs").join(format!("{stray_id}.1.0.{stray_id}")), &stray).unwrap();
@@ -246,7 +251,7 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     assert!(holds(&w, "box2", &beans[1000..1064]));
     assert!(!pubdir("box2").join("tips").join(&junk_id).exists());
     let box2_packs: Vec<String> = std::fs::read_dir(pubdir("box2").join("packs")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert!(!box2_packs.iter().any(|n| n.starts_with(&junk_id) || n.starts_with(&stray_id)), "{box2_packs:?}");
+    assert!(!box2_packs.iter().any(|n| n.starts_with(&junk_id) || n.starts_with(&stray_id) || n.starts_with(&big_id)), "{box2_packs:?}");
     assert_eq!(w.repair("laptop", "garden"), 0, "nothing left to carry");
 
     // the controller places public Git on box2 alone, and box2 is away: a

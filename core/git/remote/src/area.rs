@@ -337,6 +337,41 @@ impl Public {
 }
 
 impl Public {
+    // A pack's set of `total` parts, read with bounds: every part but the
+    // last exactly PART bytes and the last at most PART, each read no more
+    // than one byte past that and checked against the hash its name carries,
+    // never more than `most` bytes in all; the whole against the pack's
+    // name. A box that sends more than it listed is passed over.
+    pub fn get_pack_set(&self, id: &str, total: u32, most: u64) -> Result<Vec<u8>, String> {
+        let have = self.parts("packs").remove(&(id.to_string(), total)).ok_or_else(|| format!("no box lists pack {id} whole"))?;
+        let mut out: Vec<u8> = Vec::new();
+        for i in 0..total {
+            let last = i + 1 == total;
+            let hashes = have.get(&i).ok_or_else(|| format!("pack {id}: part {i} not listed"))?;
+            let mut got = None;
+            'found: for h in hashes.iter().take(MOST_LISTED) {
+                let name = format!("{}packs/{id}.{total}.{i}.{h}", self.base);
+                for s in &self.stores {
+                    let Ok(b) = s.get_range(&name, 0, PART as u64 + 1) else { continue };
+                    if b.is_empty() || b.len() > PART || (!last && b.len() != PART) || hash_hex(&b) != *h {
+                        continue;
+                    }
+                    got = Some(b);
+                    break 'found;
+                }
+            }
+            let b = got.ok_or_else(|| format!("no box gives part {i} of pack {id}"))?;
+            if out.len() as u64 + b.len() as u64 > most {
+                return Err(format!("pack {id} is larger than {most} bytes"));
+            }
+            out.extend(b);
+        }
+        if hash_hex(&out) != id {
+            return Err(format!("pack {id}: its parts are not the pack"));
+        }
+        Ok(out)
+    }
+
     // what the boxes list of one object's set of `total` parts, whole
     fn parts_any(&self, dir: &str, oid: &str, total: u64) -> Option<BTreeMap<u32, BTreeSet<String>>> {
         self.parts(dir)
