@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
-import { play as playVideo } from "./video.js";
+import { play as playVideo, ahead as videoAhead } from "./video.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -218,7 +218,7 @@ export const photos = {
           img.alt = "";
           b.prepend(img);
           if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); }
-          if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
+          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); videoAhead(videoUrl(e.id)); }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
       }

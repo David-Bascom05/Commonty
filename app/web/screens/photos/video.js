@@ -25,6 +25,18 @@ export function turn(matrix) {
   return ((deg % 360) + 360) % 360;
 }
 
+// The opening range of the videos on screen, asked for before a tap (photos.md,
+// Browsing: what is near the screen is fetched ahead), so opening one starts
+// from bytes already here. A few at once, the oldest let go.
+const early = new Map();
+const MOST_EARLY = 8;
+const taken = (r) => r.arrayBuffer().then((ab) => ({ status: r.status, range: r.headers.get("content-range"), ab }));
+export function ahead(url) {
+  if (early.has(url)) return;
+  early.set(url, fetch(url, { headers: { Range: `bytes=0-${CHUNK - 1}` } }).then(taken).catch(() => null));
+  while (early.size > MOST_EARLY) early.delete(early.keys().next().value);
+}
+
 /// Play `url` in `video` (made with a MediaSource address by the caller).
 /// `cannot(why)` when this window cannot play it; `turned(degrees)` when the
 /// file's picture is turned and this window does not turn it itself (some
@@ -49,9 +61,11 @@ export function play(video, source, url, cannot, turned = () => {}) {
     return end - video.currentTime;
   };
 
-  // the opening range is asked for at once, while the MediaSource opens
-  const range = (at) => fetch(url, { headers: { Range: `bytes=${at}-${at + CHUNK - 1}` } });
-  let first = range(0);
+  // the opening range: fetched ahead from the grid, else asked for at once,
+  // while the MediaSource opens
+  const range = (at) => fetch(url, { headers: { Range: `bytes=${at}-${at + CHUNK - 1}` } }).then(taken);
+  let first = (early.get(url) ?? Promise.resolve(null)).then((got) => got ?? range(0));
+  early.delete(url);
   first.catch(() => {});
 
   async function pump() {
@@ -63,9 +77,9 @@ export function play(video, source, url, cannot, turned = () => {}) {
       const r = await (at === 0 && first ? first : range(at));
       first = null;
       if (r.status !== 206) throw new Error(`the video's bytes did not come (${r.status})`);
-      const whole = /\/(\d+)$/.exec(r.headers.get("content-range") ?? "");
+      const whole = /\/(\d+)$/.exec(r.range ?? "");
       if (whole) total = Number(whole[1]);
-      const ab = await r.arrayBuffer();
+      const ab = r.ab;
       if (stopped || at !== next) { fetching = false; queueMicrotask(pump); return; }
       const end = at + ab.byteLength;
       next = file.appendBuffer(MP4BoxBuffer.fromArrayBuffer(ab, at), end >= total) ?? end;
