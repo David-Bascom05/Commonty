@@ -206,6 +206,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
+            apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
         }
     }
 
@@ -380,6 +381,8 @@ impl Device {
         if let Err(e) = client.sync() {
             eprintln!("sync: {e}");
         }
+        // apps turned on or off on another device, and this one's to keep
+        self.sync_apps(client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -546,8 +549,9 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
-                // the inbox's own files show in the inbox
-                .filter(|l| !l.name.starts_with("mail/"))
+                // the inbox's own files show in the inbox, the app's own
+                // settings nowhere
+                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
@@ -636,6 +640,38 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         next.developer = on;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
+    /// The account's apps, this device's copy (apps.rs); only apps.rs
+    pub(crate) fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String> {
+        let mut inner = self.inner();
+        if inner.settings.apps == apps {
+            return Ok(());
+        }
+        let mut next = inner.settings.clone();
+        next.apps = apps;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        inner.settings = next.clone();
+        *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(())
+    }
+
+    /// Home's order, this device's copy (apps.rs); only apps.rs
+    pub(crate) fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String> {
+        let mut inner = self.inner();
+        if inner.settings.home_order == order {
+            return Ok(());
+        }
+        let mut next = inner.settings.clone();
+        next.home_order = order;
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;

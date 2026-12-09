@@ -3,6 +3,7 @@
 mod account;
 mod agent;
 mod agenttest;
+mod apps;
 mod background;
 mod boxes;
 mod commands;
@@ -82,6 +83,7 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::photos,
+        commands::apps,
         commands::agent,
     ]);
     // the phone's walk begins once the app's context is there (setup)
@@ -98,11 +100,18 @@ fn handler() -> Handler {
 /// while it is, so these syncs run
 #[cfg(target_os = "android")]
 fn new_mail(_: &tauri::AppHandle, device: &Device) {
-    android::new_mail(|| device.take_in_mail());
+    // Mail turned off in Settings, Apps: taken in still, nothing said, and
+    // the push address taken back (docs/design/app.md, Apps)
+    let on = device.app_on("mail");
+    if on {
+        android::new_mail(|| device.take_in_mail());
+    } else if let Err(e) = device.take_in_mail() {
+        eprintln!("mail not taken in: {e}");
+    }
     // while the phone is locked the app is too: the mail service wakes the
     // phone through its push distributor instead, and the phone says "New mail"
     let vapid = signin::fleet_str("mailPushVapid");
-    let address = android::push_address(vapid.as_deref());
+    let address = if on { android::push_address(vapid.as_deref()) } else { None };
     if let Err(e) = device.leave_push_address(address) {
         eprintln!("push: address not left with the mail service: {e}");
     }

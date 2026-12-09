@@ -26,6 +26,7 @@ const allowed = new Set([
   "org",
   "agent",
   "photos",
+  "apps",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

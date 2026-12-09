@@ -32,6 +32,7 @@ pub const COMMANDS: &[&str] = &[
     "org",
     "agent",
     "photos",
+    "apps",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -84,6 +85,8 @@ pub struct Status {
     /// Developer settings is offered: a computer, whose terminal can use the
     /// app (docs/design/agent.md); phones have none
     pub developer: bool,
+    /// the apps this build has (apps::BUILT), for Settings, Apps
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -457,7 +460,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 24);
+        assert_eq!(COMMANDS.len(), 25);
+        assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"control"));
         assert!(COMMANDS.contains(&"org"));
         assert!(COMMANDS.contains(&"agent"));

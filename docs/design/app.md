@@ -69,6 +69,41 @@ Decided 2026-12-05 (David).
 - Later: a view across spaces (notifications, recent activity), from the
   same menu.
 
+## Apps
+
+Decided 2026-12-08 (David): most people will not want every app.
+
+- Settings, Apps lists every app this build has (Mail, Files, Photos, Git,
+  and Games, Computers and Sites once they are built), each with its icon,
+  name, a line on what it is, and a switch. All are on to start with.
+- Off: the app leaves Home, search and its own screens (a link to one goes
+  Home), and its background work stops on the account's devices (Mail's
+  new-mail notifications and push address on phones; mail is still taken
+  in). Nothing is deleted: data, servers and sites are kept, and turning it
+  back on restores it as it was. The confirmation says exactly that, and
+  when something of the app is still running (a game server, a site) it
+  asks whether to stop it or leave it running.
+- The choice is the account's, not the device's: a file in the account's
+  own storage, sealed like any other, that every device syncs; each device
+  keeps a copy so Home draws at once, and the later choice per app wins
+  when two devices change it.
+- A choice's time is held to at most five minutes past the reading
+  device's clock, so a device whose clock runs fast cannot pin it.
+- Later: an organisation hides apps in its space for everyone in it, by
+  someone with Manage on everything there, kept in its signed record
+  (accounts.md, Organisations) beside its other settings.
+- Toggling is instant: Home is drawn from the choice at once and the app
+  saves it behind (the walk holds Home to 100 ms on a slow network).
+- Home's apps are arranged by hand (David, 2026-12-08): pressed and dragged
+  with a mouse or a pen, or held a moment with a finger first (so the page
+  still scrolls), the others sliding aside as it passes; from the keyboard,
+  Alt and an arrow key move the focused app one place (the arrows alone move
+  between apps), said aloud to screen readers. The order is the account's,
+  a second file beside the choices (`.commonty/home-order`), synced and
+  sealed the same way, the later order winning; apps turned off keep their
+  places. Drawn at once, saved behind (`screens/arrange.js`; the walk holds
+  a drag to 50 ms).
+
 ## Getting it and updating
 
 - Releases are on GitHub, beside the OS's: OS releases are tagged `v0.N`, app
@@ -164,6 +199,8 @@ Built (`app/NOTES.md` has where it differs from this page):
   data the app decoded), sent mail. Saving an attachment, attaching files
   and opening a link go through the system's own dialogs and browser,
   called from Rust; the window names no file or address.
+
+- Settings, Apps: apps on and off for the account, on every device.
 
 Not yet:
 
