@@ -55,6 +55,8 @@ const MOST_FETCHERS = 16;
 export const WAKE_EVERY = 60;
 // boxes watching one account's hold at once (Hold.watch)
 export const MOST_WATCHERS = 8;
+// a socket stands this long, then its box signs a new one
+export const WATCH_FOR = 24 * 60 * 60;
 export const WAKE_FAILURES = 5;
 // a sealed message of MOST bytes: head, summary, and each piece's tag and length
 const MOST_SEALED = MOST + MOST_PIECES * 24 + 64 * 1024 + 80;
@@ -878,7 +880,7 @@ export class Hold {
     if (msg.op === 'list') return json(await this.list());
     if (msg.op === 'get') return this.get(msg);
     if (msg.op === 'ack') return this.ack(msg, account, fetchers);
-    if (msg.op === 'fetchers') return this.setFetchers(msg);
+    if (msg.op === 'fetchers') return this.setFetchers(msg, account.devices);
     if (msg.op === 'push') return this.setPush(msg);
     return text(404, 'no such action');
   }
@@ -905,14 +907,37 @@ export class Hold {
     const sockets = this.ctx.getWebSockets();
     if (sockets.length >= MOST_WATCHERS) sockets[0].close(1000, 'too many');
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1], [msg.key]);
+    // tagged with the key it was signed by, and when: what wakes it is checked against both
+    this.ctx.acceptWebSocket(pair[1], [msg.key, `at:${now()}`]);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  wakeBoxes() {
+  // a watching socket's key and when it was opened
+  watcher(socket) {
+    const tags = this.ctx.getTags?.(socket) ?? [];
+    return { key: tags[0], at: Number(String(tags[1] ?? '').slice(3)) || 0 };
+  }
+
+  closeWatchers(gone) {
     for (const socket of this.ctx.getWebSockets?.() ?? []) {
+      if (!gone(this.watcher(socket).key)) continue;
       try {
-        socket.send('mail');
+        socket.close(1000, 'no longer a fetcher');
+      } catch { /* closed */ }
+    }
+  }
+
+  // "mail" to each socket whose key is still the account's fetcher or
+  // device; a socket older than WATCH_FOR is closed (its box signs again)
+  async wakeBoxes(devices) {
+    const sockets = this.ctx.getWebSockets?.() ?? [];
+    if (!sockets.length) return;
+    const fetchers = (await this.storage.get('fetchers')) ?? [];
+    for (const socket of sockets) {
+      const { key, at } = this.watcher(socket);
+      try {
+        if (!(fetchers.includes(key) || (devices ?? []).includes(key)) || now() - at > WATCH_FOR) socket.close(1000, 'sign again');
+        else socket.send('mail');
       } catch { /* gone: its box polls */ }
     }
   }
@@ -1076,7 +1101,7 @@ export class Hold {
     meta.size = s.size;
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
-    this.wakeBoxes();
+    await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
     await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices));
     return json({ id });
   }
@@ -1115,7 +1140,7 @@ export class Hold {
     await this.keep(`m:${id}`, {
       id, gen: s.gen, size: bytes.length, pieces: s.pieces.length, at: now(), complete: true, acks: [], took: false, from: 'member',
     });
-    this.wakeBoxes();
+    await this.wakeBoxes(account.devices);
     await this.later(this.wakeDevices(account.devices));
     return json({ id });
   }
@@ -1149,14 +1174,17 @@ export class Hold {
     return json({ dropped: false, acks: m.acks.length });
   }
 
-  async setFetchers({ keys }) {
+  async setFetchers({ keys }, devices) {
     if (!Array.isArray(keys) || keys.length > MOST_FETCHERS || !keys.every((k) => HEX64.test(k))) return text(400, 'keys: up to 16 hex keys');
     await this.keep('fetchers', [...new Set(keys)]);
+    // a fetcher no longer named loses its socket at once
+    this.closeWatchers((key) => !keys.includes(key) && !(devices ?? []).includes(key));
     return json({ fetchers: keys.length });
   }
 
   async purge(terminal) {
     this.purged = true;
+    this.closeWatchers(() => true);
     await this.storage.put('terminal-purge', terminal);
     for (const key of (await this.storage.list({})).keys()) {
       if (key !== 'terminal-purge') await this.storage.delete(key);

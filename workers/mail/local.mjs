@@ -49,6 +49,7 @@ export function local(settings, { meter = null } = {}) {
           };
         },
         getWebSockets: (tag) => sockets.filter((s) => tag === undefined || s.tags.includes(tag)).map((s) => s.ws),
+        getTags: (ws) => sockets.find((s) => s.ws === ws)?.tags ?? [],
       };
       let instance = new Kind(ctx, env);
       const object = {

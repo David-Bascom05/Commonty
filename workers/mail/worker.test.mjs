@@ -1177,3 +1177,30 @@ test('a hold request asks the directory once a window, not once a request', asyn
   for (let i = 0; i < 10; i += 1) assert.equal((await call(env, annBox, 'list', { account: ANN }))[0], 200);
   assert.equal(asked.length, 1);
 });
+
+test('a fetcher no longer named, a purged account, or a socket a day old gets no wake', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub, annBox2.pub] }))[0], 200);
+  assert.ok((await watch(env, annBox)).upgraded);
+  assert.ok((await watch(env, annBox2)).upgraded);
+  const hold = env.HOLD.get(ANN);
+  const [one, two] = hold.sockets.map((x) => x.ws);
+  // the member names only the second box now: the first's socket closes
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox2.pub] }))[0], 200);
+  assert.ok(one.closed);
+  await worker.email(incoming('ann@commonty.org', bytes(100)), env);
+  assert.deepEqual(one.sent, []);
+  assert.deepEqual(two.sent, ['mail']);
+  // a day on, the socket is closed instead of woken: its box signs again
+  later(24 * 60 * 60 + 1);
+  await publish(env, ANN_AND_BOB(2));
+  await worker.email(incoming('ann@commonty.org', bytes(100)), env);
+  assert.deepEqual(two.sent, ['mail']);
+  assert.ok(two.closed);
+  // purged: every socket goes
+  assert.ok((await watch(env, annBox2)).upgraded);
+  const three = hold.sockets[0].ws;
+  await hold.fetch('https://mail/internal/policy', { method: 'POST', headers: { 'x-account': JSON.stringify({ id: ANN }) } });
+  assert.ok(three.closed);
+});
