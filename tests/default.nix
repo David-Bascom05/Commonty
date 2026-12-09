@@ -391,6 +391,9 @@ in
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
   photos = pkgs.callPackage ../core/photos/package.nix { runTests = true; };
+  # game servers' rules: the catalogue, the settings form, who may do what,
+  # chipping in, auto-stop (docs/design/games.md)
+  games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
 
   # git: the rules' property tests, the records, stock git end to end
   git = pkgs.callPackage ../core/git/package.nix { runTests = true; };

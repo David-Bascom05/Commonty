@@ -143,7 +143,13 @@ Decided 2026-12-08 (David).
   A choice list where the egg has one, a number where it wants one, yes and
   no for a switch. A password whose egg default is not empty is replaced
   with a random one unless the member sets their own: the egg is public, so
-  its default is too. Settings change from the server page; a running
+  its default is too. Every credential setting (by its name, label or
+  description) gets the same: an egg default or a common password
+  (changeme, admin...) is never kept, and a member cannot choose one; only
+  an empty join password stays, as no password. Tokens and keys the member
+  must bring (a Steam game server login token, an API key, the Steam
+  sign-in) are never made up and start empty. All of them show as
+  passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
 - The catalogue and every cover are bundled in the app, so the library
   never waits on the network (The Games screen). A new catalogue arrives
@@ -319,4 +325,21 @@ Inferred while writing this page, not yet decided with David:
 
 ## Built and not yet
 
-Not yet: everything.
+Built:
+
+- The catalogue (`core/games/catalogue`): `resolve.py` reads Pelican's
+  games-steamcmd, games-standalone and minecraft eggs at pinned commits and
+  `curated.json`, and writes `core/games/core/src/catalogue.json` (147 games, 117 with covers,
+  40 under Wine) and the app's `library.json` and covers. `curated.json`
+  holds what eggs do not say: default ports, memory and cores, world
+  folders, mods, RCON and the game's own commands, how to join, and the
+  Steam ids of games whose names Steam's search does not find.
+- The rules (`core/games/core`): the catalogue's checks (paths stay inside
+  the server's folder, names are names, commands are one line), the
+  settings form and the environment made from it (public default passwords
+  replaced, RCON passwords always made), the egg's placeholders (startup
+  lines name variables, never values), who may do what at a server (a
+  guest joins and nothing more), chipping in and the allowance, auto-stop,
+  and the state words.
+
+Not yet: everything else.
