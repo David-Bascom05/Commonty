@@ -34,7 +34,8 @@ Code, tests and OS use the same areas.
     `library.json` and covers; run by hand, the result committed. `core`:
     the pure rules (the catalogue's checks, the settings form, who may do
     what, chipping in, auto-stop). `mods`: Modrinth and Thunderstore,
-    read and fetched.
+    read and fetched. `runner`: `commonty-game-runner`, what
+    runs inside a game server's VM; `guest.nix` is that VM's image.
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -110,7 +111,9 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `git`              | Git: the rules' property tests, stock git end to end, the box serving signed tips |
 | `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
-| `games`            | Game servers' rules: the catalogue, settings, access, chip in |
+| `games`            | Game servers' rules, and the runner's unit tests |
+| `games-guest`      | A game server's VM image evaluates            |
+| `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

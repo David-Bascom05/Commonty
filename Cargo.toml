@@ -24,6 +24,7 @@ members = [
     "core/photos/store",
     "core/games/core",
     "core/games/mods",
+    "core/games/runner",
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",

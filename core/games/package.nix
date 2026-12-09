@@ -3,6 +3,8 @@
   pkgs,
   # the check runs every test of the crate; the package alone skips them
   runTests ? false,
+  # the runner inside a game server's VM, instead of the rules
+  runner ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -19,10 +21,11 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-games-core" "commonty-games-mods" ]
+    lib.getAttrs [ "commonty-games-core" "commonty-games-mods" "commonty-games-runner" ]
       (rust.workspace {
         commonty-games-core = crate ./core [ ];
         commonty-games-mods = crate ./mods [ ./mods/tests ];
+        commonty-games-runner = crate ./runner [ ];
       }).workspaceMembers;
 in
 if runTests then
@@ -32,5 +35,7 @@ if runTests then
       path = (rust.tested m).test;
     }) members
   )
+else if runner then
+  members.commonty-games-runner.build
 else
   members.commonty-games-core.build

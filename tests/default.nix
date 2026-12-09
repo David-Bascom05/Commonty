@@ -394,6 +394,17 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
+  # runtimes eggs call (building it is the image's own job)
+  games-guest = pkgs.writeText "games-guest" (
+    builtins.unsafeDiscardStringContext
+      (import (pkgs.path + "/nixos") {
+        system = pkgs.stdenv.hostPlatform.system;
+        configuration = {
+          imports = [ ../core/games/guest.nix ];
+        };
+      }).config.system.build.toplevel.drvPath
+  );
 
   # git: the rules' property tests, the records, stock git end to end
   git = pkgs.callPackage ../core/git/package.nix { runTests = true; };
@@ -518,6 +529,9 @@ in
 
   # a message into the hold, sealed, taken by a box, opened by the member
   mail-vm = vm "mail" "mail-vm" { };
+
+  # a game server's VM: the runner installs, configures, runs, saves and stops a stand-in game
+  games-vm = vm "games" "games-vm" { };
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
