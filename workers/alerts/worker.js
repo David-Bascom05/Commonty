@@ -956,6 +956,25 @@ export const FREE = {
   kvWrites: 1_000,
 };
 export const USAGE_WARN = 0.5;
+// The brake (David, 2026-12-10): past this share of any daily limit the
+// controller goes slow until midnight UTC (core/control/worker glue.rs):
+// one KV key in its routes namespace (binding CONTROL), which its five-minute
+// watchdog reads; the value is when slow mode ends, UTC seconds
+export const USAGE_BRAKE = 0.7;
+export const SLOW_KEY = 'slow';
+// the limits past the brake
+export const overBrake = (totals) => Object.entries(FREE).filter(([k, limit]) => (totals[k] ?? 0) / limit >= USAGE_BRAKE).map(([k]) => k);
+// sets the brake until the next midnight UTC, once: a KV write a day at most
+export async function brake(env, totals, at = new Date()) {
+  const over = overBrake(totals);
+  if (!over.length || !env.CONTROL) return null;
+  const until = String(Math.floor(at.getTime() / 86_400_000 + 1) * 86_400);
+  if ((await env.CONTROL.get(SLOW_KEY)) !== until) {
+    await env.CONTROL.put(SLOW_KEY, until, { expirationTtl: 2 * 86_400 });
+    console.log(`brake: slow mode until ${until} (${over.join(', ')} past ${USAGE_BRAKE * 100}%)`);
+  }
+  return { until: Number(until), over };
+}
 const LIMIT_NAMES = {
   workerRequests: 'Worker requests',
   objectRequests: 'Durable Object requests (incoming WebSocket messages count 1 in 20)',
@@ -1017,6 +1036,9 @@ export async function checkUsage(env, at = new Date()) {
   const body = await answer.json();
   if (!answer.ok || body.errors?.length) throw new Error(`usage not read: ${answer.status} ${JSON.stringify(body.errors ?? '').slice(0, 200)}`);
   const totals = usageTotals(body.data);
+  // the brake first: it must not wait on the Fleet object, which may be out
+  // of rows written itself
+  await brake(env, totals, at);
   const over = overHalf(totals, at);
   if (over.length) {
     const told = await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });

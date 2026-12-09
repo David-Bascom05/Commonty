@@ -77,6 +77,11 @@ pub struct Engine {
     /// runner-owner questions per requester in the current hour
     #[serde(default)]
     pub owner_asks: BTreeMap<String, (u64, u32)>,
+    /// Slow mode until then (UTC seconds): the account past 70% of a daily
+    /// free limit (the alerts Worker's usage check, glue.rs). Never stored:
+    /// the object keeps it, and plans carry it to the boxes.
+    #[serde(skip)]
+    pub slow_until: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +134,20 @@ pub struct BoxPlan {
     pub assignments: Vec<Assignment>,
     pub stops: Vec<u64>,
     pub events: Vec<u64>,
+    /// Slow mode until then (UTC seconds), 0 if not: the box reports four
+    /// times less often and takes jobs only on a hint (agent v2runtime.rs).
+    /// An agent from before ignores it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slow_until: u64,
+}
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+impl Engine {
+    /// Whether slow mode holds at `now`
+    pub fn slow(&self, now: u64) -> bool {
+        self.slow_until > now
+    }
 }
 impl Engine {
     pub fn new(epoch: u64, now: u64) -> Result<Self, String> {
@@ -152,6 +171,7 @@ impl Engine {
             admin_log: Vec::new(),
             tickets: BTreeMap::new(),
             owner_asks: BTreeMap::new(),
+            slow_until: 0,
         })
     }
     pub fn transaction<T>(
@@ -1338,7 +1358,8 @@ impl Engine {
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),
                 stops: engine.state.assignments.values().filter(|a| a.box_id == req.sender && !a.desired).map(|a| a.id).chain(unknown_applied).take(64).collect(),
-                events: engine.state.outbox.iter().filter(|e| !e.acknowledged && matches!(e.kind, crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender)).map(|e| e.id).take(64).collect() };
+                events: engine.state.outbox.iter().filter(|e| !e.acknowledged && matches!(e.kind, crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } if box_id == req.sender)).map(|e| e.id).take(64).collect(),
+                slow_until: if engine.slow(now) { engine.slow_until } else { 0 } };
             let reply = engine.reply(config, format!("box/{}", req.sender), "plan-v2".into(), serde_json::to_string(&plan).map_err(|e| e.to_string())?, now, signer)?;
             engine.record(journal, fingerprint, reply, now)
         })
@@ -1518,7 +1539,7 @@ impl Engine {
     /// - `seen` and `sequence` of a box on a live socket (its attachment
     ///   keeps them; a closing socket's are written, glue.rs);
     /// - the last clock and services' demand windows, written when an hour
-    ///   ahead of storage.
+    ///   ahead of storage, and not at all in slow mode.
     pub fn persisted_form(&mut self, stored: Option<&Engine>, live: &std::collections::BTreeSet<u64>) {
         self.replay.clear();
         self.challenges.pending.clear();
@@ -1527,7 +1548,9 @@ impl Engine {
         };
         self.replies = stored.replies;
         self.challenges.counter = stored.challenges.counter;
-        if self.state.last_clock < stored.state.last_clock.saturating_add(COARSE_SECONDS) {
+        // in slow mode nothing optional is written: the coarse clocks wait
+        let coarse = if self.slow(self.state.last_clock) { u64::MAX } else { COARSE_SECONDS };
+        if self.state.last_clock < stored.state.last_clock.saturating_add(coarse) {
             self.state.last_clock = stored.state.last_clock;
         }
         for (id, n) in self.state.nodes.iter_mut() {
@@ -1544,7 +1567,7 @@ impl Engine {
         }
         for (id, v) in self.state.services.iter_mut() {
             let Some(s) = stored.state.services.get(id) else { continue };
-            if v.window_start < s.window_start.saturating_add(COARSE_SECONDS) {
+            if v.window_start < s.window_start.saturating_add(coarse) {
                 v.window_start = s.window_start;
                 v.window_count = s.window_count;
                 v.demand = s.demand;
