@@ -44,7 +44,7 @@ with subtest("it shuts down as any box does, the dead disk let go of"):
     took = time.monotonic() - started
     # every wait on the dead disk is bounded: a stuck stop, the last sync, the
     # last kill (systemd-shutdown), each in its own timeout
-    assert took < 300, f"shutdown took {took:.0f} s"
+    assert took < 60, f"shutdown took {took:.0f} s"
 
 with subtest("it boots with a blank disk in that one's place, and says which is missing"):
     # a new, empty disk where the pulled one was
