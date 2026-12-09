@@ -13,7 +13,7 @@ with subtest("each data disk is a pool of its own"):
         status = box.succeed(f"zpool status {pool}")
         assert "mirror" not in status and "raidz" not in status, status
         assert box.succeed(f"zfs get -H -o value encryption {pool}/enc/data").strip() == "aes-256-gcm"
-        box.succeed(f"findmnt -rn /disks/{pool}", f"echo kept > /disks/{pool}/proof")
+        box.succeed(f"findmnt -rn /disks/{pool}", f"echo kept > /disks/{pool}/proof", f"zpool sync {pool}")
     box.succeed("systemctl is-active commonty-disk-check.service")
 
 gone = pools[1]
