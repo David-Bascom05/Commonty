@@ -1,28 +1,13 @@
 # The proofs on every change: the Lean models (proofs/model), the proofs on
 # the Rust code (proofs/code/lean), and that the extracted Lean is of the Rust in
-# this tree. Locally: docs/internal/proofs.md
+# this tree. Locally: docs/internal/proofs.md. Each job runs when its files
+# changed (.github/changes.py); "required" reports for the whole run
 name: proofs
 
 on:
   push:
     branches: [main]
-    paths:
-      - "proofs/**"
-      - "core/storage/core/**"
-      - "core/accounts/core/**"
-      - "core/mail/core/**"
-      - "core/control/**"
-      - "core/updates/core/**"
-      - ".github/workflows/proofs.yml"
   pull_request:
-    paths:
-      - "proofs/**"
-      - "core/storage/core/**"
-      - "core/accounts/core/**"
-      - "core/mail/core/**"
-      - "core/control/**"
-      - "core/updates/core/**"
-      - ".github/workflows/proofs.yml"
   workflow_dispatch:
 
 permissions:
@@ -40,8 +25,43 @@ env:
   AXIOMS_OK: "^'[^']+' (does not depend on any axioms|depends on axioms: \\[(propext|Classical\\.choice|Quot\\.sound)(, (propext|Classical\\.choice|Quot\\.sound))*\\])$"
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      current: ${{ steps.changes.outputs.proofs_current }}
+      models: ${{ steps.changes.outputs.proofs_models }}
+      code: ${{ steps.changes.outputs.proofs_code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+
+  required:
+    if: always()
+    needs: [changes, current, models, code]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes, current, models, code: $RESULTS"
+          for r in $RESULTS; do
+            case $r in success|skipped) ;; *) exit 1 ;; esac
+          done
+
   # Rust changed but the Lean was not extracted again: the proofs are of old code
   current:
+    needs: changes
+    if: needs.changes.outputs.current == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,6 +84,8 @@ jobs:
           exit "$stale"
 
   models:
+    needs: changes
+    if: needs.changes.outputs.models == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -110,6 +132,8 @@ jobs:
           fi
 
   code:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
