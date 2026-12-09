@@ -133,6 +133,8 @@ pub struct Repairer {
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
+    // the addresses last told with the binding
+    told: Mutex<Option<Vec<String>>>,
     seen: Mutex<HashMap<u64, u64>>,
     // each place's box name, and where the Worker last said each box is
     names: Vec<String>,
@@ -191,6 +193,7 @@ impl Repairer {
             started: now(),
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
+            told: Mutex::new(None),
             seen: Mutex::new(HashMap::new()),
             names,
             located: Mutex::new(HashMap::new()),
@@ -296,17 +299,23 @@ impl Repairer {
         }
     }
 
-    // tells the Worker which network key is this box's, once it takes it
+    // tells the Worker which network key is this box's, once it takes it,
+    // and again whenever the addresses it answers on change
     pub fn bind(&self) {
         use std::sync::atomic::Ordering;
         let (Some(w), Some((at, sig))) = (&self.worker, &self.binding) else {
             return;
         };
-        if self.bound.load(Ordering::Relaxed) {
+        let addrs = lan_addrs(&self.cfg.listen);
+        let told = self.told.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if self.bound.load(Ordering::Relaxed) && told.as_ref() == Some(&addrs) {
             return;
         }
-        match w.bind(&self.cfg.name, *at, sig) {
-            Ok(_) => self.bound.store(true, Ordering::Relaxed),
+        match w.bind(&self.cfg.name, *at, sig, &addrs) {
+            Ok(_) => {
+                self.bound.store(true, Ordering::Relaxed);
+                *self.told.lock().unwrap_or_else(|e| e.into_inner()) = Some(addrs);
+            }
             Err(e) => eprintln!("bind: not taken: {e}"),
         }
     }
@@ -431,4 +440,46 @@ pub fn describe(r: &Report) -> String {
 
 pub fn my_place(key: &SigningKey) -> u64 {
     place_id(&key.verifying_key().to_bytes())
+}
+
+// Where this box answers directly: its address on the house network (the
+// one its default route leaves from) and a global IPv6 address when it has
+// one, on the piece server's port. No packet is sent: a UDP socket is only
+// pointed at documentation addresses to ask the kernel which source it
+// would use. A device or box there still checks the box's key (Noise).
+pub fn lan_addrs(listen: &str) -> Vec<String> {
+    use std::net::{IpAddr, UdpSocket};
+    let Some(port) = listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) else {
+        return vec![];
+    };
+    let source = |bind: &str, to: &str| -> Option<IpAddr> {
+        let s = UdpSocket::bind(bind).ok()?;
+        s.connect(to).ok()?;
+        Some(s.local_addr().ok()?.ip())
+    };
+    let mut out = Vec::new();
+    if let Some(IpAddr::V4(ip)) = source("0.0.0.0:0", "192.0.2.1:9") {
+        if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
+            out.push(format!("http://{ip}:{port}"));
+        }
+    }
+    if let Some(IpAddr::V6(ip)) = source("[::]:0", "[2001:db8::1]:9") {
+        let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
+        if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
+            out.push(format!("http://[{ip}]:{port}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod lan_tests {
+    #[test]
+    fn a_box_names_only_addresses_on_its_port() {
+        for a in super::lan_addrs("0.0.0.0:7480") {
+            assert!(crate::arbiter::addr_ok(&a) && a.ends_with(":7480"), "{a}");
+            assert!(!a.contains("127.0.0.1") && !a.contains("[::1]") && !a.contains("[fe80"), "{a}");
+        }
+        assert!(super::lan_addrs("no port").is_empty());
+    }
 }

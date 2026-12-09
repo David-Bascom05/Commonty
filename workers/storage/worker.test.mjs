@@ -1962,3 +1962,63 @@ test('a kept relay decision is never another name\'s: a newline in a name, and n
   assert.equal(await relay(`o/${other}/pieces/y`), false);
   assert.equal(asked.length, 5);
 });
+
+// A box names where it answers directly; devices go there before the relay
+test('a box\'s own addresses go only to the fleet\'s own, as the box signed them, only for the binding in force, and only when they change', async () => {
+  const { env, call } = await service();
+  const { addrOk } = await import('./worker.js');
+  const publicList = async () => (await (await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env)).json()).boxes;
+  const signedList = async (who) => (await call(who, 'boxes', {}))[1].boxes;
+  const addrs = ['http://192.168.1.21:7480', 'http://[2600:1700::21]:7480'];
+  const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
+  const bindWith = async (a, who = boxA, at = now()) => call(who, 'bind', {
+    name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', who.pub, now())),
+    addrs: a, addrs_at: at, addrs_sig: hex(await who.sign(new TextEncoder().encode(addrsMessage(who.pub, at, a)))),
+  });
+  later(1);
+  assert.equal((await bindWith(addrs))[0], 200);
+  // a box of the fleet (or the owner) asking signed hears them; anyone else does not
+  const a = (await signedList(boxB)).find((b) => b.name === 'a');
+  assert.deepEqual(a.addrs, addrs);
+  assert.equal(await verify(unhex(boxA.pub), new TextEncoder().encode(addrsMessage(boxA.pub, a.addrs_at, a.addrs)), unhex(a.addrs_sig)), true);
+  assert.equal((await signedList(owner)).find((b) => b.name === 'a').addrs.length, 2);
+  assert.equal((await publicList()).find((b) => b.name === 'a').addrs, undefined);
+  assert.equal((await signedList(stranger)).find((b) => b.name === 'a').addrs, undefined);
+  assert.equal((await signedList(boxB)).find((b) => b.name === 'b').addrs, undefined);
+  // the same addresses again write nothing
+  const fleet = env.STORAGE.get('fleet');
+  const before = fleet.writes();
+  later(1);
+  assert.equal((await bindWith(addrs))[0], 200);
+  assert.equal(fleet.writes(), before);
+  // never a local or odd address, nor another port
+  later(1);
+  assert.equal((await bindWith(['http://127.0.0.1:7480']))[0], 200);
+  assert.deepEqual((await signedList(boxB)).find((b) => b.name === 'a').addrs, addrs);
+  for (const bad of ['http://127.0.0.1:7480', 'http://169.254.1.1:7480', 'http://0.0.0.0:7480', 'http://224.0.0.1:7480', 'http://255.255.255.255:7480',
+    'http://192.0.2.1:7480', 'http://[::1]:7480', 'http://[::]:7480', 'http://[fe80::1]:7480', 'http://[ff02::1]:7480', 'http://[2001:db8::1]:7480',
+    'http://[::ffff:7f00:1]:7480', 'http://[::ffff:127.0.0.1]:7480', 'http://192.168.1.21:22', 'http://evil.example:7480']) {
+    assert.equal(addrOk(bad), false, bad);
+  }
+  for (const good of ['http://10.0.0.2:7480', 'http://8.8.4.4:7480', 'http://[fd00::2]:7480']) assert.equal(addrOk(good), true, good);
+});
+
+// a replaced key writes no addresses
+test('a replaced box key cannot name addresses', async () => {
+  const { env, call } = await service();
+  const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
+  const bindAs = async (who, a, tpmAt) => call(who, 'bind', {
+    name: 'a', tpm_at: tpmAt, tpm_sig: tpmA.sign(bindingMessage('a', who.pub, tpmAt)),
+    addrs: a, addrs_at: now(), addrs_sig: hex(await who.sign(new TextEncoder().encode(addrsMessage(who.pub, now(), a)))),
+  });
+  const newKey = key(seed(77));
+  later(5);
+  const oldAt = now() - 3;
+  assert.equal((await bindAs(newKey, ['http://192.168.1.30:7480'], now()))[0], 200);
+  later(1);
+  // the old key, with an old binding, is refused, and its addresses with it
+  assert.equal((await bindAs(boxA, ['http://192.168.1.66:7480'], oldAt))[0], 403);
+  const listed = (await call(newKey, 'boxes', {}))[1].boxes.find((b) => b.name === 'a');
+  assert.deepEqual(listed.addrs, ['http://192.168.1.30:7480']);
+  assert.equal(env.STORAGE.get('fleet').kept.get('addrs:a').key, newKey.pub);
+});
