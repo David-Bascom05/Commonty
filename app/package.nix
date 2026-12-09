@@ -18,6 +18,9 @@
   gtk3,
   librsvg,
   libayatana-appindicator,
+  # Photos' videos in the window: the MP4 and MOV container (good), H.264
+  # and HEVC (libav), and their parsers (bad)
+  gst_all_1,
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
@@ -27,6 +30,8 @@
   nodejs,
   # the mail frame in the real window engine, under a virtual screen
   xvfb-run,
+  # the walk's video, made at test time (no media file in the repository)
+  ffmpeg-headless,
   xdotool,
   dbus,
   # Git: the member's repositories are mirrored by running git
@@ -125,6 +130,11 @@ let
       libsoup_3
       gtk3
       librsvg
+      gst_all_1.gstreamer
+      gst_all_1.gst-plugins-base
+      gst_all_1.gst-plugins-good
+      gst_all_1.gst-plugins-bad
+      gst_all_1.gst-libav
     ];
     postInstall = ''
       mkdir -p $out/lib/commonty
@@ -204,6 +214,10 @@ if runTests then
         grep -q 'refused' refused
         if DISPLAY=:7 ${app}/bin/commonty-app --frame-test 2> refused; then exit 1; fi
         grep -q 'is not an Xvfb' refused
+        # a phone's kind of video for Photos: 12 s, 1280x720 H.264, index first
+        ${ffmpeg-headless}/bin/ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=12 \
+          -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v 4M -movflags +faststart walk-video.mp4
+        export WALK_VIDEO=$PWD/walk-video.mp4
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \

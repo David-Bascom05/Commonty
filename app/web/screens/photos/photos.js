@@ -8,6 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
+import { play as playVideo } from "./video.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -25,6 +26,9 @@ export function forgetSession() { session = null; base = null; ready_.clear(); m
 const hi = devicePixelRatio > 1.5;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
+// a video's file, by ranges: its opening seconds from this device, the rest
+// as it plays (photos.rs, video_bytes)
+const videoUrl = (id) => `${base}m/${id}`;
 
 // What opening a photo shows: the screen picture fitted to the viewer's
 // stage in device pixels (photos.css, .ph-stage), made by the device as a
@@ -203,7 +207,7 @@ export const photos = {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
           dataset: { id: e.id },
           onpointerdown: () => picture(e.id),
-          onclick: () => go("photo", { view, id: e.id, month: r.month, tapped: performance.now() }) });
+          onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
         decoded(tileUrl(e.id)).then((img) => {
@@ -323,6 +327,7 @@ export const photo = {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
     window.__photoShown = -1;
+    window.__videoStarted = -1;
     const shownNow = () => { if (window.__photoShown < 0) requestAnimationFrame(() => setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; })); };
     const view = p.view ?? "timeline";
     const stage = el("div", { className: "ph-stage" });
@@ -330,10 +335,31 @@ export const photo = {
     const bar = el("div", { className: "ph-bar" });
     const wrap = el("div", { className: "ph-viewer" }, el("div", { className: "ph-left" }, bar, stage), info);
     let list = [], at = 0;
+    // a video plays at once, at full quality, from where it was tapped
+    // the stop of the video playing now, if one is
+    let stopVideo = null;
+    photo.leave = () => stopVideo?.();
+    const play = (e) => {
+      stopVideo?.();
+      const source = window.MediaSource ? new MediaSource() : null;
+      const address = source ? URL.createObjectURL(source) : "";
+      const v = el("video", { className: "ph-video", controls: true, autoplay: true, playsInline: true, src: address, ariaLabel: "Video", dataset: { id: e.id } });
+      v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
+      stage.replaceChildren(v);
+      const cannot = (why) => {
+        if (stage.firstChild !== v) return;
+        const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", id: e.id } }).then((r) => r?.saved && toast("Saved"), fail) });
+        stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
+        URL.revokeObjectURL(address);
+      };
+      if (!source) { cannot("this window has no MediaSource"); return; }
+      stopVideo = playVideo(v, source, videoUrl(e.id), cannot);
+    };
     const show = (i) => {
       at = i;
       const e = list[i];
       if (!e) return;
+      if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       picture(e.id).then((img) => {
         if (list[at] !== e) return;
         if (img && stage.firstChild === img) return;
@@ -370,7 +396,8 @@ export const photo = {
     stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     // the picture first, from what was decoded on the way here
-    ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
+    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play({ id: p.id }); });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
     ready().then(() => month(view, p.month)).then((entries) => { list = entries; show(Math.max(0, entries.findIndex((e) => e.id === p.id))); });
     return wrap;
   },
