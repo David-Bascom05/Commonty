@@ -102,6 +102,14 @@ pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> R
     Ok(())
 }
 
+impl HeldKey {
+    /// The device key's Ed25519 secret, for the transport's node key: it
+    /// proves to a box the key the account lists (docs/design/transport.md)
+    pub fn transport_secret(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.0.signing_key().to_bytes())
+    }
+}
+
 impl KeySigner for HeldKey {
     fn public(&self) -> Key {
         self.0.public()

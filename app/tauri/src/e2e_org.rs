@@ -83,6 +83,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
                 users_url: None,
                 storage_url: None,
                 storage_key: None,
+                transport_relays: Vec::new(),
                 domain: "commonty.org".into(),
             },
             None,

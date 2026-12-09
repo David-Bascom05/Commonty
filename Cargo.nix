@@ -4547,6 +4547,10 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
@@ -4639,6 +4643,11 @@ rec {
             name = "tauri-plugin-updater";
             packageId = "tauri-plugin-updater";
             target = { target, features }: (("linux" == target."os" or null) || (target."windows" or false) || ("macos" == target."os" or null));
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" ];
           }
           {
             name = "ureq";
