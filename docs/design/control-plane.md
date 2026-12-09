@@ -90,6 +90,11 @@ is genuinely necessary to protect the box or essential services.
 
 ## Controller authority and hostile boxes
 
+Boxes and devices may hold direct connections to one another for traffic
+([transport](transport.md)): transport only. A connection proves a key,
+which is checked against the signed records; it grants nothing, and no box is
+trusted because of one.
+
 David's requirement: a malicious device must not gain control of the fleet.
 Every server is untrusted, including David's and other admins' servers,
 even when it claims to run an approved image. Cloudflare is the only
