@@ -28,6 +28,7 @@
     "allow-org",
     "allow-agent",
     "allow-photos",
-    "allow-apps"
+    "allow-apps",
+    "allow-games"
   ]
 }

@@ -42,6 +42,7 @@ mod updater;
 mod android;
 mod walk;
 mod walk_org;
+mod walk_games;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -83,6 +84,7 @@ fn handler() -> Handler {
         commands::git,
         commands::scan_code,
         commands::org,
+        commands::games,
         commands::photos,
         commands::apps,
         commands::agent,

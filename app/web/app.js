@@ -23,6 +23,7 @@ import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
 import * as git from "./screens/git/inapp.js";
+import * as games from "./screens/games/games.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -52,6 +53,7 @@ const screens = {
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
+  games: games.games, gameServer: games.gameServer,
   ...org.screens,
   ...photosScreens.screens,
 };
