@@ -1438,6 +1438,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-games-mods"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-git"
 version = "0.1.0"
 dependencies = [
