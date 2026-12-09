@@ -148,8 +148,9 @@ Walls hit so far:
       optional features instead of Server's; no Docker, Service Fabric,
       TESTSIGNING (Secure Boot), Windows Update (its client checks
       Microsoft's own certificates, so it cannot be recorded), .NET 3.5
-      (Windows Update only), Visual Studio's SSIS extension (its installer
-      never finished in the build VM) or Sysprep
+      (Windows Update only), Visual Studio's extensions (SSIS,
+      Installer Projects, WiX's, the two BI tools: VSIXInstaller never
+      finished in the build VM; being looked into) or Sysprep
       (the image keeps the box's activation). A stage runs only from a
       disk whose manifest carries the build's own key's MAC, from a copy
       only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA

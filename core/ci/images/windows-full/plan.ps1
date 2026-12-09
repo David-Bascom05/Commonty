@@ -13,8 +13,8 @@
 #   - TESTSIGNING is not set (Secure Boot forbids it);
 #   - Windows Update is left out: its client checks Microsoft's own
 #     certificates, so it cannot be recorded, and the media is dated;
-#   - no SSIS extension for Visual Studio (compat.ps1): its installer never
-#     finished in the build VM;
+#   - no Visual Studio extensions (Install-VSExtensions): VSIXInstaller
+#     never finished in the build VM (SSIS's installer neither);
 #   - no Sysprep: the image keeps the box's activation.
 $IV = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP; IMAGE_VERSION = (Get-Content "$P\image-version"); IMAGE_OS = 'win25';
     AGENT_TOOLSDIRECTORY = 'C:\hostedtoolcache\windows'; IMAGEDATA_FILE = 'C:\imagedata.json' }
@@ -54,7 +54,7 @@ switch ($stage) {
     }
     4 {
         Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json'")
-        Scripts $VARS @('Install-Wix.ps1', 'Install-VSExtensions.ps1', 'Install-AzureCli.ps1', 'Install-AzureDevOpsCli.ps1',
+        Scripts $VARS @('Install-Wix.ps1', 'Install-AzureCli.ps1', 'Install-AzureDevOpsCli.ps1',
             'Install-ChocolateyPackages.ps1', 'Install-JavaTools.ps1', 'Install-Kotlin.ps1', 'Install-OpenSSL.ps1')
     }
     5 {
