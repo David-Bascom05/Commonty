@@ -837,9 +837,15 @@ export function diskPlace(place, disk) {
 }
 // each disk place of the known boxes, to the box's key and the disk
 export function diskPlaces(known) {
+  // every box's own place first: no disk of another box ever stands for it,
+  // and of two that would be one place, the first named keeps it
   const out = new Map();
+  for (const [key, b] of Object.entries(known)) out.set(diskPlace(b.place, 0), { key, disk: 0 });
   for (const [key, b] of Object.entries(known)) {
-    for (let d = 0; d < MAX_DISKS; d += 1) out.set(diskPlace(b.place, d), { key, disk: d });
+    for (let d = 1; d < MAX_DISKS; d += 1) {
+      const id = diskPlace(b.place, d);
+      if (!out.has(id)) out.set(id, { key, disk: d });
+    }
   }
   return out;
 }
@@ -1921,18 +1927,17 @@ export class Storage {
   // service committed (the receipt names the box), otherwise a record a box
   // serves, which it keeps only while it holds pieces of that stripe. The box
   // must then prove every piece it says it has, and have at least one.
-  // the numbers of a box's disks that are up (the Disks question); [0] for a
-  // box that does not know it
-  async disksUp(box) {
-    const a = await this.ask(box, OP.disks, '');
-    if (a.status !== 0 || a.body.length % 32 !== 0 || a.body.length === 0) return [0];
-    const v = new DataView(a.body.buffer, a.body.byteOffset, a.body.length);
-    const up = [];
-    for (let i = 0; i < a.body.length; i += 32) {
-      const d = v.getBigUint64(i, true);
-      if (v.getBigUint64(i + 24, true) !== 0n && d < BigInt(MAX_DISKS)) up.push(Number(d));
+  // The disks of a box this service knows hold data, whatever the box says:
+  // disk 0, and each disk a rebuild was granted onto. The audit picks among
+  // these, so a box cannot steer it to its good disks
+  async disksHolding(box, known) {
+    const places = diskPlaces(known);
+    const out = new Set([0]);
+    for (const [, e] of await this.storage.list({ prefix: 'lease:' })) {
+      const at = places.get(String(e.target));
+      if (at && at.key === box) out.add(at.disk);
     }
-    return up.length ? up : [0];
+    return [...out].sort((a, b) => a - b);
   }
 
   async checkOne(known, places, pick) {
@@ -2026,10 +2031,12 @@ export class Storage {
     // every owner the boxes serve is checked, one at random each time
     const owners = await this.owners();
     const owner = owners[pick(owners.length)];
-    // one of its disks that is up: a box from before disks has disk 0 alone
-    const disks = await this.disksUp(box);
+    // one of the disks known to hold data, chosen here: one the box says is
+    // down or not there fails the check, never skips it
+    const disks = await this.disksHolding(box, known);
     const disk = disks[pick(disks.length)];
     const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`, 0, 0, disk);
+    if (disk !== 0 && list.status !== 0) return { box, ok: false, why: `disk ${disk}, which holds rebuilt pieces, did not answer` };
     if (list.status !== 0) return null;
     const names = decoder.decode(list.body).split('\n').filter(Boolean);
     if (!names.length) return null;

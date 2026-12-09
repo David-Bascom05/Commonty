@@ -1959,13 +1959,20 @@ impl Client {
     /// One more disk of a box already attached: a place of its own, in the
     /// same region, home and box. Disk 0 is the box's own place
     pub fn attach_disk(&mut self, base: u64, disk: u64, store: Arc<dyn PieceStore>) -> Option<u64> {
-        if disk == 0 || !self.cat.boxes.iter().any(|b| b.place == base) {
+        if !self.cat.boxes.iter().any(|b| b.place == base) {
             return None;
         }
-        let place = commonty_storage_core::disks::disk_place(base, disk);
-        if !self.disk_places.iter().any(|(p, _)| *p == place) {
-            self.disk_places.push((place, base));
-        }
+        // never a place another box or disk is, nor one disk twice: a box
+        // cannot take over another's place by the numbers it says
+        let taken: Vec<u64> = self
+            .cat
+            .boxes
+            .iter()
+            .map(|b| b.place)
+            .chain(self.disk_places.iter().map(|(p, _)| *p))
+            .collect();
+        let place = commonty_storage_core::disks::admit_disk(&taken, base, disk)?;
+        self.disk_places.push((place, base));
         if !self.account.links.is_empty() && store.get(ACCOUNT).is_err() {
             let _ = store.put(ACCOUNT, &self.account.encode());
         }

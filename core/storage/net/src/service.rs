@@ -347,12 +347,16 @@ impl Repairer {
             let mut mine: Vec<_> = known.iter().filter(|((j, _), _)| *j == i).map(|((_, d), st)| (*d, st.clone())).collect();
             mine.sort_by_key(|x| x.0);
             for (d, st) in mine {
+                // never a place another box or disk already is (admit_disk)
+                let taken: Vec<u64> = places.iter().map(|p| p.id).collect();
+                let Some(id) = commonty_storage_core::disks::admit_disk(&taken, base[i].id, d) else {
+                    continue;
+                };
                 let now_said = said.as_ref().and_then(|v| v.iter().find(|x| x.0 == d));
                 let (up, free) = match now_said {
                     Some((_, f, _, up)) => (*up, if *up { *f } else { 0 }),
                     None => (false, 0),
                 };
-                let id = disk_place(base[i].id, d);
                 if up {
                     seen.insert(id, t);
                 }
