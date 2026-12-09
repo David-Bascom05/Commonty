@@ -23,6 +23,7 @@
 )]
 
 pub mod account;
+pub mod disks;
 pub mod durable;
 pub mod gc;
 pub mod history;

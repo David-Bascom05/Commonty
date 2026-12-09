@@ -38,11 +38,14 @@ pub fn find_place(places: &[Place], id: u64) -> Option<usize> {
     None
 }
 
-// How crowded a candidate already is, compared lexicographically: regions
-// first, then homes, then boxes, then the emptiest disk. A disk already
-// holding a piece of the stripe is never a candidate at all.
+// How crowded a candidate already is, compared lexicographically: a box
+// holding no piece of the stripe yet before any box that does (a whole box
+// lost, its power supply, a theft, a fire, takes every disk in it), then
+// regions, homes, boxes, and the emptiest disk. A disk already holding a piece
+// of the stripe is never a candidate at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Crowding {
+    box_used: u64,
     disk: u64,
     region: u64,
     home: u64,
@@ -52,6 +55,9 @@ struct Crowding {
 }
 
 fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
+    if a.box_used != b.box_used {
+        return a.box_used < b.box_used;
+    }
     if a.region != b.region {
         return a.region < b.region;
     }
@@ -72,6 +78,7 @@ fn less_crowded(a: &Crowding, b: &Crowding) -> bool {
 
 fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
     let mut c = Crowding {
+        box_used: 0,
         disk: 0,
         region: 0,
         home: 0,
@@ -100,6 +107,9 @@ fn crowding(used: &[Place], p: &Place, taken: u64, size: u64) -> Crowding {
             c.box_id += 1;
         }
         i += 1;
+    }
+    if c.box_id > 0 {
+        c.box_used = 1;
     }
     c
 }
@@ -139,6 +149,7 @@ pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Opti
     while (chosen.len() as u64) < count {
         let mut best: Option<usize> = None;
         let mut best_crowding = Crowding {
+            box_used: 0,
             disk: 0,
             region: 0,
             home: 0,
