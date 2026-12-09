@@ -88,9 +88,12 @@ still ask for approval.
 
 **The TPM.** Whatever talks to the TPM (the unlock, enrolling, the report, the
 rollout question, storage's vouching, systemd's own setup) does it from the first
-CPU, one at a time. home2's firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28,
-started through ACPI) corrupted the programs on its second core when a command
-was sent from that core, and never from the others.
+CPU, one at a time. On AMD's processors with a GPU built in, the early boot
+brings the GPU up (amdgpu, with its firmware) before it uses the TPM: home2's
+firmware TPM (Ryzen 5 7520U, Insyde BIOS V1.28, started through ACPI)
+corrupted what ran on its second core whenever the GPU driver had not brought
+the GPU up, as in every early boot, and never once it had. The install's probe
+records such a GPU among the box's early-boot drivers.
 
 Between install and first boot the box opens with a one-time key held in its
 TPM's own storage under no condition, because the signed boot it will be tied to
@@ -190,12 +193,18 @@ driver is not harmless: Intel's lifts the chipset's reboot guard while it loads,
 and a box restarted by the watchdog was seen to restart again mid-boot that way
 (in QEMU). ARM boards load theirs from the firmware's description. With none,
 the kernel's software watchdog stands in: it catches a stuck system, not a dead
-kernel. The early boot has no hardware watchdog; a failed early boot restarts
-by itself, and one waiting to unlock waits on purpose. A restarted box unlocks as after any restart. Each boot
-notes why the last one ended: the watchdog fired (the timer says so), it never
-shut down (a power cut, crash or hang), or cleanly. For the first hour after
-either of the first two the report says so, which also holds a rollout behind
-the box for that hour. A restart that hangs is forced after ten minutes.
+kernel. The timer is armed in the first two seconds of the early boot, before
+the disks are opened, so a hang there restarts the box too and a release on
+trial uses up a try; waiting to unlock still feeds it. A kernel oops, soft or
+hard lockup, and systemd itself crashing restart the box rather than leave it
+limping or frozen. A failed early boot restarts by itself, and one waiting to
+unlock waits on purpose. A restarted box unlocks as after any restart. Each boot
+notes why the last one ended: the kernel crashed (its log, kept by the firmware
+through the restart and put back together, early boot included), the watchdog
+fired (the timer says so), it never shut down (a power cut, crash or hang), or
+cleanly. For the first hour after any but the last the report says so, which
+also holds a rollout behind the box for that hour. A restart that hangs is
+forced after ten minutes.
 
 **ZFS cache.** A sixteenth of memory, at least 256 MiB and at most 1 GiB, set
 at boot from the memory the box has. Caching buys little here: pieces are
