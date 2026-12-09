@@ -104,6 +104,12 @@ export function play(video, source, url, cannot, turned = () => {}) {
     started = true;
     phase("buffered");
     phases.from = Math.round(from * 1000);
+    // a phone's video with B-frames shows its first picture a little after 0,
+    // and the window waits at that gap: it plays from that picture instead
+    // (after this append is done: never from inside one)
+    if (from > video.currentTime && from - video.currentTime < 1) {
+      setTimeout(() => { if (!stopped && video.currentTime < from) video.currentTime = from; }, 0);
+    }
   };
   // when each step of starting happened, for the walk's note
   const t0 = performance.now();
@@ -143,16 +149,8 @@ export function play(video, source, url, cannot, turned = () => {}) {
     const nbSamples = Math.max(8, Math.round(fps(videoTrack)));
     try {
       if (info.duration && info.timescale) source.duration = info.duration / info.timescale;
-      // a phone's video with B-frames shows its first picture a little after
-      // 0, and the window waited at that gap before playing: every track is
-      // moved back by it, so the first picture is at 0 (no seek: seeking
-      // before the first frame hung WebKit's MediaSource)
-      const samples = file.getTrackById(videoTrack.id)?.samples ?? [];
-      const firstShown = samples.length ? Math.min(...samples.slice(0, 16).map((x) => x.cts)) / (samples[0].timescale || videoTrack.timescale) : 0;
-      phases.shift = Math.round(firstShown * 1000);
       for (const t of tracks) {
         const sb = source.addSourceBuffer(mime(t));
-        if (firstShown > 0 && firstShown < 1) sb.timestampOffset = -firstShown;
         sb.queue = [];
         sb.addEventListener("updateend", () => { atFirstFrame(); feed(sb); });
         sb.addEventListener("error", () => fail("the window refused part of the video"));
