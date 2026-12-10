@@ -196,6 +196,7 @@ impl Device {
     }
 
     /// A photo's original, byte for byte, and its name: what Download saves.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
