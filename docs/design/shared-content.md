@@ -26,7 +26,9 @@ This uses Cloudflare's ordering/freshness trust; it is not a claim that a
 compromised ordering authority cannot fork history. Persisted observed heads
 and signed conflicting receipts are the evidence for such a fork.
 
-Editing requires Write. Re-encryption also requires Write, and preserves the
+Editing requires Write. A revoke never requires re-encryption (storage.md,
+Key hierarchy, Revoking); a space may choose to re-encrypt its old data in
+the background. Re-encryption also requires Write, and preserves the
 logical commitment exactly. A reader cannot publish a purported re-encryption:
 unchanged plaintext hashes alone do not prove the ciphertext opens, and would
 otherwise give a reader availability control. Export-only accounts retain
@@ -50,9 +52,32 @@ the public digest is not a plaintext filename/content dictionary. Placement
 and ciphertext identifiers are outside the logical commitment: re-encryption
 can change them while preserving the exact logical manifest.
 
-The actual key comes from the current checked MLS exporter, scoped again to
-the namespace, keyset, epoch and generation. Content is chunked, compressed,
-padded and authenticated using the existing storage crypto. Each sealed chunk
+Keys follow storage's key hierarchy (storage.md, Key hierarchy):
+
+- The space key of an epoch comes from the current checked MLS exporter
+  ("commonty space key"), scoped again to the namespace, keyset, epoch and
+  generation. Each new epoch's key seals the one before ("commonty epoch
+  v1", the namespace, both epochs), and that seal rides in the manifest, so
+  a member given the newest key reads every older one, and a removed member
+  never reads a newer one.
+- Each file has a random key and each chunk a random key. A file's entry
+  holds its chunk list (keys, sizes, keyed plaintext hashes) sealed under
+  the file key, the file key wrapped under the epoch key ("commonty wrap
+  v1", namespace, epoch, file, purpose), the key commitment
+  (`BLAKE3-derive_key("commonty file key commit", file_key)`), and the
+  writer's Ed25519 signature over all of it with the access position it
+  was written at. A device takes an entry only when that way had Write
+  there, and a chunk only when its plaintext matches the entry's hash.
+- Entries written before file keys (sealed under the epoch's exporter key
+  directly) keep opening with that key from the key archive. New entries
+  use file keys; nothing old is rewritten for it.
+- A writer reads a fresh challenged head and the newest epoch before
+  sealing; a device refuses a head or an epoch older than one it has seen.
+- Dedup is inside the namespace only: by the keyed fingerprint in the
+  sealed manifest. Stored pieces are named by their ciphertext's hash.
+
+Content is chunked, compressed, padded and authenticated using the existing
+storage crypto. Each sealed chunk
 has two data pieces and one parity piece on three independently identified
 disks. Two pieces reconstruct it. Piece digests and the encrypted manifest's
 accepted digest are checked before use. Encrypted manifests have replicated
@@ -124,7 +149,16 @@ rules, reviewed as a whole on 2026-12-07:
    4) and writes (rule 6) together, at every box within the 10 seconds a box
    keeps a gate. A rung lowered without losing Read keeps the keys and loses
    only writes.
-8. Bounds: an account asks for at most 1200 tickets and reader namings an
+8. Album references (David, 2026-12-09). An album that points at photos in
+   its owner's personal space carries, in its gate, the set of the owner's
+   objects its current entries reference (a commitment to the set, and the
+   set itself in the owner-signed grant). A box serves an object of the
+   owner's space to the album's reader key only when the album's current
+   gate lists it; nothing else of the owner's space. Taking a photo out of
+   the album (a new grant without it) or a member out (rule 4) ends the
+   read at every box within the 10 seconds it keeps a gate. Boxes can see
+   that the album and the owner's library share objects; that is accepted.
+9. Bounds: an account asks for at most 1200 tickets and reader namings an
    hour. A box keeps, per namespace, at most 1024 tickets and registered
    nonces, dropping the soonest to expire, and remembers at most 4096
    namespaces, dropping the least recently used. A dropped nonce lets nobody
@@ -144,6 +178,8 @@ What it does not hide or prevent:
   MLS log, so devices and boxes check it, is later.
 - Anyone who knows a namespace's (random) ID can ask its gate: whether it
   exists, its epoch, and when its writers change.
+- An album that points at its owner's photos tells boxes which of the
+  owner's objects it shares (rule 8).
 
 The model is `proofs/model/Accounts/WhoHidden.lean`. The tests from end to
 end are in `core/accounts/keys/tests/keys.rs`:

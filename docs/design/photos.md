@@ -48,8 +48,10 @@ sharing, and the app (app.md) for the screens.
   - Reading checks the rebuilt original against its hash; a mismatch is an
     error, never a near copy.
 - Each original's fingerprint (a keyed hash of the original bytes, so a box
-  learns nothing from it) finds possible duplicates. Never across accounts:
-  that would tell one account that another has the same photo.
+  learns nothing from it) finds possible duplicates. It lives only inside
+  the space's sealed manifests, never in a name a box sees, and it is keyed
+  per space: dedup never crosses spaces (storage.md, Key hierarchy), so it
+  never tells one account, or a former member, that another has the photo.
 - No lossy "storage saver" for now. It can come later as a per-device
   option without changing anything stored.
 
@@ -141,7 +143,9 @@ at the size it is shown. It is met by making loading and drawing fast:
   is instant, offline too.
 - Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi
   screens, made at upload and packed per month into a few encrypted pack
-  files, never one object a picture. Every device keeps the whole library's
+  files, never one object a picture. Packs are per space: each space's
+  month's pack is sealed under its own random key, wrapped by the space's
+  epoch key (storage.md, Key hierarchy). Every device keeps the whole library's
   grid thumbnails (they are small). They are decoded off the main thread
   with SIMD or hardware decoders and kept decoded in memory around the
   viewport, with a prefetch window that grows with scroll speed. A tile not
@@ -209,13 +213,29 @@ All three in version one:
 - Albums shared with members, to view or to add photos too. An album is a
   shared-content namespace (shared-content.md); its members' devices get its
   key.
+- An album points at its owner's copy (David, 2026-12-09): no photo is
+  copied into it. An album entry references the owner's file, its chunks
+  where they are in the owner's space, with that file's key wrapped under
+  the album's epoch key. The box gate lets the album's members read exactly
+  the objects the album's entries reference, and nothing else of the
+  owner's space (shared-content.md, Who reads and writes, rule 8). Taking a
+  photo out of the album, or a member out of it, ends that read at once.
+  Accepted: boxes can see that an album and the owner's library share
+  objects. A photo someone else adds to the album is referenced from their
+  own space the same way.
 - A family library: a library in a family organisation's space, so everyone
   in the family sees it.
 - Links for people without Commonty: "anyone with the link can view", with
-  the album's key in the part of the link that never reaches a server (after
-  `#`), and optionally an expiry date and a password.
+  one photo's file key, or the album's epoch key, in the part of the link
+  that never reaches a server (after `#`), and optionally an expiry date and
+  a password.
 - Removing a photo from a shared album does not delete it from anyone's
-  library. Only the photo's owner deletes it everywhere.
+  library. Only the photo's owner deletes it everywhere; while an album
+  still references a photo, freeing it waits for the reference to go
+  (storage.md, proof 5).
+- Removing someone from an album or the family library re-encrypts
+  nothing: a new epoch they never get, and the boxes refuse them
+  (storage.md, Key hierarchy, Revoking).
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
