@@ -200,8 +200,22 @@ Account creation is David's. Once, in a browser:
 
 ## Internal notes
 
-- Order: this page; `core/feed` (signals, the hub, following, between
-  boxes, parked devices and the wake batcher, tests on `mem` and iroh);
-  the storage box and the other services; the app; the Worker's wake and
-  handle routes with the budget rows; Android's FCM receiver; the Lean
-  model.
+- Built 2026-12-10 on branch `feed-core` (PR #175): `core/feed` (signals,
+  `Hub`, `Follower`, `Batcher`, the local socket), the box's `BoxGate`,
+  `WorkerWake` and the hook in `PieceServer::answer`
+  (`core/storage/net/src/feed.rs`), the mail box telling the socket, the
+  app's `feed.rs` (follow after each connect, a sync on each signal, the
+  window's `commonty-changed`, the git bell, the fallback socket), the
+  storage Worker's `/feed/handle`, `/feed/wake`, `/feed/challenge` and
+  `/feed/socket`, the budget rows, `proofs/model/Transport/Feed.lean`.
+- Not yet (handoff): the Android FCM receiver (firebase-messaging in
+  app/android, deps.json refreshed, `Phone.pushHandle` asking the Worker
+  for a handle, a wake calling the feed's `signal`) and its emulator test;
+  it needs David's Firebase project (Setting up FCM, above). Shared
+  namespaces are not followed by the app yet (only the personal space).
+  The cross-home latency VM test (tests/transport's NAT pair) and an app
+  end to end test of a change on one device on another's screen are to
+  come; `core/feed/tests/feed.rs` measures box to device signals (mem and
+  iroh on loopback). CI status and controller events reach the feed only
+  as `ci/` and `notice/` names stored or told on the local socket: the
+  control agent does not tell it yet.
