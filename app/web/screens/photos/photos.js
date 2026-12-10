@@ -292,9 +292,11 @@ export const photos = {
       const now = performance.now();
       speed = Math.abs(top - lastTop) / Math.max(1, now - lastT); // px per ms
       lastTop = top; lastT = now;
-      // what is drawn: the screen and a screen either side; what is decoded
-      // ahead: more the faster it moves, in its direction
-      const from = find(Math.max(0, top - h)), to = find(top + 2 * h);
+      // what is drawn: the screen and a screen either side, the screen alone
+      // until it has drawn; what is decoded ahead: more the faster it
+      // moves, in its direction
+      const side = window.__photos.first < 0 ? 0 : h;
+      const from = find(Math.max(0, top - side)), to = find(top + h + side);
       for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); }
       for (let i = from; i <= to; i++) {
         if (rows.has(i)) continue;
