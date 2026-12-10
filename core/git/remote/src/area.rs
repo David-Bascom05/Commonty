@@ -21,8 +21,17 @@ pub trait Area {
     // the names in a directory of the repository ("tips", "meta", "packs")
     fn names(&mut self, dir: &str) -> Vec<String>;
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String>;
+    // several names' bytes, in their order; a public area asks its boxes
+    // side by side
+    fn get_many(&mut self, names: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        names.iter().map(|n| self.get(n)).collect()
+    }
     // a pack's whole bytes
     fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String>;
+    // several packs' whole bytes, in their order; side by side as get_many
+    fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        ids.iter().map(|id| self.get_pack(id)).collect()
+    }
     // the packs kept whole
     fn packs(&mut self) -> Vec<String>;
     // Written in order: packs before the records that need them. Anything
@@ -42,6 +51,19 @@ pub trait Area {
     // checked against its oid; never more than `size` bytes read
     fn lfs_get(&mut self, oid: &str, size: u64, dest: &Path) -> Result<u64, String>;
     fn lfs_delete(&mut self, oid: &str) -> Result<(), String>;
+}
+
+// each item's answer, in order, at most `most` asked at once
+fn side_by_side<I: Sync, T: Send>(items: &[I], most: usize, f: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    let mut out = Vec::with_capacity(items.len());
+    for chunk in items.chunks(most.max(1)) {
+        std::thread::scope(|sc| {
+            let f = &f;
+            let asks: Vec<_> = chunk.iter().map(|i| sc.spawn(move || f(i))).collect();
+            out.extend(asks.into_iter().map(|a| a.join().unwrap_or_else(|p| std::panic::resume_unwind(p))));
+        });
+    }
+    out
 }
 
 pub fn sha256_hex(b: &[u8]) -> String {
@@ -315,6 +337,50 @@ impl Public {
         }
     }
 
+    // every box's names in `dir`, the boxes asked side by side
+    fn listed_all(&self, dir: &str) -> Vec<Vec<String>> {
+        side_by_side(&self.stores, 16, |s| self.listed(s.as_ref(), dir))
+    }
+
+    // the first box's bytes that hash to the name; a box that withholds or
+    // changes them costs a lookup at the next
+    fn get_any(&self, name: &str) -> Result<Vec<u8>, String> {
+        let full = format!("{}{name}", self.base);
+        let mut last = "no box holds it".to_string();
+        for s in &self.stores {
+            match s.get(&full) {
+                Ok(b) if checks_out(name, &b) => return Ok(b),
+                Ok(_) => last = format!("{name}: a box answered with other bytes"),
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(last)
+    }
+
+    // a pack whole from the sets of parts boxes list, each set's parts
+    // asked side by side
+    fn pack_of(&self, id: &str, sets: &BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>>) -> Result<Vec<u8>, String> {
+        'sets: for ((p, total), have) in sets {
+            if p != id {
+                continue;
+            }
+            let have: Vec<_> = have.iter().collect();
+            let got = side_by_side(&have, 4, |(i, hashes)| hashes.iter().find_map(|h| self.get_any(&format!("packs/{id}.{total}.{i}.{h}")).ok()));
+            let mut out = Vec::new();
+            for b in got {
+                match b {
+                    Some(b) => out.extend(b),
+                    None => continue 'sets,
+                }
+            }
+            // the pack's name is its hash: the whole is checked too
+            if hash_hex(&out) == id {
+                return Ok(out);
+            }
+        }
+        Err(format!("no box holds pack {id} whole"))
+    }
+
     fn listed(&self, s: &dyn PieceStore, dir: &str) -> Vec<String> {
         let under = format!("{}{dir}/", self.base);
         s.list(&under)
@@ -331,8 +397,8 @@ impl Public {
     // whole's hash decides
     pub fn parts(&self, dir: &str) -> BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> {
         let mut out: BTreeMap<(String, u32), BTreeMap<u32, BTreeSet<String>>> = BTreeMap::new();
-        for s in &self.stores {
-            for n in self.listed(s.as_ref(), dir) {
+        for listed in self.listed_all(dir) {
+            for n in listed {
                 if let Some(p) = part_name(&n) {
                     out.entry((p.id, p.total))
                         .or_default()
@@ -689,45 +755,24 @@ pub fn part_name(n: &str) -> Option<PartName> {
 
 impl Area for Public {
     fn names(&mut self, dir: &str) -> Vec<String> {
-        let mut all = BTreeSet::new();
-        for s in &self.stores {
-            all.extend(self.listed(s.as_ref(), dir));
-        }
+        let all: BTreeSet<String> = self.listed_all(dir).into_iter().flatten().collect();
         all.into_iter().collect()
     }
-    // the first box's bytes that hash to the name; a box that withholds or
-    // changes them costs a lookup at the next
     fn get(&mut self, name: &str) -> Result<Vec<u8>, String> {
-        let full = format!("{}{name}", self.base);
-        let mut last = "no box holds it".to_string();
-        for s in &self.stores {
-            match s.get(&full) {
-                Ok(b) if checks_out(name, &b) => return Ok(b),
-                Ok(_) => last = format!("{name}: a box answered with other bytes"),
-                Err(e) => last = e.to_string(),
-            }
-        }
-        Err(last)
+        self.get_any(name)
+    }
+    fn get_many(&mut self, names: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        let me = &*self;
+        side_by_side(names, 16, |n| me.get_any(n))
     }
     fn get_pack(&mut self, id: &str) -> Result<Vec<u8>, String> {
-        let sets: Vec<_> = self.parts("packs").into_iter().filter(|((p, _), _)| p == id).collect();
-        'sets: for ((_, total), have) in sets {
-            let mut out = Vec::new();
-            for (i, hashes) in &have {
-                let got = hashes
-                    .iter()
-                    .find_map(|h| self.get(&format!("packs/{id}.{total}.{i}.{h}")).ok());
-                match got {
-                    Some(b) => out.extend(b),
-                    None => continue 'sets,
-                }
-            }
-            // the pack's name is its hash: the whole is checked too
-            if hash_hex(&out) == id {
-                return Ok(out);
-            }
-        }
-        Err(format!("no box holds pack {id} whole"))
+        self.pack_of(id, &self.parts("packs"))
+    }
+    // the boxes' lists read once for them all, the packs asked side by side
+    fn get_packs(&mut self, ids: &[String]) -> Vec<Result<Vec<u8>, String>> {
+        let sets = self.parts("packs");
+        let me = &*self;
+        side_by_side(ids, 4, |id| me.pack_of(id, &sets))
     }
     fn packs(&mut self) -> Vec<String> {
         self.parts("packs")

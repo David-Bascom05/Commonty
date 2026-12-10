@@ -1595,6 +1595,7 @@ function kept(onChange) {
     const e = all.get(key) ?? { at: 0 };
     if (e.flight) return e.flight;
     all.set(key, e);
+    e.stale = false;
     e.flight = get().then((v) => {
       const had = "value" in e;
       const same = had && JSON.stringify(e.value) === JSON.stringify(v);
@@ -1612,11 +1613,16 @@ function kept(onChange) {
   };
   return {
     changed,
-    // the kept answer at once (read again if older than `again` ms), or the read
+    // the kept answer at once (read again if older than `again` ms), or the
+    // read. Read again only when the person opens a page with the window in
+    // front, never when a page is drawn again for an answer that changed:
+    // an answer that changes each time (a time in it) would read again and
+    // again, a repository's talk from the site every few seconds
+    // (2026-12-10); what was made stale is read again whenever it is drawn
     read(key, get, again = 3000) {
       const e = all.get(key);
       if (e && "value" in e) {
-        if (Date.now() - e.at > again) fetch(key, get).catch(() => {});
+        if (e.stale || (!quiet() && Date.now() - e.at > again)) fetch(key, get).catch(() => {});
         return Promise.resolve(e.value);
       }
       return fetch(key, get);
@@ -1632,8 +1638,9 @@ function kept(onChange) {
     peek: (key) => all.get(key)?.value,
     put(key, value) { all.set(key, { value, at: Date.now() }); },
     drop(key) { all.delete(key); },
+    clear() { all.clear(); },
     // everything under a prefix read again the next time it is drawn
-    stale(prefix = "") { for (const [k, e] of all) if (k.startsWith(prefix)) e.at = 0; },
+    stale(prefix = "") { for (const [k, e] of all) if (k.startsWith(prefix)) { e.at = 0; e.stale = true; } },
   };
 }
 
@@ -1745,7 +1752,7 @@ export function appData(call, me, onChange) {
     // and the list are read again when next drawn, now if shown
     moved: (r) => { k.stale(`${me()}/${r}\n`); k.stale("\nrepos"); looked.delete(r); looked.delete(""); k.changed(); },
     // everything kept dropped, as after a restart
-    forget: () => { k.drop("\nrepos"); looked.clear(); },
+    forget: () => { k.clear(); cards.clear(); looked.clear(); },
     mine: () => {
       const list = k.read("\nrepos", () => call({ do: "repos" }));
       if (mayLook("")) {

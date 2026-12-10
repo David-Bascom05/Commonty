@@ -76,6 +76,8 @@ let
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # the Ente fixtures the Photos import's end-to-end test reads
+    ../core/photos/import/tests
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";

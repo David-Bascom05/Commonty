@@ -320,9 +320,36 @@ pub fn moved(owner: &crate::record::Key, repo: &str) {
 // the window told the repository moved (a push through another process
 // tells it too: the walk's stock git)
 pub fn tell_moved(repo: &str) {
+    let mut m = MOVED.lock().unwrap_or_else(|e| e.into_inner());
+    m.0 += 1;
+    let n = m.0;
+    m.1.insert(commonty_git_core::name::repo_key(repo), n);
+    drop(m);
     if let Some(tell) = MOVED_TOLD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         tell(repo);
     }
+}
+
+// a count of moves, and each repository's last since its copy was mirrored:
+// `quick` leaves those to the usual read, which mirrors first
+type Moves = (u64, BTreeMap<String, u64>);
+static MOVED: std::sync::Mutex<Moves> = std::sync::Mutex::new((0, BTreeMap::new()));
+
+// every copy's card forgotten in memory, as after a restart (the UI walk's
+// cold start); the cards kept on the device stay
+pub fn forget_all() {
+    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+// how long a mirror took, and where: said when it was slow
+#[derive(Default)]
+struct Took {
+    records: u128,
+    packs: usize,
+    fetch: u128,
+    index: u128,
+    refs: u128,
+    search: u128,
 }
 
 type Told = Box<dyn Fn(&str) + Send>;
@@ -470,22 +497,124 @@ impl Local {
     // The repository brought up to date from storage or the boxes, as far
     // as they answer; offline, the copy as it was. Its card.
     pub fn mirror(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
+        let began = std::time::Instant::now();
         let dir = self.bare(repo);
+        let key = commonty_git_core::name::repo_key(repo);
+        let moves = MOVED.lock().unwrap_or_else(|e| e.into_inner()).1.get(&key).copied();
         let stamped = stamp(c, repo);
-        let got = self.fill(c, repo).and_then(|(l, want)| {
+        let mut took = Took::default();
+        let got = self.fill_timed(c, repo, &mut took).and_then(|(l, want)| {
             let meta = l.meta.clone().map(|(_, m)| m).ok_or("no such repository")?;
-            self.card(repo, &dir, &l, &want, meta)
+            let t = std::time::Instant::now();
+            let card = self.card(repo, &dir, &l, &want, meta);
+            took.search = t.elapsed().as_millis();
+            card
         });
         let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
         match &got {
             Ok((card, conflicts)) => {
                 m.insert(dir, (card.clone(), conflicts.clone(), stamped));
+                self.keep_card(repo, card, conflicts);
+                let mut moved = MOVED.lock().unwrap_or_else(|e| e.into_inner());
+                if moved.1.get(&key).copied() == moves {
+                    moved.1.remove(&key);
+                }
             }
             Err(_) => {
                 m.remove(&dir);
+                let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
             }
         }
+        drop(m);
+        let all = began.elapsed().as_millis();
+        if all >= 150 {
+            eprintln!(
+                "git: {repo} mirrored in {all} ms: records {} ms, {} packs fetched in {} ms and indexed in {} ms, refs {} ms, search {} ms",
+                took.records, took.packs, took.fetch, took.index, took.refs, took.search
+            );
+        }
         got
+    }
+
+    // the card and conflict branches as mirrored, kept beside the copy for
+    // `quick` after a restart
+    fn keep_card(&self, repo: &str, card: &Card, conflicts: &BTreeMap<String, String>) {
+        if let Ok(b) = serde_json::to_vec(&json!({ "card": card, "conflicts": conflicts })) {
+            let _ = commonty_storage::boxes::atomic_write(&self.kept(repo), "card.json", &b, None);
+        }
+    }
+
+    // The card a repository's page draws from, as this device last mirrored
+    // it: in memory, kept beside the copy, or in the kept list; none for a
+    // copy not mirrored yet or moved since
+    fn quick_card(&self, repo: &str) -> Option<(Card, BTreeMap<String, String>)> {
+        if !commonty_git_core::name::repo_ok(repo.as_bytes()) {
+            return None;
+        }
+        let dir = self.bare(repo);
+        if !dir.join("HEAD").exists() || MOVED.lock().unwrap_or_else(|e| e.into_inner()).1.contains_key(&commonty_git_core::name::repo_key(repo)) {
+            return None;
+        }
+        if let Some((card, conflicts, _)) = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned() {
+            return Some((card, conflicts));
+        }
+        #[derive(Deserialize)]
+        struct Kept {
+            card: Card,
+            conflicts: BTreeMap<String, String>,
+        }
+        if let Some(k) = std::fs::read(self.kept(repo).join("card.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
+            return Some((k.card, k.conflicts));
+        }
+        // mirrored before cards were kept beside the copies: the list's
+        let b = std::fs::read(self.dir.join("cards.json")).ok()?;
+        let cards: Vec<Card> = serde_json::from_slice(&b).ok()?;
+        let key = commonty_git_core::name::repo_key(repo);
+        cards.into_iter().find(|c| commonty_git_core::name::repo_key(&c.name) == key).map(|c| (c, BTreeMap::new()))
+    }
+
+    // What a repository's pages read, answered from this device's copy as
+    // last mirrored, with no storage, no box and no wait for the client
+    // (which a fresh look may have out on the network): a repository opens
+    // at once, cold too, and the window's fresh look behind it brings the
+    // copy up to date and draws again what changed. None when the copy has
+    // no card yet, moved since, or cannot answer (a branch pushed since):
+    // then the read goes the usual way
+    pub fn quick(&self, a: &Action) -> Option<Result<Value, String>> {
+        let repo = match a {
+            Action::Repo { repo }
+            | Action::Branches { repo }
+            | Action::Tags { repo }
+            | Action::Tree { repo, .. }
+            | Action::Blob { repo, .. }
+            | Action::Commits { repo, .. }
+            | Action::Commit { repo, .. }
+            | Action::Readme { repo, .. }
+            | Action::Last { repo, .. }
+            | Action::Paths { repo, .. } => repo,
+            _ => return None,
+        };
+        let (card, conflicts) = self.quick_card(repo)?;
+        let read = || -> Result<Value, String> {
+            let open = || Repo::open(&self.bare(repo)).map_err(view);
+            let d = &card.default_branch;
+            match a {
+                Action::Repo { .. } => to_json(&card),
+                Action::Branches { .. } => self.refs_of(repo, "refs/heads/", &conflicts),
+                Action::Tags { .. } => self.refs_of(repo, "refs/tags/", &conflicts),
+                Action::Tree { reference, path, .. } => to_json(open()?.tree(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
+                Action::Blob { reference, path, .. } => to_json(open()?.blob(reference.as_deref(), d, path).map_err(view)?),
+                Action::Commits { reference, path, limit, after, .. } => {
+                    to_json(open()?.commits(reference.as_deref(), d, path.as_deref().unwrap_or(""), *limit, after.as_deref()).map_err(view)?)
+                }
+                Action::Commit { id, .. } => to_json(open()?.commit_diff(id).map_err(view)?),
+                Action::Readme { reference, .. } => to_json(open()?.readme(reference.as_deref(), d).map_err(view)?),
+                Action::Last { reference, path, .. } => to_json(open()?.last(reference.as_deref(), d, path.as_deref().unwrap_or("")).map_err(view)?),
+                Action::Paths { reference, .. } => to_json(open()?.paths(reference.as_deref(), d).map_err(view)?),
+                _ => Err("not a read".into()),
+            }
+        };
+        read().ok().map(Ok)
     }
 
     // The list of the member's repositories as last drawn, kept on the
@@ -538,18 +667,24 @@ impl Local {
 
     pub fn forget(&self, repo: &str) {
         MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.bare(repo));
+        let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
     }
 
     // The copy brought up to date, a repository with no record yet
     // included: what checked out, and the refs the copy has the commits of
     pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String> {
+        self.fill_timed(c, repo, &mut Took::default())
+    }
+
+    fn fill_timed(&self, c: &mut dyn Storage, repo: &str, took: &mut Took) -> Result<(Loaded, BTreeMap<String, String>), String> {
+        let t = std::time::Instant::now();
         if !commonty_git_core::name::repo_ok(repo.as_bytes()) {
             return Err("not a repository name".into());
         }
         let owner = c.owner();
         let signers = c.signers();
-        let (_, public) = repo::locate(c, repo);
         let kept = self.kept(repo);
+        let (_, public) = repo::locate_seen(c, repo, Some(&kept));
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
         let git = Ops::at(&dir);
@@ -558,41 +693,53 @@ impl Local {
             git.init()?;
         }
         let mut area = repo::area(c, repo, public);
-        let l = Loaded::load(area.as_mut(), &owner, repo, &signers).with_kept(&kept, &owner, repo, &signers);
+        let l = Loaded::load_seen(area.as_mut(), &owner, repo, &signers, Some(&kept)).with_kept(&kept, &owner, repo, &signers);
         if let Some((_, m)) = &l.meta {
             let _ = Settings::remember(&self.dir, repo, m.seq);
         }
+        took.records = t.elapsed().as_millis();
         let done_file = kept.join("packs");
         let mut done: BTreeSet<String> = std::fs::read_to_string(&done_file)
             .unwrap_or_default()
             .lines()
             .map(str::to_string)
             .collect();
-        for p in area.packs() {
-            if done.contains(&p) {
-                continue;
-            }
-            match area.get_pack(&p) {
-                Ok(bytes) => {
-                    // bytes a box made up under a pack's name (their hash
-                    // matches it) that git refuses are passed over: one
-                    // box's junk stops no read
-                    match git.index_pack(&bytes) {
-                        Ok(()) => {
-                            done.insert(p);
+        let missing: Vec<String> = area.packs().into_iter().filter(|p| !done.contains(p)).collect();
+        // four at a time side by side, each four taken in before the next
+        // are held in memory
+        for four in missing.chunks(4) {
+            let t = std::time::Instant::now();
+            let got = area.get_packs(four);
+            took.fetch += t.elapsed().as_millis();
+            for (p, got) in four.iter().zip(got) {
+                match got {
+                    Ok(bytes) => {
+                        took.packs += 1;
+                        let t = std::time::Instant::now();
+                        let indexed = git.index_pack(&bytes);
+                        took.index += t.elapsed().as_millis();
+                        // bytes a box made up under a pack's name (their hash
+                        // matches it) that git refuses are passed over: one
+                        // box's junk stops no read
+                        match indexed {
+                            Ok(()) => {
+                                done.insert(p.clone());
+                            }
+                            Err(e) => eprintln!("commonty: {repo}: pack {} passed over: {e}", &p[..p.len().min(12)]),
                         }
-                        Err(e) => eprintln!("commonty: {repo}: pack {} passed over: {e}", &p[..p.len().min(12)]),
                     }
+                    // offline: what is here already is shown
+                    Err(_) => continue,
                 }
-                // offline: what is here already is shown
-                Err(_) => continue,
             }
         }
         drop(area);
         let text: String = done.iter().map(|p| format!("{p}\n")).collect();
         commonty_storage::boxes::atomic_write(&kept, "packs", text.as_bytes(), None).map_err(|e| e.to_string())?;
+        let t = std::time::Instant::now();
         let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
         git.set_refs(&want)?;
+        took.refs = t.elapsed().as_millis();
         Ok((l, want))
     }
 
@@ -686,7 +833,7 @@ impl Local {
                     m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()
                 };
                 if cards.is_empty() {
-                    let listed = repo::list(c);
+                    let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
                     for m in &listed {
                         let got = if fresh { self.mirror(c, &m.repo) } else { self.known(c, &m.repo) };
                         if let Ok((card, _)) = got {
@@ -1185,6 +1332,7 @@ impl Local {
             .timeout_global(Some(std::time::Duration::from_secs(30)))
             .build()
             .into();
+        crate::may_reach(&url)?;
         let mut r = agent.get(&url).call().map_err(|e| e.to_string())?;
         let body = r.body_mut().with_config().limit(32 << 20).read_to_string().map_err(|e| e.to_string())?;
         let v: Value = serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())?;
@@ -1195,17 +1343,19 @@ impl Local {
     }
 
     fn refs(&self, c: &mut dyn Storage, repo: &str, prefix: &str) -> Result<Value, String> {
-        self.read_copy(c, repo, &|_, conflicts| {
-            let r = Repo::open(&self.bare(repo)).map_err(view)?;
-            let mut out = Vec::new();
-            for (name, id) in r.refs(prefix).map_err(view)? {
-                out.push(RefInfo {
-                    conflict_of: conflicts.get(&name).cloned(),
-                    commit: r.summary(id).map_err(view)?,
-                    name,
-                });
-            }
-            Ok(json!(out))
-        })
+        self.read_copy(c, repo, &|_, conflicts| self.refs_of(repo, prefix, conflicts))
+    }
+
+    fn refs_of(&self, repo: &str, prefix: &str, conflicts: &BTreeMap<String, String>) -> Result<Value, String> {
+        let r = Repo::open(&self.bare(repo)).map_err(view)?;
+        let mut out = Vec::new();
+        for (name, id) in r.refs(prefix).map_err(view)? {
+            out.push(RefInfo {
+                conflict_of: conflicts.get(&name).cloned(),
+                commit: r.summary(id).map_err(view)?,
+                name,
+            });
+        }
+        Ok(json!(out))
     }
 }

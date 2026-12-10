@@ -29,6 +29,15 @@ pub fn start() {
     begin();
 }
 
+// The walk reaches nothing but this machine: the window's commands are the
+// walk's own (handle), the updater does not start (lib.rs), and Git
+// refuses any other host (commonty_git::local_only). Not by a proxy in the
+// environment: WebKit's processes take it too, and Photos' first paint
+// went from 60-90 ms to 107-223 ms on CI with one
+fn local_only() {
+    commonty_git::local_only();
+}
+
 /// Android: asked for by a file named `walk` in the app's own folder, which
 /// only `adb shell run-as` can put there, and only in a debuggable build (the
 /// emulator test's, tests/android); taken away as it is seen. Called once the
@@ -52,6 +61,7 @@ pub fn start_android() {
 
 fn begin() {
     ON.store(true, Ordering::SeqCst);
+    local_only();
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
         // never wrong; only a walk that stopped altogether ends here
@@ -588,8 +598,16 @@ fn git(action: Value, space: Option<&str>) -> Result<Value, String> {
             _ => Err("no such repository in this walk space".into()),
         };
     }
-    // as in the app: reads answer from the device's copies; a fresh look,
-    // the site and every change wait on the network, and fail without one
+    // as in the app: the home list and a repository's pages answer from
+    // what the device kept, before the client is asked for
+    if !matches!(a, commonty_git::app::Action::Public { .. }) {
+        let w = walk_git()?;
+        if let Some(answer) = crate::git::before_client(&w.local(), &a) {
+            return answer;
+        }
+    }
+    // reads answer from the device's copies; a fresh look, the site and
+    // every change wait on the network, and fail without one
     let network = matches!(a, commonty_git::app::Action::Refresh { .. } | commonty_git::app::Action::Public { .. }) || crate::git::changes(&a);
     let (slow, offline) = { let w = world(); (w.git_slow_ms, w.offline) };
     if network && slow > 0 {
@@ -797,6 +815,14 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(ms) = value["gitSlow"].as_u64() {
             w.git_slow_ms = ms;
         }
+        // every request to the git world's boxes this slow
+        if let Some(ms) = value["gitBoxSlow"].as_u64() {
+            crate::gitworld::BOX_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+        }
+        // the app started again: nothing of Git's kept in memory
+        if value["gitCold"].as_bool() == Some(true) {
+            commonty_git::app::forget_all();
+        }
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
         }
@@ -862,10 +888,16 @@ const HELPERS: &str = "window.__w = {\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
+  openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
+    const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
+
+// the app started again, as far as Git goes: nothing kept in memory or in
+// the page, then Git's home, which takes its fresh look of the list
+const GIT_COLD: &str = "__w.world({ gitCold: true }).then(() => { window.dispatchEvent(new CustomEvent('commonty-git-forget')); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })";
 
 fn desktop() -> Vec<Step> {
     vec![
@@ -1035,6 +1067,21 @@ fn desktop() -> Vec<Step> {
         s("GitSettingsAgain", "__w.click('c-repohead .tabs a', 'Settings')", ".danger-zone"),
         s("GitDelete", "__w.click('.danger-zone .gbtn', 'Delete'); __w.type('.confirm input', 'david/gardenx')", "=!document.querySelector('.confirm').hidden && [...document.querySelectorAll('.confirm .gbtn')].find((b) => b.textContent === 'Delete forever').disabled"),
         s("GitDeleted", "__w.type('.confirm input', 'david/garden'); __w.click('.confirm .gbtn', 'Delete forever')", "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet'"),
+        // A repository opened cold, as after a restart (nothing of Git's kept
+        // in the page or in memory) while Git's home takes its fresh look:
+        // its real files within 100 ms, one opened before and ones never
+        // opened (the fresh look of the list fetched them), on a fast
+        // network and on one where every request to a box takes 800 ms
+        s("GitColdRepos", "__w.world({ gitPush: 'orchard' }).then(() => __w.world({ gitPush: 'meadow' })).then(() => __w.world({ gitPush: 'hedge' })).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); })", "=[...document.querySelectorAll('.git-home .main-col .repo-row .rname')].map((r) => r.textContent).sort().join() === 'hedge,meadow,orchard'"),
+        s("GitColdOpenedOnce", "__w.click('.repo-row .rname', 'orchard')", "=[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md'"),
+        s("GitColdRestart", GIT_COLD, ".git-home .repo-row"),
+        s("GitRepoColdOpen", "__w.openRepo('orchard')", "=(window.__note = `opened before: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
+        s("GitColdRestartNew", GIT_COLD, ".git-home .repo-row"),
+        s("GitRepoColdNew", "__w.openRepo('meadow')", "=(window.__note = `never opened: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
+        s("GitColdRestartSlow", "__w.world({ gitSlow: 800, gitBoxSlow: 800 }).then(() => { window.__repo = -1; })", "=window.__repo === -1"),
+        s("GitColdSlowHome", GIT_COLD, ".git-home .repo-row"),
+        s("GitRepoColdSlow", "__w.openRepo('hedge')", "=(window.__note = `never opened, 800 ms network: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
+        s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
@@ -1299,7 +1346,13 @@ pub fn run(app: tauri::AppHandle) {
         // after each step: at desktop size, the screen at every size and
         // back; at phone width, as it is
         let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
+            // a shorter walk too: steps whose names start with any of
+            // WALK_SKIP's (comma separated) are left out
+            let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
             for st in steps {
+                if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
+                    continue;
+                }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(st.act);

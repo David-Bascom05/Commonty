@@ -303,8 +303,11 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
-            updater::start(app.handle().clone());
+            if !walk::on() {
+                updater::start(app.handle().clone());
+            }
             // a push through this app: the window's pages of it read again
             {
                 let handle = app.handle().clone();
