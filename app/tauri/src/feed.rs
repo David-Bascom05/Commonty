@@ -148,6 +148,8 @@ async fn fallback(
 #[derive(Default)]
 pub struct Feed {
     running: Mutex<Option<Running>>,
+    // the phone's FCM handle from the storage Worker (empty: none)
+    push: Mutex<Vec<u8>>,
     pending: Arc<(Mutex<Pending>, Condvar)>,
 }
 
@@ -179,7 +181,7 @@ impl Feed {
         let cfg = FollowerConfig {
             me: device.public(),
             seal: device.seal_public(),
-            push: push_handle(),
+            push: self.push.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             sign: Arc::new(move |m| signer.sign(m)),
             readers: Arc::new(|_, _| None),
         };
@@ -229,8 +231,18 @@ impl Feed {
         std::mem::take(&mut *p)
     }
 
-    /// a signal as if a box had sent it (tests; a wake from a push, later)
-    #[cfg(test)]
+    /// The phone's push handle: kept, and told to the box followed
+    #[cfg(target_os = "android")]
+    pub fn set_push(&self, handle: Vec<u8>) {
+        *self.push.lock().unwrap_or_else(|e| e.into_inner()) = handle.clone();
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            r.follower.set_push(handle);
+        }
+    }
+
+    /// a signal as if a box had sent it (tests, and an FCM wake: what
+    /// changed is not known, so a gap)
+    #[cfg(any(test, target_os = "android"))]
     pub fn signal(&self, p: Pending) {
         let (lock, cv) = &*self.pending;
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,17 +250,6 @@ impl Feed {
         held.gap |= p.gap;
         cv.notify_all();
     }
-}
-
-// the phone's FCM handle from the storage Worker, if it has one
-#[cfg(target_os = "android")]
-fn push_handle() -> Vec<u8> {
-    crate::android::push_handle().unwrap_or_default()
-}
-
-#[cfg(not(target_os = "android"))]
-fn push_handle() -> Vec<u8> {
-    vec![]
 }
 
 /// The window told which services changed: each screen showing one of
@@ -281,4 +282,30 @@ mod tests {
         let gap = Pending { topics: BTreeSet::new(), gap: true };
         assert!(gap.services().contains(&"git"));
     }
+}
+
+/// The phone's FCM handle, asked of the storage Worker when its FCM token is
+/// new (docs/design/feed.md, Push handles): kept beside the device's files
+/// with the token it is for, so an unchanged token costs nothing
+#[cfg(target_os = "android")]
+pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>) -> Option<Vec<u8>> {
+    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let config = fleet.get("fcm")?.to_string();
+    let token = crate::android::fcm_token(&config)?;
+    let file = dir.join("feed-push.json");
+    let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if kept["token"].as_str() == Some(token.as_str()) {
+        return hex::decode(kept["handle"].as_str()?).ok();
+    }
+    let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
+    let answer = match worker.post("feed/handle", "push-handle", serde_json::json!({ "token": token })) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("push: no handle: {e}");
+            return None;
+        }
+    };
+    let handle = answer["handle"].as_str()?.to_string();
+    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "handle": handle }).to_string());
+    hex::decode(handle).ok()
 }

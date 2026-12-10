@@ -3976,10 +3976,13 @@ impl Client {
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
         for (place, names) in &listed {
             let Some(s) = self.stores.get(place) else { continue };
-            let marks: HashMap<&str, &str> = names
-                .iter()
-                .filter_map(|n| n.strip_prefix(MARKS)?.split_once('.'))
-                .collect();
+            // a device's marks; more than one (an old one not yet taken
+            // away) says nothing, and its catalog is read
+            let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
+            for (d, k) in names.iter().filter_map(|n| n.strip_prefix(MARKS)?.split_once('.')) {
+                all.entry(d).or_default().push(k);
+            }
+            let marks: HashMap<&str, &str> = all.into_iter().filter(|(_, ks)| ks.len() == 1).map(|(d, ks)| (d, ks[0])).collect();
             for name in names {
                 if *name == mine {
                     continue;
@@ -4077,11 +4080,20 @@ impl Client {
             if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
                 continue;
             }
+            // the older marks, from the list already read: a box lists only
+            // whole folders ("index/"), so a list of "index/<device>." was
+            // refused and old marks were never taken away (found by the
+            // live change feed's test, 2026-12-10)
+            // and the mark told earlier in this same sync, which that list
+            // predates (a sync tells before and after taking others in)
             let old = format!("{MARKS}{:016x}.", self.cat.device);
-            for n in s.list(&old).unwrap_or_default() {
-                if n != mark {
-                    let _ = s.delete(&n);
-                }
+            let earlier = self.told.get(place).map(|(k, _)| format!("{old}{k}"));
+            let mut gone: Vec<&str> = listed.get(place).into_iter().flatten().map(String::as_str).filter(|n| n.starts_with(&old)).collect();
+            gone.extend(earlier.as_deref());
+            gone.sort();
+            gone.dedup();
+            for n in gone.into_iter().filter(|n| *n != mark) {
+                let _ = s.delete(n);
             }
             told.push(*place);
             have += 1;

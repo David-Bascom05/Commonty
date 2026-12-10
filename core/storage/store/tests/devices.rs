@@ -873,6 +873,12 @@ fn a_sync_with_nothing_new_moves_no_catalog() {
         a.sync().unwrap();
     }
     assert_eq!((total(&gets), total(&puts)), (g0, p0), "nothing new: no catalog moved");
+    // one mark a device a place: the older ones were taken away
+    for b in &bs {
+        let names = b.list("index/").unwrap();
+        let marks = names.iter().filter(|n| n.contains('.')).count();
+        assert_eq!(marks, names.len() - marks, "{names:?}");
+    }
     // the phone writes: its catalog is read again, once a place
     phone.put("note", &data(10_000, 4)).unwrap();
     phone.sync().unwrap();

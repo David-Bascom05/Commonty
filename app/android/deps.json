@@ -1016,6 +1016,30 @@
    "jar": "sha256-1Cm5MS3/oFAzgdHuGxipmb2QHnRWYSsvtIxqXVosr4g=",
    "pom": "sha256-QdmxPdex7v2JYLq0S1/QiN7vFueNVr6LlVdc8UVjrgk="
   },
+  "com/google/android/datatransport#transport-api/3.1.0": {
+   "pom": "sha256-JWDCRWk9Hy1hmQO23Rt8+d8R93QYC8PwnCFZjhhvhkg="
+  },
+  "com/google/android/datatransport#transport-backend-cct/3.1.8": {
+   "pom": "sha256-QmmGluvVrx6zP5F+WCuqQW4omiHNg+4ynCVYUiFring="
+  },
+  "com/google/android/datatransport#transport-backend-cct/3.1.9": {
+   "pom": "sha256-POnrVvUsFelmgwMP/8jbVTvEHR6ZniB8uQTL7EXU/Uk="
+  },
+  "com/google/android/datatransport#transport-runtime/3.1.8": {
+   "pom": "sha256-1v92IlH7NVlK/l7+hgtYcQZOGMC9G9t3CE41c/kOTo8="
+  },
+  "com/google/android/datatransport#transport-runtime/3.1.9": {
+   "pom": "sha256-hvRSt0VRBiYj+tCwu2vE3CprqfRKmYNNDlD7BHBRNXs="
+  },
+  "com/google/android/datatransport/transport-api/3.1.0/transport-api-3.1.0": {
+   "aar": "sha256-fa/Dnw6oNUczZqzDRvfmf8hEP0xkXZmcPph7yta4jHs="
+  },
+  "com/google/android/datatransport/transport-backend-cct/3.1.9/transport-backend-cct-3.1.9": {
+   "aar": "sha256-B6MgJaZbCO5+EdFNxTmnWLZnE/DB0TkAqBWZzq269E0="
+  },
+  "com/google/android/datatransport/transport-runtime/3.1.9/transport-runtime-3.1.9": {
+   "aar": "sha256-QXRcW49CfSRDkBW4T2Ua1CBxiZGGfSr8JiwmQAm4AsE="
+  },
   "com/google/android/gms#play-services-auth-api-phone/18.0.2": {
    "pom": "sha256-ngtHpWio3rnLC4LzwXbWnBTWA7yni7NnuzcBC0pksYQ="
   },
@@ -1027,6 +1051,9 @@
   },
   "com/google/android/gms#play-services-auth/21.1.1": {
    "pom": "sha256-3pMdYfVm8oDt9pEkAFkVFhLIbPsYOE4uuc8e1W4AQ2w="
+  },
+  "com/google/android/gms#play-services-base/18.1.0": {
+   "pom": "sha256-MN94uj6tEzwrNnhLQlqe7ufwJTGQfoqu5OiSI1T3Mqc="
   },
   "com/google/android/gms#play-services-base/18.3.0": {
    "pom": "sha256-9tK/XoHYDPnRsH6mlQ+3LSBjNsUvq1zmBZN+VFhnoDQ="
@@ -1040,11 +1067,17 @@
   "com/google/android/gms#play-services-basement/18.4.0": {
    "pom": "sha256-Bcp8Cs4NYmCTH5ftMsYM5ZgHH/Vg0/pE9J5vBpXStoc="
   },
+  "com/google/android/gms#play-services-cloud-messaging/17.2.0": {
+   "pom": "sha256-ZfWDPmITaN+w6yA9yvzwcMXOzlpgyhiELOcIHUQOBBk="
+  },
   "com/google/android/gms#play-services-fido/21.0.0": {
    "pom": "sha256-Iy1/CfsOWXV5bqqkV20LNyizZWOsU37CHdOB13OTL6Y="
   },
   "com/google/android/gms#play-services-identity-credentials/16.0.0-alpha02": {
    "pom": "sha256-nAB3h6QRqTt5EXnV/hfrmqxWFQSxxHKbY8psqVkuNyo="
+  },
+  "com/google/android/gms#play-services-stats/17.0.2": {
+   "pom": "sha256-aLsrwTHAk5hY4xZvd3xjkDuZDH/K48HepwoxKTf2pz8="
   },
   "com/google/android/gms#play-services-tasks/18.1.0": {
    "pom": "sha256-zynthGEI16jywX2O9bYzmXNXV8Wgm7Zj1+eE4CrYS80="
@@ -1070,11 +1103,17 @@
   "com/google/android/gms/play-services-basement/18.4.0/play-services-basement-18.4.0": {
    "aar": "sha256-zlyTb9ZoFLNgL1xqXpKZEf+XPUsF9t6ZltpZa++XytI="
   },
+  "com/google/android/gms/play-services-cloud-messaging/17.2.0/play-services-cloud-messaging-17.2.0": {
+   "aar": "sha256-JyVef+lwZIOBaxWNslzzGfaiagVm/v9BWXzogHo1Djc="
+  },
   "com/google/android/gms/play-services-fido/21.0.0/play-services-fido-21.0.0": {
    "aar": "sha256-5cENrQGSo3dopBJlBWfi40V8cJKwDdjBHsl7w2+PqGA="
   },
   "com/google/android/gms/play-services-identity-credentials/16.0.0-alpha02/play-services-identity-credentials-16.0.0-alpha02": {
    "aar": "sha256-PDNamYOfhuoRtvrHsO6/YP3EKLA43zMmyTDEzmJiUEs="
+  },
+  "com/google/android/gms/play-services-stats/17.0.2/play-services-stats-17.0.2": {
+   "aar": "sha256-3UMUpT9Jo3jsFGED02IyuWx1RU0pUmM2zL3xMpQXZNM="
   },
   "com/google/android/gms/play-services-tasks/18.2.0/play-services-tasks-18.2.0": {
    "aar": "sha256-fyqqj1AgaOr1Q1bKkq7AQnHW58QWxSxFwNI0QPy9FlQ="
@@ -1102,6 +1141,81 @@
   },
   "com/google/android/material/material/1.7.0/material-1.7.0": {
    "aar": "sha256-VtelTPjDD10tNRAiW/SIQfDOb7+JYVT73+4rq8ptlFM="
+  },
+  "com/google/firebase#firebase-annotations/16.2.0": {
+   "jar": "sha256-RvbV390szzxA3ol6FL2XeTFMMxn0S/0x5+CiDZNaXj4=",
+   "pom": "sha256-CFsRHeSXHLO5OP+QAMyAeQEE/WmlE0doTftybmnoUko="
+  },
+  "com/google/firebase#firebase-common-ktx/21.0.0": {
+   "pom": "sha256-wn7MtIuViBFtb9MvRle8Wd+FUAJDIpNVjbuX6YeK3rg="
+  },
+  "com/google/firebase#firebase-common/21.0.0": {
+   "pom": "sha256-EcJkYba/8lSadVT9qqWMBwVQq/RyVem9oy3SODJMxz8="
+  },
+  "com/google/firebase#firebase-components/18.0.0": {
+   "pom": "sha256-bm3TTUUSxzk+iezdi4KevN0x5r4skx59EQCofVaIAEk="
+  },
+  "com/google/firebase#firebase-datatransport/18.2.0": {
+   "pom": "sha256-uL4RglulbATeg3QJSEC1Y4PfJGNJMYAmaNcCaNDHu+g="
+  },
+  "com/google/firebase#firebase-encoders-json/18.0.0": {
+   "pom": "sha256-On1ZeVp5loOvpkNZMQZsW7Y0rf69KIOgi0dl84zdPqE="
+  },
+  "com/google/firebase#firebase-encoders-proto/16.0.0": {
+   "jar": "sha256-KT25ag0dQ/AzFniBtjjY/ehE5OVJX1EBz1IpV2UpXg4=",
+   "pom": "sha256-X1+3SvP/8OH5Yfy18/mSZ8EDsWojyJtVbIy0pxGo3LI="
+  },
+  "com/google/firebase#firebase-encoders/17.0.0": {
+   "jar": "sha256-KCpacD+bfrVlCN3pfqkY6V1zMYsVcFD0V/eobcp1AVA=",
+   "pom": "sha256-QjV141AOmRDjqoP516bXVbX3asWRgjuvZ1cPts5+qBY="
+  },
+  "com/google/firebase#firebase-iid-interop/17.1.0": {
+   "pom": "sha256-U/Jp9eEnrCHrotgKmFq8jSyPJM3Km+AoREjunqND40s="
+  },
+  "com/google/firebase#firebase-installations-interop/17.1.0": {
+   "pom": "sha256-0Tb8CCaVluUIWK2nPd1qSAlbvorWmncY1i3XOJn7RMo="
+  },
+  "com/google/firebase#firebase-installations-interop/17.1.1": {
+   "pom": "sha256-nhH6EtHjY1H6sYUn0Y+Kdxyztebnk/IMz6yhVyYOyqg="
+  },
+  "com/google/firebase#firebase-installations/17.2.0": {
+   "pom": "sha256-phcK45N9JwQBSZRO7LJB8E2v3QF3ye/jwCOvmhwUOgM="
+  },
+  "com/google/firebase#firebase-measurement-connector/19.0.0": {
+   "pom": "sha256-lUQjVEKpW1Qu7V9j49/nhuPtC/JqH2Ax2rTfqWWkzBo="
+  },
+  "com/google/firebase#firebase-messaging/24.1.2": {
+   "pom": "sha256-rGMTMvuVQmGtbrIyK7vSfJwEx+sWvG+G1eEhYW6vUc0="
+  },
+  "com/google/firebase/firebase-common-ktx/21.0.0/firebase-common-ktx-21.0.0": {
+   "aar": "sha256-JfyAybueyxZykIcYwpSvzErB5HRzZ3vgYMeV4E8SAGY="
+  },
+  "com/google/firebase/firebase-common/21.0.0/firebase-common-21.0.0": {
+   "aar": "sha256-N5KH1xcTcVEkk2gbOY54w0GzM8+XTugaGLHVbnwuOF0="
+  },
+  "com/google/firebase/firebase-components/18.0.0/firebase-components-18.0.0": {
+   "aar": "sha256-x8SKOoD0SkmevWRzvPx91aRe9SP6viQUpiUV/zxkCXI="
+  },
+  "com/google/firebase/firebase-datatransport/18.2.0/firebase-datatransport-18.2.0": {
+   "aar": "sha256-srKPa6Fz9eDE/j02otfuUjnHrL9BQ7VJ7PAxo0hbNbs="
+  },
+  "com/google/firebase/firebase-encoders-json/18.0.0/firebase-encoders-json-18.0.0": {
+   "aar": "sha256-gK7Ofh71iVfKL8GVe8kgjskqOpUoIBMx08Y+MYJXD5c="
+  },
+  "com/google/firebase/firebase-iid-interop/17.1.0/firebase-iid-interop-17.1.0": {
+   "aar": "sha256-C3w3IchLYucEFTByOe1Kf5mJiQhL8oM/kLn1vqMJWgU="
+  },
+  "com/google/firebase/firebase-installations-interop/17.1.1/firebase-installations-interop-17.1.1": {
+   "aar": "sha256-+sZQaA95IfSrkvC7IaCSNLEs2u+rLPcBiCgdfqUrja0="
+  },
+  "com/google/firebase/firebase-installations/17.2.0/firebase-installations-17.2.0": {
+   "aar": "sha256-3gEeajt5Yd5jjxcvLLZrowTqqYlmKp4rD0jf93TMwWY="
+  },
+  "com/google/firebase/firebase-measurement-connector/19.0.0/firebase-measurement-connector-19.0.0": {
+   "aar": "sha256-26dNa/lGR+45e/evsqsH9v6NExV+VnhfpUCioT7YLJk="
+  },
+  "com/google/firebase/firebase-messaging/24.1.2/firebase-messaging-24.1.2": {
+   "aar": "sha256-jVh/fzck1cPJEqle7PcrAXJUYjF80xVt0iIwGVaUdmE="
   },
   "com/google/testing/platform#core-proto/0.0.9-alpha03": {
    "jar": "sha256-0AHrDMu/yMueqhk6NY5jcSl0Y5d1ZHvpSasjLCsptAc=",
@@ -1198,6 +1312,9 @@
   "com/google/errorprone#error_prone_annotations/2.18.0": {
    "pom": "sha256-kgE1eX3MpZF7WlwBdkKljTQKTNG80S9W+JKlZjvXvdw="
   },
+  "com/google/errorprone#error_prone_annotations/2.26.0": {
+   "pom": "sha256-w1ongEI/x+U1kioab351Ryjm+a2qJq2kw399nTVrnkM="
+  },
   "com/google/errorprone#error_prone_annotations/2.27.0": {
    "pom": "sha256-TKWjXWEjXhZUmsNG0eNFUc3w/ifoSqV+A8vrJV6k5do="
   },
@@ -1221,6 +1338,9 @@
   },
   "com/google/errorprone#error_prone_parent/2.18.0": {
    "pom": "sha256-R/Iumce/RmOR3vFvg3eYXl07pvW7z2WFNkSAVRPhX60="
+  },
+  "com/google/errorprone#error_prone_parent/2.26.0": {
+   "pom": "sha256-LGKyqmiomYIdh66DvgQQut1OdIgXLezos04iRnXW6TY="
   },
   "com/google/errorprone#error_prone_parent/2.27.0": {
    "pom": "sha256-+oGCnQSVWd9pJ/nJpv1rvQn4tQ5tRzaucsgwC2w9dlQ="
@@ -1902,6 +2022,15 @@
   "org/jetbrains/kotlinx#kotlinx-coroutines-core/1.9.0": {
    "module": "sha256-rVNANKlTtOEsvuuHTGat+LHKFN8V/g0uZUeqNOht/so=",
    "pom": "sha256-dw8nk9BeKwJ7nHmZOOwdLU7xQc5YGceAwyw5lcrbCkc="
+  },
+  "org/jetbrains/kotlinx#kotlinx-coroutines-play-services/1.6.4": {
+   "module": "sha256-rt4rLLtps/lAx/Ox9IwGow8vsAmEsDxaLbDCwlMQtv0=",
+   "pom": "sha256-UYqlb7d7yusyXnt8GMueBIp5MNvq/9WcbJGHPjmjhzw="
+  },
+  "org/jetbrains/kotlinx#kotlinx-coroutines-play-services/1.9.0": {
+   "jar": "sha256-TLa2Mh3xZkuZ/udW3mP2r2XMtPaJNvJs92whHeobI64=",
+   "module": "sha256-k9zumoMaL53NqVKLqyjXJOFeigv+xBlO+B1Ox+cwH/I=",
+   "pom": "sha256-BMklOqqrM6EDRGL//unXOkNiKpSBh/gDSLpcuXqydLE="
   },
   "org/jetbrains/kotlinx#kotlinx-serialization-bom/1.7.3": {
    "pom": "sha256-QiakkcW1nOkJ9ztlqpiUQZHI3Kw4JWN8a+EGnmtYmkY="

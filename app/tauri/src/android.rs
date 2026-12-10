@@ -182,12 +182,16 @@ pub fn push_address(vapid: Option<&str>) -> Option<Value> {
     v["endpoint"].is_string().then_some(v)
 }
 
-/// The phone's FCM push handle (docs/design/feed.md, Push handles): its
-/// token as the storage Worker sealed it, which the box it follows keeps to
-/// wake it while away; None until the phone has one
-pub fn push_handle() -> Option<Vec<u8>> {
-    let v = call("pushHandle", "").ok()?;
-    hex::decode(v["handle"].as_str()?).ok()
+/// This phone's FCM token (Fcm.kt), `config` fleet.json's `fcm`; None
+/// without a Firebase project or Google Play services
+pub fn fcm_token(config: &str) -> Option<String> {
+    let v = call("fcmToken", config).ok()?;
+    v["token"].as_str().map(str::to_string)
+}
+
+/// An FCM wake came while unlocked, not yet taken (taken by asking)
+pub fn push_woken() -> bool {
+    call("pushWoken", "").ok().and_then(|v| v["woken"].as_bool()).unwrap_or(false)
 }
 
 /// "N new messages", nothing more: the lock screen may show it
@@ -247,6 +251,15 @@ pub fn keystore_test() {
                 }
                 eprintln!("push test: no address");
             });
+        }
+    }
+    // an FCM wake as Google's would come (Fcm.kt), with the app locked: the
+    // phone says only "Something new" (docs/design/feed.md, Waking up)
+    let fcm = dir.join("fcm-test");
+    if fcm.exists() {
+        let _ = std::fs::remove_file(&fcm);
+        if debuggable() {
+            eprintln!("fcm test: {:?}", call("pushTestWake", ""));
         }
     }
     // the person checked by the phone, as before revoking: confirmed or not
