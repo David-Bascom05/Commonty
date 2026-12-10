@@ -149,7 +149,11 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
         "still": ep.and_then(|e| e.still), "place": place_json(rec.and_then(|r| r.places.get(&v.id))),
         // its length and what MediaSource would be asked for it, as read at import
         "ms": (v.duration_ms > 0).then_some(v.duration_ms), "container": v.container,
-        "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm") })
+        "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
+        "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
+        // picture subtitles inside the file, burned in by a converter
+        "burn": v.tracks.iter().filter(|t| t.kind == "text").enumerate()
+            .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })
 }
 
 /// The library's first screen in one call, from this device alone.
@@ -168,6 +172,9 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool) -> Value {
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
         "converts": converts,
+        "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
+        "downloads": { "autoRemove": m.prefs().auto_remove, "ahead": m.prefs().ahead,
+            "videos": m.downloads().iter().map(|(v, d)| (v.clone(), json!(d.done))).collect::<serde_json::Map<String, Value>>() },
     })
 }
 
@@ -205,13 +212,44 @@ impl Device {
                 Ok(json!({ "title": title_json(&m, t, now), "seasons": lib.seasons(id),
                     "videos": videos.iter().map(|v| video_json(&m, v, now)).collect::<Vec<_>>(), "next": next.map(|v| &v.id) }))
             }
+            "subtitle" => {
+                let n = action["n"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("say which subtitle")?;
+                let (lang, vtt) = o.lib.read().unwrap_or_else(|e| e.into_inner()).subtitle(&b, id_of(action, "video")?, n)?;
+                Ok(json!({ "lang": lang, "vtt": vtt }))
+            }
+            "downloadRemove" => {
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).download_remove(id_of(action, "video")?)?;
+                Ok(json!({ "ok": true }))
+            }
+            "downloads" => {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                let going = downloading().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                Ok(json!({ "bytes": m.downloaded_bytes(), "videos": m.downloads().iter().map(|(v, d)| json!({ "video": v, "done": d.done, "size": d.size,
+                    "got": going.get(v).copied() })).collect::<Vec<_>>() }))
+            }
+            "prefs" => {
+                let was = o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().clone();
+                let p = commonty_movies_store::Prefs {
+                    language: action["language"].as_str().map_or(was.language, str::to_string),
+                    size: action["size"].as_str().map_or(was.size, str::to_string),
+                    auto_remove: action["autoRemove"].as_bool().unwrap_or(was.auto_remove),
+                    ahead: action["ahead"].as_u64().map_or(was.ahead, |a| a.min(20) as u8),
+                };
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).set_prefs(&mine, p)?;
+                Ok(json!({ "ok": true }))
+            }
             "place" => {
                 let v = id_of(action, "video")?;
                 let at = action["at"].as_u64().and_then(|x| u32::try_from(x).ok()).ok_or("say where")?;
                 let of = action["of"].as_u64().and_then(|x| u32::try_from(x).ok());
                 let store = action["store"].as_bool().unwrap_or(false);
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).set_place(&mine, v, Place::new(at, of, now, &this_device()), store)?;
-                Ok(json!({ "ok": true }))
+                // watched to the end, with auto-remove: its download goes, and
+                // the window asks for the next episodes
+                let want = if store && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).download_rounds()?
+                } else { Vec::new() };
+                Ok(json!({ "ok": true, "download": want }))
             }
             "rate" => {
                 let stars = action["stars"].as_u64().and_then(|s| u8::try_from(s).ok());
@@ -287,6 +325,27 @@ impl Device {
     }
 
     /// A video's length in bytes and container, and a range of it, for converting here.
+    /// What is copied rather than encoded for `video` ("all": its video and
+    /// sound, "video": its video, the sound made AAC), with the MediaSource
+    /// type of the result; None to convert it whole.
+    pub(crate) fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)> {
+        let audio = match how? { "all" => true, "video" => false, _ => return None };
+        let o = opened(self).ok()?;
+        let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+        let v = m.library().videos.get(video)?;
+        let picture = v.tracks.iter().find(|t| t.kind == "video")?;
+        let mut tracks = vec![picture.clone()];
+        let sound = v.tracks.iter().find(|t| t.kind == "audio");
+        match (sound, audio) {
+            (Some(s), true) => tracks.push(s.clone()),
+            (Some(_), false) => tracks.push(library::Track { kind: "audio".into(), codec: "mp4a.40.2".into(), ..Default::default() }),
+            (None, _) => {}
+        }
+        let mime = commonty_movies_core::probe::mime(&tracks, false)?;
+        let hevc = picture.codec.starts_with("hvc1") || picture.codec.starts_with("hev1");
+        Some((commonty_movies_convert::plan::Copy { video: true, audio: audio && sound.is_some(), hevc }, mime))
+    }
+
     /// The video's stored object: its name, the header before the video,
     /// the video's length and container (for a box converting it).
     pub(crate) fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String> {
@@ -368,8 +427,18 @@ impl Device {
                 let opener = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&p)?))) };
                 let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
                 // its length and tracks, from its index alone (probe.rs)
-                let found = LocalFile::open(&path).and_then(|f| commonty_movies_core::probe::probe(&container, &f)).unwrap_or_default();
-                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms };
+                let local = LocalFile::open(&path);
+                let found = local.as_ref().and_then(|f| commonty_movies_core::probe::probe(&container, f)).unwrap_or_default();
+                // its subtitles: sidecar files beside it, and a Matroska file's text tracks
+                let mut subtitles = sidecars(&path);
+                if matches!(container.as_str(), "mkv" | "webm") {
+                    if let Some(f) = &local {
+                        for t in commonty_movies_core::subtitles::mkv_text(f) {
+                            if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
+                        }
+                    }
+                }
+                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles };
                 m.add_file(&b, &opener, adding, &title, now)?;
                 Ok::<_, String>(())
             })();
@@ -478,6 +547,70 @@ impl Device {
     fn forget_tmdb_token(&self) {
         let _ = std::fs::remove_file(self.dir.join("movies").join(TMDB_SEALED));
     }
+}
+
+// videos downloading now, and the parts each has
+fn downloading() -> &'static Mutex<HashMap<String, u64>> {
+    static D: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+impl Device {
+    /// Keep a video on this device (movies.md, Downloads): the phone-friendly
+    /// copy on a phone when there is one, else the original, in parts sealed
+    /// under the device's own key, within a quarter of the free space (the
+    /// oldest watched downloads make room). A download stopped part-way goes
+    /// on from its last part.
+    pub(crate) fn movies_download(&self, action: &Value) {
+        let Some(video) = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).map(str::to_string) else { return };
+        if downloading().lock().unwrap_or_else(|e| e.into_inner()).insert(video.clone(), 0).is_some() { return; }
+        let res = (|| -> Result<(), String> {
+            let o = opened(self)?;
+            let b = Store(self);
+            let phone = cfg!(any(target_os = "android", target_os = "ios"));
+            let (size, held) = {
+                let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+                (m.library().videos.get(&video).ok_or("no such video")?.size, m.downloaded_bytes())
+            };
+            let free = commonty_storage::boxes::disk_space(&self.dir).map(|f| f.0).unwrap_or(u64::MAX / 4);
+            let limit = (free + held) / 4;
+            if !o.lib.write().unwrap_or_else(|e| e.into_inner()).download_room(size, limit)? {
+                return Err("not enough room on this device".into());
+            }
+            o.lib.write().unwrap_or_else(|e| e.into_inner()).download_start(&video, phone, crate::device::now() as i64)?;
+            let mut i = 0;
+            loop {
+                self.movies_unlocked()?;
+                if !o.lib.read().unwrap_or_else(|e| e.into_inner()).downloads().contains_key(&video) { return Ok(()); }
+                let last = o.lib.read().unwrap_or_else(|e| e.into_inner()).download_part(&b, &video, i)?;
+                i += 1;
+                downloading().lock().unwrap_or_else(|e| e.into_inner()).insert(video.clone(), i);
+                if last { break; }
+            }
+            let done = o.lib.write().unwrap_or_else(|e| e.into_inner()).download_done(&video);
+            done
+        })();
+        downloading().lock().unwrap_or_else(|e| e.into_inner()).remove(&video);
+        if let Err(e) = res { eprintln!("movies: a download stopped: {e}"); }
+    }
+}
+
+// the subtitle files beside a video ("Film.en.srt", "Film.vtt"), as WebVTT
+fn sidecars(video: &std::path::Path) -> Vec<(String, String)> {
+    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().map(|s| s.to_string_lossy().to_string())) else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    names.into_iter().take(10_000)
+        .filter_map(|n| library::sidecar(&n).filter(|(s, _)| *s == stem).map(|(_, lang)| (n, lang)))
+        .filter_map(|(n, lang)| {
+            let p = dir.join(&n);
+            if std::fs::metadata(&p).ok()?.len() > commonty_movies_core::subtitles::MOST_FILE as u64 { return None; }
+            let cues = commonty_movies_core::subtitles::parse_text(&std::fs::read(&p).ok()?);
+            (!cues.is_empty()).then(|| (lang, commonty_movies_core::subtitles::vtt(&cues)))
+        })
+        .take(16)
+        .collect()
 }
 
 // a file picked for import, read by range for its index

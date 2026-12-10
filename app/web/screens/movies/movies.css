@@ -150,3 +150,18 @@
 .mv-adding { display: grid; gap: 8px; padding: 18px 20px; background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); font-size: 14px; }
 .mv-adding .err { margin: 0; color: var(--danger); }
 .grow { flex: 1; }
+
+/* subtitles at the person's size */
+.mv-player .mv-video::cue { background: rgb(0 0 0 / 0.6); color: #fff; font-family: inherit; }
+.mv-player[data-subs="small"] .mv-video::cue { font-size: 1.1rem; }
+.mv-player[data-subs="medium"] .mv-video::cue { font-size: 1.6rem; }
+.mv-player[data-subs="large"] .mv-video::cue { font-size: 2.2rem; }
+.mv-ic.txt[aria-pressed="true"] { color: var(--accent, currentColor); }
+
+/* the downloads dialog */
+.mv-dialog { border: 0; border-radius: var(--r); padding: 20px 24px; min-width: min(560px, 92vw); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-card); font: 14px var(--sans); }
+.mv-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
+.mv-dl-list li { display: flex; align-items: center; gap: 12px; }
+.mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.mv-num { width: 4em; }

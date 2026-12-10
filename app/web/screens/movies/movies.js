@@ -116,6 +116,7 @@ function draw(page, l) {
     ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
+    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
     el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
   const parts = [head];
   const h = heroOf(l);
@@ -219,6 +220,7 @@ async function openTitle(id, at) {
     next ? el("button", { type: "button", className: "mv-btn primary big", text: show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play", onclick: () => play(t, next, true) }) : null,
     show && next ? el("span", { className: "mv-spec", text: [next.name, going && p.of ? `${minutes(p.of - p.at)} left` : ""].filter(Boolean).join(" · ") }) : null,
     going ? el("button", { type: "button", className: "mv-btn quiet", text: "Start over", onclick: () => play(t, next, false) }) : null,
+    downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1),
     el("button", { type: "button", className: "mv-btn quiet", text: t.listed ? "On my list" : "Add to my list", onclick: () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail) }),
     el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }));
   const close = el("button", { type: "button", className: "mv-r-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
@@ -233,6 +235,73 @@ async function openTitle(id, at) {
   ribbon.querySelector(".mv-r-actions .primary")?.focus({ preventScroll: true });
   if (next) warm([next]);
 }
+// Download a film or a season to this device (movies.md, Downloads); a
+// second press takes it off again
+function downloadButton(show, videos, season) {
+  if (!videos.length) return null;
+  const held = () => lib?.downloads?.videos || {};
+  const state = () => videos.every((v) => held()[v.id] === true) ? "done" : videos.some((v) => v.id in held()) ? "going" : "none";
+  const label = (st) => st === "done" ? "Downloaded" : st === "going" ? "Downloading…" : show ? `Download season ${season}` : "Download";
+  const b = el("button", { type: "button", className: "mv-btn quiet", text: label(state()) });
+  b.setAttribute("aria-pressed", String(state() === "done"));
+  b.onclick = async () => {
+    const st = state();
+    if (lib && !lib.downloads) lib.downloads = { videos: {} };
+    for (const v of videos) {
+      if (st === "done") { await ask({ do: "downloadRemove", video: v.id }).catch(() => {}); delete lib.downloads.videos[v.id]; }
+      else if (!(v.id in held())) { lib.downloads.videos[v.id] = false; ask({ do: "download", video: v.id }).catch(fail); }
+    }
+    b.textContent = label(state());
+    b.setAttribute("aria-pressed", String(state() === "done"));
+    if (state() === "going") follow();
+  };
+  // what is still coming, asked now and then while the button is here
+  const follow = async () => {
+    while (b.isConnected && state() === "going") {
+      await new Promise((ok) => setTimeout(ok, 2000));
+      const r = await ask({ do: "downloads" }).catch(() => null);
+      if (!r || !lib?.downloads) break;
+      for (const d of r.videos) lib.downloads.videos[d.video] = d.done;
+      b.textContent = label(state());
+      b.setAttribute("aria-pressed", String(state() === "done"));
+    }
+  };
+  if (state() === "going") follow();
+  return b;
+}
+
+// What this device holds for offline, and whether a watched download goes
+// (and the next episodes come) by itself
+async function downloadsDialog(l) {
+  const r = await ask({ do: "downloads" }).catch(fail);
+  if (!r) return;
+  const name = (vid) => {
+    for (const t of Object.values(l.titles)) { const v = l.next?.[t.id]?.id === vid ? l.next[t.id] : l.film?.[t.id]?.id === vid ? l.film[t.id] : null; if (v) return t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name; }
+    return "A video";
+  };
+  const gb = (b) => `${(b / 1e9).toFixed(1)} GB`;
+  const auto = el("input", { type: "checkbox", checked: Boolean(lib?.downloads?.autoRemove) });
+  const ahead = el("input", { type: "number", min: "1", max: "20", value: String(lib?.downloads?.ahead || 2), className: "mv-num" });
+  const keep = () => {
+    if (lib?.downloads) Object.assign(lib.downloads, { autoRemove: auto.checked, ahead: Number(ahead.value) });
+    ask({ do: "prefs", autoRemove: auto.checked, ahead: Number(ahead.value) }).catch(fail);
+  };
+  auto.onchange = keep;
+  ahead.onchange = keep;
+  const rows = r.videos.map((d) => el("li", {}, el("span", { text: name(d.video) }), el("span", { className: "grow" }),
+    el("span", { className: "mv-spec", text: d.done ? gb(d.size) : "Downloading…" }),
+    el("button", { type: "button", className: "mv-btn link", text: "Remove", onclick: (e) => ask({ do: "downloadRemove", video: d.video }).then(() => { e.target.closest("li").remove(); if (lib?.downloads) delete lib.downloads.videos[d.video]; }, fail) })));
+  const dlg = el("dialog", { className: "mv-dialog" },
+    el("h2", { text: "Downloads" }),
+    el("p", { className: "mv-spec", text: `${gb(r.bytes)} on this device` }),
+    rows.length ? el("ul", { className: "mv-dl-list" }, ...rows) : el("p", { text: "Nothing downloaded." }),
+    el("label", { className: "mv-check" }, auto, el("span", { text: "Remove a download once watched, and download the next episodes:" }), ahead),
+    el("div", { className: "mv-actions" }, el("button", { type: "button", className: "mv-btn primary", text: "Done", onclick: () => dlg.close() })));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function closeRibbon() { ribbon?.remove(); ribbon = null; under(false); }
 function under(on) {
   const m = document.querySelector(".mv-page .mv-main");
@@ -253,8 +322,10 @@ async function remove(t) {
 // ---- the player
 
 let playing = null;
-function play(t, v, resume, convert = false) {
+function play(t, v, resume, convert = false, burn = null) {
   stopPlaying();
+  // MP4 box parsing plays only MP4: anything else goes the converter's way
+  if (!convert && lib?.converts && v.container && !["mp4", "m4v", "mov"].includes(v.container)) convert = true;
   const from = resume && v.place?.started ? v.place.at : 0;
   const t0 = performance.now();
   const url = videoUrl(v.id);
@@ -268,6 +339,39 @@ function play(t, v, resume, convert = false) {
   const seek = el("input", { type: "range", className: "mv-seek", min: "0", max: "1", step: "1", value: "0", ariaLabel: "Where in the film" });
   const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => (video.paused ? video.play().catch(() => {}) : video.pause()) }, icon("pause"));
   const skip = (d) => { video.currentTime = Math.max(0, Math.min((video.duration || 0) - 1, video.currentTime + d)); };
+  // subtitles: off, each text track kept with the video, each picture track
+  // burned in by a converter; the choice is the person's, on every device
+  const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
+    ...(lib?.converts ? (v.burn || []).map((b) => ({ label: `${langName(b.lang) || "Subtitles"} (picture)`, lang: b.lang, burn: b.n })) : [])];
+  let chosen = burn !== null ? choices.findIndex((c) => c.burn === burn) : 0;
+  const subsBtn = el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Subtitles", text: "CC", hidden: choices.length < 2 });
+  let track = null;
+  const showSubs = async (i, remember) => {
+    const c = choices[i];
+    if (!c) return;
+    if (c.burn !== undefined && c.burn !== burn) { const at = video.currentTime || from; if (remember) keepSubs(c.lang); stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, c.burn); return; }
+    if (c.burn === undefined && burn !== null) { const at = video.currentTime || from; if (remember) keepSubs(c.lang ?? ""); stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, false); return; }
+    chosen = i;
+    subsBtn.setAttribute("aria-pressed", String(i > 0));
+    sizeBtn.hidden = i === 0;
+    if (track) { track.remove(); URL.revokeObjectURL(track.src); track = null; }
+    if (remember) keepSubs(c.lang ?? "");
+    if (c.n === undefined) return;
+    let r;
+    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { return; }
+    if (chosen !== i || !video.isConnected) return;
+    track = el("track", { kind: "subtitles", srclang: c.lang || "", label: c.label, src: URL.createObjectURL(new Blob([r.vtt], { type: "text/vtt" })) });
+    video.append(track);
+    track.track.mode = "showing";
+  };
+  subsBtn.addEventListener("click", () => showSubs((chosen + 1) % choices.length, true));
+  const sizes = ["small", "medium", "large"];
+  const sizeBtn = el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Subtitle size", text: "Aa", hidden: true, onclick: () => {
+    const next = sizes[(sizes.indexOf(overlay.dataset.subs) + 1) % sizes.length];
+    overlay.dataset.subs = next;
+    if (lib) lib.subtitles = { ...(lib.subtitles || {}), size: next };
+    ask({ do: "prefs", language: lib?.subtitles?.language || "", size: next }).catch(() => {});
+  } });
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.())?.catch?.(() => {});
   const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: "Player", tabIndex: -1 },
     el("div", { className: "mv-p-top" },
@@ -279,16 +383,24 @@ function play(t, v, resume, convert = false) {
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
         time, el("span", { className: "grow" }),
+        subsBtn, sizeBtn,
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Mute", onclick: () => { video.muted = !video.muted; } }, icon("sound")),
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full")))));
+  overlay.dataset.subs = lib?.subtitles?.size || "medium";
   document.body.append(overlay);
   overlay.focus();
+  // the person's language, when this video has it
+  const want = lib?.subtitles?.language;
+  if (burn === null && want) { const i = choices.findIndex((c) => c.lang === want && c.n !== undefined); if (i > 0) showSubs(i, false); }
   const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
   let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
   const save = (store) => {
     const at = Math.round(video.currentTime || 0);
     if (at < 5) return;
-    ask({ do: "place", video: v.id, at, of: of(), store }).catch(() => {});
+    ask({ do: "place", video: v.id, at, of: of(), store }).then((r) => {
+      // watched, with auto-remove: the next episodes come down
+      for (const next of r?.download || []) { if (lib?.downloads) lib.downloads.videos[next] = false; ask({ do: "download", video: next }).catch(() => {}); }
+    }).catch(() => {});
   };
   const paint = () => {
     const len = video.duration || 0;
@@ -326,22 +438,44 @@ function play(t, v, resume, convert = false) {
     if (!convert && lib?.converts) { const at = video.currentTime || from; stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true); return; }
     note.textContent = `This device cannot play this file yet (${why}).`;
   };
-  const stop = convert ? convertedStream(video, source, v, from, cannot) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
+  const stop = convert ? convertedStream(video, source, v, from, cannot, burn) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
   if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
   video.play?.().catch(() => {});
   playing = { overlay, video, stop, save, t0 };
   held = null;
 }
+// "fre" or "fr": the language's own name, as the system names it
+function langName(code) {
+  if (!code) return "";
+  try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(code) || code; } catch { return code; }
+}
+
+function keepSubs(language) {
+  if (lib) lib.subtitles = { ...(lib.subtitles || {}), language };
+  ask({ do: "prefs", language, size: lib?.subtitles?.size || "" }).catch(() => {});
+}
+
+// What of a file that is not MP4 the window plays as it is (the import's
+// reading of its tracks): rewrapped whole, or its picture with the sound
+// made AAC; else it is converted.
+function copying(v) {
+  if (!v.mime || ["mp4", "m4v", "mov"].includes(v.container)) return null;
+  if (MediaSource.isTypeSupported(v.mime)) return "all";
+  const picture = v.mime.match(/codecs="([^,"]+)/)?.[1];
+  if (picture && MediaSource.isTypeSupported(`video/mp4; codecs="${picture}, mp4a.40.2"`)) return "video";
+  return null;
+}
+
 // A converted stream (movies_convert.rs): pieces of fragmented MP4 in
 // order, appended as they come; a seek outside what is here starts the
 // conversion again there. The bar keeps the film's own time.
-function convertedStream(video, source, v, from, cannot) {
+function convertedStream(video, source, v, from, cannot, burnIn = null) {
   let session = null, n = 0, stopped = false, sb = null, gen = 0;
   const begin = async (at) => {
     const mine = ++gen;
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     let r;
-    try { r = await ask({ do: "convert", video: v.id, from: at }); } catch (e) { cannot(String(e)); return; }
+    try { r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn }); } catch (e) { cannot(String(e)); return; }
     if (stopped || mine !== gen) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
     session = r.session;
     n = 0;
@@ -353,7 +487,8 @@ function convertedStream(video, source, v, from, cannot) {
       sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
     }
-    sb.timestampOffset = at;
+    // a rewrapped file keeps its own times; a converted one starts at 0
+    sb.timestampOffset = r.offset ?? at;
     while (!stopped && mine === gen) {
       const res = await fetch(`${base}mc/${session}/${n}`).catch(() => null);
       if (!res?.ok) { if (n > 1 && source.readyState === "open") source.endOfStream(); return; }

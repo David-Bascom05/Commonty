@@ -151,6 +151,11 @@ impl Device {
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
         let target = Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32));
+        // rewrapped, not encoded again, when the window plays what it holds
+        // a picture subtitle burned in: converted whole
+        let burn = action["burn"].as_u64().filter(|n| *n < 32).map(|n| n as u32);
+        let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str()) };
+        let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
         let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
         let places = self.my_box_places().unwrap_or_default();
         let facts: Vec<BoxFacts> = places.iter().map(|p| BoxFacts {
@@ -167,13 +172,13 @@ impl Device {
                 Placement::Box(id) => {
                     tried.push(id.clone());
                     let place: u64 = id.parse().map_err(|_| "a box's place")?;
-                    match self.movie_convert_on_box(place, &video, from, target) {
+                    match self.movie_convert_on_box(place, &video, from, target, copy, burn) {
                         Ok((p, s)) => break (p, s, "box"),
                         Err(e) => eprintln!("movies: box {place} did not convert: {e}"),
                     }
                 }
                 Placement::Device => {
-                    let (p, s) = self.movie_convert_here(app, &video, from, target)?;
+                    let (p, s) = self.movie_convert_here(app, &video, from, target, copy, burn)?;
                     break (p, s, "here");
                 }
                 Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
@@ -187,12 +192,14 @@ impl Device {
             if let Some(k) = oldest { all.remove(&k); }
         }
         all.insert(id.clone(), Running { pieces, stop, order });
-        Ok(json!({ "session": id, "mime": plan::MIME, "from": from, "on": on }))
+        // a copy keeps the file's own times: the window's offset is 0
+        let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
+        Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
     }
 
     // one of the person's boxes converts it: the order signed here, the
     // pieces read from the stream as they come
-    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target) -> Result<(Shared, Stop), String> {
+    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
         // the chunk keys go only to a box that is the account's now
         still_mine(place, self.fresh_box_places())?;
         let (name, skip, total, container) = self.movie_stored(video)?;
@@ -204,7 +211,7 @@ impl Device {
             let o = Order {
                 to: box_key, owner, device: key.public(), at: crate::device::now(),
                 nonce: commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?,
-                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, skip, total, file,
+                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: copy.byte(), burn: burn.map_or(order::NO_BURN, |b| b as u8), skip, total, file,
             };
             let sig = key.sign(&o.signed_bytes());
             Ok((o.encode(&sig), addr, t, rt))
@@ -250,14 +257,14 @@ impl Device {
         Ok((pieces, stop))
     }
 
-    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target) -> Result<(Shared, Stop), String> {
+    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
         let (total, container) = self.movie_file(video)?;
         let handle = app.clone();
         let v2 = video.to_string();
         let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
         let pid = Arc::new(OnceLock::new());
         let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
-        let args = plan::args(&session.url, &container, Encoder::Software, target, from, None, None)?;
+        let args = plan::args_copying(&session.url, &container, Encoder::Software, target, from, None, burn, copy)?;
         let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
         let _ = pid.set(child.id());

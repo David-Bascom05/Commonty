@@ -59,11 +59,42 @@ pub fn demuxer(container: &str) -> Option<&'static str> {
     })
 }
 
+/// What is copied as it is rather than encoded again (movies.md, Playing:
+/// rewrapped): a Matroska or WebM file whose codecs the window plays is only
+/// put into fragmented MP4, at a few percent of one core.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Copy {
+    pub video: bool,
+    /// the sound too; else it is made AAC
+    pub audio: bool,
+    /// the video is HEVC: named hvc1, as players want it in MP4
+    pub hevc: bool,
+}
+
+impl Copy {
+    pub fn byte(self) -> u8 { u8::from(self.video) | u8::from(self.audio) << 1 | u8::from(self.hevc) << 2 }
+    pub fn from_byte(b: u8) -> Copy {
+        let video = b & 1 != 0;
+        Copy { video, audio: video && b & 2 != 0, hevc: video && b & 4 != 0 }
+    }
+}
+
 /// ffmpeg's arguments: the original read from `input` (the session's
 /// address), its container `container`, from `from` seconds in, the first
 /// audio track (or `audio`), stereo AAC; `burn`: an image subtitle track to
 /// burn into the picture.
 pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String> {
+    args_copying(input, container, enc, t, from, audio, burn, Copy::default())
+}
+
+/// The same, copying what `copy` says. A copied video keeps the file's own
+/// times (the player's offset is 0, not `from`): its start is the keyframe
+/// at or before `from`.
+#[allow(clippy::too_many_arguments)]
+pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String> {
+    if copy.video && burn.is_none() {
+        return copy_args(input, container, from, audio, copy);
+    }
     let demux = demuxer(container).ok_or_else(|| format!("not a video container ffmpeg is trusted with: {container}"))?;
     if !input.starts_with("http://127.0.0.1:") && !input.starts_with("http://[::1]:") {
         return Err("ffmpeg reads only from this device's session".into());
@@ -75,6 +106,7 @@ pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, au
     if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
     a.extend(["-i".into(), input.into()]);
     let scale = format!("scale=-2:'min({},ih)'", t.height);
+    // a burned-in picture subtitle: the overlay's output, named, is the video
     let filter = match burn {
         Some(s) => format!("[0:v:0][0:s:{s}]overlay,{scale}"),
         None => scale,
@@ -83,8 +115,12 @@ pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, au
         Encoder::Vaapi => format!("{filter},format=nv12,hwupload"),
         _ => filter,
     };
-    a.extend(["-map".into(), "0:v:0".into(), "-map".into(), format!("0:a:{}?", audio.unwrap_or(0))]);
-    a.extend([if burn.is_some() { "-filter_complex".into() } else { "-vf".into() }, filter]);
+    if burn.is_some() {
+        a.extend(["-filter_complex".into(), format!("{filter}[v]"), "-map".into(), "[v]".into()]);
+    } else {
+        a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), filter]);
+    }
+    a.extend(["-map".into(), format!("0:a:{}?", audio.unwrap_or(0))]);
     let (codec, extra): (&str, Vec<&str>) = match enc {
         Encoder::Software => ("libx264", vec!["-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p"]),
         Encoder::Vaapi => ("h264_vaapi", vec![]),
@@ -100,6 +136,26 @@ pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, au
     a.extend(["-c:a".into(), "aac".into(), "-ac".into(), "2".into(), "-b:a".into(), "160k".into()]);
     a.extend(["-f".into(), "mp4".into(), "-movflags".into(), "frag_keyframe+empty_moov+default_base_moof".into(),
         "-frag_duration".into(), format!("{}", u64::from(SEGMENT_SECONDS) * 1_000_000), "pipe:1".into()]);
+    Ok(a)
+}
+
+fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: Copy) -> Result<Vec<String>, String> {
+    let demux = demuxer(container).ok_or_else(|| format!("not a video container ffmpeg is trusted with: {container}"))?;
+    if !input.starts_with("http://127.0.0.1:") && !input.starts_with("http://[::1]:") {
+        return Err("ffmpeg reads only from this device's session".into());
+    }
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux].map(String::from).to_vec();
+    if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
+    a.extend(["-copyts".into(), "-i".into(), input.into()]);
+    a.extend(["-map".into(), "0:v:0".into(), "-map".into(), format!("0:a:{}?", audio.unwrap_or(0)), "-c:v".into(), "copy".into()]);
+    if copy.hevc { a.extend(["-tag:v".into(), "hvc1".into()]); }
+    if copy.audio {
+        a.extend(["-c:a".into(), "copy".into()]);
+    } else {
+        a.extend(["-c:a", "aac", "-ac", "2", "-b:a", "160k"].map(String::from));
+    }
+    // AC-3 and E-AC-3 name their stream only in their first packet: the moov waits for it
+    a.extend(["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "pipe:1"].map(String::from));
     Ok(a)
 }
 

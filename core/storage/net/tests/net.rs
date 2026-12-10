@@ -2667,7 +2667,7 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
     let dk = c.device_key();
     let order = |nonce: u8, to: [u8; 32], at: u64, container: &str| Order {
         to, owner: c.owner(), device: dk.public(), at, nonce: [nonce; 16], container: container.into(),
-        from_ms: 0, height: 720, kbps: 2500, skip: 64, total: body.len() as u64, file: file.clone(),
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 64, total: body.len() as u64, file: file.clone(),
     };
     let signed = |o: &Order| o.encode(&dk.sign(&o.signed_bytes()));
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -2725,7 +2725,7 @@ fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
     let device = hub.node(NodeKey(stranger), roster, vec![]);
     let head = |device: [u8; 32]| {
         let o = Order { to: me, owner: w.keys.owner(), device, at: now(), nonce: [1; 16], container: "mkv".into(),
-            from_ms: 0, height: 720, kbps: 2000, skip: 0, total: 1, file: vec![] };
+            from_ms: 0, height: 720, kbps: 2000, copy: 0, burn: 255, skip: 0, total: 1, file: vec![] };
         o.signed_bytes()[..order::HEAD].to_vec()
     };
     let (mine, other) = (head(stranger), head(key(89).verifying_key().to_bytes()));

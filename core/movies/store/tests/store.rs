@@ -25,7 +25,7 @@ impl Blobs for Mem {
 fn adding(name: &str, size: u64) -> Adding {
     let parsed = parse(name);
     Adding { name: name.into(), size, kind: if parsed.is_episode() { Kind::Show } else { Kind::Film }, title: parsed.title.clone(), year: parsed.year,
-        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000 }
+        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![] }
 }
 
 fn bytes(n: usize, seed: u8) -> Vec<u8> { (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect() }
@@ -106,4 +106,74 @@ fn an_older_video_has_its_index_read_from_storage() {
     m.set_probed(&lib, found).unwrap();
     assert_eq!(m.library().videos[&v].duration_ms, 95_000);
     assert!(m.probe_unread(&lib, 10).is_empty(), "read once");
+}
+
+// subtitles kept with their video, each its own object, read back, and gone
+// with it from the Trash
+#[test]
+fn subtitles_are_kept_with_their_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(1 << 16, 5);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("en".into(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n".into()), ("fr".into(), "WEBVTT\n".into())],
+        ..adding("Heat (1995).mkv", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    assert_eq!(lib.list("movies/s/").unwrap().len(), 2);
+    let (lang, text) = m.subtitle(&lib, &v, 0).unwrap();
+    assert_eq!(lang, "en");
+    assert!(text.contains("Hi"));
+    assert!(m.subtitle(&lib, &v, 2).is_err());
+    m.trash(&lib, &t, 200).unwrap();
+    m.purge(&lib, &Mine(&mine), 200 + 31 * 86400).unwrap();
+    assert!(lib.list("movies/s/").unwrap().is_empty(), "gone with the video");
+}
+
+// a download: parts sealed on this device, played from them with no
+// storage at all, gone when removed; room made from the oldest watched
+// downloads only
+#[test]
+fn a_download_plays_offline_and_makes_room_only_from_watched() {
+    struct Off<'a>(&'a Mem, std::sync::atomic::AtomicBool);
+    impl Blobs for Off<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { if self.1.load(std::sync::atomic::Ordering::SeqCst) { Err("offline".into()) } else { self.0.get(n) } }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn get_range(&self, n: &str, o: u64, l: u64) -> Result<Vec<u8>, String> { if self.1.load(std::sync::atomic::Ordering::SeqCst) { Err("offline".into()) } else { self.0.get_range(n, o, l) } }
+        fn age(&self) -> Option<i64> { Some(0) }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mem, mine) = (Mem::default(), Mem::default());
+    let lib = Off(&mem, std::sync::atomic::AtomicBool::new(false));
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(9 << 20, 9);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = adding("Alien (1979).mkv", file.len() as u64);
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    let d = m.download_start(&v, true, 200).unwrap();
+    assert_eq!(d.size, file.len() as u64);
+    let mut i = 0;
+    while !m.download_part(&lib, &v, i).unwrap() { i += 1; }
+    m.download_done(&v).unwrap();
+    assert_eq!(i, 2, "three parts of four MiB");
+    lib.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    for (at, len) in [(0u64, 1000u64), ((4 << 20) - 10, 100), ((9 << 20) - 50, 50), (1 << 20, 6 << 20)] {
+        let len = len.min(file.len() as u64 - at).min(8 << 20);
+        let got = m.video_range(&lib, &v, at, len).unwrap().0;
+        assert!(!got.is_empty() && got.len() as u64 <= len, "{at}+{len} offline: {}", got.len());
+        assert!(got == file[at as usize..at as usize + got.len()], "{at}+{len} offline: other bytes");
+    }
+    // not watched: never removed for room
+    assert!(!m.download_room(1, file.len() as u64).unwrap());
+    assert!(m.downloads().contains_key(&v));
+    m.set_place(&Mine(&mine), &v, Place::new(5990, Some(6000), 300, "phone"), false).unwrap();
+    assert!(m.download_room(1, file.len() as u64).unwrap(), "watched: the first to go");
+    assert!(m.downloads().is_empty());
+    assert!(m.video_range(&lib, &v, 0, 10).is_err(), "gone from this device");
 }

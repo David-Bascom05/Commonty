@@ -273,7 +273,7 @@ impl PieceStore for DirStore {
 
 // free and total bytes of the disk holding `dir`
 #[cfg(unix)]
-fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
+pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
     let s = rustix::fs::statvfs(dir).map_err(io::Error::from)?;
     Ok((
         s.f_bavail.saturating_mul(s.f_frsize),
@@ -282,7 +282,7 @@ fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
 }
 
 #[cfg(windows)]
-fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
+pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();

@@ -22,6 +22,11 @@ pub const FRESH: u64 = 300;
 pub const MOST_FRAME: usize = 32 << 20;
 /// A range asked of the box at once, at most.
 pub const MOST_RANGE: u64 = 4 << 20;
+/// No subtitle burned in.
+pub const NO_BURN: u8 = 0xff;
+
+/// The burn byte as plan::args takes it.
+pub fn burn_of(b: u8) -> Option<u32> { (b != NO_BURN).then_some(u32::from(b.min(31))) }
 
 /// The order's fixed head: what a box checks before it reads the rest.
 pub const HEAD: usize = MAGIC.len() + 96;
@@ -52,6 +57,10 @@ pub struct Order {
     pub from_ms: u64,
     pub height: u32,
     pub kbps: u32,
+    /// what is copied rather than encoded (plan::Copy::byte)
+    pub copy: u8,
+    /// a picture subtitle track to burn in, NO_BURN for none
+    pub burn: u8,
     /// bytes of the stored object before the video (Photos' kept header)
     pub skip: u64,
     /// the video's length
@@ -75,6 +84,8 @@ impl Order {
         b.extend_from_slice(&self.from_ms.to_be_bytes());
         b.extend_from_slice(&self.height.to_be_bytes());
         b.extend_from_slice(&self.kbps.to_be_bytes());
+        b.push(self.copy);
+        b.push(self.burn);
         b.extend_from_slice(&self.skip.to_be_bytes());
         b.extend_from_slice(&self.total.to_be_bytes());
         b.extend_from_slice(&(self.file.len() as u64).to_be_bytes());
@@ -109,6 +120,8 @@ impl Order {
         let from_ms = r.u64()?;
         let height = r.u32()?;
         let kbps = r.u32()?;
+        let copy = r.take(1)?[0];
+        let burn = r.take(1)?[0];
         let skip = r.u64()?;
         let total = r.u64()?;
         let n = r.u64()?;
@@ -120,7 +133,7 @@ impl Order {
         if r.at != b.len() {
             return Err("bytes after an order".into());
         }
-        Ok((Order { to, owner, device, at, nonce, container, from_ms, height, kbps, skip, total, file }, signature))
+        Ok((Order { to, owner, device, at, nonce, container, from_ms, height, kbps, copy, burn, skip, total, file }, signature))
     }
 
     /// What ffmpeg is asked for, held to what a player wants.
@@ -227,6 +240,8 @@ pub struct Start {
     pub height: u32,
     pub kbps: u32,
     pub total: u64,
+    pub copy: u8,
+    pub burn: u8,
 }
 
 impl Start {
@@ -236,6 +251,8 @@ impl Start {
         for v in [self.from_ms, u64::from(self.height), u64::from(self.kbps), self.total] {
             b.extend_from_slice(&v.to_be_bytes());
         }
+        b.push(self.copy);
+        b.push(self.burn);
         b
     }
     pub fn decode(b: &[u8]) -> Result<Start, String> {
@@ -243,10 +260,12 @@ impl Start {
         let n = r.take(1)?[0] as usize;
         let container = String::from_utf8(r.take(n)?.to_vec()).map_err(|_| "a container name not text")?;
         let (from_ms, height, kbps, total) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
+        let copy = r.take(1)?[0];
+        let burn = r.take(1)?[0];
         if r.at != b.len() {
             return Err("bytes after a start".into());
         }
-        Ok(Start { container, from_ms, height: height.min(u64::from(u32::MAX)) as u32, kbps: kbps.min(u64::from(u32::MAX)) as u32, total })
+        Ok(Start { container, from_ms, height: height.min(u64::from(u32::MAX)) as u32, kbps: kbps.min(u64::from(u32::MAX)) as u32, total, copy, burn })
     }
 }
 

@@ -475,6 +475,31 @@ Built:
   added before are read from storage by range at the next refresh. The
   window gets each video's length (the converted bar's length) and its
   MediaSource type.
+- Rewrapping without re-encoding (2026-12-10): a file that is not MP4
+  whose codecs the window plays (its MediaSource type from the import's
+  reading) goes the converter's way with ffmpeg copying it (`plan::Copy`):
+  the picture and sound as they are into fragmented MP4 at the file's own
+  times, or the picture as it is with the sound made AAC when only the
+  sound is not played. On this computer or one of the person's boxes,
+  whichever converts; a few percent of one core.
+- Subtitles (`core/movies/core/src/subtitles.rs`): sidecar SRT and
+  WebVTT files beside a video and a Matroska file's text tracks (SRT,
+  ASS/SSA with their styling dropped, WebVTT; read from its clusters,
+  never the picture or the sound) made WebVTT at import and kept as their
+  own objects (`movies/s/<video>/<n>`), gone with the video. The player's
+  CC button goes through them; picture tracks (PGS, VobSub, DVB) are
+  burned in by a converter (`plan::args` `burn`, on a box or here). The
+  language and size chosen are the person's (`movies/prefs` in their own
+  storage, every device), and a video in that language opens with it.
+- Downloads (`core/movies/store`, `movies_download`): Download in the
+  ribbon (a film, or the season shown) keeps the video on this device in
+  4 MiB parts sealed under its own cache key, the phone-friendly copy on a
+  phone when there is one; the player reads those parts first, with no
+  storage at all. Within a quarter of the free space; the oldest watched
+  downloads make room, never one not watched. A Downloads dialog lists
+  them, removes one, and sets auto-remove (a download watched to the end
+  goes, and the show's next episodes, up to a number set, come down).
+  They go with the device's sealed cache when it is locked out.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
   file the window cannot play (MKV, an old codec) is converted by ffmpeg,
   contained as above, reading the file by ranges from a session on
@@ -487,14 +512,18 @@ Not yet:
 - Shared libraries (an organisation's Movies thing): the rules and proofs
   are there, the app opens the person's own library only.
 - MP4 files whose index is at the end start only once that is read.
-  Rewrapping MKV on the device without re-encoding; converting on boxes
+  Rewrapping in the app's own code (no ffmpeg), so a phone with no box
+  rewraps too; converting on boxes
   other than the viewer's own (the library owner's and, for a family
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
 - The still from a film's frames at import (taken a minute into its first
   playing for now).
-- Subtitles, downloads, casting.
+- MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
+  needs the person's own account in Settings); the subtitle size and
+  language in Settings, Movies (they are set from the player now).
+- Casting.
 
 ## Internal notes
 
@@ -519,8 +548,6 @@ Not yet:
 - Converting on boxes reaches boxes with the next box OS release
   (`commonty.movies.enable`, on every storing box unless its facts say
   `"movies": false`).
-- Handoff, next in order: rewrapping MKV on the device without re-encoding; track details
-  at import (codecs, length) and the still from frames at import;
-  subtitles (sidecars are already found at import, not yet kept);
-  downloads; shared libraries in organisations' spaces; casting last,
+- Handoff, next in order: the still from frames at import;
+  shared libraries in organisations' spaces; casting last,
   reusing `serve.rs` with `Peer::FirstAddress` on the LAN address.

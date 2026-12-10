@@ -41,6 +41,7 @@ pub struct Mine<'a>(pub &'a dyn Blobs);
 
 fn title_name(id: &str) -> String { format!("movies/t/{id}") }
 fn video_name(id: &str) -> String { format!("movies/v/{id}") }
+fn subtitle_name(video: &str, n: usize) -> String { format!("movies/s/{video}/{n}") }
 
 // a stored original by range, past its kept header
 struct StoredFile<'a> { b: &'a dyn Blobs, name: String, size: u64 }
@@ -77,7 +78,49 @@ struct Local {
     prints: BTreeMap<String, String>,
     #[serde(default)]
     trash_days: Option<u32>,
+    #[serde(default)]
+    prefs: Prefs,
+    #[serde(default)]
+    downloads: BTreeMap<String, Download>,
 }
+
+/// A video kept on this device for watching offline (movies.md, Downloads),
+/// in parts sealed under the device's own key as the rest of its cache.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    /// when it was asked for
+    pub at: i64,
+    /// the stored object it is a copy of (the original, or the
+    /// phone-friendly copy) and that object's video length
+    pub content: String,
+    pub size: u64,
+    /// every part is here
+    pub done: bool,
+}
+
+/// A download's part: bytes of the video, sealed alone.
+pub const PART: u64 = 4 << 20;
+fn part_name(video: &str, i: u64) -> String { format!("movies/d/{video}-{i}") }
+
+/// What a person chose for subtitles, kept in their own storage, the same
+/// on every device and in every library (movies.md, Subtitles).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prefs {
+    /// the language shown, none for off
+    #[serde(default)]
+    pub language: String,
+    /// "small", "medium" or "large"
+    #[serde(default)]
+    pub size: String,
+    /// a download watched to the end goes, and the next episodes come
+    #[serde(default)]
+    pub auto_remove: bool,
+    /// how many episodes ahead are kept downloaded with auto_remove
+    #[serde(default)]
+    pub ahead: u8,
+}
+
+const PREFS: &str = "movies/prefs";
 
 pub struct Movies {
     disk: Disk,
@@ -101,6 +144,8 @@ pub struct Adding {
     pub container: String,
     pub tracks: Vec<library::Track>,
     pub duration_ms: u64,
+    /// subtitles that came with it or in it, as WebVTT: language and text
+    pub subtitles: Vec<(String, String)>,
 }
 
 impl Movies {
@@ -154,6 +199,7 @@ impl Movies {
             }
         }
         if let Ok(t) = b.get(TRASH) { self.local.trash_days = serde_json::from_slice(&t).ok(); }
+        if let Some(p) = mine.0.get(PREFS).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok()) { self.local.prefs = p; }
         let prefix = progress::Personal::prefix(&self.space).ok_or("not a space")?;
         for (name, stamp) in mine.0.list(&prefix)? {
             let title = name[prefix.len()..].to_string();
@@ -218,9 +264,16 @@ impl Movies {
             }
         };
         let id = random_id()?;
+        // each subtitle its own object, before the entry naming it
+        let mut subtitles = Vec::new();
+        for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
+            if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
+            b.put(&subtitle_name(&id, n), text.as_bytes())?;
+            subtitles.push((lang.clone(), subtitle_name(&id, n)));
+        }
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles: vec![], trashed: None };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, trashed: None };
         Self::put_json(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
@@ -265,6 +318,26 @@ impl Movies {
             self.local.lib.videos.insert(id, v);
         }
         self.save()
+    }
+
+    pub fn prefs(&self) -> &Prefs { &self.local.prefs }
+
+    /// The person's subtitle choice, kept here at once and in their own storage.
+    pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String> {
+        let ok = |s: &str| s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+        if !ok(&p.language) || !matches!(p.size.as_str(), "" | "small" | "medium" | "large") { return Err("not a subtitle choice".into()); }
+        Self::put_json(mine.0, PREFS, &p)?;
+        self.local.prefs = p;
+        self.save()
+    }
+
+    /// A video's subtitle `n` as WebVTT, and its language.
+    pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String> {
+        let v = self.local.lib.videos.get(video).ok_or("no such video")?;
+        let (lang, name) = v.subtitles.get(n).ok_or("no such subtitle")?;
+        let text = b.get(name)?;
+        if text.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("a subtitle too large".into()); }
+        Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()))
     }
 
     /// What TMDB said of a title, kept in the library (by whoever looked it
@@ -359,7 +432,110 @@ impl Movies {
                 if e <= h.len() as u64 { return Ok((h[s as usize..e as usize].to_vec(), total)); }
             }
         }
+        // a download's part, when this device holds it
+        if let Some(d) = self.local.downloads.get(video).filter(|d| d.content == v.content) {
+            let i = start / PART;
+            if start + len <= (i + 1) * PART {
+                if let Some(p) = self.disk.get(&part_name(video, i)) {
+                    let s = (start - i * PART) as usize;
+                    if s + len as usize <= p.len() { return Ok((p[s..s + len as usize].to_vec(), total)); }
+                }
+            } else if d.done {
+                let mut out = Vec::with_capacity(len as usize);
+                let mut at = start;
+                while at < start + len {
+                    let i = at / PART;
+                    let Some(p) = self.disk.get(&part_name(video, i)) else { break };
+                    let s = (at - i * PART) as usize;
+                    let e = (start + len - i * PART).min(p.len() as u64) as usize;
+                    if s >= e { break; }
+                    out.extend_from_slice(&p[s..e]);
+                    at += (e - s) as u64;
+                }
+                if out.len() as u64 == len { return Ok((out, total)); }
+            }
+        }
         Ok((b.get_range(&original(&v.content), kept::HEAD as u64 + start, len)?, total))
+    }
+
+    /// The downloads on this device.
+    pub fn downloads(&self) -> &BTreeMap<String, Download> { &self.local.downloads }
+
+    /// Begin keeping a video here (its parts come with `download_part`).
+    /// `copy`: the phone-friendly copy, when there is one, rather than the
+    /// original.
+    pub fn download_start(&mut self, video: &str, copy: bool, now: i64) -> Result<Download, String> {
+        let v = self.local.lib.videos.get(video).ok_or("no such video")?;
+        let content = match (&v.copy, copy) { (Some(c), true) => c.clone(), _ => v.content.clone() };
+        let d = self.local.downloads.entry(video.to_string()).or_insert(Download { at: now, content: content.clone(), size: v.size, done: false });
+        if d.content != content { *d = Download { at: now, content, size: v.size, done: false }; }
+        let d = d.clone();
+        self.save()?;
+        Ok(d)
+    }
+
+    /// Part `i` of a download, from storage into this device's cache (a
+    /// part already here is not read again). Whether it was the last.
+    pub fn download_part(&self, b: &dyn Blobs, video: &str, i: u64) -> Result<bool, String> {
+        let d = self.local.downloads.get(video).ok_or("not downloading")?;
+        let parts = d.size.div_ceil(PART);
+        if i >= parts { return Ok(true); }
+        let name = part_name(video, i);
+        if !self.disk.has(&name) {
+            let len = PART.min(d.size - i * PART);
+            let bytes = b.get_range(&original(&d.content), kept::HEAD as u64 + i * PART, len)?;
+            if bytes.len() as u64 != len { return Err("a part cut short".into()); }
+            self.disk.put(&name, &bytes)?;
+        }
+        Ok(i + 1 == parts)
+    }
+
+    pub fn download_done(&mut self, video: &str) -> Result<(), String> {
+        if let Some(d) = self.local.downloads.get_mut(video) { d.done = true; }
+        self.save()
+    }
+
+    /// A download gone from this device, every part.
+    pub fn download_remove(&mut self, video: &str) -> Result<(), String> {
+        if let Some(d) = self.local.downloads.remove(video) {
+            for i in 0..d.size.div_ceil(PART) { self.disk.remove(&part_name(video, i)); }
+        }
+        self.save()
+    }
+
+    /// Bytes the downloads take.
+    pub fn downloaded_bytes(&self) -> u64 { self.local.downloads.values().map(|d| d.size).sum() }
+
+    /// Room for `more` bytes within `limit`: the oldest downloads already
+    /// watched go first, never one not watched. Whether there is room now.
+    pub fn download_room(&mut self, more: u64, limit: u64) -> Result<bool, String> {
+        let watched: std::collections::BTreeSet<String> = progress::watched(&self.local.records).into_iter().map(str::to_string).collect();
+        let mut old: Vec<(i64, String)> = self.local.downloads.iter().filter(|(v, _)| watched.contains(*v)).map(|(v, d)| (d.at, v.clone())).collect();
+        old.sort();
+        for (_, v) in old {
+            if self.downloaded_bytes() + more <= limit { break; }
+            self.download_remove(&v)?;
+        }
+        Ok(self.downloaded_bytes() + more <= limit)
+    }
+
+    /// With auto-remove: the downloads watched to the end go, and for each
+    /// show downloaded, its next episodes up to `ahead` are what should be
+    /// here. The videos to download now.
+    pub fn download_rounds(&mut self) -> Result<Vec<String>, String> {
+        if !self.local.prefs.auto_remove { return Ok(Vec::new()); }
+        let watched: std::collections::BTreeSet<String> = progress::watched(&self.local.records).into_iter().map(str::to_string).collect();
+        let shows: std::collections::BTreeSet<String> = self.local.downloads.keys()
+            .filter_map(|v| self.local.lib.videos.get(v)).filter(|v| v.season.is_some()).map(|v| v.title.clone()).collect();
+        let gone: Vec<String> = self.local.downloads.keys().filter(|v| watched.contains(*v)).cloned().collect();
+        for v in gone { self.download_remove(&v)?; }
+        let mut want = Vec::new();
+        for show in shows {
+            let eps = self.local.lib.episodes(&show);
+            let ahead = usize::from(self.local.prefs.ahead.clamp(1, 20));
+            want.extend(eps.iter().filter(|e| !watched.contains(&e.id)).take(ahead).filter(|e| !self.local.downloads.contains_key(&e.id)).map(|e| e.id.clone()));
+        }
+        Ok(want)
     }
 
     /// Where the person stopped, kept here at once and in their own storage
@@ -420,6 +596,7 @@ impl Movies {
         Self::writable(b)?;
         let gone: Vec<Video> = self.local.lib.expired(now, self.trash_days()).into_iter().cloned().collect();
         for v in &gone {
+            for (_, name) in &v.subtitles { b.delete(name)?; }
             b.delete(&video_name(&v.id))?;
             self.local.lib.videos.remove(&v.id);
         }
