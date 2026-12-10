@@ -234,7 +234,10 @@ cache. Memory left to ZFS's default (up to half) is memory services cannot use.
 unlock and enrolment, the report, the box's own tunnel) runs in `system.slice`, which
 keeps 256 MiB however short memory is and is the last place memory is taken
 from up to 384 MiB; the admin's sessions keep 64 MiB. Its named services are
-the last the kernel would kill, and systemd-oomd never looks at them.
+the last the kernel would kill, and systemd-oomd never looks at them. SSH's
+listener is; what an admin runs in a session is not: a session at the core's
+score once made a 7.7 GB import the one process the kernel spared (home1,
+2026-12-09).
 
 **Services are shed.** Commonty's services run in `commonty.slice`, with no
 memory limit each: in normal running a service may use all the memory there
