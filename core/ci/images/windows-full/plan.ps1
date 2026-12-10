@@ -61,6 +61,10 @@ switch ($stage) {
         # after Visual Studio, with compat.ps1's VSIXInstaller arguments
         Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json'")
         Scripts $VARS @('Install-VSExtensions.ps1')
+        # `bash` is Git's, as on GitHub's runners: on Windows 11 System32 has
+        # WSL's launcher of that name, which comes first otherwise
+        Inline @('$m = [Environment]::GetEnvironmentVariable(''Path'', ''Machine'')',
+            'if ($m -notlike ''C:\Program Files\Git\bin;*'') { [Environment]::SetEnvironmentVariable(''Path'', ''C:\Program Files\Git\bin;'' + $m, ''Machine'') }')
         Scripts $VARS @('Install-ActionsCache.ps1', 'Install-Ruby.ps1', 'Install-PyPy.ps1', 'Install-Toolset.ps1',
             'Configure-Toolset.ps1', 'Install-NodeJS.ps1', 'Install-AndroidSDK.ps1', 'Install-PowershellAzModules.ps1',
             'Install-Pipx.ps1', 'Install-Git.ps1', 'Install-GitHub-CLI.ps1', 'Install-PHP.ps1', 'Install-Rust.ps1',
