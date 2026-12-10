@@ -55,7 +55,7 @@ pub fn limited(ffmpeg: &str, args: &[String]) -> Command {
 /// groups are dropped, it gains no privilege again, and its files are its
 /// alone. The converter service may change user ids (CAP_SETUID and
 /// CAP_SETGID, os/services/movies); the child keeps no capability.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(ffmpeg);
@@ -92,19 +92,31 @@ pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
 }
 
 // capset(2)'s header and data, version 3 (two words of each set)
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct CapHeader {
     version: u32,
     pid: i32,
 }
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct CapData {
     effective: u32,
     permitted: u32,
     inheritable: u32,
+}
+
+/// Elsewhere a conversion is never given a user id of its own: a box is
+/// Linux. The command refuses to start rather than run without it.
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(ffmpeg);
+    c.args(args);
+    // SAFETY: no call at all between fork and exec but returning an error
+    unsafe { c.pre_exec(|| Err(std::io::Error::other("a conversion has a user id of its own only on Linux"))); }
+    c
 }
 
 /// User ids a box's conversions run as, one each at a time.
