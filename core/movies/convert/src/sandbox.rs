@@ -71,8 +71,11 @@ pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
             ok(libc::setuid(uid))?;
             // no way back: setuid succeeded only if it cannot be undone
             if libc::setuid(0) == 0 { return Err(std::io::Error::other("still privileged")); }
-            ok(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))?;
-            ok(libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0))?;
+            // prctl is variadic: its arguments are full words, or the
+            // kernel reads stray high bits and refuses (EINVAL)
+            let z: libc::c_ulong = 0;
+            ok(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, z, z, z))?;
+            ok(libc::prctl(libc::PR_SET_DUMPABLE, z, z, z, z))?;
             libc::umask(0o077);
             Ok(())
         });
