@@ -232,11 +232,19 @@ Account creation is David's. Once, in a browser:
      half, and give `FollowerConfig::readers` a signer that signs with
      that reader key (`Follow::proof_message`). On a Shared signal, run
      that namespace's sync and tell the window "files"/"photos".
-  3. The control agent tells the feed of CI status and controller events
-     for an owner: a datagram of `o/<owner>/ci/<job>` or
-     `o/<owner>/notice/<id>` to `/run/commonty-feed/sock` (as the mail box
-     does, `tell_feed` in commonty-mail-box.rs), where the agent takes a
-     job's state change or an owner event (core/control/agent).
+  3. DONE (branch `feed-control`): the control agent tells the feed
+     (`core/control/agent/src/feed.rs`). Each job report also sends
+     `o/<space>/ci/<job>/<state>` (the state in the name: running then
+     failed within a second are two signals), private jobs to the owner's
+     space, public ones to the submitter's. Owner events: each owner
+     refresh (the controller's `owner-v2` hint, else hourly) gives the box's
+     state for its owner (`box-active`, `box-paused`, `box-left`), kept in
+     `owner-state.json`; a change sends `o/<space>/notice/<state>-<at>`.
+     The controller never says whose a box is, so the owner's space is the
+     one its private jobs name (`owner-space.json`, kept with the owner key
+     it came under): an owner who never sent this box a job hears no owner
+     events from it, and a box that left tells only the owner it was under.
+     The agent's unit has the `commonty-storage` group for the socket.
   4. Measure across NAT: tests/transport's NAT pair VM (`transport-nat`)
      with a hub on one box and a `Follower` on the other side behind its
      NAT, the box reached only through a box relay; record the signal

@@ -3,7 +3,7 @@
 //! box's CI key published, notices taken, jobs started from the store and
 //! polled, and their reports sent. Only a box added to an account takes
 //! private jobs; any box the controller places work on takes public ones.
-use commonty_control_agent::{private, private::Executor as _, v2::{Config, Journal}};
+use commonty_control_agent::{feed, private, private::Executor as _, v2::{Config, Journal}};
 use commonty_control_worker::jobs::{JobNotice, JobReport, PublicNotice};
 use ed25519_dalek::{Signer, SigningKey};
 use std::{path::Path, sync::Arc};
@@ -74,6 +74,16 @@ fn soft(r: Result<(), String>) {
     }
 }
 
+/// The report sent, then the job's space told on the box's feed: the
+/// submitter's devices look at once (docs/design/feed.md)
+fn told(config: &Config, key: &SigningKey, space: &str, r: &JobReport) -> Result<(), String> {
+    let sent = report(config, key, r);
+    if let Some(name) = feed::ci_name(space, &r.job, &r.state) {
+        feed::tell(Path::new(feed::SOCKET), &name);
+    }
+    sent
+}
+
 fn report(config: &Config, key: &SigningKey, r: &JobReport) -> Result<(), String> {
     super::enrollment::call(config, "job-report", serde_json::to_string(r).map_err(|e| e.to_string())?, key).map(|_| ())
 }
@@ -123,15 +133,21 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         if running.iter().any(|r| r.notice.job == notice.job) {
             continue;
         }
+        // the owner's space, for its events on the feed (feed.rs)
+        if let Some((owner, _)) = &journal.owner {
+            if let Err(e) = feed::keep_owner_space(&journal_path.with_file_name("owner-space.json"), owner, &notice.space) {
+                eprintln!("owner space not kept: {e}");
+            }
+        }
         match store(config, &notice.space).and_then(|s| private::start(&notice, &s, &mut exec, Some(&ready))) {
             Err(e) if e == private::IMAGE_NOT_READY => continue,
             Ok(r) => {
-                report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None })?;
+                told(config, key, &notice.space, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None })?;
                 running.push(r);
             }
             Err(e) => {
                 eprintln!("private job {}: {e}", &notice.job[..12]);
-                report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None })?;
+                told(config, key, &notice.space, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None })?;
             }
         }
     }
@@ -151,12 +167,12 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         {
             Err(e) if e == private::IMAGE_NOT_READY => continue,
             Ok(r) => {
-                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None }));
+                soft(told(config, key, &notice.space, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None }));
                 public_running.push(r);
             }
             Err(e) => {
                 eprintln!("public job {}: {e}", &notice.job[..12]);
-                soft(report(config, key, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }));
+                soft(told(config, key, &notice.space, &JobReport { job: notice.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }));
             }
         }
     }
@@ -165,7 +181,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         match store(config, &job.notice.space).and_then(|s| private::poll(&job, &s, &mut exec)) {
             Ok(Some(r)) => {
                 hand_to_storage(config);
-                report(config, key, &r)?;
+                told(config, key, &job.notice.space, &r)?;
             }
             Ok(None) => still.push(job),
             Err(e) => {
@@ -182,7 +198,7 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
             Ok(Some(r)) => {
                 hand_to_storage(config);
                 // a job placed elsewhere since is refused: it goes either way
-                soft(report(config, key, &r));
+                soft(told(config, key, &job.notice.space, &r));
             }
             Ok(None) => still.push(job),
             Err(e) => {

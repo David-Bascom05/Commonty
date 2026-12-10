@@ -114,7 +114,9 @@ pub fn write_target(key: &SigningKey) {
 /// Asks the controller about this box again and rewrites the owner's key
 /// for CI: every few minutes while connected, so leaving or a new owner
 /// reaches the executor without a reconnect.
-pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<(), String> {
+/// The owner's record refreshed; what it says of this box now, for the
+/// owner's devices (commonty_control_agent::feed::owner_state)
+pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<&'static str, String> {
     write_target(key);
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
@@ -122,7 +124,9 @@ pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -
     if status.joined {
         show("This box is in the fleet.\n\n");
     }
-    write_owner(&pinned(journal, &status, config.box_epoch, super::now()?))
+    let record = pinned(journal, &status, config.box_epoch, super::now()?);
+    write_owner(&record)?;
+    Ok(commonty_control_agent::feed::owner_state(status.joined && !journal.left, !record.is_null()))
 }
 
 /// The owner record, if the owner is the one this box was added by: a new

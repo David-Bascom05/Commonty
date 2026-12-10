@@ -27,6 +27,7 @@ pub fn save_value(path: &Path, journal: &impl Serialize) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+pub mod feed;
 pub mod observe;
 pub mod private;
 pub mod v2;
