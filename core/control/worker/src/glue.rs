@@ -394,6 +394,9 @@ impl Controller {
         }
         let loaded = durable::load_manifest(&store).map_err(fault)?;
         let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
+        if let Some(e) = engine.as_mut() {
+            e.restarted(Date::now().as_millis() / 1000);
+        }
         *self.kept.borrow_mut() = engine.clone();
         *self.stored.borrow_mut() = loaded;
         if let Some(e) = engine.as_mut() {

@@ -1953,6 +1953,35 @@ fn a_quiet_fleet_is_not_busy_and_work_or_a_going_box_is() {
     assert!(f.busy(110));
 }
 
+// After a restart the stored last-seen times can be an hour old: the first
+// box to report must not make the others look lost (each deploy moved git)
+#[test]
+fn a_restart_loses_no_box_that_reports_within_six_minutes() {
+    let (mut e, _c) = setup();
+    e.reconcile(100).unwrap();
+    for a in e.state.assignments.values_mut() {
+        a.applied = true;
+    }
+    e.state.recovery_until = 0;
+    let ids: Vec<u64> = e.state.nodes.keys().copied().collect();
+    assert!(ids.len() > 1);
+    for n in e.state.nodes.values_mut() {
+        n.seen = 100;
+    }
+    e.state.authority_until = u64::MAX;
+    let desired = |e: &Engine| e.state.assignments.values().filter(|a| a.desired).count();
+    let before = desired(&e);
+    // one box reported at once, the rest are reconnecting
+    let mut f = e.clone();
+    f.state.nodes.get_mut(&ids[0]).unwrap().seen = 3_700;
+    f.reconcile(3_700).unwrap();
+    assert!(desired(&f) < before, "without the window the others look lost");
+    e.restarted(3_700);
+    e.state.nodes.get_mut(&ids[0]).unwrap().seen = 3_700;
+    e.reconcile(3_700).unwrap();
+    assert_eq!(desired(&e), before);
+}
+
 // An event only the box it is for can acknowledge keeps the alarm busy while
 // that box is heard; a box away, gone, or an alert nobody acknowledges does
 // not (live 2026-12-10: one box's stop kept the alarm at 30 s)

@@ -1642,6 +1642,14 @@ impl Engine {
         }
         out
     }
+    /// Read from SQLite after a restart: live boxes' last-seen times were
+    /// kept in memory and on their sockets, both gone, so what is stored can
+    /// be an hour old. Every box gets the six minutes it would have to
+    /// report before it counts as lost; until 2026-12-10 the first box to
+    /// reconnect made the others look lost, and each deploy moved git.
+    pub fn restarted(&mut self, now: u64) {
+        self.state.recovery_until = self.state.recovery_until.max(now.saturating_add(360));
+    }
     /// Whether box `id` has something to hear: an unacknowledged event for
     /// it, an assignment it has not applied, or one it must stop. Only such
     /// a box is asked to report after an alarm.
