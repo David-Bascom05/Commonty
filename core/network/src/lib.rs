@@ -19,7 +19,8 @@ pub mod rules;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod tun;
 pub mod userspace;
-#[cfg(unix)]
+// a VM's link on a box: Linux only (SCM_RIGHTS with MSG_CMSG_CLOEXEC)
+#[cfg(target_os = "linux")]
 pub mod vm;
 
 pub use router::{follow_records, only_network, Either, NetTrust, Port, Router, ALPN, NET_ONLY};
