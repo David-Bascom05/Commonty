@@ -221,10 +221,9 @@ Account creation is David's. Once, in a browser:
   transport's NAT pair); the control agent telling the local socket of CI
   status and owner events (today they reach the feed only as `ci/` and
   `notice/` names stored); APNs.
-- Found by the app's end-to-end test (2026-12-10): the first change after
-  both devices are up to date is on the phone in about 50 ms, but a second
-  change the laptop saves and syncs a moment later is never taken in by the
-  phone's syncs (`devices: 0`, 89 tries in 5 s): the change-aware sync
-  (storage's client.rs, the `index/<device>.<change key>` marks) misses it.
-  The signal arrives; the sync behind it does not see the new catalog. The
-  test holds one change until that is fixed.
+- Found by the app's end-to-end test (2026-12-10) and fixed: a device
+  never took its old catalog marks off the boxes (it listed
+  `index/<device>.`, which a box refuses: only whole folders are listed),
+  and a reader with two marks for one device kept whichever came last, so
+  a change could be skipped for good. Old marks now go by the `index/`
+  list already read, and a device with more than one mark is read.
