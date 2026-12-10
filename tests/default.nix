@@ -660,6 +660,11 @@ in
   ci-windows-scan = (pkgs.callPackage ../core/ci/images/windows { }).scanTest;
   # GitHub's Windows tool set: its recorder (core/ci/images/windows-full)
   ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
+  # what a box runs after its base to put the tool set on it (images.nix,
+  # image `windows-full`): there once the lock is
+  ci-windows-full-builder =
+    let full = pkgs.callPackage ../core/ci/images/windows-full { };
+    in if full.build == null then pkgs.runCommand "ci-windows-full-no-lock-yet" { } "touch $out" else full.build;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;

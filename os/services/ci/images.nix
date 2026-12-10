@@ -22,6 +22,10 @@ let
     # built outside the store by a builder from the pin (the box's own
     # licence goes into it): core/ci/images/windows
     windows = { attribute = "ci-windows-builder"; disk = 40; };
+    # GitHub's windows-2025 tool set on the box's own Windows
+    # (core/ci/images/windows-full): a base of its own, the stages replayed
+    # over it, and the flattened image beside them for a while
+    windows-full = { attribute = "ci-windows-full-builder"; disk = 300; };
   };
   # what a box must give to offer an image (an opt-in by capacity): the full
   # Ubuntu image boots a 3.5 GiB VM (with swap) to build each layer, and its jobs need
@@ -30,10 +34,11 @@ let
     ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 5; };
     # Windows Setup asks for 4 GiB; a job's disk is the image's 128 GiB at least
     windows = { scratchGiB = 272; buildMemoryGiB = 5; };
+    windows-full = { scratchGiB = 272; buildMemoryGiB = 7; };
   };
   system = pkgs.stdenv.hostPlatform.system;
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}")
-    (builtins.filter (n: n != "windows") img.build);
+    (builtins.filter (n: n != "windows" && n != "windows-full") img.build);
   # Windows: the builder is a store path, the image is not (the box's own
   # OEM key installed and activated it); readable by the CI user only
   windows = lib.optionalString (builtins.elem "windows" img.build) ''
@@ -77,6 +82,63 @@ let
       rm -rf "$work"
     fi
     if [ -L "$roots/windows/builder.next" ]; then unlink "$roots/windows/builder.next"; fi
+  '';
+  # GitHub's tool set: the base installed with the box's own key as for
+  # `windows`, with the stage hook under a key made for this build (never
+  # written but in the root-only work directory, gone with it), the stages
+  # replayed from the lock, checked from outside, then flattened into one
+  # image readable by the CI user only
+  windowsFull = lib.optionalString (builtins.elem "windows-full" img.build) ''
+    mkdir -p "$roots/windows-full"
+    read -r size avail < <(df --output=size,avail -B1G ${img.rootsDir} | tail -1)
+    base="" full=""
+    if (( (avail - ${toString known.windows-full.disk}) * 4 < size )); then
+      echo "windows-full: not built, it would leave less than a quarter of the disk free"
+    elif ! base=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
+        --no-write-lock-file --print-out-paths --out-link "$roots/windows-full/base.next" \
+        "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.ci-windows-builder") \
+      || ! full=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
+        --no-write-lock-file --print-out-paths --out-link "$roots/windows-full/builder.next" \
+        "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.ci-windows-full-builder"); then
+      echo "windows-full: the builders did not build"
+      full=""
+    fi
+    if [ -n "$full" ] && [ "$full" != "$(readlink "$roots/windows-full/builder" 2>/dev/null)" ]; then
+      work=$roots/windows-full/work
+      rm -rf "$work"
+      mkdir -p "$work/base"
+      chmod 0700 "$work"
+      (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$work/base/stage.key")
+      if KEY=msdm STAGES=$(cat "$work/base/stage.key") OUT=$work/base SECRET_DIR=/run \
+          MEMORY=${toString (img.memoryGiB * 1024 - 512)} CPUS=${toString img.cpus} "$base" \
+        && MEM=${toString (img.memoryGiB * 1024 - 512)} CPUS=${toString img.cpus} "$full" "$work/stages" "$work/base"; then
+        file=/var/lib/commonty-ci-windows/full-$(date +%s).qcow2
+        last=$(find "$work/stages" -maxdepth 1 -name 'stage-*' | sort -t- -k2 -n | tail -1)
+        qemu-img convert -O qcow2 "$last/disk.qcow2" "$file"
+        chgrp commonty-ci "$file" && chmod 0640 "$file"
+        hash=$(sha256sum "$file" | cut -d' ' -f1)
+        vsize=$(qemu-img info --output=json "$file" | jq '."virtual-size"')
+        old=$(jq -r 'to_entries[] | select(.value.name == "windows-full" and (.value.previous | not)) | .value.path' "$catalog")
+        jq --arg h "$hash" --arg p "$file" --argjson v "$vsize" --arg rev "$rev" --argjson g "$pinned" '
+          with_entries(select(.value.name != "windows-full" or .value.previous == false))
+          | map_values(if .name == "windows-full" then .previous = true else . end)
+          + {($h): {name: "windows-full", path: $p, os: "Windows", architecture: "X86_64", virtual_size: $v,
+            source: {built: {revision: $rev, attribute: "ci-windows-full-builder"}}, guest_protocol: $g, previous: false}}' \
+          "$catalog" > "$catalog.new"
+        put
+        echo "windows-full: ready, $hash"
+        for f in /var/lib/commonty-ci-windows/full-*.qcow2; do
+          [ "$f" = "$file" ] || [ "$f" = "$old" ] || rm -f "$f"
+        done
+        ln -sfn "$full" "$roots/windows-full/builder"
+      else
+        echo "windows-full: $(head -1 "$work/base/status.txt" 2>/dev/null || echo 'the build did not finish'); the image ready before stays"
+      fi
+      rm -rf "$work"
+    fi
+    for l in base.next builder.next; do
+      if [ -L "$roots/windows-full/$l" ]; then unlink "$roots/windows-full/$l"; fi
+    done
   '';
   script = pkgs.writeShellApplication {
     name = "commonty-ci-images";
@@ -162,6 +224,7 @@ let
         unlink "$roots/$name.next"
       done
       ${windows}
+      ${windowsFull}
       # images no longer wanted leave the catalog and the store
       for link in "$roots"/*; do
         name=$(basename "$link")
@@ -227,7 +290,8 @@ in
     (lib.mkIf (img.build != [ ] && img.revision != null) {
       systemd.tmpfiles.rules = [ "d ${img.rootsDir} 0700 root root -" ]
         # the Windows image is no store path: the CI user reads it here
-        ++ lib.optional (builtins.elem "windows" img.build) "d /var/lib/commonty-ci-windows 0750 root commonty-ci -";
+        ++ lib.optional (builtins.elem "windows" img.build || builtins.elem "windows-full" img.build)
+          "d /var/lib/commonty-ci-windows 0750 root commonty-ci -";
       systemd.services.commonty-ci-images = {
         description = "Build this box's CI runner images from the pinned image revision";
         after = [ "network-online.target" ];
