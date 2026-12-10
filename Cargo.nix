@@ -4207,6 +4207,14 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-photos-store";
+            packageId = "commonty-photos-store";
+          }
+          {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
           }
@@ -4219,6 +4227,10 @@ rec {
             packageId = "ssh-key";
             usesDefaultFeatures = false;
             features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
