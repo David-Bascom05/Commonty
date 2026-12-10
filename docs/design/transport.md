@@ -147,7 +147,11 @@ to members, the fleet's boxes and guests.
   (`commonty storage relay v1`, beside its addresses), marked checked or
   not; the storage Worker returns it only to signed requests from members'
   devices, the fleet's boxes, and guests with a valid pass (to guests the
-  relays alone, never a house address). Never public DNS, never Let's
+  relays alone, never a house address). It keeps one only at the address
+  the bind came from (as Cloudflare saw it), so a box names a relay at its
+  own address and never sends members to someone else's; and nodes use it
+  only once a box of another home reached that very relay, its pin at
+  those ports. Never public DNS, never Let's
   Encrypt. A record older than three days is not used; boxes say theirs
   again daily.
 - Devices and boxes check a relay's TLS by that pin alone: iroh 1.6 takes

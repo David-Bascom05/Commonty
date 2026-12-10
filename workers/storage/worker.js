@@ -1079,7 +1079,7 @@ export class Storage {
     } catch {
       return text(400, 'not json');
     }
-    if (path === 'bind') return this.bind(body);
+    if (path === 'bind') return this.bind(body, request.headers.get('x-commonty-ip'));
     // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
     // records, only a slot's own key writes one, and no request names an owner
     if (path === 'mine-list') return json(await this.mineList());
@@ -1768,7 +1768,9 @@ export class Storage {
   // A box says which network key is its own: signed by that key (it holds
   // it) and by its TPM key, as the admin listed it. Written only when the
   // key changes; a stranger writes nothing.
-  async bind(body) {
+  // `ip`: the address the bind came from, as Cloudflare saw it (the front
+  // sets it; nothing else reaches this object)
+  async bind(body, ip = null) {
     // the TPM's word first, then the same replay rule as every message
     const vouched = async (key, msg) => {
       const tpm = tpmKeys(this.env)[msg.name]?.tpm;
@@ -1787,14 +1789,14 @@ export class Storage {
       // a binding kept before the TPM's signature was: kept with it now
       if (old.tpmSig === undefined) await this.storage.put(`bind:${msg.name}`, { ...old, tpmSig: msg.tpm_sig });
       await this.keepAddrs(msg.name, key, msg);
-      await this.keepRelay(msg.name, key, msg);
+      await this.keepRelay(msg.name, key, msg, ip);
       return json({ bound: true, place: placeId(key) });
     }
     if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
     await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
     await this.keepAddrs(msg.name, key, msg);
-    await this.keepRelay(msg.name, key, msg);
+    await this.keepRelay(msg.name, key, msg, ip);
     return json({ bound: true, place: placeId(key) });
   }
 
@@ -1815,12 +1817,20 @@ export class Storage {
 
   // The relay a box offers, as it signed it (Worker::bind, relay_message):
   // kept only when it changed, or once a day, and dropped when the box
-  // offers none. Checked here for shape; readers check the signature.
-  async keepRelay(name, key, msg) {
+  // offers none. Checked here for shape, and its address must be the one the
+  // bind came from (`ip`): a box names a relay at its own address only,
+  // never sends members to someone else's; readers check the signature, and
+  // use it only once a box of another home reached that very relay (its
+  // pin, at those ports).
+  async keepRelay(name, key, msg, ip = null) {
     const { relay, relay_ok: ok, relay_at: at, relay_sig: sig } = msg;
     if ((await this.storage.get(`bind:${name}`))?.key !== key) return;
     if (typeof relay !== 'string' || typeof ok !== 'boolean' || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
-    if (relay !== '' && !relayOk(relay)) return;
+    if (relay !== '' && !(relayOk(relay) && sameIp(relayIp(relay), ip))) {
+      // what it offers now cannot be taken: what it offered before goes too
+      if (await this.storage.get(`relay:${name}`)) await this.storage.delete(`relay:${name}`);
+      return;
+    }
     const old = await this.storage.get(`relay:${name}`);
     if (relay === '') {
       if (old) await this.storage.delete(`relay:${name}`);
@@ -2367,6 +2377,15 @@ export function relayOk(spec) {
   }
   return addrOk(`http://${m[1]}:${PIECE_PORT}`);
 }
+// the IP a relay spec names, and whether two IPs are one (IPv6 compared by
+// its groups)
+export const relayIp = (spec) => /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):/.exec(spec)?.[1].replace(/^\[|\]$/g, '') ?? null;
+export function sameIp(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  if (!a.includes(':') || !b.includes(':')) return a === b;
+  const [x, y] = [expand6(a.toLowerCase()), expand6(b.toLowerCase())];
+  return Boolean(x && y) && x.every((g, i) => g === y[i]);
+}
 // A guest's pass (storage/net/src/relay_gate.rs, GuestPass::token): "guest."
 // and base64url of the inviter's chain, the thing, the link key, the host
 // box, until when, the signing device, its signature and the link key's
@@ -2602,6 +2621,8 @@ export default {
         // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, as homes are)
         const headers = {};
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
+        // where a bind came from: a box's relay is taken only at that address
+        if (path === '/storage/bind') headers['x-commonty-ip'] = request.headers.get('cf-connecting-ip') ?? '';
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
         return answer;
       }

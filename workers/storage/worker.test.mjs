@@ -2065,11 +2065,11 @@ test('a box\'s relay goes only to members, boxes and guests with a pass, as the 
   const spec = `https://8.8.8.8:443 7842 ${'ab'.repeat(32)}`;
   const addrs = ['http://192.168.1.21:7480'];
   const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
-  const bindWith = async (r, ok, at = now()) => call(boxA, 'bind', {
+  const bindWith = async (r, ok, at = now(), from = '8.8.8.8') => call(boxA, 'bind', {
     name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', boxA.pub, now())),
     addrs, addrs_at: at, addrs_sig: hex(await boxA.sign(new TextEncoder().encode(addrsMessage(boxA.pub, at, addrs)))),
     relay: r, relay_ok: ok, relay_at: at, relay_sig: hex(await boxA.sign(new TextEncoder().encode(relayMessage(boxA.pub, at, r, ok)))),
-  });
+  }, {}, from);
   later(1);
   assert.equal((await bindWith(spec, true))[0], 200);
   const seen = await listAs(boxB);
@@ -2121,8 +2121,27 @@ test('a box\'s relay goes only to members, boxes and guests with a pass, as the 
   assert.equal(relayOk(`https://10.0.0.1:44176 36045 ${'ab'.repeat(32)} mapped`), false);
   assert.equal(relayOk(`https://8.8.8.8:443 7842 ${'ab'.repeat(32)} nope`), false);
   later(1);
-  assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true))[0], 200);
-  assert.equal((await listAs(boxB)).relay, spec);
+  assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true, now(), '127.0.0.1'))[0], 200);
+  assert.equal((await listAs(boxB)).relay, undefined);
+  // a relay at an address the bind did not come from is not taken, mapped
+  // or not, and what was offered before goes with it
+  const mapped = `https://8.8.8.8:44176 36045 ${'ab'.repeat(32)} mapped`;
+  later(1);
+  assert.equal((await bindWith(mapped, true))[0], 200);
+  assert.equal((await listAs(boxB)).relay, mapped);
+  later(1);
+  assert.equal((await bindWith(`https://9.9.9.9:44176 36045 ${'ab'.repeat(32)} mapped`, true))[0], 200);
+  assert.equal((await listAs(boxB)).relay, undefined);
+  later(1);
+  assert.equal((await bindWith(spec, true, now(), '9.9.9.9'))[0], 200);
+  assert.equal((await listAs(boxB)).relay, undefined);
+  later(1);
+  assert.equal((await bindWith(spec, true, now(), null))[0], 200);
+  assert.equal((await listAs(boxB)).relay, undefined);
+  const { sameIp } = await import('./worker.js');
+  assert.equal(sameIp('2600:1700::21', '2600:1700:0:0:0:0:0:21'), true);
+  assert.equal(sameIp('2600:1700::21', '2600:1700::22'), false);
+  assert.equal(sameIp('8.8.8.8', '::ffff:8.8.8.8'), false);
   // the same again writes nothing; offering none takes it away
   const fleet = env.STORAGE.get('fleet');
   later(1);
