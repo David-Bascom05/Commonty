@@ -4,14 +4,15 @@
 // from its distributor (signed by the phone's device key, as the app signs
 // it), then a message from outside for that member. What the Worker sends to
 // the push service is printed as base64, for the test to hand to the
-// distributor.
-//   node push.mjs <workers/mail> '<{"endpoint","p256dh","auth"}>' [live]
+// distributor. With the phone's notify key, the message carries who it is
+// from and its subject, sealed to that key (docs/design/feed.md, Notify-only key).
+//   node push.mjs <workers/mail> '<{"endpoint","p256dh","auth"}>' [live|-] [notify key]
 // With "live", for a real phone: the wake goes to the real push service
 // (ntfy.sh or FCM, as the mail service sends by default), and the status is
 // printed instead.
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
 
-const [dir, subscriptionText, mode] = process.argv.slice(2);
+const [dir, subscriptionText, mode, notify] = process.argv.slice(2);
 const live = mode === 'live';
 const { local } = await import(`${dir}/local.mjs`);
 const worker = (await import(`${dir}/worker.js`)).default;
@@ -62,7 +63,7 @@ const published = await worker.fetch(new Request('https://mail/directory/publish
 }), env);
 if (!published.ok) throw new Error(`the names table: ${await published.text()}`);
 
-const message = JSON.stringify({ op: 'push', at: Math.floor(Date.now() / 1000), nonce: 'n1', account: ANN, subscription: JSON.parse(subscriptionText) });
+const message = JSON.stringify({ op: 'push', at: Math.floor(Date.now() / 1000), nonce: 'n1', account: ANN, subscription: JSON.parse(subscriptionText), ...(notify ? { notify } : {}) });
 const left = await worker.fetch(new Request('https://mail/mail/push', {
   method: 'POST', body: JSON.stringify({ key: phone.pub, message, sig: hex(phone.sign(encoder.encode(CONTEXT + message))) }),
 }), env);

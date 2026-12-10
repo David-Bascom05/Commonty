@@ -86,6 +86,23 @@ fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
         Arc::new(Prefixed::new(b.store.clone(), prefix.clone())) as Arc<dyn PieceStore>)).collect())
 }
 
+// A preview for the album's readers' phones (docs/design/feed.md,
+// Notify-only key): sealed to the album's preview key, made from its current
+// reader key, and stored as `notes/<hash>` on each of its boxes before the
+// change itself, so a phone parked on any of them is woken carrying it. The
+// boxes never open it. A box that takes no notes yet, or a failure, costs
+// the readers only the preview: the change goes on
+fn note_readers(c: &Content<'_>, ns: &Namespace, seed: &[u8; 32], who: &str, count: usize, album_name: &str) {
+    let prefix = crate::feed::shared_prefix(ns);
+    let secret = commonty_feed::notify::preview_secret(seed, &prefix);
+    let Some(public) = commonty_feed::notify::public(&secret) else { return };
+    let note = commonty_feed::notify::Note::photos_added(who, u32::try_from(count).unwrap_or(u32::MAX), album_name);
+    let Some(sealed) = commonty_feed::notify::seal_note(&public, &note) else { return };
+    let name = format!("{prefix}notes/{}", blake3::hash(&sealed).to_hex());
+    let stored = c.boxes().iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
+    if stored == 0 { eprintln!("photos: the album's preview was not stored"); }
+}
+
 impl Device {
     fn shared_cache_get(&self, name: &str) -> Option<Value> {
         let p = crate::photos::library_of(self).ok()?;
@@ -273,8 +290,14 @@ impl Device {
             l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
         };
         let library = |id: &Key| mine.get(id).cloned();
+        // the readers' phones told who added how many, to which album
+        let preview = if adding { self.shared_preview(ns, account, items.len()) } else { None };
         self.with_shared_client(ns.clone(), true, |c, client, device| {
             let way = Speak(device.as_ref());
+            // the reader key the users Worker names now, as opening the album gave it the feed
+            if let (Some((who, album_name)), Some(seed)) = (&preview, self.feed.reader(&crate::feed::shared_prefix(ns))) {
+                note_readers(c, ns, &seed, who, items.len(), album_name);
+            }
             let mut space = Space { c, users: &users, account, way: &way };
             let mut shared_of = |n: &str| client.shared_file(n).map_err(|e| e.to_string());
             if adding {
@@ -287,6 +310,15 @@ impl Device {
         let album = named(ns);
         for (id, t) in &tiles { self.shared_tile_keep(&album, &tile_key(id, &blake3::hash(t).to_hex()), t); }
         Ok(())
+    }
+
+    // who is adding, as the album's members see them, and the album's name
+    // as last shown here; none when there is nothing to say
+    fn shared_preview(&self, ns: &Namespace, account: Key, count: usize) -> Option<(String, String)> {
+        if count == 0 { return None; }
+        let who = self.fresh_state().ok().and_then(|st| st.username(&account)).unwrap_or_else(|| "Someone".into());
+        let name = self.shared_cache_get(&format!("a/{}", named(ns))).and_then(|v| v["name"].as_str().map(str::to_string)).unwrap_or_else(|| "an album".into());
+        Some((who, name))
     }
 
     // who sees the album, and who may be added: from the checked record

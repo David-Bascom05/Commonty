@@ -138,6 +138,12 @@ impl Hub {
     /// (`topic_of`), to its followers, to the boxes interested, and a wake
     /// for the devices parked here. True when it made a new signal.
     pub fn stored(&self, name: &str, body: &[u8]) -> bool {
+        if let Some((prefix, inner)) = crate::split(name) {
+            if prefix.starts_with("s/") && inner.starts_with("notes/") {
+                self.note(prefix, body);
+                return false;
+            }
+        }
         let Some((prefix, topic)) = topic_of(name) else {
             return false;
         };
@@ -220,7 +226,7 @@ impl Hub {
                 continue;
             }
             if let (Some(b), Some(sealed)) = (&self.batcher, seal_signal(&p.seal, &space, seq, topic)) {
-                if b.add(WakeItem { device, push: p.push.clone(), sealed }) {
+                if b.add(WakeItem { device, push: p.push.clone(), sealed, note: vec![] }) {
                     woken.push(device);
                 }
             }
@@ -254,6 +260,53 @@ impl Hub {
             }
         }
         true
+    }
+
+    /// A shared space's preview, as a member's app stored it (`notes/<hash>`,
+    /// written before the change it tells of): a wake carrying it for each
+    /// phone parked here that follows the space and may read it now. No
+    /// signal and nothing to other boxes: the app stores it on every box, and
+    /// the change itself signals as always (a phone woken for the preview is
+    /// not woken again for it within 30 seconds). Notes from the box's own
+    /// disk only; the box never opens one
+    fn note(&self, prefix: &str, body: &[u8]) {
+        let Some(b) = &self.batcher else { return };
+        if body.len() < crate::notify::ID_LEN + crate::notify::OVERHEAD || body.len() > crate::notify::MOST_NOTE {
+            return;
+        }
+        let space = SpaceId::of(prefix);
+        let (seq, parked): (u64, Vec<(Key, Parked)>) = {
+            let st = self.st();
+            let live: HashSet<Key> = st.subs.values().map(|s| s.device).collect();
+            let seq = st.logs.get(&space).map_or(0, |l| l.seq);
+            let parked = st
+                .parked
+                .iter()
+                .filter(|(d, p)| !live.contains(*d) && !p.push.is_empty() && p.wants.iter().any(|w| w.prefix == prefix))
+                .map(|(d, p)| (*d, p.clone()))
+                .collect();
+            (seq, parked)
+        };
+        let mut woken = vec![];
+        for (device, p) in parked {
+            let want = p.wants.iter().find(|w| w.prefix == prefix);
+            if !want.is_some_and(|w| self.gate.may_read(&device, &w.prefix, w.reader.as_ref())) {
+                continue;
+            }
+            let Some(sealed) = seal_signal(&p.seal, &space, seq, Topic::Shared) else { continue };
+            if b.add(WakeItem { device, push: p.push.clone(), sealed, note: body.to_vec() }) {
+                woken.push(device);
+            }
+        }
+        if !woken.is_empty() {
+            let mut st = self.st();
+            let t = now();
+            for d in &woken {
+                if let Some(p) = st.parked.get_mut(d) {
+                    p.woken = t;
+                }
+            }
+        }
     }
 
     /// Every follower and parked device looked at again against the box's

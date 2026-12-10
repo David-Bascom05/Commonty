@@ -189,6 +189,16 @@ pub fn fcm_token(config: &str) -> Option<String> {
     v["token"].as_str().map(str::to_string)
 }
 
+/// The notify-only key's store as Notify.kt keeps it ({} for none)
+pub fn notify_read() -> Value {
+    call("notifyRead", "").unwrap_or_default()
+}
+
+/// The store kept anew; an empty text forgets it
+pub fn notify_keep(json: &str) -> Result<(), String> {
+    call("notifyKeep", json).map(|_| ())
+}
+
 /// An FCM wake came while unlocked, not yet taken (taken by asking)
 pub fn push_woken() -> bool {
     call("pushWoken", "").ok().and_then(|v| v["woken"].as_bool()).unwrap_or(false)
@@ -253,13 +263,38 @@ pub fn keystore_test() {
             });
         }
     }
+    // the notify-only key's store as an unlocked app keeps it (notify.rs),
+    // for a made-up device that follows one album, and a preview of that
+    // album as a member's app seals it: the test's Worker seals it again to
+    // the key, and the locked app opens it (docs/design/feed.md, Notify-only key)
+    let nt = dir.join("notify-test");
+    if nt.exists() {
+        let _ = std::fs::remove_file(&nt);
+        if debuggable() {
+            use commonty_feed::notify;
+            let album = format!("s/{}/photos/{}/", "ab".repeat(32), "cd".repeat(32));
+            let seed = zeroize::Zeroizing::new([0x42u8; 32]);
+            let shared = [(album.clone(), seed.clone())].into();
+            let key = crate::notify::refresh(&[0x5a; 32], &|_| true, &shared);
+            let preview = notify::public(&notify::preview_secret(&seed, &album));
+            match (key, preview.and_then(|p| notify::seal_note(&p, &notify::Note::photos_added("Ann", 3, "Family")))) {
+                (Some(key), Some(note)) => {
+                    eprintln!("notify test: key {key}");
+                    eprintln!("notify test: note {}", hex::encode(note));
+                }
+                _ => eprintln!("notify test: no store"),
+            }
+        }
+    }
     // an FCM wake as Google's would come (Fcm.kt), with the app locked: the
-    // phone says only "Something new" (docs/design/feed.md, Waking up)
+    // preview the file holds (the data's `n`), or with none "Something new"
+    // (docs/design/feed.md, Waking up)
     let fcm = dir.join("fcm-test");
     if fcm.exists() {
+        let preview = std::fs::read_to_string(&fcm).unwrap_or_default();
         let _ = std::fs::remove_file(&fcm);
         if debuggable() {
-            eprintln!("fcm test: {:?}", call("pushTestWake", ""));
+            eprintln!("fcm test: {:?}", call("pushTestWake", preview.trim()));
         }
     }
     // the person checked by the phone, as before revoking: confirmed or not

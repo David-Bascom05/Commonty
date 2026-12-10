@@ -14,12 +14,14 @@ pub const DEVICE_EVERY: Duration = Duration::from_secs(30);
 pub const MOST_BATCH: usize = 500;
 
 /// One device to wake: its push handle (empty: none, the fallback socket
-/// only) and the signal sealed to its seal key
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// only), the signal sealed to its seal key and, for a shared space's
+/// preview, the preview as a member's app sealed it (notify.rs; empty: none)
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct WakeItem {
     pub device: [u8; 32],
     pub push: Vec<u8>,
     pub sealed: Vec<u8>,
+    pub note: Vec<u8>,
 }
 
 pub trait Wake: Send + Sync {
@@ -121,7 +123,7 @@ mod tests {
         let counted = Arc::new(Counted::default());
         let b = Batcher::new(counted.clone());
         tokio::spawn(b.clone().run());
-        let item = |d: u8| WakeItem { device: [d; 32], push: vec![d], sealed: vec![] };
+        let item = |d: u8| WakeItem { device: [d; 32], push: vec![d], ..Default::default() };
         for d in 0..50 {
             assert!(b.add(item(d)));
         }

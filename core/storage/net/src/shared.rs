@@ -230,8 +230,13 @@ impl SharedGate {
         }
         if let Some(r) = rest.strip_prefix("ref/") { return self.read_ref(&namespace, r, req, store, now); }
         let (kind, hash) = rest.split_once('/').ok_or_else(|| denied("not a shared blob"))?;
-        if !matches!(kind, "manifests" | "pieces") || hex::decode(hash).map_or(true, |b| b.len() != 32) || hash != hash.to_ascii_lowercase() {
+        if !matches!(kind, "manifests" | "pieces" | "notes") || hex::decode(hash).map_or(true, |b| b.len() != 32) || hash != hash.to_ascii_lowercase() {
             return Err(denied("not a shared blob"));
+        }
+        // a preview a writer's app sealed for the readers' phones (feed.md,
+        // Notify-only key): small, and only ever written whole
+        if kind == "notes" && (req.op == Op::Put && req.body.len() > commonty_feed::notify::MOST_NOTE || matches!(req.op, Op::Range)) {
+            return Err(denied("not a preview"));
         }
         self.authorize(&namespace, &req.from, req.op, now)?;
         match req.op {

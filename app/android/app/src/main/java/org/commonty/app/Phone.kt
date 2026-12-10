@@ -229,13 +229,30 @@ object Phone {
         return JSONObject().put("woken", w).toString()
     }
 
-    // A wake as FCM gives one, for the emulator test (debuggable builds only)
+    // A wake as FCM gives one, with the data's `n` (a sealed preview) or
+    // none, for the emulator test (debuggable builds only)
     @JvmStatic
-    fun pushTestWake(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+    fun pushTestWake(context: Context, preview: String): String {
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return failure("not a test build")
-        Fcm.wake(context)
+        Fcm.wake(context, preview)
         return ok()
     }
+
+    // The notify-only key's store (Notify.kt): kept by the unlocked app, an
+    // empty text forgets it; read back as it was kept, {} for none
+    @JvmStatic
+    fun notifyKeep(context: Context, json: String): String {
+        return try {
+            Notify.keep(context, json)
+            ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    @JvmStatic
+    fun notifyRead(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
+        (Notify.read(context) ?: JSONObject()).toString()
 
     // Whether the app's activity is on the screen (MainActivity tells)
     @Volatile

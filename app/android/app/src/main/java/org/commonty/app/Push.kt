@@ -1,7 +1,9 @@
 // "You have mail" while the app is locked or not running: the mail service
 // wakes the phone through its UnifiedPush distributor with a few bytes that
-// say nothing else, and this shows "New mail". Nothing here unlocks the app
-// or reaches its keys; the mail itself is taken in at the next unlock.
+// say nothing else, and this shows "New mail". With previews on for Mail, the
+// phone's notify key opens who wrote and the subject the service sealed to it
+// (Notify.kt). Nothing here unlocks the app or reaches its keys; the mail
+// itself is taken in at the next unlock.
 package org.commonty.app
 
 import android.app.NotificationChannel
@@ -84,8 +86,12 @@ object Push {
 class PushServiceImpl : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) = Push.keep(this, endpoint)
 
-    // whatever came, only "New mail" is said
-    override fun onMessage(message: PushMessage, instance: String) = Push.sayNewMail(this)
+    // "mail", then a preview sealed to the notify key when there is one
+    override fun onMessage(message: PushMessage, instance: String) {
+        val c = message.content
+        if (c.size > 4 && Notify.mail(this, c.copyOfRange(4, c.size))) return
+        Push.sayNewMail(this)
+    }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) = Push.keep(this, null)
 
