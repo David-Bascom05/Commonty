@@ -12,6 +12,7 @@ pub mod held;
 pub mod answers;
 pub mod content;
 pub mod fleet;
+pub mod guestbook;
 pub mod mailside;
 pub mod mls;
 pub mod numbers;

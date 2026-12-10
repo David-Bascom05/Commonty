@@ -3,7 +3,8 @@
 # replicating from its primary in the other home, alice's laptop through its
 # OS interface and her tablet through the app's own stack, a guest reaching
 # her game server and nothing else, a stranger refused, a revoked device and
-# a member the users log drops cut off at once. No record is placed by hand:
+# a member the users log drops cut off at once, and a database the
+# controller takes off its box unreachable at once. No record is placed by hand:
 # they reach box1 on its feed socket, box2 and every device over the feed.
 relay_url = "https://20.0.0.1:8443"
 attach = "/run/privnet.sock"
@@ -176,3 +177,15 @@ with subtest("a device alice revokes is cut off at once, her other device stays"
     box2.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -vqE '[[,]25[],]'", timeout=10)
     outside.fail("timeout 10 pgx psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select 1'")
     outside.succeed(f"ping -c1 -W3 {db}")
+
+with subtest("a thing the controller takes off its box is cut off at once"):
+    dns = laptop["alice-Member"][3]
+    box1.succeed("touch /tmp/b/unplace")
+    # the tombstone reaches box1 from its agent's answer, box2 and alice's
+    # laptop over the feed
+    box1.wait_until_succeeds("journalctl -u issue -o cat | grep -q 'unplaced db.blog'")
+    outside.wait_until_succeeds(f"dig AAAA db.blog.internal @{dns} | grep -q NXDOMAIN", timeout=30)
+    outside.fail(f"ping -c3 -W2 {db}")
+    box2.fail(f"ip netns exec vm-replica ping -c2 -W2 {db}")
+    # the rest of alice's network stays
+    outside.succeed(f"ping -c1 -W3 {replica}")

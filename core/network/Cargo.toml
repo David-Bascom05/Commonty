@@ -35,3 +35,5 @@ proptest = "1"
 commonty-accounts = { path = "../accounts/client" }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 tempfile = "3"
+# the controller's own signing, checked by the keeper (tests/kept.rs)
+commonty-control-worker = { path = "../control/worker", features = ["library"] }

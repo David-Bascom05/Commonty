@@ -77,6 +77,9 @@ pub struct Engine {
     /// runner-owner questions per requester in the current hour
     #[serde(default)]
     pub owner_asks: BTreeMap<String, (u64, u32)>,
+    /// where each hosted thing runs, for the private networks (network.rs)
+    #[serde(default)]
+    pub net: crate::network::Places,
     /// Slow mode until then (UTC seconds): the account past 70% of a daily
     /// free limit (the alerts Worker's usage check, glue.rs). Never stored:
     /// the object keeps it, and plans carry it to the boxes.
@@ -171,6 +174,7 @@ impl Engine {
             admin_log: Vec::new(),
             tickets: BTreeMap::new(),
             owner_asks: BTreeMap::new(),
+            net: Default::default(),
             slow_until: 0,
         })
     }
@@ -294,6 +298,17 @@ impl Engine {
                         let (fine, network) = home.split_once('/').unwrap_or((home, home));
                         let (code, expires) = engine.fleet.code_for(&req.subject, fine, network, now, &entropy)?;
                         serde_json::to_string(&serde_json::json!({ "code": code, "expires": expires })).map_err(|e| e.to_string())?
+                    }
+                    // a box asks for its things' placements on the private
+                    // networks, signed afresh, and every tombstone (network.rs)
+                    "net-placements" => {
+                        use crate::admin::refuse;
+                        if !engine.takes_public(&req.subject) {
+                            return Err(refuse(403, "not-placed", "only boxes the controller places work on ask this"));
+                        }
+                        let ask: crate::network::Ask = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
+                        let answer = engine.net.answer(&req.subject, &ask.carrier, now, signer).map_err(|e| refuse(400, "bad-request", &e))?;
+                        serde_json::to_string(&answer).map_err(|e| e.to_string())?
                     }
                     // a box asks whether it has joined, and the key its owner controls it with
                     "pair-status" => {
@@ -1033,6 +1048,10 @@ impl Engine {
         // nothing however often it is offered
         self.tickets.retain(|_, p| p.expires > now);
         self.owner_asks.retain(|_, (h, _)| *h == now / 3600);
+        // tombstones past saying, and things on boxes out of placement
+        let active: std::collections::BTreeSet<String> = self.state.nodes.values()
+            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active).map(|n| n.key.clone()).collect();
+        self.net.forget(&active, now);
         // a box's jobs mail is its ownership's: gone when the box leaves or
         // is added again (a new ownership has a new mailbox)
         let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()

@@ -179,6 +179,33 @@ pub fn valid_thing(t: &str) -> bool {
         && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-._:".contains(&b))
 }
 
+/// A game server's thing: `game:<owner>:<name>`, the owner's account (or
+/// organisation) key in hex, so who owns a server is in its name and no one
+/// has to be asked (the users Worker's invites, the boxes' networks).
+pub fn game_thing(owner: &Key, name: &str) -> String {
+    let mut s = String::from("game:");
+    for b in owner {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s.push(':');
+    s.push_str(name);
+    s
+}
+
+/// The owner a game server's thing names, if it is one.
+pub fn thing_owner(thing: &str) -> Option<Key> {
+    let rest = thing.strip_prefix("game:")?;
+    let (hex, name) = rest.split_once(':')?;
+    if hex.len() != 64 || name.is_empty() || !valid_thing(thing) {
+        return None;
+    }
+    let mut k = [0u8; 32];
+    for (i, b) in k.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(k)
+}
+
 /// Check one step against the state and the facts, then take it.
 pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
     if e.at < s.now {

@@ -13,8 +13,12 @@
 //   with the users Worker's word on its place, folded as every device does;
 // - the guests ledger, signed whole by the users Worker's names key, a newer
 //   version replacing an older;
+// - a game server's invite list (who manages it, which members it invited),
+//   signed by a device of its owner or of a manager of the owning
+//   organisation, a newer version replacing an older;
 // - the controller's placements (`book::Placement`), a later one for the same
-//   thing replacing an earlier.
+//   thing replacing an earlier: a higher count, or the same count (the same
+//   decision, said again) lasting longer.
 //
 // A record that fails its check is forged; one that adds nothing to what is
 // held is stale. Both are refused, and what is held is unchanged.
@@ -38,6 +42,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, RwLock};
 
 const GUESTS: &[u8] = b"commonty network guests v1\0";
+const INVITES: &[u8] = b"commonty network invites v1\0";
 /// log entries or access changes in one record: a feed frame holds a few
 pub const PAGE: usize = 32;
 /// one record, encoded, at most
@@ -58,6 +63,9 @@ pub enum Rec {
     Access { id: String, from: u64, changes: Vec<Stored> },
     /// the ledger's JSON (`Ledger`) and the names key's signature, hex
     Guests { body: String, sig: String },
+    /// a game server's invite list's JSON (`Invites`), the signing device's
+    /// key and its signature, hex
+    Invites { body: String, by: String, sig: String },
     Placement(Signed),
 }
 
@@ -80,7 +88,9 @@ impl Rec {
             Rec::Chain { .. } => 1,
             Rec::Access { .. } => 2,
             Rec::Guests { .. } => 3,
+            // after placements: a list stands only for a server placed
             Rec::Placement(_) => 4,
+            Rec::Invites { .. } => 5,
         }
     }
 }
@@ -157,6 +167,38 @@ impl Ledger {
     }
 }
 
+/// A game server's invite list, as its owner's device signs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invites {
+    /// `commonty_accounts_guests::game_thing(owner, name)`
+    pub thing: String,
+    pub version: u64,
+    /// accounts, hex
+    pub managers: Vec<String>,
+    pub invited: Vec<String>,
+}
+
+/// most accounts one invite list names
+pub const MOST_INVITED: usize = 1000;
+/// invite lists one owner's servers hold at once, at most
+pub const MOST_LISTS_PER_OWNER: usize = 64;
+
+impl Invites {
+    fn server(&self) -> Option<Server> {
+        let keys = |v: &[String]| v.iter().map(|k| unhex(k)).collect::<Option<Vec<Key>>>();
+        Some(Server { thing: self.thing.clone(), managers: keys(&self.managers)?, invited: keys(&self.invited)? })
+    }
+}
+
+/// An invite list signed with one of the owner's (or a manager's) devices.
+pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec {
+    let body = serde_json::to_string(list).expect("an invite list serialises");
+    let mut m = INVITES.to_vec();
+    m.extend_from_slice(body.as_bytes());
+    Rec::Invites { body, by: hex::encode(device.verifying_key().to_bytes()), sig: hex::encode(device.sign(&m).to_bytes()) }
+}
+
 /// The ledger signed with the users Worker's names key.
 pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec {
     let body = serde_json::to_string(ledger).expect("a ledger serialises");
@@ -189,6 +231,12 @@ struct Held {
     // by the record's id
     access: BTreeMap<Key, Checker>,
     guests: Option<(Ledger, Guests, Rec)>,
+    // by thing: the newest invite list
+    invites: BTreeMap<String, (Invites, Rec)>,
+    // by thing: the highest invite list version ever taken, kept after the
+    // list goes with its placement and on disk, never lowered, so an old
+    // list (guests since revoked) is stale when the server is placed again
+    invite_marks: BTreeMap<String, u64>,
     // by (owner, name): the newest
     placements: BTreeMap<(String, String), (book::Placement, Signed)>,
     // by (owner, name): the highest count ever taken, kept after the
@@ -218,6 +266,9 @@ struct OnDisk {
     // the placements' high-water marks: "owner/name" -> count
     #[serde(default)]
     marks: BTreeMap<String, u64>,
+    // the invite lists' high-water marks: thing -> version
+    #[serde(default)]
+    invite_marks: BTreeMap<String, u64>,
 }
 
 // a signer's key, unless malformed or of small order (`is_weak`): such a key
@@ -247,6 +298,8 @@ impl Keeper {
                 chains: BTreeMap::new(),
                 access: BTreeMap::new(),
                 guests: None,
+                invites: BTreeMap::new(),
+                invite_marks: BTreeMap::new(),
                 placements: BTreeMap::new(),
                 marks: BTreeMap::new(),
             }),
@@ -268,6 +321,12 @@ impl Keeper {
                         *m = (*m).max(*seq);
                     }
                 }
+                for (thing, v) in &d.invite_marks {
+                    if h.invite_marks.len() < MOST_PLACEMENTS || h.invite_marks.contains_key(thing) {
+                        let m = h.invite_marks.entry(thing.clone()).or_insert(0);
+                        *m = (*m).max(*v);
+                    }
+                }
             }
         }
         Keeper { file: Some(path), ..k }
@@ -284,6 +343,7 @@ impl Keeper {
         parsed.sort_by_key(|(i, r)| (r.as_ref().map(|r| r.rank()).unwrap_or(9), *i));
         let mut kept = vec![];
         let mut refused = vec![];
+        let evicted;
         {
             let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
             for (i, r) in parsed {
@@ -296,8 +356,15 @@ impl Keeper {
                     Err(e) => refused.push(e),
                 }
             }
+            // a list whose server is no longer placed (a tombstone, run out) goes
+            let before = h.invites.len();
+            let gone: Vec<String> = h.invites.keys().filter(|t| !placed_server(&h, t, now)).cloned().collect();
+            for t in gone {
+                h.invites.remove(&t);
+            }
+            evicted = h.invites.len() != before;
         }
-        if !kept.is_empty() {
+        if !kept.is_empty() || evicted {
             self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save();
         }
@@ -409,14 +476,59 @@ impl Keeper {
                 h.guests = Some((ledger, g, Rec::Guests { body, sig }));
                 Ok(())
             }
+            Rec::Invites { body, by, sig } => {
+                let device = unhex(&by).ok_or(Refused::Malformed)?;
+                let mut s = [0u8; 64];
+                hex::decode_to_slice(&sig, &mut s).map_err(|_| Refused::Malformed)?;
+                let vk = strong(&device).ok_or(Refused::Forged)?;
+                let mut m = INVITES.to_vec();
+                m.extend_from_slice(body.as_bytes());
+                vk.verify_strict(&m, &Signature::from_bytes(&s)).map_err(|_| Refused::Forged)?;
+                let list: Invites = serde_json::from_str(&body).map_err(|_| Refused::Malformed)?;
+                if list.managers.len() + list.invited.len() > MOST_INVITED || list.server().is_none() {
+                    return Err(Refused::Malformed);
+                }
+                let owner = commonty_accounts_guests::thing_owner(&list.thing).ok_or(Refused::Malformed)?;
+                // signed by a device the owner's newest chain lists, or one
+                // of an account that manages the owning organisation
+                if !self.speaks_for(h, &owner, &device) {
+                    return Err(Refused::Forged);
+                }
+                // only for a game server the controller has placed now: a
+                // list for anything else waits for its placement
+                if !placed_server(h, &list.thing, now) {
+                    return Err(Refused::Early);
+                }
+                if h.invite_marks.get(&list.thing).is_some_and(|m| *m >= list.version) {
+                    return Err(Refused::Stale);
+                }
+                if !h.invite_marks.contains_key(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
+                    return Err(Refused::Stale);
+                }
+                match h.invites.get(&list.thing) {
+                    Some((held, _)) if held.version >= list.version => return Err(Refused::Stale),
+                    // each owner's servers have their own room: one owner
+                    // filling theirs keeps nobody else's out
+                    None if h.invites.keys().filter(|t| commonty_accounts_guests::thing_owner(t) == Some(owner)).count() >= MOST_LISTS_PER_OWNER => {
+                        return Err(Refused::Stale)
+                    }
+                    _ => {}
+                }
+                h.invite_marks.insert(list.thing.clone(), list.version);
+                h.invites.insert(list.thing.clone(), (list, Rec::Invites { body, by, sig }));
+                Ok(())
+            }
             Rec::Placement(s) => {
                 // the controller's, and not run out
                 let controller = self.controller.as_ref().ok_or(Refused::Forged)?;
                 let p = book::verify(controller, &s, now).ok_or(Refused::Forged)?;
                 let k = (p.owner.clone(), p.name.clone());
                 // the controller's count orders them: a move or a tombstone
-                // replaces what came before, however long that was to last
-                if h.marks.get(&k).is_some_and(|m| *m >= p.seq) {
+                // replaces what came before, however long that was to last.
+                // The same count is the same decision said again: taken
+                // only when it lasts longer than the one held
+                let renewal = |h: &Held| h.placements.get(&k).is_none_or(|(held, _)| held.until < p.until);
+                if h.marks.get(&k).is_some_and(|m| *m > p.seq || (*m == p.seq && !renewal(h))) {
                     return Err(Refused::Stale);
                 }
                 if !h.marks.contains_key(&k) && h.marks.len() >= MOST_PLACEMENTS {
@@ -429,11 +541,36 @@ impl Keeper {
         }
     }
 
+    // whether a device speaks for an invite list's owner: a live person whose
+    // newest chain (at the log's root) lists it, or, for an organisation, a
+    // live member whose rung there is Manage
+    fn speaks_for(&self, h: &Held, owner: &Key, device: &Key) -> bool {
+        let lists = |account: &Key| {
+            live(&h.log.st.names, account)
+                && signin::find(&h.log.st.signin, account).is_some_and(|i| {
+                    let w = &h.log.st.signin.accounts[i];
+                    h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some())
+                })
+        };
+        if lists(owner) {
+            return true;
+        }
+        h.access.values().filter_map(|c| c.chain().ok()).filter(|ch| &ch.create.whose == owner && !ch.access.closed).any(|ch| {
+            !log::is_removed(&h.log.st.names, owner)
+                && h.log.st.signin.accounts.iter().any(|w| {
+                    access::allows(&ch.access, &w.account, &access::Where::Everything, access::Rung::Manage) && lists(&w.account)
+                })
+        })
+    }
+
     fn save(&self) {
         let Some(path) = &self.file else { return };
         let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
-        let marks = self.held().marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect();
-        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks };
+        let (marks, invite_marks) = {
+            let h = self.held();
+            (h.marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect(), h.invite_marks.clone())
+        };
+        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks, invite_marks };
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, serde_json::to_vec(&d).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, path);
@@ -452,6 +589,7 @@ impl Keeper {
         if let Some((_, _, r)) = &h.guests {
             out.push(r.encode());
         }
+        out.extend(h.invites.values().map(|(_, r)| r.encode()));
         out.extend(h.placements.values().map(|(_, s)| Rec::Placement(s.clone()).encode()));
         out
     }
@@ -493,9 +631,14 @@ impl Keeper {
                 out.push(chain_rec(a));
             }
         }
+        // whose things this device hears of: its accounts and their organisations
+        let mut owners: Vec<String> = accounts.iter().map(hex::encode).collect();
         for (id, c) in &h.access {
-            if c.chain().is_ok_and(|ch| accounts.iter().any(|k| access::belongs(&ch.access, k))) {
-                out.extend(access_pages(id, &c.changes));
+            if let Ok(ch) = c.chain() {
+                if accounts.iter().any(|k| access::belongs(&ch.access, k)) {
+                    out.extend(access_pages(id, &c.changes));
+                    owners.push(hex::encode(ch.create.whose));
+                }
             }
         }
         let game = mine.iter().any(|n| n.kind == crate::rules::Kind::Game);
@@ -503,9 +646,16 @@ impl Keeper {
         if let (true, Some((_, _, r))) = (game || guest, &h.guests) {
             out.push(r.encode());
         }
+        for (list, r) in h.invites.values() {
+            if mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == crate::addr::NetId::of("game", list.thing.as_bytes())) {
+                out.push(r.encode());
+            }
+        }
         for (p, s) in h.placements.values() {
             let on = mine.iter().any(|n| n.nodes.iter().any(|x| x.hosted && x.name == p.name && hex::encode(x.carrier.0) == p.carrier));
-            if on {
+            // a tombstone of one of its own things, or its organisations':
+            // what it held of that thing goes at once
+            if on || (p.gone && owners.contains(&p.owner)) {
                 out.push(Rec::Placement(s.clone()).encode());
             }
         }
@@ -531,10 +681,20 @@ impl Keeper {
         (h.log.records.len(), h.chains.len(), h.access.len(), h.guests.is_some(), h.placements.len())
     }
 
+    /// The invite lists held.
+    pub fn invite_lists(&self) -> usize {
+        self.held().invites.len()
+    }
+
     /// The log held, for a node that checks it elsewhere too.
     pub fn log(&self) -> Vec<Record> {
         self.held().log.records.clone()
     }
+}
+
+// whether the controller's placement held for this game server stands now
+fn placed_server(h: &Held, thing: &str, now: u64) -> bool {
+    h.placements.values().any(|(p, _)| p.kind == "game-server" && p.thing == thing && !p.gone && p.until > now)
 }
 
 // a person or a guest the log holds now: not removed, not an organisation
@@ -618,7 +778,8 @@ impl Records for Keeper {
     }
 
     fn servers(&self) -> Vec<Server> {
-        vec![]
+        let h = self.held();
+        h.invites.values().filter(|(l, _)| placed_server(&h, &l.thing, now())).filter_map(|(l, _)| l.server()).collect()
     }
 
     fn guests(&self) -> Guests {

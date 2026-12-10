@@ -398,3 +398,42 @@ impl commonty_transport::Trust for NetTrust {
         Box::pin(async move { p })
     }
 }
+
+/// Keeps the router's networks those the keeper's records make, at once on
+/// every change; never returns.
+pub async fn follow_records(keeper: Arc<crate::kept::Keeper>, router: Arc<Router>) {
+    let mut seen = u64::MAX;
+    let mut since = 0u32;
+    loop {
+        let now_changes = keeper.changes.load(std::sync::atomic::Ordering::SeqCst);
+        if now_changes != seen || since >= 600 {
+            seen = now_changes;
+            since = 0;
+            let (k, r) = (keeper.clone(), router.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                r.set(k.networks(t));
+            })
+            .await;
+        }
+        since += 1;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A key the box trusts already, or one the router's networks carry.
+pub struct Either {
+    pub first: Arc<dyn commonty_transport::Trust>,
+    pub net: Arc<NetTrust>,
+}
+
+impl commonty_transport::Trust for Either {
+    fn check<'a>(&'a self, key: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<Peer>> {
+        Box::pin(async move {
+            if let Some(p) = self.first.check(key).await {
+                return Some(p);
+            }
+            self.net.check(key).await
+        })
+    }
+}

@@ -5,11 +5,13 @@
 // (`open`), so the app itself runs unprivileged. The node's port is the other
 // end (`run`).
 
+use crate::addr::NetId;
 use crate::packet::MTU;
 use crate::router::{Port, Router};
 use crate::rules::Network;
 use bytes::Bytes;
 use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::Command;
 use std::sync::Arc;
@@ -62,23 +64,40 @@ pub fn create(name: &str, user: Option<&str>, net: &Network, node: &str) -> io::
         .iter()
         .find(|x| x.key() == node)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such node on the network"))?;
+    create_for(name, user, &net.id, x.v6, x.v4)
+}
+
+/// The same from plain values, as the desktop app's helper is given them:
+/// the addresses must be the network's own, and `.internal` names go to the
+/// network's DNS address on this interface where systemd-resolved runs.
+pub fn create_for(name: &str, user: Option<&str>, id: &NetId, v6: Ipv6Addr, v4: Option<Ipv4Addr>) -> io::Result<()> {
+    if !id.contains(IpAddr::V6(v6)) || v4.is_some_and(|a| !id.contains(IpAddr::V4(a))) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "addresses outside the network"));
+    }
+    if name.is_empty() || name.len() > 15 || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "an interface name is 1 to 15 letters and digits"));
+    }
     let _ = ip(&["link", "del", name]);
     match user {
         Some(u) => ip(&["tuntap", "add", "dev", name, "mode", "tun", "user", u])?,
         None => ip(&["tuntap", "add", "dev", name, "mode", "tun"])?,
     }
     ip(&["link", "set", name, "mtu", &MTU.to_string()])?;
-    ip(&["-6", "addr", "add", &format!("{}/128", x.v6), "dev", name, "nodad"])?;
-    if let Some(v4) = x.v4 {
+    ip(&["-6", "addr", "add", &format!("{v6}/128"), "dev", name, "nodad"])?;
+    if let Some(v4) = v4 {
         ip(&["addr", "add", &format!("{v4}/32"), "dev", name])?;
     }
     ip(&["link", "set", name, "up"])?;
-    let p = net.id.prefix6();
+    let p = id.prefix6();
     let prefix = format!("{:x}{:02x}:{:x}{:02x}:{:x}{:02x}::/48", p[0], p[1], p[2], p[3], p[4], p[5]);
     ip(&["-6", "route", "replace", &prefix, "dev", name])?;
-    if x.v4.is_some() {
-        ip(&["route", "replace", &format!("100.{}.0.0/16", net.id.block4()), "dev", name])?;
+    if v4.is_some() {
+        ip(&["route", "replace", &format!("100.{}.0.0/16", id.block4()), "dev", name])?;
     }
+    // best effort: without systemd-resolved, names are asked of the DNS
+    // address directly
+    let _ = Command::new("resolvectl").args(["dns", name, &id.dns6().to_string()]).status();
+    let _ = Command::new("resolvectl").args(["domain", name, "~internal"]).status();
     Ok(())
 }
 

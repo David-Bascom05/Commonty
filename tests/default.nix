@@ -398,6 +398,8 @@ in
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
         cp ${../core/control/worker/src/glue.rs} repo/core/control/worker/src/glue.rs
         cp ${../core/control/worker/src/cost.rs} repo/core/control/worker/src/cost.rs
+        cp ${../core/control/worker/src/network.rs} repo/core/control/worker/src/network.rs
+        cp ${../core/accounts/worker/src/guestbook.rs} repo/core/accounts/worker/src/guestbook.rs
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs

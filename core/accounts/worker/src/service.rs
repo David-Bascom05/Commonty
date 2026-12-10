@@ -493,6 +493,8 @@ pub struct Service {
     pub(crate) numbers: crate::numbers::Numbers,
     // the order of Git repository records (visibility.rs)
     pub(crate) visibility: crate::visibility::Visibility,
+    // the guests ledger (guestbook.rs)
+    pub(crate) guestbook: crate::guestbook::Book,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -547,6 +549,7 @@ impl Service {
             content: crate::content::Store::default(),
             numbers: crate::numbers::Numbers::default(),
             visibility: crate::visibility::Visibility::default(),
+            guestbook: crate::guestbook::Book::default(),
         }
     }
 
@@ -666,6 +669,7 @@ impl Service {
         self.content.supply(key, value.clone());
         self.numbers.supply(key, value.clone());
         self.visibility.supply(key, value.clone());
+        self.guestbook.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -1848,6 +1852,8 @@ impl Service {
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
+            "guests" if post => self.guests_step(body, now),
+            "guests/read" if post => self.guests_read(body, now),
             "git/visibility/read" if post => self.git_visibility_read(body, now),
             "git/visibility/migrated" if post => self.git_visibility_migrated(body, now),
             "access" if post && crate::orgs::ROUTES => {

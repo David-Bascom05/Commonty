@@ -189,6 +189,13 @@ impl Users {
         Ok(ch)
     }
 
+    // every record checked so far, with its changes, as read (no request):
+    // what a device offers its box for the private networks
+    pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_worker::orgs::Stored>)> {
+        let held = self.access_checked.lock().unwrap_or_else(|e| e.into_inner());
+        held.iter().map(|(k, c)| (*k, c.changes.clone())).collect()
+    }
+
     // every record's newest (length, head) seen, for the device to keep
     pub fn access_seen(&self) -> Vec<(Key, u64, String)> {
         let seen = self.access_seen.lock().unwrap_or_else(|e| e.into_inner());

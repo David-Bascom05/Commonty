@@ -2192,6 +2192,34 @@ impl Day {
         let after = self.by.get_mut("client").unwrap();
         after.0 = before.0;
     }
+    // a box asks for its things' placements on the private networks
+    fn net(&mut self, id: u64, t: u64) {
+        self.load();
+        let k = Day::signer(id);
+        let req = |op: &str, nonce: &str, payload: String, fleet: &str| {
+            let mut r = commonty_control_worker::authority::ClientRequest {
+                subject: public(k),
+                nonce: nonce.into(),
+                expires: t + 30,
+                operation: op.into(),
+                payload,
+                signature: String::new(),
+            };
+            r.signature = hex::encode(key(k).sign(&r.bytes(fleet).unwrap()).to_bytes());
+            r
+        };
+        let r = req("challenge", &hash((self.e.challenges.counter + 100) as u8), "null".into(), &self.c.fleet);
+        let reply = self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        let nonce = serde_json::from_str::<Challenge>(&reply.payload).unwrap().nonce;
+        self.save("net", false, None);
+        let before = self.by["net"];
+        let r = req("net-placements", &nonce, serde_json::json!({ "carrier": hash(id as u8) }).to_string(), &self.c.fleet);
+        let a = self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        assert!(a.payload.contains("placement"), "{}", a.payload);
+        self.save("net", false, None);
+        let after = self.by.get_mut("net").unwrap();
+        after.0 = before.0;
+    }
 }
 
 #[test]
@@ -2209,6 +2237,12 @@ fn controller_rows_written_a_day() {
         let start = 1_000;
         e.state.authority_until = start + 600;
         e.reconcile(start).unwrap();
+        // things placed on the private networks, on every box
+        for id in 1..=40u64 {
+            for n in 0..5 {
+                e.net.place(&hash(id as u8), &format!("vm{n}"), "computer", &public(Day::signer(id)), start).unwrap();
+            }
+        }
         for a in e.state.assignments.values_mut() {
             a.applied = a.desired;
         }
@@ -2253,6 +2287,11 @@ fn controller_rows_written_a_day() {
             if s % (hour / clients) == 0 {
                 d.client(t);
             }
+            // each box asks for its network placements twice a day: in an
+            // hour, two of them (worst case, each on a hint)
+            if s % (hour / 2) == 7 {
+                d.net(s / (hour / 2) % 40 + 1, t);
+            }
             // members' CI jobs submitted (a call that changes state)
             if s > hour && s % 360 == 0 {
                 d.load();
@@ -2275,7 +2314,7 @@ fn controller_rows_written_a_day() {
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
     assert!(old * 24 > 100_000, "legacy {old} an hour");
-    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL)] {
+    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK)] {
         let (n, rows) = by.get(what).copied().unwrap_or_default();
         assert!(n > 0, "{what}: never ran");
         // the alarm's clock is written hourly: one alarm in an hour pays it

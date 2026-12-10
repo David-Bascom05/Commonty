@@ -293,6 +293,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             });
             if keeper.is_none() {
                 eprintln!("network: no private networks (the settings lack users_owner, admin_keys, users_names_key or control_key)");
+            } else if std::path::Path::new(commonty_network::NODE_FILE).parent().is_some_and(|d| d.is_dir()) {
+                // the control agent names it when it asks for this box's placements
+                if let Err(e) = std::fs::write(commonty_network::NODE_FILE, format!("{}\n", hex::encode(me.0))) {
+                    eprintln!("network: the node key not written: {e}");
+                }
             }
             let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {

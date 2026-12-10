@@ -16,7 +16,7 @@
 use crate::addr::{label, valid_name, NetId};
 use crate::rules::{Entry, Kind, Network, Role};
 use commonty_accounts_core::access::{self, Access, Rung, Where};
-use commonty_accounts_guests::{reach, Guests};
+use commonty_accounts_guests::Guests;
 use commonty_games_core::access::{may, place, AccountKind, Action};
 use commonty_transport::NodeKey;
 
@@ -140,7 +140,18 @@ pub fn networks(f: &Facts) -> Vec<Network> {
             let manages = s.managers.contains(&p.account)
                 || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Manage));
             let invited = if p.guest {
-                reach(&f.guests, &p.account, &h.thing)
+                // the ledger's grant, made by someone who may still invite
+                // to this server: its owner, a manager its invite list
+                // names, or one the owning organisation lets manage it, a
+                // member the log still holds (whatever the ledger says)
+                f.guests.grants.iter().any(|g| {
+                    g.guest == p.account
+                        && g.thing == h.thing
+                        && f.people.iter().any(|m| m.account == g.by && !m.guest)
+                        && (g.by == h.owner
+                            || s.managers.contains(&g.by)
+                            || org.is_some_and(|o| access::allows(&o.access, &g.by, &Where::Everything, Rung::Manage)))
+                })
             } else {
                 s.invited.contains(&p.account)
                     || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Read))
@@ -170,11 +181,11 @@ mod tests {
             hosted: vec![
                 Hosted { owner: [1; 32], name: "blog".into(), kind: HostedKind::Site, carrier: NodeKey([50; 32]), thing: String::new() },
                 Hosted { owner: [1; 32], name: "db.blog".into(), kind: HostedKind::Database, carrier: NodeKey([50; 32]), thing: String::new() },
-                Hosted { owner: [1; 32], name: "craft".into(), kind: HostedKind::GameServer, carrier: NodeKey([51; 32]), thing: "game/craft".into() },
+                Hosted { owner: [1; 32], name: "craft".into(), kind: HostedKind::GameServer, carrier: NodeKey([51; 32]), thing: commonty_accounts_guests::game_thing(&[1; 32], "craft") },
             ],
             guests: Guests {
                 guests: vec![Guest { key: [3; 32], name: "gus".into(), joined: 0 }, Guest { key: [4; 32], name: "gil".into(), joined: 0 }],
-                grants: vec![Grant { guest: [3; 32], thing: "game/craft".into(), by: [1; 32], at: 0 }],
+                grants: vec![Grant { guest: [3; 32], thing: commonty_accounts_guests::game_thing(&[1; 32], "craft"), by: [1; 32], at: 0 }],
                 invites: vec![],
                 now: 0,
             },
@@ -210,6 +221,36 @@ mod tests {
         let nets = networks(&f);
         assert!(!nets.iter().any(|n| n.carries(&NodeKey([102; 32]))));
         assert!(!nets.iter().any(|n| n.carries(&NodeKey([103; 32]))));
+    }
+
+    #[test]
+    fn a_grant_counts_only_from_who_may_invite() {
+        let craft = commonty_accounts_guests::game_thing(&[1; 32], "craft");
+        let on = |f: &Facts| networks(f).iter().find(|n| n.kind == Kind::Game).unwrap().carries(&NodeKey([104; 32]));
+        // bob grants gil alice's server: bob manages nothing of it
+        let mut f = facts();
+        f.guests.grants.push(Grant { guest: [4; 32], thing: craft.clone(), by: [2; 32], at: 0 });
+        assert!(!on(&f));
+        // once her invite list names bob a manager, his grant counts
+        f.servers.push(Server { thing: craft.clone(), managers: vec![[2; 32]], invited: vec![] });
+        assert!(on(&f));
+        // and not once bob is gone from the log
+        f.people.retain(|p| p.account != [2; 32]);
+        assert!(!on(&f));
+    }
+
+    #[test]
+    fn an_invited_member_joins_the_server_and_no_one_else() {
+        let craft = commonty_accounts_guests::game_thing(&[1; 32], "craft");
+        let mut f = facts();
+        let game = |f: &Facts| networks(f).into_iter().find(|n| n.kind == Kind::Game).unwrap();
+        assert!(!game(&f).carries(&NodeKey([102; 32])));
+        f.servers.push(Server { thing: craft, managers: vec![], invited: vec![[2; 32]] });
+        let g = game(&f);
+        let bob = g.nodes.iter().position(|n| n.carrier == NodeKey([102; 32])).unwrap();
+        let al = g.nodes.iter().position(|n| n.carrier == NodeKey([101; 32])).unwrap();
+        let srv = g.nodes.iter().position(|n| n.name == "craft").unwrap();
+        assert!(may_send(&g, bob, srv) && !may_send(&g, bob, al));
     }
 
     #[test]

@@ -93,10 +93,13 @@ pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted> 
         "game-server" => HostedKind::GameServer,
         _ => return None,
     };
-    if kind == HostedKind::GameServer && p.thing.is_empty() {
+    let owner = key(&p.owner)?;
+    // a game server's thing names its owner (`game_thing`): what the
+    // guests ledger and its invite list grant is the owner's own server
+    if kind == HostedKind::GameServer && p.thing != commonty_accounts_guests::game_thing(&owner, &p.name) {
         return None;
     }
-    Some(Hosted { owner: key(&p.owner)?, name: p.name, kind, carrier: NodeKey(key(&p.carrier)?), thing: p.thing })
+    Some(Hosted { owner, name: p.name, kind, carrier: NodeKey(key(&p.carrier)?), thing: p.thing })
 }
 
 /// What the rest of the system has checked already.

@@ -4437,6 +4437,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
             name = "commonty-git-core";
             packageId = "commonty-git-core";
           }
@@ -6552,6 +6556,11 @@ rec {
             packageId = "commonty-accounts";
           }
           {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
+          }
+          {
             name = "proptest";
             packageId = "proptest";
           }
@@ -6605,6 +6614,11 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
           }
           {
             name = "commonty-feed";

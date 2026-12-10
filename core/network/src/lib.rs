@@ -22,4 +22,9 @@ pub mod userspace;
 #[cfg(unix)]
 pub mod vm;
 
-pub use router::{only_network, NetTrust, Port, Router, ALPN, NET_ONLY};
+pub use router::{follow_records, only_network, Either, NetTrust, Port, Router, ALPN, NET_ONLY};
+
+/// Where a box's storage service writes the node key the networks route it
+/// by, hex, for the control agent to name when it asks the controller for
+/// its placements (readable by the storage group)
+pub const NODE_FILE: &str = "/run/commonty-network/node";
