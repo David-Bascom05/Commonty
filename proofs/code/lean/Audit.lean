@@ -180,6 +180,11 @@ open StorageCore
 #print axioms AccountsCore.usage.capacity_spec
 #print axioms AccountsCore.usage.stored_spec
 #print axioms AccountsCore.log.check_heartbeat_spec
+#print axioms AccountsCore.log.check_invite_guest_spec
+#print axioms AccountsCore.log.check_close_spec
+#print axioms AccountsCore.log.guest_invite_live_spec
+#print axioms AccountsCore.log.check_claim_spec
+#print axioms AccountsCore.log.is_guest_spec
 #print axioms AccountsCore.org.act_owners_by_owners
 #print axioms AccountsCore.org.act_last_owner_stays
 #print axioms AccountsCore.org.act_no_self_raise

@@ -136,7 +136,8 @@ pub fn owns(names: &log::Names, si: &SignIn, whose: &Key, space_owner: &Key) -> 
     match log::account_of(&names.accounts, whose).map(|i| names.accounts[i].kind) {
         Some(Kind::Organisation(founder)) => storage(&founder) == Some(*space_owner),
         Some(Kind::Person) => storage(whose) == Some(*space_owner),
-        None => false,
+        // a guest has no storage and owns no space
+        Some(Kind::Guest(_)) | None => false,
     }
 }
 

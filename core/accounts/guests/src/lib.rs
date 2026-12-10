@@ -1,10 +1,12 @@
 //! Guests (docs/design/games.md, Guests; accounts.md, Access): an account kind
 //! for people who only join things. A member invites a guest by link to one
-//! thing they manage (a game server first); the link's holder makes a guest
-//! account with a key of their own and a display name, or adds the thing to
-//! the guest account they have. A guest creates nothing, invites nobody and
-//! chips in nothing. The inviter, or whoever manages the thing, takes a guest
-//! off it, and from that step the guest reaches it no more. The same rules
+//! thing they manage (a game server first); the link's holder takes a guest's
+//! username in the names log (`commonty-accounts-core`'s log, the members'
+//! namespace) and a display name, or adds the thing to the guest account they
+//! have. A guest creates nothing, invites nobody and chips in nothing. The
+//! inviter, or whoever manages the thing, takes a guest off it, and from that
+//! step the guest reaches it no more. A guest account stays, reaching nothing,
+//! until the guest closes it or an admin removes it. The same rules
 //! run in the users Worker, which orders the steps, and on every device and
 //! box that checks them; `proofs/model/Accounts/Guests.lean` models them.
 //!
@@ -15,15 +17,13 @@
 //! another key. Links work once and expire.
 //!
 //! Step signatures are checked outside: a `Step` here is a fact "signed by
-//! `signer`". Who is a member, and who manages a thing, come from the names
-//! log and the access records (`Facts`), never from a guest's word.
+//! `signer`". Who is a member or a guest, and who manages a thing, come from
+//! the names log and the access records (`Facts`), never from a guest's word.
 
 pub type Key = [u8; 32];
 
 /// Seconds an invite link stays open.
 pub const INVITE_LIFE: u64 = 7 * 24 * 60 * 60;
-/// Seconds a guest account with nothing to reach is kept.
-pub const UNUSED_LIFE: u64 = 30 * 24 * 60 * 60;
 /// Invite links one member may have open at once.
 pub const MAX_OPEN_INVITES: usize = 20;
 pub const MAX_THING: usize = 128;
@@ -32,6 +32,8 @@ pub const MAX_THING: usize = 128;
 pub trait Facts {
     /// a member's account (a person, not removed)
     fn is_member(&self, k: &Key) -> bool;
+    /// a guest's account in the names log (a guest's username, not closed or removed)
+    fn is_guest(&self, k: &Key) -> bool;
     /// whether `k` has Manage over `thing` (its owner, an organisation's admin, a grant)
     fn manages(&self, k: &Key, thing: &str) -> bool;
 }
@@ -41,8 +43,6 @@ pub struct Guest {
     pub key: Key,
     pub name: String,
     pub joined: u64,
-    // when the guest last had nothing to reach (None while it reaches something)
-    pub empty_since: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +105,8 @@ pub enum Refused {
     NotForGuests,
     /// a member's key cannot become a guest
     IsMember,
+    /// the key holds no guest's username in the names log
+    NoName,
     NoInvite,
     Expired,
     BadName,
@@ -214,6 +216,9 @@ pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
             if f.is_member(&e.signer) {
                 return Err(Refused::IsMember);
             }
+            if !f.is_guest(&e.signer) {
+                return Err(Refused::NoName);
+            }
             let i = s.invites.iter().position(|i| &i.token == token).ok_or(Refused::NoInvite)?;
             if !proof_holds(token, &e.signer, proof) {
                 return Err(Refused::BadProof);
@@ -231,9 +236,8 @@ pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
             }
             // a link works once
             s.invites.remove(i);
-            match s.guests.iter_mut().find(|g| g.key == e.signer) {
-                Some(g) => g.empty_since = None,
-                None => s.guests.push(Guest { key: e.signer, name: name.clone(), joined: e.at, empty_since: None }),
+            if !guest {
+                s.guests.push(Guest { key: e.signer, name: name.clone(), joined: e.at });
             }
             if !reach(s, &e.signer, &inv.thing) {
                 s.grants.push(Grant { guest: e.signer, thing: inv.thing, by: inv.by, at: e.at });
@@ -251,7 +255,6 @@ pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
                 return Err(Refused::NotInvited);
             }
             s.grants.retain(|x| !(&x.guest == g && &x.thing == thing));
-            emptied(s, g, e.at);
         }
         Action::CancelInvite { token } => {
             let i = s.invites.iter().position(|i| &i.token == token).ok_or(Refused::NoInvite)?;
@@ -266,34 +269,22 @@ pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
             }
             let k = e.signer;
             s.grants.retain(|x| !(x.guest == k && thing.as_ref().is_none_or(|t| &x.thing == t)));
-            emptied(s, &k, e.at);
         }
     }
     s.now = e.at;
     Ok(())
 }
 
-fn emptied(s: &mut Guests, g: &Key, at: u64) {
-    let empty = !s.grants.iter().any(|x| &x.guest == g);
-    if let Some(guest) = s.guests.iter_mut().find(|x| &x.key == g) {
-        if empty && guest.empty_since.is_none() {
-            guest.empty_since = Some(at);
-        }
-    }
-}
-
 /// Grants whose inviter is no longer a member, or no longer manages the
-/// thing, go; open invites likewise; guest accounts with nothing to reach
-/// for UNUSED_LIFE close. Run whenever the facts change (a member removed,
-/// a grant narrowed) and on a timer.
+/// thing, go; open invites likewise. A guest whose account was closed or
+/// removed in the names log goes with its grants. A guest account that
+/// reaches nothing stays: nothing closes it but its guest or an admin. Run
+/// whenever the facts change (a member or guest removed, a grant narrowed)
+/// and on a timer.
 pub fn tidy(s: &mut Guests, f: &dyn Facts, now: u64) {
-    let gone: Vec<Grant> = s.grants.iter().filter(|g| !f.is_member(&g.by) || !f.manages(&g.by, &g.thing)).cloned().collect();
-    s.grants.retain(|g| !gone.contains(g));
-    for g in gone {
-        emptied(s, &g.guest, now);
-    }
+    s.grants.retain(|g| f.is_member(&g.by) && f.manages(&g.by, &g.thing) && f.is_guest(&g.guest));
     s.invites.retain(|i| i.expires > now && f.is_member(&i.by) && f.manages(&i.by, &i.thing));
-    s.guests.retain(|g| g.empty_since.is_none_or(|t| now.saturating_sub(t) < UNUSED_LIFE));
+    s.guests.retain(|g| f.is_guest(&g.key));
 }
 
 #[cfg(test)]

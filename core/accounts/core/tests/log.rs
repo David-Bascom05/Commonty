@@ -1,6 +1,7 @@
 use commonty_accounts_core::log::{
     admit, apply, check, fresh_at, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP, is_admin, is_member, Kind, MAX_FOUNDED,
+    is_guest, open_guest_invites, guests_of, GUEST_INVITE_LIFE, MAX_GUESTS,
 };
 use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
@@ -352,7 +353,7 @@ fn step() -> impl Strategy<Value = Step> {
     (
         0u8..5,
         prop::option::weighted(0.2, 0u64..6),
-        0u8..11,
+        0u8..13,
         0..POOL.len(),
         0u8..5,
         prop_oneof![4 => 0i64..1000, 4 => Just(RENAME_GAP as i64), 1 => -1000i64..0],
@@ -383,6 +384,8 @@ fn to_entry(s: &Names, st: &Step) -> Entry {
         7 => Action::CancelInvite(t),
         8 => Action::Demote(t),
         9 => Action::Remove(t),
+        11 => Action::InviteGuest(t),
+        12 => Action::Close,
         _ => Action::Heartbeat,
     };
     let at = (s.now as i64 + st.dt).max(0) as u64;
@@ -469,7 +472,7 @@ proptest! {
                     }
                     let removed_before = replay(OWNER, &accepted[..accepted.len() - 1]).unwrap().removed;
                     if removed_before.contains(&e.signer) {
-                        prop_assert!(!matches!(e.action, Action::Rename(_) | Action::RequestInvite(_) | Action::Heartbeat));
+                        prop_assert!(!matches!(e.action, Action::Rename(_) | Action::RequestInvite(_) | Action::Heartbeat | Action::Close | Action::InviteGuest(_)));
                     }
                     // a new account is the signer's own
                     for a in &after[before.len()..] {
@@ -491,10 +494,22 @@ proptest! {
                     }
                 }
             }
-            // bounded: at most 6 names per account, 5 open requests per member
+            // bounded: at most 6 names per account, 5 open requests and 20 guests per member
             for a in &s.accounts {
                 prop_assert!(a.old.len() <= MAX_OLD_NAMES);
                 prop_assert!(open_requests(&s.requests, &a.key) <= MAX_OPEN_REQUESTS);
+                prop_assert!(guests_of(&s, &a.key) + open_guest_invites(&s.guest_invites, &a.key, s.now) <= MAX_GUESTS);
+            }
+            // every open guest invite is a member's, and its key is invited
+            for g in &s.guest_invites {
+                prop_assert!(is_member(&s, &g.by) && s.invited.contains(&g.key));
+            }
+            // a guest is never a member, and a guest's inviter was one
+            for a in &s.accounts {
+                if let Kind::Guest(by) = a.kind {
+                    prop_assert!(!is_member(&s, &a.key) && !a.admin);
+                    prop_assert!(s.accounts.iter().any(|m| m.key == by && m.kind == Kind::Person));
+                }
             }
             // no two accounts ever hold one name, and every name held is valid
             let v = view(&s);
@@ -703,4 +718,119 @@ fn organisations_take_names_from_the_same_space() {
         ),
         Err(Refused::TooManyFounded)
     );
+}
+
+// Guests (docs/design/games.md, Guests): a member's invite is enough, the
+// name comes from the members' namespace, and the account stays until the
+// guest closes it or an admin removes it
+#[test]
+fn guests_take_usernames_from_the_same_space() {
+    let (david, ann, sam, link, cat) = (key(1), key(2), key(3), key(4), key(5));
+    let mut s = new_names(david);
+    apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
+    // ann, a member and no admin, invites a guest herself
+    assert!(!is_admin(&s, &ann));
+    apply(&mut s, &entry_at(ann, 2, Action::InviteGuest(sam), 10)).unwrap();
+    // nobody else may: not the guest-to-be, not a key nobody invited
+    assert_eq!(apply(&mut s, &entry_at(link, 1, Action::InviteGuest(key(9)), 10)), Err(Refused::NoAccount));
+    // a key in the log is never invited again
+    assert_eq!(apply(&mut s, &entry_at(ann, 3, Action::InviteGuest(sam), 10)), Err(Refused::KeyInUse));
+    assert_eq!(apply(&mut s, &entry_at(ann, 3, Action::InviteGuest(david), 10)), Err(Refused::KeyInUse));
+    // a name a member holds is refused to the guest
+    assert_eq!(apply(&mut s, &entry_at(sam, 1, Action::Claim(name("ann")), 11)), Err(Refused::NameHeld));
+    // the guest takes a username of its own
+    apply(&mut s, &entry_at(sam, 1, Action::Claim(name("sam")), 11)).unwrap();
+    let i = holder(&s.accounts, b"sam").unwrap();
+    assert_eq!(s.accounts[i].key, sam);
+    assert_eq!(s.accounts[i].kind, Kind::Guest(ann));
+    assert!(is_guest(&s, &sam) && !is_member(&s, &sam) && !is_admin(&s, &sam));
+    // and a member cannot take it after, by claim, rename or founding
+    apply(&mut s, &entry_at(david, 3, Action::Invite(cat), 12)).unwrap();
+    assert_eq!(apply(&mut s, &entry_at(cat, 1, Action::Claim(name("sam")), 12)), Err(Refused::NameHeld));
+    assert_eq!(apply(&mut s, &entry_at(ann, 3, Action::Rename(name("sam")), 12)), Err(Refused::NameHeld));
+    assert_eq!(apply(&mut s, &entry_at(ann, 3, Action::Found(name("sam"), key(200)), 12)), Err(Refused::NameHeld));
+    // a guest invites nobody, asks for nobody, founds nothing
+    assert_eq!(apply(&mut s, &entry_at(sam, 2, Action::InviteGuest(key(9)), 12)), Err(Refused::NoAccount));
+    assert_eq!(apply(&mut s, &entry_at(sam, 2, Action::RequestInvite(key(9)), 12)), Err(Refused::NoAccount));
+    assert_eq!(apply(&mut s, &entry_at(sam, 2, Action::Found(name("sams"), key(201)), 12)), Err(Refused::NoAccount));
+    // no auto-close: years on, reaching nothing, the guest and its name stay
+    let years = 12 + 10 * 365 * 24 * 60 * 60;
+    apply(&mut s, &entry_at(david, 4, Action::Invite(key(6)), years)).unwrap();
+    assert!(is_guest(&s, &sam));
+    assert_eq!(holder(&s.accounts, b"sam"), Some(i));
+    // the guest renames like anyone, its old name kept
+    apply(&mut s, &entry_at(sam, 2, Action::Rename(name("sam-g")), years)).unwrap();
+    assert_eq!(holder(&s.accounts, b"sam"), Some(i));
+    // only a guest closes its own account; its names stay held
+    assert_eq!(apply(&mut s, &entry_at(ann, 4, Action::Close, years)), Err(Refused::NotAGuest));
+    apply(&mut s, &entry_at(sam, 3, Action::Close, years)).unwrap();
+    assert!(!is_guest(&s, &sam));
+    assert_eq!(apply(&mut s, &entry_at(sam, 4, Action::Rename(name("sam-h")), years + RENAME_GAP)), Err(Refused::Removed));
+    assert_eq!(apply(&mut s, &entry_at(key(6), 1, Action::Claim(name("sam")), years)), Err(Refused::NameHeld));
+}
+
+#[test]
+fn guest_invites_lapse_are_capped_and_an_admin_removes_guests() {
+    let (david, ann) = (key(1), key(2));
+    let mut s = new_names(david);
+    apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut s, &entry_at(ann, 2, Action::InviteGuest(key(10)), 100)).unwrap();
+    // a link lapses after its life
+    assert_eq!(
+        apply(&mut s, &entry_at(key(10), 1, Action::Claim(name("late")), 100 + GUEST_INVITE_LIFE)),
+        Err(Refused::Expired)
+    );
+    // at most MAX_GUESTS guests and open invites at once; lapsed invites no longer count
+    let t = 100 + GUEST_INVITE_LIFE;
+    for i in 0..MAX_GUESTS as u8 {
+        apply(&mut s, &entry_at(ann, 3 + i as u64, Action::InviteGuest(key(20 + i)), t)).unwrap();
+    }
+    let seq = 3 + MAX_GUESTS as u64;
+    assert_eq!(
+        apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t)),
+        Err(Refused::TooManyGuests)
+    );
+    // an admin cancels an open guest invite like any other
+    apply(&mut s, &entry_at(david, 3, Action::CancelInvite(key(20)), t)).unwrap();
+    assert_eq!(apply(&mut s, &entry_at(key(20), 1, Action::Claim(name("gone")), t)), Err(Refused::NotInvited));
+    apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t)).unwrap();
+    // claimed guests count as invites did: still full
+    for i in 1..MAX_GUESTS as u8 {
+        apply(&mut s, &entry_at(key(20 + i), 1, Action::Claim(name(&format!("g{i}"))), t)).unwrap();
+    }
+    assert_eq!(guests_of(&s, &ann), MAX_GUESTS - 1);
+    assert_eq!(
+        apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)),
+        Err(Refused::TooManyGuests)
+    );
+    // a guest gone frees its place, never its name
+    apply(&mut s, &entry_at(key(21), 2, Action::Close, t)).unwrap();
+    apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)).unwrap();
+    assert_eq!(apply(&mut s, &entry_at(key(120), 1, Action::Claim(name("g1")), t)), Err(Refused::NameHeld));
+    // an admin removes a guest; its name stays held
+    apply(&mut s, &entry_at(david, 4, Action::Remove(key(22)), t)).unwrap();
+    assert!(!is_guest(&s, &key(22)));
+    assert!(holder(&s.accounts, b"g2").is_some());
+}
+
+#[test]
+fn a_removed_members_guest_invites_go_with_them() {
+    let (david, ann) = (key(1), key(2));
+    let mut s = new_names(david);
+    apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut s, &entry(ann, 2, Action::InviteGuest(key(10)))).unwrap();
+    apply(&mut s, &entry(ann, 3, Action::InviteGuest(key(11)))).unwrap();
+    apply(&mut s, &entry(key(11), 1, Action::Claim(name("sam")))).unwrap();
+    apply(&mut s, &entry(david, 3, Action::Remove(ann))).unwrap();
+    // the open link claims nothing, as a guest or as a member
+    assert_eq!(apply(&mut s, &entry(key(10), 1, Action::Claim(name("late")))), Err(Refused::NotInvited));
+    assert!(s.guest_invites.is_empty() && !s.invited.contains(&key(10)));
+    // a guest already in stays: an admin removes it if need be
+    assert!(is_guest(&s, &key(11)));
 }

@@ -605,8 +605,15 @@ every message carrying an honest key was signed by it.
   the link's secret and the record alone changes nothing (`accept_needs_secret`,
   `record_alone_not_enough`); a revoke is immediate and the guest stays out until they take a
   new link (`revoke_is_immediate`, `revoked_stays_out`); every grant was made by a member to a
-  non-member (`granted_kept`). `commonty-accounts-guests`'s property test holds the same on the
-  code.
+  non-member (`granted_kept`). Guests take usernames from the members' namespace: no two
+  holders of a name, a name held stays held, so a member never takes a guest's name after
+  (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`); every
+  guest holds one (`guests_named_kept`); the member's invite is enough, no admin
+  (`accept_needs_no_admin`); and no step closes a guest but its own close or an admin's remove
+  (`guest_stays`). A member brings in at most `cap` live guests (`guests_capped_kept`), and a
+  removed member's open links go with them and grant nothing (`removed_members_invites_gone`,
+  `accept_by_members_invite`). `commonty-accounts-guests`'s property test holds the same on the code, and
+  `commonty-accounts-core`'s log tests the names.
 - The order of an access record (`Accounts/Order.lean`): the users Worker signs each change's
   place, and devices and boxes take a history only with those signatures, what they kept
   winning at its own indexes. With a Worker that signs one change per index, any two

@@ -75,9 +75,18 @@ hack: Git's guests use it later (git.md, Who may post).
   several. The link opens the app's sign-up as a guest (or, for someone
   already a guest, adds the server to what they reach). No admin approves a
   guest invite.
-- A guest has a lightweight identity: a display name and a way in, a
-  passkey or the app's device key, made at sign-up. No password, no
-  recovery key, no email; a lost device means a new invite.
+- A guest has a username, a display name and a way in, a passkey or the
+  app's device key, made at sign-up. No password, no recovery key, no
+  email; a lost device means a new invite.
+- Decided 2026-12-09 (David): the username is a normal one, from the same
+  names log and namespace as members' (accounts.md, Names): unique, never
+  freed, searchable, so friends find a guest and invite them again. It is
+  linked to no email: a guest has no @commonty.org mailbox, and the mail
+  Worker refuses mail to and from a guest's names. The member's invite is
+  enough to take one; no admin approves it.
+- A member brings in at most 20 guests at once (live guest accounts their
+  invites made and their open guest invites together), so nobody hoards
+  names through guests. A removed member's open guest invites go with them.
 - A guest has no storage, no mail, no Files, Photos or Git, and creates
   nothing: no servers, organisations, repositories or sites. A guest cannot
   invite anyone or chip in (Chip in).
@@ -91,16 +100,15 @@ hack: Git's guests use it later (git.md, Who may post).
   takes a guest off it, and from that moment the network refuses them, the
   game's own whitelist drops them, and the runner kicks them if they are
   playing (Players and access). Removing a guest's last invite leaves an
-  account that reaches nothing; it closes after 30 days unused.
+  account that reaches nothing, and it stays: a guest account closes only
+  when the guest closes it or an admin removes it (decided 2026-12-09,
+  David). Either way its names stay held.
 - A guest becomes a member only by an ordinary member invite, signed by an
   admin; the guest account then becomes a person account, keeping its
   name and ways in.
 - An admin can remove any guest, as any account (accounts.md, Ownership and
   moderation). Abuse by a guest is attributed to the guest, and their
   inviter is told.
-- Guests do not take usernames from the names log: a guest is named by the
-  inviter's view ("Sam, guest of david") and by its key, so guests never
-  squat names.
 - The link carries a secret; the invite record keeps only the public key
   the secret makes. Accepting is a signature by that key over the guest's
   own key, so the record alone grants nothing and an accept seen by
@@ -110,7 +118,13 @@ hack: Git's guests use it later (git.md, Who may post).
   step adds no thing, invite or chip-in, and grants only itself; accepting
   needs the link's secret, and the record alone changes nothing; after a
   revoke the guest does not reach the thing, and stays out until they take
-  a new link to it; every grant was made by a member, to a non-member.
+  a new link to it; every grant was made by a member, to a non-member;
+  usernames are one namespace whose names stay with their holder, so a
+  member never takes a guest's name; every guest holds one; no admin is
+  asked; a member's live guests stay within the cap; a removed member's
+  links grant nothing; and only the guest's own close or an admin's remove
+  ends a guest account. The names log's code is proved too
+  (`proofs/code/README.md`, log).
 
 ## The catalogue
 
@@ -305,8 +319,8 @@ Decided 2026-12-08 (David).
 
 Inferred while writing this page, not yet decided with David:
 
-- Guests, as written above: no admin approves a guest invite; guests take
-  no username; a guest account with no invites left closes after 30 days.
+- Whether the guest cap (20 here) is a fleet setting rather than a
+  constant of the names log.
 - How many guests a member may invite, and whether that is a fleet setting.
 - The auto-stop delay (15 minutes here) and save period (15 minutes here):
   per server, or fleet settings.
