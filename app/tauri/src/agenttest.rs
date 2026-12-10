@@ -380,7 +380,8 @@ fn steps(t: &T) {
         fail("photos: no program to Stop".into());
     }
     let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
-    t.eval("(async () => { for (let i = 0; i < 600; i++) { const l = [...document.querySelectorAll('#agent-ask .ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
+    // the new question's own dialog: the last one may still be leaving the page
+    t.eval("(async () => { const old = document.getElementById('agent-ask'); for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && d !== old && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
     t.answer(&format!("{} wants to use Photos", t.term()), true);
     let out = t.finish("a photo imported, listed and fetched back by a program allowed to add", p, true);
     if !out.contains("1 added") || !out.contains("same") {
