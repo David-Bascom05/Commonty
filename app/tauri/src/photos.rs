@@ -372,7 +372,8 @@ fn checked(lib: &Photos, action: &Value, shown: bool) -> Result<Vec<[u8; 32]>, S
     Ok(ids)
 }
 
-/// Part of a video for the `photo:` scheme: "/<token>/m/<id>", from
+/// Part of a video for the `photo:` scheme: "/<token>/m/<id>" (or a shared
+/// album's, "/<token>/a/<album>/m/<id>"), from
 /// `start`, at most `len`: the bytes, where they start, the file's length,
 /// and whether the window may keep them.
 pub(crate) struct Played { pub bytes: Vec<u8>, pub start: u64, pub total: u64, pub keep: bool }
@@ -395,7 +396,13 @@ impl Device {
         self.photos_unlocked()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let o = opened(self)?;
-        if parts.next() != Some(o.token.as_str()) || parts.next() != Some("m") { return Err("no such video".into()); }
+        if parts.next() != Some(o.token.as_str()) { return Err("no such video".into()); }
+        match parts.next() {
+            Some("m") => {}
+            // a shared album's: "/<token>/a/<album>/m/<id>"
+            Some("a") => return self.shared_video(parts.next().unwrap_or_default(), start, len),
+            _ => return Err("no such video".into()),
+        }
         let i = commonty_photos_core::fingerprint::parse(parts.next().unwrap_or_default()).ok_or("no such video")?;
         let shown = self.hidden_open();
         let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());

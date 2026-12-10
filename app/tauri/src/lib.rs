@@ -202,7 +202,9 @@ pub fn run() {
                 // a video: the part the player asked for, from its opening
                 // seconds on this device or a range of storage (photos.rs)
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
-                if kind == "m" || kind == "mv" || kind == "mc" {
+                // a shared album's video: "/<token>/a/<album>/m/<id>"
+                let shared = kind == "a" && path.split('/').nth(4) == Some("m");
+                if kind == "m" || kind == "mv" || kind == "mc" || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),

@@ -15,8 +15,8 @@
 //!   t/<id>   its grid tile (512 px JPEG): the one thing an album keeps of
 //!            its own, since a library's tiles are packed by month and a
 //!            pack cannot be shared without its neighbours
-use crate::library::{half_name, original as original_name, screen_name, CODECS};
-use commonty_photos_core::kept;
+use crate::library::{half_name, original as original_name, screen_name, CODECS, MOST_READ};
+use commonty_photos_core::{kept, mp4};
 use commonty_photos_core::library::Item;
 use commonty_storage::shared::{self, RefReader, SharedFile};
 use serde::{Deserialize, Serialize};
@@ -279,11 +279,116 @@ pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, Str
     }
 }
 
+/// A shared video as it plays (photos.md, Browsing: by ranges): its
+/// original's chunks, where the playable file starts in the kept form (a
+/// streamable kept form is itself playable), and that file's length.
+#[derive(Clone, Debug)]
+pub struct Video {
+    file: SharedFile,
+    at: u64,
+    pub total: u64,
+}
+
+/// An entry's video, from its kept form's header alone (the first chunk).
+pub fn video(e: &Shared, reader: &RefReader) -> Result<Video, String> {
+    if e.media != 1 { return Err("not a video".into()); }
+    let file = hex::decode(&e.original).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()))?;
+    let head = reader.range(&file, 0, kept::HEAD as u64).map_err(|e| e.to_string())?;
+    let (codec, total) = kept::head(&head)?;
+    if codec != kept::STORED && codec != mp4::ID { return Err("not a video kept to play".into()); }
+    let at = kept::HEAD as u64 + mp4::playable_at(codec);
+    // the kept form is exactly its header and the playable file
+    if at.checked_add(total) != Some(shared::length(&file).map_err(|e| e.to_string())?) || total == 0 {
+        return Err("a damaged shared video".into());
+    }
+    Ok(Video { file, at, total })
+}
+
+impl Video {
+    /// Its playable file's bytes from `start`, at most `len` and MOST_READ:
+    /// only the chunks covering them are read.
+    pub fn range(&self, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        if start >= self.total { return Err("past the video's end".into()); }
+        let len = len.min(MOST_READ).min(self.total - start);
+        reader.range(&self.file, self.at + start, len).map_err(|e| e.to_string())
+    }
+}
+
 mod hex32 {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error> { s.serialize_str(&hex::encode(v)) }
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
         let t = String::deserialize(d)?;
         hex::decode(&t).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| serde::de::Error::custom("not 32 bytes of hex"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage::client::Client;
+    use commonty_storage::keys::Keys;
+    use std::sync::Arc;
+
+    fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> { [&((body.len() + 8) as u32).to_be_bytes()[..], kind, body].concat() }
+    // a phone's MP4: ftyp, ~9 MB of media, then its index pointing into it
+    fn phone_video() -> Vec<u8> {
+        let ftyp = bx(b"ftyp", b"isom\0\0\x02\0isomiso2mp41");
+        let media: Vec<u8> = (0..9_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let mdat = bx(b"mdat", &media);
+        let chunk0 = (ftyp.len() + 8) as u32;
+        let stco = bx(b"stco", &[&[0u8; 4][..], &2u32.to_be_bytes(), &chunk0.to_be_bytes(), &(chunk0 + 4_000_000).to_be_bytes()].concat());
+        let moov = bx(b"moov", &bx(b"trak", &bx(b"mdia", &bx(b"minf", &bx(b"stbl", &stco)))));
+        [ftyp, mdat, moov].concat()
+    }
+
+    // A shared video plays by ranges (photos.md, Browsing): its kept form's
+    // header says where the playable file starts; a range gives exactly the
+    // playable file's bytes, streamable or kept as it came, and a kept form
+    // that is not a video's, or does not add up, plays nothing.
+    #[test]
+    fn a_shared_video_plays_by_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keys::generate().unwrap();
+        let owner = keys.owner();
+        let mut c = Client::create(&dir.path().join("dev"), "laptop", keys).unwrap();
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b.clone());
+        }
+        let original = phone_video();
+        let streamable = kept::keep_streamable(&original, &mp4::Faststart);
+        assert_eq!(kept::head(&streamable).unwrap().0, mp4::ID);
+        let playable = &streamable[kept::HEAD + 8..];
+        c.put("photos/o/fast", &streamable).unwrap();
+        c.put("photos/o/stored", &kept::keep(&original, &[])).unwrap();
+        let mut long = kept::keep(&original, &[]);
+        long[5..13].copy_from_slice(&(original.len() as u64 + 1).to_be_bytes());
+        c.put("photos/o/long", &long).unwrap();
+        c.sync().unwrap();
+        let reader = RefReader::new(owner, boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect());
+        let mut entry = |name: &str, media: u8| Shared {
+            id: [1; 32], by: [2; 32], storage: owner, taken: 0, offset_minutes: 0, width: 1920, height: 1080, media, duration_ms: 9000,
+            kind: "mp4".into(), original: hex::encode(shared::encode(&c.shared_file(name).unwrap())), screen: String::new(), half: None, tile: None,
+        };
+        for (name, file) in [("photos/o/fast", playable), ("photos/o/stored", &original[..])] {
+            let v = video(&entry(name, 1), &reader).unwrap();
+            assert_eq!(v.total, original.len() as u64);
+            for (at, len) in [(0u64, 1u64 << 20), (4_500_000, 65_536), (v.total - 10, 1 << 20)] {
+                let end = (at + len).min(v.total) as usize;
+                assert_eq!(v.range(&reader, at, len).unwrap(), file[at as usize..end], "{name} {at}+{len}");
+            }
+            assert_eq!(v.range(&reader, 0, u64::MAX).unwrap().len() as u64, MOST_READ, "at most MOST_READ at once");
+            assert!(v.range(&reader, v.total, 1).is_err(), "past its end");
+        }
+        // the streamable form starts with its index, so it plays from its first bytes
+        assert_eq!(&playable[4..8], b"ftyp");
+        assert!(playable[..2048].windows(4).any(|w| w == b"moov"));
+        assert!(video(&entry("photos/o/fast", 0), &reader).is_err(), "a photo's entry is not a video");
+        assert!(video(&entry("photos/o/long", 1), &reader).is_err(), "a kept form shorter than it says");
+        let mut other = entry("photos/o/fast", 1);
+        other.storage = [9; 32];
+        assert!(video(&other, &RefReader::new([9; 32], Default::default())).is_err(), "another owner's file");
     }
 }

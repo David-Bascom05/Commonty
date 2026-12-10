@@ -727,6 +727,67 @@ fn a_shared_file_reads_from_the_boxes_with_its_chunk_keys() {
     assert!(decode(b"commonty shared file v1 and then nothing").is_err());
 }
 
+// A shared video played by ranges: a range reads only the chunks covering
+// it (the boxes are asked for little more than those chunks' sealed bytes),
+// each held to its hash like a whole read, cut at the file's end.
+#[test]
+fn a_shared_file_range_reads_only_its_chunks() {
+    use commonty_storage::shared::{length, RefReader};
+    use std::sync::atomic::AtomicU64;
+    struct Counting(Arc<dyn PieceStore>, Arc<AtomicU64>);
+    impl PieceStore for Counting {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+            let b = self.0.get(n)?;
+            self.1.fetch_add(b.len() as u64, Ordering::SeqCst);
+            Ok(b)
+        }
+        fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+            let b = self.0.get_range(n, o, l)?;
+            self.1.fetch_add(b.len() as u64, Ordering::SeqCst);
+            Ok(b)
+        }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    }
+    let mut w = world(3);
+    let body = data(9_000_000, 15);
+    w.c.put("video.mp4", &body).unwrap();
+    w.c.sync().unwrap();
+    let shared = w.c.shared_file("video.mp4").unwrap();
+    assert_eq!(length(&shared).unwrap(), body.len() as u64);
+    let read = Arc::new(AtomicU64::new(0));
+    let stores = w.boxes.iter().enumerate()
+        .map(|(i, b)| (100 + i as u64, Arc::new(Counting(b.clone() as Arc<dyn PieceStore>, read.clone())) as Arc<dyn PieceStore>))
+        .collect();
+    let reader = RefReader::new(w.c.owner(), stores);
+    let most_chunk = shared.chunks.iter().map(|c| c.len).max().unwrap();
+    for (at, len) in [(0u64, 1u64 << 20), (5_000_000, 100_000), (8_999_000, 1 << 20), (0, 9_000_000)] {
+        read.store(0, Ordering::SeqCst);
+        let got = reader.range(&shared, at, len).unwrap();
+        let end = (at + len).min(body.len() as u64) as usize;
+        assert_eq!(got, body[at as usize..end], "range {at}+{len}");
+        let covering: u64 = {
+            let mut pos = 0;
+            shared.chunks.iter().filter(|c| { let hit = pos + c.len > at && pos < end as u64; pos += c.len; hit }).map(|c| c.len).sum()
+        };
+        // the covering chunks, their seal and piece blocks, never the rest
+        assert!(read.load(Ordering::SeqCst) <= covering + covering / 4 + (256 << 10), "range {at}+{len} read too much");
+        if len < 1 << 21 {
+            assert!(read.load(Ordering::SeqCst) < 2 * most_chunk + (1 << 20), "range {at}+{len} read too much");
+        }
+    }
+    assert!(reader.range(&shared, 9_000_000, 10).unwrap().is_empty(), "past the end");
+    let mut wrong = shared.clone();
+    let last = wrong.chunks.len() - 1;
+    wrong.chunks[last].hash = [0; 32];
+    assert!(reader.range(&wrong, 8_999_990, 10).is_err(), "held to the named hash");
+    assert!(reader.range(&wrong, 0, 10).is_ok(), "a chunk not asked for is not read");
+    assert!(RefReader::new([9; 32], std::collections::HashMap::new()).range(&shared, 0, 10).is_err(), "another owner's file");
+}
+
 // Hostile shared files and stripes (another member wrote the entry, a box
 // gave the holders): any field at any value, any byte changed or cut. Never
 // a panic or a huge allocation, and nothing read but the true bytes.

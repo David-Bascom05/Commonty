@@ -392,7 +392,11 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         #[cfg(not(target_os = "android"))]
         Some("download") => {
             use tauri_plugin_dialog::DialogExt;
-            let (name, bytes) = device.photos_original(&action)?;
+            // a shared album's (photos_albums.rs) or the library's own
+            let (name, bytes) = match action["album"].as_str() {
+                Some(album) => device.shared_original(album, action["id"].as_str().unwrap_or_default())?,
+                None => device.photos_original(&action)?,
+            };
             let Some(to) = app.dialog().file().set_title("Save the original").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
             std::fs::write(to.into_path().map_err(|e| e.to_string())?, bytes).map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "saved": true }))

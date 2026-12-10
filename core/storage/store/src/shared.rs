@@ -145,6 +145,14 @@ fn check_chunk(c: &SharedChunk) -> Result<(), Error> {
     }
 }
 
+/// A shared file's length: its chunks' lengths, each checked, summed.
+pub fn length(f: &SharedFile) -> Result<u64, Error> {
+    f.chunks.iter().try_fold(0u64, |n, c| {
+        check_chunk(c)?;
+        n.checked_add(c.len).ok_or(Error::Tampered("a shared file that cannot be"))
+    })
+}
+
 /// Reads one owner's shared files from the boxes that hold the owner's
 /// pieces, by the place each box has in the owner's stripes.
 pub struct RefReader {
@@ -171,16 +179,42 @@ impl RefReader {
         Ok(out)
     }
 
+    /// `[offset, offset+len)` of the file, cut at its end (a video played
+    /// by ranges): only the chunks covering it are read, each checked as
+    /// `read` checks it.
+    pub fn range(&self, f: &SharedFile, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        if f.signers.owner != self.owner {
+            return Err(Error::Tampered("a shared file of another owner"));
+        }
+        let end = offset.saturating_add(len).min(length(f)?);
+        let mut out = Vec::with_capacity(end.saturating_sub(offset).min(MOST_BUNDLE) as usize);
+        let mut at = 0u64;
+        for c in &f.chunks {
+            let next = at + c.len;
+            if next > offset && at < end {
+                let bytes = self.chunk(&f.signers, c)?;
+                let from = (offset.max(at) - at) as usize;
+                let to = (end.min(next) - at) as usize;
+                out.extend_from_slice(bytes.get(from..to).ok_or(Error::Tampered("a chunk shorter than named"))?);
+            }
+            if next >= end {
+                break;
+            }
+            at = next;
+        }
+        Ok(out)
+    }
+
     fn chunk(&self, signers: &Signers, c: &SharedChunk) -> Result<Vec<u8>, Error> {
         check_chunk(c)?;
         if !c.stripe.valid(signers) {
             return Err(Error::Tampered("a stripe its owner did not sign"));
         }
         let at = (c.offset, c.sealed as u64);
-        let mut sealed = match self.range(&c.stripe, at.0, at.1) {
+        let mut sealed = match self.bundle_range(&c.stripe, at.0, at.1) {
             Ok(b) => b,
             // the pieces moved since the entry was made: the boxes' word on where
-            Err(_) => self.range(&self.fresher(&c.stripe), at.0, at.1)?,
+            Err(_) => self.bundle_range(&self.fresher(&c.stripe), at.0, at.1)?,
         };
         let mut out = vec![0u8; c.len as usize];
         crypto::open_chunk_hashed(&c.key, &c.id, &c.hash, &mut sealed, &mut out)?;
@@ -213,7 +247,7 @@ impl RefReader {
 
     // [offset, offset+len) of the bundle (checked inside it): from its data
     // pieces, else rebuilt from any k pieces
-    fn range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+    fn bundle_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
         let end = offset.checked_add(len).filter(|e| *e <= stripe.len).ok_or(Error::Tampered("range beyond its bundle"))?;
         let mut out = Vec::with_capacity(len as usize);

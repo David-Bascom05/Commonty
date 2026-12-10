@@ -18,7 +18,7 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
-use commonty_photos_store::album::{self, Shared, Which};
+use commonty_photos_store::album::{self, Shared, Video, Which};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::shared::{Prefixed, RefReader};
 use serde_json::{json, Value};
@@ -73,6 +73,8 @@ struct Readers {
     token: String,
     boxes: Vec<BoxStore>,
     entries: HashMap<Key, Shared>,
+    // each video played: where its file is, and its opening seconds
+    videos: HashMap<Key, (Video, Arc<Vec<u8>>)>,
 }
 fn readers() -> &'static Mutex<HashMap<String, Readers>> {
     static R: OnceLock<Mutex<HashMap<String, Readers>>> = OnceLock::new();
@@ -234,7 +236,7 @@ impl Device {
             "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
         });
         self.shared_cache_put(&format!("a/{album}"), &v)?;
-        readers().lock().unwrap_or_else(|e| e.into_inner()).insert(album, Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect() });
+        readers().lock().unwrap_or_else(|e| e.into_inner()).insert(album, Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() });
         Ok(v)
     }
 
@@ -337,14 +339,7 @@ impl Device {
                 if kind == "s" {
                     if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(&local)) { return Ok(p); }
                 }
-                let token = crate::photos::session_token(self)?;
-                let fresh = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).is_some_and(|r| r.token == token && r.entries.contains_key(&id));
-                if !fresh { self.shared_sync(&ns)?; }
-                let (e, boxes) = {
-                    let all = readers().lock().unwrap_or_else(|e| e.into_inner());
-                    let r = all.get(&album).ok_or("no such picture")?;
-                    (r.entries.get(&id).cloned().ok_or("no such picture")?, r.boxes.clone())
-                };
+                let (e, boxes) = self.shared_entry(&ns, &id)?;
                 let bytes = album::read(&e, if kind == "s" { Which::Screen } else { Which::Original }, &reader_of(&boxes, &ns, &e.storage))?;
                 if kind == "s" { self.shared_tile_keep_named(&local, &bytes); }
                 Ok(bytes)
@@ -352,10 +347,101 @@ impl Device {
             _ => Err("no such picture".into()),
         }
     }
+    // an entry of an album being read, and the boxes it reads from: read
+    // again first when this opening has not read the album yet
+    fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String> {
+        let album = named(ns);
+        let token = crate::photos::session_token(self)?;
+        let fresh = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).is_some_and(|r| r.token == token && r.entries.contains_key(id));
+        if !fresh { self.shared_sync(ns)?; }
+        let all = readers().lock().unwrap_or_else(|e| e.into_inner());
+        let r = all.get(&album).ok_or("no such picture")?;
+        Ok((r.entries.get(id).cloned().ok_or("no such picture")?, r.boxes.clone()))
+    }
+
+    /// Part of a shared album's video for the `photo:` scheme:
+    /// "<album>/m/<id>", read from its adder's copy through the album's grant,
+    /// only the chunks covering the range (photos.md, Browsing). Its opening
+    /// seconds are read once and kept on this device, sealed, like a
+    /// library video's.
+    pub(crate) fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
+        let mut parts = rest.splitn(3, '/');
+        let (album, kind, id) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        if kind != "m" { return Err("no such video".into()); }
+        let ns = parse(album)?;
+        let album = named(&ns);
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such video")?;
+        let (e, boxes) = self.shared_entry(&ns, &id)?;
+        let reader = reader_of(&boxes, &ns, &e.storage);
+        let known = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).and_then(|r| r.videos.get(&id).cloned());
+        let (video, head) = match known {
+            Some(v) => v,
+            None => {
+                let video = album::video(&e, &reader)?;
+                let local = format!("shared/m/{album}/{}", hex::encode(id));
+                let opening = commonty_photos_store::library::head_len(video.total, u64::from(e.duration_ms));
+                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(&local))
+                    .filter(|h| h.len() as u64 == opening);
+                let head = match kept {
+                    Some(h) => h,
+                    None => {
+                        let mut h = Vec::with_capacity(opening as usize);
+                        while (h.len() as u64) < opening {
+                            let part = video.range(&reader, h.len() as u64, opening - h.len() as u64)?;
+                            if part.is_empty() { return Err("a damaged shared video".into()); }
+                            h.extend_from_slice(&part);
+                        }
+                        self.shared_tile_keep_named(&local, &h);
+                        h
+                    }
+                };
+                let v = (video, Arc::new(head));
+                if let Some(r) = readers().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&album) { r.videos.insert(id, v.clone()); }
+                v
+            }
+        };
+        if start >= video.total { return Err("past the video's end".into()); }
+        let bytes = match usize::try_from(start).ok().filter(|s| *s < head.len()) {
+            Some(s) => head[s..usize::try_from(start.saturating_add(len)).unwrap_or(usize::MAX).min(head.len())].to_vec(),
+            None => video.range(&reader, start, len)?,
+        };
+        if bytes.is_empty() { return Err("nothing there".into()); }
+        Ok(crate::photos::Played { bytes, start, total: video.total, keep: true })
+    }
+
+    /// A shared album's original, as its adder took it (a video this window
+    /// cannot play, saved where the person picks): its name and bytes.
+    pub(crate) fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String> {
+        self.photos_unlocked()?;
+        let ns = parse(album)?;
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
+        let (e, boxes) = self.shared_entry(&ns, &id)?;
+        let bytes = album::read(&e, Which::Original, &reader_of(&boxes, &ns, &e.storage))?;
+        Ok((format!("{}.{}", hex::encode(&id[..6]), extension(&bytes)), bytes))
+    }
+
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]) {
         if let Ok(p) = crate::photos::library_of(self) {
             let _ = p.read().unwrap_or_else(|e| e.into_inner()).put_local(name, bytes);
         }
+    }
+}
+
+// a saved original's extension, from its first bytes
+fn extension(b: &[u8]) -> &'static str {
+    use commonty_photos_core::kept::{sniff, Kind};
+    match sniff(b) {
+        Kind::Jpeg => "jpg",
+        Kind::Png => "png",
+        Kind::Heic => "heic",
+        Kind::Webp => "webp",
+        Kind::Gif => "gif",
+        Kind::RawTiff => "tif",
+        Kind::Video if b.get(8..12) == Some(b"qt  ") => "mov",
+        Kind::Video if b.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "mkv",
+        Kind::Video if b.starts_with(b"RIFF") => "avi",
+        Kind::Video => "mp4",
+        Kind::Other => "bin",
     }
 }
 

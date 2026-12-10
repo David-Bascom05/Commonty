@@ -391,7 +391,16 @@ Built:
   grant on the album, Settings' rules and PIN). Lists, entries and tiles are
   kept in the sealed cache and shown at once, then read again. Walk steps
   with targets: covers and an album painted under 100 ms, a photo opened
-  under 100 ms, People under 100 ms. Not yet: playing a shared video
-  (its still shows), links for people without Commonty.
+  under 100 ms, People under 100 ms.
+- Shared videos play as the library's do: the page reads
+  "a/<album>/m/<id>" by ranges, and the device reads only the stored
+  chunks covering each range from the adder's kept original
+  (storage's `RefReader::range`, every chunk held to its hash and every
+  stripe to the adder's keys); a streamable kept form is itself the
+  playable file, so nothing is rebuilt. Its opening seconds are kept on
+  the device, sealed, like a library video's; the album's first videos
+  are held ready to play. A video that cannot play offers its original.
+  Walk step SharedVideo: starts under 300 ms.
+- Not yet: links for people without Commonty.
 
 Not yet: everything from the library on.
