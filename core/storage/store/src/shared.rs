@@ -1,28 +1,58 @@
 // A file shared by reference (an album pointing at its owner's copy,
-// storage.md, Key hierarchy): what its owner hands the readers, each chunk's
-// own key, plain hash and where its sealed bytes sit (Client::shared_chunks),
-// as bytes to seal in the shared space; and how a reader without the owner's
-// keys reads it from the boxes. The reader's stores answer piece and stripe
-// names of the owner's space (at a box, the album's `ref/<storage>/` names);
-// nothing else of that space is asked for.
+// storage.md, Key hierarchy): what its owner hands the readers, the keys
+// that sign the owner's stripes and each chunk's own key, plain hash and
+// where its sealed bytes sit (Client::shared_file), as bytes to seal in the
+// shared space; and how a reader without the owner's keys reads it from the
+// boxes. The reader's stores answer piece and stripe names of the owner's
+// space (at a box, the album's `ref/<storage>/` names); nothing else of that
+// space is asked for.
+//
+// Everything here comes from another member or a box: every size and index
+// is checked before it sizes an allocation or picks a piece, every stripe
+// must be signed by the owner's keys, and a chunk counts only when it opens
+// to the hash named for it.
 use crate::boxes::PieceStore;
 use crate::client::SharedChunk;
 use crate::codec::{Reader, Writer};
+use crate::keys::Signers;
+use crate::pipeline::MAX_CHUNK;
 use crate::stripe::{piece_name, stripe_name, Stripe};
 use crate::{crypto, erasure, piece, Error};
 use commonty_storage_core::order::Hash;
+use commonty_storage_core::ratio::valid_ratio;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 const MAGIC: &[u8] = b"commonty shared file v1";
-// a sealed chunk is at most a few MiB; a stripe record a few KiB
-const MOST_CHUNKS: usize = 1 << 20;
+// a bundle is about 16 MiB (pipeline::BUNDLE_TARGET) and one chunk more
+pub const MOST_BUNDLE: u64 = 64 << 20;
+// the owner's device keys a shared file may name
+const MOST_DEVICES: usize = 256;
 
-pub fn encode(chunks: &[SharedChunk]) -> Vec<u8> {
+/// A shared file: the keys that sign its owner's stripes, and its chunks.
+#[derive(Clone, Debug)]
+pub struct SharedFile {
+    pub signers: Signers,
+    pub chunks: Vec<SharedChunk>,
+}
+
+pub fn encode(f: &SharedFile) -> Vec<u8> {
     let mut w = Writer::default();
     w.raw(MAGIC);
-    w.u64(chunks.len() as u64);
-    for c in chunks {
+    w.raw(&f.signers.owner);
+    match &f.signers.root {
+        Some(r) => {
+            w.bool(true);
+            w.raw(r);
+        }
+        None => w.bool(false),
+    }
+    w.u64(f.signers.devices.len() as u64);
+    for d in &f.signers.devices {
+        w.raw(d);
+    }
+    w.u64(f.chunks.len() as u64);
+    for c in &f.chunks {
         w.raw(&c.id);
         w.u64(c.len);
         w.raw(&c.key);
@@ -34,15 +64,26 @@ pub fn encode(chunks: &[SharedChunk]) -> Vec<u8> {
     w.buf
 }
 
-pub fn decode(bytes: &[u8]) -> Result<Vec<SharedChunk>, Error> {
+pub fn decode(bytes: &[u8]) -> Result<SharedFile, Error> {
     let mut r = Reader::new(bytes);
     if r.raw(MAGIC.len())? != MAGIC {
         return Err(Error::Corrupt("not a shared file"));
     }
-    let n = r.count(32 + 8 + 32 + 32 + 8 + 4)?.min(MOST_CHUNKS);
-    let mut out = Vec::with_capacity(n);
+    let owner = r.hash()?;
+    let root = if r.bool()? { Some(r.hash()?) } else { None };
+    let n = r.count(32)?;
+    if n > MOST_DEVICES {
+        return Err(Error::Corrupt("too many devices"));
+    }
+    let mut devices = Vec::with_capacity(n);
     for _ in 0..n {
-        out.push(SharedChunk {
+        devices.push(r.hash()?);
+    }
+    // each chunk takes at least its fixed fields and a stripe's length
+    let n = r.count(32 + 8 + 32 + 32 + 8 + 4 + 4)?;
+    let mut chunks = Vec::with_capacity(n);
+    for _ in 0..n {
+        let c = SharedChunk {
             id: r.hash()?,
             len: r.u64()?,
             key: r.hash()?,
@@ -50,12 +91,14 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<SharedChunk>, Error> {
             offset: r.u64()?,
             sealed: r.u32()?,
             stripe: Stripe::decode(r.bytes()?)?,
-        });
+        };
+        check_chunk(&c)?;
+        chunks.push(c);
     }
     if !r.done() {
         return Err(Error::Corrupt("bytes after a shared file"));
     }
-    Ok(out)
+    Ok(SharedFile { signers: Signers { owner, root, devices }, chunks })
 }
 
 /// The bundles a shared file's chunks are in: what its readers are granted.
@@ -63,35 +106,81 @@ pub fn bundles(chunks: &[SharedChunk]) -> BTreeSet<Hash> {
     chunks.iter().map(|c| c.stripe.bundle).collect()
 }
 
-/// Reads shared files from the boxes that hold the owner's pieces, by the
-/// place each box has in the owner's stripes.
+// a stripe whose sizes can be believed: a ratio boxes use, one fingerprint
+// and one root per piece, pieces neither empty nor huge, and a bundle that
+// fits its data pieces
+pub fn check_stripe(s: &Stripe) -> Result<(), Error> {
+    let bad = Err(Error::Tampered("a stripe that cannot be"));
+    if !valid_ratio(s.k as u64, s.m as u64) {
+        return bad;
+    }
+    let n = s.n() as usize;
+    if s.fingerprints.len() != n || s.roots.len() != n {
+        return bad;
+    }
+    if s.piece_len == 0 || s.piece_len > MOST_BUNDLE || s.len == 0 || s.len > MOST_BUNDLE {
+        return bad;
+    }
+    match s.piece_len.checked_mul(s.k as u64) {
+        Some(data) if s.len <= data => Ok(()),
+        _ => bad,
+    }
+}
+
+// a chunk whose sizes can be believed: no larger than any chunk is made,
+// sealed no larger than that chunk can seal to, and inside its bundle
+fn check_chunk(c: &SharedChunk) -> Result<(), Error> {
+    check_stripe(&c.stripe)?;
+    let bad = Err(Error::Tampered("a shared chunk that cannot be"));
+    if c.len > MAX_CHUNK as u64 {
+        return bad;
+    }
+    let sealed = c.sealed as u64;
+    if sealed < crypto::OVERHEAD as u64 || sealed > (crypto::padded_len(c.len as usize) + crypto::OVERHEAD) as u64 {
+        return bad;
+    }
+    match c.offset.checked_add(sealed) {
+        Some(end) if end <= c.stripe.len => Ok(()),
+        _ => bad,
+    }
+}
+
+/// Reads one owner's shared files from the boxes that hold the owner's
+/// pieces, by the place each box has in the owner's stripes.
 pub struct RefReader {
+    owner: Hash,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
 }
 
 impl RefReader {
-    pub fn new(stores: HashMap<u64, Arc<dyn PieceStore>>) -> RefReader {
-        RefReader { stores }
+    /// `owner`: the storage the stores reach (the album's grant names it).
+    pub fn new(owner: Hash, stores: HashMap<u64, Arc<dyn PieceStore>>) -> RefReader {
+        RefReader { owner, stores }
     }
 
-    /// The whole file: every chunk opened with its own key and held to the
-    /// hash the sealed entry names for it.
-    pub fn read(&self, chunks: &[SharedChunk]) -> Result<Vec<u8>, Error> {
-        let mut out = Vec::with_capacity(chunks.iter().map(|c| c.len as usize).sum());
-        for c in chunks {
-            out.extend_from_slice(&self.chunk(c)?);
+    /// The whole file: every stripe signed by the owner's keys, every chunk
+    /// opened with its own key and held to the hash named for it.
+    pub fn read(&self, f: &SharedFile) -> Result<Vec<u8>, Error> {
+        if f.signers.owner != self.owner {
+            return Err(Error::Tampered("a shared file of another owner"));
+        }
+        let mut out = Vec::new();
+        for c in &f.chunks {
+            out.extend_from_slice(&self.chunk(&f.signers, c)?);
         }
         Ok(out)
     }
 
-    pub fn chunk(&self, c: &SharedChunk) -> Result<Vec<u8>, Error> {
-        if c.sealed as u64 > c.stripe.len || c.offset > c.stripe.len - c.sealed as u64 {
-            return Err(Error::Tampered("chunk beyond its bundle"));
+    fn chunk(&self, signers: &Signers, c: &SharedChunk) -> Result<Vec<u8>, Error> {
+        check_chunk(c)?;
+        if !c.stripe.valid(signers) {
+            return Err(Error::Tampered("a stripe its owner did not sign"));
         }
-        let mut sealed = match self.range(&c.stripe, c.offset, c.sealed as u64) {
+        let at = (c.offset, c.sealed as u64);
+        let mut sealed = match self.range(&c.stripe, at.0, at.1) {
             Ok(b) => b,
             // the pieces moved since the entry was made: the boxes' word on where
-            Err(_) => self.range(&self.fresher(&c.stripe), c.offset, c.sealed as u64)?,
+            Err(_) => self.range(&self.fresher(&c.stripe), at.0, at.1)?,
         };
         let mut out = vec![0u8; c.len as usize];
         crypto::open_chunk_hashed(&c.key, &c.id, &c.hash, &mut sealed, &mut out)?;
@@ -114,7 +203,7 @@ impl RefReader {
                 continue;
             }
             for h in st.holders {
-                if h.piece < known.n() as u64 && !best.holders.contains(&h) {
+                if h.piece < known.n() as u64 && !best.holders.contains(&h) && best.holders.len() < 4 * known.n() as usize {
                     best.holders.push(h);
                 }
             }
@@ -122,19 +211,17 @@ impl RefReader {
         best
     }
 
-    // [offset, offset+len) of the bundle: from its data pieces, else rebuilt
-    // from any k pieces
+    // [offset, offset+len) of the bundle (checked inside it): from its data
+    // pieces, else rebuilt from any k pieces
     fn range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
-        if plen == 0 {
-            return Err(Error::Corrupt("a stripe of empty pieces"));
-        }
+        let end = offset.checked_add(len).filter(|e| *e <= stripe.len).ok_or(Error::Tampered("range beyond its bundle"))?;
         let mut out = Vec::with_capacity(len as usize);
         let mut pos = offset;
-        while pos < offset + len {
-            let p = (pos / plen) as u32;
+        while pos < end {
+            let p = u32::try_from(pos / plen).map_err(|_| Error::Corrupt("piece index"))?;
             let within = pos % plen;
-            let take = (offset + len - pos).min(plen - within);
+            let take = (end - pos).min(plen - within);
             match self.piece_range(stripe, p, within, take) {
                 Ok(b) => out.extend_from_slice(&b),
                 Err(_) => out.extend_from_slice(&self.rebuilt(stripe, p, within, take)?),
@@ -163,7 +250,10 @@ impl RefReader {
                 }
                 piece::check_blocks(&head, first, &bytes)?;
                 let from = (offset - start) as usize;
-                Ok(bytes[from..from + len as usize].to_vec())
+                bytes
+                    .get(from..from + len as usize)
+                    .map(<[u8]>::to_vec)
+                    .ok_or(Error::Tampered("piece shorter than its header says"))
             })();
             match attempt {
                 Ok(b) => return Ok(b),
@@ -175,30 +265,33 @@ impl RefReader {
 
     // data piece `p`'s range, decoded from whole pieces any k boxes hold
     fn rebuilt(&self, stripe: &Stripe, p: u32, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
-        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
+        let n = stripe.n();
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; n as usize];
         let mut have = 0;
-        for i in 0..stripe.n() {
+        for i in 0..n {
             if have == stripe.k as usize {
                 break;
             }
-            let fp = &stripe.fingerprints[i as usize];
+            let Some(fp) = stripe.fingerprints.get(i as usize) else { break };
             let name = piece_name(&stripe.bundle, stripe.k, stripe.m, i);
             for h in stripe.holders.iter().filter(|h| h.piece == i as u64) {
                 let Some(store) = self.stores.get(&h.place) else { continue };
                 let Ok(file) = store.get(&name) else { continue };
                 if let Ok((head, data)) = piece::verify(&file, fp) {
-                    if head.len == stripe.piece_len {
-                        pieces[i as usize] = Some(data.to_vec());
-                        have += 1;
+                    if head.len == stripe.piece_len && head.index == i && head.bundle == stripe.bundle {
+                        if let Some(slot) = pieces.get_mut(i as usize) {
+                            *slot = Some(data.to_vec());
+                            have += 1;
+                        }
                         break;
                     }
                 }
             }
         }
         let data = erasure::restore_data(&pieces, stripe.k as usize, stripe.m as usize, stripe.piece_len as usize)?;
-        let piece = data.get(p as usize).ok_or(Error::Corrupt("piece index"))?;
-        piece
-            .get(offset as usize..(offset + len) as usize)
+        let end = offset.checked_add(len).ok_or(Error::Corrupt("range beyond its piece"))?;
+        data.get(p as usize)
+            .and_then(|piece| piece.get(offset as usize..end as usize))
             .map(<[u8]>::to_vec)
             .ok_or(Error::Corrupt("range beyond its piece"))
     }

@@ -12,8 +12,7 @@
 use crate::library::{half_name, original as original_name, screen_name, CODECS};
 use commonty_photos_core::kept;
 use commonty_photos_core::library::Item;
-use commonty_storage::client::SharedChunk;
-use commonty_storage::shared::{self, RefReader};
+use commonty_storage::shared::{self, RefReader, SharedFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -87,8 +86,8 @@ pub fn entries(space: &dyn Space) -> Vec<Shared> {
 
 /// This account's photos in the library on this device, by entry id.
 pub type Library<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Item>;
-/// This account's storage's `Client::shared_chunks`.
-pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<Vec<SharedChunk>, String>;
+/// This account's storage's `Client::shared_file`.
+pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFile, String>;
 
 // What this account grants: the bundles of its own photos that are in the
 // album, worked out here from its own library and storage, never from what
@@ -109,18 +108,18 @@ fn mine(space: &dyn Space, library: Library, shared_of: SharedOf, leaving: &BTre
             },
         };
         for name in [original_name(&item.content), screen_name(&item.id)] {
-            all.extend(shared::bundles(&shared_of(&name)?));
+            all.extend(shared::bundles(&shared_of(&name)?.chunks));
         }
         if let Ok(half) = shared_of(&half_name(&item.id)) {
-            all.extend(shared::bundles(&half));
+            all.extend(shared::bundles(&half.chunks));
         }
     }
     Ok(all.into_iter().collect())
 }
 
 // an entry for `item`, its files as this account's storage hands them out
-fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: &mut dyn FnMut(&str) -> Result<Vec<SharedChunk>, String>) -> Result<Shared, String> {
-    let file = |c: Vec<SharedChunk>| hex::encode(shared::encode(&c));
+fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: SharedOf) -> Result<Shared, String> {
+    let file = |f: SharedFile| hex::encode(shared::encode(&f));
     Ok(Shared {
         id: item.id,
         by: me,
@@ -195,17 +194,16 @@ pub fn refresh(space: &mut dyn Space, library: Library, shared_of: SharedOf) -> 
 }
 
 /// One file of an entry, read from the boxes through the album's grant
-/// (`reader` reaches the adder's space, `Shared::storage`). The original
+/// (`reader` reaches the adder's space, `Shared::storage`, and is bound to
+/// it). The original
 /// comes back as it was taken, from its kept form.
 pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, String> {
-    let chunks = |h: &str| hex::decode(h).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()));
+    let file = |h: &str| hex::decode(h).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()));
+    let got = |h: &str| reader.read(&file(h)?).map_err(|e| e.to_string());
     match which {
-        Which::Original => kept::restore(&reader.read(&chunks(&e.original)?).map_err(|e| e.to_string())?, &CODECS),
-        Which::Screen => reader.read(&chunks(&e.screen)?).map_err(|e| e.to_string()),
-        Which::Half => match &e.half {
-            Some(h) => reader.read(&chunks(h)?).map_err(|e| e.to_string()),
-            None => reader.read(&chunks(&e.screen)?).map_err(|e| e.to_string()),
-        },
+        Which::Original => kept::restore(&got(&e.original)?, &CODECS),
+        Which::Screen => got(&e.screen),
+        Which::Half => got(e.half.as_deref().unwrap_or(&e.screen)),
     }
 }
 

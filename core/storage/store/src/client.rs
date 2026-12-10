@@ -2955,6 +2955,13 @@ impl Client {
             .collect()
     }
 
+    // The same with the keys that sign this owner's stripes, as a reader
+    // checks them (shared::SharedFile)
+    pub fn shared_file(&mut self, name: &str) -> Result<crate::shared::SharedFile, Error> {
+        let chunks = self.shared_chunks(name)?;
+        Ok(crate::shared::SharedFile { signers: self.signers(), chunks })
+    }
+
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
         self.cat
             .manifests

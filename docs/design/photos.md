@@ -315,9 +315,11 @@ Built:
   hashes, sealed in the album; the adder grants exactly the bundles of its
   own photos in the album, worked out from its own library, never from an
   entry; an entry counts only when its `by` is the member who signed it; a
-  member reads from the boxes through the grant alone. Tested end to end
-  against the gate (accounts keys tests): only referenced photos read, a
-  planted entry opens nothing, taking a photo out, losing Write or leaving
+  member reads from the boxes through the grant alone, every stripe checked
+  against the adder's signing keys and every size checked before it sizes
+  anything (hostile files and stripes are property-tested). Tested end to
+  end against the gate (accounts keys tests): only referenced photos read,
+  a planted entry opens nothing, taking a photo out, losing Write or leaving
   ends the read. Not yet: the app's album screens over it.
 
 Not yet: everything from the library on.
