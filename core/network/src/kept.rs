@@ -191,6 +191,10 @@ struct Held {
     guests: Option<(Ledger, Guests, Rec)>,
     // by (owner, name): the newest
     placements: BTreeMap<(String, String), (book::Placement, Signed)>,
+    // by (owner, name): the highest count ever taken, kept after the
+    // placement runs out and on disk, never lowered, so an older placement
+    // said again (after a move or a tombstone ran out) is still stale
+    marks: BTreeMap<(String, String), u64>,
 }
 
 /// What a node keeps: checked records only, on disk beside it.
@@ -211,6 +215,9 @@ pub struct Keeper {
 struct OnDisk {
     // each record's JSON, as it travels
     records: Vec<String>,
+    // the placements' high-water marks: "owner/name" -> count
+    #[serde(default)]
+    marks: BTreeMap<String, u64>,
 }
 
 // a signer's key, unless malformed or of small order (`is_weak`): such a key
@@ -227,6 +234,11 @@ impl Keeper {
     /// Keeps nothing yet; `file` is read (every record checked again) and
     /// written as records are taken.
     pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper {
+        Keeper::open(signers, file, now())
+    }
+
+    /// The same, with the records on disk checked at `at`.
+    pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper {
         let k = Keeper {
             controller: strong(&signers.controller),
             names: strong(&signers.names),
@@ -236,6 +248,7 @@ impl Keeper {
                 access: BTreeMap::new(),
                 guests: None,
                 placements: BTreeMap::new(),
+                marks: BTreeMap::new(),
             }),
             signers,
             file: None,
@@ -246,7 +259,15 @@ impl Keeper {
         if let Ok(b) = std::fs::read(&path) {
             if let Ok(d) = serde_json::from_slice::<OnDisk>(&b) {
                 let recs: Vec<Vec<u8>> = d.records.into_iter().map(String::into_bytes).collect();
-                k.take(&recs, now());
+                k.take(&recs, at);
+                // then the marks, which outlive what ran out
+                let mut h = k.held.write().unwrap_or_else(|e| e.into_inner());
+                for (key, seq) in &d.marks {
+                    if let Some((o, n)) = key.split_once('/') {
+                        let m = h.marks.entry((o.to_string(), n.to_string())).or_insert(0);
+                        *m = (*m).max(*seq);
+                    }
+                }
             }
         }
         Keeper { file: Some(path), ..k }
@@ -395,14 +416,15 @@ impl Keeper {
                 let k = (p.owner.clone(), p.name.clone());
                 // the controller's count orders them: a move or a tombstone
                 // replaces what came before, however long that was to last
-                match h.placements.get(&k) {
-                    Some((old, _)) if old.seq >= p.seq => Err(Refused::Stale),
-                    None if h.placements.len() >= MOST_PLACEMENTS => Err(Refused::Stale),
-                    _ => {
-                        h.placements.insert(k, (p, s));
-                        Ok(())
-                    }
+                if h.marks.get(&k).is_some_and(|m| *m >= p.seq) {
+                    return Err(Refused::Stale);
                 }
+                if !h.marks.contains_key(&k) && h.marks.len() >= MOST_PLACEMENTS {
+                    return Err(Refused::Stale);
+                }
+                h.marks.insert(k.clone(), p.seq);
+                h.placements.insert(k, (p, s));
+                Ok(())
             }
         }
     }
@@ -410,7 +432,8 @@ impl Keeper {
     fn save(&self) {
         let Some(path) = &self.file else { return };
         let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
-        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect() };
+        let marks = self.held().marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect();
+        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks };
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, serde_json::to_vec(&d).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, path);

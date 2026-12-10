@@ -548,3 +548,26 @@ fn a_removed_members_device_is_sent_nothing() {
     assert!(k.accounts_of(&bob).is_empty());
     assert!(!k.for_device(&public(w.alice.device()), now()).is_empty());
 }
+
+#[test]
+fn an_old_placement_said_again_after_its_tombstone_ran_out_is_stale() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let c = key(CONTROLLER);
+    let t0 = now();
+    let old = place_seq(&c, &w.alice.id(), "db2", BOX1, t0 + 86_400, 5, false);
+    {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), t0);
+        assert!(k.take(&[old.clone()], t0).1.is_empty());
+        // a tombstone with a short life, taken, then run out
+        assert!(k.take(&[place_seq(&c, &w.alice.id(), "db2", BOX1, t0 + 10, 6, true)], t0).1.is_empty());
+    }
+    // later, after a restart: the tombstone is gone from what is held
+    let later = t0 + 20;
+    let k = Keeper::open(w.signers.clone(), Some(path), later);
+    assert_eq!(k.counts().4, 2, "the tombstone ran out; db and ci are held");
+    assert_eq!(k.take(&[old], later).1, vec![Refused::Stale]);
+    assert!(!k.networks(later).iter().any(|n| n.nodes.iter().any(|x| x.name == "db2")));
+}

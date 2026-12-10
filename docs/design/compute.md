@@ -512,8 +512,9 @@ Built:
   (`replaces_valid`, at the root the log holds), organisations' access
   records a page of changes at a time (folded with the names key's word on
   each place), the guests ledger signed whole by the names key (a higher
-  version replaces it), and the controller's placements (a later `until`
-  replaces one). Malformed or small-order signer keys sign nothing;
+  version replaces it), and the controller's placements (its signed `seq` orders them,
+  kept as a high-water mark on disk after one runs out, and a `gone`
+  tombstone, said for at least two days, ends one). Malformed or small-order signer keys sign nothing;
   signatures are checked strictly. A box keeps everything and passes what it
   kept to the other boxes; a device is sent the log and only what makes up
   its own networks. Kept on disk and checked again when read. Tests
