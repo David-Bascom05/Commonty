@@ -221,10 +221,20 @@ pub async fn check_others(
 }
 
 async fn tell(t: &Arc<IrohTransport>, to: NodeKey, spec: &RelaySpec) -> Result<String, String> {
-    let c = tokio::time::timeout(Duration::from_secs(20), t.dial(&NodeAddr::new(to), CHECK_ALPN))
-        .await
-        .map_err(|_| "no connection".to_string())?
-        .map_err(|e| e.to_string())?;
+    // the box may only now be taking its place on its own relay: three tries
+    let mut last = String::new();
+    let mut conn = None;
+    for _ in 0..3 {
+        match tokio::time::timeout(Duration::from_secs(20), t.dial(&NodeAddr::new(to), CHECK_ALPN)).await {
+            Ok(Ok(c)) => {
+                conn = Some(c);
+                break;
+            }
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "no connection".into(),
+        }
+    }
+    let c = conn.ok_or(last)?;
     let mut s = c.open().await.map_err(|e| e.to_string())?;
     s.send.write_all(format!("ok {spec}").as_bytes()).await.map_err(|e| e.to_string())?;
     s.send.shutdown().await.map_err(|e| e.to_string())?;

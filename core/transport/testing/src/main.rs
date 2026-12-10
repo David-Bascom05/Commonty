@@ -330,7 +330,8 @@ fn relay_box(rt: &tokio::runtime::Runtime, a: &[String]) {
     let peer_key = public(&box_key(peer));
     let server = Arc::new(PieceServer::new(store, key.clone(), &[keys.owner()], &[peer_key], &[], 1 << 30));
     let boxes = Roster::new();
-    boxes.replace(roster_of(&[(format!("box{peer}"), peer_key)]));
+    // itself too: its own relay serves it
+    boxes.replace(roster_of(&[(format!("box{peer}"), peer_key), (format!("box{seed}"), public(&key))]));
     let mut c = Config::new(key.to_bytes(), Arc::new(BoxTrust { boxes: boxes.clone(), servers: vec![server.clone()] }));
     c.alpns = vec![ALPN.to_vec(), CHECK_ALPN.to_vec()];
     c.bind = vec![([0, 0, 0, 0], PORT).into(), (std::net::Ipv6Addr::UNSPECIFIED, PORT).into()];

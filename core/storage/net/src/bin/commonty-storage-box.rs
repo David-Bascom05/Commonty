@@ -247,11 +247,13 @@ fn run(cli: Cli) -> Result<(), Error> {
             let server: Arc<dyn Handle> = Arc::new(boxed);
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
-            let named: Vec<(String, [u8; 32])> = cfg
+            let mut named: Vec<(String, [u8; 32])> = cfg
                 .peers
                 .iter()
                 .map(|p| p.key().map(|k| (p.name.clone(), k)))
                 .collect::<Result<_, _>>()?;
+            // itself: its own relay serves it, before the list says so
+            named.push((cfg.name.clone(), key.verifying_key().to_bytes()));
             let boxes = commonty_transport::Roster::new();
             boxes.replace(commonty_storage_net::link::roster_of(&named));
             // the relay, when this box runs one: checked again on each refresh
