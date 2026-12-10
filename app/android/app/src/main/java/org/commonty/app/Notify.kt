@@ -137,19 +137,45 @@ object Notify {
         return (0 until s.length()).any { s.optString(it) == service }
     }
 
-    // What a preview says, as core/feed's Note::words puts it
-    private fun words(note: JSONObject): Pair<String, String>? {
+    // What a preview says, as core/feed's Note::words puts it: for a shared
+    // space, `author` the name kept for the key that signed it, `space` the
+    // space's own name here
+    private fun words(note: JSONObject, author: String?, space: String): Pair<String, String>? {
         val at = note.optLong("at")
         if (System.currentTimeMillis() / 1000 - at > MOST_AGE) return null
-        val who = note.optString("who").take(64)
         return when (note.optString("service")) {
-            "mail" -> Pair("New mail from $who", note.optString("text").take(120))
+            "mail" -> Pair("New mail from ${note.optString("who").take(64)}", note.optString("text").take(120))
             "photos" -> {
                 val n = note.optInt("count")
                 val what = if (n == 1) "a photo" else "$n photos"
-                Pair("$who added $what to ${note.optString("thing").take(64)}", "")
+                Pair("${author ?: "Someone"} added $what to ${space.ifEmpty { "an album" }}", "")
             }
             else -> null
+        }
+    }
+
+    private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
+
+    // A shared space's note: the author's key, its ECDSA signature over the
+    // note and the space's key id, then the note. The key, when it verifies
+    private fun signedBy(id: ByteArray, plain: ByteArray): Pair<String, JSONObject>? {
+        if (plain.size < PUBLIC_LEN + 2) return null
+        val author = plain.copyOfRange(0, PUBLIC_LEN)
+        val n = plain[PUBLIC_LEN].toInt() and 0xff
+        if (plain.size < PUBLIC_LEN + 1 + n) return null
+        val der = plain.copyOfRange(PUBLIC_LEN + 1, PUBLIC_LEN + 1 + n)
+        val json = plain.copyOfRange(PUBLIC_LEN + 1 + n, plain.size)
+        return try {
+            val spec = curve()
+            val point = ECPoint(BigInteger(1, author.copyOfRange(1, 33)), BigInteger(1, author.copyOfRange(33, 65)))
+            val key = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, spec))
+            val v = java.security.Signature.getInstance("SHA256withECDSA")
+            v.initVerify(key)
+            v.update("commonty note v1\n".toByteArray() + id + json)
+            if (!v.verify(der)) return null
+            Pair(hex(author), JSONObject(String(json)))
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -161,7 +187,7 @@ object Notify {
         val plain = open(unhex(store.getString("secret")), unhex(store.getString("public")), "mail", sealed) ?: return false
         val note = try { JSONObject(String(plain)) } catch (e: Exception) { return false }
         if (note.optString("service") != "mail") return false
-        val (title, text) = words(note) ?: return false
+        val (title, text) = words(note, null, "") ?: return false
         show(context, "mail", "New mail", title, text, "New mail")
         android.util.Log.i("Commonty", "notify: a mail preview said")
         return true
@@ -181,9 +207,13 @@ object Notify {
             val service = p.optString("service")
             if (!on(store, service)) return false
             val plain = open(unhex(p.getString("secret")), unhex(p.getString("public")), "preview", inner.copyOfRange(ID_LEN, inner.size)) ?: return false
-            val note = try { JSONObject(String(plain)) } catch (e: Exception) { return false }
+            // unsigned, or signed by no one: not said; signed by a key the
+            // album's own record does not name: "Someone"
+            val (by, note) = signedBy(id, plain) ?: return false
             if (note.optString("service") != service) return false
-            val (title, text) = words(note) ?: return false
+            val authors = p.optJSONObject("authors")
+            val author = if (authors != null && authors.has(by)) authors.optString(by).take(64) else null
+            val (title, text) = words(note, author, p.optString("name").take(64)) ?: return false
             show(context, "activity", "Something new", title, text, "Something new")
             android.util.Log.i("Commonty", "notify: a $service preview said")
             return true

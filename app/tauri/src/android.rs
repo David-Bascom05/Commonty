@@ -275,12 +275,18 @@ pub fn keystore_test() {
             let album = format!("s/{}/photos/{}/", "ab".repeat(32), "cd".repeat(32));
             let seed = zeroize::Zeroizing::new([0x42u8; 32]);
             let shared = [(album.clone(), seed.clone())].into();
+            // Ann's note key as the album's signed entries name it; a stranger's not
+            let (ann, stranger) = (notify::author_secret(&[0x33; 64]), notify::author_secret(&[0x34; 64]));
+            let ann_public = notify::public(&ann).map(hex::encode).unwrap_or_default();
+            crate::notify::set_names(album.clone(), crate::notify::Names { name: "Family".into(), authors: [(ann_public, "Ann".to_string())].into() });
             let key = crate::notify::refresh(&[0x5a; 32], &|_| true, &shared);
             let preview = notify::public(&notify::preview_secret(&seed, &album));
-            match (key, preview.and_then(|p| notify::seal_note(&p, &notify::Note::photos_added("Ann", 3, "Family")))) {
-                (Some(key), Some(note)) => {
+            let seal = |by: &[u8; 32]| preview.and_then(|p| notify::seal_note(&p, by, &notify::Note::photos_added(3)));
+            match (key, seal(&ann), seal(&stranger)) {
+                (Some(key), Some(note), Some(other)) => {
                     eprintln!("notify test: key {key}");
                     eprintln!("notify test: note {}", hex::encode(note));
+                    eprintln!("notify test: stranger {}", hex::encode(other));
                 }
                 _ => eprintln!("notify test: no store"),
             }

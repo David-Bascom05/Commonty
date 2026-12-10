@@ -111,16 +111,27 @@ export async function sealNotify(to, label, plain) {
 
 // a notify key as a phone gives it: 65 bytes, uncompressed, in hex
 export const NOTIFY_KEY = /^04[0-9a-f]{128}$/;
-// what a mail preview says at most: who it is from and its subject, cut
+// one that is a point of P-256, as the seal will import it
+export async function notifyKeyOk(hexKey) {
+  if (!NOTIFY_KEY.test(hexKey)) return false;
+  try {
+    await crypto.subtle.importKey('raw', Uint8Array.from(hexKey.match(/../g), (h) => parseInt(h, 16)), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+// What a mail preview says: who it is from, as the sender checks proved it
+// (the From address DMARC passed for; a display name proves nothing), and
+// its subject, cut. None when the checks did not pass: the phone then says
+// "New mail" alone, so nobody can make it say "New mail from Your Bank"
 export function mailNote(summary, at) {
+  if (summary?.checks?.dmarc !== 'pass' || !summary?.from_address) return null;
   const clean = (s, most) => {
     const t = String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
     return t.length > most ? `${t.slice(0, most - 1)}…` : t;
   };
-  const from = String(summary?.from ?? '');
-  const name = from.replace(/<[^>]*>/g, '').replace(/^"|"$/g, '').trim();
-  const who = clean(name || summary?.from_address || from || 'someone', 64);
-  return { v: 1, service: 'mail', who, text: clean(summary?.subject, 120), at };
+  return { v: 1, service: 'mail', who: clean(String(summary.from_address).toLowerCase(), 64), text: clean(summary.subject, 120), at };
 }
 
 /// RFC 8291: `plain` encrypted to one subscription, as one record

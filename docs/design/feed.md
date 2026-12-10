@@ -168,16 +168,27 @@ phone itself can read those previews.
   (the storage Worker to a notify key). A seal made for one never opens as
   another.
 - Mail. The mail service reads a message from outside as it arrives (it
-  is the address mail is sent to); it seals `{who, subject}` to each listed
-  device's notify key, after the push message's usual four bytes, and keeps
-  nothing of it. A member's sealed mail, which it cannot read, is "New mail".
+  is the address mail is sent to). When the sender checks passed DMARC it
+  seals `{who, subject}` to each listed device's notify key, `who` the
+  checked From address (a display name proves nothing: "Your Bank" is
+  anyone's), after the push message's usual four bytes, and keeps nothing
+  of it. Mail whose checks did not pass, and a member's sealed mail, which
+  it cannot read, are "New mail" alone.
 - Shared spaces. A space's preview key is made one way from its current
   reader key (`BLAKE3-derive_key("commonty notify preview v1", reader seed,
   prefix)`, reduced to a P-256 scalar). Every reader and writer has the
   reader key; the key moves with the space's epoch, so a member taken out
-  opens no newer preview. A member's app adding photos to an album seals
-  `{who, count, album}` to the preview key, with the key's 8-byte id in
-  front, and stores it as `notes/<hash>` on every box of the album with its
+  opens no newer preview. A member's app adding photos to an album signs
+  `{count}` with its note key (P-256 ECDSA, the key made from the device
+  key's signature of a fixed message, so the same every time) and seals the
+  signed note to the preview key, with the key's 8-byte id in front. The
+  note key's public half is a file of the album (`note-keys/<id>`), signed
+  in as the author's like every file, so a reader learns whose it is from
+  the album's checked record when it reads the album unlocked, and keeps
+  that name and the album's own name with the preview key. A note names
+  nobody: the phone names the key that signed it, "Someone" for a key the
+  album does not name, and says nothing for a note that does not verify.
+  The app stores the note as `notes/<hash>` on every box of the album with its
   write ticket, before the change itself. A box takes a note of at most 768
   bytes and makes no signal of it: it wakes each phone parked on it that
   follows the space and may read it now, the note in the wake. The storage
@@ -186,7 +197,9 @@ phone itself can read those previews.
   The change after it wakes nobody twice (one wake a device in 30 seconds).
 - On the phone: the FCM service, the app locked, opens `n` with the notify
   key, finds the preview key by id, opens the note, and says its words; the
-  mail push the same with the notify key alone. A preview older than two
+  mail push the same with the notify key alone. Notify keys that are not
+  points of P-256 are refused when given; a wake that fails to seal or send
+  fails that item alone. A preview older than two
   days is not said. The words are private on the lock screen when the
   person asked Android to hide what notifications say there; their public
   version is the topic.
@@ -209,9 +222,11 @@ phone itself can read those previews.
 - Tests: the seal across Rust, JavaScript and Kotlin (`notify-fixture.json`,
   the Workers' tests, the emulator); the hub's note wake (`core/feed`'s
   `a_preview_rides_the_wake_of_a_phone_that_reads_the_album`); the emulator
-  walk with the app locked says "New mail from Shop" with "Your order" from
-  the mail Worker's real push, and "Ann added 3 photos to Family" from a
-  note the app sealed and the storage Worker's seal around it.
+  walk with the app locked says "New mail from shop@example.net" with "Your
+  order" from the mail Worker's real push of an ARC-sealed message that
+  passed DMARC, "Ann added 3 photos to Family" from a note the app signed
+  and sealed and the storage Worker's seal around it, and "Someone added 3
+  photos to Family" for a note signed by a key the album does not name.
 
 ## Budget
 

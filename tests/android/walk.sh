@@ -154,6 +154,7 @@ most=60 until_ok "the notify store" seen "notify test: key " || { log | grep -F 
 most=10 until_ok "the album's preview" seen "notify test: note "
 notifykey=$(log | sed -n 's/^.*notify test: key //p' | tail -1)
 note=$(log | sed -n 's/^.*notify test: note //p' | tail -1)
+stranger=$(log | sed -n 's/^.*notify test: stranger //p' | tail -1)
 say "the notify store kept"
 
 # "You have mail" with the phone locked and the app not running: the app
@@ -190,15 +191,15 @@ $adb shell input keyevent KEYCODE_SLEEP
 $adb shell am broadcast -n org.commonty.testdistributor/.Forward -a org.commonty.testdistributor.FORWARD \
   --es token "$token" --es body "$body" >&2
 notes() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg"; }
-new_mail() { notes | grep -qF "New mail from Shop"; }
-most=60 until_ok "New mail from Shop, with the phone locked" new_mail || { $adb logcat -d -v brief | grep -iE "notify|push|Commonty" | tail -40 >&2; exit 1; }
+new_mail() { notes | grep -qF "New mail from shop@example.net"; }
+most=60 until_ok "New mail from shop@example.net, with the phone locked" new_mail || { $adb logcat -d -v brief | grep -iE "notify|push|Commonty" | tail -40 >&2; exit 1; }
 notes | grep -qF "Your order"
 # the body never travels
 if notes | grep -qF "It shipped"; then say "the preview carried the mail's body"; exit 1; fi
 $adb shell input keyevent KEYCODE_WAKEUP
 $adb shell wm dismiss-keyguard
 most=30 until_ok "the emulator awake" awake
-say "you have mail: New mail from Shop, Your order said with the phone locked and the app not running"
+say "you have mail: New mail from shop@example.net, Your order said with the phone locked and the app not running"
 
 # The live change feed's FCM wake (docs/design/feed.md, Waking up): the
 # empty ping, as Fcm.kt takes Google's, reaches a locked app, which says
@@ -230,6 +231,20 @@ most=60 until_ok "Ann added 3 photos to Family, from an FCM wake while locked" a
   exit 1
 }
 say "push: an FCM wake said Ann added 3 photos to Family while the app was locked"
+
+# A note signed by a key the album's record names for nobody: the phone
+# names no one, whatever the writer would claim
+n=$(node "$notemjs" "$workers" "$notifykey" "$stranger")
+$adb shell am force-stop $pkg
+$adb shell "run-as $pkg sh -c 'printf %s $n > files/fcm-test'"
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+someone() { notes | grep -qF "Someone added 3 photos to Family"; }
+most=60 until_ok "Someone added 3 photos to Family, for a key the album does not name" someone || {
+  $adb logcat -d -v brief | grep -iE "fcm|notify|Commonty" | tail -40 >&2
+  exit 1
+}
+say "push: a note by a key the album does not name said Someone"
 
 # The device key's store: a secret kept and read back with the keystore,
 # which needs a lock screen and the person to have unlocked the phone
