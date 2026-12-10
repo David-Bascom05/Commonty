@@ -194,6 +194,43 @@ theorem access.act_join {a : access.Access} {actor : Key} {id : U64} {k : Key} {
   obtain ⟨-, a1, hc⟩ := access.act_ok_change h
   exact (access.change_join hc).1
 
+/-- `change` takes `Open s` only when the record has no key set for the service `s` yet and the
+actor's rung there reaches Write. -/
+theorem access.change_open {a : access.Access} {actor : Key} {s : access.Service} {now : U64}
+    {seen : Slice U64} {a' : access.Access}
+    (h : access.change a actor (access.Op.Open s) now seen = ok (core.result.Result.Ok (), a')) :
+    access.keyset_index (alloc.vec.Vec.deref a.keys) (access.Where.Service s) = ok none ∧
+      ∃ i, access.rung_level a actor (access.Where.Service s) = ok i ∧ 3 ≤ i.val := by
+  unfold access.change at h
+  simp only at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok_inv h
+  split at h
+  · simp at h
+  · rename_i hb
+    refine ⟨?_, ?_⟩
+    · cases o with
+      | none => exact ho
+      | some _ => simp at hb
+    · obtain ⟨i, hi, h⟩ := bind_eq_ok_inv h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok_inv h
+      obtain ⟨_, hi1', hi1v⟩ := access.level_eq access.Rung.Write
+      rw [hi1] at hi1'; cases (Result.ok_injective hi1'); simp only [Lvl] at hi1v
+      refine ⟨i, hi, ?_⟩
+      split at h
+      · simp at h
+      · rename_i hge; scalar_tac
+
+/-- On the Rust: a service added after records were made (Movies) gets its key set only once,
+and only from someone who may write there: a guest or a reader never opens it (item 11, for
+key sets). -/
+theorem access.act_open {a : access.Access} {actor : Key} {s : access.Service} {now : U64}
+    {seen : Slice U64} {a' : access.Access}
+    (h : access.act a actor (access.Op.Open s) now seen = ok (core.result.Result.Ok (), a')) :
+    access.keyset_index (alloc.vec.Vec.deref a.keys) (access.Where.Service s) = ok none ∧
+      ∃ i, access.rung_level a actor (access.Where.Service s) = ok i ∧ 3 ≤ i.val := by
+  obtain ⟨-, a1, hc⟩ := access.act_ok_change h
+  exact access.change_open hc
+
 /-- On the Rust: a closed record takes nothing. -/
 theorem access.act_closed {a : access.Access} {actor : Key} {op : access.Op} {now : U64}
     {seen : Slice U64} (hc : a.closed = true) :

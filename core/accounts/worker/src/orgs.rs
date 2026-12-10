@@ -299,13 +299,14 @@ fn service_from(s: &str) -> Option<Service> {
         "files" => Some(Service::Files),
         "git" => Some(Service::Git),
         "photos" => Some(Service::Photos),
+        "movies" => Some(Service::Movies),
         _ => None,
     }
 }
 
 /// The apps an organisation may hide in its space, by bit (org::Settings's
 /// `hidden`; the app's apps.rs names them the same)
-pub const HIDEABLE: [&str; 6] = ["files", "photos", "git", "games", "computers", "sites"];
+pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
 
 /// A hidden mask as the apps' names
 pub fn hidden_names(mask: u8) -> Vec<&'static str> {
@@ -322,6 +323,7 @@ pub fn service_name(s: Service) -> &'static str {
         Service::Files => "files",
         Service::Git => "git",
         Service::Photos => "photos",
+        Service::Movies => "movies",
     }
 }
 
@@ -436,6 +438,7 @@ pub fn op_from(text: &str) -> Result<Parsed, Failure> {
         "part" => Op::Part(v["team"].as_u64().ok_or_else(bad)?, key_of(&v["key"])?),
         "succeed" => Op::Succeed,
         "close" => Op::Close,
+        "open" => Op::Open(service_from(str_of(&v, "service")?).ok_or_else(bad)?),
         _ => return Err(bad()),
     };
     Ok(Parsed::Op(op))
@@ -1168,6 +1171,9 @@ mod hiding {
         assert_eq!(hidden_names(0b101), ["files", "git"]);
         assert_eq!(hidden_mask(&["mail"]), None, "Mail is the person's own");
         assert!(matches!(op_from(r#"{"do":"hide","apps":["photos"]}"#), Ok(Parsed::Op(Op::Hide(0b10)))));
+        assert!(matches!(op_from(r#"{"do":"open","service":"movies"}"#), Ok(Parsed::Op(Op::Open(Service::Movies)))));
+        assert!(op_from(r#"{"do":"open","service":"music"}"#).is_err());
+        assert!(matches!(op_from(r#"{"do":"hide","apps":["movies"]}"#), Ok(Parsed::Op(Op::Hide(0b100_0000)))));
         assert!(op_from(r#"{"do":"hide","apps":["mail"]}"#).is_err());
         assert!(op_from(r#"{"do":"hide"}"#).is_err());
     }

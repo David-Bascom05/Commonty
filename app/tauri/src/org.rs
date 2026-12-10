@@ -78,6 +78,7 @@ fn words(r: Refused) -> String {
         Refused::Full => "this organisation is full".into(),
         Refused::Exhausted => "this organisation can take no more changes".into(),
         Refused::NoSuccessor => "nobody can take ownership over".into(),
+        Refused::Opened => "already set up".into(),
         Refused::Org(r) => match r {
             commonty_accounts_core::org::Refused::AlreadyMember => "already in".into(),
             commonty_accounts_core::org::Refused::LastOwner => "an organisation always keeps an owner".into(),
@@ -128,6 +129,7 @@ fn service_label(s: Service) -> &'static str {
         Service::Files => "Files",
         Service::Git => "Git",
         Service::Photos => "Photos",
+        Service::Movies => "Movies",
     }
 }
 
@@ -137,6 +139,7 @@ fn thing_word(s: Service) -> &'static str {
         Service::Files => "Folder",
         Service::Git => "Repository",
         Service::Photos => "Album",
+        Service::Movies => "Library",
     }
 }
 
@@ -195,7 +198,7 @@ fn removers_name(r: Removers) -> &'static str {
     }
 }
 
-const SERVICES: [Service; 3] = [Service::Files, Service::Git, Service::Photos];
+const SERVICES: [Service; 4] = [Service::Files, Service::Git, Service::Photos, Service::Movies];
 
 // someone not in the organisation, for asking the rules what a newcomer may be given
 const NEWCOMER: Key = [0xee; 32];
@@ -1042,7 +1045,7 @@ mod tests {
         let s = spaces("david", &[acme], Some(&id));
         assert_eq!(s["current"], id);
         assert_eq!(s["spaces"][0]["kind"], "person");
-        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos"]));
+        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies"]));
         assert_eq!(s["spaces"][1]["title"], "acme");
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
