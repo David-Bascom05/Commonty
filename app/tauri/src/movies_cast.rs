@@ -444,9 +444,84 @@ fn found() -> &'static Mutex<Vec<Receiver>> {
     F.get_or_init(Default::default)
 }
 
-// an AirPlay TV showing a PIN: the connection its pairing goes on, for two minutes
-fn pairing() -> &'static Mutex<Option<(String, airplay::Http, Instant)>> {
-    static P: OnceLock<Mutex<Option<(String, airplay::Http, Instant)>>> = OnceLock::new();
+/// Pairing an AirPlay TV, one step at a time and never on its own: the TV is
+/// asked for a PIN only when the person picks it, the PIN typed is tried
+/// once, and the key it gives is kept only once the person approves its
+/// fingerprint. A failed or abandoned pairing (no PIN appeared on the TV)
+/// makes the next one wait, longer each time.
+#[derive(Default)]
+pub(crate) struct Pairings {
+    // the TV showing a PIN (its receiver id, the connection, since), or one
+    // paired and waiting for the person's approval of its key
+    pin: Option<(String, airplay::Http, Instant)>,
+    approve: Option<(String, airplay::Paired, Instant)>,
+    // failed or abandoned pairings by receiver id: how many, the last
+    failed: std::collections::HashMap<String, (u32, Instant)>,
+}
+
+const PAIRING_HOLDS: Duration = Duration::from_secs(120);
+
+/// A short fingerprint of a TV's key, for the person to approve.
+pub(crate) fn fingerprint(key: &[u8]) -> String {
+    let d = ring::digest::digest(&ring::digest::SHA256, key);
+    d.as_ref()[..8].chunks(2).map(hex::encode_upper).collect::<Vec<_>>().join(" ")
+}
+
+impl Pairings {
+    // how long the next pairing with this TV waits: none at first, then 15 s doubling to 15 min
+    fn wait(&self, id: &str) -> Option<Duration> {
+        let (n, at) = self.failed.get(id)?;
+        let wait = Duration::from_secs(15u64 << (n - 1).min(6)).min(Duration::from_secs(900));
+        wait.checked_sub(at.elapsed())
+    }
+
+    fn fail(&mut self, id: &str) {
+        let e = self.failed.entry(id.to_string()).or_insert((0, Instant::now()));
+        *e = (e.0 + 1, Instant::now());
+    }
+
+    /// The person picked a TV not paired here: ask it to show a PIN.
+    pub(crate) fn start(&mut self, r: &Receiver) -> Result<(), String> {
+        if let Some(w) = self.wait(&r.id()) { return Err(format!("wait {} seconds before pairing this TV again", w.as_secs() + 1)); }
+        self.approve = None;
+        self.pin = Some((r.id(), airplay::pin_start(r.addr)?, Instant::now()));
+        Ok(())
+    }
+
+    /// The PIN typed, tried once on the connection that asked for it; the
+    /// key's fingerprint, to approve.
+    pub(crate) fn pin(&mut self, r: &Receiver, pin: &str) -> Result<String, String> {
+        let held = self.pin.take().filter(|(id, _, at)| *id == r.id() && at.elapsed() < PAIRING_HOLDS);
+        let Some((_, mut h, _)) = held else { return Err("that PIN has run out; choose the TV again for a new one".into()) };
+        match airplay::pair_setup(&mut h, pin) {
+            Ok(p) => {
+                let f = fingerprint(&p.tv_key);
+                self.approve = Some((r.id(), p, Instant::now()));
+                Ok(f)
+            }
+            Err(e) => { self.fail(&r.id()); Err(e) }
+        }
+    }
+
+    /// The person approved the key's fingerprint: the pairing to keep.
+    pub(crate) fn approve(&mut self, r: &Receiver) -> Result<airplay::Paired, String> {
+        let held = self.approve.take().filter(|(id, _, at)| *id == r.id() && at.elapsed() < PAIRING_HOLDS);
+        let Some((_, p, _)) = held else { return Err("nothing is waiting to be paired; choose the TV again".into()) };
+        self.failed.remove(&r.id());
+        Ok(p)
+    }
+
+    /// No PIN appeared on the TV, or the person turned the key down: nothing is kept.
+    pub(crate) fn abort(&mut self, r: &Receiver) {
+        let had = self.pin.as_ref().is_some_and(|p| p.0 == r.id()) || self.approve.as_ref().is_some_and(|p| p.0 == r.id());
+        self.pin.take_if(|p| p.0 == r.id());
+        self.approve.take_if(|p| p.0 == r.id());
+        if had { self.fail(&r.id()); }
+    }
+}
+
+fn pairings() -> &'static Mutex<Pairings> {
+    static P: OnceLock<Mutex<Pairings>> = OnceLock::new();
     P.get_or_init(Default::default)
 }
 
@@ -458,7 +533,9 @@ pub(crate) fn stop() {
 /// The app locked: no cast, and no pairing left half done.
 pub(crate) fn locked() {
     stop();
-    pairing().lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut p = pairings().lock().unwrap_or_else(|e| e.into_inner());
+    p.pin = None;
+    p.approve = None;
 }
 
 // a receiver that proved what it is, ready for the film's link
@@ -503,33 +580,36 @@ impl crate::device::Device {
         commonty_storage::boxes::atomic_write(&dir, TVS, &sealed, None).map_err(|e| e.to_string())
     }
 
-    // an AirPlay TV's proof: paired already (or now, with the PIN it shows), then pair-verify
-    fn airplay_proven(&self, receiver: &Receiver, pin: Option<&str>) -> Result<Option<airplay::Proven>, String> {
+    // an AirPlay TV's proof: pair-verify against the key paired here; a TV not
+    // paired yet goes through Pairings, each step the person's own
+    fn airplay_proven(&self, receiver: &Receiver, action: &Value) -> Result<Result<airplay::Proven, Value>, String> {
         let mut tvs = self.paired_tvs()?;
-        let paired = match (tvs.get(&receiver.tv), pin) {
-            (Some(p), _) => p.clone(),
-            (None, None) => {
-                let h = airplay::pin_start(receiver.addr)?;
-                *pairing().lock().unwrap_or_else(|e| e.into_inner()) = Some((receiver.id(), h, Instant::now()));
-                return Ok(None);
-            }
-            (None, Some(pin)) => {
-                let held = pairing().lock().unwrap_or_else(|e| e.into_inner()).take();
-                let Some((_, mut h, _)) = held.filter(|(id, _, at)| *id == receiver.id() && at.elapsed() < Duration::from_secs(120)) else {
-                    return Err("that PIN has run out; choose the TV again for a new one".into());
-                };
-                let p = airplay::pair_setup(&mut h, pin)?;
-                tvs.insert(receiver.tv.clone(), p.clone());
-                self.keep_tvs(&tvs)?;
-                p
+        let paired = match tvs.get(&receiver.tv) {
+            Some(p) => p.clone(),
+            None => {
+                let mut pairing = pairings().lock().unwrap_or_else(|e| e.into_inner());
+                let pin = action["pin"].as_str().filter(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()));
+                if action["approve"] == true {
+                    let p = pairing.approve(receiver)?;
+                    tvs.insert(receiver.tv.clone(), p.clone());
+                    self.keep_tvs(&tvs)?;
+                    p
+                } else if let Some(pin) = pin {
+                    return Ok(Err(json!({ "fingerprint": pairing.pin(receiver, pin)? })));
+                } else {
+                    pairing.start(receiver)?;
+                    return Ok(Err(json!({ "pin": true, "device": receiver.tv })));
+                }
             }
         };
-        airplay::pair_verify(airplay::Http::connect(receiver.addr)?, &paired).map(Some)
+        airplay::pair_verify(airplay::Http::connect(receiver.addr)?, &paired).map(Ok)
     }
 
     /// The window's cast requests: `castFind`, `castStart` (an AirPlay TV not
-    /// paired yet answers `pin`, then takes `pin`; one whose key changed
-    /// answers `changed`), `castForget`, `castControl`, `castStop`, `castState`.
+    /// paired yet answers `pin` and its `device` id, then takes `pin` and
+    /// answers the key's `fingerprint`, then takes `approve`; one whose key
+    /// changed answers `changed`), `castAbort`, `castForget`, `castControl`,
+    /// `castStop`, `castState`.
     pub(crate) fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.movies_unlocked()?;
         match action["do"].as_str().unwrap_or_default() {
@@ -554,9 +634,9 @@ impl crate::device::Device {
                         let (s, cert) = tls_to(receiver.addr)?;
                         Ready::Cast(Box::new(device_auth(s, &cert, auth::CAST_ROOTS)?))
                     }
-                    Kind::AirPlay => match self.airplay_proven(&receiver, action["pin"].as_str().filter(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()))) {
-                        Ok(Some(tv)) => Ready::AirPlay(tv),
-                        Ok(None) => return Ok(json!({ "pin": true })),
+                    Kind::AirPlay => match self.airplay_proven(&receiver, action) {
+                        Ok(Ok(tv)) => Ready::AirPlay(tv),
+                        Ok(Err(ask)) => return Ok(ask),
                         Err(e) if e == airplay::KEY_CHANGED => return Ok(json!({ "changed": true })),
                         Err(e) => return Err(e),
                     },
@@ -597,6 +677,14 @@ impl crate::device::Device {
                 Ok(json!({ "ok": true }))
             }
             "castStop" => { stop(); Ok(json!({ "ok": true })) }
+            "castAbort" => {
+                // no PIN appeared on the TV, or the person turned its key down
+                let id = action["receiver"].as_str().ok_or("say which TV")?;
+                if let Some(r) = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id) {
+                    pairings().lock().unwrap_or_else(|e| e.into_inner()).abort(r);
+                }
+                Ok(json!({ "ok": true }))
+            }
             "castForget" => {
                 // the person's choice, after a TV's key changed: pair it again from scratch
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
@@ -907,5 +995,62 @@ mod tests {
         let seen = tv.join().unwrap();
         assert_eq!(seen, ["POST /pair-verify HTTP/1.1"]);
         assert!(!seen.iter().any(|r| r.contains("/play") || r.contains("+url")));
+    }
+
+    fn airplay_tv(addr: SocketAddr) -> Receiver { Receiver { name: "Bedroom".into(), kind: Kind::AirPlay, addr, tv: "AA:BB:CC:DD:EE:FF".into() } }
+
+    // a receiver that never shows a PIN: the person says so, and nothing is
+    // kept, the PIN step is gone, and pairing it again has to wait
+    #[test]
+    fn a_tv_that_shows_no_pin_is_paired_with_nothing_kept() {
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "4821".into(), id: b"tv".to_vec(), key: [9; 32], watch: "http://lan/tok".into() }.serve(l, 1);
+        let r = airplay_tv(addr);
+        let mut p = Pairings::default();
+        p.start(&r).unwrap();
+        p.abort(&r);
+        assert!(p.approve(&r).is_err());
+        assert!(p.pin(&r, "4821").is_err());
+        assert!(p.start(&r).unwrap_err().starts_with("wait "));
+        assert_eq!(tv.join().unwrap(), ["POST /pair-pin-start HTTP/1.1"]);
+    }
+
+    // a PIN is tried once; a wrong one keeps nothing and makes the next pairing wait
+    #[test]
+    fn a_pin_is_tried_once() {
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "4821".into(), id: b"tv".to_vec(), key: [9; 32], watch: "http://lan/tok".into() }.serve(l, 1);
+        let r = airplay_tv(addr);
+        let mut p = Pairings::default();
+        p.start(&r).unwrap();
+        assert_eq!(p.pin(&r, "1111").unwrap_err(), "the TV did not take that PIN");
+        assert!(p.pin(&r, "4821").is_err());
+        assert!(p.approve(&r).is_err());
+        assert!(p.start(&r).unwrap_err().starts_with("wait "));
+        assert_eq!(tv.join().unwrap().len(), 3);
+    }
+
+    // the right PIN gives the key's fingerprint, and the key only on approval
+    #[test]
+    fn a_paired_key_is_kept_only_once_approved() {
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "4821".into(), id: b"tv".to_vec(), key: [9; 32], watch: "http://lan/tok".into() }.serve(l, 1);
+        let r = airplay_tv(addr);
+        let mut p = Pairings::default();
+        p.start(&r).unwrap();
+        assert_eq!(p.pin(&r, "4821").unwrap(), fingerprint(&tv_key([9; 32])));
+        assert_eq!(fingerprint(&tv_key([9; 32])).len(), 19);
+        let mut turned_down = Pairings { approve: p.approve.take(), ..Default::default() };
+        turned_down.abort(&r);
+        assert!(turned_down.approve(&r).is_err());
+        tv.join().unwrap();
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "4821".into(), id: b"tv".to_vec(), key: [9; 32], watch: "http://lan/tok".into() }.serve(l, 1);
+        let r = airplay_tv(addr);
+        p.start(&r).unwrap();
+        p.pin(&r, "4821").unwrap();
+        assert_eq!(p.approve(&r).unwrap().tv_key, tv_key([9; 32]));
+        assert!(p.approve(&r).is_err());
+        tv.join().unwrap();
     }
 }

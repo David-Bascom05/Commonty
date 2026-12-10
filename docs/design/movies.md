@@ -383,7 +383,14 @@ M6, built last:
 - AirPlay (`movies_airplay.rs`): paired once with the PIN the TV shows
   (`/pair-pin-start`, then HomeKit pair-setup: SRP-6a over the 3072-bit
   group with SHA-512, user `Pair-Setup`, then Ed25519 long-term keys
-  swapped and each one's signature checked). The TV's key and this
+  swapped and each one's signature checked). Never on its own, and each
+  step the person's: the window names the TV and its device id and says
+  the PIN must be on that TV's own screen, with "No PIN appeared" to stop;
+  a PIN is tried once; the TV's key is kept only after the person approves
+  its fingerprint (eight bytes of its SHA-256). A failed or abandoned
+  pairing makes the next one with that TV wait, 15 seconds doubling to 15
+  minutes. (A receiver posing as the TV learns at most whether one guess
+  at the PIN was right: SRP gives it no way to test PINs offline.) The TV's key and this
   device's key for it are kept sealed to the device key in
   `movies/tvs.sealed`, by the TV's own id (`deviceid`). Before every cast,
   pair-verify (X25519, HKDF-SHA-512, ChaCha20-Poly1305): the TV must sign

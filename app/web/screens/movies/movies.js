@@ -377,15 +377,23 @@ function play(t, v, resume, convert = false, burn = null) {
     await ask({ do: "castStop" }).catch(() => {});
     if (playing?.video === video) { video.currentTime = c.at; video.play().catch(() => {}); }
   };
-  // an AirPlay TV not paired here shows a PIN, typed once
-  const askPin = (tv) => {
+  // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
+  // screen, typed once, then the key's fingerprint approved before it is kept
+  const abort = (tv, text) => { ask({ do: "castAbort", receiver: tv.id }).catch(() => {}); note.textContent = text; };
+  const askPin = (tv, device) => {
     const pin = el("input", { type: "text", className: "mv-pin", inputMode: "numeric", maxLength: 4, autocomplete: "off", ariaLabel: `The PIN on ${tv.name}`, placeholder: "PIN" });
-    const pair = () => { if (/^\d{4}$/.test(pin.value)) castOn(tv, pin.value); };
+    const pair = () => { if (/^\d{4}$/.test(pin.value)) castOn(tv, { pin: pin.value }); };
     pin.addEventListener("keydown", (e) => { if (e.key === "Enter") pair(); });
-    note.replaceChildren(el("span", { className: "mv-cast" }, el("span", { text: `Type the PIN on ${tv.name}` }), pin,
-      el("button", { type: "button", className: "mv-btn ghost", text: "Pair", onclick: pair })));
+    note.replaceChildren(el("span", { className: "mv-cast" },
+      el("span", { text: `Type the PIN shown on ${tv.name} (${device}). It must be on that TV's own screen.` }), pin,
+      el("button", { type: "button", className: "mv-btn ghost", text: "Pair", onclick: pair }),
+      el("button", { type: "button", className: "mv-btn ghost", text: "No PIN appeared", onclick: () => abort(tv, `Not paired: ${tv.name} showed no PIN.`) })));
     pin.focus();
   };
+  const askApprove = (tv, fingerprint) => note.replaceChildren(el("span", { className: "mv-cast" },
+    el("span", { text: `${tv.name}'s key: ${fingerprint}. Keep it and play there?` }),
+    el("button", { type: "button", className: "mv-btn ghost", text: "Keep", onclick: () => castOn(tv, { approve: true }) }),
+    el("button", { type: "button", className: "mv-btn ghost", text: "Don't keep", onclick: () => abort(tv, `Not paired with ${tv.name}.`) })));
   // a TV whose key is not the one paired here is told nothing; forgetting it is the person's choice
   const keyChanged = (tv) => note.replaceChildren(el("span", { className: "mv-cast" },
     el("span", { text: `${tv.name} is not the TV paired here: its key changed. Nothing was sent.` }),
@@ -393,11 +401,12 @@ function play(t, v, resume, convert = false, burn = null) {
       try { await ask({ do: "castForget", receiver: tv.id }); } catch (e) { fail(e); return; }
       note.textContent = `Forgotten. Choose ${tv.name} again to pair it.`;
     } })));
-  const castOn = async (tv, pin) => {
+  const castOn = async (tv, pairing) => {
     note.textContent = `Starting on ${tv.name}…`;
     let r;
-    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...(pin ? { pin } : {}) }); } catch (e) { note.textContent = ""; fail(e); return; }
-    if (r?.pin) { askPin(tv); return; }
+    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...(pairing || {}) }); } catch (e) { note.textContent = ""; fail(e); return; }
+    if (r?.pin) { askPin(tv, r.device); return; }
+    if (r?.fingerprint) { askApprove(tv, r.fingerprint); return; }
     if (r?.changed) { keyChanged(tv); return; }
     video.pause();
     castBtn.ariaPressed = "true";
