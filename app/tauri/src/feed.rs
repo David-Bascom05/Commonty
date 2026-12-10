@@ -7,9 +7,32 @@ use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Topic};
 use commonty_storage::client::Client;
 use commonty_transport::{NodeAddr, NodeKey};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+use zeroize::Zeroizing;
+
+/// A shared namespace's space: its storage prefix (docs/design/feed.md)
+pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String {
+    format!("s/{}/{}/{}/", n.record, n.service, n.thing)
+}
+
+/// The namespace a shared space is, read back from its prefix
+pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace> {
+    let mut p = prefix.strip_prefix("s/")?.strip_suffix('/')?.split('/');
+    let (record, service, thing) = (p.next()?, p.next()?, p.next()?);
+    if p.next().is_some() {
+        return None;
+    }
+    let n = commonty_accounts_worker::content::Namespace { record: record.into(), service: service.into(), thing: thing.into() };
+    n.parsed().ok()?;
+    Some(n)
+}
+
+// the namespace's service: "files", "photos" or "git"
+fn shared_service(prefix: &str) -> Option<&str> {
+    prefix.strip_prefix("s/")?.split('/').nth(1)
+}
 
 /// What signals came since the last sync they caused
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -17,6 +40,8 @@ pub struct Pending {
     pub topics: BTreeSet<u8>,
     /// a gap: what changed is not known, look at everything
     pub gap: bool,
+    /// the shared spaces a signal or gap named
+    pub shared: BTreeSet<String>,
 }
 
 impl Pending {
@@ -33,8 +58,20 @@ impl Pending {
         let mut out = vec![];
         let all = self.gap;
         let t = |x: Topic| all || self.topics.contains(&(x as u8));
-        if t(Topic::Files) || t(Topic::Shared) {
+        if t(Topic::Files) {
             out.extend(["files", "photos", "home"]);
+        }
+        // a shared space's own service; a sealed signal names none: all
+        if self.topics.contains(&(Topic::Shared as u8)) && self.shared.is_empty() {
+            out.extend(["files", "photos", "home", "git"]);
+        }
+        for p in &self.shared {
+            match shared_service(p) {
+                Some("files") => out.extend(["files", "home"]),
+                Some("photos") => out.extend(["photos", "home"]),
+                Some("git") => out.push("git"),
+                _ => {}
+            }
         }
         if t(Topic::Mail) {
             out.push("mail");
@@ -148,6 +185,12 @@ async fn fallback(
 #[derive(Default)]
 pub struct Feed {
     running: Mutex<Option<Running>>,
+    // this account's own space
+    own: Mutex<String>,
+    // each shared space followed, by prefix: its current reader key's seed
+    shared: Arc<Mutex<BTreeMap<String, Zeroizing<[u8; 32]>>>>,
+    // shared spaces a box refused: followed again when the keys are next looked at
+    refused: Arc<Mutex<BTreeSet<String>>>,
     // the phone's FCM handle from the storage Worker (empty: none)
     push: Mutex<Vec<u8>>,
     pending: Arc<(Mutex<Pending>, Condvar)>,
@@ -168,7 +211,8 @@ impl Feed {
             return;
         };
         let endpoint = Arc::as_ptr(&transport) as *const () as usize;
-        let spaces = vec![Space { prefix: format!("o/{}/", hex::encode(client.owner())), reader: None }];
+        *self.own.lock().unwrap_or_else(|e| e.into_inner()) = format!("o/{}/", hex::encode(client.owner()));
+        let spaces = self.spaces();
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(r) = running.as_ref().filter(|r| r.endpoint == endpoint) {
             r.follower.set_boxes(boxes);
@@ -183,18 +227,38 @@ impl Feed {
             seal: device.seal_public(),
             push: self.push.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             sign: Arc::new(move |m| signer.sign(m)),
-            readers: Arc::new(|_, _| None),
+            readers: {
+                let shared = self.shared.clone();
+                Arc::new(move |prefix, m| {
+                    use commonty_storage::keys::KeySigner;
+                    let seed = **shared.lock().unwrap_or_else(|e| e.into_inner()).get(prefix)?;
+                    Some(commonty_storage::keys::FileDeviceKey::from_secret(seed).sign(m))
+                })
+            },
         };
         let pending = self.pending.clone();
+        let refused = self.refused.clone();
         let on = Arc::new(move |e: Event| {
             let (lock, cv) = &*pending;
             let mut p = lock.lock().unwrap_or_else(|e| e.into_inner());
             match e {
-                Event::Changed { topic, .. } => {
+                Event::Changed { topic, prefix } => {
                     p.topics.insert(topic as u8);
+                    if prefix.starts_with("s/") {
+                        p.shared.insert(prefix);
+                    }
+                }
+                // a shared space's gap is that space's alone
+                Event::Gap { prefix } if prefix.starts_with("s/") => {
+                    p.topics.insert(Topic::Shared as u8);
+                    p.shared.insert(prefix);
                 }
                 Event::Gap { .. } => p.gap = true,
-                Event::Connected(_) | Event::Lost | Event::Refused { .. } => return,
+                Event::Refused { prefix } => {
+                    refused.lock().unwrap_or_else(|e| e.into_inner()).insert(prefix);
+                    return;
+                }
+                Event::Connected(_) | Event::Lost => return,
             }
             cv.notify_all();
         });
@@ -204,9 +268,62 @@ impl Feed {
         *running = Some(Running { follower, endpoint, storage, fallback });
     }
 
-    /// On lock: the connection goes with the transport and the key
+    /// On lock: the connection goes with the transport and the key, and
+    /// the shared reader keys with them
     pub fn stop(&self) {
         self.running.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.refused.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    // this account's space, then each shared one with its reader key
+    fn spaces(&self) -> Vec<Space> {
+        let own = self.own.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<Space> = Vec::new();
+        if !own.is_empty() {
+            out.push(Space { prefix: own, reader: None });
+        }
+        out.extend(shared.iter().map(|(prefix, seed)| Space {
+            prefix: prefix.clone(),
+            reader: Some(commonty_accounts_keys::content::reader_public(seed)),
+        }));
+        out
+    }
+
+    // the follower told the spaces as they are now; once more anyway when
+    // a box refused one (its reader key may have been named since)
+    fn refollow(&self) {
+        let spaces = self.spaces();
+        let retry = !std::mem::take(&mut *self.refused.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if retry {
+                r.follower.follow_again(spaces);
+            } else {
+                r.follower.set_spaces(spaces);
+            }
+        }
+    }
+
+    /// The shared spaces this account reads, each with its current reader
+    /// key's seed (shared.rs, shared_maintenance): followed from now on,
+    /// those no longer listed not
+    pub fn set_shared(&self, readers: BTreeMap<String, Zeroizing<[u8; 32]>>) {
+        *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = readers;
+        self.refollow();
+    }
+
+    /// One shared space's reader key, as the users Worker names it now
+    /// (a namespace opened, shared.rs)
+    pub fn set_reader(&self, prefix: String, seed: Zeroizing<[u8; 32]>) {
+        {
+            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.get(&prefix).is_some_and(|s| **s == *seed) {
+                return;
+            }
+            shared.insert(prefix, seed);
+        }
+        self.refollow();
     }
 
     /// The box followed now, if any: while none, the app syncs on its old
@@ -247,6 +364,7 @@ impl Feed {
         let (lock, cv) = &*self.pending;
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
         held.topics.extend(p.topics);
+        held.shared.extend(p.shared);
         held.gap |= p.gap;
         cv.notify_all();
     }
@@ -273,14 +391,44 @@ mod tests {
     #[test]
     fn signals_close_together_are_one_and_say_their_services() {
         let f = Feed::default();
-        f.signal(Pending { topics: [Topic::Mail as u8].into(), gap: false });
-        f.signal(Pending { topics: [Topic::Files as u8].into(), gap: false });
+        f.signal(Pending { topics: [Topic::Mail as u8].into(), ..Default::default() });
+        f.signal(Pending { topics: [Topic::Files as u8].into(), ..Default::default() });
         let p = f.wait(Duration::from_millis(10));
         assert!(p.has(Topic::Mail) && p.has(Topic::Files) && !p.has(Topic::Git));
         assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "photos"]);
         assert!(!f.wait(Duration::from_millis(10)).any(), "taken once");
-        let gap = Pending { topics: BTreeSet::new(), gap: true };
+        let gap = Pending { topics: BTreeSet::new(), gap: true, ..Default::default() };
         assert!(gap.services().contains(&"git"));
+    }
+
+    // a shared space's signal names its own screens, and its prefix reads
+    // back as its namespace
+    #[test]
+    fn a_shared_signal_tells_its_own_service() {
+        let r = "ab".repeat(32);
+        let album = format!("s/{r}/photos/{}/", "cd".repeat(32));
+        let p = Pending { topics: [Topic::Shared as u8].into(), shared: [album.clone()].into(), ..Default::default() };
+        assert_eq!(p.services(), vec!["home", "photos"]);
+        let ns = shared_namespace(&album).unwrap();
+        assert_eq!((ns.service.as_str(), shared_prefix(&ns)), ("photos", album));
+        assert!(shared_namespace(&format!("s/{r}/photos/x/y/")).is_none());
+        // a sealed signal names no space: every screen looks
+        let sealed = Pending { topics: [Topic::Shared as u8].into(), ..Default::default() };
+        assert!(sealed.services().contains(&"git") && sealed.services().contains(&"files"));
+    }
+
+    // following a shared space signs with its reader key; locking forgets it
+    #[test]
+    fn shared_spaces_are_followed_with_their_reader_key_until_locked() {
+        let f = Feed::default();
+        *f.own.lock().unwrap() = "o/aa/".into();
+        let seed = Zeroizing::new([7u8; 32]);
+        f.set_shared([("s/r/photos/t/".to_string(), seed.clone())].into());
+        let spaces = f.spaces();
+        assert_eq!(spaces.len(), 2);
+        assert_eq!(spaces[1].reader, Some(commonty_accounts_keys::content::reader_public(&seed)));
+        f.stop();
+        assert_eq!(f.spaces().len(), 1, "the reader keys go with the lock");
     }
 }
 

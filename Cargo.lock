@@ -1216,10 +1216,12 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
+ "commonty-transport",
  "ed25519-dalek 2.2.0",
  "hex",
  "openmls",
@@ -1229,6 +1231,7 @@ dependencies = [
  "serde_json",
  "ssh-key",
  "tempfile",
+ "tokio",
  "zeroize",
 ]
 

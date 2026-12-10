@@ -24,6 +24,9 @@ zeroize = "1"
 
 [dev-dependencies]
 commonty-storage-net = { path = "../../storage/net" }
+commonty-feed = { path = "../../feed" }
+commonty-transport = { path = "../../transport" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 commonty-photos-core = { path = "../../photos/core" }
 commonty-photos-store = { path = "../../photos/store" }
 tempfile = "3"

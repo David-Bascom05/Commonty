@@ -570,11 +570,23 @@ impl Device {
         if !p.any() || !self.is_unlocked_now() {
             return false;
         }
-        let Some(result) = self.with_client_away(|client| client.sync().map(|_| ())) else {
-            return false;
-        };
-        if let Err(e) = result {
-            eprintln!("sync on a signal: {e}");
+        // a signal of shared spaces only leaves this account's own alone
+        let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
+        if own {
+            let Some(result) = self.with_client_away(|client| client.sync().map(|_| ())) else {
+                return false;
+            };
+            if let Err(e) = result {
+                eprintln!("sync on a signal: {e}");
+            }
+        }
+        // an album read again into Photos' cache; a shared library or
+        // repository is read when its screen looks again
+        for prefix in &p.shared {
+            let Some(ns) = crate::feed::shared_namespace(prefix).filter(|n| n.service == "photos") else { continue };
+            if let Err(e) = self.shared_album_changed(&ns) {
+                eprintln!("shared album on a signal: {e}");
+            }
         }
         // the account moved: everything a full sync does; a device the
         // account dropped locks at once

@@ -75,6 +75,8 @@ impl Device {
             // Boxes see the namespace's reader key and write tickets, never
             // this device's key (shared-content.md, Who reads and writes).
             let prepared = Content::prepare(&users, self.cfg.transport.as_ref(), account, way.as_ref(), &mut ring, namespace.clone());
+            // the reader key the Worker names now: the feed follows with it
+            if let Ok(p) = &prepared { self.feed.set_reader(crate::feed::shared_prefix(&namespace), p.reader().clone()); }
             let boxes: Vec<_> = match &prepared {
                 Ok(p) => client.cat.boxes.iter().filter_map(|b| {
                     let (key, routes) = parse_spec(&b.path)?;
@@ -403,7 +405,7 @@ impl Device {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
         let users = self.users()?;
         let account = self.account_key()?;
-        let records = self.with_client_mut(|client| {
+        let (listed, readers) = self.with_client_mut(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
@@ -432,23 +434,32 @@ impl Device {
             if users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
                 save_archive(client, account, &device.public(), &ring.export_keys())?;
             }
-            Ok(records)
-        })?;
-        for record in records {
-            for service in [Service::Files, Service::Git, Service::Photos] {
-                let device = self.with_client(|c| Ok(c.device_key()))?;
-                let way = Way(device);
-                let chain = users.access_read(&record.record, &account, &way)?;
-                if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
-                for namespace in users.content_namespaces(&record.record, service, &account, &way)? {
-                    let thing = namespace.parsed().map_err(|e| e.message())?.2;
-                    if access::allows(&chain.access, &account, &Where::Thing(service, thing), Rung::Write) {
-                        self.with_shared(namespace, true, |content| {
-                            if content.needs_reseal() { content.reseal()?; }
-                            Ok(())
-                        })?;
+            // each namespace this account reads, once; and the reader key
+            // the live change feed follows it with (feed.rs)
+            let mut listed = Vec::new();
+            let mut readers = std::collections::BTreeMap::new();
+            for entry in &records {
+                let chain = users.access_read(&entry.record, &account, way.as_ref())?;
+                for service in [Service::Files, Service::Git, Service::Photos] {
+                    if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
+                    for namespace in users.content_namespaces(&entry.record, service, &account, way.as_ref())? {
+                        if let Ok(seed) = commonty_accounts_keys::content::current_reader(&ring, &chain.access, &namespace) {
+                            readers.insert(crate::feed::shared_prefix(&namespace), seed);
+                        }
+                        listed.push((chain.access.clone(), service, namespace));
                     }
                 }
+            }
+            Ok((listed, readers))
+        })?;
+        self.feed.set_shared(readers);
+        for (access_, service, namespace) in listed {
+            let thing = namespace.parsed().map_err(|e| e.message())?.2;
+            if access::allows(&access_, &account, &Where::Thing(service, thing), Rung::Write) {
+                self.with_shared(namespace, true, |content| {
+                    if content.needs_reseal() { content.reseal()?; }
+                    Ok(())
+                })?;
             }
         }
         self.shared_outbox()

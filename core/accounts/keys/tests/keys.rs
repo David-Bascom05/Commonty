@@ -1836,3 +1836,143 @@ fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotent
         assert!(c.apply_file_edit(&wrong).is_err());
     }
 }
+
+// The live change feed on a shared space (docs/design/feed.md, Following):
+// the box's feed takes the users Worker's word as reads do, so a member
+// taken out of an album hears nothing more of it once the key moves on (at
+// most GATE_FOR later), cannot follow it again with its old reader key, and
+// a reader still in follows with the new one.
+struct FeedGate {
+    gate: Arc<commonty_storage_net::shared::SharedGate>,
+    // seconds added to the clock: GATE_FOR passing without the wait
+    later: std::sync::atomic::AtomicU64,
+}
+impl FeedGate {
+    fn now(&self) -> u64 {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        t + self.later.load(Ordering::SeqCst)
+    }
+}
+// what the box's BoxGate does for a shared space (storage net feed.rs)
+impl commonty_feed::Gate for FeedGate {
+    fn may_read(&self, _: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        reader.is_some_and(|r| self.gate.feed_reads(prefix, r, self.now(), false))
+    }
+    fn may_follow(&self, _: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        reader.is_some_and(|r| self.gate.feed_reads(prefix, r, self.now(), true))
+    }
+    fn may_keep(&self, _: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        reader.is_some_and(|r| self.gate.feed_keeps(prefix, r))
+    }
+    fn serves(&self, prefix: &str) -> bool { prefix.starts_with("s/") }
+}
+
+#[test]
+fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
+    use commonty_accounts_keys::content::{reader_public, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_feed::{follow::Space, Event, Follower, FollowerConfig, Hub};
+    use commonty_storage::keys::{FileDeviceKey, KeySigner};
+    use commonty_transport::{mem::Hub as Switch, Kind, NodeAddr, NodeKey, Peer, Roster};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let w = world();
+    let (dw, gw) = (key(2), key(22));
+    let ravi = w.person(10, "ravi", 11, 12);
+    let gita = w.person(20, "gita", 21, 22);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    w.change(json!({"do":"add", "key":hex::encode(gita), "role":"guest"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    let mut guest = w.honest("guest", gita, key(22));
+    settle(&mut [&mut owner, &mut member, &mut guest], &w.record);
+    let namespace = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([9;32]) };
+    let album = format!("s/{}/photos/{}/", namespace.record, namespace.thing);
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    {
+        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        c.put("2026/beach.jpg", b"photo", 1).unwrap();
+        c.commit().unwrap();
+    }
+    let member_seed = **Content::prepare(&member.users, member.t.as_ref(), ravi, &key(12), &mut member.ring, namespace.clone()).unwrap().reader();
+
+    // one box's feed over the box's shared gate, the Worker asked every time
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let gate = Arc::new(FeedGate { gate: b.gates[0].clone(), later: Default::default() });
+    let (switch, roster) = (Switch::new(), Roster::new());
+    let nk = |k: &SigningKey| NodeKey(k.verifying_key().to_bytes());
+    let bk = key(90);
+    roster.set(nk(&bk), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
+    let bt: Arc<dyn commonty_transport::Transport> = switch.node(nk(&bk), roster.clone(), vec![commonty_feed::ALPN.to_vec()]);
+    let hub = Hub::new(nk(&bk), gate.clone(), None, None);
+    {
+        let (h, t) = (hub.clone(), bt.clone());
+        rt.spawn(async move { while let Some(c) = t.accept().await { tokio::spawn(h.clone().handle(c)); } });
+    }
+    let follow = |device: &SigningKey, seed: Key| {
+        roster.set(nk(device), Peer { kind: Kind::Device, name: "phone".into(), owner: String::new() });
+        let t: Arc<dyn commonty_transport::Transport> = switch.node(nk(device), roster.clone(), vec![]);
+        let (tx, rx) = mpsc::channel();
+        let dk = device.clone();
+        let reader = FileDeviceKey::from_secret(seed);
+        let cfg = FollowerConfig {
+            me: device.verifying_key().to_bytes(), seal: [0; 32], push: vec![],
+            sign: Arc::new(move |m| ed25519_dalek::Signer::sign(&dk, m).to_bytes()),
+            readers: Arc::new(move |_, m| Some(reader.sign(m))),
+        };
+        let spaces = vec![Space { prefix: album.clone(), reader: Some(reader_public(&seed)) }];
+        let f = Follower::start(rt.handle(), t, vec![NodeAddr::new(nk(&bk))], spaces.clone(), cfg,
+            Arc::new(move |e| { let _ = tx.send(e); }));
+        (f, rx, spaces)
+    };
+    // the next change or refusal, past connections
+    let next = |rx: &mpsc::Receiver<Event>, within: Duration| loop {
+        match rx.recv_timeout(within) {
+            Ok(Event::Connected(_)) | Ok(Event::Lost) => continue,
+            Ok(e) => return Some(e),
+            Err(_) => return None,
+        }
+    };
+    let connected = |f: &Follower| {
+        for _ in 0..200 {
+            if f.connected().is_some() { std::thread::sleep(Duration::from_millis(50)); return; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never connected");
+    };
+    let (mf, mrx, mspaces) = follow(&key(12), member_seed);
+    connected(&mf);
+    hub.stored(&format!("{album}head"), b"h1");
+    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a member hears of a change");
+
+    // taken out: the key set's epoch moves, the Worker names no reader yet
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
+    hub.stored(&format!("{album}head"), b"h2");
+    assert_eq!(next(&mrx, Duration::from_millis(500)), None, "nothing more for a removed member");
+    // nor following again with the old reader key
+    mf.follow_again(mspaces.clone());
+    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+
+    // the owner takes the new key and names the new reader; the guest, still
+    // in, follows with it and hears of the next change; the member does not
+    settle(&mut [&mut owner, &mut guest], &w.record);
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, namespace.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &namespace);
+    Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap().reseal().unwrap();
+    let guest_seed = **Content::prepare(&guest.users, guest.t.as_ref(), gita, &key(22), &mut guest.ring, namespace.clone()).unwrap().reader();
+    assert_ne!(guest_seed, member_seed);
+    gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
+    let (gf, grx, _) = follow(&gw, guest_seed);
+    connected(&gf);
+    hub.stored(&format!("{album}head"), b"h3");
+    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a reader still in hears");
+    mf.follow_again(mspaces);
+    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+    hub.stored(&format!("{album}head"), b"h4");
+    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })));
+    assert_eq!(next(&mrx, Duration::from_millis(300)), None);
+}
