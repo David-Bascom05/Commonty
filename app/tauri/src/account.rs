@@ -126,17 +126,14 @@ impl Device {
 
     pub(crate) fn bound(&self) -> Option<Bound> {
         // account.json is written only through keep_bound: read once, then
-        // from memory
-        let mut kept = self.bound_kept.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.is_none() {
-            *kept = read_bound(&self.dir);
-        }
-        kept.clone()
+        // from memory, its absence too (a device not yet signed in read the
+        // disk on every status: 20 to 104 ms on a busy Windows runner)
+        self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| read_bound(&self.dir)).clone()
     }
 
     fn keep_bound(&self, b: &Bound) -> Result<(), String> {
         write_bound(&self.dir, b)?;
-        *self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.clone());
+        *self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(b.clone()));
         Ok(())
     }
 

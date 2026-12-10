@@ -67,7 +67,8 @@ pub struct Device {
     /// passkeys work here (Windows asks a system service), the account this
     /// device is bound to, and that it is set up, once known
     pub(crate) passkey_ok: std::sync::OnceLock<bool>,
-    pub(crate) bound_kept: Mutex<Option<crate::signin::Bound>>,
+    // outer None: account.json not read yet
+    pub(crate) bound_kept: Mutex<Option<Option<crate::signin::Bound>>>,
     pub(crate) set_up_seen: std::sync::atomic::AtomicBool,
     pub(crate) online: crate::online::Online,
     // A pending lock denies new client work and closes IPC immediately.
