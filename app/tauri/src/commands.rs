@@ -488,7 +488,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),
         // a TV on the home network (movies_cast.rs)
-        Some("castFind" | "castStart" | "castControl" | "castStop" | "castState") => device.movies_cast(&app, &action),
+        Some("castFind" | "castStart" | "castAbort" | "castForget" | "castControl" | "castStop" | "castState") => device.movies_cast(&app, &action),
         Some("convertStop") => { device.movie_convert_stop(&action); Ok(serde_json::json!({ "ok": true })) }
         Some("importRun") => {
             device.movies_unlocked()?;

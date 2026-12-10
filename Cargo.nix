@@ -2234,6 +2234,7 @@ rec {
         ];
         features = {
         };
+        resolvedDefaultFeatures = [ "alloc" ];
       };
       "base64 0.21.7" = rec {
         crateName = "base64";
@@ -2614,10 +2615,17 @@ rec {
             name = "hybrid-array";
             packageId = "hybrid-array";
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "zeroize" = [ "dep:zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "block-padding" = rec {
         crateName = "block-padding";
@@ -4732,6 +4740,10 @@ rec {
             target = { target, features }: ("android" == target."os" or null);
           }
           {
+            name = "num-bigint";
+            packageId = "num-bigint 0.5.1";
+          }
+          {
             name = "objc2-app-kit";
             packageId = "objc2-app-kit";
             target = { target, features }: ("macos" == target."os" or null);
@@ -4756,6 +4768,10 @@ rec {
             features = [ "rustls-no-provider" ];
           }
           {
+            name = "ring";
+            packageId = "ring";
+          }
+          {
             name = "rustls";
             packageId = "rustls";
             usesDefaultFeatures = false;
@@ -4767,6 +4783,12 @@ rec {
             usesDefaultFeatures = false;
             target = { target, features }: (("linux" == target."os" or null) || (target."windows" or false) || ("macos" == target."os" or null));
             features = [ "ring" ];
+          }
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
           }
           {
             name = "serde";
@@ -4869,6 +4891,14 @@ rec {
           {
             name = "minisign";
             packageId = "minisign";
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa 0.10.0";
           }
           {
             name = "tauri";
@@ -5628,7 +5658,7 @@ rec {
           }
           {
             name = "rsa";
-            packageId = "rsa";
+            packageId = "rsa 0.9.10";
             usesDefaultFeatures = false;
             features = [ "std" "sha2" ];
           }
@@ -7932,7 +7962,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "limit_128" ];
       };
-      "crypto-bigint" = rec {
+      "crypto-bigint 0.5.5" = rec {
         crateName = "crypto-bigint";
         version = "0.5.5";
         edition = "2021";
@@ -7983,6 +8013,74 @@ rec {
           "zeroize" = [ "dep:zeroize" ];
         };
         resolvedDefaultFeatures = [ "generic-array" "rand_core" "zeroize" ];
+      };
+      "crypto-bigint 0.7.12" = rec {
+        crateName = "crypto-bigint";
+        version = "0.7.12";
+        edition = "2024";
+        sha256 = "1pbxsjyx6qwai9adk81121xv1lyg1l27wh6db5hx5gyx4fvxq3f2";
+        libName = "crypto_bigint";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "cpubits";
+            packageId = "cpubits";
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            optional = true;
+            features = [ "sys_rng" ];
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serdect";
+            packageId = "serdect";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+          }
+        ];
+        features = {
+          "alloc" = [ "serdect?/alloc" ];
+          "default" = [ "rand_core" ];
+          "der" = [ "dep:der" "hybrid-array" ];
+          "getrandom" = [ "dep:getrandom" "rand_core" ];
+          "hybrid-array" = [ "dep:hybrid-array" ];
+          "rand_core" = [ "dep:rand_core" ];
+          "rlp" = [ "dep:rlp" ];
+          "serde" = [ "dep:serdect" ];
+          "subtle" = [ "dep:subtle" "ctutils/subtle" "hybrid-array?/subtle" ];
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "getrandom" "rand_core" "zeroize" ];
       };
       "crypto-common 0.1.7" = rec {
         crateName = "crypto-common";
@@ -8047,6 +8145,46 @@ rec {
           "zeroize" = [ "hybrid-array/zeroize" ];
         };
         resolvedDefaultFeatures = [ "getrandom" "rand_core" ];
+      };
+      "crypto-primes" = rec {
+        crateName = "crypto-primes";
+        version = "0.7.2";
+        edition = "2024";
+        sha256 = "13ygy2rrp7dicc4lmj01744y8hfjhfyr99pa9ymbp7n674daacrn";
+        libName = "crypto_primes";
+        dependencies = [
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            usesDefaultFeatures = false;
+            features = [ "rand_core" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+        ];
+        features = {
+          "default" = [ "alloc" ];
+          "glass_pumpkin" = [ "dep:glass_pumpkin" ];
+          "multicore" = [ "rayon" ];
+          "openssl" = [ "dep:openssl" ];
+          "rayon" = [ "dep:rayon" ];
+          "rug" = [ "dep:rug" ];
+          "tests-all" = [ "tests-openssl" "tests-gmp" "tests-exhaustive" "tests-glass-pumpkin" ];
+          "tests-glass-pumpkin" = [ "glass_pumpkin" ];
+          "tests-gmp" = [ "rug/std" ];
+          "tests-openssl" = [ "openssl" ];
+        };
       };
       "crypto_box" = rec {
         crateName = "crypto_box";
@@ -9154,7 +9292,7 @@ rec {
           "time" = [ "dep:time" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "oid" "pem" "zeroize" ];
+        resolvedDefaultFeatures = [ "alloc" "oid" "pem" "std" "zeroize" ];
       };
       "der-parser" = rec {
         crateName = "der-parser";
@@ -9181,7 +9319,7 @@ rec {
           }
           {
             name = "num-bigint";
-            packageId = "num-bigint";
+            packageId = "num-bigint 0.4.8";
             optional = true;
           }
           {
@@ -9550,6 +9688,12 @@ rec {
             packageId = "ctutils";
             optional = true;
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "blobby" = [ "dep:blobby" ];
@@ -9562,7 +9706,7 @@ rec {
           "rand_core" = [ "common/rand_core" ];
           "zeroize" = [ "dep:zeroize" "block-buffer?/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "block-api" "default" "mac" "oid" "rand_core" ];
+        resolvedDefaultFeatures = [ "alloc" "block-api" "default" "mac" "oid" "rand_core" "zeroize" ];
       };
       "dirs 6.0.0" = rec {
         crateName = "dirs";
@@ -10255,7 +10399,7 @@ rec {
           }
           {
             name = "crypto-bigint";
-            packageId = "crypto-bigint";
+            packageId = "crypto-bigint 0.5.5";
             usesDefaultFeatures = false;
             features = [ "rand_core" "generic-array" "zeroize" ];
           }
@@ -15994,7 +16138,7 @@ rec {
           }
           {
             name = "num-bigint";
-            packageId = "num-bigint";
+            packageId = "num-bigint 0.4.8";
             usesDefaultFeatures = false;
             target = { target, features }: (target."hax" or false);
           }
@@ -16292,6 +16436,7 @@ rec {
         features = {
           "zeroize" = [ "digest/zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "hostname-validator" = rec {
         crateName = "hostname-validator";
@@ -22846,7 +22991,7 @@ rec {
         dependencies = [
           {
             name = "num-bigint";
-            packageId = "num-bigint";
+            packageId = "num-bigint 0.4.8";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -22890,7 +23035,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "num-bigint" "std" ];
       };
-      "num-bigint" = rec {
+      "num-bigint 0.4.8" = rec {
         crateName = "num-bigint";
         version = "0.4.8";
         edition = "2021";
@@ -22918,6 +23063,39 @@ rec {
           "default" = [ "std" ];
           "quickcheck" = [ "dep:quickcheck" ];
           "rand" = [ "dep:rand" ];
+          "serde" = [ "dep:serde" ];
+          "std" = [ "num-integer/std" "num-traits/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "num-bigint 0.5.1" = rec {
+        crateName = "num-bigint";
+        version = "0.5.1";
+        edition = "2021";
+        sha256 = "1h77ycws79m3j1s68jq5pvaiifi9z4b76cjhwqw042m8q05q5rwk";
+        libName = "num_bigint";
+        dependencies = [
+          {
+            name = "num-integer";
+            packageId = "num-integer";
+            usesDefaultFeatures = false;
+            features = [ "i128" ];
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            usesDefaultFeatures = false;
+            features = [ "i128" ];
+          }
+        ];
+        features = {
+          "arbitrary" = [ "dep:arbitrary" ];
+          "default" = [ "std" ];
+          "quickcheck" = [ "dep:quickcheck" ];
+          "rand_0_10" = [ "rand_core_0_10" "dep:rand_0_10" ];
+          "rand_0_9" = [ "rand_core_0_9" "dep:rand_0_9" ];
+          "rand_core_0_10" = [ "dep:rand_core_0_10" ];
+          "rand_core_0_9" = [ "dep:rand_core_0_9" ];
           "serde" = [ "dep:serde" ];
           "std" = [ "num-integer/std" "num-traits/std" ];
         };
@@ -23128,7 +23306,7 @@ rec {
         dependencies = [
           {
             name = "num-bigint";
-            packageId = "num-bigint";
+            packageId = "num-bigint 0.4.8";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -27308,7 +27486,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "futures-io" "std" ];
       };
-      "pkcs1" = rec {
+      "pkcs1 0.7.5" = rec {
         crateName = "pkcs1";
         version = "0.7.5";
         edition = "2021";
@@ -27341,6 +27519,33 @@ rec {
           "zeroize" = [ "der/zeroize" ];
         };
         resolvedDefaultFeatures = [ "alloc" "pkcs8" "std" "zeroize" ];
+      };
+      "pkcs1 0.8.0" = rec {
+        crateName = "pkcs1";
+        version = "0.8.0";
+        edition = "2024";
+        sha256 = "0l7nk76q6vyby76ys9gnfwzd37qmxl6fw2km5g8r7gmd45rxsl32";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            features = [ "oid" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+          }
+        ];
+        features = {
+          "alloc" = [ "der/alloc" "spki/alloc" "zeroize" ];
+          "pem" = [ "alloc" "der/pem" ];
+          "std" = [ "der/std" "alloc" ];
+          "zeroize" = [ "der/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "pem" "std" "zeroize" ];
       };
       "pkcs8 0.10.2" = rec {
         crateName = "pkcs8";
@@ -27407,7 +27612,7 @@ rec {
           "sha1-insecure" = [ "encryption" "pkcs5/sha1-insecure" ];
           "std" = [ "alloc" "der/std" "spki/std" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "pem" ];
+        resolvedDefaultFeatures = [ "alloc" "pem" "std" ];
       };
       "pkg-config" = rec {
         crateName = "pkg-config";
@@ -29580,7 +29785,113 @@ rec {
         ];
 
       };
-      "rsa" = rec {
+      "rsa 0.10.0" = rec {
+        crateName = "rsa";
+        version = "0.10.0";
+        edition = "2024";
+        sha256 = "16anfl7vw0qfjdnjgc1kjfayfzav8hajvmhz06rjishdgvbpzrr3";
+        authors = [
+          "RustCrypto Developers"
+          "dignifiedquire <dignifiedquire@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.10.3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" "alloc" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.2.2";
+            usesDefaultFeatures = false;
+            features = [ "rand_core" ];
+          }
+          {
+            name = "crypto-primes";
+            packageId = "crypto-primes";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "oid" ];
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "pkcs1";
+            packageId = "pkcs1 0.8.0";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" ];
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.11.0";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            usesDefaultFeatures = false;
+            features = [ "oid" "zeroize" ];
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "digest" "rand_core" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "alloc" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "std" "encoding" "getrandom" ];
+          "encoding" = [ "dep:pkcs1" "dep:pkcs8" "dep:spki" ];
+          "getrandom" = [ "crypto-bigint/getrandom" "crypto-common/getrandom" ];
+          "pkcs5" = [ "pkcs8/encryption" ];
+          "serde" = [ "encoding" "dep:serde" "dep:serdect" "crypto-bigint/serde" ];
+          "sha1" = [ "dep:sha1" ];
+          "std" = [ "pkcs1?/std" "pkcs8?/std" ];
+        };
+        resolvedDefaultFeatures = [ "default" "encoding" "getrandom" "std" ];
+      };
+      "rsa 0.9.10" = rec {
         crateName = "rsa";
         version = "0.9.10";
         edition = "2021";
@@ -29621,7 +29932,7 @@ rec {
           }
           {
             name = "pkcs1";
-            packageId = "pkcs1";
+            packageId = "pkcs1 0.7.5";
             usesDefaultFeatures = false;
             features = [ "alloc" "pkcs8" ];
           }
@@ -31719,6 +32030,7 @@ rec {
           "derive" = [ "serde/derive" ];
           "zeroize" = [ "dep:zeroize" ];
         };
+        resolvedDefaultFeatures = [ "alloc" ];
       };
       "serialize-to-javascript" = rec {
         crateName = "serialize-to-javascript";
@@ -31969,7 +32281,7 @@ rec {
           "oid" = [ "digest/oid" ];
           "zeroize" = [ "digest/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "oid" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "oid" "zeroize" ];
       };
       "sharded-slab" = rec {
         crateName = "sharded-slab";
@@ -32070,6 +32382,12 @@ rec {
         ];
         dependencies = [
           {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
             name = "rand_core";
             packageId = "rand_core 0.10.1";
             optional = true;
@@ -32080,7 +32398,7 @@ rec {
           "digest" = [ "dep:digest" ];
           "rand_core" = [ "dep:rand_core" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "rand_core" ];
+        resolvedDefaultFeatures = [ "alloc" "digest" "rand_core" ];
       };
       "simd-adler32" = rec {
         crateName = "simd-adler32";
@@ -32764,7 +33082,7 @@ rec {
           "sha2" = [ "dep:sha2" ];
           "std" = [ "der/std" "alloc" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "pem" ];
+        resolvedDefaultFeatures = [ "alloc" "pem" "std" ];
       };
       "ssh-cipher" = rec {
         crateName = "ssh-cipher";
@@ -32878,7 +33196,7 @@ rec {
           }
           {
             name = "rsa";
-            packageId = "rsa";
+            packageId = "rsa 0.9.10";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "sha2" ];
@@ -36035,7 +36353,7 @@ rec {
           }
           {
             name = "num-bigint";
-            packageId = "num-bigint";
+            packageId = "num-bigint 0.4.8";
           }
           {
             name = "pem";

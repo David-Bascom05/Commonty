@@ -359,8 +359,6 @@ function play(t, v, resume, convert = false, burn = null) {
   // a TV on the home network (movies.md, Casting): the film plays there and
   // this window is its remote, until casting stops and it goes on here
   let cast = null;
-  // the TV button waits for receivers that prove what they are (movies.md, Casting)
-  const CASTING = false;
   const order = (what, at) => ask({ do: "castControl", what, at }).catch(fail);
   const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => {
     if (cast) { cast.paused = !cast.paused; order(cast.paused ? "pause" : "play"); return; }
@@ -379,9 +377,37 @@ function play(t, v, resume, convert = false, burn = null) {
     await ask({ do: "castStop" }).catch(() => {});
     if (playing?.video === video) { video.currentTime = c.at; video.play().catch(() => {}); }
   };
-  const castOn = async (tv) => {
+  // pairing an AirPlay TV, each step the person's: the PIN on that TV's own
+  // screen, typed once, then the key's fingerprint approved before it is kept
+  const abort = (tv, text) => { ask({ do: "castAbort", receiver: tv.id }).catch(() => {}); note.textContent = text; };
+  const askPin = (tv, device) => {
+    const pin = el("input", { type: "text", className: "mv-pin", inputMode: "numeric", maxLength: 4, autocomplete: "off", ariaLabel: `The PIN on ${tv.name}`, placeholder: "PIN" });
+    const pair = () => { if (/^\d{4}$/.test(pin.value)) castOn(tv, { pin: pin.value }); };
+    pin.addEventListener("keydown", (e) => { if (e.key === "Enter") pair(); });
+    note.replaceChildren(el("span", { className: "mv-cast" },
+      el("span", { text: `Type the PIN shown on ${tv.name} (${device}). It must be on that TV's own screen.` }), pin,
+      el("button", { type: "button", className: "mv-btn ghost", text: "Pair", onclick: pair }),
+      el("button", { type: "button", className: "mv-btn ghost", text: "No PIN appeared", onclick: () => abort(tv, `Not paired: ${tv.name} showed no PIN.`) })));
+    pin.focus();
+  };
+  const askApprove = (tv, fingerprint) => note.replaceChildren(el("span", { className: "mv-cast" },
+    el("span", { text: `${tv.name}'s key: ${fingerprint}. Keep it and play there?` }),
+    el("button", { type: "button", className: "mv-btn ghost", text: "Keep", onclick: () => castOn(tv, { approve: true }) }),
+    el("button", { type: "button", className: "mv-btn ghost", text: "Don't keep", onclick: () => abort(tv, `Not paired with ${tv.name}.`) })));
+  // a TV whose key is not the one paired here is told nothing; forgetting it is the person's choice
+  const keyChanged = (tv) => note.replaceChildren(el("span", { className: "mv-cast" },
+    el("span", { text: `${tv.name} is not the TV paired here: its key changed. Nothing was sent.` }),
+    el("button", { type: "button", className: "mv-btn ghost", text: "Forget it", onclick: async () => {
+      try { await ask({ do: "castForget", receiver: tv.id }); } catch (e) { fail(e); return; }
+      note.textContent = `Forgotten. Choose ${tv.name} again to pair it.`;
+    } })));
+  const castOn = async (tv, pairing) => {
     note.textContent = `Starting on ${tv.name}…`;
-    try { await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0 }); } catch (e) { note.textContent = ""; fail(e); return; }
+    let r;
+    try { r = await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0, ...(pairing || {}) }); } catch (e) { note.textContent = ""; fail(e); return; }
+    if (r?.pin) { askPin(tv, r.device); return; }
+    if (r?.fingerprint) { askApprove(tv, r.fingerprint); return; }
+    if (r?.changed) { keyChanged(tv); return; }
     video.pause();
     castBtn.ariaPressed = "true";
     note.textContent = `Playing on ${tv.name}`;
@@ -448,7 +474,7 @@ function play(t, v, resume, convert = false, burn = null) {
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
         time, el("span", { className: "grow" }),
-        subsBtn, sizeBtn, ...(CASTING ? [castBtn] : []),
+        subsBtn, sizeBtn, castBtn,
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Mute", onclick: () => { video.muted = !video.muted; } }, icon("sound")),
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full")))));
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
