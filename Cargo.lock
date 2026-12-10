@@ -1791,10 +1791,15 @@ dependencies = [
 name = "commonty-network"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
+ "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-feed",
  "commonty-games-core",
+ "commonty-storage",
  "commonty-transport",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1805,6 +1810,8 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "smoltcp",
+ "ssh-key",
+ "tempfile",
  "tokio",
 ]
 

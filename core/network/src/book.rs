@@ -30,6 +30,13 @@ pub struct Placement {
     #[serde(default)]
     pub thing: String,
     pub until: u64,
+    /// the controller's count for this thing (owner, name), only ever going
+    /// up: the higher replaces the lower, whatever their `until`
+    #[serde(default)]
+    pub seq: u64,
+    /// a tombstone: the thing runs nowhere now (moved off, shut down)
+    #[serde(default)]
+    pub gone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,10 +60,11 @@ fn key(s: &str) -> Option<Key> {
     Some(k)
 }
 
-/// The hosted thing a placement names, if the controller signed it and it
-/// has not run out.
-pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted> {
-    if s.placement.len() > 1024 {
+/// The placement, if the controller signed it (strictly, by a key of full
+/// order) and it has not run out; a tombstone too.
+pub fn verify(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Placement> {
+    // a small-order key would let a signature nobody made verify
+    if s.placement.len() > 1024 || controller.is_weak() {
         return None;
     }
     let mut sig = [0u8; 64];
@@ -66,6 +74,16 @@ pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted> 
     controller.verify_strict(&m, &Signature::from_bytes(&sig)).ok()?;
     let p: Placement = serde_json::from_str(&s.placement).ok()?;
     if p.until <= now || p.until > now + MOST_PLACEMENT {
+        return None;
+    }
+    Some(p)
+}
+
+/// The hosted thing a placement names, if the controller signed it, it has
+/// not run out, and it is not a tombstone.
+pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted> {
+    let p = verify(controller, s, now)?;
+    if p.gone {
         return None;
     }
     let kind = match p.kind.as_str() {
@@ -121,6 +139,8 @@ mod tests {
             carrier: hex::encode([3; 32]),
             thing: String::new(),
             until: 1000,
+            seq: 1,
+            gone: false,
         };
         let s = sign(&c, &p);
         let h = check(&c.verifying_key(), &s, 999).unwrap();

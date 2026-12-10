@@ -1,0 +1,657 @@
+// The signed records a node keeps, as they reach it over the live change feed
+// (docs/design/compute.md, Networking; feed.md). The feed only carries them:
+// every record is checked here on arrival, by the rules of whoever made it,
+// and a node keeps only what checks and is newer than what it holds. No box
+// or device is taken at its word.
+//
+// - the users log, a page at a time: each page carries on from the log held,
+//   checked as every client checks it (the chain, every signature, every
+//   rule), so it says who is a member or a guest now and who was removed;
+// - an account's chain: its devices, taken only where it replaces the chain
+//   held (storage's own rule), and used only at the root the log holds;
+// - an organisation's access record, a page of signed changes at a time, each
+//   with the users Worker's word on its place, folded as every device does;
+// - the guests ledger, signed whole by the users Worker's names key, a newer
+//   version replacing an older;
+// - the controller's placements (`book::Placement`), a later one for the same
+//   thing replacing an earlier.
+//
+// A record that fails its check is forged; one that adds nothing to what is
+// held is stale. Both are refused, and what is held is unchanged.
+
+use crate::book::{self, Records, Signed};
+use crate::records::{Facts, Key, Org, Server};
+use base64::Engine;
+use commonty_accounts_core::access::{self, Kind as AccessKind};
+use commonty_accounts_core::log;
+use commonty_accounts_core::signin;
+use commonty_accounts_guests::{Grant, Guest, Guests};
+use commonty_accounts_worker::orgs::{Checker, Stored};
+use commonty_accounts_worker::service::{check_more, State};
+use commonty_accounts_worker::wire::Record;
+use commonty_storage::account::Account;
+use commonty_transport::NodeKey;
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, RwLock};
+
+const GUESTS: &[u8] = b"commonty network guests v1\0";
+/// log entries or access changes in one record: a feed frame holds a few
+pub const PAGE: usize = 32;
+/// one record, encoded, at most
+pub const MOST: usize = 48 << 10;
+/// records kept of each kind, at most: far above a fleet's
+const MOST_CHAINS: usize = 100_000;
+const MOST_RECORDS: usize = 10_000;
+const MOST_PLACEMENTS: usize = 100_000;
+
+/// One signed record as it travels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "k", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Rec {
+    Log { from: u64, records: Vec<Record> },
+    /// an account chain, base64 of `Account::encode`
+    Chain { chain: String },
+    /// an access record's changes from `from`; `id` hex
+    Access { id: String, from: u64, changes: Vec<Stored> },
+    /// the ledger's JSON (`Ledger`) and the names key's signature, hex
+    Guests { body: String, sig: String },
+    Placement(Signed),
+}
+
+impl Rec {
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("a record serialises")
+    }
+
+    pub fn decode(b: &[u8]) -> Option<Rec> {
+        if b.len() > MOST {
+            return None;
+        }
+        serde_json::from_slice(b).ok()
+    }
+
+    // the order a batch is taken in: what later ones are checked against first
+    fn rank(&self) -> u8 {
+        match self {
+            Rec::Log { .. } => 0,
+            Rec::Chain { .. } => 1,
+            Rec::Access { .. } => 2,
+            Rec::Guests { .. } => 3,
+            Rec::Placement(_) => 4,
+        }
+    }
+}
+
+/// Why a record was not kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// not a record, or too large
+    Malformed,
+    /// its signature or its chain does not check
+    Forged,
+    /// nothing newer than what is held
+    Stale,
+    /// it needs a record not held yet (the log behind it): sent again later
+    Early,
+}
+
+/// The guests ledger as the names key signs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ledger {
+    pub version: u64,
+    pub guests: Vec<LedgerGuest>,
+    pub grants: Vec<LedgerGrant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerGuest {
+    pub key: String,
+    pub name: String,
+    pub joined: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerGrant {
+    pub guest: String,
+    pub thing: String,
+    pub by: String,
+    pub at: u64,
+}
+
+fn unhex(s: &str) -> Option<Key> {
+    let mut k = [0u8; 32];
+    hex::decode_to_slice(s, &mut k).ok()?;
+    Some(k)
+}
+
+impl Ledger {
+    pub fn of(version: u64, g: &Guests) -> Ledger {
+        Ledger {
+            version,
+            guests: g.guests.iter().map(|x| LedgerGuest { key: hex::encode(x.key), name: x.name.clone(), joined: x.joined }).collect(),
+            grants: g
+                .grants
+                .iter()
+                .map(|x| LedgerGrant { guest: hex::encode(x.guest), thing: x.thing.clone(), by: hex::encode(x.by), at: x.at })
+                .collect(),
+        }
+    }
+
+    fn guests(&self) -> Option<Guests> {
+        Some(Guests {
+            guests: self.guests.iter().map(|x| Some(Guest { key: unhex(&x.key)?, name: x.name.clone(), joined: x.joined })).collect::<Option<_>>()?,
+            grants: self
+                .grants
+                .iter()
+                .map(|x| Some(Grant { guest: unhex(&x.guest)?, thing: x.thing.clone(), by: unhex(&x.by)?, at: x.at }))
+                .collect::<Option<_>>()?,
+            invites: vec![],
+            now: 0,
+        })
+    }
+}
+
+/// The ledger signed with the users Worker's names key.
+pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec {
+    let body = serde_json::to_string(ledger).expect("a ledger serialises");
+    let mut m = GUESTS.to_vec();
+    m.extend_from_slice(body.as_bytes());
+    Rec::Guests { body, sig: hex::encode(names.sign(&m).to_bytes()) }
+}
+
+/// Whose word each record needs: fleet.json's usersOwner and adminKeys (the
+/// log), usersNamesKey (access changes' places, the guests ledger) and
+/// controlKey (placements).
+#[derive(Clone, Debug)]
+pub struct Signers {
+    pub owner: Key,
+    pub admins: Vec<String>,
+    pub names: Key,
+    pub controller: Key,
+}
+
+struct Log {
+    records: Vec<Record>,
+    st: State,
+    head: [u8; 32],
+}
+
+struct Held {
+    log: Log,
+    // by the chain's owner (the account's storage key)
+    chains: BTreeMap<Key, Account>,
+    // by the record's id
+    access: BTreeMap<Key, Checker>,
+    guests: Option<(Ledger, Guests, Rec)>,
+    // by (owner, name): the newest
+    placements: BTreeMap<(String, String), (book::Placement, Signed)>,
+    // by (owner, name): the highest count ever taken, kept after the
+    // placement runs out and on disk, never lowered, so an older placement
+    // said again (after a move or a tombstone ran out) is still stale
+    marks: BTreeMap<(String, String), u64>,
+}
+
+/// What a node keeps: checked records only, on disk beside it.
+pub struct Keeper {
+    signers: Signers,
+    // None for a key that is malformed or weak (small order): nothing it
+    // would sign is taken
+    controller: Option<VerifyingKey>,
+    names: Option<VerifyingKey>,
+    held: RwLock<Held>,
+    file: Option<PathBuf>,
+    saving: Mutex<()>,
+    /// how many times what is held changed
+    pub changes: std::sync::atomic::AtomicU64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct OnDisk {
+    // each record's JSON, as it travels
+    records: Vec<String>,
+    // the placements' high-water marks: "owner/name" -> count
+    #[serde(default)]
+    marks: BTreeMap<String, u64>,
+}
+
+// a signer's key, unless malformed or of small order (`is_weak`): such a key
+// would let signatures nobody made verify
+fn strong(k: &Key) -> Option<VerifyingKey> {
+    VerifyingKey::from_bytes(k).ok().filter(|v| !v.is_weak())
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+impl Keeper {
+    /// Keeps nothing yet; `file` is read (every record checked again) and
+    /// written as records are taken.
+    pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper {
+        Keeper::open(signers, file, now())
+    }
+
+    /// The same, with the records on disk checked at `at`.
+    pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper {
+        let k = Keeper {
+            controller: strong(&signers.controller),
+            names: strong(&signers.names),
+            held: RwLock::new(Held {
+                log: Log { records: vec![], st: State::new(signers.owner), head: [0; 32] },
+                chains: BTreeMap::new(),
+                access: BTreeMap::new(),
+                guests: None,
+                placements: BTreeMap::new(),
+                marks: BTreeMap::new(),
+            }),
+            signers,
+            file: None,
+            saving: Mutex::new(()),
+            changes: Default::default(),
+        };
+        let Some(path) = file else { return k };
+        if let Ok(b) = std::fs::read(&path) {
+            if let Ok(d) = serde_json::from_slice::<OnDisk>(&b) {
+                let recs: Vec<Vec<u8>> = d.records.into_iter().map(String::into_bytes).collect();
+                k.take(&recs, at);
+                // then the marks, which outlive what ran out
+                let mut h = k.held.write().unwrap_or_else(|e| e.into_inner());
+                for (key, seq) in &d.marks {
+                    if let Some((o, n)) = key.split_once('/') {
+                        let m = h.marks.entry((o.to_string(), n.to_string())).or_insert(0);
+                        *m = (*m).max(*seq);
+                    }
+                }
+            }
+        }
+        Keeper { file: Some(path), ..k }
+    }
+
+    fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
+        self.held.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes what came: each record checked, kept when it is newer. Returns
+    /// the ones kept (as they came), and why each other was refused.
+    pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>) {
+        let mut parsed: Vec<(usize, Option<Rec>)> = recs.iter().map(|b| Rec::decode(b)).enumerate().collect();
+        parsed.sort_by_key(|(i, r)| (r.as_ref().map(|r| r.rank()).unwrap_or(9), *i));
+        let mut kept = vec![];
+        let mut refused = vec![];
+        {
+            let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
+            for (i, r) in parsed {
+                let Some(r) = r else {
+                    refused.push(Refused::Malformed);
+                    continue;
+                };
+                match self.one(&mut h, r, now) {
+                    Ok(()) => kept.push(recs[i].clone()),
+                    Err(e) => refused.push(e),
+                }
+            }
+        }
+        if !kept.is_empty() {
+            self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.save();
+        }
+        (kept, refused)
+    }
+
+    fn one(&self, h: &mut Held, r: Rec, now: u64) -> Result<(), Refused> {
+        match r {
+            Rec::Log { from, records } => {
+                if records.is_empty() || records.len() > PAGE {
+                    return Err(Refused::Malformed);
+                }
+                let have = h.log.records.len() as u64;
+                if from > have {
+                    return Err(Refused::Early);
+                }
+                let end = from + records.len() as u64;
+                // what overlaps must be what is held, byte for byte
+                let overlap = (have.min(end) - from) as usize;
+                if records[..overlap] != h.log.records[from as usize..from as usize + overlap] {
+                    return Err(Refused::Forged);
+                }
+                if end <= have {
+                    return Err(Refused::Stale);
+                }
+                let new = &records[overlap..];
+                let mut st = h.log.st.clone();
+                let mut head = h.log.head;
+                check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have, new).map_err(|_| Refused::Forged)?;
+                h.log.records.extend_from_slice(new);
+                h.log.st = st;
+                h.log.head = head;
+                Ok(())
+            }
+            Rec::Chain { chain } => {
+                let b = base64::engine::general_purpose::STANDARD.decode(chain).map_err(|_| Refused::Malformed)?;
+                let a = Account::decode(&b).map_err(|_| Refused::Malformed)?;
+                if !a.valid() {
+                    return Err(Refused::Forged);
+                }
+                // only an account the log holds, at the root it holds
+                let Some(w) = h.log.st.signin.accounts.iter().find(|w| w.storage == a.owner) else {
+                    return Err(Refused::Early);
+                };
+                if a.root() != w.root {
+                    return Err(Refused::Forged);
+                }
+                match h.chains.get(&a.owner) {
+                    Some(held) if !a.replaces_valid(held) => Err(Refused::Stale),
+                    Some(_) => {
+                        h.chains.insert(a.owner, a);
+                        Ok(())
+                    }
+                    None if h.chains.len() >= MOST_CHAINS => Err(Refused::Stale),
+                    None => {
+                        h.chains.insert(a.owner, a);
+                        Ok(())
+                    }
+                }
+            }
+            Rec::Access { id, from, changes } => {
+                let id = unhex(&id).ok_or(Refused::Malformed)?;
+                if changes.is_empty() || changes.len() > PAGE {
+                    return Err(Refused::Malformed);
+                }
+                let names = self.names.ok_or(Refused::Forged)?;
+                let mut c = match h.access.get(&id) {
+                    Some(c) => c.clone(),
+                    None if h.access.len() >= MOST_RECORDS => return Err(Refused::Stale),
+                    None => Checker::new(&self.signers.owner, None, &id).attested_by(Some(names.to_bytes())),
+                };
+                let have = c.changes.len() as u64;
+                if from > have {
+                    return Err(Refused::Early);
+                }
+                let end = from + changes.len() as u64;
+                let overlap = (have.min(end) - from) as usize;
+                let same = changes[..overlap]
+                    .iter()
+                    .zip(&c.changes[from as usize..])
+                    .all(|(a, b)| serde_json::to_value(a).ok() == serde_json::to_value(b).ok());
+                if !same {
+                    return Err(Refused::Forged);
+                }
+                if end <= have {
+                    return Err(Refused::Stale);
+                }
+                for s in &changes[overlap..] {
+                    if s.names_at > h.log.records.len() as u64 {
+                        return Err(Refused::Early);
+                    }
+                    c.feed(&h.log.records, s, now).map_err(|_| Refused::Forged)?;
+                }
+                h.access.insert(id, c);
+                Ok(())
+            }
+            Rec::Guests { body, sig } => {
+                let names = self.names.ok_or(Refused::Forged)?;
+                let mut s = [0u8; 64];
+                hex::decode_to_slice(&sig, &mut s).map_err(|_| Refused::Malformed)?;
+                let mut m = GUESTS.to_vec();
+                m.extend_from_slice(body.as_bytes());
+                names.verify_strict(&m, &Signature::from_bytes(&s)).map_err(|_| Refused::Forged)?;
+                let ledger: Ledger = serde_json::from_str(&body).map_err(|_| Refused::Malformed)?;
+                let g = ledger.guests().ok_or(Refused::Malformed)?;
+                if h.guests.as_ref().is_some_and(|(l, _, _)| l.version >= ledger.version) {
+                    return Err(Refused::Stale);
+                }
+                h.guests = Some((ledger, g, Rec::Guests { body, sig }));
+                Ok(())
+            }
+            Rec::Placement(s) => {
+                // the controller's, and not run out
+                let controller = self.controller.as_ref().ok_or(Refused::Forged)?;
+                let p = book::verify(controller, &s, now).ok_or(Refused::Forged)?;
+                let k = (p.owner.clone(), p.name.clone());
+                // the controller's count orders them: a move or a tombstone
+                // replaces what came before, however long that was to last
+                if h.marks.get(&k).is_some_and(|m| *m >= p.seq) {
+                    return Err(Refused::Stale);
+                }
+                if !h.marks.contains_key(&k) && h.marks.len() >= MOST_PLACEMENTS {
+                    return Err(Refused::Stale);
+                }
+                h.marks.insert(k.clone(), p.seq);
+                h.placements.insert(k, (p, s));
+                Ok(())
+            }
+        }
+    }
+
+    fn save(&self) {
+        let Some(path) = &self.file else { return };
+        let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let marks = self.held().marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect();
+        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks };
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, serde_json::to_vec(&d).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+
+    /// Everything held, as records again: what a box sends another box, in
+    /// the order a keeper takes them.
+    pub fn all(&self) -> Vec<Vec<u8>> {
+        let h = self.held();
+        let mut out = log_pages(&h.log.records);
+        out.extend(h.chains.values().map(chain_rec));
+        for (id, c) in &h.access {
+            out.extend(access_pages(id, &c.changes));
+        }
+        if let Some((_, _, r)) = &h.guests {
+            out.push(r.encode());
+        }
+        out.extend(h.placements.values().map(|(_, s)| Rec::Placement(s.clone()).encode()));
+        out
+    }
+
+    /// The accounts whose newest chain (at the log's root) lists this device.
+    pub fn accounts_of(&self, device: &Key) -> Vec<Key> {
+        let h = self.held();
+        h.log
+            .st
+            .signin
+            .accounts
+            .iter()
+            .filter(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()))
+            .map(|w| w.account)
+            .filter(|k| live(&h.log.st.names, k))
+            .collect()
+    }
+
+    /// What one device may be sent: nothing unless a live member's or
+    /// guest's newest chain lists it; then the log (every member reads it), and of
+    /// the rest only what makes up the networks its account is on: the chains
+    /// of the people on them, the placements of what runs on them, the access
+    /// records of the organisations it belongs to, and the guests ledger when
+    /// it is on a game server's network.
+    pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>> {
+        let accounts = self.accounts_of(device);
+        let nets = crate::records::networks(&self.facts(now));
+        let me = NodeKey(*device);
+        let mine: Vec<&crate::rules::Network> = nets.iter().filter(|n| n.carries(&me)).collect();
+        if accounts.is_empty() {
+            return vec![];
+        }
+        let h = self.held();
+        let mut out = log_pages(&h.log.records);
+        let carriers: std::collections::HashSet<NodeKey> = mine.iter().flat_map(|n| n.nodes.iter().map(|x| x.carrier)).collect();
+        for (storage, a) in &h.chains {
+            let ours = h.log.st.signin.accounts.iter().any(|w| &w.storage == storage && accounts.contains(&w.account));
+            if ours || a.devices().iter().any(|d| carriers.contains(&NodeKey(d.sign))) {
+                out.push(chain_rec(a));
+            }
+        }
+        for (id, c) in &h.access {
+            if c.chain().is_ok_and(|ch| accounts.iter().any(|k| access::belongs(&ch.access, k))) {
+                out.extend(access_pages(id, &c.changes));
+            }
+        }
+        let game = mine.iter().any(|n| n.kind == crate::rules::Kind::Game);
+        let guest = accounts.iter().any(|k| log::account_of(&h.log.st.names.accounts, k).is_some_and(|i| log::is_guest_account(&h.log.st.names.accounts[i])));
+        if let (true, Some((_, _, r))) = (game || guest, &h.guests) {
+            out.push(r.encode());
+        }
+        for (p, s) in h.placements.values() {
+            let on = mine.iter().any(|n| n.nodes.iter().any(|x| x.hosted && x.name == p.name && hex::encode(x.carrier.0) == p.carrier));
+            if on {
+                out.push(Rec::Placement(s.clone()).encode());
+            }
+        }
+        out
+    }
+
+    /// The facts the networks come from, as held now.
+    pub fn facts(&self, now: u64) -> Facts {
+        let placements: Vec<Signed> = self.held().placements.values().map(|(_, s)| s.clone()).collect();
+        match &self.controller {
+            Some(c) => book::facts(self, c, &placements, now),
+            None => book::facts(self, &strong(&ed25519_dalek::SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes()).expect("a strong key"), &[], now),
+        }
+    }
+
+    pub fn networks(&self, now: u64) -> Vec<crate::rules::Network> {
+        crate::records::networks(&self.facts(now))
+    }
+
+    /// How long the log held is, and how many records of each other kind.
+    pub fn counts(&self) -> (usize, usize, usize, bool, usize) {
+        let h = self.held();
+        (h.log.records.len(), h.chains.len(), h.access.len(), h.guests.is_some(), h.placements.len())
+    }
+
+    /// The log held, for a node that checks it elsewhere too.
+    pub fn log(&self) -> Vec<Record> {
+        self.held().log.records.clone()
+    }
+}
+
+// a person or a guest the log holds now: not removed, not an organisation
+fn live(names: &log::Names, k: &Key) -> bool {
+    !log::is_removed(names, k) && log::account_of(&names.accounts, k).is_some_and(|i| log::is_person(&names.accounts[i]) || log::is_guest_account(&names.accounts[i]))
+}
+
+fn chain_rec(a: &Account) -> Vec<u8> {
+    Rec::Chain { chain: base64::engine::general_purpose::STANDARD.encode(a.encode()) }.encode()
+}
+
+/// The users log as records, a page each.
+pub fn log_pages(records: &[Record]) -> Vec<Vec<u8>> {
+    records
+        .chunks(PAGE)
+        .enumerate()
+        .map(|(i, c)| Rec::Log { from: (i * PAGE) as u64, records: c.to_vec() }.encode())
+        .collect()
+}
+
+/// An access record's changes as records, a page each.
+pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>> {
+    changes
+        .chunks(PAGE)
+        .enumerate()
+        .map(|(i, c)| Rec::Access { id: hex::encode(id), from: (i * PAGE) as u64, changes: c.to_vec() }.encode())
+        .collect()
+}
+
+/// An account chain as a record.
+pub fn chain_record(a: &Account) -> Vec<u8> {
+    chain_rec(a)
+}
+
+impl Records for Keeper {
+    fn people(&self) -> Vec<(Key, String, bool)> {
+        let h = self.held();
+        let names = &h.log.st.names;
+        names
+            .accounts
+            .iter()
+            .filter(|a| !log::is_removed(names, &a.key))
+            .filter_map(|a| {
+                let name = String::from_utf8_lossy(a.name.bytes()).into_owned();
+                if log::is_person(a) {
+                    Some((a.key, name, false))
+                } else if log::is_guest_account(a) {
+                    Some((a.key, name, true))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn devices(&self, account: &Key) -> Vec<(String, NodeKey)> {
+        let h = self.held();
+        let Some(i) = signin::find(&h.log.st.signin, account) else { return vec![] };
+        let w = &h.log.st.signin.accounts[i];
+        match h.chains.get(&w.storage) {
+            Some(a) if a.root() == w.root => a.devices().iter().map(|d| (d.name.clone(), NodeKey(d.sign))).collect(),
+            _ => vec![],
+        }
+    }
+
+    fn orgs(&self) -> Vec<Org> {
+        let h = self.held();
+        h.access
+            .values()
+            .filter_map(|c| c.chain().ok())
+            .filter(|ch| ch.create.kind != AccessKind::Personal)
+            .filter_map(|ch| {
+                let i = log::account_of(&h.log.st.names.accounts, &ch.create.whose)?;
+                let a = &h.log.st.names.accounts[i];
+                if log::is_removed(&h.log.st.names, &a.key) {
+                    return None;
+                }
+                Some(Org { key: ch.create.whose, name: String::from_utf8_lossy(a.name.bytes()).into_owned(), access: ch.access })
+            })
+            .collect()
+    }
+
+    fn servers(&self) -> Vec<Server> {
+        vec![]
+    }
+
+    fn guests(&self) -> Guests {
+        self.held().guests.as_ref().map(|(_, g, _)| g.clone()).unwrap_or_default()
+    }
+}
+
+/// The feed carries a keeper's records: a box's hub hands it what comes, and
+/// asks it what each device may have.
+impl commonty_feed::hub::Carry for Keeper {
+    fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        Keeper::take(self, &recs, now()).0
+    }
+
+    fn all(&self) -> Vec<Vec<u8>> {
+        Keeper::all(self)
+    }
+
+    fn for_device(&self, device: &Key) -> Vec<Vec<u8>> {
+        Keeper::for_device(self, device, now())
+    }
+
+    // who may have what moves with the log
+    fn epoch(&self) -> u64 {
+        self.counts().0 as u64
+    }
+
+    // an account chain stored on this box (`o/<owner>/account`)
+    fn stored(&self, name: &str, body: &[u8]) -> Vec<Vec<u8>> {
+        let chain = name.strip_prefix("o/").and_then(|r| r.strip_suffix("/account")).is_some_and(|o| o.len() == 64 && unhex(o).is_some());
+        match Account::decode(body) {
+            Ok(a) if chain => vec![chain_rec(&a)],
+            _ => vec![],
+        }
+    }
+}

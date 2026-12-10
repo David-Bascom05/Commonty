@@ -1939,7 +1939,7 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     // the next change or refusal, past connections
     let next = |rx: &mpsc::Receiver<Event>, within: Duration| loop {
         match rx.recv_timeout(within) {
-            Ok(Event::Connected(_)) | Ok(Event::Lost) => continue,
+            Ok(Event::Connected(_)) | Ok(Event::Lost) | Ok(Event::Records(_)) => continue,
             Ok(e) => return Some(e),
             Err(_) => return None,
         }

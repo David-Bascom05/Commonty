@@ -504,6 +504,26 @@ Built:
   across homes, a laptop through its TUN and a tablet through the app's
   stack, a guest held to its server, a stranger refused, a removed member
   cut off.
+- The records' delivery (`core/network`, kept): the signed records reach
+  boxes and devices over the live change feed (feed.md, a `Records` frame
+  either way), and the feed only carries them. Each is checked on arrival
+  by its own signer's rules and kept only when newer: the users log a page
+  at a time (`check_more` on from the log held), account chains
+  (`replaces_valid`, at the root the log holds), organisations' access
+  records a page of changes at a time (folded with the names key's word on
+  each place), the guests ledger signed whole by the names key (a higher
+  version replaces it), and the controller's placements (its signed `seq` orders them,
+  kept as a high-water mark on disk after one runs out, and a `gone`
+  tombstone, said for at least two days, ends one). Malformed or small-order signer keys sign nothing;
+  signatures are checked strictly. A box keeps everything and passes what it
+  kept to the other boxes; a device is sent the log and only what makes up
+  its own networks. Kept on disk and checked again when read. Tests
+  (`tests/kept.rs`, a real users log, chains and access record): forged and
+  stale records refused with nothing changed, a removed member and a revoked
+  device off every network at once, records device to box to box to device
+  over the feed. Proved in Lean (`proofs/model/Network/Delivery.lean`): a
+  forged or stale record changes nothing; whatever arrives, from whoever,
+  everything held checks; what is held for a subject only gets newer.
 
 Not yet: running VMs on boxes (the service, the firewall loaded, the disk
 chunks into storage, SSH over iroh, the console and forwarding), the

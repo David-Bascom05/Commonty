@@ -9,6 +9,7 @@
 pub mod addr;
 pub mod book;
 pub mod dns;
+pub mod kept;
 pub mod packet;
 pub mod records;
 pub mod router;

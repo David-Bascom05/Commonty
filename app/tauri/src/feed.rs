@@ -259,7 +259,7 @@ impl Feed {
                     refused.lock().unwrap_or_else(|e| e.into_inner()).insert(prefix);
                     return;
                 }
-                Event::Connected(_) | Event::Lost => return,
+                Event::Connected(_) | Event::Lost | Event::Records(_) => return,
             }
             cv.notify_all();
         });

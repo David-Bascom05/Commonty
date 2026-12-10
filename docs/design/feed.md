@@ -85,6 +85,13 @@ grants anything new.
 - Other programs on a box (mail, git, CI, the control agent) tell the
   storage box of their changes on a local socket (`/run/commonty-feed/
   sock`, owner-only). The storage box's own puts go straight to the feed.
+- Signed records ride the same connections (compute.md, Networking): a
+  `Records` frame goes device to box, box to device and box to box, and a
+  datagram on the local socket that starts with `{` is one record. The feed
+  never looks inside one; the box's `Carry` (the private networks' keeper)
+  checks each, keeps the newer ones, passes them to every linked box, and
+  tells each follower only what it may have. A box with records links to
+  the other boxes even with no follower.
 
 ## Away and push
 
