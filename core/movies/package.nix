@@ -3,6 +3,8 @@
   pkgs,
   # the check runs every test of the crate; the package alone skips them
   runTests ? false,
+  # the converter service a box runs (os/services/movies)
+  converter ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -38,5 +40,12 @@ if runTests then
           (rust.tested m).test;
     }) members
   )
+else if converter then
+  members.commonty-movies-convert.build
+  // {
+    meta = (members.commonty-movies-convert.build.meta or { }) // {
+      mainProgram = "commonty-movies-convert";
+    };
+  }
 else
   members.commonty-movies-core.build

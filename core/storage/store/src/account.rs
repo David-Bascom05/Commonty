@@ -872,7 +872,7 @@ mod tests {
         let mut long = l.clone();
         long.devices[0].name.push('x');
         assert!(get_link(&link_bytes(&long)).is_err());
-        assert!(MOST_ACCOUNT_BYTES + 4096 < 30 << 20, "a whole account fits a box's frame");
+        const { assert!(MOST_ACCOUNT_BYTES + 4096 < 30 << 20, "a whole account fits a box's frame") };
     }
 
     #[test]

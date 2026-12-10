@@ -66,6 +66,7 @@ fn plans_for_link_and_hardware() {
     assert!(s.ends_with("pipe:1"));
     let v = args(url, "mp4", Encoder::Vaapi, Target::COPY, 0.0, Some(1), Some(0)).unwrap().join(" ");
     assert!(v.contains("-vaapi_device") && v.contains("h264_vaapi") && v.contains("overlay") && v.contains("0:a:1?") && !v.contains("-ss"));
+    assert!(v.contains("overlay,scale=-2:'min(1080,ih)',format=nv12,hwupload[v] -map [v]") && !v.contains("-map 0:v:0"), "{v}");
 }
 
 // the real thing, where ffmpeg is on the path: a sample made, converted,
@@ -203,4 +204,251 @@ fn a_process_session_refuses_other_processes() {
     let mut out = Vec::new();
     c.read_to_end(&mut out).unwrap();
     assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 206"));
+}
+
+#[test]
+fn an_order_round_trips_and_refuses_damage() {
+    use commonty_movies_convert::order::Order;
+    let o = Order { to: [1; 32], owner: [2; 32], device: [3; 32], at: 1_700_000_000, nonce: [4; 16], container: "mkv".into(),
+        from_ms: 61_500, height: 720, kbps: 2500, copy: 3, burn: 2, skip: 64, total: 1 << 30, file: vec![9; 1000] };
+    let wire = o.encode(&[7; 64]);
+    let (back, sig) = Order::decode(&wire).unwrap();
+    assert_eq!((back, sig), (o.clone(), [7; 64]));
+    // every cut and every extra byte refused, never a panic
+    for n in 0..wire.len() { assert!(Order::decode(&wire[..n]).is_err(), "cut at {n}"); }
+    assert!(Order::decode(&[wire.clone(), vec![0]].concat()).is_err());
+    // what is signed names every field
+    let mut other = o.clone();
+    other.from_ms += 1;
+    assert_ne!(other.signed_bytes(), o.signed_bytes());
+    let mut other = o.clone();
+    other.file[999] = 0;
+    assert_ne!(other.signed_bytes(), o.signed_bytes());
+    let wild = Order { height: 99_999, kbps: 1, ..o };
+    assert_eq!((wild.target().height, wild.target().kbps), (1080, 300));
+}
+
+#[test]
+fn frames_are_bounded() {
+    use commonty_movies_convert::order::{read_frame, write_frame, Kind, MOST_FRAME};
+    let mut b = Vec::new();
+    write_frame(&mut b, Kind::Piece, b"abc").unwrap();
+    write_frame(&mut b, Kind::End, b"").unwrap();
+    let mut r = std::io::Cursor::new(b.clone());
+    assert_eq!(read_frame(&mut r).unwrap(), Some((Kind::Piece, b"abc".to_vec())));
+    assert_eq!(read_frame(&mut r).unwrap(), Some((Kind::End, vec![])));
+    assert_eq!(read_frame(&mut r).unwrap(), None);
+    assert!(read_frame(&mut std::io::Cursor::new(&b[..6])).is_err(), "cut short");
+    let mut huge = vec![Kind::Piece as u8];
+    huge.extend_from_slice(&((MOST_FRAME + 1) as u32).to_be_bytes());
+    assert!(read_frame(&mut std::io::Cursor::new(huge)).is_err(), "never sized past the bound");
+    assert!(read_frame(&mut std::io::Cursor::new(vec![99, 0, 0, 0, 0])).is_err(), "not a kind");
+    assert!(write_frame(&mut Vec::new(), Kind::Piece, &vec![0; MOST_FRAME + 1]).is_err());
+}
+
+// the converter service as the piece server drives it: Start, ranges
+// answered from the bytes, pieces back, End; and a piece server that goes
+// away stops ffmpeg
+#[cfg(unix)]
+#[test]
+fn the_service_converts_what_it_is_given_by_range() {
+    use commonty_movies_convert::order::{self, read_frame, write_frame, Kind, Start};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-daemon-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "mpeg2video", "-c:a", "ac3", "-shortest"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    let (box_side, service) = std::os::unix::net::UnixStream::pair().unwrap();
+    let t = std::thread::spawn(move || commonty_movies_convert::daemon::serve_one(service, "ffmpeg", Encoder::Software, None));
+    let mut w = box_side.try_clone().unwrap();
+    let mut r = std::io::BufReader::new(box_side);
+    write_frame(&mut w, Kind::Start, &Start { container: "mkv".into(), from_ms: 0, height: 480, kbps: 800, total: bytes.len() as u64, copy: 0, burn: 255 }.encode()).unwrap();
+    let (mut pieces, mut asked, mut ended) = (0, 0, false);
+    while let Some((k, b)) = read_frame(&mut r).unwrap() {
+        match k {
+            Kind::Range => {
+                let (id, at, len) = order::parse_range(&b).unwrap();
+                assert!(len <= order::MOST_RANGE && at < bytes.len() as u64);
+                asked += 1;
+                let end = (at + len).min(bytes.len() as u64) as usize;
+                write_frame(&mut w, Kind::Bytes, &order::with_id(id, &bytes[at as usize..end])).unwrap();
+            }
+            Kind::Piece => pieces += 1,
+            Kind::End => { ended = true; break; }
+            k => panic!("{k:?}: {}", String::from_utf8_lossy(&b)),
+        }
+    }
+    assert!(ended && asked > 0 && pieces >= 3, "asked {asked}, pieces {pieces}");
+    t.join().unwrap().unwrap();
+    // a refused range ends it with Fail, not a hang
+    let (box_side, service) = std::os::unix::net::UnixStream::pair().unwrap();
+    let t = std::thread::spawn(move || commonty_movies_convert::daemon::serve_one(service, "ffmpeg", Encoder::Software, None));
+    let mut w = box_side.try_clone().unwrap();
+    let mut r = std::io::BufReader::new(box_side);
+    write_frame(&mut w, Kind::Start, &Start { container: "mkv".into(), from_ms: 0, height: 480, kbps: 800, total: 1 << 20, copy: 0, burn: 255 }.encode()).unwrap();
+    let mut last = None;
+    while let Some((k, b)) = read_frame(&mut r).unwrap() {
+        match k {
+            Kind::Range => { let (id, ..) = order::parse_range(&b).unwrap(); write_frame(&mut w, Kind::RangeFailed, &order::with_id(id, b"gone")).unwrap(); }
+            Kind::End | Kind::Fail => { last = Some(k); break; }
+            _ => {}
+        }
+    }
+    assert_eq!(last, Some(Kind::Fail));
+    assert!(t.join().unwrap().is_err());
+    // no Start: refused
+    let (box_side, service) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(box_side);
+    assert!(commonty_movies_convert::daemon::serve_one(service, "ffmpeg", Encoder::Software, None).is_err());
+}
+
+// what import reads of files ffmpeg wrote: the length and every track's
+// codec as MediaSource names it
+#[test]
+fn import_reads_what_real_files_hold() {
+    use commonty_movies_core::probe::{mime, probe};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, extra) in [("a.mp4", vec!["-movflags", "+faststart"]), ("b.mp4", vec![]), ("c.mkv", vec!["-metadata:s:a:0", "language=fre"]), ("d.webm", vec![])] {
+        let out = dir.join(name);
+        let webm = name.ends_with("webm");
+        let (v, a) = if webm { ("libvpx-vp9", "libopus") } else { ("libx264", "aac") };
+        let mut args = vec!["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", v, "-c:a", a, "-shortest"];
+        if !webm { args.extend(["-pix_fmt", "yuv420p", "-profile:v", "high"]); }
+        args.extend(extra.iter().copied());
+        let made = std::process::Command::new("ffmpeg").args(&args).arg(&out).status();
+        if !made.is_ok_and(|s| s.success()) { eprintln!("{name}: this ffmpeg cannot make it: skipped"); continue; }
+        let bytes = std::fs::read(&out).unwrap();
+        let p = probe(name.rsplit('.').next().unwrap(), &bytes).unwrap_or_else(|| panic!("{name} not read"));
+        assert!((2900..=3200).contains(&p.duration_ms), "{name}: {}", p.duration_ms);
+        let video = p.tracks.iter().find(|t| t.kind == "video").unwrap();
+        assert_eq!((video.width, video.height), (320, 240), "{name}");
+        let audio = p.tracks.iter().find(|t| t.kind == "audio").unwrap();
+        if webm {
+            assert!(video.codec.starts_with("vp09") && audio.codec == "opus", "{name}: {:?}", p.tracks);
+        } else {
+            assert!(video.codec.starts_with("avc1.64"), "{name}: {}", video.codec);
+            assert_eq!(audio.codec, "mp4a.40.2", "{name}");
+            assert!(mime(&p.tracks, false).is_some());
+        }
+        if name == "c.mkv" { assert_eq!(audio.language, "fre"); }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// each box conversion has a user id no other running one has, given back
+// when it ends; a session held to a user id answers no other's socket
+#[test]
+fn conversions_get_user_ids_of_their_own() {
+    use commonty_movies_convert::sandbox::Uids;
+    let pool = Arc::new(Uids::parse("61500-61502").unwrap());
+    let (a, b, c) = (pool.take().unwrap(), pool.take().unwrap(), pool.take().unwrap());
+    let mut ids = vec![a.id, b.id, c.id];
+    ids.dedup();
+    assert_eq!(ids, [61500, 61501, 61502]);
+    assert!(pool.take().is_none(), "never shared");
+    drop(b);
+    assert_eq!(pool.take().unwrap().id, 61501);
+    for bad in ["0-10", "5", "61510-61500", "a-b"] { assert!(Uids::parse(bad).is_none(), "{bad}"); }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_uid_session_answers_only_that_uid() {
+    let me = unsafe { libc::getuid() };
+    for (uid, answered) in [(me, true), (me + 1, false)] {
+        let s = start("127.0.0.1".parse().unwrap(), 10, "video/mp4", Arc::new(|_, _| Ok(vec![1; 10])), Peer::Uid(uid)).unwrap();
+        let addr = s.url.trim_start_matches("http://").split('/').next().unwrap().to_string();
+        let mut c = std::net::TcpStream::connect(&addr).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let path = &s.url[s.url.find(&addr).unwrap() + addr.len()..];
+        write!(c, "GET {path} HTTP/1.1\r\nRange: bytes=0-9\r\nConnection: close\r\n\r\n").unwrap();
+        let mut got = Vec::new();
+        let _ = c.read_to_end(&mut got);
+        assert_eq!(got.starts_with(b"HTTP/1.1 206"), answered, "uid {uid}");
+    }
+}
+
+// what a box conversion's ffmpeg is held to, where this test may change ids
+// (as root, as in the box's VM tests): another conversion's user id, so not
+// its process, files or memory; no groups; no privilege back
+#[cfg(target_os = "linux")]
+#[test]
+fn a_box_conversion_runs_as_its_own_user() {
+    if unsafe { libc::geteuid() } != 0 { eprintln!("not root here: skipped"); return; }
+    let out = commonty_movies_convert::sandbox::as_user("/bin/sh", &["-c".into(), "id -u; id -G; cat /proc/1/environ >/dev/null 2>&1 && echo read || echo refused".into()], 61555, 61555)
+        .output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["61555", "61555", "refused"], "{text}");
+}
+
+// a Matroska file the window plays is rewrapped, not encoded again: the
+// H.264 and AAC come out as they went in, in fragmented MP4, from a point
+// in the film; the sound alone made AAC when only it is not played
+#[test]
+fn a_matroska_file_is_rewrapped_as_it_is() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-copy-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:v", "libx264", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    for (copy, sound) in [(Copy { video: true, audio: true, hevc: false }, &b"ac-3"[..]), (Copy { video: true, audio: false, hevc: false }, &b"mp4a"[..])] {
+        let total = bytes.len() as u64;
+        let b2 = bytes.clone();
+        let pid = Arc::new(OnceLock::new());
+        let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+            Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+        let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, 4.0, None, None, copy).unwrap();
+        assert!(a.windows(2).any(|w| w == ["-c:v", "copy"]) && !a.iter().any(|x| x == "libx264"));
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        pid.set(child.id()).unwrap();
+        let mut seg = Segments::new(child.stdout.take().unwrap());
+        let Some(Piece::Init(init)) = seg.next_piece().unwrap() else { panic!("init first") };
+        assert!(init.windows(4).any(|w| w == b"avcC"), "the H.264 as it was");
+        assert!(init.windows(4).any(|w| w == sound), "{:?}", String::from_utf8_lossy(sound));
+        let mut media = 0;
+        while let Some(p) = seg.next_piece().unwrap() { assert!(matches!(p, Piece::Media(_))); media += 1; }
+        assert!(child.wait().unwrap().success());
+        // from the keyframe at four seconds: two GOPs of two seconds
+        assert!((1..=4).contains(&media), "{media}");
+    }
+    assert_eq!(Copy::from_byte(Copy { video: true, audio: true, hevc: true }.byte()), Copy { video: true, audio: true, hevc: true });
+    assert_eq!(Copy::from_byte(6), Copy::default(), "nothing copied without the video");
+}
+
+// the text tracks of a Matroska file ffmpeg wrote (SRT and ASS), read from
+// its clusters as cues
+#[test]
+fn import_reads_a_matroska_files_text_tracks() {
+    use commonty_movies_core::subtitles::{mkv_text, vtt};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-subs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let srt = dir.join("a.srt");
+    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,500\nFirst line\n\n2\n00:00:04,000 --> 00:00:05,000\n<i>Second</i>\n").unwrap();
+    let out = dir.join("a.mkv");
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=10:duration=6"])
+        .arg("-i").arg(&srt).arg("-i").arg(&srt)
+        .args(["-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "mpeg2video", "-c:s:0", "srt", "-c:s:1", "ass", "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fre"])
+        .arg(&out).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&out).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let tracks = mkv_text(&bytes);
+    assert_eq!(tracks.len(), 2, "{tracks:?}");
+    for (t, lang) in tracks.iter().zip(["eng", "fre"]) {
+        assert_eq!(t.language, lang);
+        let texts: Vec<(u64, &str)> = t.cues.iter().map(|c| (c.start_ms, c.text.trim())).collect();
+        assert_eq!(texts, [(1000, "First line"), (4000, "Second")], "{}", t.codec);
+        assert_eq!(t.cues[0].end_ms, 2500);
+        assert!(vtt(&t.cues).contains("00:00:01.000 --> 00:00:02.500\nFirst line"));
+    }
 }

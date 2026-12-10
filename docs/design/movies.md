@@ -440,6 +440,69 @@ Built:
   `TMDB_TOKEN`), kept sealed on the device; the library, the
   ribbon, the player and Import as drawn on the canvas; the Movies tile on
   Home and in Settings, Apps; the walk's steps with the timing targets.
+- Converting on the person's own boxes (2026-12-10): the device places
+  the conversion by `placement::choose` among the account's own boxes
+  (Settings, Hardware), dials one on `commonty/movies-convert/1` and sends
+  an order signed by its device key naming the box, the storage owner, a
+  time within five minutes, a nonce and the stored file's chunks with
+  their own keys (`Client::keyed_file`: no hash, so nothing is read to
+  make it; no generation key is ever handed out). The box
+  (`core/storage/net/src/convert.rs`) takes it only from a device of that
+  owner, once, at most three at once and two per owner; it reads the
+  sealed bytes from the owner's stripes as repair does (held to the
+  owner's signed stripes, then to each chunk key's tag:
+  `RefReader::range_keyed`) and hands them by range over a unix socket to
+  the converter service (`commonty-movies-convert`, `os/services/movies`):
+  its own user, no key, no storage, a read-only system, no home, loopback
+  only, a memory and processor cap, no new privileges; each conversion's
+  ffmpeg runs as a user id of its own (`commonty.movies.uids`, no groups,
+  no way back to privilege), and its session answers only sockets of that
+  id, so one owner's hostile file cannot reach another's conversion. The
+  box takes at most eight orders being read at once (two per connection)
+  and checks an order's head (this box, the connection's own device, a
+  device of the owner named) before it reads the rest. The device asks the
+  storage Worker which boxes are the account's right before it signs an
+  order: a box removed meanwhile gets none. Pieces come back on
+  the stream; the device appends them as its own. A box that refuses or
+  sends nothing in four seconds is passed over for the next, then this
+  computer. Nothing is written to the box's disk.
+- A still from a film's own frames at import, on a computer with ffmpeg
+  (a tenth of the way in, not past five minutes), for a title with no
+  picture; elsewhere a frame a minute into its first playing, as before.
+- Track details at import (`core/movies/core/src/probe.rs`): the length
+  and each track's kind, codec as MediaSource names it (avc1, hvc1, av01,
+  vp09, mp4a.40.x, ac-3, ec-3, opus, …), language and picture size, read
+  from an MP4's moov wherever it sits or a Matroska file's head up to its
+  first cluster, never the film; every size checked, no panic on any
+  bytes (property tests), and checked against ffmpeg's own files. Videos
+  added before are read from storage by range at the next refresh. The
+  window gets each video's length (the converted bar's length) and its
+  MediaSource type.
+- Rewrapping without re-encoding (2026-12-10): a file that is not MP4
+  whose codecs the window plays (its MediaSource type from the import's
+  reading) goes the converter's way with ffmpeg copying it (`plan::Copy`):
+  the picture and sound as they are into fragmented MP4 at the file's own
+  times, or the picture as it is with the sound made AAC when only the
+  sound is not played. On this computer or one of the person's boxes,
+  whichever converts; a few percent of one core.
+- Subtitles (`core/movies/core/src/subtitles.rs`): sidecar SRT and
+  WebVTT files beside a video and a Matroska file's text tracks (SRT,
+  ASS/SSA with their styling dropped, WebVTT; read from its clusters,
+  never the picture or the sound) made WebVTT at import and kept as their
+  own objects (`movies/s/<video>/<n>`), gone with the video. The player's
+  CC button goes through them; picture tracks (PGS, VobSub, DVB) are
+  burned in by a converter (`plan::args` `burn`, on a box or here). The
+  language and size chosen are the person's (`movies/prefs` in their own
+  storage, every device), and a video in that language opens with it.
+- Downloads (`core/movies/store`, `movies_download`): Download in the
+  ribbon (a film, or the season shown) keeps the video on this device in
+  4 MiB parts sealed under its own cache key, the phone-friendly copy on a
+  phone when there is one; the player reads those parts first, with no
+  storage at all. Within a quarter of the free space; the oldest watched
+  downloads make room, never one not watched. A Downloads dialog lists
+  them, removes one, and sets auto-remove (a download watched to the end
+  goes, and the show's next episodes, up to a number set, come down).
+  They go with the device's sealed cache when it is locked out.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
   file the window cannot play (MKV, an old codec) is converted by ffmpeg,
   contained as above, reading the file by ranges from a session on
@@ -452,13 +515,16 @@ Not yet:
 - Shared libraries (an organisation's Movies thing): the rules and proofs
   are there, the app opens the person's own library only.
 - MP4 files whose index is at the end start only once that is read.
-  Rewrapping MKV on the device without re-encoding; converting on boxes
-  (the converter, `core/movies/convert`, is the same; the box service,
-  its reference grant and the session over the box connection are not);
-  the phone-friendly copy; hardware encoders on a computer.
-- Track details at import (codecs, length), the still from a film's frames
-  at import (taken a minute into its first playing for now).
-- Subtitles, downloads, casting.
+  Rewrapping in the app's own code (no ffmpeg), so a phone with no box
+  rewraps too; converting on boxes
+  other than the viewer's own (the library owner's and, for a family
+  library, its members' boxes: they need the box to know whose it is,
+  which it does not, and the metered allowance); the phone-friendly copy;
+  hardware encoders on a computer (a box takes `commonty.movies.encoder`).
+- MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
+  needs the person's own account in Settings); the subtitle size and
+  language in Settings, Movies (they are set from the player now).
+- Casting.
 
 ## Internal notes
 
@@ -480,12 +546,24 @@ Not yet:
   shell from `devenv.sh`, rustup 1.100 for clippy in its own target).
   The local walk stalls on window resizing under bare Xvfb before the
   Movies steps; GitHub's Ubuntu walk is the gate.
-- Handoff, next in order: the box side of converting (a `movies` service
-  on a box: the reference grant for one file's objects, the chunk keys
-  sealed to the box, the session over the box connection, systemd
-  sandboxing, placement by `placement::choose` with the fleet's box
-  facts); rewrapping MKV on the device without re-encoding; track details
-  at import (codecs, length) and the still from frames at import;
-  subtitles (sidecars are already found at import, not yet kept);
-  downloads; shared libraries in organisations' spaces; casting last,
-  reusing `serve.rs` with `Peer::FirstAddress` on the LAN address.
+- Converting on boxes reaches boxes with the next box OS release
+  (`commonty.movies.enable`, on every storing box unless its facts say
+  `"movies": false`).
+- Handoff, next in order:
+  - Shared libraries in organisations' spaces: the access rules know
+    Files, Git and Photos only (`core/accounts/core/src/access.rs`
+    `Service`, `SERVICES = 3`, in the Lean-extracted core); Movies needs
+    its own service there (proofs regenerated), then a `Blobs` over
+    `Device::with_shared` (shared.rs, as Photos' albums), the space
+    switcher choosing the library, and converting on the library owner's
+    and members' boxes (`placement::choose` with their facts, which needs
+    a way for a box's owner to be known to a member's device).
+  - Casting last: mDNS for Cast and AirPlay receivers, the Cast V2
+    protocol (TLS, protobuf) and AirPlay's HTTP, serving through
+    `serve.rs` with `Peer::FirstAddress` on the LAN address.
+  - A VM test that a box's converter service gives each conversion its
+    own user id under systemd (the root-only unit test
+    `a_box_conversion_runs_as_its_own_user` skips without root).
+  - The Movies settings (posters and details, subtitle size and language,
+    downloads) in Settings, Movies; they are in the player and the
+    Downloads dialog now.

@@ -2617,3 +2617,148 @@ fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
     // and the checker goes through it from then on
     assert!(rt.block_on(on_far.pinned()).contains(&spec));
 }
+
+// A box converts a video for its owner's device (docs/design/movies.md,
+// Playing): the order checked (this box, now, once, signed by a device of
+// the owner it names), the video read by range from the owner's stripes
+// with the chunks' own keys, handed to the converter's socket, and what the
+// converter makes passed back.
+#[cfg(unix)]
+#[test]
+fn a_box_converts_its_owners_video_from_the_stripes() {
+    use commonty_movies_convert::order::{self, Kind, Order, Start};
+    use commonty_storage_net::convert::{Convert, Stores};
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    let body = data(3_000_000, 21);
+    let mut stored = vec![7u8; 64];
+    stored.extend_from_slice(&body);
+    c.put("movies/o/film", &stored).unwrap();
+    c.sync().unwrap();
+    let file = commonty_storage::shared::encode(&c.keyed_file("movies/o/film").unwrap());
+    let sock_dir = TempDir::new().unwrap();
+    let sock = sock_dir.path().join("convert.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let want = body.clone();
+    // the converter: asks two ranges, checks them, makes one piece
+    let converter = std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let mut w = s;
+        let Some((Kind::Start, b)) = order::read_frame(&mut r).unwrap() else { panic!("start first") };
+        let start = Start::decode(&b).unwrap();
+        assert_eq!((start.container.as_str(), start.total, start.height), ("mkv", want.len() as u64, 720));
+        for (id, at, len) in [(1u32, 0u64, 1000u64), (2, 2_999_000, 5000)] {
+            order::write_frame(&mut w, Kind::Range, &order::range_body(id, at, len)).unwrap();
+            let Some((Kind::Bytes, b)) = order::read_frame(&mut r).unwrap() else { panic!("bytes") };
+            let (got, bytes) = order::split_id(&b).unwrap();
+            let end = (at + len).min(want.len() as u64) as usize;
+            assert_eq!((got, bytes), (id, &want[at as usize..end]));
+        }
+        order::write_frame(&mut w, Kind::Piece, b"converted").unwrap();
+        order::write_frame(&mut w, Kind::End, b"").unwrap();
+    });
+    let fleet = w.fleet(0);
+    let stores: Stores = Arc::new(move |_owner: &[u8; 32]| {
+        fleet.places.iter().zip(&fleet.stores).filter_map(|(p, s)| s.clone().map(|s| (p.id, s))).collect()
+    });
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores);
+    let dk = c.device_key();
+    let order = |nonce: u8, to: [u8; 32], at: u64, container: &str| Order {
+        to, owner: c.owner(), device: dk.public(), at, nonce: [nonce; 16], container: container.into(),
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 64, total: body.len() as u64, file: file.clone(),
+    };
+    let signed = |o: &Order| o.encode(&dk.sign(&o.signed_bytes()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let wire = signed(&order(1, me, now(), "mkv"));
+    let (c2, w2) = (conv.clone(), wire.clone());
+    let work = std::thread::spawn(move || c2.serve_order(&w2, now(), &tx));
+    assert_eq!(rx.blocking_recv(), Some((Kind::Piece, b"converted".to_vec())));
+    assert_eq!(rx.blocking_recv(), Some((Kind::End, vec![])));
+    work.join().unwrap().unwrap();
+    converter.join().unwrap();
+    // refused: taken once, another box's, not of now, not a video, a longer
+    // video than its file, another device's signature, a stranger's device
+    let t = now();
+    assert!(conv.check(&wire, t).unwrap_err().contains("already"));
+    assert!(conv.check(&signed(&order(2, [9; 32], t, "mkv")), t).unwrap_err().contains("another box"));
+    assert!(conv.check(&signed(&order(3, me, t - 1000, "mkv")), t).unwrap_err().contains("not of now"));
+    assert!(conv.check(&signed(&order(4, me, t, "m3u8")), t).unwrap_err().contains("container"));
+    let mut forged = signed(&order(5, me, t, "mkv"));
+    let n = forged.len();
+    forged[n - 1] ^= 1;
+    assert!(conv.check(&forged, t).unwrap_err().contains("did not sign"));
+    let stranger = key(77);
+    let mut o = order(6, me, t, "mkv");
+    o.device = stranger.verifying_key().to_bytes();
+    let wire = o.encode(&ed25519_dalek::Signer::sign(&stranger, &o.signed_bytes()).to_bytes());
+    assert!(conv.check(&wire, t).unwrap_err().contains("not a device of that owner"));
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    let mut long = order(7, me, t, "mkv");
+    long.total += 1;
+    assert!(conv.serve_order(&signed(&long), t, &tx).unwrap_err().contains("longer"));
+}
+
+// A device that is no owner's opens many streams at once, each an order's
+// head naming itself, then a large body: the box takes at most a few at
+// once, checks each head before reading on, answers none of them and reads
+// none of the bodies. A head naming another device than the connection's is
+// refused the same way.
+#[cfg(unix)]
+#[test]
+fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
+    use commonty_movies_convert::order::{self, Order};
+    use commonty_storage_net::convert::{Convert, Stores};
+    use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let w = World::new(1);
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let stores: Stores = Arc::new(|_: &[u8; 32]| std::collections::HashMap::new());
+    let conv = Convert::new(me, w.dir.path().join("none.sock"), vec![w.boxes[0].server.clone()], stores);
+    let stranger = key(88).verifying_key().to_bytes();
+    let roster = Roster::new();
+    roster.set(NodeKey(stranger), Peer { kind: Kind::Device, name: "stranger".into(), owner: String::new() });
+    roster.set(NodeKey(me), Peer { kind: Kind::Box, name: "box0".into(), owner: String::new() });
+    let hub = commonty_transport::mem::Hub::new();
+    let on_box = hub.node(NodeKey(me), roster.clone(), vec![order::ALPN.to_vec()]);
+    let device = hub.node(NodeKey(stranger), roster, vec![]);
+    let head = |device: [u8; 32]| {
+        let o = Order { to: me, owner: w.keys.owner(), device, at: now(), nonce: [1; 16], container: "mkv".into(),
+            from_ms: 0, height: 720, kbps: 2000, copy: 0, burn: 255, skip: 0, total: 1, file: vec![] };
+        o.signed_bytes()[..order::HEAD].to_vec()
+    };
+    let (mine, other) = (head(stranger), head(key(89).verifying_key().to_bytes()));
+    w.rt.block_on(async move {
+        let t = on_box.clone();
+        tokio::spawn(async move {
+            while let Some(conn) = t.accept().await {
+                tokio::spawn(conv.clone().answer(conn));
+            }
+        });
+        let conn = device.dial(&commonty_transport::NodeAddr::new(NodeKey(me)), order::ALPN).await.unwrap();
+        let started = std::time::Instant::now();
+        let mut tasks = Vec::new();
+        for i in 0..64 {
+            let conn = conn.clone();
+            let head = if i % 2 == 0 { mine.clone() } else { other.clone() };
+            tasks.push(tokio::spawn(async move {
+                let Ok(mut s) = conn.open().await else { return (0u64, 0usize) };
+                let _ = s.send.write_all(&head).await;
+                // a body far past what the pipe holds: it goes only if read
+                let body = vec![0u8; 4 << 20];
+                let sent = tokio::time::timeout(std::time::Duration::from_secs(3), s.send.write_all(&body)).await;
+                let sent = if matches!(sent, Ok(Ok(()))) { body.len() as u64 } else { 0 };
+                let mut answer = Vec::new();
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(3), s.recv.read_to_end(&mut answer)).await;
+                (sent, answer.len())
+            }));
+        }
+        for t in tasks {
+            let (sent, answered) = t.await.unwrap();
+            assert_eq!(answered, 0, "a stranger's order is answered with nothing");
+            assert_eq!(sent, 0, "a stranger's body was read");
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    });
+}

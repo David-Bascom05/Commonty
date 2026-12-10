@@ -1,37 +1,74 @@
-//! Converting on this computer (movies.md, Playing): when the window cannot
-//! play a file and no permitted box is free, ffmpeg here, contained
-//! (sandbox.rs), reads it by ranges from a session on 127.0.0.1 that
-//! answers only ffmpeg's own sockets (the file decrypted in memory, part by
-//! part, never written out), converts it to H.264 and AAC in fragmented MP4, and
-//! the window reads the pieces from the `photo:` scheme
-//! ("/<token>/mc/<session>/<n>") and appends them as it does a direct file's.
+//! Converting a video the window cannot play (movies.md, Playing). On one
+//! of the person's own boxes first (`placement::choose`: only a box whose
+//! owner can already see the library; here the viewer's own): the device
+//! dials it on the movies ALPN with a signed order carrying the stored
+//! file's chunk keys, and the box reads, opens and converts it in memory
+//! (storage-net convert.rs). Else on this computer: ffmpeg here, contained
+//! (sandbox.rs), reads it by ranges from a session on 127.0.0.1 that answers
+//! only ffmpeg's own sockets (the file decrypted in memory, part by part,
+//! never written out). Either way H.264 and AAC in fragmented MP4, read by
+//! the window from the `photo:` scheme ("/<token>/mc/<session>/<n>") and
+//! appended as a direct file's.
 use crate::device::Device;
+use commonty_movies_convert::order::{self, Kind, Order};
 use commonty_movies_convert::plan::{self, Encoder, Target};
 use commonty_movies_convert::segments::{Piece, Segments};
 use commonty_movies_convert::{sandbox, serve};
+use commonty_movies_core::access::{Library, Members};
+use commonty_movies_core::placement::{self, BoxFacts, Placement, Viewer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Manager;
 
 /// Pieces kept behind the newest one asked for (about two minutes).
 const BEHIND: usize = 60;
 /// Sessions at once on this device: a new one ends the oldest.
 const MOST: usize = 2;
+/// A box has this long to send its first piece before this device converts
+/// itself, when it can.
+const BOX_FIRST: Duration = Duration::from_secs(4);
+/// The account's own boxes are asked of the storage Worker at most this often.
+const MINE_FOR: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 struct Pieces { got: BTreeMap<usize, Arc<Vec<u8>>>, next: usize, done: bool, failed: Option<String> }
 
+type Shared = Arc<(Mutex<Pieces>, Condvar)>;
+
+fn push(p: &Shared, next: std::io::Result<Option<Vec<u8>>>) -> bool {
+    let (lock, cv) = &**p;
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let more = match next {
+        Ok(Some(b)) => { let n = g.got.keys().next_back().map_or(0, |k| k + 1); g.got.insert(n, Arc::new(b)); true }
+        Ok(None) => { g.done = true; false }
+        Err(e) => { g.failed = Some(e.to_string()); g.done = true; false }
+    };
+    // what is long played leaves memory
+    let keep_from = g.next.saturating_sub(BEHIND);
+    g.got.retain(|k, _| *k == 0 || *k >= keep_from);
+    cv.notify_all();
+    more
+}
+
+enum Stop {
+    Here { child: Arc<Mutex<Option<std::process::Child>>>, _serve: serve::Session },
+    Box(tokio::task::AbortHandle),
+}
+
 struct Running {
-    pieces: Arc<(Mutex<Pieces>, Condvar)>,
-    child: Arc<Mutex<Option<std::process::Child>>>,
-    _serve: serve::Session,
+    pieces: Shared,
+    stop: Stop,
     order: u64,
 }
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Ok(mut c) = self.child.lock() { if let Some(c) = c.as_mut() { let _ = c.kill(); let _ = c.wait(); } }
+        match &self.stop {
+            Stop::Here { child, .. } => if let Ok(mut c) = child.lock() { if let Some(c) = c.as_mut() { let _ = c.kill(); let _ = c.wait(); } },
+            // the stream goes with the task: the box stops its converter
+            Stop::Box(h) => h.abort(),
+        }
     }
 }
 
@@ -40,8 +77,34 @@ fn sessions() -> &'static Mutex<HashMap<String, Running>> {
     S.get_or_init(Default::default)
 }
 
+type Mine = Mutex<Option<(Instant, Vec<u64>)>>;
+
+fn mine() -> &'static Mine {
+    static M: OnceLock<Mine> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// The account's boxes changed (one added, removed or settled): asked
+/// again before the next conversion.
+pub(crate) fn boxes_changed() {
+    mine().lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+// a box an order with keys may go to: one the account lists now, never on
+// a list from before or when the list cannot be had
+fn still_mine(place: u64, now: Result<Vec<u64>, String>) -> Result<(), String> {
+    match now {
+        Ok(p) if p.contains(&place) => Ok(()),
+        Ok(_) => Err("that box is not one of yours now".into()),
+        Err(e) => Err(format!("your boxes could not be checked: {e}")),
+    }
+}
+
 /// Every conversion ends (the device locked).
-pub(crate) fn forget() { sessions().lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+pub(crate) fn forget() {
+    sessions().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    mine().lock().unwrap_or_else(|e| e.into_inner()).take();
+}
 
 /// Whether this computer can convert: Linux (where the session checks the
 /// sockets are ffmpeg's own), with ffmpeg on its path.
@@ -51,43 +114,76 @@ pub(crate) fn available() -> bool {
 }
 
 impl Device {
+    /// Whether this person can have a video converted: on this computer,
+    /// or on one of their own boxes (as last asked, unless `ask`: the
+    /// library's first paint asks nothing of the network).
+    pub(crate) fn movies_converts(&self, ask: bool) -> bool {
+        if available() { return true; }
+        let known = if ask { self.my_box_places() } else { mine().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.1.clone()) };
+        known.is_some_and(|p| !p.is_empty())
+    }
+
+    // the places of the account's own boxes this device reaches, asked of
+    // the storage Worker at most every MINE_FOR (for choosing; an order is
+    // signed only after `fresh_box_places` says the box is still one)
+    fn my_box_places(&self) -> Option<Vec<u64>> {
+        if let Some((at, p)) = mine().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if at.elapsed() < MINE_FOR { return Some(p.clone()); }
+        }
+        self.fresh_box_places().ok()
+    }
+
+    // the account's own boxes as the storage Worker lists them now
+    fn fresh_box_places(&self) -> Result<Vec<u64>, String> {
+        let boxes = self.with_client(|c| {
+            let base = crate::net::relay(c).ok_or("no storage service")?;
+            commonty_storage_net::mine::list_boxes(c, &commonty_storage_net::mine::WorkerSlots::new(&base, c.device_key()))
+        });
+        let places: Option<Vec<u64>> = boxes.as_ref().ok().map(|b| b.iter().filter_map(|b| b.place).collect());
+        *mine().lock().unwrap_or_else(|e| e.into_inner()) = places.clone().map(|p| (Instant::now(), p));
+        boxes.map(|_| places.unwrap_or_default())
+    }
+
     /// Start converting `video` from `from` seconds: the session's id and
     /// what the window's MediaSource takes.
     pub(crate) fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.movies_unlocked()?;
-        if !available() { return Err("this device cannot convert videos (no ffmpeg)".into()); }
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
-        let (total, container) = self.movie_file(&video)?;
-        let handle = app.clone();
-        let v2 = video.clone();
-        let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
-        let pid = Arc::new(OnceLock::new());
-        let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
-        let args = plan::args(&session.url, &container, Encoder::Software, Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32)), from, None, None)?;
-        let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
-        let _ = pid.set(child.id());
-        let out = child.stdout.take().ok_or("no output")?;
-        let pieces: Arc<(Mutex<Pieces>, Condvar)> = Arc::default();
-        let p2 = pieces.clone();
-        std::thread::spawn(move || {
-            let mut s = Segments::new(out);
-            loop {
-                let next = s.next_piece();
-                let (lock, cv) = &*p2;
-                let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-                match next {
-                    Ok(Some(Piece::Init(b) | Piece::Media(b))) => { let n = g.got.keys().next_back().map_or(0, |k| k + 1); g.got.insert(n, Arc::new(b)); }
-                    Ok(None) => { g.done = true; cv.notify_all(); return; }
-                    Err(e) => { g.failed = Some(e.to_string()); g.done = true; cv.notify_all(); return; }
+        let target = Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32));
+        // rewrapped, not encoded again, when the window plays what it holds
+        // a picture subtitle burned in: converted whole
+        let burn = action["burn"].as_u64().filter(|n| *n < 32).map(|n| n as u32);
+        let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str()) };
+        let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
+        let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
+        let places = self.my_box_places().unwrap_or_default();
+        let facts: Vec<BoxFacts> = places.iter().map(|p| BoxFacts {
+            id: p.to_string(), owner: account.clone(), opted_out: false, up: self.net.answering(*p),
+            // what a box has spare is its own to say: it refuses when full
+            hw_encode: false, spare: 10, upload: 0,
+        }).collect();
+        let viewer = Viewer { account: account.clone(), others_running: 0, metered_room: false, device_converts: available() };
+        let lib = Library::Personal(account);
+        let mut tried = Vec::new();
+        let (pieces, stop, on) = loop {
+            let left: Vec<BoxFacts> = facts.iter().filter(|f| !tried.contains(&f.id)).cloned().collect();
+            match placement::choose(&lib, &Members::default(), &viewer, &left) {
+                Placement::Box(id) => {
+                    tried.push(id.clone());
+                    let place: u64 = id.parse().map_err(|_| "a box's place")?;
+                    match self.movie_convert_on_box(place, &video, from, target, copy, burn) {
+                        Ok((p, s)) => break (p, s, "box"),
+                        Err(e) => eprintln!("movies: box {place} did not convert: {e}"),
+                    }
                 }
-                // what is long played leaves memory
-                let keep_from = g.next.saturating_sub(BEHIND);
-                g.got.retain(|k, _| *k == 0 || *k >= keep_from);
-                cv.notify_all();
+                Placement::Device => {
+                    let (p, s) = self.movie_convert_here(app, &video, from, target, copy, burn)?;
+                    break (p, s, "here");
+                }
+                Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
             }
-        });
+        };
         let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
         let mut all = sessions().lock().unwrap_or_else(|e| e.into_inner());
         let order = all.values().map(|r| r.order).max().unwrap_or(0) + 1;
@@ -95,8 +191,91 @@ impl Device {
             let oldest = all.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
             if let Some(k) = oldest { all.remove(&k); }
         }
-        all.insert(id.clone(), Running { pieces, child: Arc::new(Mutex::new(Some(child))), _serve: session, order });
-        Ok(json!({ "session": id, "mime": plan::MIME, "from": from }))
+        all.insert(id.clone(), Running { pieces, stop, order });
+        // a copy keeps the file's own times: the window's offset is 0
+        let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
+        Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
+    }
+
+    // one of the person's boxes converts it: the order signed here, the
+    // pieces read from the stream as they come
+    fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+        // the chunk keys go only to a box that is the account's now
+        still_mine(place, self.fresh_box_places())?;
+        let (name, skip, total, container) = self.movie_stored(video)?;
+        let (wire, addr, t, rt) = self.with_client(|c| {
+            let (addr, box_key, t, rt) = self.net.box_dial(c, place).ok_or("that box is not on the network")?;
+            let owner = c.access().owner.ok_or("no storage owner")?;
+            let file = commonty_storage::shared::encode(&c.keyed_file(&name).map_err(|e| e.to_string())?);
+            let key = c.device_key();
+            let o = Order {
+                to: box_key, owner, device: key.public(), at: crate::device::now(),
+                nonce: commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?,
+                container, from_ms: (from * 1000.0) as u64, height: target.height, kbps: target.kbps, copy: copy.byte(), burn: burn.map_or(order::NO_BURN, |b| b as u8), skip, total, file,
+            };
+            let sig = key.sign(&o.signed_bytes());
+            Ok((o.encode(&sig), addr, t, rt))
+        })?;
+        let pieces: Shared = Arc::default();
+        let p2 = pieces.clone();
+        let task = rt.spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let got = async {
+                let conn = tokio::time::timeout(Duration::from_secs(10), t.dial(&addr, order::ALPN)).await
+                    .map_err(|_| std::io::Error::other("the box did not answer"))??;
+                let mut s = conn.open().await?;
+                s.send.write_all(&wire).await?;
+                s.send.shutdown().await?;
+                loop {
+                    let mut head = [0u8; 5];
+                    s.recv.read_exact(&mut head).await?;
+                    let (kind, len) = order::parse_head(&head)?;
+                    let mut body = vec![0u8; len];
+                    s.recv.read_exact(&mut body).await?;
+                    match kind {
+                        Kind::Piece => { if !push(&p2, Ok(Some(body))) { return Ok(()); } }
+                        Kind::End => return Ok(()),
+                        Kind::Fail => return Err(std::io::Error::other(String::from_utf8_lossy(&body).into_owned())),
+                        _ => return Err(std::io::Error::other("the box said something else")),
+                    }
+                }
+            }.await;
+            push(&p2, got.map(|()| None));
+        });
+        let stop = Stop::Box(task.abort_handle());
+        // the box has until BOX_FIRST to begin; its refusal comes at once
+        let (lock, cv) = &*pieces;
+        let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (g, _) = cv.wait_timeout_while(g, BOX_FIRST, |g| g.got.is_empty() && !g.done).unwrap_or_else(|e| e.into_inner());
+        if g.got.is_empty() {
+            let why = g.failed.clone().unwrap_or_else(|| "no first piece in time".into());
+            drop(g);
+            drop(Running { pieces: pieces.clone(), stop, order: 0 });
+            return Err(why);
+        }
+        drop(g);
+        Ok((pieces, stop))
+    }
+
+    fn movie_convert_here(&self, app: &tauri::AppHandle, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+        let (total, container) = self.movie_file(video)?;
+        let handle = app.clone();
+        let v2 = video.to_string();
+        let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
+        let pid = Arc::new(OnceLock::new());
+        let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
+        let args = plan::args_copying(&session.url, &container, Encoder::Software, target, from, None, burn, copy)?;
+        let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let _ = pid.set(child.id());
+        let out = child.stdout.take().ok_or("no output")?;
+        let pieces: Shared = Arc::default();
+        let p2 = pieces.clone();
+        std::thread::spawn(move || {
+            let mut s = Segments::new(out);
+            while push(&p2, s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b))) {}
+        });
+        Ok((pieces, Stop::Here { child: Arc::new(Mutex::new(Some(child))), _serve: session }))
     }
 
     pub(crate) fn movie_convert_stop(&self, action: &Value) {
@@ -122,5 +301,91 @@ impl Device {
             if left.is_zero() { return Err("still converting".into()); }
             g = cv.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
+    }
+}
+
+/// One frame of a file being imported, as a JPEG at the size posters are
+/// drawn: a tenth of the way in and not past five minutes, by ffmpeg here,
+/// contained as a conversion, reading the file by ranges (movies.md,
+/// Metadata). None where this computer cannot, or when ffmpeg takes longer
+/// than STILL_WAIT or makes more than STILL_MOST.
+pub(crate) fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>> {
+    use commonty_movies_core::probe::At;
+    if !available() { return None; }
+    let demux = plan::demuxer(container)?;
+    let file = Arc::new(Mutex::new(f.try_clone()?));
+    let total = f.size();
+    let read: serve::Ranges = Arc::new(move |at, len| file.lock().unwrap_or_else(|e| e.into_inner()).read_at(at, len as usize).ok_or_else(|| "unreadable".to_string()));
+    still_with("ffmpeg", true, demux, total, read, duration_ms, STILL_WAIT)
+}
+
+/// A still's time at most, and its bytes at most.
+pub(crate) const STILL_WAIT: Duration = Duration::from_secs(20);
+pub(crate) const STILL_MOST: usize = 2 << 20;
+
+// ffmpeg is stopped and waited for on every way out
+struct Reaped(std::process::Child);
+impl Drop for Reaped {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+// `contained`: in bubblewrap where the computer has it (tests run a stand-in
+// from a folder bubblewrap hides, with the limits alone)
+pub(crate) fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let at = (duration_ms / 10).min(300_000) as f64 / 1000.0;
+    let pid = Arc::new(OnceLock::new());
+    let session = serve::start([127, 0, 0, 1].into(), total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).ok()?;
+    // never larger than the poster's size, whatever the file says
+    let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux, "-ss", &format!("{at:.3}"), "-i", &session.url,
+        "-frames:v", "1", "-vf", "scale='min(780,iw)':'min(780,ih)':force_original_aspect_ratio=decrease", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"]
+        .map(String::from).to_vec();
+    let mut cmd = if contained { sandbox::command(ffmpeg, &args) } else { sandbox::limited(ffmpeg, &args) };
+    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let _ = pid.set(child.id());
+    let out = child.stdout.take()?;
+    let mut child = Reaped(child);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut got = Vec::new();
+        let r = out.take(STILL_MOST as u64 + 1).read_to_end(&mut got);
+        let _ = tx.send(r.map(|_| got));
+    });
+    // the reader ends when ffmpeg ends or is stopped (its pipe closes)
+    let got = rx.recv_timeout(wait).ok()?.ok()?;
+    if got.len() > STILL_MOST { return None; }
+    let ok = child.0.try_wait().ok().flatten().map_or_else(|| {
+        // its output is whole: give it a moment to end, then it is stopped
+        std::thread::sleep(Duration::from_millis(200));
+        child.0.try_wait().ok().flatten().is_some_and(|s| s.success())
+    }, |s| s.success());
+    drop(child);
+    drop(session);
+    (ok && got.len() > 3 && got[..3] == [0xFF, 0xD8, 0xFF]).then_some(got)
+}
+
+#[cfg(test)]
+mod tests {
+    // ffmpeg that never ends, or that pours out bytes: stopped, nothing kept
+    #[cfg(unix)]
+    #[test]
+    fn a_still_is_given_up_when_ffmpeg_hangs_or_overproduces() {
+        let dir = tempfile::tempdir().unwrap();
+        let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(|_, _| Ok(vec![0; 16]));
+        for (name, script) in [("hang", "#!/bin/sh\nexec sleep 1000\n"), ("pour", "#!/bin/sh\nexec cat /dev/zero\n")] {
+            let p = dir.path().join(name);
+            std::fs::write(&p, script).unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let t = std::time::Instant::now();
+            assert!(super::still_with(p.to_str().unwrap(), false, "matroska", 16, read.clone(), 60_000, std::time::Duration::from_secs(2)).is_none(), "{name}");
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "{name} took {:?}", t.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_removed_box_gets_no_order() {
+        assert!(super::still_mine(7, Ok(vec![3, 7])).is_ok());
+        assert!(super::still_mine(7, Ok(vec![3])).is_err(), "removed since it was chosen");
+        assert!(super::still_mine(7, Err("offline".into())).is_err(), "not checked: not sent");
     }
 }

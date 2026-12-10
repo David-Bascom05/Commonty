@@ -6331,6 +6331,13 @@ rec {
         crateName = "commonty-movies-convert";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-movies-convert";
+            path = "src/bin/commonty-movies-convert.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/movies/convert; };
         libName = "commonty_movies_convert";
         dependencies = [
@@ -6342,6 +6349,12 @@ rec {
             name = "libc";
             packageId = "libc";
             target = { target, features }: (target."unix" or false);
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-movies-core";
+            packageId = "commonty-movies-core";
           }
         ];
 
@@ -6801,6 +6814,10 @@ rec {
           {
             name = "commonty-feed";
             packageId = "commonty-feed";
+          }
+          {
+            name = "commonty-movies-convert";
+            packageId = "commonty-movies-convert";
           }
           {
             name = "commonty-storage";

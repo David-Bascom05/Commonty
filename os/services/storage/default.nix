@@ -47,6 +47,7 @@ let
       via
       transport
       ;
+    convert_socket = cfg.convertSocket;
     owners_file = cfg.ownersFile;
     relay_listen =
       if cfg.transportRelay.url == null then null else "127.0.0.1:${toString cfg.transportRelay.port}";
@@ -165,6 +166,11 @@ in
     relay = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = cfg.worker;
+    };
+    convertSocket = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The Movies converter service's socket (os/services/movies): with one, the box converts its owners' videos for their devices on the transport. null: it does not.";
     };
     # the transport (docs/design/transport.md): iroh on UDP 7481, before the
     # house address and the relay

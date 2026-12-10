@@ -5,4 +5,6 @@ pub mod library;
 pub mod meta;
 pub mod name;
 pub mod placement;
+pub mod probe;
 pub mod progress;
+pub mod subtitles;

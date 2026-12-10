@@ -472,6 +472,8 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("warm") => { device.movies_unlocked()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.movies_unlocked()?; later(|d, _| d.movies_lookup(), action); Ok(serde_json::json!({ "ok": true })) }
+        // keeping videos on this device for watching offline
+        Some("download") => { device.movies_unlocked()?; later(|d, a| d.movies_download(a), action); Ok(serde_json::json!({ "ok": true })) }
         // the person picks files or folders in the system's dialog, here
         #[cfg(not(target_os = "android"))]
         Some("importPick") => {
