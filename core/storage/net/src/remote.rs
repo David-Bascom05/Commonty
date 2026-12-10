@@ -291,11 +291,15 @@ impl RemoteStore {
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
         let mut ans = self.call(op, name, a, b, body.clone())?;
-        // a box takes nothing signed in or before the second it started: once
-        // more, a second later
-        if ans.status == Status::Stale {
+        // a box takes nothing signed in or before the second it started: again,
+        // a second later each time, three times (a clock a little behind the
+        // box's, as a loaded VM's is, needs more than one)
+        for _ in 0..3 {
+            if ans.status != Status::Stale {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(1100));
-            ans = self.call(op, name, a, b, body)?;
+            ans = self.call(op, name, a, b, body.clone())?;
         }
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
