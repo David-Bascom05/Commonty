@@ -778,9 +778,17 @@ mod tests {
             laptop.put(&name, b"from the laptop").unwrap();
             let t0 = std::time::Instant::now();
             laptop.sync().unwrap();
-            let p = feed.wait(std::time::Duration::from_secs(2));
-            assert!(p.has(commonty_feed::Topic::Files), "signalled: {p:?}");
-            phone.sync().unwrap();
+            // a sync writes several index names: each is a signal, and the
+            // phone looks on each, as the app does, until the file is there
+            loop {
+                let p = feed.wait(std::time::Duration::from_secs(2));
+                assert!(p.has(commonty_feed::Topic::Files), "signalled: {p:?}");
+                phone.sync().unwrap();
+                if phone.get(&name).is_ok() {
+                    break;
+                }
+                assert!(t0.elapsed() < std::time::Duration::from_secs(3), "never on the phone");
+            }
             assert_eq!(phone.get(&name).unwrap(), b"from the laptop");
             worst = worst.max(t0.elapsed());
         }
