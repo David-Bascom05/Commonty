@@ -115,6 +115,9 @@ function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int
     $envs = ($vars.GetEnumerator() | ForEach-Object { "`$env:$($_.Key) = '$($_.Value)'" }) -join "`n"
     @"
 `$ProgressPreference = 'SilentlyContinue'
+# in the user's home, as Packer's sessions are (a task starts in System32,
+# whose programs then come before PATH's: WSL's bash before Git's)
+Set-Location `$env:USERPROFILE; [Environment]::CurrentDirectory = `$env:USERPROFILE
 # the machine's PATH as it is now, as Packer's new session for each script has it
 `$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $envs
