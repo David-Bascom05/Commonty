@@ -66,6 +66,10 @@ Deployed 2026-12-07:
   redeemed a grant yet: nothing sends jobs with `id-token: write` until the
   dispatcher exists.
 
+- From main at d08ea3ce (2026-12-10, Movies' TMDB token): the users Worker
+  answers `POST /v1/tmdb` with the secret `TMDB_TOKEN` to a member's way
+  (404 until the secret is set: `wrangler secret put TMDB_TOKEN --name
+  commonty-users`). Every binding and secret kept.
 - From main at f5a291c5 (2026-12-09, organisations hide apps in their space):
   the users Worker takes the `hide` change and keeps an organisation's
   hidden apps in its snapshots (none for a snapshot from before). Every
