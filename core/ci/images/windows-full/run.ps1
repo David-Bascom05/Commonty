@@ -115,6 +115,8 @@ function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int
     $envs = ($vars.GetEnumerator() | ForEach-Object { "`$env:$($_.Key) = '$($_.Value)'" }) -join "`n"
     @"
 `$ProgressPreference = 'SilentlyContinue'
+# the machine's PATH as it is now, as Packer's new session for each script has it
+`$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $envs
 `$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'; `$env:JAVA_TOOL_OPTIONS = '-Djavax.net.ssl.trustStoreType=Windows-ROOT'
 try {
