@@ -26,6 +26,8 @@ pub enum Event {
     Refused { prefix: String },
     /// no box answers now
     Lost,
+    /// signed records the box sent (the private networks'): check each
+    Records(Vec<Vec<u8>>),
 }
 
 pub type Sign = Arc<dyn Fn(&[u8]) -> [u8; 64] + Send + Sync>;
@@ -53,6 +55,8 @@ struct Wanted {
     boxes: Vec<NodeAddr>,
     spaces: Vec<Space>,
     push: Vec<u8>,
+    // records this device offers each box it follows (checked there)
+    records: Vec<Vec<u8>>,
 }
 
 pub struct Follower {
@@ -81,7 +85,7 @@ impl Follower {
         on: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Follower {
         let push = cfg.push.clone();
-        let (want, rx) = watch::channel(Wanted { boxes, spaces, push });
+        let (want, rx) = watch::channel(Wanted { boxes, spaces, push, records: vec![] });
         let cursors = Arc::new(Mutex::new(HashMap::new()));
         let connected = Arc::new(Mutex::new(None));
         let task = rt.spawn(run(transport, rx, cfg, cursors.clone(), connected.clone(), on));
@@ -108,6 +112,16 @@ impl Follower {
     /// may be readable now (a shared space's reader key named since)
     pub fn follow_again(&self, spaces: Vec<Space>) {
         self.want.send_modify(|w| w.spaces = spaces);
+    }
+
+    /// Records to offer the box followed, now and on every box after: the
+    /// device's own (its organisations' access records, the log it read)
+    pub fn offer(&self, records: Vec<Vec<u8>>) {
+        self.want.send_if_modified(|w| {
+            let changed = w.records != records;
+            w.records = records;
+            changed
+        });
     }
 
     pub fn set_push(&self, push: Vec<u8>) {
@@ -194,6 +208,15 @@ async fn run(
             next += 1;
             continue;
         }
+        let mut offered = w.records.clone();
+        let mut sent_ok = true;
+        for f in wire::record_frames(offered.clone()) {
+            sent_ok &= wire::write(&mut tx_half, &f).await.is_ok();
+        }
+        if !sent_ok {
+            next += 1;
+            continue;
+        }
         *connected.lock().unwrap_or_else(|e| e.into_inner()) = Some(to.key);
         on(Event::Connected(to.key));
         backoff = BACKOFF_FIRST;
@@ -229,6 +252,7 @@ async fn run(
                             cursors.lock().unwrap_or_else(|e| e.into_inner()).insert(p.clone(), (run, seq));
                             on(Event::Gap { prefix: p.clone() });
                         }
+                        Frame::Records(recs) => on(Event::Records(recs)),
                         _ => break,
                     }
                 }
@@ -242,6 +266,20 @@ async fn run(
                         break;
                     }
                     prefixes = w2.spaces.iter().map(|s| (SpaceId::of(&s.prefix), s.prefix.clone())).collect();
+                    if w2.records != offered {
+                        let new: Vec<Vec<u8>> = w2.records.iter().filter(|r| !offered.contains(r)).cloned().collect();
+                        offered = w2.records.clone();
+                        let mut ok = true;
+                        for f in wire::record_frames(new) {
+                            ok &= wire::write(&mut tx_half, &f).await.is_ok();
+                        }
+                        if !ok {
+                            break;
+                        }
+                        if w2.spaces == w.spaces && w2.push == w.push {
+                            continue;
+                        }
+                    }
                     let snapshot = cursors.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     if wire::write(&mut tx_half, &Frame::Follow(follow_for(&to.key, &w2, &cfg, &snapshot))).await.is_err() {
                         break;

@@ -26,6 +26,19 @@ pub fn tell(socket: &Path, name: &str) {
 #[cfg(not(unix))]
 pub fn tell(_: &Path, _: &str) {}
 
+/// Hands the storage box signed records, one a datagram; never waits
+#[cfg(unix)]
+pub fn tell_records(socket: &Path, recs: &[Vec<u8>]) {
+    if let Ok(s) = std::os::unix::net::UnixDatagram::unbound() {
+        for r in recs.iter().filter(|r| r.first() == Some(&b'{') && r.len() <= crate::wire::MOST) {
+            let _ = s.send_to(r, socket);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn tell_records(_: &Path, _: &[Vec<u8>]) {}
+
 /// Takes what other programs tell, on `socket` (made anew, writable by the
 /// box's services' group)
 #[cfg(unix)]
@@ -37,9 +50,17 @@ pub async fn listen(socket: &Path, hub: Arc<Hub>) -> std::io::Result<()> {
     let _ = std::fs::remove_file(socket);
     let s = tokio::net::UnixDatagram::bind(socket)?;
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))?;
-    let mut buf = vec![0u8; 1024];
+    let mut buf = vec![0u8; crate::wire::MOST + 1];
     loop {
         let n = s.recv(&mut buf).await?;
+        if buf[..n].first() == Some(&b'{') {
+            let (hub, rec) = (hub.clone(), buf[..n].to_vec());
+            tokio::task::spawn_blocking(move || hub.offer(vec![rec]));
+            continue;
+        }
+        if n > 1024 {
+            continue;
+        }
         if let Ok(name) = std::str::from_utf8(&buf[..n]) {
             hub.told(name);
         }

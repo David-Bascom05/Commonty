@@ -56,7 +56,8 @@ fn key(s: &str) -> Option<Key> {
 /// The hosted thing a placement names, if the controller signed it and it
 /// has not run out.
 pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted> {
-    if s.placement.len() > 1024 {
+    // a small-order key would let a signature nobody made verify
+    if s.placement.len() > 1024 || controller.is_weak() {
         return None;
     }
     let mut sig = [0u8; 64];

@@ -49,6 +49,19 @@ pub trait Gate: Send + Sync + 'static {
     fn serves(&self, prefix: &str) -> bool;
 }
 
+/// Signed records the feed carries for another part of the box (the private
+/// networks' records): it checks them, keeps the newer ones, and says what
+/// each device may be sent. The feed itself never looks inside one.
+pub trait Carry: Send + Sync + 'static {
+    /// records that came from a device, another box or this box's own
+    /// programs: the ones it kept (checked, newer than what it held)
+    fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>>;
+    /// everything kept, for another box
+    fn all(&self) -> Vec<Vec<u8>>;
+    /// what one device may be sent
+    fn for_device(&self, device: &Key) -> Vec<Vec<u8>>;
+}
+
 // a follower's id, its device and its wants, looked at outside the lock
 type SubWants = (u64, Key, Vec<(SpaceId, Want)>);
 
@@ -68,6 +81,8 @@ struct Sub {
     wants: HashMap<SpaceId, Want>,
     tx: mpsc::UnboundedSender<Frame>,
     conn: Conn,
+    // the records sent it already, by their hash
+    sent: HashSet<[u8; 32]>,
 }
 
 #[derive(Clone)]
@@ -102,6 +117,7 @@ pub struct Hub {
     batcher: Option<Arc<Batcher>>,
     parked_file: Option<PathBuf>,
     interest_changed: tokio::sync::Notify,
+    carry: std::sync::OnceLock<Arc<dyn Carry>>,
 }
 
 /// what a signal goes out to, found under the lock and sent outside it
@@ -121,6 +137,7 @@ impl Hub {
             batcher,
             parked_file,
             interest_changed: tokio::sync::Notify::new(),
+            carry: std::sync::OnceLock::new(),
         };
         hub.load_parked();
         Arc::new(hub)
@@ -132,6 +149,52 @@ impl Hub {
 
     pub fn run_id(&self) -> u64 {
         self.run
+    }
+
+    /// What carries the box's signed records; set once
+    pub fn set_carry(&self, carry: Arc<dyn Carry>) {
+        let _ = self.carry.set(carry);
+        self.interest_changed.notify_one();
+    }
+
+    /// Records from this box's own programs, or from a device or another
+    /// box: the ones kept go to every linked box and to each follower that
+    /// may have them. Blocking: the records are checked here.
+    pub fn offer(&self, recs: Vec<Vec<u8>>) -> usize {
+        let Some(carry) = self.carry.get() else { return 0 };
+        if recs.is_empty() {
+            return 0;
+        }
+        let kept = carry.take(recs);
+        if kept.is_empty() {
+            return 0;
+        }
+        let links: Vec<mpsc::UnboundedSender<Frame>> = self.st().links.values().map(|(_, l)| l.tx.clone()).collect();
+        for tx in links {
+            for f in wire::record_frames(kept.clone()) {
+                let _ = tx.send(f);
+            }
+        }
+        // what a device may have can change with any record: each is looked at
+        self.send_records(None);
+        // a box with records links to the others even with no follower
+        self.interest_changed.notify_one();
+        kept.len()
+    }
+
+    // each follower (or one) sent the records it may have and was not sent
+    fn send_records(&self, only: Option<u64>) {
+        let Some(carry) = self.carry.get() else { return };
+        let subs: Vec<(u64, Key)> = self.st().subs.iter().filter(|(id, _)| only.is_none_or(|o| o == **id)).map(|(id, s)| (*id, s.device)).collect();
+        for (id, device) in subs {
+            let recs = carry.for_device(&device);
+            let mut st = self.st();
+            let Some(sub) = st.subs.get_mut(&id) else { continue };
+            let new: Vec<Vec<u8>> = recs.into_iter().filter(|r| sub.sent.insert(*blake3::hash(r).as_bytes())).collect();
+            for f in wire::record_frames(new) {
+                let _ = sub.tx.send(f);
+            }
+        }
     }
 
     /// A name this box stored or deleted: a signal when it makes one
@@ -396,8 +459,20 @@ impl Hub {
                 f = wire::read(&mut rx_half) => f,
                 _ = conn.closed() => break,
             };
-            let Ok(Frame::Follow(f)) = frame else {
-                break;
+            let f = match frame {
+                Ok(Frame::Follow(f)) => f,
+                // records the device holds (its organisations' access
+                // records, the log as it read it): checked like any other
+                Ok(Frame::Records(recs)) if self.carry.get().is_some() => {
+                    window.1 += 1;
+                    if window.1 > FOLLOWS_A_MINUTE * 4 {
+                        break;
+                    }
+                    let hub = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || hub.offer(recs)).await;
+                    continue;
+                }
+                _ => break,
             };
             // a flood of follows ends the connection: each may ask the
             // records' source, so they are few, small and one at a time
@@ -415,6 +490,10 @@ impl Hub {
                 Some((sub, seal, push, wants)) => {
                     id = Some(sub);
                     last = Some((seal, push, wants));
+                    if self.carry.get().is_some() {
+                        let hub = self.clone();
+                        let _ = tokio::task::spawn_blocking(move || hub.send_records(Some(sub))).await;
+                    }
                 }
                 None => break,
             }
@@ -506,7 +585,8 @@ impl Hub {
             st.next += 1;
             st.next
         });
-        st.subs.insert(sub, Sub { device: f.device, wants, tx: tx.clone(), conn: conn.clone() });
+        let sent = st.subs.remove(&sub).map(|s| s.sent).unwrap_or_default();
+        st.subs.insert(sub, Sub { device: f.device, wants, tx: tx.clone(), conn: conn.clone(), sent });
         let was_parked = st.parked.remove(&f.device).is_some();
         drop(st);
         if let Some(b) = &self.batcher {
@@ -533,6 +613,12 @@ impl Hub {
         };
         let (spaces, present) = self.interest();
         let _ = tx.send(Frame::Interest { spaces, present });
+        if let Some(carry) = self.carry.get().cloned() {
+            let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
+            for f in wire::record_frames(recs) {
+                let _ = tx.send(f);
+            }
+        }
         let writer = tokio::spawn(async move {
             while let Some(f) = rx.recv().await {
                 if wire::write(&mut tx_half, &f).await.is_err() {
@@ -563,6 +649,10 @@ impl Hub {
                     let hub = self.clone();
                     let _ = tokio::task::spawn_blocking(move || hub.origin(&prefix, topic, change)).await;
                 }
+                Frame::Records(recs) => {
+                    let hub = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || hub.offer(recs)).await;
+                }
                 _ => break,
             }
         }
@@ -580,7 +670,8 @@ impl Hub {
             // changes that come together go as one
             tokio::time::sleep(Duration::from_millis(50)).await;
             let now_interest = self.interest();
-            if !now_interest.0.is_empty() {
+            let carries = self.carry.get().is_some();
+            if !now_interest.0.is_empty() || carries {
                 let linked: HashSet<NodeKey> = self.st().links.values().map(|(k, _)| *k).collect();
                 for addr in boxes() {
                     if addr.key == self.me || linked.contains(&addr.key) {

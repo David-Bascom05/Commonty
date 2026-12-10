@@ -11,6 +11,10 @@ commonty-transport = { path = "../transport" }
 commonty-accounts-core = { path = "../accounts/core" }
 commonty-accounts-guests = { path = "../accounts/guests" }
 commonty-games-core = { path = "../games/core" }
+commonty-accounts-worker = { path = "../accounts/worker" }
+commonty-storage = { path = "../storage/store" }
+commonty-feed = { path = "../feed" }
+base64 = "0.22"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
@@ -28,3 +32,6 @@ libc = "0.2"
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
 proptest = "1"
+commonty-accounts = { path = "../accounts/client" }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+tempfile = "3"

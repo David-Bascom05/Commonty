@@ -6461,6 +6461,10 @@ rec {
         libName = "commonty_network";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "bytes";
             packageId = "bytes";
           }
@@ -6473,8 +6477,20 @@ rec {
             packageId = "commonty-accounts-guests";
           }
           {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "commonty-games-core";
             packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "commonty-transport";
@@ -6526,8 +6542,22 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "proptest";
             packageId = "proptest";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
           {
             name = "tokio";

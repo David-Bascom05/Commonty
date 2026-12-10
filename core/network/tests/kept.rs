@@ -1,0 +1,498 @@
+// The private networks' records as they reach a node over the live change
+// feed (docs/design/compute.md, Networking): a real users log, real account
+// chains and a real access record from the users Worker's logic, the
+// controller's placements and the names key's guests ledger. Every record is
+// checked on arrival: a forged one or a stale one is refused and changes
+// nothing; a removed member and a revoked device drop off at once; a device
+// is sent only what makes up its own networks; and the records travel device
+// to box, box to box and box to device over the feed itself.
+
+use commonty_accounts::transport::Local;
+use commonty_accounts::Users;
+use commonty_accounts_core::access::Kind as AccessKind;
+use commonty_accounts_core::log::{Action, Entry};
+use commonty_accounts_guests::{Grant, Guests};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_feed::follow::Space;
+use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub, ALPN as FEED};
+use commonty_network::book::{self, Placement};
+use commonty_network::kept::{self, Keeper, Ledger, Rec, Refused, Signers};
+use commonty_network::records::Key;
+use commonty_network::rules::Kind;
+use commonty_storage::account::{Account, Member};
+use commonty_storage::keys::{GenKeys, Keys};
+use commonty_transport::mem::Hub as Switch;
+use commonty_transport::{Kind as PeerKind, NodeAddr, NodeKey, Peer, Roster, Transport};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::json;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn key(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&[i; 32])
+}
+
+fn public(k: &SigningKey) -> Key {
+    k.verifying_key().to_bytes()
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+const CONTROLLER: u8 = 90;
+const NAMES: u8 = 77;
+const BOX1: u8 = 50;
+const BOX2: u8 = 51;
+
+struct Person {
+    account: SigningKey,
+    keys: Keys,
+    devices: Vec<(&'static str, SigningKey)>,
+    chain: Account,
+}
+
+impl Person {
+    fn new(n: u8, devices: &[(&'static str, u8)]) -> Person {
+        let keys = Keys::from_master([n; 32]);
+        let devices: Vec<(&'static str, SigningKey)> = devices.iter().map(|(name, s)| (*name, key(*s))).collect();
+        let mut chain = Account::new(keys.owner());
+        chain
+            .append(keys.signer(), 1, keys.recovery_public(), members(&devices), &GenKeys::from_secret([n; 32], &[2; 32]), None, &[])
+            .unwrap();
+        Person { account: key(n), keys, devices, chain }
+    }
+
+    fn id(&self) -> Key {
+        public(&self.account)
+    }
+
+    fn device(&self) -> &SigningKey {
+        &self.devices[0].1
+    }
+
+    // the chain again with these devices only: a revoke
+    fn keep_only(&mut self, names: &[&str]) {
+        self.devices.retain(|(n, _)| names.contains(n));
+        let gen = self.chain.gen();
+        self.chain
+            .append(self.keys.signer(), gen + 1, self.keys.recovery_public(), members(&self.devices), &GenKeys::from_secret([3; 32], &[4; 32]), None, &[])
+            .unwrap();
+    }
+}
+
+fn members(d: &[(&'static str, SigningKey)]) -> Vec<Member> {
+    d.iter().enumerate().map(|(i, (n, k))| Member { id: i as u64 + 1, name: n.to_string(), sign: public(k), seal: [5; 32] }).collect()
+}
+
+struct World {
+    u: Users,
+    alice: Person,
+    bob: Person,
+    acme: Key,
+    record: Key,
+    signers: Signers,
+}
+
+impl World {
+    fn new() -> World {
+        let fleet = public(&key(200));
+        let admins = vec![admin().public_key().to_openssh().unwrap()];
+        let local = Local::new(Worker::new(fleet, admins.clone()));
+        *local.now.lock().unwrap() = now();
+        local.service.lock().unwrap().set_names_key(key(NAMES));
+        let u = Users::new(Box::new(local), fleet, admins.clone());
+        u.set_names_key(Some(public(&key(NAMES))));
+        let alice = Person::new(1, &[("laptop", 21), ("tablet", 25)]);
+        let bob = Person::new(2, &[("laptop", 22)]);
+        let st = u.state().unwrap();
+        let act = Act::Names(Entry { signer: fleet, seq: Users::next_names_seq(&st, &fleet), action: Action::Invite(alice.id()), at: 0 });
+        let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+        u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+        let a = u.sign_up(&alice.account, "alice", alice.keys.signer(), alice.device(), None).unwrap();
+        u.invite(&a, alice.device(), &bob.id(), None, None).unwrap();
+        u.sign_up(&bob.account, "bob", bob.keys.signer(), bob.device(), None).unwrap();
+        let acme = u.found(&a, alice.device(), "acme").unwrap();
+        let record = u.access_create(&a, alice.device(), &acme, AccessKind::Work).unwrap();
+        let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
+        u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
+        let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
+        World { u, alice, bob, acme, record, signers }
+    }
+
+    fn log(&self) -> Vec<Vec<u8>> {
+        kept::log_pages(&self.u.records())
+    }
+
+    fn access(&self) -> Vec<Vec<u8>> {
+        let c = self.u.access_read(&self.record, &self.alice.id(), self.alice.device()).unwrap();
+        kept::access_pages(&self.record, &c.changes)
+    }
+
+    fn placement(&self, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
+        place(&key(CONTROLLER), owner, name, on, until)
+    }
+
+    fn all(&self) -> Vec<Vec<u8>> {
+        let mut r = self.log();
+        r.push(kept::chain_record(&self.alice.chain));
+        r.push(kept::chain_record(&self.bob.chain));
+        r.extend(self.access());
+        r.push(kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())).encode());
+        r.push(self.placement(&self.alice.id(), "db", BOX1, now() + 3600));
+        r.push(self.placement(&self.acme, "ci", BOX2, now() + 3600));
+        r
+    }
+
+    fn keeper(&self) -> Keeper {
+        Keeper::new(self.signers.clone(), None)
+    }
+}
+
+fn place(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
+    let p = Placement {
+        owner: hex::encode(owner),
+        name: name.into(),
+        kind: "computer".into(),
+        carrier: hex::encode(public(&key(on))),
+        thing: String::new(),
+        until,
+    };
+    Rec::Placement(book::sign(by, &p)).encode()
+}
+
+fn nk(k: &SigningKey) -> NodeKey {
+    NodeKey(public(k))
+}
+
+fn on_any(k: &Keeper, n: &NodeKey) -> bool {
+    k.networks(now()).iter().any(|x| x.carries(n))
+}
+
+#[test]
+fn the_networks_come_from_the_records_as_checked() {
+    let w = World::new();
+    let k = w.keeper();
+    let (kept, refused) = k.take(&w.all(), now());
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(kept.len(), w.all().len());
+    let nets = k.networks(now());
+    let alice = nets.iter().find(|n| n.kind == Kind::Member && n.label == "alice").unwrap();
+    assert!(alice.carries(&nk(&w.alice.devices[0].1)) && alice.carries(&nk(&w.alice.devices[1].1)));
+    assert!(alice.carries(&nk(&key(BOX1))) && !alice.carries(&nk(w.bob.device())));
+    let acme = nets.iter().find(|n| n.kind == Kind::Org).unwrap();
+    assert_eq!(acme.label, "acme");
+    assert!(acme.carries(&nk(w.alice.device())) && acme.carries(&nk(w.bob.device())) && acme.carries(&nk(&key(BOX2))));
+}
+
+#[test]
+fn a_forged_record_is_refused_and_changes_nothing() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let before = (k.counts(), k.all());
+    let forged: Vec<(&str, Vec<u8>)> = vec![
+        ("a placement the controller did not sign", place(&key(91), &w.alice.id(), "evil", BOX2, now() + 7200)),
+        ("a placement changed after signing", {
+            let p = String::from_utf8(w.placement(&w.alice.id(), "db", BOX1, now() + 7200)).unwrap();
+            p.replace(&hex::encode(public(&key(BOX1))), &hex::encode(public(&key(BOX2)))).into_bytes()
+        }),
+        ("a guests ledger the names key did not sign", kept::sign_guests(&key(78), &Ledger::of(9, &Guests::default())).encode()),
+        ("a guests ledger changed after signing", {
+            let g = Guests { grants: vec![Grant { guest: [7; 32], thing: "game/x".into(), by: w.alice.id(), at: 1 }], ..Guests::default() };
+            let Rec::Guests { body, sig } = kept::sign_guests(&key(NAMES), &Ledger::of(9, &g)) else { unreachable!() };
+            Rec::Guests { body: body.replace("game/x", "game/y"), sig }.encode()
+        }),
+        ("a chain at another root", {
+            let thief = Keys::from_master([66; 32]);
+            let mut a = Account::new(w.alice.keys.owner());
+            a.append(thief.signer(), 1, thief.recovery_public(), members(&[("evil", key(66))]), &GenKeys::from_secret([6; 32], &[6; 32]), None, &[])
+                .unwrap_or(());
+            kept::chain_record(&a)
+        }),
+    ];
+    for (what, r) in forged {
+        let (kept, refused) = k.take(&[r], now());
+        assert!(kept.is_empty(), "{what} was kept");
+        assert!(matches!(refused[..], [Refused::Forged] | [Refused::Malformed]), "{what}: {refused:?}");
+        assert_eq!((k.counts(), k.all()), before, "{what} changed what is held");
+    }
+    // the log and an access record, changed on the way, on a node new to them
+    let fresh = w.keeper();
+    let mut log = w.u.records();
+    log[1].at += 1;
+    let (_, refused) = fresh.take(&kept::log_pages(&log), now());
+    assert_eq!(refused, vec![Refused::Forged]);
+    assert_eq!(fresh.counts().0, 0);
+    fresh.take(&w.log(), now());
+    let mut c = w.u.access_read(&w.record, &w.alice.id(), w.alice.device()).unwrap().changes;
+    c[1].change.op = c[1].change.op.replace("member", "admin");
+    let (_, refused) = fresh.take(&kept::access_pages(&w.record, &c), now());
+    assert_eq!(refused, vec![Refused::Forged]);
+    assert_eq!(fresh.counts().2, 0);
+    // a change without the users Worker's word on its place
+    let mut c = w.u.access_read(&w.record, &w.alice.id(), w.alice.device()).unwrap().changes;
+    c[0].attest.clear();
+    assert_eq!(fresh.take(&kept::access_pages(&w.record, &c), now()).1, vec![Refused::Forged]);
+    // a placement that ran out, or one longer than the controller gives
+    assert_eq!(fresh.take(&[w.placement(&w.alice.id(), "db", BOX1, now() - 1)], now()).1, vec![Refused::Forged]);
+    assert_eq!(fresh.take(&[w.placement(&w.alice.id(), "db", BOX1, now() + 3 * 86_400)], now()).1, vec![Refused::Forged]);
+}
+
+#[test]
+fn a_stale_record_is_refused_and_changes_nothing() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let later = w.placement(&w.alice.id(), "db", BOX1, now() + 7200);
+    assert!(k.take(&[later], now()).1.is_empty());
+    let before = (k.counts(), k.all());
+    let mut old_chain = Person::new(1, &[("laptop", 21), ("tablet", 25)]);
+    let older = kept::chain_record(&old_chain.chain);
+    old_chain.keep_only(&["laptop"]);
+    let stale: Vec<(&str, Vec<u8>)> = vec![
+        ("the placement before the newest", w.placement(&w.alice.id(), "db", BOX1, now() + 3600)),
+        ("the same guests ledger version", kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())).encode()),
+        ("an older guests ledger", kept::sign_guests(&key(NAMES), &Ledger::of(0, &Guests::default())).encode()),
+        ("a log page held already", w.log()[0].clone()),
+        ("an access page held already", w.access()[0].clone()),
+        ("the chain held", older),
+    ];
+    for (what, r) in stale {
+        let (kept, refused) = k.take(&[r], now());
+        assert!(kept.is_empty(), "{what} was kept");
+        assert_eq!(refused, vec![Refused::Stale], "{what}");
+        assert_eq!((k.counts(), k.all()), before, "{what} changed what is held");
+    }
+    // a newer chain, then the one it replaced: stale
+    let newer = kept::chain_record(&old_chain.chain);
+    assert!(k.take(&[newer], now()).1.is_empty());
+    let first = kept::chain_record(&Person::new(1, &[("laptop", 21), ("tablet", 25)]).chain);
+    assert_eq!(k.take(&[first], now()).1, vec![Refused::Stale]);
+}
+
+#[test]
+fn a_removed_member_and_a_revoked_device_drop_off_at_once() {
+    let mut w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    assert!(on_any(&k, &nk(w.bob.device())));
+    assert!(on_any(&k, &nk(&w.alice.devices[1].1)));
+    // alice's tablet revoked: her newer chain
+    w.alice.keep_only(&["laptop"]);
+    assert!(k.take(&[kept::chain_record(&w.alice.chain)], now()).1.is_empty());
+    assert!(!on_any(&k, &nk(&key(25))), "the revoked tablet is on no network");
+    assert!(on_any(&k, &nk(w.alice.device())));
+    // bob removed: the log's next page
+    let held = k.counts().0;
+    let st = w.u.state().unwrap();
+    let a = commonty_accounts_core::log::account_of(&st.names.accounts, &w.alice.id()).map(|i| st.names.accounts[i].key).unwrap();
+    w.u.remove_member(&a, w.alice.device(), &w.bob.id()).unwrap();
+    w.u.state().unwrap();
+    let log = w.u.records();
+    let tail = Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode();
+    let (_, refused) = k.take(&[tail], now());
+    assert!(refused.is_empty(), "{refused:?} held {held} log {}", log.len());
+    assert!(!on_any(&k, &nk(w.bob.device())), "a removed member is on no network");
+}
+
+#[test]
+fn a_device_is_sent_only_what_makes_its_own_networks() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let recs: Vec<Rec> = k.for_device(&public(w.bob.device()), now()).iter().map(|b| Rec::decode(b).unwrap()).collect();
+    let placed: Vec<String> = recs
+        .iter()
+        .filter_map(|r| match r {
+            Rec::Placement(s) => Some(serde_json::from_str::<Placement>(&s.placement).unwrap().name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(placed, vec!["ci".to_string()], "bob is on acme's network, not alice's own");
+    assert!(recs.iter().any(|r| matches!(r, Rec::Access { .. })));
+    // a device taking what it was sent builds the same network it is on
+    let d = w.keeper();
+    let (_, refused) = d.take(&k.for_device(&public(w.bob.device()), now()), now());
+    assert!(refused.is_empty(), "{refused:?}");
+    let mine = |k: &Keeper| {
+        let mut v: Vec<String> = k.networks(now()).iter().filter(|n| n.carries(&nk(w.bob.device()))).map(|n| format!("{n:?}")).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(mine(&d), mine(&k));
+    // a key no chain lists gets the log only
+    let stranger = k.for_device(&[9; 32], now());
+    assert!(stranger.iter().all(|b| matches!(Rec::decode(b), Some(Rec::Log { .. }))));
+}
+
+#[test]
+fn what_is_kept_is_read_back_and_checked_again() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+    k.take(&w.all(), now());
+    let again = Keeper::new(w.signers.clone(), Some(path.clone()));
+    assert_eq!(again.counts(), k.counts());
+    // a file changed on disk keeps nothing it does not check
+    let s = std::fs::read_to_string(&path).unwrap().replace(&hex::encode(public(&key(BOX1))), &hex::encode(public(&key(BOX2))));
+    std::fs::write(&path, s).unwrap();
+    let changed = Keeper::new(w.signers.clone(), Some(path));
+    assert_eq!(changed.counts().4, 1, "the altered placement is not kept");
+}
+
+// --- over the feed itself ---
+
+struct Anyone;
+impl Gate for Anyone {
+    fn may_read(&self, _: &Key, _: &str, _: Option<&Key>) -> bool {
+        true
+    }
+    fn serves(&self, _: &str) -> bool {
+        true
+    }
+}
+
+struct Node {
+    hub: Arc<Hub>,
+    keeper: Arc<Keeper>,
+}
+
+fn boxed(switch: &Arc<Switch>, roster: &Arc<Roster>, b: u8, others: Vec<u8>, signers: &Signers) -> Node {
+    roster.set(nk(&key(b)), Peer { kind: PeerKind::Box, name: format!("box{b}"), owner: String::new() });
+    let t: Arc<dyn Transport> = switch.node(nk(&key(b)), roster.clone(), vec![FEED.to_vec()]);
+    let hub = Hub::new(nk(&key(b)), Arc::new(Anyone), None, None);
+    let keeper = Arc::new(Keeper::new(signers.clone(), None));
+    hub.set_carry(keeper.clone());
+    let (h, t2) = (hub.clone(), t.clone());
+    tokio::spawn(async move {
+        while let Some(c) = t2.accept().await {
+            tokio::spawn(h.clone().handle(c));
+        }
+    });
+    let all: Vec<NodeAddr> = others.iter().map(|o| NodeAddr::new(nk(&key(*o)))).collect();
+    tokio::spawn(hub.clone().keep_links(t, Arc::new(move || all.clone())));
+    Node { hub, keeper }
+}
+
+fn device(switch: &Arc<Switch>, roster: &Arc<Roster>, d: &SigningKey, to: u8, signers: &Signers) -> (Follower, Arc<Keeper>) {
+    roster.set(nk(d), Peer { kind: PeerKind::Device, name: "laptop".into(), owner: String::new() });
+    let t: Arc<dyn Transport> = switch.node(nk(d), roster.clone(), vec![]);
+    let keeper = Arc::new(Keeper::new(signers.clone(), None));
+    let dk = d.clone();
+    let cfg = FollowerConfig {
+        me: public(d),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| Signer::sign(&dk, m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let k2 = keeper.clone();
+    let f = Follower::start(
+        &tokio::runtime::Handle::current(),
+        t,
+        vec![NodeAddr::new(nk(&key(to)))],
+        vec![Space { prefix: format!("o/{}/", hex::encode([1u8; 32])), reader: None }],
+        cfg,
+        Arc::new(move |e| {
+            if let Event::Records(r) = e {
+                k2.take(&r, now());
+            }
+        }),
+    );
+    (f, keeper)
+}
+
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never: {what}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn records_travel_device_to_box_to_box_to_device_and_forgeries_stop_at_the_first() {
+    let w = tokio::task::spawn_blocking(World::new).await.unwrap();
+    let (switch, roster) = (Switch::new(), Roster::new());
+    let b1 = boxed(&switch, &roster, BOX1, vec![BOX2], &w.signers);
+    let b2 = boxed(&switch, &roster, BOX2, vec![BOX1], &w.signers);
+    // box1 holds the log, the chains and the placements (its own sources)
+    let mut own = w.log();
+    own.push(kept::chain_record(&w.alice.chain));
+    own.push(kept::chain_record(&w.bob.chain));
+    own.push(w.placement(&w.acme, "ci", BOX2, now() + 3600));
+    let (h1, o1) = (b1.hub.clone(), own.clone());
+    assert_eq!(tokio::task::spawn_blocking(move || h1.offer(o1)).await.unwrap(), own.len());
+    // alice's laptop follows box1 and offers acme's access record, as it read it
+    let (fa, ka) = device(&switch, &roster, w.alice.device(), BOX1, &w.signers);
+    fa.offer(w.access());
+    until("box1 keeps acme's record", || b1.keeper.counts().2 == 1).await;
+    until("box2 has everything box1 has", || b2.keeper.counts() == b1.keeper.counts()).await;
+    // bob's laptop follows box2 and builds acme's network from what it is sent
+    let (_fb, kb) = device(&switch, &roster, w.bob.device(), BOX2, &w.signers);
+    until("bob's laptop is on acme's network", || {
+        kb.networks(now()).iter().any(|n| n.kind == Kind::Org && n.carries(&nk(w.alice.device())) && n.carries(&nk(&key(BOX2))))
+    })
+    .await;
+    until("alice's laptop too", || ka.networks(now()).iter().any(|n| n.kind == Kind::Org && n.carries(&nk(w.bob.device())))).await;
+    // a forged placement offered by a device: kept nowhere
+    fa.offer(vec![place(&key(91), &w.alice.id(), "evil", BOX2, now() + 3600)]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for k in [&b1.keeper, &b2.keeper, &kb] {
+        assert!(!k.all().iter().any(|r| String::from_utf8_lossy(r).contains("evil")));
+    }
+    // a newer placement at box2 (its control agent's) reaches alice's laptop on box1
+    let (h2, p) = (b2.hub.clone(), w.placement(&w.acme, "ci2", BOX2, now() + 3600));
+    tokio::task::spawn_blocking(move || h2.offer(vec![p])).await.unwrap();
+    until("the new placement reaches alice", || ka.networks(now()).iter().any(|n| n.nodes.iter().any(|x| x.name == "ci2"))).await;
+}
+
+// S + L, the same signature in a form a strict check refuses
+fn non_canonical(sig_hex: &str) -> String {
+    const L: [u8; 32] = [
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+    ];
+    let mut b = hex::decode(sig_hex).unwrap();
+    let mut carry = 0u16;
+    for i in 0..32 {
+        let v = b[32 + i] as u16 + L[i] as u16 + carry;
+        b[32 + i] = v as u8;
+        carry = v >> 8;
+    }
+    hex::encode(b)
+}
+
+#[test]
+fn weak_signer_keys_and_non_canonical_signatures_are_refused() {
+    let w = World::new();
+    // the identity point (all-zero y = 1 encoding) and the zero key: small order
+    let mut ident = [0u8; 32];
+    ident[0] = 1;
+    for weak in [[0u8; 32], ident] {
+        let signers = Signers { controller: weak, names: weak, ..w.signers.clone() };
+        let k = Keeper::new(signers, None);
+        k.take(&w.log(), now());
+        let (kept, refused) = k.take(&[w.placement(&w.alice.id(), "db", BOX1, now() + 3600)], now());
+        assert!(kept.is_empty() && refused == vec![Refused::Forged], "a placement under a weak controller key: {refused:?}");
+        let g = kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())).encode();
+        assert_eq!(k.take(&[g], now()).1, vec![Refused::Forged], "a ledger under a weak names key");
+        assert_eq!(k.take(&w.access(), now()).1.first(), Some(&Refused::Forged), "an access record under a weak names key");
+    }
+    let k = w.keeper();
+    k.take(&w.log(), now());
+    let Rec::Placement(mut s) = Rec::decode(&w.placement(&w.alice.id(), "db", BOX1, now() + 3600)).unwrap() else { unreachable!() };
+    s.signature = non_canonical(&s.signature);
+    assert_eq!(k.take(&[Rec::Placement(s).encode()], now()).1, vec![Refused::Forged]);
+    let Rec::Guests { body, sig } = kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())) else { unreachable!() };
+    assert_eq!(k.take(&[Rec::Guests { body, sig: non_canonical(&sig) }.encode()], now()).1, vec![Refused::Forged]);
+    assert_eq!(k.counts().4, 0);
+}

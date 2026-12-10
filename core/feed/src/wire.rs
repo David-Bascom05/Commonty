@@ -59,7 +59,14 @@ pub enum Frame {
     /// box to box: a change stored there, in a space this box was
     /// interested in
     Origin { prefix: String, topic: Topic, change: [u8; 16] },
+    /// signed records the feed only carries (the private networks' records,
+    /// docs/design/compute.md): either way, between a box and a device or
+    /// two boxes; each is checked on arrival by whoever takes it
+    Records(Vec<Vec<u8>>),
 }
+
+/// records in one `Records` frame, at most
+pub const MOST_RECORDS: usize = 64;
 
 struct W(Vec<u8>);
 impl W {
@@ -257,6 +264,13 @@ impl Frame {
                 w.u8(*topic as u8);
                 w.raw(change);
             }
+            Frame::Records(recs) => {
+                w.u8(7);
+                w.0.extend_from_slice(&(recs.len() as u32).to_le_bytes());
+                for r in recs {
+                    w.bytes(r);
+                }
+            }
         }
         w.0
     }
@@ -311,11 +325,39 @@ impl Frame {
                 let topic = Topic::from(r.u8()?).ok_or_else(|| bad("topic"))?;
                 Frame::Origin { prefix, topic, change: r.arr()? }
             }
+            7 => {
+                let n = r.count(MOST_RECORDS)?;
+                let recs = (0..n).map(|_| r.bytes(MOST).map(|b| b.to_vec())).collect::<io::Result<_>>()?;
+                Frame::Records(recs)
+            }
             _ => return Err(bad("unknown frame")),
         };
         r.end()?;
         Ok(f)
     }
+}
+
+/// Records packed into frames that each stay under `MOST`; a record too
+/// large for one frame is left out.
+pub fn record_frames(recs: Vec<Vec<u8>>) -> Vec<Frame> {
+    let mut out = vec![];
+    let mut cur: Vec<Vec<u8>> = vec![];
+    let mut size = 0;
+    for r in recs {
+        if r.len() + 16 > MOST {
+            continue;
+        }
+        if !cur.is_empty() && (size + r.len() + 4 + 16 > MOST || cur.len() == MOST_RECORDS) {
+            out.push(Frame::Records(std::mem::take(&mut cur)));
+            size = 0;
+        }
+        size += r.len() + 4;
+        cur.push(r);
+    }
+    if !cur.is_empty() {
+        out.push(Frame::Records(cur));
+    }
+    out
 }
 
 pub async fn write(w: &mut (impl AsyncWrite + Unpin + ?Sized), f: &Frame) -> io::Result<()> {
@@ -387,6 +429,7 @@ mod tests {
             Frame::Gap { space: SpaceId([1; 32]), run: 2, seq: 3 },
             Frame::Interest { spaces: vec![SpaceId([1; 32])], present: vec![[9; 32]] },
             Frame::Origin { prefix: "o/x/".into(), topic: Topic::Mail, change: [7; 16] },
+            Frame::Records(vec![b"one".to_vec(), vec![], b"three".to_vec()]),
         ] {
             assert_eq!(Frame::decode(&fr.encode()).unwrap(), fr);
         }
