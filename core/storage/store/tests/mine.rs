@@ -243,11 +243,13 @@ fn usage_counts_every_piece_spares_included() {
 // The storage Worker's slots, by its rules (workers/storage/worker.js,
 // minePut): a new slot signed by the key it names, a slot changed only by
 // the key it holds, one length only
+type Rows = Vec<(Key, Vec<u8>)>;
+
 #[derive(Default)]
 struct Board {
     rows: Mutex<BTreeMap<Key, (Key, Vec<u8>)>>,
     // a Worker that lies: this list instead of what it holds
-    lie: Mutex<Option<Vec<(Key, Vec<u8>)>>>,
+    lie: Mutex<Option<Rows>>,
     writes: std::sync::atomic::AtomicUsize,
 }
 

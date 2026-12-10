@@ -41,6 +41,80 @@ pub fn command(ffmpeg: &str, args: &[String]) -> Command {
     c
 }
 
+/// The same with the limits alone, for a box's converter service, which
+/// systemd already contains (os/services/movies).
+pub fn limited(ffmpeg: &str, args: &[String]) -> Command {
+    let mut c = Command::new(ffmpeg);
+    c.args(args);
+    limit(&mut c);
+    c
+}
+
+/// The same as a user id and group of its own, for one conversion on a
+/// box: no other conversion's process, memory or files are its own, its
+/// groups are dropped, it gains no privilege again, and its files are its
+/// alone. The converter service may change user ids (CAP_SETUID and
+/// CAP_SETGID, os/services/movies); the child keeps no capability.
+#[cfg(unix)]
+pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(ffmpeg);
+    c.args(args).current_dir("/");
+    limit(&mut c);
+    // SAFETY: between fork and exec, only async-signal-safe calls on
+    // values copied in
+    unsafe {
+        c.pre_exec(move || {
+            let ok = |r: libc::c_int| if r == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+            ok(libc::setgroups(0, std::ptr::null()))?;
+            ok(libc::setgid(gid))?;
+            ok(libc::setuid(uid))?;
+            // no way back: setuid succeeded only if it cannot be undone
+            if libc::setuid(0) == 0 { return Err(std::io::Error::other("still privileged")); }
+            ok(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))?;
+            ok(libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0))?;
+            libc::umask(0o077);
+            Ok(())
+        });
+    }
+    c
+}
+
+/// User ids a box's conversions run as, one each at a time.
+pub struct Uids {
+    first: u32,
+    count: u32,
+    used: std::sync::Mutex<std::collections::BTreeSet<u32>>,
+}
+
+impl Uids {
+    pub fn new(first: u32, count: u32) -> Uids { Uids { first, count, used: Default::default() } }
+    /// "61500-61563"
+    pub fn parse(range: &str) -> Option<Uids> {
+        let (a, b) = range.split_once('-')?;
+        let (a, b): (u32, u32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        (a >= 1000 && b >= a && b - a < 65536).then(|| Uids::new(a, b - a + 1))
+    }
+    /// One no running conversion has, held until the guard goes.
+    pub fn take(self: &std::sync::Arc<Self>) -> Option<UidGuard> {
+        let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        let id = (self.first..self.first + self.count).find(|i| !u.contains(i))?;
+        u.insert(id);
+        Some(UidGuard { pool: self.clone(), id })
+    }
+}
+
+pub struct UidGuard {
+    pool: std::sync::Arc<Uids>,
+    pub id: u32,
+}
+
+impl Drop for UidGuard {
+    fn drop(&mut self) {
+        self.pool.used.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
+    }
+}
+
 #[cfg(unix)]
 fn limit(c: &mut Command) {
     use std::os::unix::process::CommandExt;

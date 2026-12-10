@@ -440,6 +440,24 @@ Built:
   `TMDB_TOKEN`), kept sealed on the device; the library, the
   ribbon, the player and Import as drawn on the canvas; the Movies tile on
   Home and in Settings, Apps; the walk's steps with the timing targets.
+- Converting on the person's own boxes (2026-12-10): the device places
+  the conversion by `placement::choose` among the account's own boxes
+  (Settings, Hardware), dials one on `commonty/movies-convert/1` and sends
+  an order signed by its device key naming the box, the storage owner, a
+  time within five minutes, a nonce and the stored file's chunks with
+  their own keys (`Client::keyed_file`: no hash, so nothing is read to
+  make it; no generation key is ever handed out). The box
+  (`core/storage/net/src/convert.rs`) takes it only from a device of that
+  owner, once, at most three at once and two per owner; it reads the
+  sealed bytes from the owner's stripes as repair does (held to the
+  owner's signed stripes, then to each chunk key's tag:
+  `RefReader::range_keyed`) and hands them by range over a unix socket to
+  the converter service (`commonty-movies-convert`, `os/services/movies`):
+  its own user, no key, no storage, a read-only system, no home, loopback
+  only, a memory and processor cap, no new privileges. Pieces come back on
+  the stream; the device appends them as its own. A box that refuses or
+  sends nothing in four seconds is passed over for the next, then this
+  computer. Nothing is written to the box's disk.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
   file the window cannot play (MKV, an old codec) is converted by ffmpeg,
   contained as above, reading the file by ranges from a session on
@@ -453,9 +471,10 @@ Not yet:
   are there, the app opens the person's own library only.
 - MP4 files whose index is at the end start only once that is read.
   Rewrapping MKV on the device without re-encoding; converting on boxes
-  (the converter, `core/movies/convert`, is the same; the box service,
-  its reference grant and the session over the box connection are not);
-  the phone-friendly copy; hardware encoders on a computer.
+  other than the viewer's own (the library owner's and, for a family
+  library, its members' boxes: they need the box to know whose it is,
+  which it does not, and the metered allowance); the phone-friendly copy;
+  hardware encoders on a computer (a box takes `commonty.movies.encoder`).
 - Track details at import (codecs, length), the still from a film's frames
   at import (taken a minute into its first playing for now).
 - Subtitles, downloads, casting.
@@ -480,11 +499,10 @@ Not yet:
   shell from `devenv.sh`, rustup 1.100 for clippy in its own target).
   The local walk stalls on window resizing under bare Xvfb before the
   Movies steps; GitHub's Ubuntu walk is the gate.
-- Handoff, next in order: the box side of converting (a `movies` service
-  on a box: the reference grant for one file's objects, the chunk keys
-  sealed to the box, the session over the box connection, systemd
-  sandboxing, placement by `placement::choose` with the fleet's box
-  facts); rewrapping MKV on the device without re-encoding; track details
+- Converting on boxes reaches boxes with the next box OS release
+  (`commonty.movies.enable`, on every storing box unless its facts say
+  `"movies": false`).
+- Handoff, next in order: rewrapping MKV on the device without re-encoding; track details
   at import (codecs, length) and the still from frames at import;
   subtitles (sidecars are already found at import, not yet kept);
   downloads; shared libraries in organisations' spaces; casting last,

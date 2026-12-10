@@ -407,6 +407,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                     commonty_storage_net::relay_check::CHECK_ALPN.to_vec(),
                     commonty_feed::ALPN.to_vec(),
                 ];
+                if cfg.convert_socket.is_some() {
+                    c.alpns.push(commonty_storage_net::convert::ALPN.to_vec());
+                }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
                 c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
@@ -487,7 +490,28 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_with(t, server.clone(), role, Some(feed.clone())));
+                // converting videos for owners' devices, read from each
+                // owner's places as the first disk's repair sees them
+                let convert: Option<commonty_storage_net::link::Other> = match (&cfg.convert_socket, &first) {
+                    (Some(sock), Some(first)) => {
+                        let first = first.clone();
+                        let stores: commonty_storage_net::convert::Stores = Arc::new(move |owner: &[u8; 32]| {
+                            let f = first.fleet();
+                            f.places
+                                .iter()
+                                .zip(f.stores)
+                                .filter_map(|(p, s)| {
+                                    s.map(|s| (p.id, Arc::new(commonty_storage::boxes::Scoped::new(s, owner)) as Arc<dyn PieceStore>))
+                                })
+                                .collect()
+                        });
+                        let c = commonty_storage_net::convert::Convert::new(me.0, sock.clone(), disk_servers.clone(), stores);
+                        eprintln!("converting videos through {}", sock.display());
+                        Some(Arc::new(move |conn| Box::pin(c.clone().answer(conn))))
+                    }
+                    _ => None,
+                };
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

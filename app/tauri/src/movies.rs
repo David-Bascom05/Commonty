@@ -150,7 +150,7 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
 }
 
 /// The library's first screen in one call, from this device alone.
-fn home(m: &Movies, token: &str, now: i64) -> Value {
+fn home(m: &Movies, token: &str, now: i64, converts: bool) -> Value {
     let lib = m.library();
     let titles: serde_json::Map<String, Value> = lib.titles().map(|t| (t.id.clone(), title_json(m, t, now))).collect();
     let continuing: Vec<Value> = lib.continuing(m.records()).iter().map(|s| json!({ "title": s.title.id, "video": s.video.map(|v| video_json(m, v, now)) })).collect();
@@ -164,7 +164,7 @@ fn home(m: &Movies, token: &str, now: i64) -> Value {
         "listed": commonty_movies_core::progress::listed(m.records()),
         "next": next, "film": films,
         "credit": meta::credit(lib.titles().filter_map(|t| m.details(&t.id)), now),
-        "converts": crate::movies_convert::available(),
+        "converts": converts,
     })
 }
 
@@ -179,11 +179,12 @@ impl Device {
         let now = crate::device::now() as i64;
         let what = action["do"].as_str().ok_or("say what to do")?;
         match what {
-            "open" => Ok(home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now)),
+            "open" => Ok(home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, self.movies_converts(false))),
             "refresh" => {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&b, &mine)?;
                 o.lib.read().unwrap_or_else(|e| e.into_inner()).fetch_art(&b);
-                Ok(home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now))
+                let converts = self.movies_converts(true);
+                Ok(home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, converts))
             }
             "title" => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
@@ -280,6 +281,11 @@ impl Device {
     }
 
     /// A video's length in bytes and container, and a range of it, for converting here.
+    /// The video's stored object: its name, the header before the video,
+    /// the video's length and container (for a box converting it).
+    pub(crate) fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String> {
+        opened(self)?.lib.read().unwrap_or_else(|e| e.into_inner()).stored(video)
+    }
     pub(crate) fn movie_file(&self, video: &str) -> Result<(u64, String), String> {
         opened(self)?.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).map(|v| (v.size, v.container.clone())).ok_or_else(|| "no such video".into())
     }

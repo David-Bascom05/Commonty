@@ -183,6 +183,10 @@ impl RefReader {
     /// by ranges): only the chunks covering it are read, each checked as
     /// `read` checks it.
     pub fn range(&self, f: &SharedFile, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        self.range_with(f, offset, len, true)
+    }
+
+    fn range_with(&self, f: &SharedFile, offset: u64, len: u64, hashed: bool) -> Result<Vec<u8>, Error> {
         if f.signers.owner != self.owner {
             return Err(Error::Tampered("a shared file of another owner"));
         }
@@ -192,7 +196,7 @@ impl RefReader {
         for c in &f.chunks {
             let next = at + c.len;
             if next > offset && at < end {
-                let bytes = self.chunk(&f.signers, c)?;
+                let bytes = self.chunk_with(&f.signers, c, hashed)?;
                 let from = (offset.max(at) - at) as usize;
                 let to = (end.min(next) - at) as usize;
                 out.extend_from_slice(bytes.get(from..to).ok_or(Error::Tampered("a chunk shorter than named"))?);
@@ -205,7 +209,18 @@ impl RefReader {
         Ok(out)
     }
 
+    /// The same range of a file a box converts for its owner (movies.md,
+    /// Playing; Client::keyed_file): each chunk held to its own key's tag,
+    /// its sealed bytes to the stripes the owner signed, and no hash.
+    pub fn range_keyed(&self, f: &SharedFile, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        self.range_with(f, offset, len, false)
+    }
+
     fn chunk(&self, signers: &Signers, c: &SharedChunk) -> Result<Vec<u8>, Error> {
+        self.chunk_with(signers, c, true)
+    }
+
+    fn chunk_with(&self, signers: &Signers, c: &SharedChunk, hashed: bool) -> Result<Vec<u8>, Error> {
         check_chunk(c)?;
         if !c.stripe.valid(signers) {
             return Err(Error::Tampered("a stripe its owner did not sign"));
@@ -217,7 +232,11 @@ impl RefReader {
             Err(_) => self.bundle_range(&self.fresher(&c.stripe), at.0, at.1)?,
         };
         let mut out = vec![0u8; c.len as usize];
-        crypto::open_chunk_hashed(&c.key, &c.id, &c.hash, &mut sealed, &mut out)?;
+        if hashed {
+            crypto::open_chunk_hashed(&c.key, &c.id, &c.hash, &mut sealed, &mut out)?;
+        } else {
+            crypto::open_chunk_keyed(&c.key, &c.id, &mut sealed, &mut out)?;
+        }
         Ok(out)
     }
 

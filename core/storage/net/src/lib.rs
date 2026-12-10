@@ -6,6 +6,8 @@
 
 pub mod arbiter;
 pub mod config;
+#[cfg(unix)]
+pub mod convert;
 pub mod disks;
 pub mod feed;
 pub mod link;

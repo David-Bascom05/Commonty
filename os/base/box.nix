@@ -61,6 +61,7 @@
         ./updates
         ./alerts
         ../services/storage
+        ../services/movies
         ../services/mail
         ../services/git
         ../services/control
@@ -89,6 +90,8 @@
               // (facts.storage or { })
             );
             commonty.git.enable = gits;
+            # converting its owners' videos (docs/design/movies.md, Playing)
+            commonty.movies.enable = stores && (facts.movies or true);
             commonty.control = lib.mkIf controls {
               enable = true;
               # the host id is the box's own and unique in the fleet already

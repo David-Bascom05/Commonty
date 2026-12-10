@@ -2955,6 +2955,27 @@ impl Client {
             .collect()
     }
 
+    // A file's chunks as a box converting it for this owner reads them
+    // (movies.md, Playing): each chunk's own key and where its sealed bytes
+    // are, with no hash (shared::RefReader::range_keyed), and nothing read or
+    // written here. A chunk from before chunk keys, or not uploaded yet, is
+    // refused: no generation key is ever handed out.
+    pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error> {
+        let v = self.resolve(name)?.clone();
+        let chunks = self
+            .manifest(&v)?
+            .iter()
+            .map(|r| {
+                let loc = self.cat.chunks.get(&r.id).ok_or(Error::Corrupt("chunk"))?;
+                let key = loc.key.ok_or(Error::Corrupt("a chunk without a key of its own"))?;
+                let bundle = self.cat.bundles.get(&loc.bundle).ok_or(Error::Corrupt("bundle"))?;
+                let stripe = bundle.stripe.clone().ok_or_else(|| Error::NotUploaded(hex(&loc.bundle)[..12].to_string()))?;
+                Ok(SharedChunk { id: r.id, len: r.len, key, hash: [0; 32], offset: loc.offset, sealed: loc.sealed, stripe })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(crate::shared::SharedFile { signers: self.signers(), chunks })
+    }
+
     // The same with the keys that sign this owner's stripes, as a reader
     // checks them (shared::SharedFile)
     pub fn shared_file(&mut self, name: &str) -> Result<crate::shared::SharedFile, Error> {

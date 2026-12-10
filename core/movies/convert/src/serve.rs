@@ -37,6 +37,9 @@ pub enum Peer {
     /// loopback sockets held by this process or one under it, its id set
     /// once it is spawned (Linux: elsewhere nothing is answered)
     Process(Arc<OnceLock<u32>>),
+    /// loopback sockets held by this user id alone (a box's converter: each
+    /// conversion's ffmpeg runs as a user id of its own; Linux)
+    Uid(u32),
 }
 
 pub struct Session {
@@ -171,6 +174,7 @@ fn allowed(sh: &Shared, from: SocketAddr, port: u16) -> bool {
             };
             from.ip().is_loopback() && owned_by(pid, from.port(), port)
         }
+        Peer::Uid(uid) => from.ip().is_loopback() && socket_uid(from.port(), port) == Some(*uid),
     }
 }
 
@@ -228,6 +232,22 @@ pub fn owned_by(pid: u32, peer_port: u16, our_port: u16) -> bool {
         std::fs::read_dir(format!("/proc/{p}/fd")).map(|d| d.flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l.to_string_lossy() == want))).unwrap_or(false)
     })
 }
+
+/// The user id holding the loopback connection from `peer_port` to
+/// `our_port` (Linux: /proc/net/tcp's uid column).
+#[cfg(target_os = "linux")]
+pub fn socket_uid(peer_port: u16, our_port: u16) -> Option<u32> {
+    let port = |a: &str| a.rsplit(':').next().and_then(|p| u16::from_str_radix(p, 16).ok());
+    ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|t| {
+        t.lines().skip(1).find_map(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            (c.len() > 7 && port(c[1]) == Some(peer_port) && port(c[2]) == Some(our_port)).then(|| c[7].parse().ok()).flatten()
+        })
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn socket_uid(_peer_port: u16, _our_port: u16) -> Option<u32> { None }
 
 #[cfg(not(target_os = "linux"))]
 pub fn owned_by(_pid: u32, _peer_port: u16, _our_port: u16) -> bool { false }

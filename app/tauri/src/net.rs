@@ -368,6 +368,19 @@ impl Net {
             .map(|t| (t.endpoint.clone() as Arc<dyn commonty_transport::Transport>, t.rt.handle().clone()))
     }
 
+    /// The catalog's box at `place` as the transport dials it (its address
+    /// and key), with the running transport and its runtime
+    pub fn box_dial(&self, c: &Client, place: u64) -> Option<(commonty_transport::NodeAddr, Key, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
+        let b = c.cat.boxes.iter().find(|b| b.place == place)?;
+        let (key, routes) = parse_spec(&b.path)?;
+        if place_id(&key) != b.place {
+            return None;
+        }
+        let addr = feed_addr(&routes, &key, &self.via().unwrap_or_default())?;
+        let (t, rt) = self.feed_transport()?;
+        Some((addr, key, t, rt))
+    }
+
     fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {
         self.transport
             .lock()

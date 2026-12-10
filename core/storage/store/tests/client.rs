@@ -788,6 +788,38 @@ fn a_shared_file_range_reads_only_its_chunks() {
     assert!(RefReader::new([9; 32], std::collections::HashMap::new()).range(&shared, 0, 10).is_err(), "another owner's file");
 }
 
+// A video a box converts for its owner (movies.md, Playing): the chunks'
+// own keys and no hash, read by ranges; nothing read to make the list; a
+// key or a stripe changed reads nothing.
+#[test]
+fn a_keyed_file_is_read_by_ranges_without_hashes() {
+    use commonty_storage::shared::{decode, encode, length, RefReader};
+    let mut w = world(3);
+    let body = data(9_000_000, 16);
+    w.c.put("video.mkv", &body).unwrap();
+    w.c.sync().unwrap();
+    let keyed = decode(&encode(&w.c.keyed_file("video.mkv").unwrap())).unwrap();
+    assert!(keyed.chunks.iter().all(|c| c.hash == [0; 32]), "no hash named");
+    assert_eq!(length(&keyed).unwrap(), body.len() as u64);
+    let stores = w.boxes.iter().enumerate()
+        .map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect();
+    let reader = RefReader::new(w.c.owner(), stores);
+    for (at, len) in [(0u64, 1u64 << 20), (4_000_000, 2_500_000), (8_999_000, 1 << 20)] {
+        let end = (at + len).min(body.len() as u64) as usize;
+        assert_eq!(reader.range_keyed(&keyed, at, len).unwrap(), body[at as usize..end], "range {at}+{len}");
+    }
+    // the hashed read still wants its hashes
+    assert!(reader.range(&keyed, 0, 10).is_err());
+    let mut wrong = keyed.clone();
+    wrong.chunks[0].key[0] ^= 1;
+    assert!(reader.range_keyed(&wrong, 0, 10).is_err(), "held to its key");
+    let mut moved = keyed.clone();
+    moved.chunks[0].stripe.len += 1;
+    assert!(reader.range_keyed(&moved, 0, 10).is_err(), "held to the signed stripe");
+    w.c.put("later.mkv", &data(1000, 17)).unwrap();
+    assert!(w.c.keyed_file("later.mkv").is_err(), "not uploaded yet");
+}
+
 // Hostile shared files and stripes (another member wrote the entry, a box
 // gave the holders): any field at any value, any byte changed or cut. Never
 // a panic or a huge allocation, and nothing read but the true bytes.

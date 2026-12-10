@@ -300,6 +300,13 @@ impl Movies {
     /// Part of a video's file, at most MOST_READ from `start`, and its whole
     /// length: from opening bytes this device holds when they cover it, else
     /// read from storage.
+    /// A video's stored object: its name, the bytes before the video in it
+    /// (the kept header), the video's length and its container.
+    pub fn stored(&self, video: &str) -> Result<(String, u64, u64, String), String> {
+        let v = self.local.lib.videos.get(video).ok_or("no such video")?;
+        Ok((original(&v.content), kept::HEAD as u64, v.size, v.container.clone()))
+    }
+
     pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let total = v.size;

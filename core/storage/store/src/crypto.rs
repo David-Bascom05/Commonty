@@ -169,6 +169,15 @@ pub fn open_chunk_hashed(
     Ok(())
 }
 
+// The same for a box converting one video for its owner (movies.md,
+// Playing): it is handed the chunks' own keys over a connection the owner's
+// device dialed, and no hash, since naming one means reading the whole file
+// first. What it opens is held to its key's tag; the sealed bytes it reads
+// are held, before that, to the stripes the owner signed (shared.rs).
+pub fn open_chunk_keyed(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Result<(), Error> {
+    open_chunk_unchecked(key, id, sealed, out)
+}
+
 fn open_chunk_unchecked(
     key: &Key,
     id: &Hash,

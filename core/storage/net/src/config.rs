@@ -96,6 +96,10 @@ pub struct BoxConfig {
     // relays on our boxes, https URLs, for the transport
     #[serde(default)]
     pub via: Vec<String>,
+    // the converter service's socket (os/services/movies): with one, the box
+    // converts videos for owners' devices on the transport (convert.rs)
+    #[serde(default)]
+    pub convert_socket: Option<PathBuf>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]

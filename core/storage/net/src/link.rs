@@ -99,7 +99,31 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
+    serve_all(transport, server, role, feed, None).await
+}
+
+// What answers another protocol on a connection (convert.rs: a device's
+// order to convert a video)
+pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>;
+
+// The same, and converting for owners' devices when the box offers it
+pub async fn serve_all(
+    transport: Arc<dyn Transport>,
+    server: Arc<dyn crate::disks::Handle>,
+    role: Option<Arc<crate::relay_check::RelayRole>>,
+    feed: Option<Arc<commonty_feed::Hub>>,
+    convert: Option<Other>,
+) {
     while let Some(conn) = transport.accept().await {
+        if conn.alpn() == commonty_movies_convert::order::ALPN {
+            match &convert {
+                Some(c) => {
+                    tokio::spawn(c(conn));
+                }
+                None => conn.close("no converting here"),
+            }
+            continue;
+        }
         // the live change feed: devices that follow, and other boxes
         if conn.alpn() == commonty_feed::ALPN {
             match &feed {

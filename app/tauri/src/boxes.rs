@@ -43,6 +43,7 @@ impl Device {
     pub fn add_box(&self, id: &str) -> Result<BoxView, String> {
         let id = id.trim().to_ascii_lowercase();
         let b = self.with_client(|c| mine::add_box(c, &slots(c)?, &id, &id))?;
+        crate::movies_convert::boxes_changed();
         Ok(self.shown(b))
     }
 
@@ -54,7 +55,10 @@ impl Device {
     /// Off the account at once and out of placement; drained at each sync
     /// (`settle`)
     pub fn remove_box(&self, id: &str) -> Result<(), String> {
-        self.with_client_mut(|c| mine::remove_box(c, &slots(c)?, id))
+        crate::movies_convert::boxes_changed();
+        let r = self.with_client_mut(|c| mine::remove_box(c, &slots(c)?, id));
+        crate::movies_convert::boxes_changed();
+        r
     }
 
     pub fn storage_usage(&self) -> Result<Usage, String> {
@@ -71,6 +75,7 @@ impl Device {
 /// Boxes taken off the account, settled at a sync: their pieces moved off as
 /// far as they can be now
 pub fn settle(c: &mut Client) {
+    crate::movies_convert::boxes_changed();
     let Ok(s) = slots(c) else { return };
     match mine::settle(c, &s) {
         Ok(d) if d.waiting + d.no_room > 0 => eprintln!(

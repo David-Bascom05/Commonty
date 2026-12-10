@@ -31,6 +31,7 @@ let
         commonty-storage-net = crate ./net [ ./net/tests ];
         commonty-transport = crate ../transport [ ];
         commonty-feed = crate ../feed [ ];
+        commonty-movies-convert = crate ../movies/convert [ ];
       }).workspaceMembers;
   net = members.commonty-storage-net;
 in
