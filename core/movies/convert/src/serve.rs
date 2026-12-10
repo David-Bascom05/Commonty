@@ -53,7 +53,7 @@ impl Drop for Session {
 
 fn token() -> std::io::Result<String> {
     let mut b = [0u8; 16];
-    getrandom::fill(&mut b).map_err(std::io::Error::other)?;
+    getrandom::fill(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
