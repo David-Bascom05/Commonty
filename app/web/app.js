@@ -26,6 +26,7 @@ import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
+import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 
@@ -56,6 +57,7 @@ const screens = {
   games: games.games, gameServer: games.gameServer,
   ...org.screens,
   ...photosScreens.screens,
+  ...moviesScreens.screens,
 };
 
 let current = null;
@@ -130,6 +132,7 @@ function settle() {
   } else if (!s.unlocked) {
     // a lock ends Photos' session: its picture addresses show nothing now
     photosScreens.forgetSession();
+    moviesScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
   } else if (at !== "app" && current?.name !== "recoveryShow") {
     go("home");

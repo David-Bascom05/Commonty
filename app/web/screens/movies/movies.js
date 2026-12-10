@@ -1,0 +1,453 @@
+// Movies (docs/design/movies.md): the old Movies & TV page's look in the
+// app. The library's first screen is drawn from this device in one call
+// (its index, details and posters), refreshed behind; a title opens in the
+// ribbon over it, as Games opens a game; the player covers the window. A
+// video plays the Photos way (video.js: ranges from the `photo:` scheme,
+// mp4box.js, a MediaSource), and what Play would start is held ready.
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, go, fail, toast, size } from "../../app.js";
+import { play as playVideo, hold, takeHeld, letGo } from "../photos/video.js";
+
+const scheme = (() => {
+  try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
+})();
+const ask = (action) => invoke("movies", { action });
+
+// the last answer, drawn at once on the next visit; the session's token
+let lib = null;
+let base = null;
+export function forgetSession() { letGo(); lib = null; base = null; }
+const art = (name) => (name && base ? `${base}ma/${name}` : null);
+const videoUrl = (id) => `${base}mv/${id}`;
+// what timing the walk reads
+window.__movies = { first: -1, play: -1, seek: -1 };
+
+const minutes = (s) => {
+  const m = Math.round(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m` : `${m} m`;
+};
+const clock = (t) => {
+  const s = Math.max(0, Math.floor(t || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`;
+};
+
+// A title without a picture of its own: a card of its own colour and its
+// name, the same each visit (the old page's drawn card)
+function hue(text) {
+  let h = 0;
+  for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return [212, 350, 160, 32, 262, 196, 312, 96][h % 8];
+}
+function picture(t, kind, cls = "") {
+  const name = kind === "wide" ? (t.backdrop ?? t.still ?? t.poster) : (t.poster ?? t.still);
+  const box = el("span", { className: `mv-pic ${cls}` });
+  box.style.setProperty("--h", hue(t.name));
+  const url = art(name);
+  if (url) box.append(el("img", { src: url, alt: "", decoding: "sync" }));
+  else box.append(el("b", { text: t.name }));
+  return box;
+}
+function bar(fraction) {
+  const i = el("i");
+  i.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+  return el("span", { className: "mv-progress" }, i);
+}
+const sub = (t) => t.kind === "show" ? [t.year, `${t.count} episode${t.count === 1 ? "" : "s"}`].filter(Boolean).join(" · ") : String(t.year ?? size(t.size));
+const epLabel = (v) => `S${v.season ?? 1} E${v.episode ?? "?"}`;
+
+function card(t, shape, video) {
+  const b = el("button", { type: "button", className: "mv-card", dataset: { id: t.id }, onclick: () => openTitle(t.id, video) });
+  const pic = picture(t, shape);
+  const p = video?.place;
+  if (p?.started && p.of) pic.append(bar(p.at / p.of));
+  const label = video && t.kind === "show" ? `${t.name} · ${epLabel(video)}` : t.name;
+  const line = shape === "wide" && p?.of ? `${minutes(p.of - p.at)} left` : sub(t);
+  b.append(pic, el("span", { className: "t", text: label }), el("span", { className: "s", text: line }));
+  return b;
+}
+
+function shelf(name, items, shape) {
+  if (!items.length) return null;
+  return el("section", { className: "mv-shelf" },
+    el("div", { className: "mv-shelf-head" }, el("h2", { text: name }), el("span", { className: "count", text: String(items.length) })),
+    el("div", { className: `mv-row ${shape}` }, ...items));
+}
+
+// What Play starts from the library: the title being continued, else the
+// newest, with the video it plays and where
+function heroOf(l) {
+  const c = l.continuing[0];
+  if (c?.video) return { t: l.titles[c.title], v: c.video, resuming: true };
+  const t = l.titles[l.recent[0]];
+  if (!t) return null;
+  return { t, v: t.kind === "show" ? l.next[t.id] : l.film[t.id], resuming: false };
+}
+
+// The opening bytes of what Play would start, kept on this device; and a
+// paused player made for the one the hero and the ribbon start from its
+// beginning, so a press only starts it (photos.md, warm players)
+function warm(videos) {
+  const list = videos.filter(Boolean).map((v) => ({ id: v.id, from: v.place?.started && v.place.of ? Math.floor(v.size * v.place.at / v.place.of) : 0 }));
+  if (list.length) ask({ do: "warm", videos: list }).catch(() => {});
+  const fresh = videos.find((v) => v && !v.place?.started);
+  if (fresh && base && window.MediaSource) holdPlayer(fresh.id);
+}
+let shelfEl = null;
+function holdPlayer(id) {
+  if (!shelfEl?.isConnected) { shelfEl = el("div", { className: "mv-held", ariaHidden: "true" }); document.body.append(shelfEl); }
+  hold(videoUrl(id), () => {
+    const source = new MediaSource();
+    const video = el("video", { className: "mv-video", playsInline: true, preload: "auto", muted: true, src: URL.createObjectURL(source) });
+    shelfEl.append(video);
+    return { video, source };
+  });
+}
+
+let tab = "all";
+
+function draw(page, l) {
+  const t0 = page.__t0;
+  const films = l.films.map((id) => l.titles[id]).filter(Boolean);
+  const shows = l.shows.map((id) => l.titles[id]).filter(Boolean);
+  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show" },
+    ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
+      el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
+  const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
+    el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
+  const parts = [head];
+  const h = heroOf(l);
+  if (h && tab !== "shows") {
+    const p = h.v?.place;
+    const resuming = h.resuming && p?.started;
+    const meta = [h.t.year, h.v && h.t.kind === "show" ? epLabel(h.v) : null, h.v?.name, resuming && p.of ? `${minutes(p.of - p.at)} left` : null].filter(Boolean);
+    parts.push(el("section", { className: "mv-hero" },
+      el("div", { className: "mv-hero-art" }, picture(h.t, "wide", "fill"), picture(h.t, "poster", "stand")),
+      el("div", { className: "mv-hero-copy" },
+        el("span", { className: "eyebrow", text: resuming ? "Continue watching" : "Recently added" }),
+        el("h2", { text: h.t.name }),
+        el("div", { className: "meta" }, ...meta.map((m) => el("span", { text: String(m) }))),
+        resuming && p.of ? bar(p.at / p.of) : null,
+        el("p", { text: resuming ? `Stopped ${minutes(p.at)} in${p.device ? `, on ${p.device}` : ""}.` : h.t.overview }),
+        el("div", { className: "mv-actions" },
+          h.v ? el("button", { type: "button", className: "mv-btn primary big", text: resuming ? "Resume" : "Play", onclick: () => play(h.t, h.v, true) }) : null,
+          resuming ? el("button", { type: "button", className: "mv-btn ghost big", text: "Start over", onclick: () => play(h.t, h.v, false) }) : null))));
+  }
+  if (tab === "all") {
+    parts.push(shelf("Continue watching", l.continuing.filter((c) => c.video).map((c) => card(l.titles[c.title], "wide", c.video)), "wide"));
+    parts.push(shelf("Recently added", l.recent.map((id) => l.titles[id]).filter(Boolean).map((t) => card(t, "poster")), "posters"));
+    parts.push(shelf("My list", l.listed.map((id) => l.titles[id]).filter(Boolean).map((t) => card(t, "poster")), "posters"));
+  }
+  if (tab !== "films") parts.push(shelf("Shows", shows.map((t) => card(t, "poster")), "posters"));
+  if (tab !== "shows") parts.push(shelf("Films", films.map((t) => card(t, "poster")), "posters"));
+  if (!films.length && !shows.length) parts.push(el("p", { className: "mv-empty", text: "Nothing here yet. Import films and shows." }));
+  if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
+  page.querySelector(".mv-main").replaceChildren(...parts.filter(Boolean));
+  if (t0 !== undefined && window.__movies.first < 0) requestAnimationFrame(() => { window.__movies.first = performance.now() - t0; });
+  if (h?.v) warm([h.v, ...l.continuing.slice(0, 3).map((c) => c.video)]);
+}
+
+export const movies = {
+  frame: "app",
+  service: "Movies",
+  render() {
+    const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
+    page.__t0 = performance.now();
+    if (lib) draw(page, lib);
+    // this device's copy at once, then storage's behind it, then TMDB
+    ask({ do: "open" }).then((l) => {
+      base = `${scheme}${l.token}/`;
+      lib = l;
+      draw(page, l);
+      return ask({ do: "refresh" });
+    }).then((l) => {
+      if (JSON.stringify(l) !== JSON.stringify(lib)) { lib = l; if (page.isConnected) draw(page, l); }
+      ask({ do: "lookup" }).catch(() => {});
+    }).catch(fail);
+    return page;
+  },
+  leave() { closeRibbon(); },
+};
+
+// ---- a title, in the ribbon over the library
+
+let ribbon = null;
+async function openTitle(id, at) {
+  let r;
+  try { r = await ask({ do: "title", id }); } catch (e) { fail(e); return; }
+  closeRibbon();
+  const t = r.title;
+  const show = t.kind === "show";
+  const next = r.videos.find((v) => v.id === (at?.id ?? r.next)) ?? r.videos[0];
+  const p = next?.place;
+  const going = p?.started;
+  const body = el("div", { className: "mv-r-body" },
+    el("p", { className: "eyebrow", text: show ? "Show" : "Film" }),
+    el("h2", { id: "mv-r-title", text: t.name }),
+    el("div", { className: "meta" }, ...[t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"} here` : (p?.of ? minutes(p.of) : null), t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean).map((m) => el("span", { text: String(m) }))),
+    t.overview ? el("p", { className: "mv-r-text", text: t.overview }) : null);
+  if (!show && going && p.of) body.append(bar(p.at / p.of), el("p", { className: "mv-left", text: `${minutes(p.of - p.at)} left${p.device ? ` · stopped on ${p.device}` : ""}` }));
+  if (show) {
+    const list = el("ul", { className: "mv-eps" });
+    const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
+    const season = (n) => {
+      for (const b of seasons.children) b.ariaPressed = String(b.dataset.n === String(n));
+      list.replaceChildren(...r.videos.filter((v) => (v.season ?? 1) === n).map((v) => {
+        const q = v.place;
+        const still = el("span", { className: "mv-still" });
+        still.style.setProperty("--h", hue(`${t.name}${v.episode}`));
+        if (art(v.still)) still.append(el("img", { src: art(v.still), alt: "", decoding: "sync" }));
+        if (q?.started && q.of) still.append(bar(q.at / q.of));
+        const left = q?.started && q.of ? `${minutes(q.of - q.at)} left` : v.runtime ? `${v.runtime} m` : size(v.size);
+        const b = el("button", { type: "button", className: "mv-ep", onclick: () => play(t, v, true) },
+          el("span", { className: "n", text: String(v.episode ?? "·") }), still,
+          el("span", { className: "w" }, el("span", { className: "t", text: v.name || v.file }), el("span", { className: "d", text: [q?.done ? "Watched" : "", v.overview].filter(Boolean).join(" · ") })),
+          el("span", { className: "len", text: left }));
+        if (v.id === next?.id) b.ariaCurrent = "true";
+        return el("li", {}, b);
+      }));
+      list.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
+    };
+    for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
+    seasons.hidden = r.seasons.length < 2;
+    body.append(seasons, list);
+    requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
+  }
+  const actions = el("div", { className: "mv-r-actions" },
+    next ? el("button", { type: "button", className: "mv-btn primary big", text: show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play", onclick: () => play(t, next, true) }) : null,
+    show && next ? el("span", { className: "mv-spec", text: [next.name, going && p.of ? `${minutes(p.of - p.at)} left` : ""].filter(Boolean).join(" · ") }) : null,
+    going ? el("button", { type: "button", className: "mv-btn quiet", text: "Start over", onclick: () => play(t, next, false) }) : null,
+    el("button", { type: "button", className: "mv-btn quiet", text: t.listed ? "On my list" : "Add to my list", onclick: () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail) }),
+    el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }));
+  const close = el("button", { type: "button", className: "mv-r-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
+  ribbon = el("div", { className: "mv-ribbon-wrap" },
+    el("div", { className: "mv-veil", onclick: closeRibbon }),
+    el("section", { className: `mv-ribbon${show ? " show" : ""}`, role: "dialog", ariaModal: "true", ariaLabel: t.name },
+      close, el("div", { className: "mv-r-open" }, picture(t, "poster", "mv-r-poster"), body, actions)));
+  document.querySelector(".mv-page")?.append(ribbon);
+  // the library behind is out of reach of Tab, screen readers and the
+  // pointer while the ribbon is open, and not drawn under it
+  under(true);
+  ribbon.querySelector(".mv-r-actions .primary")?.focus({ preventScroll: true });
+  if (next) warm([next]);
+}
+function closeRibbon() { ribbon?.remove(); ribbon = null; under(false); }
+function under(on) {
+  const m = document.querySelector(".mv-page .mv-main");
+  if (!m) return;
+  m.inert = on;
+  m.classList.toggle("under", on);
+}
+
+async function remove(t) {
+  try {
+    await ask({ do: "trash", id: t.id });
+    closeRibbon();
+    toast(`${t.name} moved to Trash`);
+    go("movies");
+  } catch (e) { fail(e); }
+}
+
+// ---- the player
+
+let playing = null;
+function play(t, v, resume, convert = false) {
+  stopPlaying();
+  const from = resume && v.place?.started ? v.place.at : 0;
+  const t0 = performance.now();
+  const url = videoUrl(v.id);
+  let held = from === 0 && !convert ? takeHeld(url) : null;
+  const source = held?.source ?? new MediaSource();
+  const video = held?.video ?? el("video", { className: "mv-video", playsInline: true, src: URL.createObjectURL(source) });
+  video.classList.add("mv-video");
+  video.muted = false;
+  const note = el("p", { className: "mv-note", role: "status" });
+  const time = el("span", { className: "mv-time", text: "0:00" });
+  const seek = el("input", { type: "range", className: "mv-seek", min: "0", max: "1", step: "1", value: "0", ariaLabel: "Where in the film" });
+  const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => (video.paused ? video.play().catch(() => {}) : video.pause()) }, icon("pause"));
+  const skip = (d) => { video.currentTime = Math.max(0, Math.min((video.duration || 0) - 1, video.currentTime + d)); };
+  const full = () => (document.fullscreenElement ? document.exitFullscreen() : overlay.requestFullscreen?.())?.catch?.(() => {});
+  const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: "Player", tabIndex: -1 },
+    el("div", { className: "mv-p-top" },
+      el("div", {}, el("b", { text: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name }), el("br"), el("span", { text: v.name || "" })),
+      el("button", { type: "button", className: "mv-btn ghost", text: "Close", onclick: () => stopPlaying() })),
+    video, note,
+    el("div", { className: "mv-controls" }, seek,
+      el("div", { className: "mv-c-row" }, playBtn,
+        el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
+        el("button", { type: "button", className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
+        time, el("span", { className: "grow" }),
+        el("button", { type: "button", className: "mv-ic", ariaLabel: "Mute", onclick: () => { video.muted = !video.muted; } }, icon("sound")),
+        el("button", { type: "button", className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full")))));
+  document.body.append(overlay);
+  overlay.focus();
+  const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
+  let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
+  const save = (store) => {
+    const at = Math.round(video.currentTime || 0);
+    if (at < 5) return;
+    ask({ do: "place", video: v.id, at, of: of(), store }).catch(() => {});
+  };
+  const paint = () => {
+    const len = video.duration || 0;
+    seek.max = String(Math.max(1, Math.round(len)));
+    if (!seek.matches(":active")) seek.value = String(Math.round(video.currentTime));
+    seek.style.setProperty("--played", `${len ? (video.currentTime / len) * 100 : 0}%`);
+    time.textContent = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
+    playBtn.replaceChildren(icon(video.paused ? "play" : "pause"));
+    playBtn.ariaLabel = video.paused ? "Play" : "Pause";
+  };
+  video.addEventListener("timeupdate", () => {
+    paint();
+    const now = performance.now();
+    if (now - lastLocal > 10_000) { lastLocal = now; save(now - lastStored > 120_000); if (now - lastStored > 120_000) lastStored = now; }
+    // a title with no picture: a frame a minute in (movies.md, Metadata)
+    if (!stilled && video.currentTime > 60) { stilled = true; stillOf(t, video); }
+  });
+  video.addEventListener("pause", () => { paint(); save(true); });
+  video.addEventListener("playing", () => { paint(); if (window.__movies.play < 0 || playing?.t0 === t0) window.__movies.play = performance.now() - t0; }, { once: true });
+  video.addEventListener("seeking", () => { playing.seekAt = performance.now(); });
+  video.addEventListener("seeked", () => { if (playing?.seekAt) window.__movies.seek = performance.now() - playing.seekAt; });
+  seek.addEventListener("input", () => { video.currentTime = Number(seek.value); });
+  overlay.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const onControl = e.target.closest?.("button, input");
+    if ((e.key === " " || e.key === "k") && !onControl) { e.preventDefault(); video.paused ? video.play().catch(() => {}) : video.pause(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { if (e.target === seek) return; e.preventDefault(); skip(e.key === "ArrowLeft" ? -10 : 10); }
+    else if (e.key === "f" && !onControl) full();
+    else if (e.key === "m" && !onControl) video.muted = !video.muted;
+    else if (e.key === "Escape" && !document.fullscreenElement) stopPlaying();
+  });
+  window.__movies.play = -1;
+  // what the window cannot play is converted on this computer, when it can
+  const cannot = (why) => {
+    if (!convert && lib?.converts) { const at = video.currentTime || from; stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true); return; }
+    note.textContent = `This device cannot play this file yet (${why}).`;
+  };
+  const stop = convert ? convertedStream(video, source, v, from, cannot) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
+  if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
+  video.play?.().catch(() => {});
+  playing = { overlay, video, stop, save, t0 };
+  held = null;
+}
+// A converted stream (movies_convert.rs): pieces of fragmented MP4 in
+// order, appended as they come; a seek outside what is here starts the
+// conversion again there. The bar keeps the film's own time.
+function convertedStream(video, source, v, from, cannot) {
+  let session = null, n = 0, stopped = false, sb = null, gen = 0;
+  const begin = async (at) => {
+    const mine = ++gen;
+    if (session) ask({ do: "convertStop", session }).catch(() => {});
+    let r;
+    try { r = await ask({ do: "convert", video: v.id, from: at }); } catch (e) { cannot(String(e)); return; }
+    if (stopped || mine !== gen) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
+    session = r.session;
+    n = 0;
+    if (!sb) {
+      if (!MediaSource.isTypeSupported(r.mime)) { cannot("no H.264 here"); return; }
+      sb = source.addSourceBuffer(r.mime);
+      sb.mode = "segments";
+    } else {
+      sb.abort();
+      if (sb.buffered.length) { sb.remove(0, Infinity); await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); }
+    }
+    sb.timestampOffset = at;
+    while (!stopped && mine === gen) {
+      const res = await fetch(`${base}mc/${session}/${n}`).catch(() => null);
+      if (!res?.ok) { if (n > 1 && source.readyState === "open") source.endOfStream(); return; }
+      const piece = await res.arrayBuffer();
+      if (stopped || mine !== gen) return;
+      if (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
+      try { sb.appendBuffer(piece); } catch (e) { cannot(String(e)); return; }
+      await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
+      n++;
+      // far enough ahead: wait for the player to catch up
+      while (!stopped && mine === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
+    }
+  };
+  const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
+  const seeking = () => { if (sb && !here(video.currentTime)) begin(video.currentTime); };
+  video.addEventListener("seeking", seeking);
+  const open = () => { if (v.place?.of) source.duration = v.place.of; begin(from); };
+  if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
+  return () => { stopped = true; video.removeEventListener("seeking", seeking); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
+}
+
+function stopPlaying() {
+  if (!playing) return;
+  const p = playing;
+  playing = null;
+  p.save(true);
+  p.stop?.();
+  p.video.pause();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  p.overlay.remove();
+}
+
+function stillOf(t, video) {
+  if (!video.videoWidth) return;
+  const w = Math.min(780, video.videoWidth);
+  const c = el("canvas", { width: w, height: Math.round(w * video.videoHeight / video.videoWidth) });
+  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  c.toBlob((b) => b?.arrayBuffer().then((ab) => ask({ do: "still", id: t.id, jpeg: Array.from(new Uint8Array(ab)) })).catch(() => {}), "image/jpeg", 0.82);
+}
+
+// ---- Import (movies.md, Import)
+
+export const movieImport = {
+  frame: "app",
+  service: "Movies",
+  render() {
+    const list = el("ul", { className: "mv-import" });
+    const progress = el("section", { className: "mv-adding", hidden: true });
+    const addBtn = el("button", { type: "button", className: "mv-btn primary", text: "Add", disabled: true });
+    let state = null;
+    const rows = new Map();
+    const show = (s) => {
+      state = s;
+      rows.clear();
+      list.replaceChildren(...s.plan.map((t) => {
+        const name = el("input", { type: "text", value: t.name, ariaLabel: "Name" });
+        const year = el("input", { type: "number", value: t.year ?? "", ariaLabel: "Year", className: "year", min: "1880", max: "2100" });
+        const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}` });
+        rows.set(t.at, { name, year, keep });
+        const what = t.kind === "show"
+          ? `Show · ${[...new Set(t.files.map((f) => f.season))].map((n) => `Season ${n}`).join(", ")} · ${t.files.length} episode${t.files.length === 1 ? "" : "s"}`
+          : `Film${t.files.length > 1 ? ` · ${t.files.length} files` : ""}`;
+        const pic = el("span", { className: "mv-pic mini" });
+        pic.style.setProperty("--h", hue(t.name));
+        return el("li", {}, keep, pic,
+          el("span", { className: "w" }, el("span", { className: "fields" }, name, year), el("span", { className: "file", text: t.files.map((f) => f.name).join(", ") })),
+          el("span", { className: "what", text: what }));
+      }));
+      addBtn.disabled = !s.plan.length || s.running;
+      addBtn.textContent = s.plan.length ? `Add ${s.plan.length} title${s.plan.length === 1 ? "" : "s"}` : "Add";
+      progress.hidden = !s.running && !s.done;
+      const pct = s.of ? Math.round((s.bytes / s.of) * 100) : 0;
+      const i = el("i");
+      i.style.width = `${pct}%`;
+      progress.replaceChildren(el("b", { text: s.running ? "Adding" : "Added" }),
+        el("span", { text: s.running ? `${s.current} · ${s.done} of ${s.total} · ${size(s.bytes)} of ${size(s.of)}` : `${s.done} file${s.done === 1 ? "" : "s"}` }),
+        el("span", { className: "mv-progress tall" }, i), ...s.errors.map((e) => el("p", { className: "err", text: e })));
+    };
+    const pick = (showKind) => ask({ do: "importPick", show: showKind }).then(show, fail);
+    let timer = null;
+    const poll = () => ask({ do: "importState" }).then((s) => { show(s); if (s.running) timer = setTimeout(poll, 500); else if (s.done) toast("Added to Movies"); }, fail);
+    addBtn.onclick = () => {
+      const titles = state.plan.map((t) => { const r = rows.get(t.at); return { at: t.at, name: r.name.value, year: Number(r.year.value) || null, skip: !r.keep.checked }; });
+      ask({ do: "importRun", titles }).then(() => { setTimeout(poll, 200); }, fail);
+    };
+    movieImport.leave = () => clearTimeout(timer);
+    ask({ do: "importState" }).then((s) => { show(s); if (s.running) poll(); }, fail);
+    return el("div", { className: "mv-page" }, el("main", { className: "mv-main narrow" },
+      el("div", { className: "mv-head" }, el("h1", { text: "Import" }), el("span", { className: "grow" }),
+        el("button", { type: "button", className: "mv-btn", text: "Add films", onclick: () => pick(false) }),
+        el("button", { type: "button", className: "mv-btn", text: "Add a show", onclick: () => pick(true) }), addBtn),
+      list, progress));
+  },
+  back: () => go("movies"),
+};
+
+export const screens = { movies, movieImport };

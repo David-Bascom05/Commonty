@@ -454,6 +454,43 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 }
 
+/// Movies (docs/design/movies.md): the library, a title, progress and
+/// Import; pictures and video bytes come by the `photo:` scheme
+#[tauri::command(async)]
+pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let later = |f: fn(&Device, &serde_json::Value), action: serde_json::Value| {
+        let app = app.clone();
+        std::thread::spawn(move || f(&tauri::Manager::state::<Device>(&app), &action));
+    };
+    match action["do"].as_str() {
+        // the opening bytes of what Play would start, off the window's call
+        Some("warm") => { device.movies_unlocked()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
+        // posters and details from TMDB, behind the screen
+        Some("lookup") => { device.movies_unlocked()?; later(|d, _| d.movies_lookup(), action); Ok(serde_json::json!({ "ok": true })) }
+        // the person picks files or folders in the system's dialog, here
+        #[cfg(not(target_os = "android"))]
+        Some("importPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.movies_unlocked()?;
+            let show = action["show"].as_bool().unwrap_or(false);
+            let d = app.dialog().file().set_title(if show { "A show's folder" } else { "Films" });
+            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(show) { d.blocking_pick_folders().unwrap_or_default() } else { d.blocking_pick_files().unwrap_or_default() }
+                .into_iter().filter_map(|p| p.into_path().ok()).collect();
+            device.movies_import_picked(picked, show)
+        }
+        // converting on this computer (movies_convert.rs)
+        Some("convert") => device.movie_convert(&app, &action),
+        Some("convertStop") => { device.movie_convert_stop(&action); Ok(serde_json::json!({ "ok": true })) }
+        Some("importRun") => {
+            device.movies_unlocked()?;
+            later(|d, a| { if let Err(e) = d.movies_import_run(a) { eprintln!("movies: import not run: {e}"); } }, action);
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        _ => device.movies(&action),
+    }
+}
+
 /// Settings, Apps (docs/design/app.md, Apps): which apps are on, for the
 /// person and for an organisation's space
 #[tauri::command(async)]

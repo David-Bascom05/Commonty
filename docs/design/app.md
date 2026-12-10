@@ -92,7 +92,7 @@ Decided 2026-12-05 (David).
 
 Decided 2026-12-08 (David): most people will not want every app.
 
-- Settings, Apps lists every app this build has (Mail, Files, Photos, Git,
+- Settings, Apps lists every app this build has (Mail, Files, Photos, Movies, Git,
   and Games, Computers and Sites once they are built), each with its icon,
   name, a line on what it is, and a switch. All are on to start with.
 - Off: the app leaves Home, search and its own screens (a link to one goes

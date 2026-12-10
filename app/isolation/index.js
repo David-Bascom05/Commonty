@@ -26,6 +26,7 @@ const allowed = new Set([
   "org",
   "agent",
   "photos",
+  "movies",
   "apps",
   "games",
 ]);

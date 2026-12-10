@@ -202,6 +202,18 @@ Play direct when the device can; else a box converts on the fly (M3).
   sends the segments sealed to the device's session. Nothing is written to
   its disk; the session ends when the player stops or after ten minutes of
   nothing asked, and the grant with it.
+- ffmpeg is fed untrusted files, so it is contained: it reads only the
+  session's address (`-protocol_whitelist http,tcp`), with its demuxer
+  pinned to the container recorded at import from a list of real video
+  demuxers (never concat, HLS or another playlist); the session answers
+  only sockets held by that ffmpeg (checked by the kernel's socket
+  owners, as its token is visible on its command line), bounds each
+  request's size and time and the connections at once. On a computer
+  ffmpeg runs in bubblewrap where there is one (the system read-only,
+  home, /tmp and run directories hidden), with limits on memory, open
+  files and core dumps; on a box as its own system user under systemd's
+  sandboxing (ProtectSystem, ProtectHome, no new privileges, a memory and
+  CPU cap within the allowance).
 - Allowance (compute.md, Allowance): converting on the viewer's own boxes is
   unlimited; on another permitted box it is metered background work charged
   to the viewer, at most one conversion at once per viewer on others'
@@ -398,8 +410,71 @@ In `proofs/model/Movies/`:
 
 ## Built and not yet
 
-Not yet: everything.
+Built:
+
+- The rules (`core/movies/core`): names, folders and the Import screen's
+  grouping; the library (seasons, episodes, the episode a show goes on
+  with, Continue watching, Recently added, Trash); TMDB's five and six
+  months, its search by title and year alone and its answers; each
+  person's places, ratings and list, merged across devices; who sees a
+  library; which boxes may convert. Property tests for the parser, the
+  merge and placement.
+- The proofs (`proofs/model/Movies/`): Access, Progress, Placement.
+- The library on a device (`core/movies/store`): titles, videos and
+  details each their own object, originals streamed in behind Photos' kept
+  header, the same bytes stored once (after their stored header is read
+  back), pictures kept here, opening bytes kept here from the start or the
+  resume point, ranges for the player, progress only to the person's own
+  storage (`Mine`), Trash and freeing.
+- The app (`app/tauri/src/movies.rs`, `app/web/screens/movies/`): the
+  person's own library; the `movies` command; pictures and ranges through
+  the `photo:` scheme (`ma/`, `mv/`); TMDB asked from the device with the
+  fleet's token (`fleet.json` `movies.tmdbToken`); the library, the
+  ribbon, the player and Import as drawn on the canvas; the Movies tile on
+  Home and in Settings, Apps; the walk's steps with the timing targets.
+- Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
+  file the window cannot play (MKV, an old codec) is converted by ffmpeg,
+  contained as above, reading the file by ranges from a session on
+  127.0.0.1 that answers only its sockets (`core/movies/convert`,
+  decrypted in memory, never written out); the window appends its pieces
+  and a seek outside them starts it again there.
+
+Not yet:
+
+- Shared libraries (an organisation's Movies thing): the rules and proofs
+  are there, the app opens the person's own library only.
+- A TMDB read token in `fleet.json` (David's to make); until then nothing
+  is looked up and every title shows its own still.
+- MP4 files whose index is at the end start only once that is read.
+  Rewrapping MKV on the device without re-encoding; converting on boxes
+  (the converter, `core/movies/convert`, is the same; the box service,
+  its reference grant and the session over the box connection are not);
+  the phone-friendly copy; hardware encoders on a computer.
+- Track details at import (codecs, length), the still from a film's frames
+  at import (taken a minute into its first playing for now).
+- Subtitles, downloads, casting.
 
 ## Internal notes
 
-- Branch `movies-design` (worktree `Commonty-movies`) holds this page.
+- Canvas (David's to look at before the screens are final):
+  https://claude.ai/artifact/LAETr3zRTMPZ1STWWYotL6 (Library, a show in
+  the ribbon, Player, Import).
+- Pull requests: #173 this page (merged 2026-12-10), #178 `movies-core`
+  (rules, proofs, store, converter), #182 `movies-app` (screens, device
+  conversion; stacked on #178). Worktree `~/projects/Commonty-movies`.
+- Checks: `ghbuild <worktree> movies` (the crates' tests; ffmpeg tests
+  skip inside the Nix sandbox, they run where ffmpeg is on the path);
+  the Lean builds standalone with lake (no Mathlib); clippy 1.100 and the
+  walk through the scratchpad's `movies-walk/run.sh clippy|walk` (dev
+  shell from `devenv.sh`, rustup 1.100 for clippy in its own target).
+  The local walk stalls on window resizing under bare Xvfb before the
+  Movies steps; GitHub's Ubuntu walk is the gate.
+- Handoff, next in order: the box side of converting (a `movies` service
+  on a box: the reference grant for one file's objects, the chunk keys
+  sealed to the box, the session over the box connection, systemd
+  sandboxing, placement by `placement::choose` with the fleet's box
+  facts); rewrapping MKV on the device without re-encoding; track details
+  at import (codecs, length) and the still from frames at import;
+  subtitles (sidecars are already found at import, not yet kept);
+  downloads; shared libraries in organisations' spaces; casting last,
+  reusing `serve.rs` with `Peer::FirstAddress` on the LAN address.

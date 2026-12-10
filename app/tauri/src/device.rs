@@ -621,6 +621,7 @@ impl Device {
         self.feed.stop();
         self.net.stop_transport(epoch);
         crate::photos::forget(self);
+        crate::movies::forget(self);
         // the users service's way for git held this device's key
         commonty_git::order::clear();
         self.locking.fetch_sub(1, Ordering::SeqCst);

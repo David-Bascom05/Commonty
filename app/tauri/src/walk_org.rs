@@ -228,14 +228,15 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
-    ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Games'"),
+    // Home keeps the order HomeKeys left it in: Git moved to after Photos
+    ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Movies,Games'"),
     // the header's switcher (header A): a pill beside the initial, its menu
     // the person's own space, then Family, then Organisations
     ("SpaceSwitcher", "__w.click('c-header .space')", "=!document.querySelector('c-header .spaces').hidden && [...document.querySelectorAll('c-header .spaces .group')].map((g) => g.textContent).join() === 'Family,Organisations' && document.querySelector('c-header .spaces [role=menuitemradio] .sname').textContent === 'david'"),
     ("SpaceSwitched", "[...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'acme').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'acme' && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
     // The remaining desktop and phone steps visit the person's own Mail
     // and Files. Exercise the reverse switch through the header as well.
-    ("SpaceSwitchedHome", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'david' && [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Games'"),
+    ("SpaceSwitchedHome", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'david' && [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Movies,Games'"),
 ];
 
 /// At phone width: an organisation's page, one column (before PhoneLocked)
