@@ -17,6 +17,8 @@ const FOLLOW_CONTEXT: &[u8] = b"commonty feed follow v1\0";
 const PROOF_CONTEXT: &[u8] = b"commonty feed reader v1\0";
 
 pub type Key = [u8; 32];
+/// a shared space's reader key signing its proof: (prefix, message)
+pub type ReaderSigns = dyn Fn(&str, &[u8]) -> Option<[u8; 64]>;
 
 /// One space a device wants, with where it got to on this box
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +157,7 @@ impl Follow {
     }
 
     /// signed by the device; each shared space's proof signed beside it
-    pub fn sign(&mut self, device: &dyn Fn(&[u8]) -> [u8; 64], readers: &dyn Fn(&str, &[u8]) -> Option<[u8; 64]>) {
+    pub fn sign(&mut self, device: &dyn Fn(&[u8]) -> [u8; 64], readers: &ReaderSigns) {
         let msgs: Vec<(usize, Vec<u8>)> = self
             .wants
             .iter()

@@ -49,6 +49,9 @@ pub trait Gate: Send + Sync + 'static {
     fn serves(&self, prefix: &str) -> bool;
 }
 
+// a follower's id, its device and its wants, looked at outside the lock
+type SubWants = (u64, Key, Vec<(SpaceId, Want)>);
+
 struct Log {
     seq: u64,
     ring: VecDeque<(u64, Topic)>,
@@ -255,7 +258,7 @@ impl Hub {
     pub fn recheck(&self) -> usize {
         let (subs, parked) = {
             let st = self.st();
-            let subs: Vec<(u64, Key, Vec<(SpaceId, Want)>)> = st
+            let subs: Vec<SubWants> = st
                 .subs
                 .iter()
                 .map(|(id, s)| (*id, s.device, s.wants.iter().map(|(k, w)| (*k, w.clone())).collect()))

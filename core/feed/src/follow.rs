@@ -168,7 +168,7 @@ async fn run(
         let Ok(Ok(conn)) = followed else {
             next += 1;
             // every box tried once: wait before the next round
-            if next % w.boxes.len() == 0 {
+            if next.is_multiple_of(w.boxes.len()) {
                 on(Event::Lost);
                 tokio::select! {
                     _ = tokio::time::sleep(backoff) => {}
