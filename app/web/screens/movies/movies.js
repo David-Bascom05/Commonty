@@ -359,6 +359,8 @@ function play(t, v, resume, convert = false, burn = null) {
   // a TV on the home network (movies.md, Casting): the film plays there and
   // this window is its remote, until casting stops and it goes on here
   let cast = null;
+  // the TV button waits for receivers that prove what they are (movies.md, Casting)
+  const CASTING = false;
   const order = (what, at) => ask({ do: "castControl", what, at }).catch(fail);
   const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => {
     if (cast) { cast.paused = !cast.paused; order(cast.paused ? "pause" : "play"); return; }
@@ -446,7 +448,7 @@ function play(t, v, resume, convert = false, burn = null) {
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
         time, el("span", { className: "grow" }),
-        subsBtn, sizeBtn, castBtn,
+        subsBtn, sizeBtn, ...(CASTING ? [castBtn] : []),
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Mute", onclick: () => { video.muted = !video.muted; } }, icon("sound")),
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full")))));
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
