@@ -440,7 +440,7 @@ impl Device {
             let mut readers = std::collections::BTreeMap::new();
             for entry in &records {
                 let chain = users.access_read(&entry.record, &account, way.as_ref())?;
-                for service in [Service::Files, Service::Git, Service::Photos] {
+                for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
                     for namespace in users.content_namespaces(&entry.record, service, &account, way.as_ref())? {
                         if let Ok(seed) = commonty_accounts_keys::content::current_reader(&ring, &chain.access, &namespace) {

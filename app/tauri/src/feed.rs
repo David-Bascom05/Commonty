@@ -29,7 +29,7 @@ pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::conten
     Some(n)
 }
 
-// the namespace's service: "files", "photos" or "git"
+// the namespace's service: "files", "photos", "movies" or "git"
 fn shared_service(prefix: &str) -> Option<&str> {
     prefix.strip_prefix("s/")?.split('/').nth(1)
 }
@@ -63,12 +63,13 @@ impl Pending {
         }
         // a shared space's own service; a sealed signal names none: all
         if self.topics.contains(&(Topic::Shared as u8)) && self.shared.is_empty() {
-            out.extend(["files", "photos", "home", "git"]);
+            out.extend(["files", "photos", "home", "git", "movies"]);
         }
         for p in &self.shared {
             match shared_service(p) {
                 Some("files") => out.extend(["files", "home"]),
                 Some("photos") => out.extend(["photos", "home"]),
+                Some("movies") => out.extend(["movies", "home"]),
                 Some("git") => out.push("git"),
                 _ => {}
             }

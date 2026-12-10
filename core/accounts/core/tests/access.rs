@@ -1,6 +1,6 @@
 use commonty_accounts_core::access::{
     act, allows, belongs, holds, keys_for, keyset_of, level, new_access, rung_at, rung_level,
-    sections, Access, Grant, Kind, Op, Refused, Rung, Service, Where, Who, SERVICES,
+    sections, Access, Grant, Kind, Op, Refused, Rung, Service, Where, Who, FOUNDED, SERVICES,
 };
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::{owners, Role};
@@ -74,7 +74,7 @@ fn contractor_sees_git_only() {
     assert_eq!(ks.len(), 1);
     assert_eq!(ks[0].at, Where::Service(Service::Git));
     // owner holds every service's keys
-    assert_eq!(keys_for(&a, &o).len(), SERVICES);
+    assert_eq!(keys_for(&a, &o).len(), FOUNDED);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn removing_takes_every_grant_and_team() {
     run(&mut a, &ad, Op::Remove(p)).unwrap();
     assert!(!belongs(&a, &p));
     assert!(keys_for(&a, &p).is_empty());
-    assert!(epoch(&a, Where::Service(Service::Files)) >= SERVICES as u64);
+    assert!(epoch(&a, Where::Service(Service::Files)) >= FOUNDED as u64);
     assert!(!has_set(&a, Where::Thing(Service::Git, REPO)));
     assert_eq!(epoch(&a, Where::Service(Service::Git)), 1);
     // the team stays, without them
@@ -395,7 +395,7 @@ fn grant_churn_uses_up_nothing_and_taking_back_always_goes_through() {
         last = e;
         act(&mut a, &o, &Op::Ungrant(Who::Person(f), album), now, &[]).unwrap();
         assert!(!has_set(&a, album));
-        assert_eq!(a.keys.len(), SERVICES);
+        assert_eq!(a.keys.len(), FOUNDED);
     }
     assert!(a.grants.is_empty());
     assert_eq!(a.made.len(), 1);
@@ -432,11 +432,11 @@ fn a_thing_set_only_when_needed() {
     let repo = Where::Thing(Service::Git, REPO);
     // a member already reaches the repository through the service's keys
     run(&mut a, &o, grant(Who::Person(m), Rung::Manage, repo)).unwrap();
-    assert_eq!(a.keys.len(), SERVICES);
+    assert_eq!(a.keys.len(), FOUNDED);
     // someone with all of Git does not need it either
     run(&mut a, &o, grant(Who::Person(c), Rung::Read, Where::Service(Service::Git))).unwrap();
     run(&mut a, &o, grant(Who::Person(c), Rung::Write, repo)).unwrap();
-    assert_eq!(a.keys.len(), SERVICES);
+    assert_eq!(a.keys.len(), FOUNDED);
     // taking Git away leaves the repository grant: its own set comes, at a
     // fresh epoch, and the Git set moves on
     let git = epoch(&a, Where::Service(Service::Git));
@@ -491,7 +491,7 @@ fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let mut y = a.clone();
     timed(&mut y, Op::DropTeam(0));
     assert!(keys_for(&y, &p).is_empty());
-    assert_eq!(y.keys.len(), SERVICES);
+    assert_eq!(y.keys.len(), FOUNDED);
     let mut z = a.clone();
     let g = z.grants[0];
     timed(&mut z, Op::Ungrant(g.who, g.at));
@@ -593,4 +593,42 @@ fn only_who_manages_the_organisation_hides_its_apps() {
     assert_eq!((a.org.settings.storage, a.org.settings.hidden), (StorageMode::Shared, 0b101));
     assert!(run(&mut a, &m, Op::Configure(storage)).is_err());
     assert_eq!(a.org.settings.hidden, 0b101);
+}
+
+#[test]
+fn movies_keys_come_by_open() {
+    let (o, m, g) = (key(1), key(3), key(4));
+    let mut a = new_access(o, Kind::Family, 0);
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    run(&mut a, &o, Op::Add(g, Role::Guest)).unwrap();
+    let movies = Where::Service(Service::Movies);
+    // a record folds as it did before Movies: three sets, the counter at three
+    assert!(!has_set(&a, movies));
+    assert_eq!(a.next_epoch, 3);
+    // a guest reads only: it cannot open; a member writes: it can, once
+    assert_eq!(run(&mut a, &g, Op::Open(Service::Movies)), Err(Refused::NotAllowed));
+    run(&mut a, &m, Op::Open(Service::Movies)).unwrap();
+    assert_eq!(epoch(&a, movies), 3);
+    assert_eq!(a.next_epoch, 4);
+    assert_eq!(run(&mut a, &o, Op::Open(Service::Movies)), Err(Refused::Opened));
+    assert_eq!(run(&mut a, &o, Op::Open(Service::Files)), Err(Refused::Opened));
+    // everyone in the family holds it, the guest too; the section is shown
+    for k in [o, m, g] {
+        assert!(holds(&a, &k, &movies));
+        assert!(keys_for(&a, &k).iter().any(|s| s.at == movies && s.epoch == 3));
+    }
+    assert!(sections(&a, &m).contains(&Service::Movies));
+    let lib = Where::Thing(Service::Movies, ALBUM);
+    assert_eq!(keyset_of(&a, Service::Movies, &ALBUM).epoch, 3);
+    assert!(allows(&a, &m, &lib, Rung::Write));
+    assert!(!allows(&a, &g, &lib, Rung::Write));
+    // someone removed: the Movies set moves to an epoch they never had
+    run(&mut a, &o, Op::Remove(m)).unwrap();
+    assert!(epoch(&a, movies) > 3);
+    assert!(!holds(&a, &m, &movies));
+    // a grant on Movies alone reaches Movies and nothing else
+    let c = key(6);
+    run(&mut a, &o, grant(Who::Person(c), Rung::Read, movies)).unwrap();
+    assert_eq!(sections(&a, &c), vec![Service::Movies]);
+    assert!(!allows(&a, &c, &Where::Service(Service::Photos), Rung::Read));
 }

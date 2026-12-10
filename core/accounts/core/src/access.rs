@@ -53,15 +53,21 @@ pub enum Service {
     Files,
     Git,
     Photos,
+    // added after records were first made: its key set comes by `Op::Open`
+    Movies,
 }
 
-pub const SERVICES: usize = 3;
+pub const SERVICES: usize = 4;
+// the services every record starts with a key set for; a later one's set is
+// made by an `Open` change, so a record folds the same under every version
+pub const FOUNDED: usize = 3;
 
 pub fn service_at(i: usize) -> Service {
     match i {
         0 => Service::Files,
         1 => Service::Git,
-        _ => Service::Photos,
+        2 => Service::Photos,
+        _ => Service::Movies,
     }
 }
 
@@ -71,6 +77,7 @@ pub fn same_service(a: Service, b: Service) -> bool {
         (Service::Files, Service::Files)
             | (Service::Git, Service::Git)
             | (Service::Photos, Service::Photos)
+            | (Service::Movies, Service::Movies)
     )
 }
 
@@ -216,6 +223,9 @@ pub enum Op {
     Succeed,
     // the organisation deleted: nothing is taken after
     Close,
+    // a service added after the record was made gets its key set, at a fresh
+    // epoch, by someone who may write there
+    Open(Service),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +243,8 @@ pub enum Refused {
     Full,
     Exhausted,
     NoSuccessor,
+    // the service's key set is there already
+    Opened,
     // `org` refused it
     Org(org::Refused),
 }
@@ -245,7 +257,7 @@ pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access {
     };
     let mut keys = Vec::new();
     let mut i = 0;
-    while i < SERVICES {
+    while i < FOUNDED {
         keys.push(KeySet {
             at: Where::Service(service_at(i)),
             epoch: i as u64,
@@ -258,7 +270,7 @@ pub fn new_access(founder: Key, kind: Kind, now: u64) -> Access {
         teams: Vec::new(),
         grants: Vec::new(),
         keys,
-        next_epoch: SERVICES as u64,
+        next_epoch: FOUNDED as u64,
         made: Vec::new(),
         made_all: Made {
             by: [0; 32],
@@ -487,7 +499,7 @@ pub struct ThingReach {
 #[derive(Clone, Debug)]
 pub struct Reach {
     pub ever: u8,
-    pub svc: [u8; 3],
+    pub svc: [u8; 4],
     // sorted by service and id, one each
     pub things: Vec<ThingReach>,
 }
@@ -497,6 +509,7 @@ pub fn svc_index(s: Service) -> u8 {
         Service::Files => 0,
         Service::Git => 1,
         Service::Photos => 2,
+        Service::Movies => 3,
     }
 }
 
@@ -613,7 +626,7 @@ fn dedup_things(v: &[ThingReach]) -> Vec<ThingReach> {
 pub fn reach_of(a: &Access, k: &Key) -> Reach {
     let mut r = Reach {
         ever: 0,
-        svc: [0, 0, 0],
+        svc: [0, 0, 0, 0],
         things: Vec::new(),
     };
     if a.closed {
@@ -634,7 +647,7 @@ pub fn reach_of(a: &Access, k: &Key) -> Reach {
                 Where::Everything => r.ever = max_u8(r.ever, l),
                 Where::Service(s) => {
                     let x = svc_index(s) as usize;
-                    if x < 3 {
+                    if x < SERVICES {
                         r.svc[x] = max_u8(r.svc[x], l);
                     }
                 }
@@ -674,7 +687,7 @@ pub fn reach_level(r: &Reach, at: &Where) -> u8 {
         Where::Everything => r.ever,
         Where::Service(s) => {
             let x = svc_index(*s) as usize;
-            if x < 3 {
+            if x < SERVICES {
                 max_u8(r.ever, r.svc[x])
             } else {
                 r.ever
@@ -682,7 +695,7 @@ pub fn reach_level(r: &Reach, at: &Where) -> u8 {
         }
         Where::Thing(s, t) => {
             let x = svc_index(*s) as usize;
-            let base = if x < 3 { max_u8(r.ever, r.svc[x]) } else { r.ever };
+            let base = if x < SERVICES { max_u8(r.ever, r.svc[x]) } else { r.ever };
             let want = ThingReach {
                 svc: svc_index(*s),
                 id: *t,
@@ -1241,6 +1254,18 @@ fn change(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resul
                 _ => return Err(Refused::NotAllowed),
             }
             a.closed = true;
+            Ok(())
+        }
+        Op::Open(s) => {
+            let at = Where::Service(*s);
+            if keyset_index(&a.keys, &at).is_some() {
+                return Err(Refused::Opened);
+            }
+            if rung_level(a, actor, &at) < level(Rung::Write) {
+                return Err(Refused::NotAllowed);
+            }
+            let e = fresh_epoch(a)?;
+            a.keys.push(KeySet { at, epoch: e });
             Ok(())
         }
     }

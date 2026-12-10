@@ -38,7 +38,7 @@ impl Namespace {
             return Err(bad());
         }
         let service = match self.service.as_str() {
-            "files" => Service::Files, "git" => Service::Git, "photos" => Service::Photos,
+            "files" => Service::Files, "git" => Service::Git, "photos" => Service::Photos, "movies" => Service::Movies,
             _ => return Err(bad()),
         };
         Ok((hex32(&self.record).map_err(Failure::Malformed)?, service, hex32(&self.thing).map_err(Failure::Malformed)?))
