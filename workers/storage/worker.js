@@ -2345,14 +2345,19 @@ const ADDRS_REFRESH = 24 * 60 * 60;
 // relay_message), and the shape of one (relay_ok): https to a public
 // address (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7, nor any
 // addrOk refuses) on the relay's own ports, 443 and 7842 for its address
-// discovery, and its certificate's SHA-256
+// discovery, or, marked "mapped", the unprivileged ports a router mapped them
+// onto; and its certificate's SHA-256
 export const RELAY_TCP = 443;
 export const RELAY_UDP = 7842;
 export const relayMessage = (key, at, spec, ok) => `commonty storage relay v1\n${key}\n${at}\n${spec}\n${ok ? 1 : 0}`;
 export function relayOk(spec) {
   if (typeof spec !== 'string' || spec.length > 200) return false;
-  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):(\d+) (\d+) [0-9a-f]{64}$/.exec(spec);
-  if (!m || m[2] !== String(RELAY_TCP) || m[3] !== String(RELAY_UDP)) return false;
+  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):([1-9]\d{0,4}) ([1-9]\d{0,4}) [0-9a-f]{64}( mapped)?$/.exec(spec);
+  if (!m) return false;
+  const [port, qad] = [Number(m[2]), Number(m[3])];
+  const own = port === RELAY_TCP && qad === RELAY_UDP;
+  const mapping = m[4] !== undefined && port >= 1024 && port <= 65535 && qad >= 1024 && qad <= 65535;
+  if (!own && !mapping) return false;
   if (m[1].startsWith('[')) {
     const g = expand6(m[1].slice(1, -1));
     if (!g || (g[0] & 0xe000) !== 0x2000) return false;

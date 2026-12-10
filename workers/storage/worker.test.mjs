@@ -2115,6 +2115,11 @@ test('a box\'s relay goes only to members, boxes and guests with a pass, as the 
     assert.equal(relayOk(bad), false, bad);
   }
   assert.equal(relayOk(`https://[2600:1700::21]:443 7842 ${'ab'.repeat(32)}`), true);
+  // the ports a router chose, recorded as its mapping, never a low one
+  assert.equal(relayOk(`https://8.8.8.8:44176 36045 ${'ab'.repeat(32)} mapped`), true);
+  assert.equal(relayOk(`https://8.8.8.8:22 36045 ${'ab'.repeat(32)} mapped`), false);
+  assert.equal(relayOk(`https://10.0.0.1:44176 36045 ${'ab'.repeat(32)} mapped`), false);
+  assert.equal(relayOk(`https://8.8.8.8:443 7842 ${'ab'.repeat(32)} nope`), false);
   later(1);
   assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true))[0], 200);
   assert.equal((await listAs(boxB)).relay, spec);

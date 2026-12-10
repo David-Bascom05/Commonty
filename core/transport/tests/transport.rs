@@ -329,7 +329,7 @@ async fn a_pinned_relay_is_taken_by_its_pin_alone() {
 fn a_relay_spec_reads_only_as_written() {
     use commonty_transport::RelaySpec;
     let pin = hex::encode([3u8; 32]);
-    for good in [format!("https://8.8.8.8:443 7842 {pin}"), format!("https://[2600:1700::21]:40443 47842 {pin}")] {
+    for good in [format!("https://8.8.8.8:443 7842 {pin}"), format!("https://[2600:1700::21]:40443 47842 {pin}"), format!("https://8.8.8.8:44176 36045 {pin} mapped")] {
         assert_eq!(RelaySpec::parse(&good).unwrap().to_string(), good);
     }
     for bad in [
@@ -337,6 +337,7 @@ fn a_relay_spec_reads_only_as_written() {
         format!("https://relay.example:443 7842 {pin}"),
         format!("https://8.8.8.8:443 0 {pin}"),
         format!("https://8.8.8.8:443 7842 {pin} x"),
+        format!("https://8.8.8.8:443 7842 {pin} mapped x"),
         format!("https://8.8.8.8:0443 7842 {pin}"),
         "https://8.8.8.8:443 7842 00".to_string(),
         format!("http://8.8.8.8:443 7842 {pin}"),

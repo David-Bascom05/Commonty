@@ -103,18 +103,21 @@ impl RelayRole {
     }
 }
 
-// What a box may offer: the router's mapping of both ports (onto the same
-// outside ports: a relay is only ever named at its own), else the address
-// its owner named, else a public address it learned (a forwarded port, at
-// the relay's own ports)
+// What a box may offer: the router's mapping of both ports (recorded as
+// such when it chose other outside ports), and only while it has none, the
+// address its owner named or a public address it learned (a forwarded port,
+// at the relay's own ports)
 pub fn candidate(mapped: Option<(SocketAddrV4, SocketAddrV4)>, found: &[SocketAddr], named: Option<IpAddr>, pin: [u8; 32]) -> Option<RelaySpec> {
+    if let Some((t, u)) = mapped {
+        let spec = if t.port() == RELAY_TCP && u.port() == RELAY_UDP {
+            RelaySpec::new(SocketAddr::V4(t), u.port(), pin)
+        } else {
+            RelaySpec::mapped(SocketAddr::V4(t), u.port(), pin)
+        };
+        return crate::arbiter::relay_ok(&spec).then_some(spec);
+    }
     let at = |ip: IpAddr| RelaySpec::new(SocketAddr::new(ip, RELAY_TCP), RELAY_UDP, pin);
-    let mapped = mapped.filter(|(t, u)| t.port() == RELAY_TCP && u.port() == RELAY_UDP).map(|(t, _)| at(IpAddr::V4(*t.ip())));
-    mapped
-        .into_iter()
-        .chain(named.map(at))
-        .chain(found.iter().map(|a| at(a.ip())))
-        .find(crate::arbiter::relay_ok)
+    named.map(at).into_iter().chain(found.iter().map(|a| at(a.ip()))).find(crate::arbiter::relay_ok)
 }
 
 // The box's own relay as the box itself reaches it: on its own loopback,
@@ -288,10 +291,14 @@ mod tests {
         assert_eq!(candidate(None, &found, None, pin).unwrap().url, "https://9.9.9.9:443");
         assert!(candidate(None, &found[..1], None, pin).is_none());
         assert_eq!(candidate(None, &[], Some("1.1.1.1".parse().unwrap()), pin).unwrap().url, "https://1.1.1.1:443");
-        // a mapping onto other outside ports, or onto a house or CGNAT
-        // address, is not offered
-        for (t, u) in [("8.8.8.8:40443", "8.8.8.8:7842"), ("8.8.8.8:443", "8.8.8.8:47842"), ("10.0.0.1:443", "10.0.0.1:7842"), ("100.64.1.1:443", "100.64.1.1:7842")] {
-            assert!(candidate(Some((t.parse().unwrap(), u.parse().unwrap())), &[], None, pin).is_none(), "{t}");
+        // a mapping onto other outside ports is offered as a mapping, and
+        // no assumed forward is offered beside a mapping
+        let other = Some(("8.8.8.8:44176".parse().unwrap(), "8.8.8.8:36045".parse().unwrap()));
+        let got = candidate(other, &found, Some("1.1.1.1".parse().unwrap()), pin).unwrap();
+        assert_eq!(got.to_string(), format!("https://8.8.8.8:44176 36045 {} mapped", hex::encode(pin)));
+        // onto a low port, or a house or CGNAT address: nothing
+        for (t, u) in [("8.8.8.8:22", "8.8.8.8:7842"), ("10.0.0.1:443", "10.0.0.1:7842"), ("100.64.1.1:443", "100.64.1.1:7842")] {
+            assert!(candidate(Some((t.parse().unwrap(), u.parse().unwrap())), &found, None, pin).is_none(), "{t}");
         }
         for ip in ["172.16.0.1", "100.127.0.1", "fd00::1", "fe80::1", "::1"] {
             assert!(candidate(None, &[], Some(ip.parse().unwrap()), pin).is_none(), "{ip}");

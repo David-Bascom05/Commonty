@@ -280,11 +280,14 @@ pub fn relay_message(key: &Key, at: u64, spec: &str, ok: bool) -> String {
 
 // A relay a box may name: https to a public address (never a house, CGNAT
 // or unique-local one, nor any addr_ok refuses), on the relay's own ports
-// (relay_check::RELAY_TCP and RELAY_UDP, which a router mapped as asked):
-// nodes are never pointed at another service, here or anywhere
+// (relay_check::RELAY_TCP and RELAY_UDP), or, recorded as its router's
+// mapping of them, on the unprivileged ports the router chose: nodes are
+// never pointed at a low port of another service
 pub fn relay_ok(r: &RelaySpec) -> bool {
     let Some(a) = r.addr() else { return false };
-    if a.port() != crate::relay_check::RELAY_TCP || r.qad != crate::relay_check::RELAY_UDP || !public_ip(&a.ip()) {
+    let own = a.port() == crate::relay_check::RELAY_TCP && r.qad == crate::relay_check::RELAY_UDP;
+    let mapping = r.mapped && a.port() >= 1024 && r.qad >= 1024;
+    if !(own || mapping) || !public_ip(&a.ip()) {
         return false;
     }
     let probe = match a.ip() {
@@ -593,6 +596,9 @@ mod boxes_tests {
         let at = |s: &str, q: u16| RelaySpec::new(s.parse().unwrap(), q, [1; 32]);
         assert!(relay_ok(&at("8.8.8.8:443", 7842)));
         assert!(relay_ok(&at("[2600:1700::21]:443", 7842)));
+        assert!(relay_ok(&RelaySpec::mapped("8.8.8.8:44176".parse().unwrap(), 36045, [1; 32])));
+        assert!(!relay_ok(&RelaySpec::mapped("8.8.8.8:22".parse().unwrap(), 36045, [1; 32])));
+        assert!(!relay_ok(&RelaySpec::mapped("10.0.0.1:44176".parse().unwrap(), 36045, [1; 32])));
         for (a, q) in [("8.8.8.8:8443", 7842), ("8.8.8.8:443", 47842), ("10.0.0.1:443", 7842), ("172.20.0.1:443", 7842),
             ("192.168.1.2:443", 7842), ("100.64.0.1:443", 7842), ("127.0.0.1:443", 7842), ("[fd00::1]:443", 7842), ("[fe80::1]:443", 7842),
             ("192.0.2.1:443", 7842)] {

@@ -120,17 +120,24 @@ impl NodeAddr {
 /// Members-only relay addresses): where it answers (https to an IP and a TCP
 /// port), its QUIC address discovery port (UDP), and the SHA-256 of its
 /// self-signed certificate, which is all a node checks of its TLS. Written
-/// `https://203.0.113.5:443 7842 <pin hex>`.
+/// `https://203.0.113.5:443 7842 <pin hex>`, and ` mapped` after it when the
+/// ports are what the box's router mapped the relay's own ports onto.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RelaySpec {
     pub url: String,
     pub qad: u16,
     pub pin: [u8; 32],
+    pub mapped: bool,
 }
 
 impl RelaySpec {
     pub fn new(addr: SocketAddr, qad: u16, pin: [u8; 32]) -> RelaySpec {
-        RelaySpec { url: format!("https://{addr}"), qad, pin }
+        RelaySpec { url: format!("https://{addr}"), qad, pin, mapped: false }
+    }
+
+    /// at the ports the box's router mapped its relay's own ports onto
+    pub fn mapped(addr: SocketAddr, qad: u16, pin: [u8; 32]) -> RelaySpec {
+        RelaySpec { mapped: true, ..RelaySpec::new(addr, qad, pin) }
     }
 
     /// where the relay answers; None for a URL that is not https to an IP
@@ -141,12 +148,17 @@ impl RelaySpec {
     pub fn parse(s: &str) -> Option<RelaySpec> {
         let mut it = s.split(' ');
         let (url, qad, pin) = (it.next()?, it.next()?, it.next()?);
+        let mapped = match it.next() {
+            None => false,
+            Some("mapped") => true,
+            Some(_) => return None,
+        };
         if it.next().is_some() || s.len() > 200 {
             return None;
         }
         let mut p = [0u8; 32];
         hex::decode_to_slice(pin, &mut p).ok()?;
-        let spec = RelaySpec { url: url.to_string(), qad: qad.parse().ok().filter(|q| *q > 0)?, pin: p };
+        let spec = RelaySpec { url: url.to_string(), qad: qad.parse().ok().filter(|q| *q > 0)?, pin: p, mapped };
         // the canonical form only, so a signature over it means one thing
         let addr = spec.addr()?;
         (addr.port() > 0 && spec.url == format!("https://{addr}") && spec.to_string() == s).then_some(spec)
@@ -160,7 +172,7 @@ impl RelaySpec {
 
 impl fmt::Display for RelaySpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {} {}", self.url, self.qad, hex::encode(self.pin))
+        write!(f, "{} {} {}{}", self.url, self.qad, hex::encode(self.pin), if self.mapped { " mapped" } else { "" })
     }
 }
 

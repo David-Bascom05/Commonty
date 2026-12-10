@@ -125,13 +125,14 @@ to members, the fleet's boxes and guests.
 
 - Every box offers one (`commonty.storage.publicRelay`, on by default): it
   listens on TCP 443 (its own TLS) and UDP 7842 (address discovery), and
-  asks its router to map both onto the same outside ports (UPnP, NAT-PMP or
-  PCP, the `portmapper` crate iroh uses for its own port), or takes the IP
-  its owner forwarded them at (`publicRelay.address`), or a public address
-  the transport learned. A relay is only ever named at a public address
-  (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7) and at 443 and
-  7842 exactly, so no node is ever pointed at another service; a router
-  that maps other outside ports hosts no relay.
+  asks its router to map both (UPnP, NAT-PMP or PCP, the `portmapper` crate
+  iroh uses for its own port); only while there is no mapping does it take
+  the IP its owner forwarded them at (`publicRelay.address`), or a public
+  address the transport learned, at 443 and 7842. A relay is only ever
+  named at a public address (never RFC 1918, CGNAT 100.64/10 or
+  unique-local fc00::/7), at 443 and 7842, or at the unprivileged ports a
+  router chose, recorded as its mapping (` mapped` in the record): never a
+  low port of another service.
 - It is a relay only once a box of another home (by the signed `where`)
   reaches it from outside: that box connects to it as a relay client over
   the pinned TLS, admitted as a box, then does address discovery on its UDP
