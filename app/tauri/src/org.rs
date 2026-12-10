@@ -1045,7 +1045,7 @@ mod tests {
         let s = spaces("david", &[acme], Some(&id));
         assert_eq!(s["current"], id);
         assert_eq!(s["spaces"][0]["kind"], "person");
-        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos"]));
+        assert_eq!(s["spaces"][0]["sections"], json!(["files", "git", "photos", "movies"]));
         assert_eq!(s["spaces"][1]["title"], "acme");
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
