@@ -503,6 +503,19 @@ Built:
   them, removes one, and sets auto-remove (a download watched to the end
   goes, and the show's next episodes, up to a number set, come down).
   They go with the device's sealed cache when it is locked out.
+- Checked under systemd in a VM (`tests/movies/convert-vm`, 2026-12-10):
+  two conversions at once on the box's converter service, each as its own
+  user id with no other group and no capability left (it drops them all,
+  so it cannot become root again), and neither reads the other's files,
+  sees or signals its processes, reads its /proc, or reaches its session.
+  The run found that conversions kept the unit's ambient capabilities after
+  changing user; every conversion was refused by the check that it could
+  not change back, so no box ever converted. Fixed in the same change.
+- Picture subtitles burned in, tested on a real DVD subtitle made without
+  ffmpeg (`core/movies/convert/tests/fixtures/vobsub.sh`: spumux, mencoder,
+  mkvmerge): import names the track a picture one, and the burned picture
+  shows it while it is on and not after. A subtitle already on screen at a
+  seek is read from eight seconds before, so it shows at once.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
   file the window cannot play (MKV, an old codec) is converted by ffmpeg,
   contained as above, reading the file by ranges from a session on
@@ -561,9 +574,9 @@ Not yet:
   - Casting last: mDNS for Cast and AirPlay receivers, the Cast V2
     protocol (TLS, protobuf) and AirPlay's HTTP, serving through
     `serve.rs` with `Peer::FirstAddress` on the LAN address.
-  - A VM test that a box's converter service gives each conversion its
-    own user id under systemd (the root-only unit test
-    `a_box_conversion_runs_as_its_own_user` skips without root).
+  - The VM test (`movies-convert-vm`) is the gate for the converter
+    service; run it on the laptop (`lapbuild <worktree> movies-convert-vm`),
+    as GitHub's AMD runners only advise on VM tests.
   - The Movies settings (posters and details, subtitle size and language,
     downloads) in Settings, Movies; they are in the player and the
     Downloads dialog now.
