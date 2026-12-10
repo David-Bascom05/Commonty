@@ -121,11 +121,14 @@ impl Backend for AppBackend {
     fn grant_for(&self, q: &Question) -> Grant {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
+        // allowed again: its count of originals starts again
+        crate::photos_agent::originals().allowed(&q.program().key());
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 
-    fn serve_photos(&self, req: Request, grant: &Grant, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
-        self.app.state::<Device>().photos_agent(req, grant, input, confirm)
+    fn serve_photos(&self, req: Request, program: &commonty_agent::peer::Program, grant: &Grant, input: Option<&Path>,
+        confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        self.app.state::<Device>().photos_agent(req, &program.key(), grant, input, confirm)
     }
 
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {

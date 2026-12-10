@@ -15,19 +15,97 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::{Condvar, Mutex, OnceLock};
 
 type Key = [u8; 32];
 
-/// Originals given out since the app unlocked: each thousand more asks
-static ORIGINALS: AtomicU64 = AtomicU64::new(0);
 const ASK_EVERY: u64 = 1000;
 // a file read whole before it is added; larger ones stream in
 const WHOLE: u64 = 256 << 20;
 
-/// The app locked: the count starts again
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Asking {
+    #[default]
+    Open,
+    // one question about more is up: every original waits on its answer
+    Pending,
+    // the person said no: no more originals until the program is allowed again
+    Denied,
+}
+
+#[derive(Default)]
+struct Count {
+    served: u64,
+    allowed: u64,
+    state: Asking,
+}
+
+/// Originals each program was given in this sitting: past each thousand,
+/// one question, and every request for an original waits on it; a Deny
+/// holds until the program is allowed Photos again or the app locks
+#[derive(Default)]
+pub(crate) struct Originals {
+    counts: Mutex<HashMap<String, Count>>,
+    answered: Condvar,
+}
+
+impl Originals {
+    /// One more original for `program`, asking first when it is past what
+    /// was allowed. Refused while a Deny holds
+    pub(crate) fn take(&self, program: &str, every: u64, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<(), String> {
+        let mut m = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let c = m.entry(program.to_string()).or_insert_with(|| Count { allowed: every, ..Count::default() });
+            match c.state {
+                Asking::Denied => return Err("not done: you said no to more originals in the Commonty app".into()),
+                Asking::Pending => {
+                    m = self.answered.wait(m).unwrap_or_else(|e| e.into_inner());
+                }
+                Asking::Open if c.served < c.allowed => {
+                    c.served += 1;
+                    return Ok(());
+                }
+                Asking::Open => {
+                    c.state = Asking::Pending;
+                    drop(m);
+                    let yes = confirm(Risk::ExportPhotos { count: every });
+                    m = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+                    let c = m.entry(program.to_string()).or_default();
+                    match yes {
+                        Ok(true) => {
+                            c.allowed += every;
+                            c.state = Asking::Open;
+                        }
+                        Ok(false) | Err(_) => c.state = Asking::Denied,
+                    }
+                    self.answered.notify_all();
+                    yes?;
+                }
+            }
+        }
+    }
+
+    /// Allowed Photos again: its count starts again
+    pub(crate) fn allowed(&self, program: &str) {
+        self.counts.lock().unwrap_or_else(|e| e.into_inner()).remove(program);
+        self.answered.notify_all();
+    }
+
+    fn clear(&self) {
+        self.counts.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.answered.notify_all();
+    }
+}
+
+pub(crate) fn originals() -> &'static Originals {
+    static O: OnceLock<Originals> = OnceLock::new();
+    O.get_or_init(Originals::default)
+}
+
+/// The app locked: every count starts again
 pub(crate) fn forget() {
-    ORIGINALS.store(0, Ordering::SeqCst);
+    originals().clear();
 }
 
 fn id_of(s: &str) -> Result<Key, String> {
@@ -111,7 +189,7 @@ impl Device {
     }
 
     /// A Photos request from a program, within `grant`
-    pub(crate) fn photos_agent(&self, req: Request, grant: &Grant, input: Option<&Path>,
+    pub(crate) fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
         confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.photos_unlocked()?;
         let p = library_of(self)?;
@@ -133,18 +211,17 @@ impl Device {
             }
             Request::PhotosGet { id, what } => {
                 let i = id_of(&id)?;
+                // each thousand originals more in a sitting asks first, before
+                // the library is held (others wait on the question meanwhile)
+                if matches!(what.as_str(), "original" | "edited") {
+                    originals().take(program, ASK_EVERY, confirm)?;
+                }
                 let lib = p.read().unwrap_or_else(|e| e.into_inner());
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;
                 let bytes = match what.as_str() {
                     "screen" => lib.image(&b, Size::Screen, &i, false)?,
                     "grid" => lib.image(&b, Size::Grid2x, &i, false)?,
                     _ => {
-                        // each thousand originals more in a sitting asks first
-                        let n = ORIGINALS.fetch_add(1, Ordering::SeqCst) + 1;
-                        if n > ASK_EVERY && n % ASK_EVERY == 1 && !confirm(Risk::ExportPhotos { count: ASK_EVERY })? {
-                            ORIGINALS.fetch_sub(1, Ordering::SeqCst);
-                            return Err("not done: you said no in the Commonty app".into());
-                        }
                         let original = lib.original(&b, &i, false)?;
                         match (&what[..], &item.edits) {
                             ("edited", Some(r)) if !r.is_empty() && item.media != 1 => commonty_photos_render::edited(&original, r)?,
@@ -234,3 +311,47 @@ impl Device {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    // Many requests at once past the limit: one question, all waiting on it;
+    // a Deny refuses every one after it until the program is allowed again
+    #[test]
+    fn one_question_for_many_and_a_deny_holds() {
+        let o = Arc::new(Originals::default());
+        let asked = Arc::new(AtomicU64::new(0));
+        for _ in 0..3 {
+            o.take("p", 3, &mut |_| Ok(true)).unwrap();
+        }
+        let answer = Arc::new(Mutex::new(false));
+        let threads: Vec<_> = (0..8).map(|_| {
+            let (o, asked, answer) = (o.clone(), asked.clone(), answer.clone());
+            std::thread::spawn(move || o.take("p", 3, &mut |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                Ok(*answer.lock().unwrap())
+            }))
+        }).collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "one question for all of them");
+        assert!(results.iter().all(|r| r.is_err()), "nothing past the limit after a Deny: {results:?}");
+        assert!(o.take("p", 3, &mut |_| Ok(true)).is_err(), "the Deny holds without asking again");
+        assert!(o.take("q", 3, &mut |_| Ok(true)).is_ok(), "another program has its own count");
+        o.allowed("p");
+        assert!(o.take("p", 3, &mut |_| Ok(true)).is_ok(), "allowed again: counted again");
+    }
+
+    #[test]
+    fn an_allow_lets_the_next_thousand_through() {
+        let o = Originals::default();
+        let mut asked = 0;
+        for _ in 0..7 {
+            o.take("p", 3, &mut |_| { asked += 1; Ok(true) }).unwrap();
+        }
+        assert_eq!(asked, 2, "asked at 4 and 7");
+    }
+}

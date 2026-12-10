@@ -7,6 +7,9 @@
 use commonty_photos_core::recipe::{Mark, Point, Recipe};
 use image::{imageops, Rgb, RgbImage};
 
+// a stroke's piece: from, to, in pixels
+type Segment = ((f32, f32), (f32, f32));
+
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
 /// device does not draw, or markup with words (drawn only in the app, whose
 /// fonts these are)
@@ -132,7 +135,7 @@ fn colour(c: &str) -> [f32; 3] {
 fn draw(img: &mut RgbImage, m: &Mark, w: f32) {
     let h = img.height() as f32;
     let at = |p: &Point| (p.x * w, p.y * h);
-    let (segments, col, width, alpha): (Vec<((f32, f32), (f32, f32))>, &str, f32, f32) = match m {
+    let (segments, col, width, alpha): (Vec<Segment>, &str, f32, f32) = match m {
         Mark::Pen { points, color, width, highlighter } => {
             let pts: Vec<_> = points.iter().map(at).collect();
             let segs = if pts.len() == 1 { vec![(pts[0], pts[0])] } else { pts.windows(2).map(|p| (p[0], p[1])).collect() };
@@ -167,7 +170,7 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) {
 
 // every pixel within `r` of a segment, covered once (so a highlighter's
 // overlaps do not darken), edges smoothed over a pixel
-fn stroke(img: &mut RgbImage, segs: &[((f32, f32), (f32, f32))], col: [f32; 3], r: f32, alpha: f32) {
+fn stroke(img: &mut RgbImage, segs: &[Segment], col: [f32; 3], r: f32, alpha: f32) {
     if segs.is_empty() {
         return;
     }

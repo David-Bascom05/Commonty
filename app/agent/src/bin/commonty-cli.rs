@@ -37,7 +37,7 @@ commonty mail list [--unread] [--sent] [--spam] [--label <label>] [--search <tex
 commonty mail read <id>
 commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)
 commonty photos list [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]
-commonty photos get <id> [<file> | -] [--edited | --screen | --grid]
+commonty photos get <id> [<file> | -] [--edited | --screen | --grid] [--force]   (never over a file unless --force)
 commonty photos import <file or folder>... [--album <id>]   (Google Takeout's details beside a file are read)
 commonty photos export <folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited]
 commonty photos albums
@@ -635,16 +635,46 @@ fn pictures(paths: &[String]) -> Vec<std::path::PathBuf> {
     out
 }
 
-// one photo's bytes into `dest` whole, or nothing there
-fn take_to(c: &mut Client, size: u64, dest: &std::path::Path) -> Result<(), String> {
-    let tmp = dest.with_extension("commonty-part");
-    let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+// A file name for a photo from what its details say (another member or
+// program may have written them): its own name only, letters, digits and a
+// few marks, never hidden (a leading dot), never a name the system keeps
+// for itself, with a picture's or video's extension
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if PICTURES.contains(&e.to_ascii_lowercase().as_str()) => (s, e.to_ascii_lowercase()),
+        _ => (base, "jpg".to_string()),
+    };
+    let mut stem: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.')).take(100).collect();
+    stem = stem.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).to_string();
+    let reserved = ["con", "prn", "aux", "nul"].contains(&stem.to_ascii_lowercase().as_str())
+        || (stem.len() == 4 && ["com", "lpt"].contains(&stem[..3].to_ascii_lowercase().as_str()) && stem.as_bytes()[3].is_ascii_digit());
+    if stem.is_empty() || reserved {
+        stem = format!("photo{}", if stem.is_empty() { String::new() } else { format!("-{stem}") });
+    }
+    format!("{stem}.{ext}")
+}
+
+// A new file at `dest`, never one already there unless `overwrite`
+fn create(dest: &std::path::Path, overwrite: bool) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true);
+    if overwrite { o.create(true).truncate(true) } else { o.create_new(true) };
+    o.open(dest)
+}
+
+// one photo's bytes into `dest` whole, or nothing left there
+fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -> Result<(), String> {
+    let mut f = create(dest, overwrite).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{}: already there (--force to replace it)", dest.display()),
+        _ => format!("{}: {e}", dest.display()),
+    })?;
     let got = c.take(&mut f, size);
     drop(f);
     if got.as_ref().is_ok_and(|&n| n == size) {
-        std::fs::rename(&tmp, dest).map_err(|e| format!("{}: {e}", dest.display()))
+        Ok(())
     } else {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(dest);
         Err(got.err().unwrap_or("the photo came short".into()))
     }
 }
@@ -685,14 +715,13 @@ fn photos(args: &[String]) -> Result<(), String> {
             let mut c = Client::connect(Service::Photos)?;
             let v = c.call(&req)?;
             let size = v["size"].as_u64().unwrap_or(0);
-            let name = safe(v["name"].as_str().unwrap_or("photo")).replace(['/', '\\'], "_");
-            let dest = plain.get(1).cloned().unwrap_or(name);
+            let dest = plain.get(1).cloned().unwrap_or_else(|| safe_name(v["name"].as_str().unwrap_or("")));
             if dest == "-" {
                 let mut out = std::io::stdout().lock();
                 c.take(&mut out, size)?;
                 return out.flush().map_err(|e| e.to_string());
             }
-            take_to(&mut c, size, std::path::Path::new(&dest))
+            take_to(&mut c, size, std::path::Path::new(&dest), named.contains_key("force"))
         }
         "import" => {
             let files = pictures(&plain);
@@ -738,19 +767,22 @@ fn photos(args: &[String]) -> Result<(), String> {
             let mut c = Client::connect(Service::Photos)?;
             let ids: Vec<String> = c.call(&req)?["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
             let kind = if named.contains_key("edited") { "edited" } else { "original" };
-            let mut taken_names = std::collections::BTreeSet::new();
             for (n, id) in ids.iter().enumerate() {
                 let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into() })?;
-                let name = safe(v["name"].as_str().unwrap_or("photo")).replace(['/', '\\'], "_");
-                // two photos of one name: the later one numbered
-                let mut dest = name.clone();
-                let mut k = 2;
-                while !taken_names.insert(dest.clone()) || folder.join(&dest).exists() {
-                    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-                    dest = if ext.is_empty() { format!("{stem}-{k}") } else { format!("{stem}-{k}.{ext}") };
-                    k += 1;
-                }
-                take_to(&mut c, v["size"].as_u64().unwrap_or(0), &folder.join(&dest))?;
+                let name = safe_name(v["name"].as_str().unwrap_or(""));
+                // never over a file there: a name taken is numbered, the file
+                // made new each time so two exports never meet
+                let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "jpg"));
+                let mut k = 1;
+                let dest = loop {
+                    let dest = folder.join(if k == 1 { name.clone() } else { format!("{stem}-{k}.{ext}") });
+                    match create(&dest, false) {
+                        Ok(_) => break dest,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 10_000 => k += 1,
+                        Err(e) => return Err(format!("{}: {e}", dest.display())),
+                    }
+                };
+                take_to(&mut c, v["size"].as_u64().unwrap_or(0), &dest, true)?;
                 eprint!("\r{} of {}", n + 1, ids.len());
             }
             eprintln!();
@@ -799,5 +831,39 @@ fn main() -> ExitCode {
             eprintln!("commonty: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a name from a photo's details never leaves the folder, hides, or takes
+    // a name the system keeps
+    #[test]
+    fn names_from_details_are_safe() {
+        assert_eq!(safe_name("IMG_0001.JPG"), "IMG_0001.jpg");
+        assert_eq!(safe_name(".bashrc"), "bashrc.jpg");
+        assert_eq!(safe_name(".."), "photo.jpg");
+        assert_eq!(safe_name("../../etc/passwd"), "passwd.jpg");
+        assert_eq!(safe_name("a\\b\\c.mov"), "c.mov");
+        assert_eq!(safe_name("CON.jpg"), "photo-CON.jpg");
+        assert_eq!(safe_name("com1.png"), "photo-com1.png");
+        assert_eq!(safe_name("shell.sh"), "shell.sh.jpg");
+        assert_eq!(safe_name(""), "photo.jpg");
+        assert_eq!(safe_name("x\u{202e}gpj.exe"), "xgpj.exe.jpg");
+        assert!(!safe_name(&"a".repeat(500)).starts_with('.'));
+    }
+
+    #[test]
+    fn a_file_there_is_never_replaced_unless_asked() {
+        let dir = std::env::temp_dir().join(format!("commonty-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.jpg");
+        std::fs::write(&f, b"mine").unwrap();
+        assert_eq!(create(&f, false).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&f).unwrap(), b"mine");
+        assert!(create(&f, true).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

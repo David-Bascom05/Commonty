@@ -69,7 +69,7 @@ pub trait Backend: Send + Sync + 'static {
         Grant::read_only()
     }
     /// A Photos request, already checked, answered within `grant` alone
-    fn serve_photos(&self, _req: Request, _grant: &Grant, _input: Option<&Path>,
+    fn serve_photos(&self, _req: Request, _program: &Program, _grant: &Grant, _input: Option<&Path>,
         _confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         Err("Photos is not served here".into())
     }
@@ -522,13 +522,14 @@ impl Server {
                 });
                 // Photos only within what the person chose; none means nothing
                 let grant = if service == Service::Photos { guard(&self.gate).grant_of(program, service) } else { None };
+                let asking = program.clone();
                 let server = self.clone();
                 let program = program.clone();
                 let check: Authorization = Arc::new(move || server.still(&program, service, permit));
                 let input = input.as_ref().map(|i| i.0.as_path());
                 if service == Service::Photos {
                     match grant {
-                        Some(grant) => authorized_scope(check, || self.backend.serve_photos(req, &grant, input, &mut confirm)),
+                        Some(grant) => authorized_scope(check, || self.backend.serve_photos(req, &asking, &grant, input, &mut confirm)),
                         None => Err("Photos was not allowed for this program".into()),
                     }
                 } else {
