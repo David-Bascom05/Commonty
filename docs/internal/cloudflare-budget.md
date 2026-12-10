@@ -223,7 +223,11 @@ Photos library browsed from a phone on mobile data is thousands a day.
   nothing when nothing changed. What changes on every request (replay
   entries, challenges, counters, last-seen times) stays in memory.
 - No index that doubles a write: a table keyed by text is WITHOUT ROWID.
-- An object reads its state from memory; SQLite once after a restart.
+- An object reads its state from memory, and after a wake from hibernation
+  (it is evicted between events) from one snapshot row, not every record:
+  the controller read ~14,000 rows an hour with three boxes until
+  2026-12-10, ~300 since. A box's unchanged heartbeat is answered from
+  its socket and the state's digest, two rows.
 - KV for what changes rarely and is read a lot, never for what changes per
   request: 1,000 writes a day is the whole account's.
 - A box polls a Worker at most every few minutes and only while it has

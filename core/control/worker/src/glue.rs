@@ -14,9 +14,15 @@ use worker::*;
 fn fault(e: impl ToString) -> Error {
     Error::RustError(e.to_string())
 }
-/// How long placement goes on after the names log was last read: an outage
-/// of the users Worker stops new placements, never running work.
-const ACCOUNTS_WINDOW: u64 = 10 * 60;
+/// How often the names log is read again while nothing else asks (each
+/// read writes its window: the budget's renewals), and how long placement
+/// goes on after the last read: an outage of the users Worker stops new
+/// placements, never running work. The window outlasts the renewal by the
+/// watchdog's five minutes, so a renewal always comes before it ends; with
+/// half the window as the threshold the five-minute watchdog renewed every
+/// time (twice the budget's rows, measured 2026-12-10).
+const ACCOUNTS_RENEW: u64 = 10 * 60;
+const ACCOUNTS_WINDOW: u64 = ACCOUNTS_RENEW + 5 * 60;
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     // the watchdog's path is internal: only the scheduled event reaches it
@@ -264,6 +270,12 @@ struct Connection {
     epoch: u64,
     sequence: u64,
     seen: u64,
+    /// A heartbeat taken on the full path: the box's key, the stored
+    /// manifest's digest and the report's. The same report while the state
+    /// is unchanged is the same heartbeat, answered after a wake from
+    /// hibernation without reading the state (two rows, not all of them)
+    #[serde(default)]
+    quiet: Option<(String, String, String)>,
 }
 impl SqlStore<'_> {
     fn initialize(&self) -> Result<()> {
@@ -280,6 +292,10 @@ impl SqlStore<'_> {
         sql.exec("CREATE TABLE IF NOT EXISTS routes_written(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
         // slow mode until then (the brake): written when it changes
         sql.exec("CREATE TABLE IF NOT EXISTS slow(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+        // the whole saved state in one row, with the digest of the manifest
+        // it is: an object woken from hibernation reads two rows, not every
+        // record (each wake read them all: 14,000 rows an hour with 3 boxes)
+        sql.exec("CREATE TABLE IF NOT EXISTS snapshot(id INTEGER PRIMARY KEY CHECK(id=1), root TEXT NOT NULL, value TEXT NOT NULL)", None)?;
         // once: the records the manifest names moved from `objects` (gone
         // after, so this fails and nothing more happens)
         if sql
@@ -392,7 +408,13 @@ impl Controller {
         if let Some(row) = slow.first() {
             self.slow_until.set(self.slow_until.get().max(row.value.parse().unwrap_or(0)));
         }
-        let loaded = durable::load_manifest(&store).map_err(fault)?;
+        let loaded = match self.snapshot_read(&store)? {
+            Some(l) => Some(l),
+            None => {
+                console_log!("woke: the records read (no snapshot of this manifest)");
+                durable::load_manifest(&store).map_err(fault)?
+            }
+        };
         let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
         // read again on every wake from hibernation, when the boxes' sockets
         // (and what they kept of each box) are still here; with none, the
@@ -408,6 +430,26 @@ impl Controller {
             e.slow_until = self.slow_until.get();
         }
         Ok(engine)
+    }
+    /// The saved state from its one-row snapshot, when that is of the
+    /// manifest stored now; else None (the records are read)
+    fn snapshot_read(&self, store: &SqlStore) -> Result<Option<(Engine, durable::Manifest)>> {
+        let Some(root) = store.root().map_err(fault)? else {
+            return Ok(None);
+        };
+        #[derive(serde::Deserialize)]
+        struct Snap {
+            root: String,
+            value: String,
+        }
+        let rows = self.state.storage().sql().exec("SELECT root, value FROM snapshot WHERE id=1", None)?.to_array::<Snap>()?;
+        let Some(snap) = rows.first().filter(|s| s.root == crate::wire::digest(root.as_bytes())) else {
+            return Ok(None);
+        };
+        let (Ok(engine), Ok(manifest)) = (serde_json::from_str::<Engine>(&snap.value), serde_json::from_str::<durable::Manifest>(&root)) else {
+            return Ok(None);
+        };
+        Ok(Some((engine, manifest)))
     }
     /// The brake's word from the watchdog: slow mode until `until` (a later
     /// one only; midnight ends it), kept in memory and written on a change
@@ -501,14 +543,38 @@ impl Controller {
             };
             console_log!("saved: {} rows written ({})", store.1.get(), changed.join(" "));
         }
+        if store.1.get() > 0 {
+            // one row more a save, past a size a row cannot take none (the
+            // records are read instead)
+            if let (Ok(value), Ok(root)) = (serde_json::to_string(&persisted), serde_json::to_string(&manifest)) {
+                if value.len() < 1_500_000 {
+                    self.state.storage().sql().exec(
+                        "INSERT INTO snapshot(id,root,value) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET root=excluded.root, value=excluded.value",
+                        Some(vec![crate::wire::digest(root.as_bytes()).into(), value.into()]),
+                    )?;
+                }
+            }
+        }
         *self.kept.borrow_mut() = Some(engine.clone());
         *self.stored.borrow_mut() = Some((persisted, manifest));
         // records left unnamed by an earlier version or a failed write go
         // once a day: the scan reads every row
+        // (when it last ran is kept in a row: kept in memory only, every
+        // object woken from hibernation ran it again, ~210 rows a save)
         let now = Date::now().as_millis() / 1000;
+        let sql = self.state.storage().sql();
+        if self.collected.get() == 0 {
+            sql.exec("CREATE TABLE IF NOT EXISTS collected(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+            let at = sql.exec("SELECT value FROM collected WHERE id=1", None)?.to_array::<TextRow>()?;
+            self.collected.set(at.first().and_then(|r| r.value.parse().ok()).unwrap_or(1));
+        }
         if now >= self.collected.get().saturating_add(86_400) && self.slow_until.get() <= now {
             self.collected.set(now);
             store.gc()?;
+            sql.exec(
+                "INSERT INTO collected(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                Some(vec![now.to_string().into()]),
+            )?;
         }
         Ok(())
     }
@@ -613,7 +679,7 @@ impl Controller {
         let count = cache.count();
         let now = Date::now().as_millis() / 1000;
         let mut current = self.load(&config, now)?;
-        if count > current.accounts_count || current.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2) {
+        if count > current.accounts_count || current.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW - ACCOUNTS_RENEW) {
             current.accounts_head = cache.head();
             current.accounts_changed(&config.control.fleet, &state, count, now, now.saturating_add(ACCOUNTS_WINDOW), &self.signer()?).map_err(fault)?;
             self.save(&current)?;
@@ -1282,6 +1348,7 @@ impl DurableObject for Controller {
                 epoch: envelope.epoch,
                 sequence: envelope.sequence,
                 seen: Date::now().as_millis() / 1000,
+                quiet: None,
             })?;
             self.state.accept_websocket_with_tags(&pair.server, &[&tag]);
             self.slow_told.borrow_mut().insert(envelope.sender);
@@ -1301,6 +1368,13 @@ impl DurableObject for Controller {
             // and carries the brake's flag
             let slow = req.url()?.query_pairs().find(|(k, _)| k == "slow").and_then(|(_, v)| v.parse::<u64>().ok()).unwrap_or(0);
             self.brake(slow)?;
+            // an alarm still set (not overdue) does the work itself: each run
+            // here read the whole state and renewed the names log window
+            // every five minutes, alarm or not
+            let now_ms = Date::now().as_millis() as i64;
+            if self.state.storage().get_alarm().await?.is_some_and(|at| at > now_ms - 60_000) {
+                return Response::ok("ok");
+            }
             return <Self as DurableObject>::alarm(self).await;
         }
         if req.method() != Method::Post
@@ -1416,7 +1490,7 @@ impl DurableObject for Controller {
         // the names log only when placement's window nears its end: a
         // users Worker outage never stops this, placement pauses at its window
         let stored = self.current()?;
-        let due = stored.as_ref().is_none_or(|e| e.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW / 2));
+        let due = stored.as_ref().is_none_or(|e| e.state.authority_until <= now.saturating_add(ACCOUNTS_WINDOW - ACCOUNTS_RENEW));
         if due {
             let _ = self.accounts().await;
         }
@@ -1554,6 +1628,27 @@ impl DurableObject for Controller {
             if let Ok(req) = serde_json::from_slice::<Envelope>(&bytes) {
                 let config = self.config()?;
                 let now = Date::now().as_millis() / 1000;
+                if self.kept.borrow().is_none() {
+                    if let Some((key, root, payload)) = connection.quiet.clone() {
+                        let store = SqlStore::new(&self.state);
+                        let slow = self.state.storage().sql().exec("SELECT value FROM slow WHERE id=1", None)?.to_array::<TextRow>()?;
+                        let slow = slow.first().and_then(|r| r.value.parse::<u64>().ok()).unwrap_or(0).max(self.slow_until.get());
+                        if slow <= now
+                            && store.root().map_err(fault)?.is_some_and(|r| crate::wire::digest(r.as_bytes()) == root)
+                            && crate::wire::digest(req.payload.as_bytes()) == payload
+                            && req.sender == connection.box_id
+                            && req.epoch == connection.epoch
+                            && req.sequence >= connection.sequence
+                            && req.operation == "report-v2"
+                            && req.verify(&key, &config.control.fleet, "control-v2", now).is_ok()
+                        {
+                            connection.sequence = req.sequence;
+                            connection.seen = now;
+                            socket.serialize_attachment(connection)?;
+                            return socket.send_with_str("alive-v2");
+                        }
+                    }
+                }
                 let engine = self.load(&config, now)?;
                 // in slow mode a box not yet told hears it in a plan
                 let untold = engine.slow(now) && !self.slow_told.borrow().contains(&connection.box_id);
@@ -1569,6 +1664,9 @@ impl DurableObject for Controller {
                     {
                         connection.sequence = req.sequence;
                         connection.seen = now;
+                        connection.quiet = self.stored.borrow().as_ref().and_then(|(_, m)| serde_json::to_string(m).ok()).map(|root| {
+                            (node.key.clone(), crate::wire::digest(root.as_bytes()), crate::wire::digest(req.payload.as_bytes()))
+                        });
                         socket.serialize_attachment(connection)?;
                         return socket.send_with_str("alive-v2");
                     }
