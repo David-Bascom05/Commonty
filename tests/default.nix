@@ -496,6 +496,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # the private networks' rules, names, router and in-app stack
+  network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)
@@ -602,6 +604,9 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
+  # a member's private network across two homes: VMs, a database standby,
+  # devices, a guest, a stranger and a removed member
+  network-vm = vm "network" "privnet" { timeout = 1200; };
   # the same machines, measured: reads in the house against plain TCP, a movie
   # starting, a device catching up after a week (storage/BENCHMARKS.md)
   storage-speed-net = vm "storage" "speed-net" { timeout = 1200; };

@@ -9,9 +9,16 @@ import Fleet
 import Photos
 import Compute
 import Transport
+import Network
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Network.Admission.admitted
+#print axioms Network.Admission.stranger_never
+#print axioms Network.Admission.spoke_hub
+#print axioms Network.Admission.removed_refused
+#print axioms Network.Admission.revoked_refused
 
 #print axioms Transport.Trust.conn_named
 #print axioms Transport.Trust.frame_on_conn
