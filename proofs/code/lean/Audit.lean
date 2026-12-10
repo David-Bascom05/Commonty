@@ -319,6 +319,8 @@ open StorageCore
 #print axioms CICore.stranger_runs_only_approved_content
 #print axioms CICore.kept_home
 #print axioms CICore.owner_mode_home
+#print axioms CICore.brokered_home
+#print axioms CICore.broker_material_home
 #print axioms CICore.mint_only_live
 #print axioms CICore.pruned_mints_nothing
 #print axioms CICore.check_needs_assignment
@@ -336,3 +338,11 @@ open StorageCore
 #print axioms ControlCore.pair_claim
 #print axioms ControlCore.replica_bounds
 #print axioms ControlCore.charge_bounds
+#print axioms ControlCore.admin_gate
+#print axioms ControlCore.admin_once
+#print axioms ControlCore.admin_replay_refused
+#print axioms ControlCore.owner_gate
+#print axioms ControlCore.use_gate
+#print axioms ControlCore.pin_claim_gate
+#print axioms ControlCore.ticket_offer_gate
+#print axioms ControlCore.ticket_complete_gate
