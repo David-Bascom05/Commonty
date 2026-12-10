@@ -78,8 +78,8 @@ with subtest("a Postgres standby replicates from its primary in the other home")
         "runuser -u pg -- initdb -D /var/lib/pg/db --auth=trust >/dev/null",
         "echo \"listen_addresses='*'\" >> /var/lib/pg/db/postgresql.conf",
         "echo \"unix_socket_directories='/tmp/pgdb'\" >> /var/lib/pg/db/postgresql.conf",
-        "echo 'host all,replication all ::/0 trust' >> /var/lib/pg/db/pg_hba.conf",
-        "echo 'host all,replication all 0.0.0.0/0 trust' >> /var/lib/pg/db/pg_hba.conf",
+        "echo 'host all all ::/0 trust' >> /var/lib/pg/db/pg_hba.conf",
+        "echo 'host replication all ::/0 trust' >> /var/lib/pg/db/pg_hba.conf",
         "ip netns exec vm-db runuser -u pg -- pg_ctl -D /var/lib/pg/db -l /var/lib/pg/db.log start",
         "runuser -u pg -- psql -h /tmp/pgdb -d postgres -c 'create table t (x int); insert into t values (42)'",
     )
@@ -94,6 +94,11 @@ with subtest("a Postgres standby replicates from its primary in the other home")
     box2.wait_until_succeeds("runuser -u pg -- psql -h /tmp/pgrep -d postgres -tAc 'select count(*) from t' | grep -qx 2")
     out = box1.succeed("runuser -u pg -- psql -h /tmp/pgdb -d postgres -tAc 'select client_addr from pg_stat_replication'")
     assert replica in out, out
+
+
+def ever_connected(b, seed):
+    out = b.succeed("journalctl -u privnet -o cat | grep -o '^connected \\[.*\\]' || true")
+    return any(seed in line[len("connected ["):-1].split(",") for line in out.splitlines())
 
 
 def device(m, seed, unit, extra=""):
@@ -146,7 +151,7 @@ with subtest("a stranger who claims a place on alice's network is refused by the
     guest.fail(f"ping -c3 -W3 {db}")
     guest.fail(f"ping -c3 -W3 {replica}")
     for b in (box1, box2):
-        b.fail("journalctl -u privnet | grep 'connected \\[' | grep -q 24")
+        assert not ever_connected(b, "24")
 
 with subtest("a member the users log drops is cut off at once"):
     bobs = device(bob, "22", "bob")
@@ -154,12 +159,12 @@ with subtest("a member the users log drops is cut off at once"):
     out = bob.succeed(f"dig +short AAAA ci.internal @{adns}").strip()
     assert out == ci, out
     bob.wait_until_succeeds(f"ping -c1 -W3 {ci}", timeout=90)
-    box1.wait_until_succeeds("journalctl -u privnet | grep 'connected \\[' | tail -1 | grep -q 22")
+    box1.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -qE '[[,]22[],]'")
     # bob is not on alice's own network
     bob.fail(f"ping -c1 -W2 {db}")
     box1.succeed("commonty-privnet book /tmp/b without-bob")
     share_book()
-    box1.wait_until_succeeds("journalctl -u privnet | grep 'connected \\[' | tail -1 | grep -vq 22", timeout=10)
+    box1.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -vqE '[[,]22[],]'", timeout=10)
     bob.fail(f"ping -c3 -W2 {ci}")
     # alice is still on her organisation's network
     outside.wait_until_succeeds(f"ping -c1 -W3 {ci}", timeout=30)
