@@ -189,13 +189,19 @@ impl Device {
 
     /// This device's push address (or none) left with the mail service, signed
     /// by the device key, when it differs from what was left last; the
-    /// service then wakes the device when mail comes ("you have mail", nothing
-    /// more). Kept in `push.json`: what was left, for which account
+    /// service then wakes the device when mail comes ("you have mail"; with
+    /// the notify key, who wrote and the subject, sealed to it). Kept in
+    /// `push.json`: what was left, for which account
     #[cfg(target_os = "android")]
-    pub(crate) fn leave_push_address(&self, subscription: Option<Value>) -> Result<(), String> {
+    pub(crate) fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String> {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        let want = json!({ "account": hex::encode(account), "subscription": subscription });
+        let has = subscription.is_some();
+        let mut want = json!({ "account": hex::encode(account), "subscription": subscription });
+        // the notify-only key, when Mail's previews are on (notify.rs)
+        if let (Some(n), true) = (notify, has) {
+            want["notify"] = json!(n);
+        }
         let file = self.dir.join("push.json");
         if std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).as_ref() == Some(&want) {
             return Ok(());

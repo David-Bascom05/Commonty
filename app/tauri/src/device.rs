@@ -248,6 +248,7 @@ impl Device {
             developer: cfg!(desktop),
             apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
+            lock_previews: cfg!(target_os = "android"),
         }
     }
 
@@ -519,6 +520,9 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
+            // its notify key and every preview key go with it
+            #[cfg(target_os = "android")]
+            crate::notify::forget();
             return Err("this device was removed from the account".into());
         }
         // boxes another device added, the fleet's new ones, and this
@@ -531,8 +535,14 @@ impl Device {
         // never to an address the catalog names
         let storage = self.cfg.storage_url.clone();
         #[cfg(target_os = "android")]
-        if let Some(handle) = crate::feed::push_handle(&self.dir, storage.as_deref(), client.device_key()) {
-            self.feed.set_push(handle);
+        {
+            // the notify-only key for this device key, its previews' keys as
+            // followed now, and the handle the storage Worker seals both in
+            let settings = self.settings();
+            let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+            if let Some(handle) = crate::feed::push_handle(&self.dir, storage.as_deref(), client.device_key(), notify.as_deref()) {
+                self.feed.set_push(handle);
+            }
         }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
         self.privnet_turn(client);
@@ -1056,6 +1066,12 @@ impl Device {
         inner.lock.set_idle_minutes(next.idle_minutes);
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        drop(inner);
+        // a service's previews turned on or off: its keys in or out of the store
+        #[cfg(target_os = "android")]
+        if name == "previews" {
+            crate::notify::again(&|s| next.preview_on(s), &self.feed.readers());
+        }
         Ok(next)
     }
 }

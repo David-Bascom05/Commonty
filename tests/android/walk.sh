@@ -2,12 +2,13 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers/mail> <push.mjs>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
 sdk=$2/libexec/android-sdk
-distributor=$3 mailworker=$4 pushmjs=$5
+distributor=$3 workers=$4 pushmjs=$5 notemjs=$6
+mailworker=$workers/mail
 export HOME=$TMPDIR/home ANDROID_SDK_ROOT=$sdk ANDROID_HOME=$sdk
 export ANDROID_USER_HOME=$HOME/.android ANDROID_AVD_HOME=$HOME/.android/avd ANDROID_EMULATOR_HOME=$HOME/.android
 mkdir -p "$ANDROID_AVD_HOME/walk.avd"
@@ -142,11 +143,25 @@ $adb shell am start -W -n $pkg/.MainActivity >&2
 most=30 until_ok "back in recents once locked" not_secure
 say "off the screen: unlocked and out of recents, new mail said, locked with the phone and when idle"
 
+# The notify-only key (docs/design/feed.md, Notify-only key): the app keeps
+# its store as it does unlocked, for a made-up device following one album,
+# and prints the key and a preview of that album as a member's app seals it
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/notify-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+most=60 until_ok "the notify store" seen "notify test: key " || { log | grep -F "notify" >&2; exit 1; }
+most=10 until_ok "the album's preview" seen "notify test: note "
+notifykey=$(log | sed -n 's/^.*notify test: key //p' | tail -1)
+note=$(log | sed -n 's/^.*notify test: note //p' | tail -1)
+say "the notify store kept"
+
 # "You have mail" with the phone locked and the app not running: the app
 # gets an address from the phone's push distributor (a test one, as a real
-# one would), the mail Worker as it runs (push.mjs) is told it as signed by
-# the device and receives a message for the member, and what it pushes is
-# handed to the distributor: the phone says "New mail", and nothing else
+# one would), the mail Worker as it runs (push.mjs) is told it and the
+# phone's notify key as signed by the device and receives a message for the
+# member, and what it pushes is handed to the distributor: the phone opens
+# the preview sealed to its notify key and says who wrote and the subject
 $adb install -r "$distributor" >&2
 # a newly installed app gets no broadcasts until something starts it (a
 # person opens a real distributor once): started here with a broadcast that
@@ -163,7 +178,7 @@ most=60 until_ok "a push address" seen "push test: address " || {
 address=$(log | sed -n 's/^.*push test: address //p' | tail -1)
 endpoint=$(printf '%s' "$address" | sed -n 's/.*"endpoint":"\([^"]*\)".*/\1/p')
 token=${endpoint##*/}
-body=$(node "$pushmjs" "$mailworker" "$address")
+body=$(node "$pushmjs" "$mailworker" "$address" - "$notifykey")
 [ -n "$token" ] && [ -n "$body" ]
 $adb shell input keyevent KEYCODE_HOME
 # the app's process ended, as the phone ends it in the background (am kill
@@ -174,14 +189,16 @@ most=30 until_ok "the app stopped" gone_now
 $adb shell input keyevent KEYCODE_SLEEP
 $adb shell am broadcast -n org.commonty.testdistributor/.Forward -a org.commonty.testdistributor.FORWARD \
   --es token "$token" --es body "$body" >&2
-new_mail() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "New mail"; }
-most=60 until_ok "New mail, with the phone locked" new_mail
-# the words are all it says
-if $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "Your order"; then say "the notice said what the mail was"; exit 1; fi
+notes() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg"; }
+new_mail() { notes | grep -qF "New mail from Shop"; }
+most=60 until_ok "New mail from Shop, with the phone locked" new_mail || { $adb logcat -d -v brief | grep -iE "notify|push|Commonty" | tail -40 >&2; exit 1; }
+notes | grep -qF "Your order"
+# the body never travels
+if notes | grep -qF "It shipped"; then say "the preview carried the mail's body"; exit 1; fi
 $adb shell input keyevent KEYCODE_WAKEUP
 $adb shell wm dismiss-keyguard
 most=30 until_ok "the emulator awake" awake
-say "you have mail: New mail said with the phone locked and the app not running"
+say "you have mail: New mail from Shop, Your order said with the phone locked and the app not running"
 
 # The live change feed's FCM wake (docs/design/feed.md, Waking up): the
 # empty ping, as Fcm.kt takes Google's, reaches a locked app, which says
@@ -190,12 +207,29 @@ $adb shell am force-stop $pkg
 $adb shell run-as $pkg touch files/fcm-test
 $adb logcat -c
 $adb shell am start -W -n $pkg/.MainActivity >&2
-something_new() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "Something new"; }
+something_new() { notes | grep -qF "Something new"; }
 most=60 until_ok "Something new, from an FCM wake while locked" something_new || {
   $adb logcat -d -v brief | grep -iE "fcm|Commonty" | tail -40 >&2
   exit 1
 }
 say "push: an FCM wake said Something new while the app was locked"
+
+# The same wake carrying an album's preview: sealed by the member's app (the
+# app's own code, printed above), sealed again to the phone's notify key by
+# the storage Worker's code (feed-note.mjs); the locked app opens both layers
+# with its store and says who added what to which album
+n=$(node "$notemjs" "$workers" "$notifykey" "$note")
+[ -n "$n" ]
+$adb shell am force-stop $pkg
+$adb shell "run-as $pkg sh -c 'printf %s $n > files/fcm-test'"
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+album_preview() { notes | grep -qF "Ann added 3 photos to Family"; }
+most=60 until_ok "Ann added 3 photos to Family, from an FCM wake while locked" album_preview || {
+  $adb logcat -d -v brief | grep -iE "fcm|notify|Commonty" | tail -40 >&2
+  exit 1
+}
+say "push: an FCM wake said Ann added 3 photos to Family while the app was locked"
 
 # The device key's store: a secret kept and read back with the keystore,
 # which needs a lock screen and the person to have unlocked the phone

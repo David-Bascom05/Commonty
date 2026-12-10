@@ -30,6 +30,11 @@ import Network
 #print axioms Transport.RelayGuests.admit_inv
 #print axioms Transport.RelayGuests.admitted_listed
 #print axioms Transport.RelayGuests.revoked_refused
+#print axioms Transport.Notify.knows_notifyOnly
+#print axioms Transport.Notify.never_storage
+#print axioms Transport.Notify.revoked_gets_no_previews
+#print axioms Transport.Notify.after_revoke
+#print axioms Transport.Notify.revoked_cannot_open
 
 #print axioms Fleet.Rollback.unauthorized_unchanged
 #print axioms Fleet.Rollback.obsolete_unchanged

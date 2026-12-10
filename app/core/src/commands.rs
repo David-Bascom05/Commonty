@@ -93,6 +93,8 @@ pub struct Status {
     pub apps: Vec<String>,
     /// what this device still has to upload, and why it waits, if it does
     pub uploads: Uploads,
+    /// a phone: Settings shows its lock screen's previews
+    pub lock_previews: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]

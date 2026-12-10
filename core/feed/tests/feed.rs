@@ -351,6 +351,88 @@ async fn a_shared_space_needs_its_current_reader_key() {
     assert!(next_change(&mut r, Duration::from_millis(400)).await.is_none());
 }
 
+// A member's app stores a preview in an album (notes/<hash>) before the
+// change: a phone parked here that reads the album is woken carrying it, the
+// change after makes no second wake, and a follower online hears no signal
+// of it (docs/design/feed.md, Notify-only key)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_rides_the_wake_of_a_phone_that_reads_the_album() {
+    use commonty_feed::notify;
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let (phone, reader, other) = (key(40), key(41), key(42));
+    let album = "s/rec/photos/album1/".to_string();
+    w.rules.readers.lock().unwrap().push((album.clone(), reader.verifying_key().to_bytes()));
+    let (tx, _r) = mpsc::unbounded_channel();
+    let (dk, rk) = (phone.clone(), reader.clone());
+    let cfg = FollowerConfig {
+        me: phone.verifying_key().to_bytes(),
+        seal: crypto_box::SecretKey::from_bytes(phone.to_bytes()).public_key().to_bytes(),
+        push: b"handle".to_vec(),
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(move |_, m| Some(rk.sign(m).to_bytes())),
+    };
+    let f = Follower::start(
+        &tokio::runtime::Handle::current(),
+        w.device(&phone),
+        vec![NodeAddr::new(nk(&b.key))],
+        vec![Space { prefix: album.clone(), reader: Some(reader.verifying_key().to_bytes()) }],
+        cfg,
+        Arc::new(move |e| {
+            let _ = tx.send((Instant::now(), e));
+        }),
+    );
+    connected(&f).await;
+    // a follower online hears nothing of a note: it reads the change itself
+    let (g, mut gr) = {
+        let rk = reader.clone();
+        let ok = other.clone();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let cfg = FollowerConfig {
+            me: other.verifying_key().to_bytes(),
+            seal: [0; 32],
+            push: vec![],
+            sign: Arc::new(move |m| ok.sign(m).to_bytes()),
+            readers: Arc::new(move |_, m| Some(rk.sign(m).to_bytes())),
+        };
+        let g = Follower::start(&tokio::runtime::Handle::current(), w.device(&other), vec![NodeAddr::new(nk(&b.key))],
+            vec![Space { prefix: album.clone(), reader: Some(reader.verifying_key().to_bytes()) }], cfg,
+            Arc::new(move |e| { let _ = tx.send((Instant::now(), e)); }));
+        (g, rx)
+    };
+    connected(&g).await;
+    drop(f);
+    for _ in 0..100 {
+        if !b.hub.parked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let seed = [9u8; 32];
+    let secret = notify::preview_secret(&seed, &album);
+    let public = notify::public(&secret).unwrap();
+    let note = notify::seal_note(&public, &notify::Note::photos_added("Ann", 3, "Family")).unwrap();
+    b.hub.stored(&format!("{album}notes/{}", blake3::hash(&note).to_hex()), &note);
+    b.hub.stored(&format!("{album}manifests/m1"), b"m1");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let items: Vec<_> = b.wakes.batches.lock().unwrap().iter().flatten().cloned().collect();
+    assert_eq!(items.len(), 1, "the preview's wake, and none more for the change");
+    assert_eq!(items[0].note, note);
+    let opened = notify::open_note(&[(notify::key_id(&public), secret)], &items[0].note).unwrap();
+    assert_eq!(opened.words().0, "Ann added 3 photos to Family");
+    // the follower online: one signal, the change's, none for the note
+    let mut changes = 0;
+    while let Some((_, e)) = next_change(&mut gr, Duration::from_millis(200)).await {
+        if matches!(e, Event::Changed { .. }) {
+            changes += 1;
+        }
+    }
+    assert_eq!(changes, 1);
+    drop(g);
+    // and a note too short or too long is no preview
+    assert!(!b.hub.stored(&format!("{album}notes/x3"), &[0u8; 10]));
+}
+
 // Over iroh on this machine: a change reaches the other device's follower
 // well under the 1 s the LAN target allows
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

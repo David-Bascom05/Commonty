@@ -904,6 +904,46 @@ test('mail arriving wakes the member\'s devices with the same few bytes, whateve
   assert.notDeepEqual(sent[0].body, sent[1].body);
 });
 
+// A phone that left its notify key with its push address (docs/design/
+// feed.md, Notify-only key): mail from outside wakes it with who it is from
+// and its subject, sealed to that key inside the push message; a member's
+// sealed mail, which the service cannot read, says "mail" alone; a phone
+// without a notify key gets the same few bytes as always
+test('a phone with a notify key is told who wrote and the subject, sealed to that key', async () => {
+  const { createECDH, createDecipheriv, hkdfSync } = await import('node:crypto');
+  const { env } = service(PUSHING);
+  await publish(env, ANN_AND_BOB());
+  const phone = await pushDevice('https://up.push.test/u/ann-notify');
+  const notify = createECDH('prime256v1');
+  notify.generateKeys();
+  const nkey = notify.getPublicKey('hex');
+  assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub, notify: 'ab'.repeat(65) }))[0], 400);
+  assert.equal((await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub, notify: nkey }))[0], 200);
+  const open = (b) => {
+    const eph = b.subarray(0, 65);
+    const key = Buffer.from(hkdfSync('sha256', notify.computeSecret(eph), Buffer.concat([eph, Buffer.from(nkey, 'hex')]), 'commonty notify v1 mail', 32));
+    const d = createDecipheriv('aes-256-gcm', key, Buffer.alloc(12));
+    d.setAAD(Buffer.from('mail'));
+    d.setAuthTag(b.subarray(b.length - 16));
+    return JSON.parse(Buffer.concat([d.update(b.subarray(65, b.length - 16)), d.final()]).toString());
+  };
+  const sent = fakePush();
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: Shop <a@shop.example>\r\nSubject: Your order\r\n\r\nsecret body\r\n')), env);
+  assert.equal(sent.length, 1);
+  const plain = await phone.open(sent[0].body);
+  assert.deepEqual(plain.subarray(0, WAKE.length), WAKE, 'old apps still say New mail');
+  const note = open(Buffer.from(plain.subarray(WAKE.length)));
+  assert.equal(note.service, 'mail');
+  assert.equal(note.who, 'Shop');
+  assert.equal(note.text, 'Your order');
+  assert.ok(!contains(plain, 'secret body') && !contains(plain, 'Your order'), 'nothing readable without the notify key');
+  // the address left again without a notify key: the few bytes alone
+  await call(env, annPhone, 'push', { account: ANN, subscription: phone.sub });
+  later(WAKE_EVERY);
+  await worker.email(incoming('ann@commonty.org', encoder.encode('From: b@shop.example\r\nSubject: Again\r\n\r\nx\r\n')), env);
+  assert.deepEqual(await phone.open(sent[1].body), WAKE);
+});
+
 test('a revoked device, or one whose address is gone, is not woken again', async () => {
   const { env } = service(PUSHING);
   await publish(env, ANN_AND_BOB());

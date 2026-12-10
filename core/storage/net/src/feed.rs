@@ -72,7 +72,15 @@ impl Wake for WorkerWake {
     fn wake(&self, items: Vec<WakeItem>) {
         let items: Vec<_> = items
             .iter()
-            .map(|i| json!({ "device": hex::encode(i.device), "push": hex::encode(&i.push), "sealed": hex::encode(&i.sealed) }))
+            .map(|i| {
+                let mut item = json!({ "device": hex::encode(i.device), "push": hex::encode(&i.push), "sealed": hex::encode(&i.sealed) });
+                // a shared space's preview, sealed by a member's app: the
+                // Worker seals it once more to the phone's notify key
+                if !i.note.is_empty() {
+                    item["note"] = json!(hex::encode(&i.note));
+                }
+                item
+            })
             .collect();
         match self.worker.post("feed/wake", "wake", json!({ "items": items })) {
             Ok(answer) => {

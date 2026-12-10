@@ -11,6 +11,7 @@
 pub mod follow;
 pub mod hub;
 pub mod local;
+pub mod notify;
 pub mod wake;
 pub mod wire;
 
