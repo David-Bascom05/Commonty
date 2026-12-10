@@ -26,24 +26,16 @@ pub fn start() {
     if !std::env::args().any(|a| a == "--walk") {
         return;
     }
-    local_only();
     begin();
 }
 
-// The walk reaches nothing but this machine: every HTTP client in the app
-// (and git, and the programs it starts) takes its proxy from the
-// environment, and the proxy named is a closed port here, so a request to
-// any other host fails at once instead of reaching a real service; this
-// machine's own are left alone. Before any thread is started
-const NOWHERE: &str = "http://127.0.0.1:9";
-
+// The walk reaches nothing but this machine: the window's commands are the
+// walk's own (handle), the updater does not start (lib.rs), and Git
+// refuses any other host (commonty_git::local_only). Not by a proxy in the
+// environment: WebKit's processes take it too, and Photos' first paint
+// went from 60-90 ms to 107-223 ms on CI with one
 fn local_only() {
-    for k in ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
-        std::env::set_var(k, NOWHERE);
-    }
-    for k in ["NO_PROXY", "no_proxy"] {
-        std::env::set_var(k, "localhost,127.0.0.1,::1");
-    }
+    commonty_git::local_only();
 }
 
 /// Android: asked for by a file named `walk` in the app's own folder, which
@@ -69,6 +61,7 @@ pub fn start_android() {
 
 fn begin() {
     ON.store(true, Ordering::SeqCst);
+    local_only();
     std::thread::spawn(|| {
         // each step waits for what it should show, so a slow machine is slow,
         // never wrong; only a walk that stopped altogether ends here

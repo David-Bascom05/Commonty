@@ -122,6 +122,7 @@ fn anonymous(mut c: std::process::Command) -> std::process::Command {
 /// private repository is "not found" to anyone signed out). Anything but a
 /// clear yes is no: a copy is public, so only public code goes into one
 pub fn github_public(api: &str, owner: &str, repo: &str) -> Result<(), String> {
+    crate::may_reach(api)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(30)))

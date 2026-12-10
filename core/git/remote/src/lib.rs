@@ -32,3 +32,43 @@ pub mod talk;
 
 pub mod storage;
 pub mod shared;
+
+// Where this process may reach over HTTP: anywhere, or after `local_only`
+// (the UI walk) only this machine, so a test never asks a real service
+static LOCAL_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn local_only() {
+    LOCAL_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+// `url` refused unless this process may reach its host
+pub(crate) fn may_reach(url: &str) -> Result<(), String> {
+    let host = host_of(url);
+    if !LOCAL_ONLY.load(std::sync::atomic::Ordering::SeqCst) || matches!(host, "localhost" | "127.0.0.1" | "::1") {
+        Ok(())
+    } else {
+        Err(format!("{host}: only this machine is reached here"))
+    }
+}
+
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_host_of_an_address() {
+        assert_eq!(super::host_of("https://git.commonty.org/api/v1/repos"), "git.commonty.org");
+        assert_eq!(super::host_of("http://127.0.0.1:8080/x"), "127.0.0.1");
+        assert_eq!(super::host_of("http://[::1]:9/x"), "::1");
+        assert_eq!(super::host_of("http://a@localhost.evil.com/x"), "localhost.evil.com");
+        assert_eq!(super::host_of("http://localhost@evil.com/x"), "evil.com");
+    }
+}

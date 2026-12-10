@@ -50,7 +50,9 @@ pub trait Names {
 }
 
 pub fn site_get(site: &str, path: &str) -> Result<Value, String> {
-    let mut r = ureq::get(&format!("{site}/api/v1/{path}")).call().map_err(|e| e.to_string())?;
+    let url = format!("{site}/api/v1/{path}");
+    crate::may_reach(&url)?;
+    let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
     let body = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|_| "the site answered something else".to_string())
 }
@@ -128,7 +130,9 @@ fn meta_ok(site: &str, username: &str, repo: &str, owner: &Key, rid: &[u8; 16], 
 }
 
 fn site_bytes(site: &str, path: &str) -> Result<Vec<u8>, String> {
-    let mut r = ureq::get(&format!("{site}/api/v1/{path}")).call().map_err(|e| e.to_string())?;
+    let url = format!("{site}/api/v1/{path}");
+    crate::may_reach(&url)?;
+    let mut r = ureq::get(&url).call().map_err(|e| e.to_string())?;
     r.body_mut().with_config().limit(1 << 20).read_to_vec().map_err(|e| e.to_string())
 }
 

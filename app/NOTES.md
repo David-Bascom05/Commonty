@@ -534,9 +534,12 @@ its look is chosen.
 - A repository's page answers from its copy before the client is asked
   for (`crate::git::before_client`, `Local::quick`); docs/design/git.md,
   Pages, has the before and after.
-- The walk reaches no other host: `--walk` names a closed local port as
-  every HTTP proxy (`walk.rs`, `local_only`), and the walk's git world has
-  no git site (`World::local`). Before this, a walk asked the real
+- The walk reaches no other host (`walk.rs`, `local_only`): its commands
+  are its own, the updater does not start, Git refuses any host but this
+  machine (`commonty_git::local_only`), and the walk's git world has no
+  git site (`World::local`). A proxy in the environment was tried first:
+  WebKit's processes took it too and Photos' first paint went from 60-90
+  ms to 107-223 ms on CI. Before this, a walk asked the real
   git.commonty.org for the talk of the walk's repositories, again on every
   redraw, and the updater asked for real releases.
 - `WALK_SKIP=Mail,Photo,Video,Files` leaves steps out of a local walk (the
