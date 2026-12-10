@@ -264,6 +264,17 @@ Account creation is David's. Once, in a browser:
      share one host, so a real pair of homes adds its round trips to the
      relay; the test fails above 2 s. The test's relay admits the owner's
      device as the relay box admits a member's device by its chain.
+- Shipped 2026-12-10: box OS release 0.30 (from e1b136a, signed with the
+  spare key, first wave home1, home2, home3) carries the control agent's
+  feed tells. Still to ship: an app release with the shared-space
+  following (#188). Its Android APK needs main's android build fixed
+  first: #193 put photos-render's font in the app's Nix sources, and
+  android-clippy then stops on seven desktop-only Photos/Movies functions
+  unused on Android (`photos_original`, `shared_original`, `extension`,
+  `movies_import_picked`, `walk`, `photos_import_picked`,
+  `photos_backup_add`). The app walk's `PhotosFirstPaint` (< 100 ms)
+  failed on ubuntu CI for #188 (117 ms) and for git-cold-open (223 ms),
+  neither touching Photos: a timing flake to root-cause.
 - Found by the app's end-to-end test (2026-12-10) and fixed: a device
   never took its old catalog marks off the boxes (it listed
   `index/<device>.`, which a box refuses: only whole folders are listed),
