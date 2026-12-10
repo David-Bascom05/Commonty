@@ -1079,7 +1079,7 @@ export class Storage {
     } catch {
       return text(400, 'not json');
     }
-    if (path === 'bind') return this.bind(body);
+    if (path === 'bind') return this.bind(body, request.headers.get('x-commonty-ip'));
     // "this box is mine" (storage/store/src/mine.rs): anyone reads the sealed
     // records, only a slot's own key writes one, and no request names an owner
     if (path === 'mine-list') return json(await this.mineList());
@@ -1712,20 +1712,41 @@ export class Storage {
   // Whether a request is signed, fresh, by the owner, a member's device or
   // a box of the fleet: what the addresses in the boxes list need. No row
   // is written (asking again only reads the same list).
+  // A guest's device asks with its pass (storage/net/src/relay_gate.rs,
+  // GuestPass): then 'guest', which the relays alone are said to.
   async member(body) {
     const { key, message, sig } = body ?? {};
     if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') return false;
+    let msg;
     try {
       if (!(await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig)))) return false;
-      const msg = JSON.parse(message);
+      msg = JSON.parse(message);
       if (msg.op !== 'boxes' || !fresh(msg.at)) return false;
     } catch {
       return false;
     }
-    return (await this.allSigners()).has(key) || (await this.knows(key));
+    if ((await this.allSigners()).has(key) || (await this.knows(key))) return 'member';
+    return (await this.guestPass(msg.pass, key)) ? 'guest' : false;
   }
 
-  async boxList(withAddrs = false) {
+  // A guest's pass, for the key that signed: the invite signed by a device
+  // of a member this service serves, the link key's signature over the
+  // guest's key, not run out. The inviter's chain in it is the relays' to
+  // check; here the device's key is checked against the members' signers.
+  async guestPass(pass, guest) {
+    const g = parseGuestPass(pass);
+    if (!g) return false;
+    const t = now();
+    if (g.until <= t || g.until > t + GUEST_PASS_MOST) return false;
+    if (!(await this.allSigners()).has(hex(g.device))) return false;
+    const invite = encoder.encode(guestInviteMessage(g.thing, hex(g.link), hex(g.host), g.until));
+    if (!(await verify(g.device, invite, g.sig))) return false;
+    return verify(g.link, join(encoder.encode('commonty guest accept v1\0'), unhex(guest), g.link), g.proof);
+  }
+
+  // `who`: 'member' (the owner, a member's device, a box of the fleet) is
+  // told where each box answers and its relay; 'guest' the relays alone
+  async boxList(who = false) {
     const sign = await signer(this.env);
     const names = tpmKeys(this.env);
     const boxes = [];
@@ -1735,8 +1756,11 @@ export class Storage {
       const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
       const a = await this.storage.get(`addrs:${name}`);
       // where a box answers directly is said only to the fleet's own
-      const addrs = withAddrs && a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
-      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig), ...addrs });
+      const addrs = who === 'member' && a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
+      // its relay to them and to guests, never to anyone else
+      const r = who ? await this.storage.get(`relay:${name}`) : null;
+      const relay = r && r.key === b.key ? { relay: r.spec, relay_ok: r.ok, relay_at: r.at, relay_sig: r.sig } : {};
+      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig), ...addrs, ...relay });
     }
     return { boxes };
   }
@@ -1744,7 +1768,9 @@ export class Storage {
   // A box says which network key is its own: signed by that key (it holds
   // it) and by its TPM key, as the admin listed it. Written only when the
   // key changes; a stranger writes nothing.
-  async bind(body) {
+  // `ip`: the address the bind came from, as Cloudflare saw it (the front
+  // sets it; nothing else reaches this object)
+  async bind(body, ip = null) {
     // the TPM's word first, then the same replay rule as every message
     const vouched = async (key, msg) => {
       const tpm = tpmKeys(this.env)[msg.name]?.tpm;
@@ -1763,12 +1789,14 @@ export class Storage {
       // a binding kept before the TPM's signature was: kept with it now
       if (old.tpmSig === undefined) await this.storage.put(`bind:${msg.name}`, { ...old, tpmSig: msg.tpm_sig });
       await this.keepAddrs(msg.name, key, msg);
+      await this.keepRelay(msg.name, key, msg, ip);
       return json({ bound: true, place: placeId(key) });
     }
     if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
     await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
     await this.keepAddrs(msg.name, key, msg);
+    await this.keepRelay(msg.name, key, msg, ip);
     return json({ bound: true, place: placeId(key) });
   }
 
@@ -1785,6 +1813,32 @@ export class Storage {
     if (old && old.key === key && old.at >= at) return;
     if (old && old.key === key && JSON.stringify(old.addrs) === JSON.stringify(addrs) && at - old.at < ADDRS_REFRESH) return;
     await this.storage.put(`addrs:${name}`, { key, addrs, at, sig });
+  }
+
+  // The relay a box offers, as it signed it (Worker::bind, relay_message):
+  // kept only when it changed, or once a day, and dropped when the box
+  // offers none. Checked here for shape, and its address must be the one the
+  // bind came from (`ip`): a box names a relay at its own address only,
+  // never sends members to someone else's; readers check the signature, and
+  // use it only once a box of another home reached that very relay (its
+  // pin, at those ports).
+  async keepRelay(name, key, msg, ip = null) {
+    const { relay, relay_ok: ok, relay_at: at, relay_sig: sig } = msg;
+    if ((await this.storage.get(`bind:${name}`))?.key !== key) return;
+    if (typeof relay !== 'string' || typeof ok !== 'boolean' || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
+    if (relay !== '' && !(relayOk(relay) && sameIp(relayIp(relay), ip))) {
+      // what it offers now cannot be taken: what it offered before goes too
+      if (await this.storage.get(`relay:${name}`)) await this.storage.delete(`relay:${name}`);
+      return;
+    }
+    const old = await this.storage.get(`relay:${name}`);
+    if (relay === '') {
+      if (old) await this.storage.delete(`relay:${name}`);
+      return;
+    }
+    if (old && old.key === key && old.at >= at) return;
+    if (old && old.key === key && old.spec === relay && old.ok === ok && at - old.at < ADDRS_REFRESH) return;
+    await this.storage.put(`relay:${name}`, { key, spec: relay, ok, at, sig });
   }
 
   // rows for messages that are stale anyway
@@ -2297,6 +2351,80 @@ function expand6(text) {
 }
 // unchanged addresses are written again at most this often
 const ADDRS_REFRESH = 24 * 60 * 60;
+// What a box signs of the relay it offers (storage/net/src/arbiter.rs,
+// relay_message), and the shape of one (relay_ok): https to a public
+// address (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7, nor any
+// addrOk refuses) on the relay's own ports, 443 and 7842 for its address
+// discovery, or, marked "mapped", the unprivileged ports a router mapped them
+// onto; and its certificate's SHA-256
+export const RELAY_TCP = 443;
+export const RELAY_UDP = 7842;
+export const relayMessage = (key, at, spec, ok) => `commonty storage relay v1\n${key}\n${at}\n${spec}\n${ok ? 1 : 0}`;
+export function relayOk(spec) {
+  if (typeof spec !== 'string' || spec.length > 200) return false;
+  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):([1-9]\d{0,4}) ([1-9]\d{0,4}) [0-9a-f]{64}( mapped)?$/.exec(spec);
+  if (!m) return false;
+  const [port, qad] = [Number(m[2]), Number(m[3])];
+  const own = port === RELAY_TCP && qad === RELAY_UDP;
+  const mapping = m[4] !== undefined && port >= 1024 && port <= 65535 && qad >= 1024 && qad <= 65535;
+  if (!own && !mapping) return false;
+  if (m[1].startsWith('[')) {
+    const g = expand6(m[1].slice(1, -1));
+    if (!g || (g[0] & 0xe000) !== 0x2000) return false;
+  } else {
+    const [a, b] = m[1].split('.').map(Number);
+    if (a === 10 || (a === 172 && (b & 0xf0) === 16) || (a === 192 && b === 168) || (a === 100 && (b & 0xc0) === 64)) return false;
+  }
+  return addrOk(`http://${m[1]}:${PIECE_PORT}`);
+}
+// the IP a relay spec names, and whether two IPs are one (IPv6 compared by
+// its groups)
+export const relayIp = (spec) => /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):/.exec(spec)?.[1].replace(/^\[|\]$/g, '') ?? null;
+export function sameIp(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  if (!a.includes(':') || !b.includes(':')) return a === b;
+  const [x, y] = [expand6(a.toLowerCase()), expand6(b.toLowerCase())];
+  return Boolean(x && y) && x.every((g, i) => g === y[i]);
+}
+// A guest's pass (storage/net/src/relay_gate.rs, GuestPass::token): "guest."
+// and base64url of the inviter's chain, the thing, the link key, the host
+// box, until when, the signing device, its signature and the link key's
+// a pass lives a day at most: the inviter's device signs it again while
+// the grant holds (relay_gate.rs, MOST_PASS)
+export const GUEST_PASS_MOST = 24 * 60 * 60;
+export const guestInviteMessage = (thing, link, host, until) => `commonty guest relay invite v1\n${thing}\n${link}\n${host}\n${until}`;
+export function parseGuestPass(pass) {
+  if (typeof pass !== 'string' || !pass.startsWith('guest.') || pass.length > 1 << 22 || /[^A-Za-z0-9_-]/.test(pass.slice(6))) return null;
+  let b;
+  try {
+    const text = atob(pass.slice(6).replace(/-/g, '+').replace(/_/g, '/'));
+    b = Uint8Array.from(text, (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  let at = 0;
+  const take = (n) => {
+    if (at + n > b.length) throw new Error('short');
+    at += n;
+    return b.slice(at - n, at);
+  };
+  const u32 = () => new DataView(take(4).buffer).getUint32(0, true);
+  try {
+    take(u32());
+    const thing = new TextDecoder('utf-8', { fatal: true }).decode(take(u32()));
+    const link = take(32);
+    const host = take(32);
+    const until = Number(new DataView(take(8).buffer).getBigUint64(0, true));
+    const device = take(32);
+    const sig = take(64);
+    const proof = take(64);
+    if (at !== b.length || !Number.isSafeInteger(until)) return null;
+    if (thing.length > 128 || !thing.includes(':') || !/^[a-z0-9\-._:]+$/.test(thing)) return null;
+    return { thing, link, host, until, device, sig, proof };
+  } catch {
+    return null;
+  }
+}
 export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
 export const homeMessage = (box, home, at) => `commonty storage home v1\n${box}\n${home}\n${at}`;
@@ -2493,6 +2621,8 @@ export default {
         // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, as homes are)
         const headers = {};
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
+        // where a bind came from: a box's relay is taken only at that address
+        if (path === '/storage/bind') headers['x-commonty-ip'] = request.headers.get('cf-connecting-ip') ?? '';
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
         return answer;
       }

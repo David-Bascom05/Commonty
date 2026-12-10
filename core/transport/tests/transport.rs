@@ -278,3 +278,88 @@ fn addresses_round_trip() {
     assert_eq!(NodeAddr::parse(a.key, "nope=1"), None);
     assert_eq!(NodeAddr::parse(a.key, "direct=not-an-address"), None);
 }
+
+// A relay on one of our boxes as its box signs it: no CA, no name, only the
+// certificate's pin, which comes in the members-only boxes list; a relay
+// showing any other certificate at that address is never used
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_relay_is_taken_by_its_pin_alone() {
+    use commonty_transport::iroh::pin_of;
+    use commonty_transport::RelaySpec;
+    let (_server, url, cert) = relay().await;
+    let addr: std::net::SocketAddr = url.trim_start_matches("https://").trim_end_matches('/').parse().unwrap();
+    let spec = RelaySpec::new(addr, 7842, pin_of(&cert));
+    assert_eq!(RelaySpec::parse(&spec.to_string()), Some(spec.clone()));
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(17), a_box("home17"));
+    rb.set(public(16), a_box("home16"));
+    let make = |n: u8, roster: Arc<Roster>, pinned: Vec<RelaySpec>| {
+        let mut c = Config::new(secret(n), roster);
+        c.alpns = vec![ALPN.to_vec()];
+        c.pinned = pinned;
+        c.relay_only = true;
+        c
+    };
+    // b learns the relay later, as from the list
+    let a = IrohTransport::bind(make(16, ra, vec![spec.clone()])).await.unwrap();
+    let b = IrohTransport::bind(make(17, rb, vec![])).await.unwrap();
+    assert!(a.online(WAIT).await);
+    b.set_pinned(std::slice::from_ref(&spec)).await.unwrap();
+    assert!(b.online(WAIT).await);
+    // no address of b's at all: every relay of a's own set is tried
+    let dialed = tokio::time::timeout(WAIT, a.dial(&NodeAddr::new(b.key()), ALPN)).await.unwrap().unwrap();
+    let accepted = tokio::time::timeout(WAIT, b.accept()).await.unwrap().unwrap();
+    assert!(matches!(dialed.path(), Path::Relayed(_)));
+    exchange(dialed, accepted).await;
+
+    // the same relay under another pin is refused at its TLS
+    let mut wrong = spec.clone();
+    wrong.pin[0] ^= 1;
+    let c = IrohTransport::bind(make(18, Roster::new(), vec![wrong])).await.unwrap();
+    assert!(!c.online(Duration::from_secs(5)).await);
+    // nor do the web's roots or a pin for another address stand in for it
+    let other = RelaySpec::new("127.0.0.2:1".parse().unwrap(), 7842, pin_of(&cert));
+    let mut cfg = make(19, Roster::new(), vec![other]);
+    cfg.relays = vec![url.clone()];
+    let d = IrohTransport::bind(cfg).await.unwrap();
+    assert!(!d.online(Duration::from_secs(5)).await);
+}
+
+#[test]
+fn a_relay_spec_reads_only_as_written() {
+    use commonty_transport::RelaySpec;
+    let pin = hex::encode([3u8; 32]);
+    for good in [format!("https://8.8.8.8:443 7842 {pin}"), format!("https://[2600:1700::21]:40443 47842 {pin}"), format!("https://8.8.8.8:44176 36045 {pin} mapped")] {
+        assert_eq!(RelaySpec::parse(&good).unwrap().to_string(), good);
+    }
+    for bad in [
+        format!("https://8.8.8.8 7842 {pin}"),
+        format!("https://relay.example:443 7842 {pin}"),
+        format!("https://8.8.8.8:443 0 {pin}"),
+        format!("https://8.8.8.8:443 7842 {pin} x"),
+        format!("https://8.8.8.8:443 7842 {pin} mapped x"),
+        format!("https://8.8.8.8:0443 7842 {pin}"),
+        "https://8.8.8.8:443 7842 00".to_string(),
+        format!("http://8.8.8.8:443 7842 {pin}"),
+    ] {
+        assert!(RelaySpec::parse(&bad).is_none(), "{bad}");
+    }
+}
+
+// One pin an IP: two pinned relays naming one IP differently are both
+// dropped, and a relay checked by roots at a pinned IP is not used
+#[test]
+fn colliding_pins_are_refused_and_never_stand_for_roots() {
+    use commonty_transport::iroh::sound;
+    use commonty_transport::RelaySpec;
+    let a = RelaySpec::new("8.8.8.8:443".parse().unwrap(), 7842, [1; 32]);
+    let same_ip_other_pin = RelaySpec::new("8.8.8.8:443".parse().unwrap(), 7842, [2; 32]);
+    let same_ip_other_port = RelaySpec::new("8.8.8.8:8443".parse().unwrap(), 7842, [1; 32]);
+    let b = RelaySpec::new("9.9.9.9:443".parse().unwrap(), 7842, [3; 32]);
+    assert_eq!(sound(&[], &[a.clone(), b.clone(), a.clone()]).1, vec![a.clone(), b.clone()]);
+    assert_eq!(sound(&[], &[a.clone(), same_ip_other_pin, b.clone()]).1, vec![b.clone()]);
+    assert_eq!(sound(&[], &[a.clone(), same_ip_other_port]).1, vec![]);
+    let urls = vec!["https://8.8.8.8:8443".to_string(), "https://relay.example".to_string(), "https://[2600::1]:443".to_string()];
+    let (kept, _) = sound(&urls, &[a, b]);
+    assert_eq!(kept, vec!["https://relay.example".to_string(), "https://[2600::1]:443".to_string()]);
+}

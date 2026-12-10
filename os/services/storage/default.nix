@@ -51,6 +51,9 @@ let
     relay_listen =
       if cfg.transportRelay.url == null then null else "127.0.0.1:${toString cfg.transportRelay.port}";
     relay_url = cfg.transportRelay.url;
+    relay_public = cfg.publicRelay.enable && cfg.transport;
+    relay_address = cfg.publicRelay.address;
+    relay_check_every = cfg.publicRelay.checkEvery;
     listen = "${cfg.address}:${toString cfg.port}";
     data = cfg.dataDir;
     disks = cfg.diskDirs;
@@ -181,6 +184,24 @@ in
         description = "Where the relay listens, on this box only: its tunnel carries it.";
       };
     };
+    # docs/design/transport.md, Members-only relay addresses
+    publicRelay = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Offer a relay on the internet when the box can be reached there: its router is asked to map TCP 443 and UDP 7842, and it is a relay once a box of another home reaches it from outside. Its address goes only to members, boxes and guests, in its signed record; never public DNS.";
+      };
+      address = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "The public IP the owner forwarded TCP 443 and UDP 7842 at, when the router maps nothing. null: what the router maps, or what other relays see.";
+      };
+      checkEvery = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 3600;
+        description = "Seconds between reads of the signed boxes list, each with a check of other homes' relays from here.";
+      };
+    };
     via = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = fleet.transportRelays or [ ];
@@ -286,9 +307,15 @@ in
         mode = "0700";
       };
     };
-    networking.firewall.allowedTCPPorts = lib.optional cfg.openFirewall cfg.port;
-    # the transport's UDP port, where peers punch through to (link::PORT)
-    networking.firewall.allowedUDPPorts = lib.optional (cfg.openFirewall && cfg.transport) 7481;
+    networking.firewall.allowedTCPPorts =
+      lib.optional cfg.openFirewall cfg.port
+      # the public relay's TLS (relay_check::RELAY_TCP)
+      ++ lib.optional (cfg.publicRelay.enable && cfg.transport) 443;
+    # the transport's UDP port, where peers punch through to (link::PORT),
+    # and the public relay's address discovery (relay_check::RELAY_UDP)
+    networking.firewall.allowedUDPPorts =
+      lib.optional (cfg.openFirewall && cfg.transport) 7481
+      ++ lib.optional (cfg.publicRelay.enable && cfg.transport) 7842;
     # restarted with backoff, and the last service shed for memory
     commonty.shed.commonty-storage = {
       keep = true;
@@ -354,7 +381,9 @@ in
         LockPersonality = true;
         MemoryDenyWriteExecute = true;
         SystemCallArchitectures = "native";
-        CapabilityBoundingSet = "";
+        # the public relay listens on 443; nothing else
+        AmbientCapabilities = lib.optional (cfg.publicRelay.enable && cfg.transport) "CAP_NET_BIND_SERVICE";
+        CapabilityBoundingSet = if cfg.publicRelay.enable && cfg.transport then "CAP_NET_BIND_SERVICE" else "";
       };
     };
   };

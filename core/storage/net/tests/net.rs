@@ -2402,3 +2402,184 @@ fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
     let bare = w.rt.block_on(IrohTransport::bind(config(key(71).to_bytes(), boxes, None))).unwrap();
     assert!(!w.rt.block_on(bare.online(std::time::Duration::from_secs(5))));
 }
+
+// A guest (docs/design/games.md, Guests) is served by a box's relay on the
+// pass its invite made: its inviter's chain, the invite one of the
+// inviter's devices signed, and the link key's word for the guest's own key.
+// One key per invite; refused when run out, signed by a device the chain
+// does not list, or made for another key; and closed when the inviter
+// leaves the users log.
+#[test]
+fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
+    use commonty_storage_net::relay_gate::{invite_message, GuestPass, RelayGate};
+    use commonty_transport::{NodeKey, Roster};
+    let w = World::new(1);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(1000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let chain = laptop.account().encode();
+    let device = laptop.device_key();
+    let link_secret = [81u8; 32];
+    let link = commonty_accounts_guests::link_key(&link_secret).verifying_key().to_bytes();
+    let host = w.boxes[0].key.verifying_key().to_bytes();
+    let thing = "games:valheim-1";
+    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
+        GuestPass {
+            inviter: chain.clone(),
+            thing: thing.into(),
+            link,
+            host,
+            until,
+            device: signer.public(),
+            sig: signer.sign(invite_message(thing, &link, &host, until).as_bytes()),
+            proof: commonty_accounts_guests::prove(&link_secret, &guest.verifying_key().to_bytes()),
+        }
+        .token()
+    };
+    let (guest, other) = (key(80), key(82));
+    let (gk, ok) = (NodeKey(guest.verifying_key().to_bytes()), NodeKey(other.verifying_key().to_bytes()));
+    let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
+    table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
+    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let gate = RelayGate::new(Roster::new(), Some(members));
+    let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k = kicked.clone();
+    gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
+
+    let good = pass(now() + 3600, device.as_ref(), &guest);
+    assert_eq!(GuestPass::parse(&good).unwrap().token(), good);
+    assert!(gate.admit_guest(&gk, &good));
+    // the same pass from another key: the link key vouched for the guest's
+    assert!(!gate.admit_guest(&ok, &good));
+    // the invite's link taken by another key: one key per invite
+    assert!(!gate.admit_guest(&ok, &pass(now() + 3600, device.as_ref(), &other)));
+    // run out, or too far ahead, or signed by a key the chain does not list
+    assert!(!gate.admit_guest(&gk, &pass(now() - 1, device.as_ref(), &guest)));
+    assert!(!gate.admit_guest(&gk, &pass(now() + 365 * 86400, device.as_ref(), &guest)));
+    let stranger = key(83);
+    let signer: Arc<dyn KeySigner> = Arc::new(stranger);
+    assert!(!gate.admit_guest(&gk, &pass(now() + 3600, signer.as_ref(), &guest)));
+    // a guest token is no chain, and a chain no guest pass
+    assert!(!gate.admit_device(&gk, &good));
+    assert!(!gate.admit_guest(&gk, &commonty_storage_net::relay_gate::token(&chain)));
+
+    // a pass lives a day at most
+    assert!(!gate.admit_guest(&gk, &pass(now() + 25 * 3600, device.as_ref(), &guest)));
+
+    // where the guests ledger is read: a guest taken off (or its link
+    // withdrawn) is refused and swept out at once, pass or no pass
+    struct Ledger(Arc<std::sync::Mutex<bool>>);
+    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
+        fn holds(&self, _guest: &[u8; 32], _link: &[u8; 32]) -> Option<bool> {
+            Some(*self.0.lock().unwrap())
+        }
+    }
+    let holds = Arc::new(std::sync::Mutex::new(true));
+    let members2 = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let led = RelayGate::new(Roster::new(), Some(members2)).with_guests(Arc::new(Ledger(holds.clone())));
+    let kicked2 = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k2 = kicked2.clone();
+    led.on_kick(Arc::new(move |key| k2.lock().unwrap().push(*key)));
+    assert!(led.admit_guest(&gk, &good));
+    *holds.lock().unwrap() = false;
+    assert_eq!(led.sweep(), 1);
+    assert_eq!(*kicked2.lock().unwrap(), vec![gk]);
+    assert!(!led.admit_guest(&gk, &good));
+
+    // the inviter leaves the users log: the recheck closes the guest
+    table.lock().unwrap().as_mut().unwrap().clear();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(gate.recheck(), 1);
+    assert_eq!(*kicked.lock().unwrap(), vec![gk]);
+    assert!(!gate.admit_guest(&gk, &good));
+}
+
+// Which boxes are relays (relay_check): a box offers its relay, a box of
+// another home probes it from outside (its TLS by the pin, admitted as a
+// box, then address discovery) and tells it so over the transport; the
+// candidate takes that word only from another home and only for what it
+// offers now. A box of its own home, or a key the relay does not serve,
+// passes nothing.
+#[test]
+fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
+    use commonty_storage_net::link::roster_of;
+    use commonty_storage_net::relay_check::{answer, check_others, RelayRole, RelaySet, CHECK_ALPN};
+    use commonty_storage_net::relay_gate::RelayGate;
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::relay::{probe, Relay, RelayCert};
+    use commonty_transport::{NodeKey, RelaySpec, Roster, Transport};
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (cand, far, near) = (key(91), key(92), key(93));
+    let pk = |k: &SigningKey| NodeKey(k.verifying_key().to_bytes());
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&[("cand".into(), pk(&cand).0), ("far".into(), pk(&far).0), ("near".into(), pk(&near).0)]));
+    let homes: Vec<(NodeKey, &str)> = vec![(pk(&cand), "home-a"), (pk(&near), "home-a"), (pk(&far), "home-b")];
+    let cert = RelayCert::make().unwrap();
+    let role = RelayRole::new(
+        pk(&cand),
+        cert.clone(),
+        3600,
+        Box::new(move |k: &NodeKey| homes.iter().find(|(h, _)| h == k).map(|(_, n)| n.to_string())),
+    );
+    let free = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (tcp, udp) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), free());
+    let spec = RelaySpec::new(SocketAddr::from(([127, 0, 0, 1], tcp)), udp, cert.pin());
+    let gate = RelayGate::new(boxes.clone(), None);
+    let _relay = rt
+        .block_on(Relay::spawn_public(
+            SocketAddr::from(([127, 0, 0, 1], tcp)),
+            SocketAddr::from(([127, 0, 0, 1], udp)),
+            &cert,
+            std::slice::from_ref(&spec.url),
+            gate,
+            0,
+        ))
+        .unwrap();
+    assert!(role.offer(Some(spec.clone())));
+    let node = |k: &SigningKey| {
+        let mut c = Config::new(k.to_bytes(), boxes.clone());
+        c.alpns = vec![CHECK_ALPN.to_vec()];
+        c.relay_only = true;
+        rt.block_on(IrohTransport::bind(c)).unwrap()
+    };
+    // the candidate on its own relay, answering checks
+    let on_cand = node(&cand);
+    rt.block_on(on_cand.set_pinned(std::slice::from_ref(&spec))).unwrap();
+    assert!(rt.block_on(on_cand.online(std::time::Duration::from_secs(20))));
+    let (t, r) = (on_cand.clone(), role.clone());
+    rt.spawn(async move {
+        while let Some(c) = t.accept().await {
+            tokio::spawn(answer(c, r.clone()));
+        }
+    });
+    let others = vec![(pk(&cand), Some("home-a".to_string()), spec.clone())];
+
+    // a box of the same home checks nothing
+    let on_near = node(&near);
+    let set = RelaySet::default();
+    assert!(rt.block_on(check_others(on_near, &set, near.to_bytes(), Some("home-a".into()), others.clone())).is_empty());
+    assert_eq!(role.record(now()), Some((spec.clone(), false)));
+    // a key the relay does not serve cannot even probe it
+    assert!(rt.block_on(probe(&spec, key(94).to_bytes())).is_err());
+    // under another pin, nothing answers
+    let mut wrong = spec.clone();
+    wrong.pin[0] ^= 1;
+    assert!(rt.block_on(probe(&wrong, far.to_bytes())).is_err());
+
+    // a box of another home reaches it and says so: the relay passes
+    let on_far = node(&far);
+    let passed = rt.block_on(check_others(on_far.clone(), &set, far.to_bytes(), Some("home-b".into()), others));
+    assert_eq!(passed, vec![spec.clone()]);
+    for _ in 0..100 {
+        if role.record(now()).is_some_and(|(_, ok)| ok) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(role.record(now()), Some((spec.clone(), true)));
+    // and the checker goes through it from then on
+    assert!(rt.block_on(on_far.pinned()).contains(&spec));
+}

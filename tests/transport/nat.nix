@@ -2,12 +2,15 @@
 # internet and the Cloudflare relay beside it (docs/design/transport.md, What
 # it must show). Pieces go directly once the NATs are punched through, then
 # through the box relay when punching is blocked, then through Cloudflare
-# when no box relays.
+# when no box relays. Then box1's router maps ports for it (NAT-PMP, PCP,
+# UPnP, as a home router does), and box1 becomes a relay once box2, of
+# another home, reaches it from outside (Members-only relay addresses).
 { inputs, self }:
 { pkgs, lib, ... }:
 let
   nat = pkgs.callPackage ../../core/transport/package.nix { testing = true; };
-  # vlan 1 is the internet; each home its own
+  # vlan 1 is the internet (a public range, as relays must be on one); each
+  # home its own
   on =
     vlan: ip:
     {
@@ -26,7 +29,7 @@ let
     ];
     networking.interfaces.eth1.ipv4.addresses = lib.mkForce [
       {
-        address = "10.0.0.${toString (home * 10)}";
+        address = "20.0.0.${toString (home * 10)}";
         prefixLength = 24;
       }
     ];
@@ -63,20 +66,38 @@ let
       pkgs.curl
     ];
   };
+  # a home router that maps ports when asked (miniupnpd), for home 1 only
+  mapping = {
+    services.miniupnpd = {
+      enable = true;
+      externalInterface = "eth1";
+      internalIPs = [ "eth2" ];
+      natpmp = true;
+      appendConfig = ''
+        allow 1-65535 192.168.1.0/24 1-65535
+      '';
+    };
+    networking.firewall.trustedInterfaces = [ "eth2" ];
+  };
 in
 {
   nodes = {
     relay = {
-      imports = [ (on 1 "10.0.0.1") ];
+      imports = [ (on 1 "20.0.0.1") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };
     cloud = {
-      imports = [ (on 1 "10.0.0.2") ];
+      imports = [ (on 1 "20.0.0.2") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };
-    nat1 = router 1;
+    nat1 = {
+      imports = [
+        (router 1)
+        mapping
+      ];
+    };
     nat2 = router 2;
     box1 = box 1;
     box2 = box 2;

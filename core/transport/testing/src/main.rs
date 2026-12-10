@@ -4,6 +4,17 @@
 //   nat cf <listen>                                     the Cloudflare relay, counting frames
 //   nat box <seed> <peer-seed> <relay-url> <cert.der> <cf-url> <addr-file>
 //   nat fetch <seed> <box-seed> <addr-file> <relay-url> <cert.der> <cf-url>
+//   nat relaybox <seed> <peer-seed> <cf-url> <members-file> <dir>
+//   nat check <seed> <box-seed> <spec-file>
+//   nat fetchp <seed> <box-seed> <addr-file> <spec-file> <cf-url>
+//   nat stranger|member|guest <spec-file>
+// The relay box (docs/design/transport.md, Members-only relay addresses)
+// asks its router to map the relay's ports, offers the relay it got, and
+// serves the fleet's boxes, members' devices by their chain (the users log
+// read from <members-file>, one "owner root" hex pair a line) and guests by
+// their pass. check, from a box of another home, reaches it from outside
+// and tells it so; then it is a relay, and its address discovery and
+// relaying are what the others use.
 // A box serves its owner's space over the transport and through the
 // Cloudflare stand-in; fetch, on the other box, writes and reads a blob there
 // as the owner (its node key is its own box key, checked against the other
@@ -53,7 +64,17 @@ fn main() {
         Some("cf") => rt.block_on(run_cf(&args[1])),
         Some("box") => run_box(&rt, &args[1..]),
         Some("fetch") => fetch(&rt, &args[1..]),
-        _ => eprintln!("nat relay|cf|box|fetch ..."),
+        Some("relaybox") => relay_box(&rt, &args[1..]),
+        Some("check") => check(&rt, &args[1..]),
+        Some("fetchp") => fetch_pinned(&rt, &args[1..]),
+        Some("stranger") => as_stranger(&rt, &args[1]),
+        Some("member") => as_member(&rt, &args[1], args.get(2).is_some_and(|a| a == "once")),
+        Some("owner") => {
+            let o = hex::encode(Keys::from_master(OWNER_MASTER).owner());
+            println!("{o} {o}");
+        }
+        Some("guest") => as_guest(&rt, &args[1]),
+        _ => eprintln!("nat relay|cf|box|fetch|relaybox|check|fetchp|stranger|member|guest ..."),
     }
 }
 
@@ -255,4 +276,246 @@ fn fetch(rt: &tokio::runtime::Runtime, a: &[String]) {
         other => format!("unknown {other:?}"),
     };
     println!("fetched {} bytes, path {path}", data.len());
+}
+
+// the users log as a file the test edits: "owner root" a line
+struct FileRoots(String);
+
+impl commonty_storage_net::removed::RootSource for FileRoots {
+    fn roots(&self) -> Result<std::collections::BTreeMap<[u8; 32], [u8; 32]>, String> {
+        let text = std::fs::read_to_string(&self.0).map_err(|e| e.to_string())?;
+        let k = |s: &str| -> Result<[u8; 32], String> { hex::decode(s).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| format!("not a key: {s}")) };
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let (o, r) = l.split_once(' ').ok_or("not a pair")?;
+                Ok((k(o.trim())?, k(r.trim())?))
+            })
+            .collect()
+    }
+    fn allows(&self, _storage: &[u8; 32], _purpose: commonty_accounts_core::policy::Purpose, _now: u64) -> Result<bool, String> {
+        self.roots().map(|_| true)
+    }
+}
+
+// the member's account: one device, seed 50
+const MEMBER_DEVICE: &str = "50";
+const GUEST: &str = "60";
+const LINK_SECRET: [u8; 32] = [61; 32];
+
+fn chain() -> commonty_storage::account::Account {
+    use commonty_storage::account::{Account, Member};
+    let keys = Keys::from_master(OWNER_MASTER);
+    let mut a = Account::new(keys.owner());
+    let gen = commonty_storage::keys::GenKeys::from_secret([1; 32], &[2; 32]);
+    let d = box_key(MEMBER_DEVICE);
+    a.append(keys.signer(), 1, keys.recovery_public(), vec![Member { id: 1, name: "phone".into(), sign: public(&d), seal: [5; 32] }], &gen, None, &[])
+        .unwrap();
+    a
+}
+
+fn spec_of(file: &str) -> commonty_transport::RelaySpec {
+    commonty_transport::RelaySpec::parse(std::fs::read_to_string(file).unwrap().trim()).expect("a relay spec")
+}
+
+fn relay_box(rt: &tokio::runtime::Runtime, a: &[String]) {
+    use commonty_storage_net::relay_check::{own_alias, tend, RelayRole, RelaySet, Running, CHECK_ALPN, RELAY_TCP, RELAY_UDP};
+    use commonty_transport::relay::{Mapping, Relay, RelayCert};
+    let (seed, peer, cf, members, dir) = (&a[0], &a[1], &a[2], &a[3], std::path::PathBuf::from(&a[4]));
+    let key = box_key(seed);
+    let me = NodeKey(public(&key));
+    let keys = Keys::from_master(OWNER_MASTER);
+    let store_dir = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(DirStore::create(store_dir.path()).unwrap());
+    let peer_key = public(&box_key(peer));
+    let server = Arc::new(PieceServer::new(store, key.clone(), &[keys.owner()], &[peer_key], &[], 1 << 30));
+    let boxes = Roster::new();
+    // itself too: its own relay serves it
+    boxes.replace(roster_of(&[(format!("box{peer}"), peer_key), (format!("box{seed}"), public(&key))]));
+    let mut c = Config::new(key.to_bytes(), Arc::new(BoxTrust { boxes: boxes.clone(), servers: vec![server.clone()] }));
+    c.alpns = vec![ALPN.to_vec(), CHECK_ALPN.to_vec()];
+    c.bind = vec![([0, 0, 0, 0], PORT).into(), (std::net::Ipv6Addr::UNSPECIFIED, PORT).into()];
+    let t = rt.block_on(IrohTransport::bind(c)).unwrap();
+    rt.spawn(relay(server.clone(), key.clone(), cf.clone()));
+    let gate = RelayGate::new(boxes, Some(Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FileRoots(members.clone())), 0))));
+    let cert = RelayCert::load_or_make(&dir.join("tls")).unwrap();
+    let peer_node = NodeKey(peer_key);
+    let role = RelayRole::new(
+        me,
+        cert.clone(),
+        3600,
+        Box::new(move |k: &NodeKey| {
+            if *k == me {
+                Some("home1".into())
+            } else if *k == peer_node {
+                Some("home2".into())
+            } else {
+                None
+            }
+        }),
+    );
+    rt.spawn(commonty_storage_net::link::serve_with(t.clone(), server, Some(role.clone())));
+    // whom the gate closes goes through the relay running then
+    let current: Arc<Mutex<Option<std::sync::Weak<Relay>>>> = Default::default();
+    let cur = current.clone();
+    gate.on_kick(Arc::new(move |k| {
+        println!("relay: kicked {k}");
+        if let Some(r) = cur.lock().unwrap().as_ref().and_then(|w| w.upgrade()) {
+            r.kick(k);
+        }
+    }));
+    let again = gate.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        again.recheck();
+    });
+    let (t2, role2) = (t.clone(), role.clone());
+    rt.block_on(async move {
+        let mapping = Mapping::new(RELAY_TCP, RELAY_UDP);
+        let set = RelaySet::default();
+        let start = move |spec: &commonty_transport::RelaySpec| -> futures_util::future::BoxFuture<'static, Result<Relay, String>> {
+            let urls = vec![spec.url.clone(), own_alias(cert.pin()).url];
+            let (cert, gate) = (cert.clone(), gate.clone());
+            Box::pin(async move {
+                Relay::spawn_public(([0, 0, 0, 0], RELAY_TCP).into(), ([0, 0, 0, 0], RELAY_UDP).into(), &cert, &urls, gate, 0).await
+            })
+        };
+        let mut running: Option<Running> = None;
+        let mut last = None;
+        loop {
+            tend(&role2, &mapping, &t2, &set, None, &mut running, &start).await;
+            *current.lock().unwrap() = running.as_ref().map(|r| Arc::downgrade(&r.relay));
+            let rec = role2.record(commonty_storage_net::wire::now());
+            if rec != last {
+                match &rec {
+                    Some((spec, ok)) => {
+                        std::fs::write(dir.join("spec"), spec.to_string()).unwrap();
+                        std::fs::write(dir.join("addr"), t2.addr().spec()).unwrap();
+                        println!("relay {} {}", if *ok { "passed" } else { "offered" }, spec);
+                    }
+                    None => println!("relay none"),
+                }
+                last = rec;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}
+
+fn pinned_node(rt: &tokio::runtime::Runtime, key: &SigningKey, trust: Arc<dyn commonty_transport::Trust>, spec: &commonty_transport::RelaySpec, relay_only: bool, token: Option<String>) -> Arc<IrohTransport> {
+    let mut c = Config::new(key.to_bytes(), trust);
+    c.pinned = vec![spec.clone()];
+    c.relay_only = relay_only;
+    c.relay_token = token;
+    rt.block_on(IrohTransport::bind(c)).unwrap()
+}
+
+// a box of another home: the relay box reached from outside and told
+fn check(rt: &tokio::runtime::Runtime, a: &[String]) {
+    use commonty_storage_net::relay_check::{check_others, RelaySet};
+    let (seed, target, spec_file) = (&a[0], &a[1], &a[2]);
+    let key = box_key(seed);
+    let target_key = public(&box_key(target));
+    let spec = spec_of(spec_file);
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&[(format!("box{target}"), target_key)]));
+    // beside the box's own transport on this machine: any port
+    let t = rt.block_on(IrohTransport::bind(Config::new(key.to_bytes(), boxes))).unwrap();
+    let set = RelaySet::default();
+    let passed = rt.block_on(check_others(
+        t.clone(),
+        &set,
+        key.to_bytes(),
+        Some("home2".into()),
+        vec![(NodeKey(target_key), Some("home1".into()), spec)],
+    ));
+    println!("checked: {} reachable", passed.len());
+    // what this node learns of its own address through the relay's address
+    // discovery: the address its NAT gives it
+    for _ in 0..60 {
+        let direct = t.addr().direct;
+        if let Some(a) = direct.iter().find(|a| a.ip().to_string().starts_with("20.0.0.")) {
+            println!("qad {a}");
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    println!("qad none: {}", t.addr().spec());
+}
+
+fn fetch_pinned(rt: &tokio::runtime::Runtime, a: &[String]) {
+    let (seed, target, addr_file, spec_file, cf) = (&a[0], &a[1], &a[2], &a[3], &a[4]);
+    let key = box_key(seed);
+    let target_key = public(&box_key(target));
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&[(format!("box{target}"), target_key)]));
+    let t = pinned_node(rt, &key, boxes, &spec_of(spec_file), false, None);
+    let online = rt.block_on(t.online(Duration::from_secs(10)));
+    eprintln!("node {} online {online}", t.key());
+    let link = Link::new(rt.handle().clone());
+    link.set(t);
+    let spec = std::fs::read_to_string(addr_file).unwrap();
+    let to = NodeAddr::parse(NodeKey(target_key), spec.trim()).unwrap();
+    let keys = Keys::from_master(OWNER_MASTER);
+    let remote = Arc::new(
+        RemoteStore::new(target_key, Arc::new(owner_signer(&keys)), vec![Route::Net(to), Route::Relay(cf.clone())]).with_link(link.clone()),
+    );
+    let space = Scoped::new(remote.clone() as Arc<dyn PieceStore>, &keys.owner());
+    let data: Vec<u8> = (0..(1usize << 20)).map(|i| (i * 7 % 251) as u8).collect();
+    let name = format!("index/p{}", std::process::id());
+    space.put(&name, &data).unwrap();
+    assert_eq!(space.get(&name).unwrap(), data);
+    let path = match (remote.route_used(), link.path(&NodeKey(target_key))) {
+        (Some(Route::Net(_)), Some(commonty_transport::Path::Direct(a))) => format!("direct {a}"),
+        (Some(Route::Net(_)), Some(commonty_transport::Path::Relayed(u))) => format!("relayed {u}"),
+        (Some(Route::Relay(_)), _) => "cloudflare".into(),
+        other => format!("unknown {other:?}"),
+    };
+    println!("fetched {} bytes, path {path}", data.len());
+}
+
+// a key no record names: the relay does not serve it
+fn as_stranger(rt: &tokio::runtime::Runtime, spec_file: &str) {
+    match rt.block_on(commonty_transport::relay::probe(&spec_of(spec_file), [99; 32])) {
+        Ok(()) => println!("stranger admitted"),
+        Err(e) => println!("stranger refused: {e}"),
+    }
+}
+
+// a member's device, by its account chain; stays connected until stopped
+fn as_member(rt: &tokio::runtime::Runtime, spec_file: &str, once: bool) {
+    let token = commonty_storage_net::relay_gate::token(&chain().encode());
+    let t = pinned_node(rt, &box_key(MEMBER_DEVICE), Roster::new(), &spec_of(spec_file), true, Some(token));
+    println!("member {} online {}", t.key(), rt.block_on(t.online(Duration::from_secs(if once { 5 } else { 10 }))));
+    if !once {
+        rt.block_on(std::future::pending::<()>());
+    }
+}
+
+// a guest's device, by the pass its invite made; and the same key bare
+fn as_guest(rt: &tokio::runtime::Runtime, spec_file: &str) {
+    use commonty_storage_net::relay_gate::{invite_message, GuestPass};
+    use ed25519_dalek::Signer;
+    let spec = spec_of(spec_file);
+    let guest = box_key(GUEST);
+    let device = box_key(MEMBER_DEVICE);
+    let link = commonty_accounts_guests::link_key(&LINK_SECRET).verifying_key().to_bytes();
+    let host = public(&box_key("1"));
+    let until = commonty_storage_net::wire::now() + 3600;
+    let thing = "games:valheim-1";
+    let pass = GuestPass {
+        inviter: chain().encode(),
+        thing: thing.into(),
+        link,
+        host,
+        until,
+        device: public(&device),
+        sig: device.sign(invite_message(thing, &link, &host, until).as_bytes()).to_bytes(),
+        proof: commonty_accounts_guests::prove(&LINK_SECRET, &public(&guest)),
+    };
+    let t = pinned_node(rt, &guest, Roster::new(), &spec, true, Some(pass.token()));
+    println!("guest {} online {}", t.key(), rt.block_on(t.online(Duration::from_secs(10))));
+    rt.block_on(t.close());
+    let bare = pinned_node(rt, &guest, Roster::new(), &spec, true, None);
+    println!("bare guest online {}", rt.block_on(bare.online(Duration::from_secs(5))));
 }

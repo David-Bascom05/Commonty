@@ -3,8 +3,8 @@
 // from the signed records the caller already holds).
 
 use crate::{
-    Conn, Connection, Error, NodeAddr, NodeKey, Path, Peer, RecvHalf, SendHalf, Stream, Transport,
-    Trust, REFUSED,
+    Conn, Connection, Error, NodeAddr, NodeKey, Path, Peer, RecvHalf, RelaySpec, SendHalf, Stream,
+    Transport, Trust, REFUSED,
 };
 use ::iroh::endpoint::{
     presets, AfterHandshakeOutcome, BeforeConnectOutcome, EndpointHooks, QuicTransportConfig,
@@ -13,9 +13,15 @@ use ::iroh::endpoint::{
 use ::iroh::{Endpoint, EndpointAddr, PublicKey, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::future::IntoFuture;
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 
@@ -35,6 +41,9 @@ pub struct Config {
     pub bind: Vec<SocketAddr>,
     // trust anchors for the relays' TLS (DER); empty means the web's roots
     pub relay_roots: Vec<Vec<u8>>,
+    // relays on our boxes as their boxes signed them: each one's TLS is
+    // checked by its certificate's pin alone, never a CA
+    pub pinned: Vec<RelaySpec>,
     // no UDP of its own: every byte through a relay (tests, and networks
     // that drop UDP)
     pub relay_only: bool,
@@ -52,6 +61,7 @@ impl Config {
             relays: vec![],
             bind: vec![],
             relay_roots: vec![],
+            pinned: vec![],
             relay_only: false,
             relay_token: None,
         }
@@ -90,12 +100,165 @@ impl EndpointHooks for Gate {
     }
 }
 
+// The relays' TLS: a relay our records pin (by the IP its URL names) is
+// taken only with the very certificate pinned, its handshake signed by that
+// certificate's key; any other relay by the roots configured (a relay behind
+// a tunnel with a web certificate, or the tests' own CA)
+pub type Pins = Arc<RwLock<HashMap<IpAddr, [u8; 32]>>>;
+
+pub fn pin_of(cert_der: &[u8]) -> [u8; 32] {
+    Sha256::digest(cert_der).into()
+}
+
+#[derive(Debug)]
+struct Pinned {
+    pins: Pins,
+    others: Arc<dyn ServerCertVerifier>,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        let pin = match server_name {
+            ServerName::IpAddress(ip) => self
+                .pins
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&IpAddr::from(*ip))
+                .copied(),
+            _ => None,
+        };
+        match pin {
+            Some(p) if pin_of(end_entity) == p => Ok(ServerCertVerified::assertion()),
+            Some(_) => Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure)),
+            None => self.others.verify_server_cert(end_entity, intermediates, server_name, ocsp, now),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+// the TLS check every relay connection and address discovery goes through
+pub fn relay_tls(pins: Pins, roots: &[Vec<u8>]) -> ::iroh::tls::CaTlsConfig {
+    let roots: Vec<CertificateDer<'static>> = roots.iter().map(|d| CertificateDer::from(d.clone())).collect();
+    ::iroh::tls::CaTlsConfig::custom_server_cert_verifier(Arc::new(move |provider: Arc<CryptoProvider>| {
+        let others = if roots.is_empty() {
+            ::iroh::tls::CaTlsConfig::embedded()
+        } else {
+            ::iroh::tls::CaTlsConfig::custom_roots(roots.clone())
+        }
+        .server_cert_verifier(provider.clone())?;
+        Ok(Arc::new(Pinned { pins: pins.clone(), others, provider }) as Arc<dyn ServerCertVerifier>)
+    }))
+}
+
+// the relay set: URLs (checked by roots) and pinned relays
+#[derive(Default)]
+struct Relays {
+    urls: Vec<String>,
+    pinned: Vec<RelaySpec>,
+    // what the endpoint holds now
+    held: Vec<RelayUrl>,
+}
+
 pub struct IrohTransport {
     ep: Endpoint,
     trust: Arc<dyn Trust>,
     incoming: Mutex<mpsc::Receiver<Conn>>,
-    relays: Mutex<Vec<RelayUrl>>,
+    relays: Mutex<Relays>,
+    pins: Pins,
     token: Mutex<Option<String>>,
+}
+
+// The relays kept, and their pins. The verifier knows a relay by the IP its
+// URL names (rustls gives no port), so an IP is pinned once: two pinned
+// relays naming one IP with different ports or pins are both dropped, never
+// one taken over the other; and a relay checked by roots is dropped when its
+// host is a pinned IP, so a pin never stands for a CA's check nor a CA's for
+// a pin's.
+pub fn sound(urls: &[String], pinned: &[RelaySpec]) -> (Vec<String>, Vec<RelaySpec>) {
+    let mut by_ip: HashMap<IpAddr, Vec<&RelaySpec>> = HashMap::new();
+    for r in pinned {
+        if let Some(a) = r.addr() {
+            let at = by_ip.entry(a.ip()).or_default();
+            if !at.contains(&r) {
+                at.push(r);
+            }
+        }
+    }
+    let kept: Vec<RelaySpec> = pinned
+        .iter()
+        .filter(|r| r.addr().is_some_and(|a| by_ip.get(&a.ip()).is_some_and(|v| v.len() == 1)))
+        .fold(vec![], |mut out, r| {
+            if !out.contains(r) {
+                out.push(r.clone());
+            }
+            out
+        });
+    for (ip, v) in &by_ip {
+        if v.len() > 1 {
+            eprintln!("relays: {} pinned relays name {ip}: none of them is used", v.len());
+        }
+    }
+    let host_ip = |u: &String| -> Option<IpAddr> {
+        let host = u.strip_prefix("https://")?.split('/').next()?;
+        host.parse::<SocketAddr>().map(|a| a.ip()).ok().or_else(|| host.trim_start_matches('[').trim_end_matches(']').parse().ok())
+    };
+    let urls = urls
+        .iter()
+        .filter(|u| host_ip(u).is_none_or(|ip| !by_ip.contains_key(&ip)))
+        .cloned()
+        .collect();
+    (urls, kept)
+}
+
+fn pins_of(pinned: &[RelaySpec]) -> HashMap<IpAddr, [u8; 32]> {
+    sound(&[], pinned).1.iter().filter_map(|r| Some((r.addr()?.ip(), r.pin))).collect()
+}
+
+// each relay's URL and how the endpoint speaks to it: a pinned one's address
+// discovery on the port its box named
+fn relay_configs(urls: &[String], pinned: &[RelaySpec], token: &Option<String>) -> Result<Vec<(RelayUrl, Arc<::iroh::RelayConfig>)>, Error> {
+    let (urls, pinned) = sound(urls, pinned);
+    let mut out: Vec<(RelayUrl, Arc<::iroh::RelayConfig>)> = vec![];
+    for u in &urls {
+        let url = relay_url(u)?;
+        out.push((url.clone(), relay_config(&url, None, token)));
+    }
+    for r in &pinned {
+        let url = relay_url(&r.url)?;
+        if !out.iter().any(|(u, _)| *u == url) {
+            out.push((url.clone(), relay_config(&url, Some(r.qad), token)));
+        }
+    }
+    Ok(out)
 }
 
 fn relay_url(u: &str) -> Result<RelayUrl, Error> {
@@ -128,20 +291,11 @@ pub fn endpoint_addr(to: &NodeAddr, ours: &[RelayUrl]) -> Result<EndpointAddr, E
 
 impl IrohTransport {
     pub async fn bind(config: Config) -> Result<Arc<IrohTransport>, Error> {
-        let relays = config
-            .relays
-            .iter()
-            .map(|u| relay_url(u))
-            .collect::<Result<Vec<_>, _>>()?;
-        let relay_mode = if relays.is_empty() {
-            RelayMode::Disabled
-        } else {
-            let map = RelayMap::from_iter(relays.clone());
-            RelayMode::Custom(match &config.relay_token {
-                Some(t) => map.with_auth_token(t.clone()),
-                None => map,
-            })
-        };
+        let configs = relay_configs(&config.relays, &config.pinned, &config.relay_token)?;
+        // relays may come later, with the signed boxes list: the relay
+        // transport is there from the start, even with none
+        let relay_mode = RelayMode::Custom(RelayMap::from_iter(configs.iter().map(|(_, c)| c.clone())));
+        let pins: Pins = Arc::new(RwLock::new(pins_of(&config.pinned)));
         let transport = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(15))
             .build();
@@ -154,13 +308,7 @@ impl IrohTransport {
             .hooks(Gate {
                 trust: config.trust.clone(),
             });
-        if !config.relay_roots.is_empty() {
-            let roots = config
-                .relay_roots
-                .iter()
-                .map(|d| rustls_pki_types::CertificateDer::from(d.clone()));
-            b = b.ca_tls_config(::iroh::tls::CaTlsConfig::custom_roots(roots));
-        }
+        b = b.ca_tls_config(relay_tls(pins.clone(), &config.relay_roots));
         if config.relay_only {
             b = b.clear_ip_transports();
         } else if !config.bind.is_empty() {
@@ -180,7 +328,12 @@ impl IrohTransport {
             ep: ep.clone(),
             trust: config.trust,
             incoming: Mutex::new(rx),
-            relays: Mutex::new(relays),
+            relays: Mutex::new(Relays {
+                urls: config.relays,
+                pinned: config.pinned,
+                held: configs.into_iter().map(|(u, _)| u).collect(),
+            }),
+            pins,
             token: Mutex::new(config.relay_token),
         });
         tokio::spawn(accept_loop(ep, t.trust.clone(), tx));
@@ -194,42 +347,70 @@ impl IrohTransport {
     // waits until the home relay answers, or `max`; with no relay, returns
     // at once
     pub async fn online(&self, max: Duration) -> bool {
+        if self.relays.lock().await.held.is_empty() {
+            return true;
+        }
         tokio::time::timeout(max, self.ep.online()).await.is_ok()
     }
 
     // the relays change with the signed boxes list
     pub async fn set_relays(&self, urls: &[String]) -> Result<(), Error> {
-        let want = urls
-            .iter()
-            .map(|u| relay_url(u))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut have = self.relays.lock().await;
+        let mut r = self.relays.lock().await;
+        let pinned = r.pinned.clone();
+        self.apply(&mut r, urls.to_vec(), pinned).await
+    }
+
+    // the pinned relays, as the boxes signed them in the boxes list
+    pub async fn set_pinned(&self, pinned: &[RelaySpec]) -> Result<(), Error> {
+        let mut r = self.relays.lock().await;
+        let urls = r.urls.clone();
+        self.apply(&mut r, urls, pinned.to_vec()).await
+    }
+
+    pub async fn pinned(&self) -> Vec<RelaySpec> {
+        self.relays.lock().await.pinned.clone()
+    }
+
+    async fn apply(&self, r: &mut Relays, urls: Vec<String>, pinned: Vec<RelaySpec>) -> Result<(), Error> {
         let token = self.token.lock().await.clone();
-        for url in have.iter() {
-            if !want.contains(url) {
+        let want = relay_configs(&urls, &pinned, &token)?;
+        // the pins first: a relay is never dialed before its pin is known
+        *self.pins.write().unwrap_or_else(|e| e.into_inner()) = pins_of(&pinned);
+        let quic = |c: &::iroh::RelayConfig| c.quic.as_ref().map(|q| q.port);
+        let had = relay_configs(&r.urls, &r.pinned, &token).unwrap_or_default();
+        for (url, _) in &had {
+            if !want.iter().any(|(u, _)| u == url) {
                 self.ep.remove_relay(url).await;
             }
         }
-        for url in &want {
-            if !have.contains(url) {
-                self.ep.insert_relay(url.clone(), relay_config(url, &token)).await;
+        for (url, c) in &want {
+            if !had.iter().any(|(u, h)| u == url && quic(h) == quic(c)) {
+                self.ep.insert_relay(url.clone(), c.clone()).await;
             }
         }
-        *have = want;
+        r.held = want.into_iter().map(|(u, _)| u).collect();
+        r.urls = urls;
+        r.pinned = pinned;
         Ok(())
     }
 
     // a new token (the device's account chain moved): every relay told again
     pub async fn set_token(&self, token: Option<String>) {
         *self.token.lock().await = token.clone();
-        for url in self.relays.lock().await.iter() {
-            self.ep.insert_relay(url.clone(), relay_config(url, &token)).await;
+        let r = self.relays.lock().await;
+        if let Ok(all) = relay_configs(&r.urls, &r.pinned, &token) {
+            for (url, c) in all {
+                self.ep.insert_relay(url, c).await;
+            }
         }
     }
 }
 
-fn relay_config(url: &RelayUrl, token: &Option<String>) -> Arc<::iroh::RelayConfig> {
-    let c: ::iroh::RelayConfig = url.clone().into();
+fn relay_config(url: &RelayUrl, qad: Option<u16>, token: &Option<String>) -> Arc<::iroh::RelayConfig> {
+    let mut c: ::iroh::RelayConfig = url.clone().into();
+    if let Some(port) = qad {
+        c.quic = Some(iroh_relay::RelayQuicConfig::new(port));
+    }
     Arc::new(match token {
         Some(t) => c.with_auth_token(t.clone()),
         None => c,
@@ -289,8 +470,12 @@ impl Transport for IrohTransport {
             if self.trust.check(&to.key).await.is_none() {
                 return Err(Error::Refused(format!("{} is in no signed record", to.key)));
             }
-            let ours = self.relays.lock().await.clone();
-            let addr = endpoint_addr(to, &ours)?;
+            // every relay of our own set: the peer is on one of them, and
+            // until a path is chosen iroh tries each
+            let ours = self.relays.lock().await.held.clone();
+            let mut to = to.clone();
+            to.relays = ours.iter().map(|u| u.to_string()).collect();
+            let addr = endpoint_addr(&to, &ours)?;
             let conn = self.ep.connect(addr, alpn).await.map_err(|e| {
                 let s = e.to_string();
                 if s.contains("rejected") || s.contains(&REFUSED.to_string()) {

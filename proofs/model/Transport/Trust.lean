@@ -335,3 +335,110 @@ theorem revoked_refused (s : St) (k : Key) (c : Chain) (h : Chain)
   · rfl
 
 end Transport.Relay
+
+/-!
+Guests at a relay on a box (docs/design/games.md, Guests;
+`core/storage/net/src/relay_gate.rs`, `admit_guest`). A guest shows a pass:
+its inviter's chain and an invite one of the inviter's devices signed. The
+relay keeps the newest chain per account as for members; a guest is admitted
+only when the inviter is a member and the newest chain held lists the device
+that signed, and a newer chain that drops that device closes its guests.
+
+Proved here: every admitted guest's signing device is listed by the newest
+chain held for its inviter's account; a guest is admitted only for a member's
+invite, signed by a device that chain lists; and an invite signed by a device
+a held chain leaves out is refused under any chain no newer.
+-/
+namespace Transport.RelayGuests
+
+open Transport.Relay
+
+structure St where
+  members : List Owner
+  held : List Chain
+  /-- guest key, inviter's account, the device that signed its invite -/
+  guests : List (Key × Owner × Key)
+
+/-- The newer chain taken, and the guests of the devices it leaves out let go. -/
+def take (s : St) (c : Chain) : St :=
+  if newer s.held c then
+    { s with held := put s.held c,
+             guests := s.guests.filter (fun g => g.2.1 ≠ c.owner ∨ g.2.2 ∈ c.devices) }
+  else s
+
+/-- Guest `k` (proved by the relay's handshake) shows an invite device `d`
+    signed, with its inviter's chain `c`. -/
+def admit (s : St) (k : Key) (c : Chain) (d : Key) : St × Bool :=
+  if c.owner ∈ s.members then
+    match heldFor (take s c).held c.owner with
+    | some h => if d ∈ h.devices then ({ take s c with guests := (k, c.owner, d) :: (take s c).guests }, true)
+                else (take s c, false)
+    | none => (take s c, false)
+  else (s, false)
+
+/-- Every admitted guest's signing device is listed by the newest chain held
+    for its inviter's account. -/
+def Inv (s : St) : Prop := ∀ g ∈ s.guests, ∃ h, heldFor s.held g.2.1 = some h ∧ g.2.2 ∈ h.devices
+
+theorem take_inv (s : St) (c : Chain) (hi : Inv s) : Inv (take s c) := by
+  unfold take
+  split
+  · intro g hg
+    simp only [List.mem_filter] at hg
+    obtain ⟨hg, hk⟩ := hg
+    by_cases ho : g.2.1 = c.owner
+    · refine ⟨c, ?_, ?_⟩
+      · rw [ho]; exact heldFor_put_self _ _
+      · simpa [ho] using hk
+    · obtain ⟨h, hh, hm⟩ := hi g hg
+      exact ⟨h, by rw [heldFor_put_other _ _ _ ho]; exact hh, hm⟩
+  · exact hi
+
+theorem admit_inv (s : St) (k : Key) (c : Chain) (d : Key) (hi : Inv s) : Inv (admit s k c d).1 := by
+  have h1 := take_inv s c hi
+  unfold admit
+  split
+  · split
+    · next h hh =>
+      split
+      · next hd =>
+        intro g hg
+        simp only [List.mem_cons] at hg
+        rcases hg with rfl | hg
+        · exact ⟨h, hh, hd⟩
+        · exact h1 g hg
+      · exact h1
+    · exact h1
+  · exact hi
+
+/-- A guest is admitted only on a member's invite, signed by a device the
+    newest chain held for the inviter's account lists. -/
+theorem admitted_listed (s : St) (k : Key) (c : Chain) (d : Key) (h : (admit s k c d).2 = true) :
+    c.owner ∈ s.members ∧ ∃ ch, heldFor (admit s k c d).1.held c.owner = some ch ∧ d ∈ ch.devices := by
+  unfold admit at h ⊢
+  split at h
+  · next hm =>
+    refine ⟨hm, ?_⟩
+    simp only [hm, ite_true]
+    split at h
+    · next ch hch =>
+      split at h
+      · next hd => simp only [hch, hd, ite_true]; exact ⟨ch, rfl, hd⟩
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- Once the relay holds a chain for an account that leaves device `d` out,
+    an invite `d` signed is refused with any chain no newer. -/
+theorem revoked_refused (s : St) (k : Key) (c : Chain) (d : Key) (h : Chain)
+    (hh : heldFor s.held c.owner = some h) (hd : d ∉ h.devices) (hv : c.version ≤ h.version) :
+    (admit s k c d).2 = false := by
+  have hn : newer s.held c = false := by
+    simp only [newer, hh]; simp; omega
+  have ht : take s c = s := by simp [take, hn]
+  unfold admit
+  split
+  · simp only [ht, hh, hd, ite_false]
+  · rfl
+
+end Transport.RelayGuests

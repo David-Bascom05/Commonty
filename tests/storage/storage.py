@@ -380,6 +380,10 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     a1.succeed("systemctl start commonty-storage")
 
 with subtest("a box's storage killed again and again: left down, files read, and back whole"):
+    # a1, just started again above, answering before the readers ask it
+    a1.wait_until_succeeds(
+        "journalctl -u commonty-storage --since \"$(systemctl show -p ActiveEnterTimestamp --value commonty-storage)\" | grep -q 'serving '"
+    )
     for i in (11, 12):
         device(f"/tmp/reader{i}")
 

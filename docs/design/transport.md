@@ -68,11 +68,14 @@ record names is closed with code 403 before it is handed on.
 ## Relays
 
 - Relays run on our own boxes (iroh-relay over HTTPS, on a box that accepts
-  inbound connections, through its own tunnel or a forwarded port), never
-  n0's public relays. They see only encrypted QUIC.
+  inbound connections on a forwarded port), never n0's public relays. They
+  see only encrypted QUIC.
 - The Cloudflare relay stays as the last resort, with frames batched.
-- A node dials only relays in its own set (fleet.json `transportRelays`);
-  the relays a peer names are hints, and one outside the set is never used.
+- A node dials only relays in its own set: those the signed boxes list says
+  passed (Members-only relay addresses, below), and fleet.json
+  `transportRelays` if any. Before a path is chosen iroh tries every relay
+  of the set, so a box need not say which one it sits on; the relays a peer
+  names are hints, and one outside the set is never used.
 - Whom a relay serves (`core/storage/net/src/relay_gate.rs`, decided with
   David 2026-12-09): a box by the signed boxes list; any member's device by
   its account chain, which it shows as its relay token (the signed device
@@ -95,8 +98,93 @@ record names is closed with code 403 before it is handed on.
   A revoked device can still be served by a relay that has not seen the
   newer chain yet: that costs relay bandwidth only (everything on it is
   encrypted and checked end to end), and each key is rate-limited.
+- Guests (games.md, Guests) show a pass instead of a chain: their
+  inviter's chain, the invite one of the inviter's devices signed (the
+  thing, the link's public key, the box hosting it, until when, at most a
+  day), and the link key's signature over the guest's own key. Served
+  while the inviter is a member, the signing device is in the newest chain
+  held for the inviter's account, and the pass has not run out; one key per
+  invite, at most 20 guest keys per inviter at once, and the per-client
+  byte rate as for everyone. The inviter's device signs the pass again
+  while the grant holds, so a guest taken off or a link withdrawn stops
+  being served within the day; where the guests ledger is read
+  (`GuestLedger`), its word counts at once and the sweep closes the guest. The relay cannot hold a guest to the box it
+  was invited to: iroh's relay forwards to any key and has no hook per
+  packet (only `on_connect`). What keeps a guest to its server is end to
+  end: the host box's own check of the guest's key; any other box refuses
+  it (403).
 - `proofs/model/Transport/Trust.lean` models both rules: connections and
-  relay admission.
+  relay admission, members' devices and guests.
+
+## Members-only relay addresses
+
+Decided by David on 2026-12-09: the relays behind each box's Cloudflare
+tunnel gave no QUIC address discovery (UDP 7842) and no direct relay path,
+so relays are boxes the internet reaches, and their addresses are said only
+to members, the fleet's boxes and guests.
+
+- Every box offers one (`commonty.storage.publicRelay`, on by default): it
+  listens on TCP 443 (its own TLS) and UDP 7842 (address discovery), and
+  asks its router to map both (UPnP, NAT-PMP or PCP, the `portmapper` crate
+  iroh uses for its own port); only while there is no mapping does it take
+  the IP its owner forwarded them at (`publicRelay.address`), or a public
+  address the transport learned, at 443 and 7842. A relay is only ever
+  named at a public address (never RFC 1918, CGNAT 100.64/10 or
+  unique-local fc00::/7), at 443 and 7842, or at the unprivileged ports a
+  router chose, recorded as its mapping (` mapped` in the record): never a
+  low port of another service.
+- It is a relay only once a box of another home (by the signed `where`)
+  reaches it from outside: that box connects to it as a relay client over
+  the pinned TLS, admitted as a box, then does address discovery on its UDP
+  port, and tells it so on `commonty/relay-check/1`. No list is kept by
+  hand. Each box checks the other homes' relays each time it reads the
+  signed boxes list (hourly); a pass lapses after three rounds unheard.
+  A box's word is taken only from another home and only for the relay
+  offered now; a lying box costs devices a try at a dead relay, nothing
+  more (`core/storage/net/src/relay_check.rs`).
+- The relay's address, its UDP port and the SHA-256 of its self-signed
+  certificate go in the box's signed record with its binding
+  (`commonty storage relay v1`, beside its addresses), marked checked or
+  not; the storage Worker returns it only to signed requests from members'
+  devices, the fleet's boxes, and guests with a valid pass (to guests the
+  relays alone, never a house address). It keeps one only at the address
+  the bind came from (as Cloudflare saw it), so a box names a relay at its
+  own address and never sends members to someone else's; and nodes use it
+  only once a box of another home reached that very relay, its pin at
+  those ports. Never public DNS, never Let's
+  Encrypt. A record older than three days is not used; boxes say theirs
+  again daily.
+- Devices and boxes check a relay's TLS by that pin alone: iroh 1.6 takes
+  a custom server certificate verifier (`CaTlsConfig::
+  custom_server_cert_verifier`), so the pin is looked up by the IP the
+  relay URL names (rustls gives the verifier no port) and the handshake is
+  signed by the pinned certificate's key. One pin an IP: pinned relays
+  naming one IP differently are all dropped, and a relay checked by roots
+  is never used at a pinned IP, so a pin and a CA never stand for each
+  other. The same check covers address discovery.
+- A relay box reaches its own relay on its loopback (the same server, its
+  own pin), so its router need not let it back in at the public address;
+  the relay takes only the URLs it was started with (iroh-relay's V3
+  signed URLs) and is started again when its address moves.
+- Zero new per-message Cloudflare traffic: one signed boxes list a box an
+  hour (as before), a binding when the relay or its check moves or once a
+  day; the checks and the relaying are box to box.
+
+## Internal notes
+
+- Built 2026-12-09 on branch `relay-addresses`: `RelaySpec` and the pinned
+  verifier in `core/transport` (`iroh::relay_tls`, `set_pinned`; dial tries
+  every relay of the set), `relay::{RelayCert, Mapping, probe,
+  Relay::spawn_public}`; the record in `arbiter.rs` (`relay_message`,
+  `relay_ok`, `FleetBox.relay`); guests in `relay_gate.rs` (`GuestPass`);
+  the Worker's `keepRelay`, `guestPass` and `relayOk`; the app takes the
+  passed relays from the list it already reads (`Net::take_relays`).
+- Not yet: the guest's own app flow (the pass is made, and made again each
+  day, by the inviter's device; nothing hands it over yet, as guest
+  accounts themselves are not built), and a `GuestLedger` reading the
+  guests ledger, which does not exist yet either.
+- The tunnel relay (`transportRelay.url`, relay-<box>.<domain>) still works
+  where set; nothing sets it.
 
 ## What it must show (the tests)
 
@@ -105,7 +193,13 @@ record names is closed with code 403 before it is handed on.
 - A VM test across two simulated NATs: two boxes behind different NAT
   routers exchange pieces directly after hole punching, then through a box
   relay when punching is blocked, then through the Cloudflare relay when no
-  box relays.
+  box relays. Then one box's router maps its relay's ports: a box of the
+  other home checks it and it becomes a relay, its address discovery gives
+  the other box its NAT's address, pieces go through it when punching is
+  blocked, a stranger is not served, a guest is by its pass, and a member's
+  device is closed when the users log drops the member.
+- The storage Worker gives a box's relay only to members, boxes and guests
+  with a pass (workers/storage/worker.test.mjs).
 - App to box from desktop and from Android.
 - A key not in the signed records is refused before any request.
 

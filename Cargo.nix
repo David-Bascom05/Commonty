@@ -6473,6 +6473,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -6597,20 +6601,40 @@ rec {
           {
             name = "iroh-relay";
             packageId = "iroh-relay";
+            usesDefaultFeatures = false;
+            features = [ "tls-ring" ];
+          }
+          {
+            name = "noq";
+            packageId = "noq";
             optional = true;
             usesDefaultFeatures = false;
-            features = [ "server" "tls-ring" ];
+            features = [ "ring" "runtime-tokio" ];
+          }
+          {
+            name = "portmapper";
+            packageId = "portmapper";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+            optional = true;
           }
           {
             name = "rustls";
             packageId = "rustls";
-            optional = true;
             usesDefaultFeatures = false;
             features = [ "ring" "std" ];
           }
           {
             name = "rustls-pki-types";
             packageId = "rustls-pki-types";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "tokio";
@@ -6627,7 +6651,7 @@ rec {
           }
         ];
         features = {
-          "relay" = [ "dep:iroh-relay" "dep:rustls" ];
+          "relay" = [ "iroh-relay/server" "dep:rcgen" "dep:portmapper" "dep:noq" ];
         };
         resolvedDefaultFeatures = [ "relay" ];
       };
@@ -6644,6 +6668,14 @@ rec {
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/transport/testing; };
         dependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
@@ -6666,6 +6698,10 @@ rec {
             packageId = "futures-util";
             usesDefaultFeatures = false;
             features = [ "sink" "std" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "iroh";

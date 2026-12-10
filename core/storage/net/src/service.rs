@@ -137,8 +137,11 @@ pub struct Repairer {
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
-    // the addresses last told with the binding
-    told: Mutex<Option<Vec<String>>>,
+    // the addresses (and the relay) last told with the binding
+    // and when: told again once a day, so readers know they are current
+    told: Mutex<Option<Told>>,
+    // the relay this box offers, when it runs one (relay_check)
+    pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     seen: Mutex<HashMap<u64, u64>>,
     // each place's box name, and where the Worker last said each box is
     names: Vec<String>,
@@ -157,6 +160,9 @@ pub struct Repairer {
     // the transport the other boxes are reached on first, when it runs
     pub link: Option<Arc<crate::link::Link>>,
 }
+
+// the addresses, the relay and its check, and when they were told
+type Told = (Vec<String>, Option<(commonty_transport::RelaySpec, bool)>, u64);
 
 impl Repairer {
     pub fn new(
@@ -232,6 +238,7 @@ impl Repairer {
             seen: Mutex::new(HashMap::new()),
             names,
             located: Mutex::new(HashMap::new()),
+            relay: std::sync::OnceLock::new(),
             removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
             users: cfg.users_log()?.map(Arc::new),
             own_disks: Vec::new(),
@@ -411,17 +418,31 @@ impl Repairer {
             let found = link.transport().map(|t| t.addr().direct).unwrap_or_default();
             addrs = with_transport(addrs, &found);
         }
+        let t = now();
+        let relay = self.relay.get().and_then(|r| r.record(t));
         let told = self.told.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if self.bound.load(Ordering::Relaxed) && told.as_ref() == Some(&addrs) {
+        let same = told.as_ref().is_some_and(|(a, r, at)| *a == addrs && *r == relay && t.saturating_sub(*at) < 24 * 60 * 60);
+        if self.bound.load(Ordering::Relaxed) && same {
             return;
         }
-        match w.bind(&self.cfg.name, *at, sig, &addrs) {
+        match w.bind(&self.cfg.name, *at, sig, &addrs, relay.as_ref()) {
             Ok(_) => {
                 self.bound.store(true, Ordering::Relaxed);
-                *self.told.lock().unwrap_or_else(|e| e.into_inner()) = Some(addrs);
+                *self.told.lock().unwrap_or_else(|e| e.into_inner()) = Some((addrs, relay, t));
             }
             Err(e) => eprintln!("bind: not taken: {e}"),
         }
+    }
+
+    // a box's home, as the Worker last signed where it is
+    pub fn home_of(&self, key: &Key) -> Option<String> {
+        let unknown = commonty_storage::locate::UNKNOWN;
+        self.located
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&place_id(key))
+            .map(|(_, h)| h.clone())
+            .filter(|h| h != unknown)
     }
 
     // Where the boxes are, as the Worker signed it, with homes any served

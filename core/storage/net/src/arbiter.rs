@@ -4,6 +4,7 @@ use commonty_storage::keys::KeySigner;
 use commonty_storage::locate::{home_message, Named, Seen};
 use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
 use serde_json::{json, Value};
+use commonty_transport::RelaySpec;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -142,6 +143,12 @@ impl Worker {
         parse_boxes(&self.call("boxes", json!({}))?.to_string(), worker_key)
     }
 
+    // The same, asked by a guest's device with its pass (relay_gate::GuestPass):
+    // then with the boxes' relays only, never where a box answers in its house
+    pub fn boxes_as_guest(&self, worker_key: &Key, pass: &str) -> Result<Vec<FleetBox>, String> {
+        parse_boxes(&self.call("boxes", json!({ "pass": pass }))?.to_string(), worker_key)
+    }
+
     // A slot's record put, replaced (handed to `slot`, the key for its next
     // change) or removed (`sealed` None); this Worker's key must be the
     // slot's own
@@ -183,13 +190,21 @@ impl Worker {
     // this box's network key, vouched for by its TPM key (tpm.rs), and the
     // addresses it answers on directly, signed with that key for whoever
     // reads them (devices and boxes go there before the relay)
-    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String]) -> Result<Value, String> {
+    // `relay`: the relay this box offers, and whether a box of another home
+    // found it reachable from outside (relay_check)
+    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String], relay: Option<&(RelaySpec, bool)>) -> Result<Value, String> {
         let addrs_at = now();
         let addrs_sig = hex(&self.key.sign(addrs_message(&self.key.public(), addrs_at, addrs).as_bytes()));
-        self.call(
-            "bind",
-            json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig, "addrs": addrs, "addrs_at": addrs_at, "addrs_sig": addrs_sig }),
-        )
+        let mut fields = json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig, "addrs": addrs, "addrs_at": addrs_at, "addrs_sig": addrs_sig });
+        let (spec, ok) = match relay {
+            Some((s, ok)) => (s.to_string(), *ok),
+            None => (String::new(), false),
+        };
+        fields["relay"] = json!(spec);
+        fields["relay_ok"] = json!(ok);
+        fields["relay_at"] = json!(addrs_at);
+        fields["relay_sig"] = json!(hex(&self.key.sign(relay_message(&self.key.public(), addrs_at, &spec, ok).as_bytes())));
+        self.call("bind", fields)
     }
 
     pub fn report(&self, r: &Report) -> Result<Value, String> {
@@ -257,6 +272,56 @@ pub fn addrs_message(key: &Key, at: u64, addrs: &[String]) -> String {
     format!("commonty storage addrs v1\n{}\n{at}\n{}", hex(key), addrs.join(","))
 }
 
+// what a box signs of the relay it offers (`spec` empty for none), and
+// whether it was found reachable from outside (relay_check)
+pub fn relay_message(key: &Key, at: u64, spec: &str, ok: bool) -> String {
+    format!("commonty storage relay v1\n{}\n{at}\n{spec}\n{}", hex(key), u8::from(ok))
+}
+
+// A relay a box may name: https to a public address (never a house, CGNAT
+// or unique-local one, nor any addr_ok refuses), on the relay's own ports
+// (relay_check::RELAY_TCP and RELAY_UDP), or, recorded as its router's
+// mapping of them, on the unprivileged ports the router chose: nodes are
+// never pointed at a low port of another service
+pub fn relay_ok(r: &RelaySpec) -> bool {
+    let Some(a) = r.addr() else { return false };
+    let own = a.port() == crate::relay_check::RELAY_TCP && r.qad == crate::relay_check::RELAY_UDP;
+    let mapping = r.mapped && a.port() >= 1024 && r.qad >= 1024;
+    if !(own || mapping) || !public_ip(&a.ip()) {
+        return false;
+    }
+    let probe = match a.ip() {
+        std::net::IpAddr::V4(ip) => format!("http://{ip}:{PIECE_PORT}"),
+        std::net::IpAddr::V6(ip) => format!("http://[{ip}]:{PIECE_PORT}"),
+    };
+    addr_ok(&probe)
+}
+
+// an address of the internet's: not RFC 1918, CGNAT (100.64/10), loopback,
+// link-local or unspecified; for IPv6 global unicast (2000::/3), so never
+// unique-local (fc00::/7)
+pub fn public_ip(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || (o[0] == 100 && (o[1] & 0xc0) == 64))
+        }
+        std::net::IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000,
+    }
+}
+
+// a relay record older than this is not used: its box has not said it again
+pub const RELAY_FRESH: u64 = 3 * 24 * 60 * 60;
+
+// One box's relay as it signed it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayRecord {
+    pub spec: RelaySpec,
+    // found reachable from outside its home by another box
+    pub ok: bool,
+    pub at: u64,
+}
+
 // the piece server's port: with the transport's (link::PORT), the only
 // ones a box may name for itself
 pub const PIECE_PORT: u16 = 7480;
@@ -307,6 +372,7 @@ pub struct FleetBox {
     pub at: u64,
     pub tpm_sig: Option<String>,
     pub addrs: Vec<String>,
+    pub relay: Option<RelayRecord>,
 }
 
 fn box_name_ok(name: &str) -> bool {
@@ -346,7 +412,17 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
                 Some(addrs)
             })()
             .unwrap_or_default();
-            Some(FleetBox { name, key, at, tpm_sig, addrs })
+            // the box's own word on its relay, fresh, or none
+            let relay = (|| {
+                let spec = RelaySpec::parse(e["relay"].as_str()?)?;
+                let ok = e["relay_ok"].as_bool()?;
+                let at = e["relay_at"].as_u64()?;
+                let sig: [u8; 64] = unhex(e["relay_sig"].as_str()?)?.try_into().ok()?;
+                let bk = ed25519_dalek::VerifyingKey::from_bytes(&key).ok()?;
+                bk.verify_strict(relay_message(&key, at, &spec.to_string(), ok).as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
+                (relay_ok(&spec) && now().saturating_sub(at) < RELAY_FRESH).then_some(RelayRecord { spec, ok, at })
+            })();
+            Some(FleetBox { name, key, at, tpm_sig, addrs, relay })
         })();
         let Some(b) = got else { continue };
         match out.iter().position(|o| o.name == b.name || o.key == b.key) {
@@ -510,6 +586,24 @@ mod boxes_tests {
         // signed by the Worker instead of the box, or not an address: none
         assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker), &wk).unwrap()[0].addrs.is_empty());
         assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk), &wk).unwrap()[0].addrs.is_empty());
+    }
+
+    // a relay only at a public address and on the relay's own ports
+    #[test]
+    fn a_relay_is_named_only_public_on_its_own_ports() {
+        use super::relay_ok;
+        use commonty_transport::RelaySpec;
+        let at = |s: &str, q: u16| RelaySpec::new(s.parse().unwrap(), q, [1; 32]);
+        assert!(relay_ok(&at("8.8.8.8:443", 7842)));
+        assert!(relay_ok(&at("[2600:1700::21]:443", 7842)));
+        assert!(relay_ok(&RelaySpec::mapped("8.8.8.8:44176".parse().unwrap(), 36045, [1; 32])));
+        assert!(!relay_ok(&RelaySpec::mapped("8.8.8.8:22".parse().unwrap(), 36045, [1; 32])));
+        assert!(!relay_ok(&RelaySpec::mapped("10.0.0.1:44176".parse().unwrap(), 36045, [1; 32])));
+        for (a, q) in [("8.8.8.8:8443", 7842), ("8.8.8.8:443", 47842), ("10.0.0.1:443", 7842), ("172.20.0.1:443", 7842),
+            ("192.168.1.2:443", 7842), ("100.64.0.1:443", 7842), ("127.0.0.1:443", 7842), ("[fd00::1]:443", 7842), ("[fe80::1]:443", 7842),
+            ("192.0.2.1:443", 7842)] {
+            assert!(!relay_ok(&at(a, q)), "{a} {q}");
+        }
     }
 
     // never a box's own machine, link-local, multicast, broadcast,
