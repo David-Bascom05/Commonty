@@ -1940,6 +1940,7 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-feed",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",

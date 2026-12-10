@@ -6999,6 +6999,10 @@ rec {
             packageId = "commonty-accounts-guests";
           }
           {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
