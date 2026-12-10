@@ -816,6 +816,17 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   album references in the model (`Storage/KeyHierarchy.lean`), and the
   chain walk, anti-rollback, sealing under the current epoch and an
   album's grant on the code (`AccountsProofs/Epochs.lean`).
+- The key hierarchy for personal storage: chunks sealed under random keys
+  of their own, kept in the sealed catalog; older chunks move over when
+  cleanup repacks them; a revoke, a hand-over and a take-back re-encrypt
+  nothing (`Client::reencrypt` only on request); a file's chunks handed to
+  whoever it is shared with by reference (`Client::shared_chunks`,
+  `crypto::open_chunk_hashed`). Model: `Generations.lazy_revoke_safe`.
+- Albums' references at the box gate: a writer names the bundles of its own
+  space an album points at (`Users::content_refs`, the users Worker's
+  `content/refs`), and boxes serve exactly those to the album's current
+  reader key (`net/src/shared.rs`, `read_ref`;
+  `an_album_reads_exactly_what_it_references_until_it_stops`).
 - The proofs of 1-13 and 15 and the earlier version of 14 in the model,
   and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
@@ -823,9 +834,7 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 
 Not yet:
 
-- The key hierarchy for personal storage (chunk keys of their own, no
-  bundle rewrite on a revoke), and albums' grants per reference at the box
-  gate (shared-content.md, Who reads and writes, rule 8).
+- Albums in Photos on top of the references (photos.md, Sharing).
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
 - Running on more than one real box.
