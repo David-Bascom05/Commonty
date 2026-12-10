@@ -36,6 +36,11 @@ pub const MAX_FOUNDED: usize = 5;
 // invites made (not closed or removed) and their open guest invites together,
 // so no member hoards names through guests
 pub const MAX_GUESTS: usize = 20;
+// and at most MAX_GUESTS guest accounts made by one member's invites in any
+// GUEST_WINDOW of log time, closed and removed ones counted, so closing and
+// inviting again squats no names (a guest's `seen` is its claim: guests send
+// no heartbeats)
+pub const GUEST_WINDOW: u64 = 30 * 24 * 60 * 60;
 // seconds of log time a guest invite stays open
 pub const GUEST_INVITE_LIFE: u64 = 7 * 24 * 60 * 60;
 
@@ -397,6 +402,20 @@ pub fn guests_of(s: &Names, by: &Key) -> usize {
     n
 }
 
+// guest accounts `by`'s invites made in the GUEST_WINDOW before `at`, closed
+// and removed ones included
+pub fn recent_guests(s: &Names, by: &Key, at: u64) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < s.accounts.len() {
+        if guest_by(&s.accounts[i], by) && at < s.accounts[i].seen.saturating_add(GUEST_WINDOW) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
 fn guest_by(a: &Account, by: &Key) -> bool {
     match a.kind {
         Kind::Guest(b) => same_key(&b, by),
@@ -637,7 +656,15 @@ fn check_invite_guest(s: &Names, signer: &Key, k: &Key, at: u64) -> Result<(), R
     if brought >= MAX_GUESTS {
         return Err(Refused::TooManyGuests);
     }
-    if open_guest_invites(&s.guest_invites, signer, at) >= MAX_GUESTS - brought {
+    let open = open_guest_invites(&s.guest_invites, signer, at);
+    if open >= MAX_GUESTS - brought {
+        return Err(Refused::TooManyGuests);
+    }
+    let recent = recent_guests(s, signer, at);
+    if recent >= MAX_GUESTS {
+        return Err(Refused::TooManyGuests);
+    }
+    if open >= MAX_GUESTS - recent {
         return Err(Refused::TooManyGuests);
     }
     Ok(())

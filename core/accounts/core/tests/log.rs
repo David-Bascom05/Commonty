@@ -1,7 +1,7 @@
 use commonty_accounts_core::log::{
     admit, apply, check, fresh_at, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP, is_admin, is_member, Kind, MAX_FOUNDED,
-    is_guest, open_guest_invites, guests_of, GUEST_INVITE_LIFE, MAX_GUESTS,
+    is_guest, open_guest_invites, guests_of, recent_guests, GUEST_INVITE_LIFE, GUEST_WINDOW, MAX_GUESTS,
 };
 use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
@@ -499,6 +499,7 @@ proptest! {
                 prop_assert!(a.old.len() <= MAX_OLD_NAMES);
                 prop_assert!(open_requests(&s.requests, &a.key) <= MAX_OPEN_REQUESTS);
                 prop_assert!(guests_of(&s, &a.key) + open_guest_invites(&s.guest_invites, &a.key, s.now) <= MAX_GUESTS);
+                prop_assert!(recent_guests(&s, &a.key, s.now) + open_guest_invites(&s.guest_invites, &a.key, s.now) <= MAX_GUESTS);
             }
             // every open guest invite is a member's, and its key is invited
             for g in &s.guest_invites {
@@ -807,12 +808,17 @@ fn guest_invites_lapse_are_capped_and_an_admin_removes_guests() {
         apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)),
         Err(Refused::TooManyGuests)
     );
-    // a guest gone frees its place, never its name
+    // a guest gone frees no place within the window, and never its name
     apply(&mut s, &entry_at(key(21), 2, Action::Close, t)).unwrap();
-    apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)).unwrap();
-    assert_eq!(apply(&mut s, &entry_at(key(120), 1, Action::Claim(name("g1")), t)), Err(Refused::NameHeld));
+    assert_eq!(
+        apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)),
+        Err(Refused::TooManyGuests)
+    );
+    let later = t + GUEST_WINDOW;
+    apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), later)).unwrap();
+    assert_eq!(apply(&mut s, &entry_at(key(120), 1, Action::Claim(name("g1")), later)), Err(Refused::NameHeld));
     // an admin removes a guest; its name stays held
-    apply(&mut s, &entry_at(david, 4, Action::Remove(key(22)), t)).unwrap();
+    apply(&mut s, &entry_at(david, 4, Action::Remove(key(22)), later)).unwrap();
     assert!(!is_guest(&s, &key(22)));
     assert!(holder(&s.accounts, b"g2").is_some());
 }
@@ -833,4 +839,31 @@ fn a_removed_members_guest_invites_go_with_them() {
     assert!(s.guest_invites.is_empty() && !s.invited.contains(&key(10)));
     // a guest already in stays: an admin removes it if need be
     assert!(is_guest(&s, &key(11)));
+}
+
+// Churn squats nothing: closing a guest frees no place within GUEST_WINDOW
+#[test]
+fn closed_guests_count_for_a_month() {
+    let (david, ann) = (key(1), key(2));
+    let mut s = new_names(david);
+    apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
+    let t = 100;
+    let mut seq = 2;
+    for i in 0..MAX_GUESTS as u8 {
+        apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(30 + i)), t)).unwrap();
+        seq += 1;
+        apply(&mut s, &entry_at(key(30 + i), 1, Action::Claim(name(&format!("c{i}"))), t)).unwrap();
+        apply(&mut s, &entry_at(key(30 + i), 2, Action::Close, t)).unwrap();
+    }
+    // none live, yet the month's guests are spent
+    assert_eq!(guests_of(&s, &ann), 0);
+    assert_eq!(recent_guests(&s, &ann, t), MAX_GUESTS);
+    assert_eq!(
+        apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t + GUEST_WINDOW - 1)),
+        Err(Refused::TooManyGuests)
+    );
+    // a month on, the window has passed
+    apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t + GUEST_WINDOW)).unwrap();
 }

@@ -15,7 +15,9 @@ Guests take usernames from the members' namespace (the names log, `commonty-acco
 `log.rs`): a new guest's accept takes a name nobody holds, with no admin; members take names from
 the same list. Names are never freed. A guest stays until it closes its account or an admin
 removes it: no step closes a guest by time. A member brings in at most `cap` live guests (a fleet
-setting; the code's `MAX_GUESTS`), and a removed member's open invites go with them.
+setting; the code's `MAX_GUESTS`), and at most `cap` guests made in any `window` of time, closed
+and removed ones counted (the code's `GUEST_WINDOW`), so churning squats no names. A removed
+member's open invites go with them.
 
 * `guest_step_keeps_things`: no step a guest signs adds or changes a thing.
 * `guest_invites_nobody`: no step a guest signs adds an invite.
@@ -37,6 +39,10 @@ setting; the code's `MAX_GUESTS`), and a removed member's open invites go with t
 * `accept_needs_no_admin`: who the admins are changes nothing an accept does.
 * `guests_capped_kept`: no member ever has more than `cap` live guests of their bringing.
 * `removed_members_invites_gone`: removing a member drops every open invite they made.
+* `accept_rate_limited`: an accept makes a new guest only while fewer than `cap` guests of that
+  member were made in the `window` before it.
+* `close_frees_no_slot`, `remove_frees_no_slot`: a guest's close or removal leaves that count as
+  it was.
 * `accept_by_members_invite`: a grant an accept adds is by a member's invite, so a removed
   member's link grants nothing.
 -/
@@ -72,6 +78,8 @@ structure St (K T L N : Type) where
   names : List (N × K)
   /-- each live guest and the member whose invite brought it in -/
   inviters : List (K × K)
+  /-- every guest account ever made: its inviter and when; closing or removing keeps it -/
+  made : List (K × ℕ)
   /-- each thing and the people who manage it -/
   things : List (T × List K)
   invites : List (Inv K T L)
@@ -96,6 +104,14 @@ def withName (s : St K T L N) (g : K) (n : N) : List (N × K) :=
 /-- the live guests `m` brought in -/
 def brought (s : St K T L N) (m : K) : ℕ := (s.inviters.filter fun p => p.2 = m).length
 
+/-- the guests `m` brought in during the `window` before `t`, gone ones included -/
+def recent (window : ℕ) (s : St K T L N) (m : K) (t : ℕ) : ℕ :=
+  (s.made.filter fun p => p.1 = m ∧ t < p.2 + window).length
+
+/-- what is made after `g` accepts `m`'s invite at `t`: a new guest is recorded -/
+def withMade (s : St K T L N) (g m : K) (t : ℕ) : List (K × ℕ) :=
+  if g ∈ s.guests then s.made else (m, t) :: s.made
+
 /-- the inviters after `g` accepts `m`'s invite: a new guest is `m`'s -/
 def withInviter (s : St K T L N) (g m : K) : List (K × K) :=
   if g ∈ s.guests then s.inviters else (g, m) :: s.inviters
@@ -110,8 +126,8 @@ inductive Step (K T S L N : Type) where
   | create (by_ : K) (t : T)
   /-- `by_` opens a link to `t`, locked with `l` -/
   | invite (by_ : K) (t : T) (l : L)
-  /-- `g` takes a link, with its secret; a new guest takes the username `n` -/
-  | accept (g : K) (sec : S) (n : N)
+  /-- `g` takes a link, with its secret, at time `t`; a new guest takes the username `n` -/
+  | accept (g : K) (sec : S) (n : N) (t : ℕ)
   | revoke (by_ : K) (g : K) (t : T)
   | chipIn (by_ : K) (t : T)
   | share (by_ : K) (k : K) (t : T)
@@ -125,26 +141,27 @@ inductive Step (K T S L N : Type) where
   | removeMember (by_ : K) (m : K)
 
 def signer : Step K T S L N → K
-  | .create b _ | .invite b _ _ | .accept b _ _ | .revoke b _ _ | .chipIn b _ | .share b _ _
+  | .create b _ | .invite b _ _ | .accept b _ _ _ | .revoke b _ _ | .chipIn b _ | .share b _ _
   | .claim b _ | .close b | .remove b _ | .removeMember b _ => b
 
 /-- One step, as the rules take it; a refused step changes nothing. `lockOf` is the lock a
-secret makes; `cap` the live guests a member may bring in. -/
-def apply (lockOf : S → L) (cap : ℕ) (s : St K T L N) : Step K T S L N → St K T L N
+secret makes; `cap` the live guests a member may bring in, and the guests made in a `window`. -/
+def apply (lockOf : S → L) (cap window : ℕ) (s : St K T L N) : Step K T S L N → St K T L N
   | .create b t =>
     if b ∈ s.members ∧ (s.things.all fun x => x.1 ≠ t) then { s with things := (t, [b]) :: s.things } else s
   | .invite b t l =>
     if b ∈ s.members ∧ manages s b t then { s with invites := ⟨l, t, b⟩ :: s.invites } else s
-  | .accept g sec n =>
+  | .accept g sec n t =>
     match s.invites.find? (fun i => i.lock = lockOf sec) with
     | some i =>
       -- the inviter's word is enough: no admin is asked
       if g ∉ s.members ∧ i.by_ ∈ s.members ∧ g ∉ s.gone ∧
-          (g ∈ s.guests ∨ (nameFree s n ∧ brought s i.by_ < cap)) then
+          (g ∈ s.guests ∨ (nameFree s n ∧ brought s i.by_ < cap ∧ recent window s i.by_ t < cap)) then
         { s with invites := s.invites.erase i,
                  guests := g :: s.guests,
                  names := withName s g n,
                  inviters := withInviter s g i.by_,
+                 made := withMade s g i.by_ t,
                  grants := ⟨g, i.thing, i.by_⟩ :: s.grants }
       else s
     | none => s
@@ -169,12 +186,13 @@ def apply (lockOf : S → L) (cap : ℕ) (s : St K T L N) : Step K T S L N → S
 /-- The kinds never overlap: nobody is both a member and a guest. -/
 def wf (s : St K T L N) : Prop := ∀ k, k ∈ s.guests → k ∉ s.members
 
-variable (lockOf : S → L) (cap : ℕ)
+variable (lockOf : S → L) (cap window : ℕ)
 
 @[simp] theorem drop_things (s : St K T L N) (g : K) : (drop s g).things = s.things := rfl
 @[simp] theorem drop_invites (s : St K T L N) (g : K) : (drop s g).invites = s.invites := rfl
 @[simp] theorem drop_chips (s : St K T L N) (g : K) : (drop s g).chips = s.chips := rfl
 @[simp] theorem drop_members (s : St K T L N) (g : K) : (drop s g).members = s.members := rfl
+@[simp] theorem drop_made (s : St K T L N) (g : K) : (drop s g).made = s.made := rfl
 @[simp] theorem drop_names (s : St K T L N) (g : K) : (drop s g).names = s.names := rfl
 @[simp] theorem drop_admins (s : St K T L N) (g : K) : (drop s g).admins = s.admins := rfl
 @[simp] theorem drop_inviters (s : St K T L N) (g : K) :
@@ -185,12 +203,12 @@ variable (lockOf : S → L) (cap : ℕ)
     (drop s g).guests = s.guests.filter (· ≠ g) := rfl
 
 theorem guest_step_keeps_things (s : St K T L N) (h : wf s) (st : Step K T S L N) (g : K)
-    (hg : g ∈ s.guests) (hs : signer st = g) : (apply lockOf cap s st).things = s.things := by
+    (hg : g ∈ s.guests) (hs : signer st = g) : (apply lockOf cap window s st).things = s.things := by
   have hm := h g hg
   cases st with
   | create b t => simp only [signer] at hs; subst hs; simp [apply, hm]
   | invite b t l => simp only [apply]; split_ifs <;> rfl
-  | accept b sec n =>
+  | accept b sec n t =>
     simp only [apply]; split
     · split_ifs <;> rfl
     · rfl
@@ -203,13 +221,13 @@ theorem guest_step_keeps_things (s : St K T L N) (h : wf s) (st : Step K T S L N
   | removeMember b m => simp only [apply]; split_ifs <;> rfl
 
 theorem guest_invites_nobody (s : St K T L N) (h : wf s) (st : Step K T S L N) (g : K)
-    (hg : g ∈ s.guests) (hs : signer st = g) : ∀ i ∈ (apply lockOf cap s st).invites, i ∈ s.invites := by
+    (hg : g ∈ s.guests) (hs : signer st = g) : ∀ i ∈ (apply lockOf cap window s st).invites, i ∈ s.invites := by
   have hm := h g hg
   intro i hi
   cases st with
   | create b t => simp only [apply] at hi; split_ifs at hi <;> exact hi
   | invite b t l => simp only [signer] at hs; subst hs; simp [apply, hm] at hi; exact hi
-  | accept b sec n =>
+  | accept b sec n t =>
     simp only [apply] at hi; split at hi
     · split_ifs at hi
       · exact List.mem_of_mem_erase hi
@@ -227,12 +245,12 @@ theorem guest_invites_nobody (s : St K T L N) (h : wf s) (st : Step K T S L N) (
     · exact hi
 
 theorem guest_chips_in_nothing (s : St K T L N) (h : wf s) (st : Step K T S L N) (g : K)
-    (hg : g ∈ s.guests) (hs : signer st = g) : (apply lockOf cap s st).chips = s.chips := by
+    (hg : g ∈ s.guests) (hs : signer st = g) : (apply lockOf cap window s st).chips = s.chips := by
   have hm := h g hg
   cases st with
   | create b t => simp only [apply]; split_ifs <;> rfl
   | invite b t l => simp only [apply]; split_ifs <;> rfl
-  | accept b sec n =>
+  | accept b sec n t =>
     simp only [apply]; split
     · split_ifs <;> rfl
     · rfl
@@ -247,12 +265,12 @@ theorem guest_chips_in_nothing (s : St K T L N) (h : wf s) (st : Step K T S L N)
 /-- A grant added by a step is either a member's revoke-free work (none: only accepts add
 grants) or the accepting signer's own. -/
 theorem guest_grants_only_itself (s : St K T L N) (st : Step K T S L N) :
-    ∀ gr ∈ (apply lockOf cap s st).grants, gr ∈ s.grants ∨ gr.guest = signer st := by
+    ∀ gr ∈ (apply lockOf cap window s st).grants, gr ∈ s.grants ∨ gr.guest = signer st := by
   intro gr hgr
   cases st with
   | create b t => simp only [apply] at hgr; split_ifs at hgr <;> exact Or.inl hgr
   | invite b t l => simp only [apply] at hgr; split_ifs at hgr <;> exact Or.inl hgr
-  | accept b sec n =>
+  | accept b sec n t =>
     simp only [apply] at hgr; split at hgr
     · split_ifs at hgr
       · rcases List.mem_cons.mp hgr with rfl | e
@@ -280,8 +298,8 @@ theorem guest_grants_only_itself (s : St K T L N) (st : Step K T S L N) :
     · exact Or.inl (List.mem_filter.mp hgr).1
     · exact Or.inl hgr
 
-theorem accept_needs_secret (s : St K T L N) (g : K) (sec : S) (n : N) :
-    ∀ gr ∈ (apply lockOf cap s (.accept g sec n)).grants, gr ∉ s.grants →
+theorem accept_needs_secret (s : St K T L N) (g : K) (sec : S) (n : N) (t : ℕ) :
+    ∀ gr ∈ (apply lockOf cap window s (.accept g sec n t)).grants, gr ∉ s.grants →
       ∃ i ∈ s.invites, i.lock = lockOf sec ∧ gr.thing = i.thing ∧ gr.guest = g := by
   intro gr hgr hnew
   simp only [apply] at hgr; split at hgr
@@ -294,8 +312,8 @@ theorem accept_needs_secret (s : St K T L N) (g : K) (sec : S) (n : N) :
     · exact absurd hgr hnew
   · exact absurd hgr hnew
 
-theorem record_alone_not_enough (s : St K T L N) (g : K) (sec : S) (n : N)
-    (no : ∀ i ∈ s.invites, i.lock ≠ lockOf sec) : apply lockOf cap s (.accept g sec n) = s := by
+theorem record_alone_not_enough (s : St K T L N) (g : K) (sec : S) (n : N) (t : ℕ)
+    (no : ∀ i ∈ s.invites, i.lock ≠ lockOf sec) : apply lockOf cap window s (.accept g sec n t) = s := by
   simp only [apply]
   split
   · rename_i i hi
@@ -304,7 +322,7 @@ theorem record_alone_not_enough (s : St K T L N) (g : K) (sec : S) (n : N)
 
 theorem revoke_is_immediate (s : St K T L N) (b g : K) (t : T)
     (ok : b ∈ s.members ∧ (manages s b t ∨ ∃ gr ∈ s.grants, gr.guest = g ∧ gr.thing = t ∧ gr.by_ = b)) :
-    ¬ reach (apply lockOf cap s (.revoke b g t)) g t := by
+    ¬ reach (apply lockOf cap window s (.revoke b g t)) g t := by
   simp only [apply, ok, and_self, ite_true, reach]
   rintro ⟨gr, hgr, rfl, rfl⟩
   simp at hgr
@@ -312,21 +330,21 @@ theorem revoke_is_immediate (s : St K T L N) (b g : K) (t : T)
 /-- Out stays out: a guest who does not reach a thing reaches it after any step but their own
 accept of an open invite to that thing, made with that invite's secret. -/
 theorem revoked_stays_out (s : St K T L N) (g : K) (t : T) (out : ¬ reach s g t) (st : Step K T S L N)
-    (notBack : ∀ sec n, st = .accept g sec n → ∀ i ∈ s.invites, i.lock = lockOf sec → i.thing ≠ t) :
-    ¬ reach (apply lockOf cap s st) g t := by
+    (notBack : ∀ sec n tm, st = .accept g sec n tm → ∀ i ∈ s.invites, i.lock = lockOf sec → i.thing ≠ t) :
+    ¬ reach (apply lockOf cap window s st) g t := by
   unfold reach at *
   rintro ⟨gr, hgr, hg, ht⟩
   apply out
   cases st with
   | create b t' => simp only [apply] at hgr; split_ifs at hgr <;> exact ⟨gr, hgr, hg, ht⟩
   | invite b t' l => simp only [apply] at hgr; split_ifs at hgr <;> exact ⟨gr, hgr, hg, ht⟩
-  | accept b sec n =>
+  | accept b sec n tm =>
     simp only [apply] at hgr; split at hgr
     · rename_i i hi
       split_ifs at hgr
       · rcases List.mem_cons.mp hgr with rfl | e
         · simp only at hg ht; subst hg
-          exact absurd ht (notBack sec n rfl i (List.mem_of_find?_eq_some hi) (by simpa using List.find?_some hi))
+          exact absurd ht (notBack sec n tm rfl i (List.mem_of_find?_eq_some hi) (by simpa using List.find?_some hi))
         · exact ⟨gr, e, hg, ht⟩
       · exact ⟨gr, hgr, hg, ht⟩
     · exact ⟨gr, hgr, hg, ht⟩
@@ -356,7 +374,7 @@ def granted (s : St K T L N) : Prop :=
   (∀ i ∈ s.invites, i.by_ ∈ s.members) ∧ ∀ gr ∈ s.grants, gr.by_ ∈ s.members ∧ gr.guest ∉ s.members
 
 theorem granted_kept (s : St K T L N) (inv : granted s) (st : Step K T S L N) :
-    granted (apply lockOf cap s st) := by
+    granted (apply lockOf cap window s st) := by
   obtain ⟨hi, hg⟩ := inv
   cases st with
   | create b t => simp only [apply]; split_ifs <;> exact ⟨hi, hg⟩
@@ -367,7 +385,7 @@ theorem granted_kept (s : St K T L N) (inv : granted s) (st : Step K T S L N) :
       · exact c.1
       · exact hi i e
     · exact ⟨hi, hg⟩
-  | accept b sec n =>
+  | accept b sec n t =>
     simp only [apply]; split
     · rename_i i hfind
       split_ifs with c
@@ -409,12 +427,12 @@ def namesUnique (s : St K T L N) : Prop := ∀ p ∈ s.names, ∀ q ∈ s.names,
 
 /-- The names a step leaves are the names before, and at most one new name nobody held. -/
 theorem names_grow (s : St K T L N) (st : Step K T S L N) :
-    (apply lockOf cap s st).names = s.names ∨
-      ∃ n k, nameFree s n ∧ (apply lockOf cap s st).names = (n, k) :: s.names := by
+    (apply lockOf cap window s st).names = s.names ∨
+      ∃ n k, nameFree s n ∧ (apply lockOf cap window s st).names = (n, k) :: s.names := by
   cases st with
   | create b t => simp only [apply]; split_ifs <;> exact Or.inl rfl
   | invite b t l => simp only [apply]; split_ifs <;> exact Or.inl rfl
-  | accept g sec n =>
+  | accept g sec n t =>
     simp only [apply]; split
     · split_ifs with c
       · simp only [withName]; split_ifs with hg
@@ -434,9 +452,9 @@ theorem names_grow (s : St K T L N) (st : Step K T S L N) :
   | removeMember b m => simp only [apply]; split_ifs <;> exact Or.inl rfl
 
 theorem names_unique_kept (s : St K T L N) (h : namesUnique s) (st : Step K T S L N) :
-    namesUnique (apply lockOf cap s st) := by
+    namesUnique (apply lockOf cap window s st) := by
   unfold namesUnique at *
-  rcases names_grow lockOf cap s st with e | ⟨n, k, free, e⟩
+  rcases names_grow lockOf cap window s st with e | ⟨n, k, free, e⟩
   · rw [e]; exact h
   · rw [e]
     intro p hp q hq hpq
@@ -447,8 +465,8 @@ theorem names_unique_kept (s : St K T L N) (h : namesUnique s) (st : Step K T S 
     · exact h p hp' q hq' hpq
 
 theorem name_kept (s : St K T L N) (st : Step K T S L N) (p : N × K) (hp : p ∈ s.names) :
-    p ∈ (apply lockOf cap s st).names := by
-  rcases names_grow lockOf cap s st with e | ⟨n, k, -, e⟩
+    p ∈ (apply lockOf cap window s st).names := by
+  rcases names_grow lockOf cap window s st with e | ⟨n, k, -, e⟩
   · rw [e]; exact hp
   · rw [e]; exact List.mem_cons_of_mem _ hp
 
@@ -456,14 +474,14 @@ theorem name_kept (s : St K T L N) (st : Step K T S L N) (p : N × K) (hp : p �
 member's claim of it is refused. -/
 theorem name_stays_its_holders (s : St K T L N) (h : namesUnique s) (st : Step K T S L N)
     (n : N) (g : K) (hg : (n, g) ∈ s.names) :
-    ∀ k, (n, k) ∈ (apply lockOf cap s st).names → k = g := by
+    ∀ k, (n, k) ∈ (apply lockOf cap window s st).names → k = g := by
   intro k hk
-  have := names_unique_kept lockOf cap s h st (n, k) hk (n, g) (name_kept lockOf cap s st _ hg) rfl
+  have := names_unique_kept lockOf cap window s h st (n, k) hk (n, g) (name_kept lockOf cap window s st _ hg) rfl
   simpa using this
 
 /-- A member's claim of a name a guest holds changes nothing. -/
 theorem claim_of_held_refused (s : St K T L N) (k g : K) (n : N) (hg : (n, g) ∈ s.names) :
-    apply lockOf cap s (.claim k n) = s := by
+    apply lockOf cap window s (.claim k n) = s := by
   simp only [apply]
   rw [ite_eq_right_iff]
   rintro ⟨-, free⟩
@@ -473,11 +491,11 @@ theorem claim_of_held_refused (s : St K T L N) (k g : K) (n : N) (hg : (n, g) �
 def guestsNamed (s : St K T L N) : Prop := ∀ g ∈ s.guests, ∃ n, (n, g) ∈ s.names
 
 theorem guests_named_kept (s : St K T L N) (h : guestsNamed s) (st : Step K T S L N) :
-    guestsNamed (apply lockOf cap s st) := by
+    guestsNamed (apply lockOf cap window s st) := by
   intro g hg
-  have keep : ∀ g ∈ s.guests, ∃ n, (n, g) ∈ (apply lockOf cap s st).names := fun g hg' =>
+  have keep : ∀ g ∈ s.guests, ∃ n, (n, g) ∈ (apply lockOf cap window s st).names := fun g hg' =>
     let ⟨n, hn⟩ := h g hg'
-    ⟨n, name_kept lockOf cap s st _ hn⟩
+    ⟨n, name_kept lockOf cap window s st _ hn⟩
   cases st with
   | create b t => simp only [apply] at hg ⊢; split_ifs at hg ⊢ <;> exact h g hg
   | invite b t l => simp only [apply] at hg ⊢; split_ifs at hg ⊢ <;> exact h g hg
@@ -518,7 +536,7 @@ theorem guests_named_kept (s : St K T L N) (h : guestsNamed s) (st : Step K T S 
 no step closes a guest for time unused or for reaching nothing. -/
 theorem guest_stays (s : St K T L N) (st : Step K T S L N) (g : K) (hg : g ∈ s.guests)
     (notClosed : st ≠ .close g) (notRemoved : ∀ b, st ≠ .remove b g) :
-    g ∈ (apply lockOf cap s st).guests := by
+    g ∈ (apply lockOf cap window s st).guests := by
   cases st with
   | create b t => simp only [apply]; split_ifs <;> exact hg
   | invite b t l => simp only [apply]; split_ifs <;> exact hg
@@ -547,27 +565,29 @@ theorem guest_stays (s : St K T L N) (st : Step K T S L N) (g : K) (hg : g ∈ s
   | removeMember b m => simp only [apply]; split_ifs <;> exact hg
 
 /-- A member's invite is enough: who the admins are changes nothing an accept does. -/
-theorem accept_needs_no_admin (s : St K T L N) (a : List K) (g : K) (sec : S) (n : N) :
-    apply lockOf cap { s with admins := a } (.accept g sec n) =
-      { apply lockOf cap s (.accept g sec n) with admins := a } := by
+theorem accept_needs_no_admin (s : St K T L N) (a : List K) (g : K) (sec : S) (n : N) (t : ℕ) :
+    apply lockOf cap window { s with admins := a } (.accept g sec n t) =
+      { apply lockOf cap window s (.accept g sec n t) with admins := a } := by
   unfold apply
   rcases hf : s.invites.find? (fun i => i.lock = lockOf sec) with _ | i
   · simp only [hf]
   · dsimp only
     simp only [hf]
     by_cases c : g ∉ s.members ∧ i.by_ ∈ s.members ∧ g ∉ s.gone ∧
-        (g ∈ s.guests ∨ (nameFree s n ∧ brought s i.by_ < cap))
+        (g ∈ s.guests ∨ (nameFree s n ∧ brought s i.by_ < cap ∧ recent window s i.by_ t < cap))
     · have c' : g ∉ s.members ∧ i.by_ ∈ s.members ∧ g ∉ s.gone ∧
-          (g ∈ s.guests ∨ (nameFree { s with admins := a } n ∧ brought { s with admins := a } i.by_ < cap)) := c
+          (g ∈ s.guests ∨ (nameFree { s with admins := a } n ∧ brought { s with admins := a } i.by_ < cap ∧
+            recent window { s with admins := a } i.by_ t < cap)) := c
       rw [if_pos c', if_pos c]; rfl
     · have c' : ¬ (g ∉ s.members ∧ i.by_ ∈ s.members ∧ g ∉ s.gone ∧
-          (g ∈ s.guests ∨ (nameFree { s with admins := a } n ∧ brought { s with admins := a } i.by_ < cap))) := c
+          (g ∈ s.guests ∨ (nameFree { s with admins := a } n ∧ brought { s with admins := a } i.by_ < cap ∧
+            recent window { s with admins := a } i.by_ t < cap))) := c
       rw [if_neg c', if_neg c]
 
 /-! ### A member's guests are capped, and go no further than the member -/
 
 theorem guests_capped_kept (s : St K T L N) (h : ∀ m, brought s m ≤ cap) (st : Step K T S L N) :
-    ∀ m, brought (apply lockOf cap s st) m ≤ cap := by
+    ∀ m, brought (apply lockOf cap window s st) m ≤ cap := by
   intro m
   have sub : ∀ g, brought (drop s g) m ≤ cap := fun g => by
     unfold brought; simp only [drop_inviters]
@@ -575,13 +595,13 @@ theorem guests_capped_kept (s : St K T L N) (h : ∀ m, brought s m ≤ cap) (st
   cases st with
   | create b t => simp only [apply]; split_ifs <;> exact h m
   | invite b t l => simp only [apply]; split_ifs <;> exact h m
-  | accept g sec n =>
+  | accept g sec n t =>
     simp only [apply]; split
     · rename_i i _
       split_ifs with c
       · unfold brought; simp only [withInviter]; split_ifs with hg
         · exact h m
-        · have lt := (c.2.2.2.resolve_left hg).2
+        · have lt := (c.2.2.2.resolve_left hg).2.1
           by_cases e : i.by_ = m
           · subst e; simp only [List.filter_cons, decide_true, ite_true, List.length_cons]
             exact lt
@@ -597,16 +617,39 @@ theorem guests_capped_kept (s : St K T L N) (h : ∀ m, brought s m ≤ cap) (st
   | remove b g => simp only [apply]; split_ifs <;> [exact sub g; exact h m]
   | removeMember b m' => simp only [apply]; split_ifs <;> exact h m
 
+/-- An accept makes a new guest only while fewer than `cap` guests of its inviter were made in
+the `window` before it, gone ones included. -/
+theorem accept_rate_limited (s : St K T L N) (g : K) (sec : S) (n : N) (t : ℕ)
+    (hnew : g ∉ s.guests) (hg : g ∈ (apply lockOf cap window s (.accept g sec n t)).guests) :
+    ∃ i ∈ s.invites, i.lock = lockOf sec ∧ recent window s i.by_ t < cap := by
+  simp only [apply] at hg; split at hg
+  · rename_i i hi
+    split_ifs at hg with c
+    · exact ⟨i, List.mem_of_find?_eq_some hi, by simpa using List.find?_some hi,
+        (c.2.2.2.resolve_left hnew).2.2⟩
+    · exact absurd hg hnew
+  · exact absurd hg hnew
+
+/-- Closing a guest frees no place in its inviter's window. -/
+theorem close_frees_no_slot (s : St K T L N) (g m : K) (t : ℕ) :
+    recent window (apply lockOf cap window s (.close g)) m t = recent window s m t := by
+  simp only [apply]; split_ifs <;> rfl
+
+/-- Nor does an admin's removal of it. -/
+theorem remove_frees_no_slot (s : St K T L N) (b g m : K) (t : ℕ) :
+    recent window (apply lockOf cap window s (.remove b g)) m t = recent window s m t := by
+  simp only [apply]; split_ifs <;> rfl
+
 theorem removed_members_invites_gone (s : St K T L N) (b m : K) (ok : b ∈ s.admins ∧ m ∈ s.members) :
-    ∀ i ∈ (apply lockOf cap s (.removeMember b m)).invites, i.by_ ≠ m := by
+    ∀ i ∈ (apply lockOf cap window s (.removeMember b m)).invites, i.by_ ≠ m := by
   intro i hi
   simp only [apply, ok, and_self, ite_true] at hi
   simpa using (List.mem_filter.mp hi).2
 
 /-- A grant an accept adds is by the invite of a member at that step: after a member is removed,
 no link of theirs grants anything. -/
-theorem accept_by_members_invite (s : St K T L N) (g : K) (sec : S) (n : N) :
-    ∀ gr ∈ (apply lockOf cap s (.accept g sec n)).grants, gr ∉ s.grants → gr.by_ ∈ s.members := by
+theorem accept_by_members_invite (s : St K T L N) (g : K) (sec : S) (n : N) (t : ℕ) :
+    ∀ gr ∈ (apply lockOf cap window s (.accept g sec n t)).grants, gr ∉ s.grants → gr.by_ ∈ s.members := by
   intro gr hgr hnew
   simp only [apply] at hgr; split at hgr
   · split_ifs at hgr with c
