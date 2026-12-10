@@ -11,6 +11,11 @@
 { pkgs, lib, ... }:
 let
   privnet = pkgs.callPackage ../../core/network/package.nix { testing = true; };
+  # Postgres's programs by their store path, where they find their own files
+  pgx = pkgs.writeShellScriptBin "pgx" ''
+    p=$1; shift
+    exec ${pkgs.postgresql}/bin/"$p" "$@"
+  '';
   on =
     vlan: ip:
     {
@@ -26,7 +31,7 @@ let
         privnet
         pkgs.dnsutils
         pkgs.iproute2
-        pkgs.postgresql
+        pgx
         pkgs.curl
       ];
     };

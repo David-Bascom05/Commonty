@@ -75,24 +75,24 @@ with subtest("VM to VM across homes"):
 with subtest("a Postgres standby replicates from its primary in the other home"):
     box1.succeed(
         "mkdir -p /var/lib/pg /tmp/pgdb && chown pg:pg /var/lib/pg /tmp/pgdb",
-        "runuser -u pg -- initdb -D /var/lib/pg/db --auth=trust >/dev/null",
+        "runuser -u pg -- pgx initdb -D /var/lib/pg/db --auth=trust >/dev/null",
         "echo \"listen_addresses='*'\" >> /var/lib/pg/db/postgresql.conf",
         "echo \"unix_socket_directories='/tmp/pgdb'\" >> /var/lib/pg/db/postgresql.conf",
         "echo 'host all all ::/0 trust' >> /var/lib/pg/db/pg_hba.conf",
         "echo 'host replication all ::/0 trust' >> /var/lib/pg/db/pg_hba.conf",
-        "ip netns exec vm-db runuser -u pg -- pg_ctl -D /var/lib/pg/db -l /var/lib/pg/db.log start",
-        "runuser -u pg -- psql -h /tmp/pgdb -d postgres -c 'create table t (x int); insert into t values (42)'",
+        "ip netns exec vm-db runuser -u pg -- pgx pg_ctl -D /var/lib/pg/db -l /var/lib/pg/db.log start",
+        "runuser -u pg -- pgx psql -h /tmp/pgdb -d postgres -c 'create table t (x int); insert into t values (42)'",
     )
     box2.succeed(
         "mkdir -p /var/lib/pg /tmp/pgrep && chown pg:pg /var/lib/pg /tmp/pgrep",
-        f"ip netns exec vm-replica runuser -u pg -- pg_basebackup -h {db} -U pg -D /var/lib/pg/replica -R -X stream",
+        f"ip netns exec vm-replica runuser -u pg -- pgx pg_basebackup -h {db} -U pg -D /var/lib/pg/replica -R -X stream",
         "sed -i \"s|^unix_socket_directories.*|unix_socket_directories='/tmp/pgrep'|\" /var/lib/pg/replica/postgresql.conf",
-        "ip netns exec vm-replica runuser -u pg -- pg_ctl -D /var/lib/pg/replica -l /var/lib/pg/replica.log start",
+        "ip netns exec vm-replica runuser -u pg -- pgx pg_ctl -D /var/lib/pg/replica -l /var/lib/pg/replica.log start",
     )
-    box2.wait_until_succeeds("runuser -u pg -- psql -h /tmp/pgrep -d postgres -tAc 'select x from t' | grep -qx 42")
-    box1.succeed("runuser -u pg -- psql -h /tmp/pgdb -d postgres -c 'insert into t values (43)'")
-    box2.wait_until_succeeds("runuser -u pg -- psql -h /tmp/pgrep -d postgres -tAc 'select count(*) from t' | grep -qx 2")
-    out = box1.succeed("runuser -u pg -- psql -h /tmp/pgdb -d postgres -tAc 'select client_addr from pg_stat_replication'")
+    box2.wait_until_succeeds("runuser -u pg -- pgx psql -h /tmp/pgrep -d postgres -tAc 'select x from t' | grep -qx 42")
+    box1.succeed("runuser -u pg -- pgx psql -h /tmp/pgdb -d postgres -c 'insert into t values (43)'")
+    box2.wait_until_succeeds("runuser -u pg -- pgx psql -h /tmp/pgrep -d postgres -tAc 'select count(*) from t' | grep -qx 2")
+    out = box1.succeed("runuser -u pg -- pgx psql -h /tmp/pgdb -d postgres -tAc 'select client_addr from pg_stat_replication'")
     assert replica in out, out
 
 
@@ -118,13 +118,13 @@ with subtest("alice's laptop, through its OS interface"):
     assert out == db, out
     outside.succeed(f"dig +short AAAA mybox.internal @{dns} | grep -c . | grep -qx 0")
     outside.wait_until_succeeds(f"ping -c1 -W3 {db}", timeout=90)
-    outside.succeed(f"psql -h {db} -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2")
+    outside.succeed(f"pgx psql -h {db} -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2")
     outside.wait_until_succeeds(f"ping -c1 -W3 {replica}", timeout=60)
 
 with subtest("alice's tablet, through the app's own stack, forwarding a port"):
     outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit tablet -- commonty-privnet forward 25 /tmp/b/book.json {relay_url} /tmp/relay.der 127.0.0.1:15432 db.blog.internal 5432")
     outside.wait_until_succeeds("journalctl -u tablet | grep -q 'forward ready'")
-    outside.wait_until_succeeds("psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2", timeout=90)
+    outside.wait_until_succeeds("pgx psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2", timeout=90)
 
 with subtest("a guest reaches the game server it was invited to, and nothing else"):
     box2.succeed("systemd-run --setenv=PATH=/run/current-system/sw/bin --unit craft -- ip netns exec vm-craft python3 -m http.server 25565 --bind ::")
