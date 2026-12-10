@@ -216,7 +216,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
     ("SpaceAcme", "import('./space.js').then((m) => m.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1')).then(() => __w.click('c-header .home'))",
-     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git' && document.querySelector('.big-search input').placeholder === 'Search'"),
+     "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=document.querySelector('.frow .fname')?.textContent === 'Design' && document.querySelectorAll('.frow').length === 1"),
     ("SpaceFolder", "__w.click('.frow', 'Design')", "=document.querySelector('.frow .fname')?.textContent === 'overview.txt'"),
     ("SpaceFile", "__w.click('.frow', 'overview.txt')", "=document.querySelector('.viewer .page')?.textContent === \"Acme's private design\""),
