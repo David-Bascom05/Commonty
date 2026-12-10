@@ -100,6 +100,8 @@ let
     ./web
     ./isolation
     ../fleet/fleet.json
+    # the export renderer's font, compiled in (photos-render text.rs)
+    ../core/photos/render/fonts
   ];
   cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ../Cargo.lock; };
 
