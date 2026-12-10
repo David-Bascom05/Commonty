@@ -52,8 +52,12 @@ grants anything new.
   space it refuses is answered `refused` and never sent; the rest are
   answered `followed` with the box's run and seq, then what was missed.
 - The box looks again before every signal it sends (in memory: the signers
-  and grants it already keeps), on every newer account chain or access
-  record it stores, and every two seconds. A device it no longer lets read
+  it already keeps; for a shared namespace the users Worker's word as reads
+  take it, at most GATE_FOR seconds old, asked afresh when it names another
+  reader key, at most once a namespace in GATE_FOR), on every newer account
+  chain it stores, and every two seconds from what it keeps.
+- A connection may send at most 10 follows a minute, each of at most 64
+  spaces, checked one at a time; past that it is closed. A device it no longer lets read
   a space is sent nothing more for it; a device no longer in its account is
   closed (403) and loses its push registration.
 - Which box: the nearest of the signed boxes list (the app's `Net` already
@@ -86,22 +90,26 @@ grants anything new.
 
 - A device that drops its connection is kept as parked on the box it last
   followed, with what it followed, its seal key and push handle (on the
-  box's own disk, `feed/parked`, never in a space). It is dropped when it
+  box's own disk, `feed-parked`, never in a space). It is dropped when it
   follows any box again (boxes say who follows them in `interest`), when
-  its account drops it, or after 30 days.
+  its account drops it, or after 30 days (an hour for a device with no push
+  handle, woken at most every five minutes).
 - A change to a space a parked device followed is a wake for it: at most
   one a device every 30 seconds, and none while it follows any box.
 - Wakes go to the storage Worker in batches: one signed request a box at
-  most every 2 seconds (`POST /v1/wake`), each item a device's opaque
+  most every 2 seconds (`POST /feed/wake`), each item a device's opaque
   handle and the signal sealed to that device's seal key.
 - The Worker, for each item: a push handle becomes one FCM send with an
   empty data message (collapse key, high priority, no text); a device that
   has the fallback socket open gets the sealed signal on it. Rate-limited
   per handle (one in 30 s) and per box (600 an hour).
-- The fallback socket: a device that reaches no box keeps a hibernating
-  WebSocket to its account's object in the storage Worker
-  (`/v1/feed/socket`, admitted by its account chain as the relay is). It
-  syncs through the Cloudflare relay when a sealed signal comes.
+- The fallback socket: a device that reaches no box for 30 seconds keeps a
+  hibernating WebSocket at the configured storage Worker (never an address
+  a catalog names, TLS only): `GET /feed/challenge` gives a challenge good
+  for a minute (a MAC, nothing stored), and the device signs the Worker's
+  origin, its key and the challenge (`/feed/socket`); the object takes each
+  challenge's time once. It syncs through the Cloudflare relay when a
+  sealed signal comes.
 
 ## Push handles
 
@@ -111,7 +119,7 @@ grants anything new.
   secret `FCM_SERVICE_ACCOUNT`; boxes never hold Google credentials, and
   nothing about pushes is stored in the Worker.
 - A phone gets its FCM token, sends it signed to the Worker
-  (`POST /v1/push/handle`, its account chain beside it as for the relay),
+  (`POST /feed/handle`, its account chain beside it as for the relay),
   and gets back its handle: the token sealed under a key the Worker derives
   from its secret (AES-256-GCM, the device key in the associated data). The
   handle goes in the device's `follow`, and so is kept per device by the
@@ -124,7 +132,8 @@ grants anything new.
 
 ## Waking up
 
-- The ping is empty: Google learns only that this phone was woken.
+- The ping is empty, the same one byte every time: Google learns only that
+  this phone was woken.
 - Unlocked (the app in the background, within its idle window): the app
   follows again, fetches what changed, decrypts it and shows the real
   notification (who wrote, which repository, which job).
@@ -191,8 +200,22 @@ Account creation is David's. Once, in a browser:
 
 ## Internal notes
 
-- Order: this page; `core/feed` (signals, the hub, following, between
-  boxes, parked devices and the wake batcher, tests on `mem` and iroh);
-  the storage box and the other services; the app; the Worker's wake and
-  handle routes with the budget rows; Android's FCM receiver; the Lean
-  model.
+- Built 2026-12-10 on branch `feed-core` (PR #175): `core/feed` (signals,
+  `Hub`, `Follower`, `Batcher`, the local socket), the box's `BoxGate`,
+  `WorkerWake` and the hook in `PieceServer::answer`
+  (`core/storage/net/src/feed.rs`), the mail box telling the socket, the
+  app's `feed.rs` (follow after each connect, a sync on each signal, the
+  window's `commonty-changed`, the git bell, the fallback socket), the
+  storage Worker's `/feed/handle`, `/feed/wake`, `/feed/challenge` and
+  `/feed/socket`, the budget rows, `proofs/model/Transport/Feed.lean`.
+- Not yet (handoff): the Android FCM receiver (firebase-messaging in
+  app/android, deps.json refreshed, `Phone.pushHandle` asking the Worker
+  for a handle, a wake calling the feed's `signal`) and its emulator test;
+  it needs David's Firebase project (Setting up FCM, above). Shared
+  namespaces are not followed by the app yet (only the personal space).
+  The cross-home latency VM test (tests/transport's NAT pair) and an app
+  end to end test of a change on one device on another's screen are to
+  come; `core/feed/tests/feed.rs` measures box to device signals (mem and
+  iroh on loopback). CI status and controller events reach the feed only
+  as `ci/` and `notice/` names stored or told on the local socket: the
+  control agent does not tell it yet.

@@ -16,6 +16,7 @@ members = [
     "core/storage/net",
     "core/transport",
     "core/transport/testing",
+    "core/feed",
     "core/accounts/core",
     "core/accounts/guests",
     "core/accounts/worker",

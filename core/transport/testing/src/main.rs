@@ -354,7 +354,7 @@ fn relay_box(rt: &tokio::runtime::Runtime, a: &[String]) {
             }
         }),
     );
-    rt.spawn(commonty_storage_net::link::serve_with(t.clone(), server, Some(role.clone())));
+    rt.spawn(commonty_storage_net::link::serve_with(t.clone(), server, Some(role.clone()), None));
     // whom the gate closes goes through the relay running then
     let current: Arc<Mutex<Option<std::sync::Weak<Relay>>>> = Default::default();
     let cur = current.clone();

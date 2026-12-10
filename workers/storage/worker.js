@@ -973,6 +973,17 @@ export class Mailbox {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     if (path === '/send') return this.send(new Uint8Array(await request.arrayBuffer()));
+    // a feed signal sealed to the device on this socket: sent, no answer
+    if (path === '/notify') {
+      const [socket] = this.ctx.getWebSockets();
+      if (!socket) return text(502, 'not connected');
+      try {
+        socket.send(new Uint8Array(await request.arrayBuffer()));
+      } catch {
+        return text(502, 'gone');
+      }
+      return text(200);
+    }
     return text(404);
   }
 
@@ -2566,6 +2577,207 @@ export async function sending(box, frame, env) {
   }
 }
 
+// The live change feed's wakes (docs/design/feed.md, Away and push). A box
+// sends a batch of wakes for devices that follow no box; a phone's goes to
+// FCM as the same empty ping every time, a computer's to its fallback socket
+// as a signal sealed to it. Nothing about pushes is stored here: a phone's
+// handle is its FCM token sealed under a key made from FCM_SERVICE_ACCOUNT,
+// and only this Worker opens it, only to send.
+export const FEED_SOCKET_CONTEXT = 'commonty feed socket v1\n';
+export const MOST_WAKES = 500;
+// one wake a device in this many seconds, whatever boxes ask
+export const WAKE_EVERY = 30;
+// a box's wakes an hour, at most
+export const BOX_WAKES = 600;
+const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
+const woken = new Map();
+const boxWakes = new Map();
+const fcmTokens = new WeakMap();
+
+function serviceAccount(env) {
+  try {
+    const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT ?? '');
+    return typeof sa.private_key === 'string' && typeof sa.client_email === 'string' && typeof sa.project_id === 'string' ? sa : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleKey(sa) {
+  const ikm = await crypto.subtle.importKey('raw', encoder.encode(sa.private_key), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: encoder.encode('commonty push handle v1') },
+    ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  );
+}
+
+export async function sealHandle(env, device, token) {
+  const sa = serviceAccount(env);
+  if (!sa) return null;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: unhex(device) }, await handleKey(sa), encoder.encode(token));
+  return hex(join(iv, new Uint8Array(ct)));
+}
+
+export async function openHandle(env, device, handle) {
+  const sa = serviceAccount(env);
+  if (!sa || !/^[0-9a-f]{58,2048}$/.test(handle)) return null;
+  try {
+    const b = unhex(handle);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: unhex(device) }, await handleKey(sa), b.slice(12));
+    return decoder.decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+
+
+// an OAuth token for FCM, kept per isolate until a minute before it ends
+async function fcmToken(env, sa) {
+  const kept = fcmTokens.get(env);
+  if (kept && kept.until > now() + 60) return kept.token;
+  const pem = sa.private_key.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const at = now();
+  const head = b64url(encoder.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = b64url(encoder.encode(JSON.stringify({ iss: sa.client_email, scope: FCM_SCOPE, aud: sa.token_uri ?? 'https://oauth2.googleapis.com/token', iat: at, exp: at + 3600 })));
+  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encoder.encode(`${head}.${claims}`)));
+  const answer = await fetch(sa.token_uri ?? 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=${encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer')}&assertion=${head}.${claims}.${b64url(sig)}`,
+  });
+  if (answer.status !== 200) throw new Error(`FCM token: HTTP ${answer.status}`);
+  const { access_token: token, expires_in: life } = await answer.json();
+  fcmTokens.set(env, { token, until: at + Number(life ?? 3600) });
+  return token;
+}
+
+// one empty ping: no title, no text, no space; the same byte every time
+async function fcmPing(env, sa, token) {
+  const answer = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${await fcmToken(env, sa)}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ message: { token, data: { w: '1' }, android: { priority: 'HIGH', collapse_key: 'w', ttl: '3600s' } } }),
+  });
+  // a token Google no longer knows: the box drops the handle
+  if (answer.status === 404 || answer.status === 400) return 'gone';
+  return answer.status === 200 ? 'sent' : 'failed';
+}
+
+async function signedBy(body, context, allowed) {
+  const { key, message, sig } = body ?? {};
+  if (!HEX64.test(key ?? '') || typeof message !== 'string' || !/^[0-9a-f]{128}$/.test(sig ?? '') || message.length > 400_000) return null;
+  if (!(await allowed(key))) return null;
+  if (!(await verify(unhex(key), encoder.encode(`${context}${message}`), unhex(sig)))) return null;
+  let msg;
+  try {
+    msg = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (!Number.isSafeInteger(msg.at) || Math.abs(now() - msg.at) > SKEW) return null;
+  return [key, msg];
+}
+
+// A phone's FCM token, signed by its device key (a device of an account this
+// service knows), back as its handle
+export async function pushHandle(body, env) {
+  const got = await signedBy(body, 'commonty storage worker v1\n', async (k) => (await fleetSigners(env, k)).has(k));
+  if (!got) return text(403, 'not a device of the fleet');
+  const [device, msg] = got;
+  if (msg.op !== 'push-handle' || typeof msg.token !== 'string' || msg.token.length < 20 || msg.token.length > 4096) return text(400, 'no token');
+  const handle = await sealHandle(env, device, msg.token);
+  if (!handle) return text(503, 'push is not set up');
+  return json({ handle });
+}
+
+// A box's batch of wakes: each a device, its handle (or none) and the signal
+// sealed to it. A device no account lists any more is woken by nobody.
+export async function wakes(body, env) {
+  const got = await signedBy(body, 'commonty storage worker v1\n', async (k) => Object.hasOwn(await fleetBoxes(env, k), k));
+  if (!got) return text(403, 'not a box of the fleet');
+  const [box, msg] = got;
+  if (msg.op !== 'wake' || !Array.isArray(msg.items) || msg.items.length > MOST_WAKES) return text(400, 'no wakes');
+  const t = now();
+  const hour = Math.floor(t / 3600);
+  const used = boxWakes.get(box);
+  const count = used?.hour === hour ? used.count : 0;
+  if (boxWakes.size > 10_000) boxWakes.clear();
+  if (woken.size > 100_000) {
+    for (const [d, at] of woken) if (t - at >= WAKE_EVERY) woken.delete(d);
+  }
+  const signers = await fleetSigners(env);
+  const sa = serviceAccount(env);
+  const out = { sent: 0, socket: 0, gone: [], skipped: 0 };
+  let n = count;
+  for (const item of msg.items) {
+    const { device, push = '', sealed = '' } = item ?? {};
+    if (!HEX64.test(device ?? '') || typeof push !== 'string' || typeof sealed !== 'string' || sealed.length > 512) {
+      out.skipped += 1;
+      continue;
+    }
+    if (!signers.has(device) || n >= BOX_WAKES || (woken.has(device) && t - woken.get(device) < WAKE_EVERY)) {
+      out.skipped += 1;
+      continue;
+    }
+    n += 1;
+    woken.set(device, t);
+    if (push) {
+      const token = await openHandle(env, device, push);
+      if (!token || !sa) {
+        out.gone.push(device);
+        continue;
+      }
+      const r = await fcmPing(env, sa, token);
+      if (r === 'sent') out.sent += 1;
+      if (r === 'gone') out.gone.push(device);
+    } else if (/^[0-9a-f]+$/.test(sealed)) {
+      const answer = await object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/notify', { method: 'POST', body: unhex(sealed) });
+      if (answer.status === 200) out.socket += 1;
+    }
+  }
+  boxWakes.set(box, { hour, count: n });
+  return json(out);
+}
+
+// A device that reaches no box opens its fallback socket with a challenge
+// this Worker issued a minute before (stateless: a MAC under a key from
+// WORKER_SEED) and its device key's signature over this Worker's origin, the
+// device and the challenge: a captured signature opens nothing elsewhere,
+// and nothing here after the minute or twice (the object takes each
+// challenge's time once)
+export const CHALLENGE_FOR = 60;
+async function challengeKey(env) {
+  return crypto.subtle.importKey('raw', encoder.encode(`commonty feed challenge v1\n${env.WORKER_SEED ?? ''}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+}
+async function challengeMac(env, at, r) {
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', await challengeKey(env), encoder.encode(`${at}.${r}`))));
+}
+export async function feedChallenge(env) {
+  const at = now();
+  const r = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return `${at}.${r}.${await challengeMac(env, at, r)}`;
+}
+export const feedSocketMessage = (origin, device, challenge) => `${FEED_SOCKET_CONTEXT}${origin}\n${device}\n${challenge}`;
+
+// the device, and the challenge's time, or null
+export async function feedConnecting(url, env) {
+  const device = url.searchParams.get('device') ?? '';
+  const challenge = url.searchParams.get('challenge') ?? '';
+  const sig = url.searchParams.get('sig') ?? '';
+  const m = /^(\d{1,12})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(challenge);
+  if (!HEX64.test(device) || !m || !/^[0-9a-f]{128}$/.test(sig)) return null;
+  const at = Number(m[1]);
+  if (now() - at > CHALLENGE_FOR || at > now() + 5) return null;
+  if ((await challengeMac(env, at, m[2])) !== m[3]) return null;
+  if (!(await fleetSigners(env, device)).has(device)) return null;
+  const origin = `https://${url.host}`;
+  return (await verify(unhex(device), encoder.encode(feedSocketMessage(origin, device, challenge)), unhex(sig))) ? { device, at } : null;
+}
+
 const object = (space, name) => space.get(space.idFromName(name));
 
 export default {
@@ -2586,7 +2798,27 @@ export default {
         headers.set('x-commonty-at', url.searchParams.get('at'));
         return object(env.MAILBOX, box).fetch('https://mailbox/connect', new Request(request, { headers }));
       }
+      if (path === '/feed/socket') {
+        if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
+        const got = await feedConnecting(url, env);
+        if (!got) return text(403, 'not a device of the fleet');
+        const { device, at } = got;
+        const headers = new Headers(request.headers);
+        headers.set('x-commonty-at', String(at));
+        return object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/connect', new Request(request, { headers }));
+      }
+      if (path === '/feed/challenge' && request.method === 'GET') return json({ challenge: await feedChallenge(env) });
       if (request.method !== 'POST') return text(404, 'not here');
+      if (path === '/feed/wake' || path === '/feed/handle') {
+        if (Number(request.headers.get('content-length') ?? 0) > 400_000) return text(413, 'too long');
+        let body;
+        try {
+          body = JSON.parse(decoder.decode(await readUpTo(request.body, 400_000)));
+        } catch {
+          return text(400, 'not json');
+        }
+        return path === '/feed/wake' ? wakes(body, env) : pushHandle(body, env);
+      }
       if (path.startsWith('/relay/send/')) {
         const box = path.slice('/relay/send/'.length);
         if (Number(request.headers.get('content-length') ?? 0) > MOST_FRAME) return text(413, 'too long');

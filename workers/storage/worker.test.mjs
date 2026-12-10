@@ -3,6 +3,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as s
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
+import { feedChallenge, feedConnecting, feedSocketMessage } from './worker.js';
 import worker, {
   Storage,
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
@@ -2173,4 +2174,95 @@ test('a replaced box key cannot name addresses', async () => {
   const listed = (await call(newKey, 'boxes', {}))[1].boxes.find((b) => b.name === 'a');
   assert.deepEqual(listed.addrs, ['http://192.168.1.30:7480']);
   assert.equal(env.STORAGE.get('fleet').kept.get('addrs:a').key, newKey.pub);
+});
+
+// The feed's wakes (docs/design/feed.md, Away and push): a phone's FCM token
+// comes back as a handle only this Worker opens; a box's batch becomes one
+// empty ping a device, at most one in 30 s, and none for a device no
+// account lists or a box that is not the fleet's
+test('a feed wake is one empty FCM ping to a device the accounts list', async () => {
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const sa = {
+    project_id: 'commonty-test',
+    client_email: 'push@commonty-test.iam.gserviceaccount.com',
+    private_key: rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    token_uri: 'https://oauth2.example/token',
+  };
+  const { env } = await service({ FCM_SERVICE_ACCOUNT: JSON.stringify(sa) });
+  const post = async (who, path, fields) => {
+    const message = JSON.stringify({ at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(16))), ...fields });
+    const sig = await who.sign(new TextEncoder().encode(`commonty storage worker v1\n${message}`));
+    const answer = await worker.fetch(new Request(`https://storage${path}`, { method: 'POST', body: JSON.stringify({ key: who.pub, message, sig: hex(sig) }) }), env);
+    const body = await answer.text();
+    return [answer.status, answer.status === 200 ? JSON.parse(body) : body];
+  };
+  const token = 'fcm-token-'.repeat(8);
+  // the owner's key is a signer of an account this service knows
+  const [s1, { handle }] = await post(owner, '/feed/handle', { op: 'push-handle', token });
+  assert.equal(s1, 200);
+  assert.ok(!handle.includes(Buffer.from(token).toString('hex')), 'the token does not show');
+  const [s2] = await post(stranger, '/feed/handle', { op: 'push-handle', token });
+  assert.equal(s2, 403, 'only a device of the fleet gets a handle');
+
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u === sa.token_uri) return new Response(JSON.stringify({ access_token: 'oauth', expires_in: 3600 }), { status: 200 });
+    if (u.startsWith('https://fcm.googleapis.com/')) {
+      sent.push({ url: u, auth: init.headers.authorization, body: JSON.parse(init.body) });
+      return new Response('{}', { status: 200 });
+    }
+    return real(url, init);
+  };
+  try {
+    const items = [{ device: owner.pub, push: handle, sealed: 'ab'.repeat(48) }];
+    const [w1, r1] = await post(boxA, '/feed/wake', { op: 'wake', items });
+    assert.equal(w1, 200);
+    assert.equal(r1.sent, 1);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, 'https://fcm.googleapis.com/v1/projects/commonty-test/messages:send');
+    assert.equal(sent[0].auth, 'Bearer oauth');
+    assert.deepEqual(sent[0].body.message.data, { w: '1' }, 'the same empty ping, nothing of the space');
+    assert.equal(sent[0].body.message.token, token);
+    assert.equal(sent[0].body.message.notification, undefined);
+    // again at once: not sent; a stranger device: never; a handle shown for
+    // another device does not open
+    const [, r2] = await post(boxB, '/feed/wake', { op: 'wake', items });
+    assert.equal(r2.sent, 0);
+    const [, r3] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: stranger.pub, push: handle, sealed: '' }] });
+    assert.equal(r3.sent, 0);
+    later(31);
+    const [, r4] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: workerKey.pub, push: handle, sealed: '' }] });
+    assert.equal(r4.sent, 0);
+    // a key that is not a box of the fleet wakes nobody
+    const [w5] = await post(stranger, '/feed/wake', { op: 'wake', items });
+    assert.equal(w5, 403);
+    const [, r6] = await post(boxA, '/feed/wake', { op: 'wake', items });
+    assert.equal(r6.sent, 1, '30 seconds on');
+    assert.equal(sent.length, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+// The fallback socket opens only with a fresh challenge this Worker issued,
+// signed for this Worker's origin by a device of the fleet
+test('a feed socket needs a fresh challenge signed for this origin', async () => {
+  const { env } = await service();
+  const open = async (who, origin, tweak = (c) => c) => {
+    const challenge = tweak(await feedChallenge(env));
+    const sig = await who.sign(new TextEncoder().encode(feedSocketMessage(origin, who.pub, challenge)));
+    const url = new URL(`wss://storage.example/feed/socket?device=${who.pub}&challenge=${challenge}&sig=${hex(sig)}`);
+    return feedConnecting(url, env);
+  };
+  assert.equal((await open(owner, 'https://storage.example'))?.device, owner.pub);
+  assert.equal(await open(owner, 'https://elsewhere.example'), null, 'signed for another Worker');
+  assert.equal(await open(stranger, 'https://storage.example'), null, 'not a device of the fleet');
+  assert.equal(await open(owner, 'https://storage.example', (c) => c.replace(/.$/, (x) => (x === '0' ? '1' : '0'))), null, 'a challenge it did not issue');
+  const challenge = await feedChallenge(env);
+  const sig = await owner.sign(new TextEncoder().encode(feedSocketMessage('https://storage.example', owner.pub, challenge)));
+  later(61);
+  const url = new URL(`wss://storage.example/feed/socket?device=${owner.pub}&challenge=${challenge}&sig=${hex(sig)}`);
+  assert.equal(await feedConnecting(url, env), null, 'a minute old');
 });

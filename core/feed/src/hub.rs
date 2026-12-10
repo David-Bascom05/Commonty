@@ -1,0 +1,721 @@
+//! A box's side of the feed: the spaces it has seen change, the devices that
+//! follow them here, the boxes that want to hear of them, and the devices
+//! parked here while away.
+
+use crate::wake::{Batcher, WakeItem};
+use crate::wire::{self, Follow, Frame, Key, SKEW};
+use crate::{now, prefix_ok, random, seal_signal, topic_of, SpaceId, Topic};
+use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Transport};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+/// signals kept per space for devices that come back
+pub const RING: usize = 256;
+/// spaces one follow may name; follows a connection may send in a minute
+/// (each is checked off the async threads, one at a time a connection)
+pub const MOST_WANTS: usize = 64;
+pub const FOLLOWS_A_MINUTE: usize = 10;
+/// a change told twice (written to several boxes) within this is one signal
+pub const SEEN_FOR: Duration = Duration::from_secs(60);
+/// how long a device away is kept, with a push handle, and without one
+pub const PARKED_PUSH: u64 = 30 * 86_400;
+pub const PARKED_BARE: u64 = 3_600;
+/// a device with no push handle is woken (its fallback socket) at most this often
+pub const BARE_EVERY: u64 = 300;
+const DIAL: Duration = Duration::from_secs(10);
+
+/// What the box's own records say a device may read: the same rule as its
+/// reads (storage's PieceServer and shared gate), answered from memory
+pub trait Gate: Send + Sync + 'static {
+    /// a personal space ("o/<owner>/") to a device the newest account link
+    /// lists; a shared one ("s/...") to a holder of its current reader key,
+    /// `reader`, whose signature over the follow was checked already
+    fn may_read(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool;
+    /// the same when a device follows: may ask the records' source afresh
+    /// (the shared gate asks the users Worker), where `may_read` goes by
+    /// what is kept
+    fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.may_read(device, prefix, reader)
+    }
+    /// the two-second sweep: what is kept only, never a question elsewhere
+    /// (a signal is checked with `may_read` before it goes)
+    fn may_keep(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.may_read(device, prefix, reader)
+    }
+    /// this box keeps the space itself: another box's word on it counts only then
+    fn serves(&self, prefix: &str) -> bool;
+}
+
+// a follower's id, its device and its wants, looked at outside the lock
+type SubWants = (u64, Key, Vec<(SpaceId, Want)>);
+
+struct Log {
+    seq: u64,
+    ring: VecDeque<(u64, Topic)>,
+}
+
+#[derive(Clone)]
+struct Want {
+    prefix: String,
+    reader: Option<Key>,
+}
+
+struct Sub {
+    device: Key,
+    wants: HashMap<SpaceId, Want>,
+    tx: mpsc::UnboundedSender<Frame>,
+    conn: Conn,
+}
+
+#[derive(Clone)]
+struct Parked {
+    seal: Key,
+    push: Vec<u8>,
+    wants: Vec<Want>,
+    since: u64,
+    woken: u64,
+}
+
+struct Link {
+    tx: mpsc::UnboundedSender<Frame>,
+    interest: HashSet<SpaceId>,
+}
+
+#[derive(Default)]
+struct State {
+    logs: HashMap<SpaceId, Log>,
+    subs: HashMap<u64, Sub>,
+    links: HashMap<u64, (NodeKey, Link)>,
+    parked: HashMap<Key, Parked>,
+    seen: HashMap<[u8; 16], Instant>,
+    next: u64,
+}
+
+pub struct Hub {
+    me: NodeKey,
+    run: u64,
+    gate: Arc<dyn Gate>,
+    state: Mutex<State>,
+    batcher: Option<Arc<Batcher>>,
+    parked_file: Option<PathBuf>,
+    interest_changed: tokio::sync::Notify,
+}
+
+/// what a signal goes out to, found under the lock and sent outside it
+struct Fanout {
+    subs: Vec<(u64, Key, Want, mpsc::UnboundedSender<Frame>)>,
+    parked: Vec<(Key, Parked)>,
+    links: Vec<mpsc::UnboundedSender<Frame>>,
+}
+
+impl Hub {
+    pub fn new(me: NodeKey, gate: Arc<dyn Gate>, batcher: Option<Arc<Batcher>>, parked_file: Option<PathBuf>) -> Arc<Hub> {
+        let hub = Hub {
+            me,
+            run: u64::from_le_bytes(random()).max(1),
+            gate,
+            state: Mutex::new(State::default()),
+            batcher,
+            parked_file,
+            interest_changed: tokio::sync::Notify::new(),
+        };
+        hub.load_parked();
+        Arc::new(hub)
+    }
+
+    fn st(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn run_id(&self) -> u64 {
+        self.run
+    }
+
+    /// A name this box stored or deleted: a signal when it makes one
+    /// (`topic_of`), to its followers, to the boxes interested, and a wake
+    /// for the devices parked here. True when it made a new signal.
+    pub fn stored(&self, name: &str, body: &[u8]) -> bool {
+        let Some((prefix, topic)) = topic_of(name) else {
+            return false;
+        };
+        self.signal(prefix, topic, crate::change_id(name, body), true)
+    }
+
+    /// Another box's word that it stored a change in `prefix`: taken only
+    /// for a space this box serves, and never passed on
+    pub fn origin(&self, prefix: &str, topic: Topic, change: [u8; 16]) -> bool {
+        prefix_ok(prefix) && self.gate.serves(prefix) && self.signal(prefix, topic, change, false)
+    }
+
+    /// A change told by another program on this box (local.rs), or a
+    /// controller event for the owner: a name alone
+    pub fn told(&self, name: &str) -> bool {
+        self.stored(name, &now().to_le_bytes())
+    }
+
+    fn signal(&self, prefix: &str, topic: Topic, change: [u8; 16], ours: bool) -> bool {
+        let space = SpaceId::of(prefix);
+        let (seq, out) = {
+            let mut st = self.st();
+            let t = Instant::now();
+            if st.seen.get(&change).is_some_and(|at| t.duration_since(*at) < SEEN_FOR) {
+                return false;
+            }
+            if st.seen.len() > 50_000 {
+                st.seen.retain(|_, at| t.duration_since(*at) < SEEN_FOR);
+            }
+            st.seen.insert(change, t);
+            let log = st.logs.entry(space).or_insert_with(|| Log { seq: 0, ring: VecDeque::new() });
+            log.seq += 1;
+            let seq = log.seq;
+            log.ring.push_back((seq, topic));
+            if log.ring.len() > RING {
+                log.ring.pop_front();
+            }
+            let subs = st
+                .subs
+                .iter()
+                .filter_map(|(id, s)| s.wants.get(&space).map(|w| (*id, s.device, w.clone(), s.tx.clone())))
+                .collect();
+            let live: HashSet<Key> = st.subs.values().map(|s| s.device).collect();
+            let parked = st
+                .parked
+                .iter()
+                .filter(|(d, p)| !live.contains(*d) && p.wants.iter().any(|w| w.prefix == prefix))
+                .map(|(d, p)| (*d, p.clone()))
+                .collect();
+            let links = if ours {
+                st.links.values().filter(|(_, l)| l.interest.contains(&space)).map(|(_, l)| l.tx.clone()).collect()
+            } else {
+                vec![]
+            };
+            (seq, Fanout { subs, parked, links })
+        };
+        let mut refused = vec![];
+        for (id, device, want, tx) in out.subs {
+            // looked at again before every signal: a device revoked since it
+            // followed is sent nothing
+            if self.gate.may_read(&device, &want.prefix, want.reader.as_ref()) {
+                let _ = tx.send(Frame::Signal { space, seq, topic });
+            } else {
+                refused.push((id, space));
+            }
+        }
+        for tx in out.links {
+            let _ = tx.send(Frame::Origin { prefix: prefix.to_string(), topic, change });
+        }
+        let mut gone = vec![];
+        let mut woken = vec![];
+        for (device, p) in out.parked {
+            let want = p.wants.iter().find(|w| w.prefix == prefix);
+            if !want.is_some_and(|w| self.gate.may_read(&device, &w.prefix, w.reader.as_ref())) {
+                gone.push(device);
+                continue;
+            }
+            let t = now();
+            if p.push.is_empty() && t.saturating_sub(p.woken) < BARE_EVERY {
+                continue;
+            }
+            if let (Some(b), Some(sealed)) = (&self.batcher, seal_signal(&p.seal, &space, seq, topic)) {
+                if b.add(WakeItem { device, push: p.push.clone(), sealed }) {
+                    woken.push(device);
+                }
+            }
+        }
+        if !refused.is_empty() || !gone.is_empty() || !woken.is_empty() {
+            let mut st = self.st();
+            for (id, space) in refused {
+                let empty = st.subs.get_mut(&id).is_some_and(|s| {
+                    s.wants.remove(&space);
+                    s.wants.is_empty()
+                });
+                if empty {
+                    // nothing it may read here: gone at once, never parked
+                    if let Some(s) = st.subs.remove(&id) {
+                        s.conn.close("no longer allowed");
+                    }
+                }
+            }
+            let t = now();
+            for d in &woken {
+                if let Some(p) = st.parked.get_mut(d) {
+                    p.woken = t;
+                }
+            }
+            for d in &gone {
+                st.parked.remove(d);
+            }
+            drop(st);
+            if !gone.is_empty() {
+                self.save_parked();
+            }
+        }
+        true
+    }
+
+    /// Every follower and parked device looked at again against the box's
+    /// records: after a newer account chain or access record, and every two
+    /// seconds. Returns how many wants it dropped.
+    pub fn recheck(&self) -> usize {
+        let (subs, parked) = {
+            let st = self.st();
+            let subs: Vec<SubWants> = st
+                .subs
+                .iter()
+                .map(|(id, s)| (*id, s.device, s.wants.iter().map(|(k, w)| (*k, w.clone())).collect()))
+                .collect();
+            let parked: Vec<(Key, Vec<Want>)> = st.parked.iter().map(|(d, p)| (*d, p.wants.clone())).collect();
+            (subs, parked)
+        };
+        let mut dropped = 0;
+        let mut drop_subs = vec![];
+        for (id, device, wants) in subs {
+            for (space, w) in wants {
+                if !self.gate.may_keep(&device, &w.prefix, w.reader.as_ref()) {
+                    drop_subs.push((id, space));
+                }
+            }
+        }
+        let mut drop_parked = vec![];
+        for (device, wants) in parked {
+            let keep: Vec<Want> = wants.iter().filter(|w| self.gate.may_keep(&device, &w.prefix, w.reader.as_ref())).cloned().collect();
+            if keep.len() != wants.len() {
+                dropped += wants.len() - keep.len();
+                drop_parked.push((device, keep));
+            }
+        }
+        let t = now();
+        let mut st = self.st();
+        for (id, space) in &drop_subs {
+            let empty = st.subs.get_mut(id).is_some_and(|s| {
+                if s.wants.remove(space).is_some() {
+                    dropped += 1;
+                }
+                s.wants.is_empty()
+            });
+            if empty {
+                if let Some(s) = st.subs.remove(id) {
+                    s.conn.close("no longer allowed");
+                }
+            }
+        }
+        for (device, keep) in drop_parked {
+            if keep.is_empty() {
+                st.parked.remove(&device);
+            } else if let Some(p) = st.parked.get_mut(&device) {
+                p.wants = keep;
+            }
+        }
+        let before = st.parked.len();
+        st.parked.retain(|_, p| t.saturating_sub(p.since) < if p.push.is_empty() { PARKED_BARE } else { PARKED_PUSH });
+        let expired = before - st.parked.len();
+        drop(st);
+        if dropped + expired > 0 {
+            self.save_parked();
+            self.interest_changed.notify_one();
+        }
+        dropped
+    }
+
+    /// The spaces this box wants to hear of from other boxes: its
+    /// followers' and its parked devices'
+    pub fn interest(&self) -> (Vec<SpaceId>, Vec<Key>) {
+        let st = self.st();
+        let mut spaces: HashSet<SpaceId> = st.subs.values().flat_map(|s| s.wants.keys().copied()).collect();
+        spaces.extend(st.parked.values().flat_map(|p| p.wants.iter().map(|w| SpaceId::of(&w.prefix))));
+        let mut present: Vec<Key> = st.subs.values().map(|s| s.device).collect();
+        present.sort();
+        present.dedup();
+        let mut spaces: Vec<SpaceId> = spaces.into_iter().collect();
+        spaces.sort();
+        (spaces, present)
+    }
+
+    /// The box stopping: every follower and link closed (followers move
+    /// to the next box)
+    pub fn close_all(&self) {
+        let st = self.st();
+        for s in st.subs.values() {
+            s.conn.close("the box is stopping");
+        }
+    }
+
+    /// FCM no longer knows this device's token: it is kept without it
+    pub fn push_gone(&self, device: &Key) {
+        let changed = self.st().parked.get_mut(device).map(|p| std::mem::take(&mut p.push)).is_some_and(|p| !p.is_empty());
+        if changed {
+            self.save_parked();
+        }
+    }
+
+    pub fn followers(&self) -> usize {
+        self.st().subs.len()
+    }
+
+    pub fn parked(&self) -> Vec<Key> {
+        self.st().parked.keys().copied().collect()
+    }
+
+    /// One connection the transport accepted on `ALPN`: a device that
+    /// follows, or another box
+    pub async fn handle(self: Arc<Self>, conn: Conn) {
+        match conn.peer().kind {
+            Kind::Box => {
+                if let Ok(s) = conn.accept().await {
+                    self.link(conn, s).await;
+                }
+            }
+            Kind::Device => {
+                if let Ok(s) = conn.accept().await {
+                    self.follower(conn, s).await;
+                }
+            }
+        }
+    }
+
+    async fn follower(self: Arc<Self>, conn: Conn, s: commonty_transport::Stream) {
+        let commonty_transport::Stream { send: mut tx_half, recv: mut rx_half } = s;
+        let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+        let writer = tokio::spawn(async move {
+            while let Some(f) = rx.recv().await {
+                if wire::write(&mut tx_half, &f).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut id = None;
+        let mut last: Option<(Key, Vec<u8>, Vec<Want>)> = None;
+        let mut window = (Instant::now(), 0usize);
+        loop {
+            // a connection closed from either side ends here, whatever its
+            // streams do
+            let frame = tokio::select! {
+                f = wire::read(&mut rx_half) => f,
+                _ = conn.closed() => break,
+            };
+            let Ok(Frame::Follow(f)) = frame else {
+                break;
+            };
+            // a flood of follows ends the connection: each may ask the
+            // records' source, so they are few, small and one at a time
+            if window.0.elapsed() >= Duration::from_secs(60) {
+                window = (Instant::now(), 0);
+            }
+            window.1 += 1;
+            if window.1 > FOLLOWS_A_MINUTE || f.wants.len() > MOST_WANTS {
+                break;
+            }
+            // the records may be read from disk, or asked of the users Worker
+            let (hub, c, t) = (self.clone(), conn.clone(), tx.clone());
+            let taken = tokio::task::spawn_blocking(move || hub.take_follow(&c, f, &t, id)).await.ok().flatten();
+            match taken {
+                Some((sub, seal, push, wants)) => {
+                    id = Some(sub);
+                    last = Some((seal, push, wants));
+                }
+                None => break,
+            }
+        }
+        if let Some(id) = id {
+            let device = conn.key().0;
+            let mut st = self.st();
+            let wants: Vec<Want> = st.subs.remove(&id).map(|s| s.wants.into_values().collect()).unwrap_or_default();
+            let still = st.subs.values().any(|s| s.device == device);
+            if let (false, false, Some((seal, push, _))) = (still, wants.is_empty(), last) {
+                // away now: woken here until it follows somewhere again
+                st.parked.insert(device, Parked { seal, push, wants, since: now(), woken: 0 });
+            }
+            drop(st);
+            self.save_parked();
+            self.interest_changed.notify_one();
+        }
+        // what was answered goes out before the connection ends
+        drop(tx);
+        let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+        conn.close("done");
+    }
+
+    // A follow taken, or None to end the connection: a follow signed by
+    // another key, for another box, or out of time
+    fn take_follow(&self, conn: &Conn, mut f: Follow, tx: &mpsc::UnboundedSender<Frame>, id: Option<u64>) -> Option<(u64, Key, Vec<u8>, Vec<Want>)> {
+        if f.device != conn.key().0 || f.to != self.me.0 || f.time.abs_diff(now()) > SKEW || !f.verify() {
+            return None;
+        }
+        let mut wants = HashMap::new();
+        let mut kept = vec![];
+        let mut answers = vec![];
+        for w in &f.wants {
+            let space = SpaceId::of(&w.prefix);
+            let reader = w.proof.map(|(k, _)| k);
+            let ok = prefix_ok(&w.prefix) && self.gate.may_follow(&f.device, &w.prefix, reader.as_ref());
+            if ok {
+                let want = Want { prefix: w.prefix.clone(), reader };
+                wants.insert(space, want.clone());
+                kept.push(want);
+            }
+            answers.push((space, ok, w.run, w.seq));
+        }
+        if wants.is_empty() {
+            // nothing it may read here: told so, then closed
+            for (space, _, _, _) in answers {
+                let _ = tx.send(Frame::Followed { space, ok: false, run: self.run, seq: 0 });
+            }
+            return None;
+        }
+        let mut st = self.st();
+        for (space, ok, run, seq) in answers {
+            let (now_seq, missed) = match st.logs.get(&space) {
+                Some(l) => {
+                    let missed: Option<Vec<(u64, Topic)>> = if !ok {
+                        Some(vec![])
+                    } else if run == 0 && seq == 0 {
+                        // a device new to this box looked at everything as it started
+                        Some(vec![])
+                    } else if run != self.run || seq > l.seq {
+                        None
+                    } else if seq == l.seq {
+                        Some(vec![])
+                    } else if l.ring.front().is_some_and(|(first, _)| *first <= seq + 1) {
+                        Some(l.ring.iter().filter(|(s, _)| *s > seq).copied().collect())
+                    } else {
+                        None
+                    };
+                    (l.seq, missed)
+                }
+                None => (0, if !ok || (run == 0 && seq == 0) || (run == self.run && seq == 0) { Some(vec![]) } else { None }),
+            };
+            let _ = tx.send(Frame::Followed { space, ok, run: self.run, seq: now_seq });
+            if !ok {
+                continue;
+            }
+            match missed {
+                Some(m) => {
+                    for (seq, topic) in m {
+                        let _ = tx.send(Frame::Signal { space, seq, topic });
+                    }
+                }
+                None => {
+                    let _ = tx.send(Frame::Gap { space, run: self.run, seq: now_seq });
+                }
+            }
+        }
+        let sub = id.unwrap_or_else(|| {
+            st.next += 1;
+            st.next
+        });
+        st.subs.insert(sub, Sub { device: f.device, wants, tx: tx.clone(), conn: conn.clone() });
+        let was_parked = st.parked.remove(&f.device).is_some();
+        drop(st);
+        if let Some(b) = &self.batcher {
+            b.forget(&f.device);
+        }
+        if was_parked {
+            self.save_parked();
+        }
+        self.interest_changed.notify_one();
+        Some((sub, f.seal, std::mem::take(&mut f.push), kept))
+    }
+
+    // A box to box session, either way: each side says its interest when it
+    // changes, and sends `origin` for the spaces the other is interested in
+    async fn link(self: Arc<Self>, conn: Conn, s: commonty_transport::Stream) {
+        let commonty_transport::Stream { send: mut tx_half, recv: mut rx_half } = s;
+        let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+        let id = {
+            let mut st = self.st();
+            st.next += 1;
+            let id = st.next;
+            st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new() }));
+            id
+        };
+        let (spaces, present) = self.interest();
+        let _ = tx.send(Frame::Interest { spaces, present });
+        let writer = tokio::spawn(async move {
+            while let Some(f) = rx.recv().await {
+                if wire::write(&mut tx_half, &f).await.is_err() {
+                    break;
+                }
+            }
+        });
+        while let Ok(frame) = wire::read(&mut rx_half).await {
+            match frame {
+                Frame::Interest { spaces, present } => {
+                    let mut st = self.st();
+                    if let Some((_, l)) = st.links.get_mut(&id) {
+                        l.interest = spaces.into_iter().collect();
+                    }
+                    // following another box now: no longer parked here
+                    let before = st.parked.len();
+                    for d in &present {
+                        st.parked.remove(d);
+                    }
+                    let changed = st.parked.len() != before;
+                    drop(st);
+                    if changed {
+                        self.save_parked();
+                        self.interest_changed.notify_one();
+                    }
+                }
+                Frame::Origin { prefix, topic, change } => {
+                    let hub = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || hub.origin(&prefix, topic, change)).await;
+                }
+                _ => break,
+            }
+        }
+        self.st().links.remove(&id);
+        writer.abort();
+        conn.close("done");
+    }
+
+    /// Keeps a link to each of the fleet's other boxes while this box has
+    /// any interest, and tells every link its interest when it changes
+    pub async fn keep_links(self: Arc<Self>, transport: Arc<dyn Transport>, boxes: Arc<dyn Fn() -> Vec<NodeAddr> + Send + Sync>) {
+        let mut said: Option<(Vec<SpaceId>, Vec<Key>)> = None;
+        loop {
+            let _ = tokio::time::timeout(Duration::from_secs(60), self.interest_changed.notified()).await;
+            // changes that come together go as one
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let now_interest = self.interest();
+            if !now_interest.0.is_empty() {
+                let linked: HashSet<NodeKey> = self.st().links.values().map(|(k, _)| *k).collect();
+                for addr in boxes() {
+                    if addr.key == self.me || linked.contains(&addr.key) {
+                        continue;
+                    }
+                    let (hub, t) = (Arc::downgrade(&self), transport.clone());
+                    tokio::spawn(async move { dial_link(hub, t, addr).await });
+                }
+            }
+            if said.as_ref() != Some(&now_interest) {
+                let (spaces, present) = now_interest.clone();
+                for (_, l) in self.st().links.values() {
+                    let _ = l.tx.send(Frame::Interest { spaces: spaces.clone(), present: present.clone() });
+                }
+                said = Some(now_interest);
+            }
+        }
+    }
+
+    /// Looks at every follower and parked device every two seconds
+    pub async fn sweep(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let hub = self.clone();
+            let _ = tokio::task::spawn_blocking(move || hub.recheck()).await;
+        }
+    }
+
+    fn load_parked(&self) {
+        let Some(path) = &self.parked_file else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let mut st = self.st();
+        for line in text.lines() {
+            if let Some((d, p)) = parse_parked(line) {
+                st.parked.insert(d, p);
+            }
+        }
+    }
+
+    fn save_parked(&self) {
+        let Some(path) = &self.parked_file else {
+            return;
+        };
+        let text: String = self.st().parked.iter().map(|(d, p)| format_parked(d, p) + "\n").collect();
+        let tmp = path.with_extension("new");
+        let done = std::fs::write(&tmp, text).and_then(|_| std::fs::File::open(&tmp)?.sync_all()).and_then(|_| std::fs::rename(&tmp, path));
+        if let Err(e) = done {
+            eprintln!("feed: keeping parked devices: {e}");
+        }
+    }
+}
+
+async fn dial_link(hub: Weak<Hub>, t: Arc<dyn Transport>, addr: NodeAddr) {
+    let Ok(Ok(conn)) = tokio::time::timeout(DIAL, t.dial(&addr, crate::ALPN)).await else {
+        return;
+    };
+    if conn.peer().kind != Kind::Box {
+        conn.close("not a box");
+        return;
+    }
+    let Ok(s) = conn.open().await else {
+        return;
+    };
+    if let Some(hub) = hub.upgrade() {
+        hub.link(conn, s).await;
+    }
+}
+
+// one parked device a line: device seal since woken push prefix[=reader] ...
+fn format_parked(d: &Key, p: &Parked) -> String {
+    let wants: Vec<String> = p
+        .wants
+        .iter()
+        .map(|w| match &w.reader {
+            Some(r) => format!("{}={}", w.prefix, hex::encode(r)),
+            None => w.prefix.clone(),
+        })
+        .collect();
+    let push = if p.push.is_empty() { "-".to_string() } else { hex::encode(&p.push) };
+    format!("{} {} {} {} {} {}", hex::encode(d), hex::encode(p.seal), p.since, p.woken, push, wants.join(" "))
+}
+
+fn parse_parked(line: &str) -> Option<(Key, Parked)> {
+    let mut it = line.split(' ');
+    let key = |s: &str| -> Option<Key> {
+        let mut k = [0u8; 32];
+        hex::decode_to_slice(s, &mut k).ok()?;
+        Some(k)
+    };
+    let d = key(it.next()?)?;
+    let seal = key(it.next()?)?;
+    let since = it.next()?.parse().ok()?;
+    let woken = it.next()?.parse().ok()?;
+    let push = match it.next()? {
+        "-" => vec![],
+        h => hex::decode(h).ok()?,
+    };
+    let wants = it
+        .map(|w| match w.split_once('=') {
+            Some((p, r)) => Some(Want { prefix: p.to_string(), reader: Some(key(r)?) }),
+            None => Some(Want { prefix: w.to_string(), reader: None }),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if wants.iter().any(|w| !prefix_ok(&w.prefix)) {
+        return None;
+    }
+    Some((d, Parked { seal, push, wants, since, woken }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parked_devices_are_kept_line_by_line() {
+        let p = Parked {
+            seal: [2; 32],
+            push: vec![1, 2, 3],
+            wants: vec![
+                Want { prefix: format!("o/{}/", "cd".repeat(32)), reader: None },
+                Want { prefix: "s/r/files/x/".into(), reader: Some([5; 32]) },
+            ],
+            since: 10,
+            woken: 11,
+        };
+        let line = format_parked(&[1; 32], &p);
+        let (d, q) = parse_parked(&line).unwrap();
+        assert_eq!(d, [1; 32]);
+        assert_eq!((q.seal, q.push, q.since, q.woken), (p.seal, p.push, p.since, p.woken));
+        assert_eq!(q.wants.len(), 2);
+        assert_eq!(q.wants[1].reader, Some([5; 32]));
+        assert!(parse_parked("zz").is_none());
+    }
+}

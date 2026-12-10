@@ -17,6 +17,8 @@ commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-guests = { path = "../../accounts/guests" }
 # the one transport between boxes and devices (docs/design/transport.md)
 commonty-transport = { path = "../../transport", features = ["relay"] }
+# the live change feed (docs/design/feed.md)
+commonty-feed = { path = "../../feed" }
 hex = "0.4"
 base64 = "0.22"
 blake3 = "1"

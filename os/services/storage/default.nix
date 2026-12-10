@@ -354,6 +354,10 @@ in
         TimeoutStopSec = "20s";
         User = "commonty-storage";
         Group = "commonty-storage";
+        # the live change feed's local socket: the box's other programs (mail,
+        # git, CI), all of this group, tell it what they stored
+        RuntimeDirectory = "commonty-feed";
+        RuntimeDirectoryMode = "0750";
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [

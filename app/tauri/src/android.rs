@@ -182,6 +182,14 @@ pub fn push_address(vapid: Option<&str>) -> Option<Value> {
     v["endpoint"].is_string().then_some(v)
 }
 
+/// The phone's FCM push handle (docs/design/feed.md, Push handles): its
+/// token as the storage Worker sealed it, which the box it follows keeps to
+/// wake it while away; None until the phone has one
+pub fn push_handle() -> Option<Vec<u8>> {
+    let v = call("pushHandle", "").ok()?;
+    hex::decode(v["handle"].as_str()?).ok()
+}
+
 /// "N new messages", nothing more: the lock screen may show it
 pub fn notify_mail(count: usize) {
     if let Err(e) = call("notifyMail", &count.to_string()) {

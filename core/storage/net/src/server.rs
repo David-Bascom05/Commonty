@@ -77,6 +77,8 @@ pub struct PieceServer {
     disk: u64,
     // every disk of the box, for the Disks question (disks.rs); None: this one
     pub(crate) all_disks: Option<crate::disks::Report>,
+    // the live change feed, told of each change stored (docs/design/feed.md)
+    feed: std::sync::OnceLock<Arc<commonty_feed::Hub>>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -188,12 +190,36 @@ impl PieceServer {
             binding: None,
             disk: 0,
             all_disks: None,
+            feed: std::sync::OnceLock::new(),
         }
     }
 
     // as if started at `at` (a box whose clock is ahead of its readers')
     pub fn restarted_at(&self, at: u64) {
         self.started.store(at, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // the feed this server tells of what it stores; set once
+    pub fn set_feed(&self, hub: Arc<commonty_feed::Hub>) {
+        let _ = self.feed.set(hub);
+    }
+
+    // The feed's read rule (docs/design/feed.md, Following): a device may
+    // follow an owner's space as it may read it, by the newest account link
+    // this box holds and the account's policy
+    pub fn may_read(&self, owner: &Key, device: &Key) -> bool {
+        if !self.serves(owner) || !self.owner_signs(owner, device) {
+            return false;
+        }
+        match &self.roots {
+            Some(g) => g.allows(owner, commonty_accounts_core::policy::Purpose::ReadExisting, now()),
+            None => true,
+        }
+    }
+
+    // the shared content gate, for the feed's rule on shared spaces
+    pub fn shared_gate(&self) -> Option<&Arc<crate::shared::SharedGate>> {
+        self.shared.as_ref()
     }
 
     // the server of one of the box's data disks, routed to by DiskServers
@@ -403,6 +429,20 @@ impl PieceServer {
     }
 
     fn answer(&self, req: &Request) -> Answer {
+        let a = self.answer_now(req);
+        if a.status == Status::Ok && matches!(req.op, Op::Put | Op::Delete) {
+            if let Some(feed) = self.feed.get() {
+                feed.stored(&req.name, &req.body);
+                // a newer chain: every follower looked at again at once
+                if owner_parts(&req.name).is_some_and(|(_, inner)| inner == ACCOUNT) {
+                    feed.recheck();
+                }
+            }
+        }
+        a
+    }
+
+    fn answer_now(&self, req: &Request) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }

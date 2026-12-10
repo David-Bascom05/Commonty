@@ -580,7 +580,11 @@ function watchBox(p, host) {
 // the bell: what the person has not read yet
 function bell(host) {
   const count = el("span", { className: "count", hidden: true });
-  host.data.notifications().then((n) => { count.textContent = n.unread > 99 ? "99+" : String(n.unread); count.hidden = !n.unread; }).catch(() => {});
+  const look = () => host.data.notifications().then((n) => { count.textContent = n.unread > 99 ? "99+" : String(n.unread); count.hidden = !n.unread; }).catch(() => {});
+  look();
+  // the app's live change feed rings it again (app.js, commonty-bell)
+  const again = () => (count.isConnected ? look() : window.removeEventListener("commonty-bell", again));
+  window.addEventListener("commonty-bell", again);
   return link(to.notifications(), { className: "gbtn bell", ariaLabel: "Notifications", title: "Notifications" }, icon("bell", 16), count);
 }
 

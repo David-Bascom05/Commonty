@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use commonty_mail_box::{round, HttpHold};
+use commonty_mail_box::{mail_prefix, round, HttpHold};
 use commonty_storage::boxes::DirStore;
 use commonty_storage::keys::KeySigner;
 use commonty_storage_net::config::load_or_make_key;
@@ -77,6 +77,17 @@ fn accounts(cfg: &Config) -> Result<Vec<(String, String, Option<u64>)>, String> 
         .collect()
 }
 
+// Mail kept: the storage box's live change feed tells the owner's devices
+// at once (docs/design/feed.md; commonty_feed::local, one stored name a
+// datagram, never waited on)
+fn tell_feed(name: &str) {
+    #[cfg(unix)]
+    if let Ok(s) = std::os::unix::net::UnixDatagram::unbound() {
+        let _ = s.set_nonblocking(true);
+        let _ = s.send_to(format!("{name}new").as_bytes(), "/run/commonty-feed/sock");
+    }
+}
+
 fn once(cfg: &Config, hold: &HttpHold, store: &DirStore) -> bool {
     let mut ok = true;
     let list = match accounts(cfg) {
@@ -89,6 +100,9 @@ fn once(cfg: &Config, hold: &HttpHold, store: &DirStore) -> bool {
     for (account, space, budget) in list {
         match round(hold, &account, &space, store, budget) {
             Ok(r) => {
+                if r.stored > 0 {
+                    tell_feed(&mail_prefix(&space));
+                }
                 if r.stored + r.refused + r.over > 0 {
                     println!(
                         "{}: kept {}, acknowledged {}, refused {}, left in the hold for want of room {}",

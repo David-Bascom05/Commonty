@@ -7,6 +7,7 @@
 pub mod arbiter;
 pub mod config;
 pub mod disks;
+pub mod feed;
 pub mod link;
 pub mod relay_check;
 pub mod relay_gate;

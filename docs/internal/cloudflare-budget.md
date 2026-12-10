@@ -130,7 +130,10 @@ controller: box reconnects                 1 h                72 / 72 / 360     
 controller: box job-take                   120 s              2,160 / 2,160 / 1,080     28,800 / 28,800 / 2,016,000 / 14,400
 controller: box owner refresh              3,600 s            72 / 72 / 36              960 / 960 / 0 / 480
 app: online check (users, storage, mail)   1 h                24 / 0 / 0                2,400 / 0 / 0 / 0
-app: CI scan with a sync (controller, log) 30 min             32 / 32 / 0               3,200 / 3,200 / 0 / 0
+app: CI scan with a sync (controller, log) 1 h (30 min, no box) 17 / 17 / 0             1,680 / 1,680 / 0 / 0
+feed: wakes for devices away               25 a member        25 / 1 / 0                2,500 / 125 / 0 / 0
+feed: push handles (a new FCM token)       7 days a phone     0 / 0 / 0                 14 / 0 / 0 / 0
+feed: fallback sockets, no box reachable   5% of app time     0 / 0 / 0                 80 / 40 / 0 / 40
 app: the fleet's boxes (storage Worker)    1 h                8 / 8 / 0                 800 / 800 / 0 / 0
 app: relay, away from the boxes            25% of app time    48 / 50 / 0               4,800 / 5,040 / 0 / 0
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
@@ -142,7 +145,10 @@ The assumptions for 100 members (`USE` in budget.mjs): 2 devices each, the
 app unlocked 4 hours a day, 20 messages in a day, each box busy 12 hours,
 10 git operations and one public CI job a member, 50 site visits a member,
 a quarter of app time away from home, a rollout one day a week, five of a
-CI job's twelve controller calls changing it, each box reconnecting hourly.
+CI job's twelve controller calls changing it, each box reconnecting hourly;
+for the live change feed (docs/design/feed.md), 5% of app time with no box
+reachable, 25 wakes a member's phone a day while away, a new FCM token a
+week. A change costs Cloudflare nothing while a box is reachable.
 The controller's rows are each operation's measured cost (cost.rs) at these
 rates, a setAlarm one more where the operation arms the alarm.
 
@@ -153,12 +159,12 @@ As the code is (the controller and relay as they are today):
 ```
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
 1        3       7.9%        10.2%    0.4%      1.6%       9.2%          0.2%      0.3%
-10       6       14.1%       16.4%    0.6%      3.4%       13.8%         0.4%      0.6%
-100      40      80.2%       78.2%    3.0%      42.7%      62.3%         2.9%      4.0%
-250      100     194.0%      177.3%   6.8%      193.1%     145.6%        7.2%      10.0%
+10       6       14.2%       16.3%    0.6%      3.4%       13.8%         0.4%      0.6%
+100      40      81.3%       76.8%    3.0%      42.7%      62.4%         2.9%      4.0%
+250      100     196.6%      173.9%   6.7%      193.1%     145.7%        7.2%      10.0%
 ```
 
-Worker requests hit first, at about 127 members and 51 boxes: the
+Worker requests hit first, at about 124 members and 50 boxes: the
 controller's alarm (every 30 s while busy) and the box job-take at the rate
 the budget reads for it are most of it, and most of the rows written.
 
@@ -166,13 +172,13 @@ With the controller and relay at the targets below:
 
 ```
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
-1        3       3.2%        5.6%     0.2%      0.2%       3.1%          0.2%      0.3%
-10       6       7.2%        9.5%     0.4%      0.5%       6.7%          0.4%      0.6%
-100      40      47.9%       45.8%    1.8%      5.1%       44.7%         2.9%      4.0%
-250      100     117.3%      100.2%   3.9%      18.4%      109.3%        7.2%      10.0%
+1        3       3.3%        5.6%     0.2%      0.2%       3.1%          0.2%      0.3%
+10       6       7.3%        9.4%     0.4%      0.5%       6.7%          0.4%      0.6%
+100      40      49.0%       44.4%    1.7%      5.1%       44.7%         2.9%      4.0%
+250      100     119.8%      96.8%    3.7%      18.4%      109.4%        7.2%      10.0%
 ```
 
-Worker requests hit first, at about 213 members and 85 boxes; the largest
+Worker requests hit first, at about 209 members and 84 boxes; the largest
 parts then are mail (one request per hold operation), the boxes' alerts and
 the relay.
 

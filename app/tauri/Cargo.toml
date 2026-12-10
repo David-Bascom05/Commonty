@@ -57,6 +57,11 @@ commonty-agent = { path = "../agent" }
 commonty-storage-net = { path = "../../core/storage/net" }
 # the one transport to the boxes (docs/design/transport.md)
 commonty-transport = { path = "../../core/transport" }
+# the live change feed (docs/design/feed.md)
+commonty-feed = { path = "../../core/feed" }
+# its fallback socket at the storage Worker, when no box answers
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 # custom-protocol: the window serves only the bundled pages, never a dev server
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }

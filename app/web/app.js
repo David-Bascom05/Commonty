@@ -164,6 +164,25 @@ function renderOffline() {
   };
   b.replaceChildren(el("span", { text: "Offline. Showing what this device has; new mail arrives when you reconnect." }), again);
 }
+// The live change feed (docs/design/feed.md): the app synced what another
+// device or a box changed and names the services. A screen of one of them
+// reads it again, where it was, unless the person is typing in it; a screen
+// with its own `changed` decides for itself
+window.addEventListener("commonty-changed", (e) => {
+  const services = e.detail?.services ?? [];
+  if (services.includes("bell")) window.dispatchEvent(new CustomEvent("commonty-bell"));
+  if (!current || current.screen.frame !== "app") return;
+  if (current.screen.changed) return current.screen.changed(services);
+  const mine = String(current.screen.service ?? "").toLowerCase();
+  const name = mine === "commonty" ? "home" : mine;
+  if (!services.includes(name)) return;
+  const typing = document.activeElement?.matches?.("input, textarea, [contenteditable]");
+  if (typing) return;
+  const view = $("view");
+  const at = view.scrollTop;
+  go(current.name, current.params);
+  view.scrollTop = at;
+});
 window.addEventListener("commonty-reach", (e) => {
   offline = Boolean(e.detail?.offline);
   renderOffline();
