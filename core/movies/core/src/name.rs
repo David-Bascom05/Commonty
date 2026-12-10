@@ -32,7 +32,8 @@ fn res() -> &'static Res {
             // the year with the separator before it; what follows it must
             // be another separator or the end
             year: Regex::new(r"[(\[ ._-]((?:19|20)\d{2})(?:[)\] ._-]|$)").expect("year"),
-            junk: Regex::new(&format!(r"(?i)[ ._-]({TAGS})\b")).expect("junk"),
+            // a tag ends at a separator too: "_720p_" (\b sees "_" as a letter)
+            junk: Regex::new(&format!(r"(?i)[ ._-]({TAGS})(?:[ ._\-)\]]|$)")).expect("junk"),
             season_dir: Regex::new(r"(?i)^(?:season|series|s)[ ._-]*(\d{1,2})$").expect("season"),
         }
     })
