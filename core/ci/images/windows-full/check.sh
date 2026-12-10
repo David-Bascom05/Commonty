@@ -11,6 +11,7 @@ left=$("$GUESTFISH" --ro -a "$1" -i <<'GF'
 -is-file /ProgramData/Commonty/ci/stage.key
 -is-dir /ProgramData/Commonty/ci/stage
 -is-dir /Windows/Temp/commonty-stage
+-is-file /msys64/etc/pki/ca-trust/source/anchors/commonty-stage.crt
 GF
 )
 if grep -q true <<<"$left"; then

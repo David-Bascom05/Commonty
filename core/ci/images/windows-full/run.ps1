@@ -53,6 +53,13 @@ function Keytool($store, [Parameter(ValueFromRemainingArguments)] $rest) {
     $LASTEXITCODE
 }
 
+# MSYS2's store: the anchor, and its bundles rebuilt from the anchors
+$msysAnchor = 'C:\msys64\etc\pki\ca-trust\source\anchors\commonty-stage.crt'
+function Msys-Trust {
+    & 'C:\msys64\usr\bin\bash.exe' -c 'PATH=/usr/bin; update-ca-trust' 2>&1 | Out-Null
+    $LASTEXITCODE
+}
+
 # the stage's trust and names taken away again; says what is still there
 function Trust-Off {
     $ErrorActionPreference = 'Continue'
@@ -61,6 +68,7 @@ function Trust-Off {
     foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
         Keytool $store -delete | Out-Null
     }
+    if (Test-Path $msysAnchor) { Remove-Item -Force $msysAnchor; Msys-Trust | Out-Null }
     if ($script:dns) { Stop-Process -Id $script:dns.Id -Force -ErrorAction SilentlyContinue }
     Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     Clear-DnsClientCache
@@ -72,6 +80,11 @@ function Trust-Off {
     foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
         if ((Keytool $store -list) -eq 0) { $left += "the CA in $($store.FullName)" }
     }
+    if (Test-Path $msysAnchor) { $left += $msysAnchor }
+    $body = ((Get-Content "$P\ca.crt") | Where-Object { $_ -notmatch '-----' }) -join ''
+    foreach ($bundle in 'C:\msys64\usr\ssl\certs\ca-bundle.crt', 'C:\msys64\etc\pki\ca-trust\extracted\pem\tls-ca-bundle.pem') {
+        if ((Test-Path $bundle) -and (((Get-Content $bundle) | Where-Object { $_ -notmatch '-----' }) -join '').Contains($body)) { $left += "the CA in $bundle" }
+    }
     if (Test-Path $work) { $left += $work }
     if (Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue) { $left += 'a script task' }
     $left -join ', '
@@ -80,6 +93,11 @@ function Trust-Off {
 trap { Say "failed: $_"; Finish 1 }
 New-Item -ItemType Directory -Force -Path "$Out\results" | Out-Null
 $script:results = @()
+
+# C: to the end of the stage's disk (stage-vm.sh's may be bigger than the
+# stage before's)
+$max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
+if ($max -gt (Get-Partition -DriveLetter C).Size + 1GB) { Resize-Partition -DriveLetter C -Size $max }
 
 # names: all to the replay server
 $script:dns = Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$P\dns.ps1", '127.0.0.1', '10.0.2.100'
@@ -104,6 +122,12 @@ foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcac
     if ((Keytool $store -importcert -noprompt -file "$P\ca.crt") -ne 0) { Say "the CA did not go into $($store.FullName)"; Finish 1 }
 }
 Copy-Item "$P\ca.crt" "$work\ca.crt"
+# MSYS2's own store (pacman), once MSYS2 is there (compat.ps1 adds it the
+# first time, in the same script as the installer)
+if (Test-Path 'C:\msys64\usr\bin\bash.exe') {
+    Copy-Item "$P\ca.crt" $msysAnchor
+    if ((Msys-Trust) -ne 0) { Say 'the CA did not go into MSYS2'; Finish 1 }
+}
 
 # Packer's install user: an administrator; a new password each stage, kept
 # by SYSTEM only for the stage
