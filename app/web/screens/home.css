@@ -14,10 +14,13 @@
 .home-page .app.dragging .tile { box-shadow: 0 18px 40px rgba(22, 48, 79, .28); }
 .home-page .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .home-page .tile { position: relative; width: 88px; height: 88px; border-radius: 24px; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px rgba(22, 48, 79, .18); }
+/* every app's tile its own colour from the palette, none alike (the walk's HomeTileColours) */
 .home-page .tile.files { background: var(--green); }
-.home-page .tile.photos { background: var(--navy-2); }
-.home-page .tile.git { background: var(--navy-2); }
-.home-page .tile.games { background: var(--navy-deep); }
+.home-page .tile.photos { background: var(--amber); color: var(--navy-deep); }
+.home-page .tile.git { background: var(--danger); }
+.home-page .tile.games { background: var(--wait-ink); }
+.home-page .tile.computers { background: var(--mark); color: var(--navy-deep); }
+.home-page .tile.sites { background: var(--picked); color: var(--navy); }
 .home-page .tile .icon { width: 40px; height: 40px; }
 .home-page .count { position: absolute; top: -6px; right: -6px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; background: var(--amber); color: var(--navy); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid var(--ground); }
 

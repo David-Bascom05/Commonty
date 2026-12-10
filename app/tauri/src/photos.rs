@@ -148,6 +148,12 @@ impl Device {
         Ok(json!({ "ok": true, "for": HIDDEN_OPEN }))
     }
 
+    /// Hidden locked again (the person left it): its next opening asks again.
+    pub(crate) fn photos_close_hidden(&self) -> Result<Value, String> {
+        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
+        Ok(json!({ "ok": true }))
+    }
+
     /// The freeing pass, when a week has gone by since it last ran here
     /// (`Photos::weekly`, its safety rules there): after an unlock has taken
     /// storage's state, only for a person who has used Photos on this device.

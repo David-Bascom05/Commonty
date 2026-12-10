@@ -147,6 +147,36 @@ const VIEWS = [
   { key: "settings", label: "Backup and Trash", icon: "upload" },
 ];
 
+// Hidden (photos.md, Browsing): opened only after the device's own check,
+// asked for here on the page, and locked again once the person leaves
+// Hidden and its photos
+let hiddenOpen = false;
+let inHidden = false;
+function leftHidden() {
+  inHidden = false;
+  setTimeout(() => {
+    if (inHidden || !hiddenOpen) return;
+    hiddenOpen = false;
+    invoke("photos", { action: { do: "closeHidden" } }).then(() => { window.__hiddenClosed = true; }, () => {});
+  }, 0);
+}
+function hiddenAsk(nav) {
+  const show = el("button", { type: "button", className: "ph-btn primary", text: "Show hidden photos", onclick: async () => {
+    show.disabled = true;
+    try {
+      await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
+      hiddenOpen = true;
+      go("photos", { view: "hidden" });
+    } catch (e) { fail(e); show.disabled = false; }
+  } });
+  const ask = el("section", { className: "ph-ask" }, el("h2", { text: "Hidden photos are locked" }),
+    el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
+  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
+  // a device whose check needs no PIN typed here opens at once
+  invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
+  return el("div", { className: "ph-page" }, nav, el("main", { className: "ph-main" }, el("div", { className: "ph-head" }, el("h1", { text: "Hidden" })), ask));
+}
+
 function side(at) {
   const nav = el("c-sidenav", { className: "ph-nav" });
   nav.tabs = VIEWS;
@@ -156,9 +186,6 @@ function side(at) {
     if (v === "albums") return go("photoAlbums");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
-    if (v === "hidden") {
-      try { await invoke("photos", { action: { do: "openHidden" }, pin: null }); } catch (err) { fail(err); nav.active = at; return; }
-    }
     go("photos", { view: v });
   });
   return nav;
@@ -171,6 +198,9 @@ export const photos = {
   service: "Photos",
   render(p) {
     const view = p.view ?? "timeline";
+    photos.leave = leftHidden;
+    if (view === "hidden" && !hiddenOpen) return hiddenAsk(side("hidden"));
+    inHidden = view === "hidden";
     const scroller = el("div", { className: "ph-scroll", tabIndex: 0 });
     const sizer = el("div", { className: "ph-sizer" });
     scroller.append(sizer);
@@ -329,7 +359,7 @@ export const photos = {
       if (p.at) scroller.scrollTop = p.at;
       setTimeout(onScreen, 0);
     }, fail);
-    photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; };
+    photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };
@@ -359,7 +389,8 @@ export const photo = {
     // a video plays at once, at full quality, from where it was tapped
     // the stop of the video playing now, if one is
     let stopVideo = null;
-    photo.leave = () => stopVideo?.();
+    inHidden = view === "hidden";
+    photo.leave = () => { stopVideo?.(); leftHidden(); };
     const play = (e) => {
       stopVideo?.();
       wrap.querySelector(".ph-controls")?.remove();
@@ -467,6 +498,8 @@ export const photoEdit = {
   frame: "app",
   service: "Photos",
   render(p) {
+    inHidden = p.view === "hidden";
+    photoEdit.leave = leftHidden;
     const recipe = { turns: 0, flip: false, straighten: 0, brightness: 0, contrast: 0, warmth: 0, saturation: 0, markup: [] };
     const holder = el("div", { className: "ph-edit-img" });
     ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
@@ -850,7 +883,7 @@ export const photoSettings = {
   },
 };
 
-// Import: the old system's Ente library and Google Takeout. What to import
+// Import: an Ente library and Google Photos (its Takeout export). What to import
 // is picked in the system's dialog; the Ente key is optional and only used
 // for this import (photos_import.rs)
 export const photoImport = {
@@ -893,15 +926,15 @@ export const photoImport = {
     photoImport.leave = () => clearTimeout(polling);
     return el("div", { className: "ph-page" }, side("import"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
-      card("From the old system (Ente)",
+      card("Ente",
         row("Originals", folders, btn("Choose folders", () => pick("folders"))),
         row("Records", records, btn("Choose file", () => pick("records"))),
         row("Database dump", dump, btn("Choose file", () => pick("dump"))),
         el("label", { className: "ph-line", htmlFor: "ente-key" }, el("span", { text: "Master key, for albums, captions and places" }), key),
         el("div", { className: "ph-tools" }, btn("Import from Ente", () => start("ente"), true), btn("Clear", () => ask({ do: "importClear" }).then(show, fail)))),
-      card("From Google Takeout",
-        row("Takeout folder", takeout, btn("Choose folder", () => pick("takeout"))),
-        el("div", { className: "ph-tools" }, btn("Import from Takeout", () => start("takeout"), true))),
+      card("Google Photos",
+        row("Takeout export", takeout, btn("Choose folder", () => pick("takeout"))),
+        el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true))),
       runBox));
   },
 };

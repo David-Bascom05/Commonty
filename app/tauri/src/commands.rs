@@ -397,6 +397,8 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // the hidden folder opens with the device's own check (photos.md)
         Some("openHidden") => device.photos_open_hidden(&pin),
+        // and locked again as the person leaves it
+        Some("closeHidden") => device.photos_close_hidden(),
         // importing (photos_import.rs): what to import is picked here, in
         // the system's dialog; the Ente key, when given, comes as `pin` and
         // is used once in memory

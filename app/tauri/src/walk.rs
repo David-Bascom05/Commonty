@@ -351,6 +351,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             }
         }
         "git" => git(args["action"].clone(), args["space"].as_str()),
+        // Hidden asks for the device's PIN when the walk's world needs one
+        "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
+            Err("type the device PIN".into()),
         "photos" => photos(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
@@ -849,6 +852,8 @@ fn desktop() -> Vec<Step> {
         s("PinShort", "__w.type('#create-pin input', '12345'); __w.click('.gate c-button button')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('c-codebox') && document.querySelectorAll('#create-pin .cell').length === 6"),
         s("RecoveryShow", "__w.type('#create-pin input', '123456'); __w.click('.gate c-button button')", "c-codebox code"),
         s("Home", "__w.click('.gate c-button button', \"I've saved it\")", ".home-page .apps"),
+        // every app's tile a colour of its own: no two within a clear distance
+        s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
@@ -885,6 +890,12 @@ fn desktop() -> Vec<Step> {
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
         s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
         s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove'); setTimeout(() => { if (document.querySelector('c-pin#album-pin-remove')) { __w.type('#album-pin-remove input', '123456'); __w.click('.ph-person .ph-btn', 'Confirm'); } }, 300)", "=document.querySelectorAll('.ph-person').length === 2"),
+        // Hidden asks for the device's PIN on its own page, opens with it,
+        // and locks again once left
+        s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('c-pin#hidden-pin') && !document.querySelector('.ph-tile')"),
+        s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Show hidden photos')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile img') && !document.querySelector('c-pin#hidden-pin')"),
+        s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
+        s("PhotoImport", "__w.world({ needsPin: false }).then(() => __w.click('.ph-nav button', 'Import'))", "=(() => { const t = [...document.querySelectorAll('.ph-card h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
@@ -1325,7 +1336,9 @@ fn photos(action: &Value) -> Result<Value, String> {
     let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
     match action["do"].as_str().unwrap_or("") {
         "session" => Ok(json!({ "token": "walk" })),
-        "openHidden" => Ok(json!({ "ok": true })),
+        "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
+        "importState" => Ok(json!({ "folders": [], "records": null, "dump": null, "takeout": null, "running": false, "total": 0,
+            "done": 0, "stage": null, "failed": 0, "failures": [] })),
         "ahead" => {
             let ids: Vec<String> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
