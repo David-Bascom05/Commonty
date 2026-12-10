@@ -1517,6 +1517,9 @@ impl DurableObject for Controller {
         if let Some(reason) = reason {
             if reason == "an event unacknowledged" {
                 console_log!("busy: {reason}: {}", engine.unacknowledged());
+            } else if reason == "recovery" {
+                let seen: Vec<String> = engine.state.nodes.values().filter(|n| n.seen != 0).map(|n| format!("{} {:?} {}", n.id, n.lifecycle, n.seen)).collect();
+                console_log!("busy: recovery until {} now {} clock {} seen [{}]", engine.state.recovery_until, Date::now().as_millis() / 1000, engine.state.last_clock, seen.join(", "));
             } else {
                 console_log!("busy: {reason}");
             }
