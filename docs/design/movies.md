@@ -420,6 +420,12 @@ Built:
   fleet's token (`fleet.json` `movies.tmdbToken`); the library, the
   ribbon, the player and Import as drawn on the canvas; the Movies tile on
   Home and in Settings, Apps; the walk's steps with the timing targets.
+- Converting on the device (`app/tauri/src/movies_convert.rs`): a file
+  the window cannot play (MKV, an old codec) is converted by ffmpeg on a
+  computer that has it, reading the file by ranges from a one-address
+  session on 127.0.0.1 (`core/movies/convert/src/serve.rs`, decrypted in
+  memory, never written out); the window appends its pieces and a seek
+  outside them starts it again there.
 
 Not yet:
 
@@ -427,9 +433,11 @@ Not yet:
   are there, the app opens the person's own library only.
 - A TMDB read token in `fleet.json` (David's to make); until then nothing
   is looked up and every title shows its own still.
-- MP4 files whose index is at the end start only once that is read; MKV
-  and other containers say they cannot play yet. Rewrapping on the device,
-  converting on boxes and on the device, the phone-friendly copy.
+- MP4 files whose index is at the end start only once that is read.
+  Rewrapping MKV on the device without re-encoding; converting on boxes
+  (the converter, `core/movies/convert`, is the same; the box service,
+  its reference grant and the session over the box connection are not);
+  the phone-friendly copy; hardware encoders on a computer.
 - Track details at import (codecs, length), the still from a film's frames
   at import (taken a minute into its first playing for now).
 - Subtitles, downloads, casting.
