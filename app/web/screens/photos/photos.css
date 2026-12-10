@@ -107,3 +107,5 @@
 .ph-person .who { font-weight: 600; }
 .ph-person .what, .ph-person .how { color: var(--ink-4); font-size: 14px; }
 .ph-invite { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; }
+.ph-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; }
+.ph-ask h2 { font-size: 18px; }
