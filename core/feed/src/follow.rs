@@ -104,6 +104,12 @@ impl Follower {
         });
     }
 
+    /// the spaces sent to the box again even if unchanged: one it refused
+    /// may be readable now (a shared space's reader key named since)
+    pub fn follow_again(&self, spaces: Vec<Space>) {
+        self.want.send_modify(|w| w.spaces = spaces);
+    }
+
     pub fn set_push(&self, push: Vec<u8>) {
         self.want.send_if_modified(|w| {
             let changed = w.push != push;

@@ -201,6 +201,19 @@ impl Device {
         Ok(list)
     }
 
+    /// An album the live change feed says changed (feed.rs): read again,
+    /// and its card in the kept list with it
+    pub(crate) fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String> {
+        let v = self.shared_sync(ns)?;
+        let mut list = self.shared_cache_get("albums").and_then(|l| l.as_array().cloned()).unwrap_or_default();
+        if let Some(card) = list.iter_mut().find(|a| a["album"] == v["album"]) {
+            *card = self.shared_card(&v);
+        } else {
+            list.insert(0, self.shared_card(&v));
+        }
+        self.shared_cache_put("albums", &json!(list))
+    }
+
     // An album read from the boxes: its name, entries and the tiles not yet
     // kept; kept, and its readers made for the pictures asked for next
     fn shared_sync(&self, ns: &Namespace) -> Result<Value, String> {

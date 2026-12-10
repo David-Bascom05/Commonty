@@ -4290,6 +4290,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "commonty-photos-core";
             packageId = "commonty-photos-core";
           }
@@ -4300,6 +4304,10 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
           }
           {
             name = "ed25519-dalek";
@@ -4314,6 +4322,11 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" ];
           }
         ];
 

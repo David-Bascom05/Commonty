@@ -258,6 +258,18 @@ pub fn reader_public(seed: &Key) -> Key {
     use commonty_storage::keys::{FileDeviceKey, KeySigner};
     FileDeviceKey::from_secret(*seed).public()
 }
+
+/// The reader key's seed this ring makes for a namespace under `access`
+/// (the record as read), asking nobody: what a device follows the space's
+/// changes with (docs/design/feed.md). A box refuses it until a writer has
+/// named it, as `Content::prepare` would.
+pub fn current_reader(ring: &KeyRing, access: &access::Access, namespace: &Namespace) -> Result<Zeroizing<Key>, String> {
+    let (record, service, thing) = namespace.parsed().map_err(|e| e.message())?;
+    let set = access::keyset_of(access, service, &thing);
+    let (id, raw) = ring.newest(&record, &set.at, set.epoch).ok_or("no current shared key")?;
+    let raw = Zeroizing::new(raw);
+    Ok(reader_seed(&raw, namespace, &set.at, id.0, id.1))
+}
 struct ReaderKey(commonty_storage::keys::FileDeviceKey);
 impl Speaker for ReaderKey {
     fn public(&self) -> Key { commonty_storage::keys::KeySigner::public(&self.0) }

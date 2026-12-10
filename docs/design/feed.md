@@ -218,20 +218,28 @@ Account creation is David's. Once, in a browser:
   `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
 - Handoff, 2026-12-10, after #174, #175 and #183 merged. Left to do, in
   this order:
-  1. Deploy the storage Worker (`workers/storage/worker.js`: `/feed/wake`,
-     `/feed/handle`, `/feed/challenge`, `/feed/socket`, the Mailbox's
-     `/notify`). FCM sending is inert until `FCM_SERVICE_ACCOUNT` is set
-     (`serviceAccount` returns null: handles 503, wakes with a handle count
-     as gone). Not deployed: David asked to be told before any release.
-     After deploying, check the budget brake still reads (the alerts
-     Worker's hourly `checkUsage`).
-  2. The app follows shared spaces: `feed.rs` `Feed::follow` builds only
-     `o/<owner>/`. Add each namespace the device reads (`s/<record>/
-     <service>/<thing>/`, albums and organisation libraries, from
-     `shared_maintenance`'s list) with its current reader key's public
-     half, and give `FollowerConfig::readers` a signer that signs with
-     that reader key (`Follow::proof_message`). On a Shared signal, run
-     that namespace's sync and tell the window "files"/"photos".
+  1. DONE 2026-12-10: the storage Worker deployed from main at 48c7291
+     (`commonty-os-storage`, both files uploaded twice, every binding kept
+     with `keep_bindings`; no `FCM_SERVICE_ACCOUNT`, so FCM stays inert).
+     `/feed/challenge` answers at storage.commonty.org; `/feed/handle` and
+     `/feed/wake` refuse unsigned requests (403). The brake is unchanged:
+     the alerts Worker's `CONTROL` and the controller's `ROUTES` are the
+     same KV namespace, the controller's five-minute cron reads `slow`
+     (absent: not slow).
+  2. DONE (branch `feed-shared`): the app follows every namespace its
+     account reads. `shared_maintenance` lists them once (albums,
+     organisation libraries, repositories) and gives the feed each one's
+     reader key made from the ring (`content::current_reader`, nothing
+     asked); opening a namespace gives it the key the Worker names
+     (`Feed::set_reader`). A space a box refused is followed again at the
+     next look. A Shared signal reads that album again into Photos' cache
+     (`shared_album_changed`) and tells the window that service's screens;
+     the account's own sync runs only for its own topics. Test: a member
+     taken out of an album hears nothing more once the key moves (GATE_FOR
+     at most), is refused with the old reader key, and a reader still in
+     follows with the new one (accounts keys test
+     `a_removed_member_follows_an_album_no_more...`, real users Worker
+     logic and shared gate).
   3. DONE (branch `feed-control`): the control agent tells the feed
      (`core/control/agent/src/feed.rs`). Each job report also sends
      `o/<space>/ci/<job>/<state>` (the state in the name: running then
