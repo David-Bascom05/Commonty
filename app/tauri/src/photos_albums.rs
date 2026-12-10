@@ -424,6 +424,7 @@ impl Device {
 
     /// A shared album's original, as its adder took it (a video this window
     /// cannot play, saved where the person picks): its name and bytes.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String> {
         self.photos_unlocked()?;
         let ns = parse(album)?;
@@ -441,6 +442,7 @@ impl Device {
 }
 
 // a saved original's extension, from its first bytes
+#[cfg(not(target_os = "android"))]
 fn extension(b: &[u8]) -> &'static str {
     use commonty_photos_core::kept::{sniff, Kind};
     match sniff(b) {

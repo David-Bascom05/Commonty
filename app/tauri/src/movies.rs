@@ -609,6 +609,7 @@ impl Device {
 
     /// Files and folders the person picked, read for the Import screen:
     /// parsed and grouped here; the window sees names, never paths.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String> {
         self.movies_unlocked()?;
         let mut files = Vec::new();
@@ -787,6 +788,7 @@ impl Device {
 
 // files under a picked path, at most a few folders deep, with the folders
 // between the picked path's parent and each file
+#[cfg(not(target_os = "android"))]
 fn walk(base: &std::path::Path, p: &std::path::Path, depth: usize, files: &mut Vec<(PathBuf, Incoming)>) {
     if depth > 4 || files.len() > 5000 { return; }
     if p.is_dir() {

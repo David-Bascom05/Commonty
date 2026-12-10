@@ -61,6 +61,7 @@ impl Device {
         }))
     }
 
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn photos_backup_add(&self, folders: Vec<PathBuf>) -> Result<Value, String> {
         self.photos_unlocked()?;
         let mut s = self.backup_state()?;

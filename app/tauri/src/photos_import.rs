@@ -46,6 +46,7 @@ impl Device {
     }
 
     /// Keep what the person picked in the dialog.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value {
         {
             let mut all = draft().lock().unwrap_or_else(|e| e.into_inner());

@@ -222,7 +222,12 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    window.__photos = { first: -1, drawMax: 0, blank: 0 };
+    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0 };
+    // the longest the page went without a frame before the first paint: the
+    // window busy elsewhere, as against pictures slow to come
+    let frame = began;
+    const watch = (t) => { window.__photos.gap = Math.max(window.__photos.gap, t - frame); frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
+    requestAnimationFrame(watch);
     let lastTop = 0, lastT = performance.now(), speed = 0;
 
     function build() {
@@ -262,12 +267,14 @@ export const photos = {
           onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
+        if (window.__photos.first < 0) window.__photos.asked++;
         decoded(tileUrl(e.id)).then((img) => {
           if (!img) return;
           // the decoded picture itself, not a copy that would decode again
           img.alt = "";
           b.prepend(img);
-          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); }
+          // drawn: now the rest of what is near, and the screen's pictures and videos ahead
+          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); setTimeout(onScreen, 0); }
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); videoAhead(videoUrl(e.id)); }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
@@ -290,9 +297,11 @@ export const photos = {
       const now = performance.now();
       speed = Math.abs(top - lastTop) / Math.max(1, now - lastT); // px per ms
       lastTop = top; lastT = now;
-      // what is drawn: the screen and a screen either side; what is decoded
-      // ahead: more the faster it moves, in its direction
-      const from = find(Math.max(0, top - h)), to = find(top + 2 * h);
+      // what is drawn: the screen and a screen either side, the screen alone
+      // until it has drawn; what is decoded ahead: more the faster it
+      // moves, in its direction
+      const side = window.__photos.first < 0 ? 0 : h;
+      const from = find(Math.max(0, top - side)), to = find(top + h + side);
       for (const [i, r] of rows) if (i < from || i > to) { r.remove(); rows.delete(i); }
       for (let i = from; i <= to; i++) {
         if (rows.has(i)) continue;
@@ -335,7 +344,10 @@ export const photos = {
         then(list.map((x) => x.id), list.filter((x) => x.video).map((x) => x.id));
       });
     }
-    const onScreen = () => near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
+    const onScreen = () => {
+      if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
+      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
+    };
     scroller.addEventListener("scroll", () => {
       requestAnimationFrame(draw);
       if (performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
@@ -351,6 +363,7 @@ export const photos = {
       if (o.first) months.set(`${view}/${o.first.month}`, Promise.resolve(o.first.entries));
       return o.summary;
     }).then((s) => {
+      window.__photos.opened = performance.now() - began;
       summary = s;
       const total = s.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
@@ -358,7 +371,6 @@ export const photos = {
       ro.observe(scroller);
       build();
       if (p.at) scroller.scrollTop = p.at;
-      setTimeout(onScreen, 0);
     }, fail);
     photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
