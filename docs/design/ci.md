@@ -155,8 +155,12 @@ Walls hit so far:
       leaves running) or Sysprep
       (the image keeps the box's activation). A stage runs only from a
       disk whose manifest carries the build's own key's MAC, from a copy
-      only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA
-      away again, and the last removes the stage task, its key and the
+      only SYSTEM reaches (`windows/stage.ps1`). The stage's CA goes into
+      the machine's store and into the programs' own (Node's, Python's,
+      pip's and OpenSSL's by variable; each tool-cache JDK's `cacerts`;
+      MSYS2's, which pacman checks), and each stage takes it away again,
+      checked. Stage disks are 256 GiB, as GitHub's runners' are (C: grows
+      to fit). The last stage removes the stage task, its key and the
       install user, checked inside and then from outside (`check.sh`).
   - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
     hardware, and Linux on Apple chips (the XNU route) is ARM only.
