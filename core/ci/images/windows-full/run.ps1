@@ -48,7 +48,7 @@ function Finish([int]$code) {
 function Trust-Off {
     $ErrorActionPreference = 'Continue'
     Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' } | Remove-Item -ErrorAction SilentlyContinue
-    foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
+    foreach ($name in $caVariables + 'JAVA_TOOL_OPTIONS') { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
     if ($script:dns) { Stop-Process -Id $script:dns.Id -Force -ErrorAction SilentlyContinue }
     Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     Clear-DnsClientCache
@@ -56,7 +56,7 @@ function Trust-Off {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     $left = @()
     if (Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' }) { $left += 'the CA' }
-    foreach ($name in $caVariables) { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
+    foreach ($name in $caVariables + 'JAVA_TOOL_OPTIONS') { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
     if (Test-Path $work) { $left += $work }
     if (Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue) { $left += 'a script task' }
     $left -join ', '
@@ -82,6 +82,8 @@ Import-Certificate -FilePath "$P\ca.crt" -CertStoreLocation Cert:\LocalMachine\R
 # pip, OpenSSL's): every connection of the stage is the replay server's, so
 # its CA alone
 foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, "$work\ca.crt", 'Machine') }
+# Java's: the machine's own store, where the CA is (sdkmanager, Gradle, Maven)
+[Environment]::SetEnvironmentVariable('JAVA_TOOL_OPTIONS', '-Djavax.net.ssl.trustStoreType=Windows-ROOT', 'Machine')
 Copy-Item "$P\ca.crt" "$work\ca.crt"
 
 # Packer's install user: an administrator; a new password each stage, kept
@@ -114,7 +116,7 @@ function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int
     @"
 `$ProgressPreference = 'SilentlyContinue'
 $envs
-`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'
+`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'; `$env:JAVA_TOOL_OPTIONS = '-Djavax.net.ssl.trustStoreType=Windows-ROOT'
 try {
 $body
 `$c = `$LASTEXITCODE; if (`$null -eq `$c) { `$c = 0 }
