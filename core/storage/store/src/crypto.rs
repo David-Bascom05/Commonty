@@ -151,6 +151,24 @@ pub fn open_chunk(
     Ok(())
 }
 
+// The same for a reader who is not the owner (an album pointing at the
+// owner's copy): it holds no naming key, so the chunk is held to the plain
+// BLAKE3 hash of its plaintext that the signed entry it came by names.
+pub fn open_chunk_hashed(
+    key: &Key,
+    id: &Hash,
+    hash: &Hash,
+    sealed: &mut [u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
+    open_chunk_unchecked(key, id, sealed, out)?;
+    if blake3::hash(out).as_bytes() != hash {
+        out.fill(0);
+        return Err(Error::Tampered("chunk does not match its hash"));
+    }
+    Ok(())
+}
+
 fn open_chunk_unchecked(
     key: &Key,
     id: &Hash,

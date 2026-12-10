@@ -85,7 +85,7 @@ pub struct SyncReport {
     pub published: usize,
     pub flush: Option<String>,
     // the account was taken back with the recovery key: records were signed
-    // again and everything is being rewritten under the new generation
+    // again (nothing is re-encrypted)
     pub resynced: bool,
 }
 
@@ -372,8 +372,22 @@ fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
     }
 }
 
+// One chunk of a shared file: its name, length, own key, the plain BLAKE3
+// hash a reader without the naming key holds it to (crypto::open_chunk_hashed),
+// and where its sealed bytes sit in which stripe.
+#[derive(Clone, Debug)]
+pub struct SharedChunk {
+    pub id: Hash,
+    pub len: u64,
+    pub key: Key,
+    pub hash: Hash,
+    pub offset: u64,
+    pub sealed: u32,
+    pub stripe: Stripe,
+}
+
 // What a revoke did: the device cut off, the generation new writes use, the
-// records signed anew and the bundles rewritten under the new generation.
+// records signed anew; nothing re-encrypted.
 #[derive(Clone, Debug, Default)]
 pub struct RevokeReport {
     pub device: u64,
@@ -1061,7 +1075,7 @@ impl Client {
             atomic_write(&self.dir, "resync", b"take-back", None)?;
         }
         // a hand-over this device had not seen: records the old root signed
-        // count no more, so they are signed again (and bundles rewritten below)
+        // count no more, so they are signed again
         if !before.links.is_empty() && self.account.pinned() > before.pinned() {
             self.resync = true;
             atomic_write(&self.dir, "resync", b"hand-over", None)?;
@@ -1215,7 +1229,7 @@ impl Client {
     // generation sealed to the other devices and the recovery key alone, so
     // boxes refuse it from the moment they take the link and what is written
     // next uses keys it never had. Records it signed are signed again here,
-    // and every bundle is rewritten under the new generation (reencrypt).
+    // and nothing is re-encrypted (storage.md, Key hierarchy, Revoking).
     // The recovery key typed once: a link it signs, changing nothing, so the
     // devices may make DEVICE_RUN changes again (account.rs, room)
     pub fn renew_with_root(&mut self, root: &Keys) -> Result<(), Error> {
@@ -1311,7 +1325,9 @@ impl Client {
         }
         let resigned = self.resign_records();
         self.save()?;
-        let rewritten = self.reencrypt()?;
+        // nothing re-encrypted (storage.md, Key hierarchy, Revoking): what
+        // was written before stays under its generation
+        let rewritten = 0;
         Ok(RevokeReport {
             pending: self.account_pending(),
             device: d,
@@ -1326,8 +1342,7 @@ impl Client {
     // never a root here. A hand-over link both sign, at a new generation sealed
     // to every device and the new recovery half alone, pushed to the boxes and
     // the Worker; refused, changing nothing, if no box takes it. Then, as for a
-    // revoke, records are signed again and every bundle rewritten under the new
-    // generation; `resync` marks it until done, so a crash resumes it at the
+    // revoke, records are signed again and nothing is re-encrypted; `resync` marks it until done, so a crash resumes it at the
     // next sync (`later` leaves it to that sync).
     // Whether a hand-over from here can be made now: the boxes' chain read,
     // `old` its root in force, this device in it and vouched for (or nothing
@@ -1439,7 +1454,7 @@ impl Client {
         }
         let resigned = self.resign_records();
         self.save()?;
-        let rewritten = self.reencrypt()?;
+        let rewritten = 0;
         fs::remove_file(self.dir.join("resync"))?;
         self.resync = false;
         Ok(HandOverReport {
@@ -1553,8 +1568,7 @@ impl Client {
     // branch made (no two keys share a number), sealed to the devices kept and
     // the recovery key alone; then more root links until it is longer than
     // every branch, so boxes take it over theirs (core::account::may_replace).
-    // Records are signed again and every bundle rewritten under the new
-    // generation; boxes that did not take it are reported and pushed again at
+    // Records are signed again and nothing is re-encrypted; boxes that did not take it are reported and pushed again at
     // every sync.
     pub fn take_back(&mut self, root: &Keys, plan: &TakeBackPlan) -> Result<TakeBack, Error> {
         if root.owner() != self.account.root() {
@@ -1606,7 +1620,6 @@ impl Client {
         }
         self.resign_records();
         self.save()?;
-        self.reencrypt()?;
         Ok(TakeBack {
             forks: plan.forks,
             removed: plan.removed.iter().map(|d| d.id).collect(),
@@ -1642,9 +1655,10 @@ impl Client {
         n
     }
 
-    // The bundles sealed under an older generation, rewritten one at a time
-    // (core::account::next_rewrite) under the current one: their live chunks
-    // opened, sealed anew into the open bundle and uploaded, and only then
+    // Optional, never part of a revoke (storage.md, Key hierarchy, Revoking):
+    // the bundles sealed under an older generation, rewritten one at a time
+    // (core::account::next_rewrite): their live chunks opened, sealed anew
+    // under fresh keys into the open bundle and uploaded, and only then
     // the old bundles marked for cleanup, which deletes them once every
     // device has seen the mark. Old pieces stay until the new ones are on the
     // boxes, as for repacking. Returns how many bundles were rewritten.
@@ -1672,7 +1686,7 @@ impl Client {
             let (_, here) = self.fate_of(&b, &live);
             self.pin(&here);
             for id in &here {
-                self.move_chunk(id)?;
+                self.move_chunk(id, true)?;
                 moved.push(*id);
             }
             done.push(b.id);
@@ -2481,7 +2495,7 @@ impl Client {
         self.pin(&ids);
         let prepared = {
             let known = |id: &Hash| self.has_chunk(id);
-            pipeline::prepare(&self.ring.current().1.data, data, &cuts, &ids, &known)?
+            pipeline::prepare(data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
         let v = self.commit(&path, refs, data.len() as u64, false);
@@ -2515,7 +2529,7 @@ impl Client {
             pinned.extend_from_slice(&ids);
             let prepared = {
                 let known = |id: &Hash| self.has_chunk(id);
-                pipeline::prepare(&self.ring.current().1.data, data, &cuts, &ids, &known)?
+                pipeline::prepare(data, &cuts, &ids, &known)?
             };
             refs.extend(self.append_chunks(prepared)?);
             size += filled as u64;
@@ -2631,6 +2645,7 @@ impl Client {
                     offset: rec.len,
                     sealed: sealed.len() as u32,
                     plain: p.len as u32,
+                    key: p.key,
                 },
             );
             rec.len += sealed.len() as u64;
@@ -2883,7 +2898,11 @@ impl Client {
             .get(&loc.bundle)
             .ok_or_else(|| Error::NotUploaded(hex(&loc.bundle)[..12].to_string()))?
             .gen;
-        let key = &self.ring.gen(gen)?.data;
+        // its own key, or for a chunk from before chunk keys its generation's
+        let key = match &loc.key {
+            Some(k) => k,
+            None => &self.ring.gen(gen)?.data,
+        };
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
@@ -2895,6 +2914,45 @@ impl Client {
         }
         let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out)
+    }
+
+    // A file's chunks as someone it is shared with reads them (an album
+    // pointing at the owner's copy, storage.md, Key hierarchy): each chunk's
+    // own key and where its sealed bytes are. A chunk from before chunk keys
+    // is first moved into a bundle under a key of its own and uploaded, so no
+    // generation key is ever handed out.
+    pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
+        let v = self.resolve(name)?.clone();
+        let refs = self.manifest(&v)?.to_vec();
+        let legacy: Vec<Hash> = refs
+            .iter()
+            .filter(|r| self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()))
+            .map(|r| r.id)
+            .collect();
+        if !legacy.is_empty() {
+            self.pin(&legacy);
+            for id in &legacy {
+                self.move_chunk(id, true)?;
+            }
+            for b in self.cat.bundles.values_mut() {
+                if b.state == BundleState::Open && b.len > 0 {
+                    b.state = BundleState::Sealed;
+                }
+            }
+            self.flush()?;
+            self.unpin(&legacy);
+            self.save()?;
+        }
+        refs.iter()
+            .map(|r| {
+                let loc = self.cat.chunks.get(&r.id).ok_or(Error::Corrupt("chunk"))?;
+                let key = loc.key.ok_or(Error::Corrupt("a chunk without a key of its own"))?;
+                let bundle = self.cat.bundles.get(&loc.bundle).ok_or(Error::Corrupt("bundle"))?;
+                let stripe = bundle.stripe.clone().ok_or_else(|| Error::NotUploaded(hex(&loc.bundle)[..12].to_string()))?;
+                let hash = *blake3::hash(&self.read_chunk(r)?).as_bytes();
+                Ok(SharedChunk { id: r.id, len: r.len, key, hash, offset: loc.offset, sealed: loc.sealed, stripe })
+            })
+            .collect()
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
@@ -3861,9 +3919,8 @@ impl Client {
         let mut report = SyncReport::default();
         self.refresh_account()?;
         if self.resync || self.dir.join("resync").exists() {
-            // records signed again by this device, what boxes hold read anew
-            // (a branch's records count no more), and every bundle under an
-            // older generation rewritten below
+            // records signed again by this device, and what boxes hold read
+            // anew (a branch's records count no more); nothing re-encrypted
             self.headers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -3972,14 +4029,8 @@ impl Client {
         self.rebuild_parents();
         self.sign_keeps();
         self.save()?;
-        // bundles still under an older generation (written before a revoke
-        // reached their device) are rewritten under the current one
-        let cur = self.ring.current().0;
-        if self.cat.bundles.values().any(|b| b.gen < cur) {
-            if let Err(e) = self.reencrypt() {
-                report.flush.get_or_insert(e.to_string());
-            }
-        }
+        // bundles under an older generation stay as they are: a revoke
+        // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
         self.publish_health();
@@ -4166,23 +4217,25 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // A chunk moved into the open bundle: its sealed bytes copied as they
-    // are when both bundles are of one generation, else opened and sealed
-    // anew under the current one.
-    fn move_chunk(&mut self, id: &Hash) -> Result<(), Error> {
+    // A chunk moved into the open bundle. One with a key of its own is copied
+    // as it is: its key goes with it, whatever the bundles' generations. One
+    // from before chunk keys moves to the new form here, as cleanup repacks
+    // it anyway (storage.md, Key hierarchy, Moving to it): opened and sealed
+    // under a random key of its own. Nothing is re-encrypted for a revoke.
+    // `fresh`: sealed anew under a new key even so (the optional re-encryption).
+    fn move_chunk(&mut self, id: &Hash, fresh: bool) -> Result<(), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-        let from = self.cat.bundles.get(&loc.bundle).map_or(0, |b| b.gen);
         let bundle = self.open_bundle()?;
-        let (cur, keys) = self.ring.current();
-        let sealed = if from == cur {
-            self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?
-        } else {
-            let key = keys.data;
-            let plain = self.read_chunk(&ChunkRef {
-                id: *id,
-                len: loc.plain as u64,
-            })?;
-            crypto::seal_chunk(&key, id, &plain)?
+        let (sealed, key) = match loc.key {
+            Some(k) if !fresh => (self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?, k),
+            _ => {
+                let plain = self.read_chunk(&ChunkRef {
+                    id: *id,
+                    len: loc.plain as u64,
+                })?;
+                let key: Key = random_bytes()?;
+                (crypto::seal_chunk(&key, id, &plain)?, key)
+            }
         };
         let mut f = OpenOptions::new()
             .create(true)
@@ -4202,6 +4255,7 @@ impl Client {
                 offset: rec.len,
                 sealed: sealed.len() as u32,
                 plain: loc.plain,
+                key: Some(key),
             },
         );
         rec.len += sealed.len() as u64;
@@ -4244,7 +4298,7 @@ impl Client {
                     if self.cat.chunks.get(id).is_none_or(|l| l.bundle != b.id) {
                         continue;
                     }
-                    self.move_chunk(id)?;
+                    self.move_chunk(id, false)?;
                     moved.push(*id);
                 }
                 report.repacked += 1;

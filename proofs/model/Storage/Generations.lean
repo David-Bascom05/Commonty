@@ -6,8 +6,9 @@ Owner key generations: revoke and recovery (storage/store/src/account.rs, keys.r
 Devices hold their own secrets, never the master key. The account's keys come in generations:
 each generation's keys are sealed to the devices that get them and to the recovery key, and each
 generation seals the one before, so newer keys open older data. A revoke moves to a new
-generation sealed only to the devices that remain and to the recovery key; then every current
-bundle is rewritten under it.
+generation sealed only to the devices that remain and to the recovery key. Since 2026-12-09
+nothing is re-encrypted for it (storage.md, Key hierarchy, Revoking): bundles from before stay
+under their generations, and everything written after is under the new one or later.
 
 The model is symbolic (Dolev-Yao): a secret is learned only by holding it, by opening a seal
 addressed to a secret already known, or by opening the previous-generation seal with the newer
@@ -16,8 +17,9 @@ ever had (all up to the revoke's generation `gr`), and everything every box stor
 
 * `revoked_learns_nothing_new`: what the adversary can learn is only what it held: revoked
   devices' secrets and generations up to `gr`; never the recovery key, never a later generation.
-* `revoke_safe`: so after the re-encryption, when every current bundle is sealed under a
-  generation above `gr`, nothing the adversary holds opens any current bundle.
+* `revoke_safe`: nothing the adversary holds opens a bundle sealed under a generation above
+  `gr`: everything written after the revoke (`lazy_revoke_safe`), or, after the optional
+  re-encryption, every current bundle.
 * `honest_seals`: the seals the client writes after a revoke satisfy the hypothesis.
 * `recovery_reaches_all`: the recovery key reaches every generation up to the newest, given the
   newest is sealed to it and each generation seals the one before.
@@ -101,6 +103,16 @@ theorem revoke_safe {revoked : Set ℕ} {gr : ℕ} {held : Set Secret} {pub : Se
   have : bg.2 ≤ gr := revoked_learns_nothing_new hheld hseal hdown hk
   have := rewritten bg hbg
   omega
+
+/-- Lazy revocation: with nothing re-encrypted, every bundle written after the revoke (sealed
+under a generation above `gr`, as every write after it is) opens for nothing the revoked devices
+hold. Bundles from before may open for them, with the pieces a box gives them: the accepted
+residual of storage.md, Key hierarchy, Revoking. -/
+theorem lazy_revoke_safe {revoked : Set ℕ} {gr : ℕ} {held : Set Secret} {pub : Set Blob}
+    (hheld : ∀ s ∈ held, Revoked revoked gr s) (hseal : SealedAfter revoked gr pub)
+    (hdown : PrevDown pub) {b g : ℕ} (after : gr < g) : ¬ Opens held pub b g :=
+  revoke_safe hheld hseal hdown {(b, g)} (fun bg hbg => by rw [Set.mem_singleton_iff.1 hbg]; exact after)
+    (b, g) rfl
 
 /-- A link of the account as the client writes it: a generation, the devices after it, and the
 recipients its generation is sealed to (all devices and the recovery key when the generation

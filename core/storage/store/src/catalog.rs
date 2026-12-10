@@ -16,6 +16,9 @@ pub struct ChunkLoc {
     pub offset: u64,
     pub sealed: u32,
     pub plain: u32,
+    // its own random key (storage.md, Key hierarchy); none for a chunk from
+    // before chunk keys, sealed under its bundle's generation
+    pub key: Option<Hash>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +119,9 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
-const MAGIC: &[u8; 12] = b"CTYCATALOG04";
+const MAGIC: &[u8; 12] = b"CTYCATALOG05";
+// before chunks had keys of their own
+const MAGIC_04: &[u8; 12] = b"CTYCATALOG04";
 // before bundles recorded their generation (all 0)
 const MAGIC_03: &[u8; 12] = b"CTYCATALOG03";
 
@@ -259,9 +264,10 @@ impl Catalog {
 
     pub fn decode(bytes: &[u8]) -> Result<Catalog, Error> {
         let mut r = Reader::new(bytes);
-        let gens = match r.raw(MAGIC.len())? {
-            m if m == MAGIC => true,
-            m if m == MAGIC_03 => false,
+        let (gens, keys) = match r.raw(MAGIC.len())? {
+            m if m == MAGIC => (true, true),
+            m if m == MAGIC_04 => (true, false),
+            m if m == MAGIC_03 => (false, false),
             _ => return Err(Error::Corrupt("not a catalog")),
         };
         let mut c = Catalog {
@@ -317,7 +323,7 @@ impl Catalog {
         let n = r.count(80)?;
         for _ in 0..n {
             let id = r.hash()?;
-            c.chunks.insert(id, get_loc(&mut r)?);
+            c.chunks.insert(id, get_loc(&mut r, keys)?);
         }
         let n = r.count(24)?;
         for _ in 0..n {
@@ -600,14 +606,22 @@ fn put_loc(w: &mut Writer, l: &ChunkLoc) {
     w.u64(l.offset);
     w.u32(l.sealed);
     w.u32(l.plain);
+    match &l.key {
+        None => w.bool(false),
+        Some(k) => {
+            w.bool(true);
+            w.raw(k);
+        }
+    }
 }
 
-fn get_loc(r: &mut Reader) -> Result<ChunkLoc, Error> {
+fn get_loc(r: &mut Reader, keys: bool) -> Result<ChunkLoc, Error> {
     Ok(ChunkLoc {
         bundle: r.hash()?,
         offset: r.u64()?,
         sealed: r.u32()?,
         plain: r.u32()?,
+        key: if keys && r.bool()? { Some(r.hash()?) } else { None },
     })
 }
 
@@ -682,7 +696,9 @@ pub enum Entry {
     Seq(u64),
 }
 
-pub const LOG_MAGIC: &[u8; 8] = b"CTYLOG02";
+pub const LOG_MAGIC: &[u8; 8] = b"CTYLOG03";
+// before chunks had keys of their own
+const LOG_MAGIC_02: &[u8; 8] = b"CTYLOG02";
 // before bundles recorded their generation
 const LOG_MAGIC_01: &[u8; 8] = b"CTYLOG01";
 
@@ -746,7 +762,7 @@ pub fn record_payload(entries: &[Entry]) -> Vec<u8> {
     p.buf
 }
 
-fn get_record(payload: &[u8], gens: bool) -> Result<Vec<Entry>, Error> {
+fn get_record(payload: &[u8], gens: bool, keys: bool) -> Result<Vec<Entry>, Error> {
     let mut r = Reader::new(payload);
     let n = r.count(1)?;
     let mut out = Vec::with_capacity(n);
@@ -767,7 +783,7 @@ fn get_record(payload: &[u8], gens: bool) -> Result<Vec<Entry>, Error> {
             }
             2 => {
                 let id = r.hash()?;
-                Entry::Chunk(id, get_loc(&mut r)?)
+                Entry::Chunk(id, get_loc(&mut r, keys)?)
             }
             3 => Entry::Bundle(Box::new(get_bundle(&mut r, gens)?)),
             4 => Entry::Seq(r.u64()?),
@@ -793,10 +809,12 @@ pub fn read_log_with(
     open: Option<&OpenRecord>,
 ) -> (Vec<Vec<Entry>>, usize) {
     let head = log_header(snapshot);
-    let gens = if bytes.starts_with(&head) {
-        true
+    let (gens, keys) = if bytes.starts_with(&head) {
+        (true, true)
+    } else if bytes.starts_with(&header_with(LOG_MAGIC_02, snapshot)) {
+        (true, false)
     } else if bytes.starts_with(&header_with(LOG_MAGIC_01, snapshot)) {
-        false
+        (false, false)
     } else {
         return (vec![], 0);
     };
@@ -828,7 +846,7 @@ pub fn read_log_with(
             },
             None => payload,
         };
-        match get_record(payload, gens) {
+        match get_record(payload, gens, keys) {
             Ok(r) => out.push(r),
             Err(_) => break,
         }
