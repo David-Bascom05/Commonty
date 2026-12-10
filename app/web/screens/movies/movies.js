@@ -243,7 +243,7 @@ function downloadButton(show, videos, season) {
   const state = () => videos.every((v) => held()[v.id] === true) ? "done" : videos.some((v) => v.id in held()) ? "going" : "none";
   const label = (st) => st === "done" ? "Downloaded" : st === "going" ? "Downloading…" : show ? `Download season ${season}` : "Download";
   const b = el("button", { type: "button", className: "mv-btn quiet", text: label(state()) });
-  b.setAttribute("aria-pressed", String(state() === "done"));
+  b.ariaPressed = String(state() === "done");
   b.onclick = async () => {
     const st = state();
     if (lib && !lib.downloads) lib.downloads = { videos: {} };
@@ -252,7 +252,7 @@ function downloadButton(show, videos, season) {
       else if (!(v.id in held())) { lib.downloads.videos[v.id] = false; ask({ do: "download", video: v.id }).catch(fail); }
     }
     b.textContent = label(state());
-    b.setAttribute("aria-pressed", String(state() === "done"));
+    b.ariaPressed = String(state() === "done");
     if (state() === "going") follow();
   };
   // what is still coming, asked now and then while the button is here
@@ -263,7 +263,7 @@ function downloadButton(show, videos, season) {
       if (!r || !lib?.downloads) break;
       for (const d of r.videos) lib.downloads.videos[d.video] = d.done;
       b.textContent = label(state());
-      b.setAttribute("aria-pressed", String(state() === "done"));
+      b.ariaPressed = String(state() === "done");
     }
   };
   if (state() === "going") follow();
@@ -352,7 +352,7 @@ function play(t, v, resume, convert = false, burn = null) {
     if (c.burn !== undefined && c.burn !== burn) { const at = video.currentTime || from; if (remember) keepSubs(c.lang); stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true, c.burn); return; }
     if (c.burn === undefined && burn !== null) { const at = video.currentTime || from; if (remember) keepSubs(c.lang ?? ""); stopPlaying(); play(t, { ...v, place: { started: at > 0, at } }, at > 0, false); return; }
     chosen = i;
-    subsBtn.setAttribute("aria-pressed", String(i > 0));
+    subsBtn.ariaPressed = String(i > 0);
     sizeBtn.hidden = i === 0;
     if (track) { track.remove(); URL.revokeObjectURL(track.src); track = null; }
     if (remember) keepSubs(c.lang ?? "");
