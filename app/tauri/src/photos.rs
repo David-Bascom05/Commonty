@@ -85,25 +85,31 @@ pub(crate) fn used_here(device: &Device) -> bool { device.dir.join("photos").joi
 
 fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
+    // one opening at a time, so one key is made and one library opened
+    static OPENING: Mutex<()> = Mutex::new(());
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
     let dir = device.dir.join("photos");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // this device's cache key, sealed to its device key; the account's
     // fingerprint key, the same on every device of the account
-    let (key, fp_key) = device.with_client(|c| {
-        let device_key = c.device_key();
-        let sealed = dir.join("key.sealed");
-        let key: [u8; 32] = match std::fs::read(&sealed) {
-            Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged photos key")?,
-            Err(_) => {
-                let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-                let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
-                k
-            }
-        };
+    // the client only for the device key and the fingerprint key: the file
+    // and the unsealing (a TPM's, on some devices) wait outside the device's
+    // state, which the status reads (2026-12-10: 237 ms behind an unlock)
+    let (device_key, fp_key) = device.with_client(|c| {
         let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-        Ok((key, commonty_photos_core::fingerprint::key(&gen0.data)))
+        Ok((c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data)))
     })?;
+    let sealed = dir.join("key.sealed");
+    let key: [u8; 32] = match std::fs::read(&sealed) {
+        Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged photos key")?,
+        Err(_) => {
+            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
+            k
+        }
+    };
     let p = Arc::new(RwLock::new(Photos::open(&dir.join("cache"), key, fp_key)?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);
