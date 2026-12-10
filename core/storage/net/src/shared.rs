@@ -22,7 +22,8 @@ pub enum FeedDecision { Answer(bool), Ask }
 // What the feed does with a namespace's kept word `kept` (its reader, whether
 // deleted, when asked) and when it last asked the Worker itself: answer from
 // the kept word while it is fresh (GATE_FOR) and names the claimed key the
-// same way a follow would; otherwise ask, but never twice within GATE_FOR
+// same way a follow would; otherwise ask, but never twice within GATE_FOR;
+// an old word a failed ask left behind counts as a no
 pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last_ask: Option<u64>, now: u64, claimed: &Key, at_follow: bool) -> FeedDecision {
     let recent_ask = last_ask.is_some_and(|t| now >= t && now - t < GATE_FOR);
     match kept {
