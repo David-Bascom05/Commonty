@@ -6195,6 +6195,11 @@ rec {
             name = "getrandom";
             packageId = "getrandom 0.3.4";
           }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
         ];
 
       };
