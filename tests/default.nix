@@ -491,6 +491,8 @@ in
   compute = pkgs.callPackage ../core/compute/package.nix { runTests = true; };
   # iroh between real sockets: direct, through a box relay, strangers refused
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
+  # the live change feed: signals, following, between boxes, wakes, revocation
+  feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
   control-worker = pkgs.callPackage ../core/control/worker.nix { };
   # every installed box's system evaluates, its assertions holding (nothing built)

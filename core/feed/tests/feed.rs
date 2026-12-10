@@ -1,0 +1,395 @@
+// The feed end to end on the in-process transport, and once over iroh on
+// this machine (docs/design/feed.md, What it must show)
+
+use commonty_feed::follow::Space;
+use commonty_feed::wake::{Batcher, Counted};
+use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub, Topic, ALPN};
+use commonty_transport::mem::Hub as Switch;
+use commonty_transport::{Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
+use ed25519_dalek::{Signer, SigningKey};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+type Key = [u8; 32];
+
+#[derive(Default)]
+struct Rules {
+    // (device, prefix) pairs that may read
+    reads: Mutex<HashSet<(Key, String)>>,
+    // a shared space's current reader key
+    readers: Mutex<Vec<(String, Key)>>,
+}
+
+impl Gate for Rules {
+    fn may_read(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        if prefix.starts_with("s/") {
+            return reader.is_some_and(|r| self.readers.lock().unwrap().iter().any(|(p, k)| p == prefix && k == r));
+        }
+        self.reads.lock().unwrap().contains(&(*device, prefix.to_string()))
+    }
+    fn serves(&self, _: &str) -> bool {
+        true
+    }
+}
+
+impl Rules {
+    fn allow(&self, d: &SigningKey, prefix: &str) {
+        self.reads.lock().unwrap().insert((d.verifying_key().to_bytes(), prefix.to_string()));
+    }
+    fn revoke(&self, d: &SigningKey) {
+        let k = d.verifying_key().to_bytes();
+        self.reads.lock().unwrap().retain(|(dk, _)| *dk != k);
+    }
+}
+
+fn space(owner: u8) -> String {
+    format!("o/{}/", hex::encode([owner; 32]))
+}
+
+fn key(b: u8) -> SigningKey {
+    SigningKey::from_bytes(&[b; 32])
+}
+
+fn nk(k: &SigningKey) -> NodeKey {
+    NodeKey(k.verifying_key().to_bytes())
+}
+
+struct World {
+    switch: Arc<Switch>,
+    rules: Arc<Rules>,
+    roster: Arc<Roster>,
+}
+
+struct BoxNode {
+    key: SigningKey,
+    hub: Arc<Hub>,
+    transport: Arc<dyn Transport>,
+    wakes: Arc<Counted>,
+}
+
+impl World {
+    fn new() -> World {
+        World { switch: Switch::new(), rules: Arc::new(Rules::default()), roster: Roster::new() }
+    }
+
+    fn device(&self, d: &SigningKey) -> Arc<dyn Transport> {
+        self.roster.set(nk(d), Peer { kind: Kind::Device, name: "phone".into(), owner: String::new() });
+        self.switch.node(nk(d), self.roster.clone(), vec![])
+    }
+
+    fn boxed(&self, b: &SigningKey, all: Vec<NodeAddr>) -> BoxNode {
+        self.roster.set(nk(b), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
+        let t: Arc<dyn Transport> = self.switch.node(nk(b), self.roster.clone(), vec![ALPN.to_vec()]);
+        let wakes = Arc::new(Counted::default());
+        let batcher = Batcher::new(wakes.clone());
+        tokio::spawn(batcher.clone().run());
+        let hub = Hub::new(nk(b), self.rules.clone(), Some(batcher), None);
+        let (h, t2) = (hub.clone(), t.clone());
+        tokio::spawn(async move {
+            while let Some(c) = t2.accept().await {
+                tokio::spawn(h.clone().handle(c));
+            }
+        });
+        let all = Arc::new(all);
+        tokio::spawn(hub.clone().keep_links(t.clone(), Arc::new(move || all.as_ref().clone())));
+        tokio::spawn(hub.clone().sweep());
+        BoxNode { key: b.clone(), hub, transport: t, wakes }
+    }
+}
+
+fn follow(
+    t: Arc<dyn Transport>,
+    d: &SigningKey,
+    boxes: &[&BoxNode],
+    spaces: Vec<Space>,
+    push: &[u8],
+) -> (Follower, mpsc::UnboundedReceiver<(Instant, Event)>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let dk = d.clone();
+    let cfg = FollowerConfig {
+        me: d.verifying_key().to_bytes(),
+        seal: crypto_box::SecretKey::from_bytes(d.to_bytes()).public_key().to_bytes(),
+        push: push.to_vec(),
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let addrs = boxes.iter().map(|b| NodeAddr::new(nk(&b.key))).collect();
+    let f = Follower::start(&tokio::runtime::Handle::current(), t, addrs, spaces, cfg, Arc::new(move |e| {
+        let _ = tx.send((Instant::now(), e));
+    }));
+    (f, rx)
+}
+
+fn own(prefix: &str) -> Vec<Space> {
+    vec![Space { prefix: prefix.into(), reader: None }]
+}
+
+async fn next_change(rx: &mut mpsc::UnboundedReceiver<(Instant, Event)>, within: Duration) -> Option<(Instant, Event)> {
+    let until = Instant::now() + within;
+    loop {
+        let left = until.checked_duration_since(Instant::now())?;
+        match tokio::time::timeout(left, rx.recv()).await {
+            Ok(Some((t, e @ (Event::Changed { .. } | Event::Gap { .. })))) => return Some((t, e)),
+            Ok(Some(_)) => continue,
+            _ => return None,
+        }
+    }
+}
+
+async fn connected(f: &Follower) {
+    for _ in 0..200 {
+        if f.connected().is_some() {
+            // the box has taken the follow once its answer is in
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never connected");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_reaches_a_follower_at_once_and_only_one_that_follows() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let (alice, bob) = (key(10), key(11));
+    let (mine, theirs) = (space(1), space(2));
+    w.rules.allow(&alice, &mine);
+    w.rules.allow(&bob, &theirs);
+    let (fa, mut ra) = follow(w.device(&alice), &alice, &[&b], own(&mine), b"");
+    let (fb, mut rb) = follow(w.device(&bob), &bob, &[&b], own(&theirs), b"");
+    connected(&fa).await;
+    connected(&fb).await;
+    let t0 = Instant::now();
+    assert!(b.hub.stored(&format!("{mine}index/laptop.7"), b"x"));
+    let (t, e) = next_change(&mut ra, Duration::from_secs(1)).await.expect("the follower heard");
+    assert_eq!(e, Event::Changed { prefix: mine.clone(), topic: Topic::Files });
+    assert!(t - t0 < Duration::from_millis(200), "{:?}", t - t0);
+    assert!(next_change(&mut rb, Duration::from_millis(300)).await.is_none(), "bob follows another space");
+    // pieces make no signal
+    assert!(!b.hub.stored(&format!("{mine}pieces/ab/x.2-1.0"), b"x"));
+    assert!(next_change(&mut ra, Duration::from_millis(200)).await.is_none());
+    // nothing reached any Worker
+    assert_eq!(b.wakes.requests(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_space_the_device_may_not_read_is_refused() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let eve = key(12);
+    let theirs = space(2);
+    let (fe, mut re) = follow(w.device(&eve), &eve, &[&b], own(&theirs), b"");
+    let mut refused = false;
+    for _ in 0..50 {
+        if let Ok(Some((_, Event::Refused { prefix }))) = tokio::time::timeout(Duration::from_millis(100), re.recv()).await {
+            assert_eq!(prefix, theirs);
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused);
+    b.hub.stored(&format!("{theirs}mail/1"), b"x");
+    assert!(next_change(&mut re, Duration::from_millis(300)).await.is_none());
+    drop(fe);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoked_device_hears_nothing_more_and_is_not_woken() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let alice = key(10);
+    let mine = space(1);
+    w.rules.allow(&alice, &mine);
+    let (fa, mut ra) = follow(w.device(&alice), &alice, &[&b], own(&mine), b"push-handle");
+    connected(&fa).await;
+    b.hub.stored(&format!("{mine}index/a.1"), b"1");
+    assert!(next_change(&mut ra, Duration::from_secs(1)).await.is_some());
+    w.rules.revoke(&alice);
+    // the very next change is not sent, without waiting for a sweep
+    b.hub.stored(&format!("{mine}index/a.2"), b"2");
+    assert!(next_change(&mut ra, Duration::from_millis(500)).await.is_none());
+    // and it is closed; once away it is not parked, and never woken
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(b.hub.followers(), 0);
+    b.hub.stored(&format!("{mine}index/a.3"), b"3");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(b.hub.parked().is_empty());
+    assert_eq!(b.wakes.requests(), 0);
+    drop(fa);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_away_is_woken_once_and_not_after_revocation() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let phone = key(13);
+    let mine = space(1);
+    w.rules.allow(&phone, &mine);
+    let (f, _r) = follow(w.device(&phone), &phone, &[&b], own(&mine), b"push-handle");
+    connected(&f).await;
+    // the app closed: the connection goes, the phone is parked here
+    drop(f);
+    for _ in 0..100 {
+        if !b.hub.parked().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(b.hub.parked(), vec![phone.verifying_key().to_bytes()]);
+    b.hub.stored(&format!("{mine}mail/1"), b"1");
+    b.hub.stored(&format!("{mine}mail/2"), b"2");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let items: Vec<_> = b.wakes.batches.lock().unwrap().iter().flatten().cloned().collect();
+    assert_eq!(items.len(), 1, "one wake for both, at most one in 30 s");
+    assert_eq!(items[0].push, b"push-handle");
+    // only the phone opens what the Worker carries
+    let opened = commonty_feed::open_signal(&phone.to_bytes(), &items[0].sealed).unwrap();
+    assert_eq!(opened.0, commonty_feed::SpaceId::of(&mine));
+    assert_eq!(opened.2, Topic::Mail);
+    // revoked: its parked entry and handle go at the next sweep
+    w.rules.revoke(&phone);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(b.hub.parked().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_on_another_box_reaches_followers_here_once() {
+    let w = World::new();
+    let (kx, kz) = (key(1), key(2));
+    let addrs = vec![NodeAddr::new(nk(&kx)), NodeAddr::new(nk(&kz))];
+    let x = w.boxed(&kx, addrs.clone());
+    let z = w.boxed(&kz, addrs);
+    let alice = key(10);
+    let mine = space(1);
+    w.rules.allow(&alice, &mine);
+    let (f, mut r) = follow(w.device(&alice), &alice, &[&z], own(&mine), b"");
+    connected(&f).await;
+    // z links to x and says what it is interested in
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let t0 = Instant::now();
+    // the same change written to both boxes is one signal
+    let name = format!("{mine}index/laptop.9");
+    x.hub.stored(&name, b"same");
+    z.hub.stored(&name, b"same");
+    let (t, e) = next_change(&mut r, Duration::from_secs(1)).await.expect("heard across boxes");
+    assert!(matches!(e, Event::Changed { topic: Topic::Files, .. }));
+    assert!(t - t0 < Duration::from_millis(500));
+    assert!(next_change(&mut r, Duration::from_millis(300)).await.is_none(), "one signal for one change");
+    // a change only on x
+    x.hub.stored(&format!("{mine}git/repo/tip"), b"t");
+    let (_, e) = next_change(&mut r, Duration::from_secs(1)).await.expect("heard across boxes");
+    assert_eq!(e, Event::Changed { prefix: mine.clone(), topic: Topic::Git });
+    assert_eq!(x.wakes.requests() + z.wakes.requests(), 0, "no Worker while boxes reach each other");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follower_moves_to_the_next_box_and_looks_once() {
+    let w = World::new();
+    let (k1, k2) = (key(1), key(2));
+    let b1 = w.boxed(&k1, vec![]);
+    let b2 = w.boxed(&k2, vec![]);
+    let alice = key(10);
+    let mine = space(1);
+    w.rules.allow(&alice, &mine);
+    let (f, mut r) = follow(w.device(&alice), &alice, &[&b1, &b2], own(&mine), b"");
+    connected(&f).await;
+    assert_eq!(f.connected(), Some(nk(&k1)));
+    b1.hub.stored(&format!("{mine}index/a.1"), b"1");
+    assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
+    // the first box goes away
+    b1.transport.close().await;
+    let (_, e) = next_change(&mut r, Duration::from_secs(5)).await.expect("followed on the second");
+    assert_eq!(e, Event::Gap { prefix: mine.clone() }, "what changed meanwhile is not known");
+    assert_eq!(f.connected(), Some(nk(&k2)));
+    b2.hub.stored(&format!("{mine}index/a.2"), b"2");
+    assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_space_needs_its_current_reader_key() {
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let (alice, reader, old) = (key(10), key(30), key(31));
+    let album = "s/rec/photos/album1/".to_string();
+    w.rules.readers.lock().unwrap().push((album.clone(), reader.verifying_key().to_bytes()));
+    let (tx, mut r) = mpsc::unbounded_channel();
+    let dk = alice.clone();
+    let rk = reader.clone();
+    let cfg = FollowerConfig {
+        me: alice.verifying_key().to_bytes(),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(move |_, m| Some(rk.sign(m).to_bytes())),
+    };
+    let f = Follower::start(
+        &tokio::runtime::Handle::current(),
+        w.device(&alice),
+        vec![NodeAddr::new(nk(&b.key))],
+        vec![Space { prefix: album.clone(), reader: Some(reader.verifying_key().to_bytes()) }],
+        cfg,
+        Arc::new(move |e| {
+            let _ = tx.send((Instant::now(), e));
+        }),
+    );
+    connected(&f).await;
+    b.hub.stored(&format!("{album}head"), b"h");
+    assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
+    // a member taken out: a new reader key the device does not hold
+    *w.rules.readers.lock().unwrap() = vec![(album.clone(), old.verifying_key().to_bytes())];
+    b.hub.stored(&format!("{album}head"), b"h2");
+    assert!(next_change(&mut r, Duration::from_millis(400)).await.is_none());
+}
+
+// Over iroh on this machine: a change reaches the other device's follower
+// well under the 1 s the LAN target allows
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn over_iroh_a_signal_takes_milliseconds() {
+    use commonty_transport::iroh::{Config, IrohTransport};
+    let (kb, alice) = (key(1), key(10));
+    let roster = Roster::new();
+    roster.set(nk(&kb), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
+    roster.set(nk(&alice), Peer { kind: Kind::Device, name: "phone".into(), owner: String::new() });
+    let mut c = Config::new(kb.to_bytes(), roster.clone());
+    c.alpns = vec![ALPN.to_vec()];
+    c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+    let tb = IrohTransport::bind(c).await.unwrap();
+    let mut c = Config::new(alice.to_bytes(), roster.clone());
+    c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+    let ta = IrohTransport::bind(c).await.unwrap();
+    let rules = Arc::new(Rules::default());
+    let mine = space(1);
+    rules.allow(&alice, &mine);
+    let hub = Hub::new(nk(&kb), rules, None, None);
+    let (h, t2) = (hub.clone(), tb.clone());
+    tokio::spawn(async move {
+        while let Some(c) = t2.accept().await {
+            tokio::spawn(h.clone().handle(c));
+        }
+    });
+    let (tx, mut r) = mpsc::unbounded_channel();
+    let dk = alice.clone();
+    let cfg = FollowerConfig {
+        me: alice.verifying_key().to_bytes(),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let f = Follower::start(&tokio::runtime::Handle::current(), ta, vec![tb.addr()], own(&mine), cfg, Arc::new(move |e| {
+        let _ = tx.send((Instant::now(), e));
+    }));
+    connected(&f).await;
+    let mut worst = Duration::ZERO;
+    for i in 0..20 {
+        let t0 = Instant::now();
+        hub.stored(&format!("{mine}index/laptop.{i}"), b"x");
+        let (t, _) = next_change(&mut r, Duration::from_secs(1)).await.expect("heard over iroh");
+        worst = worst.max(t - t0);
+    }
+    eprintln!("worst signal over iroh on loopback: {worst:?}");
+    assert!(worst < Duration::from_millis(250), "{worst:?}");
+}
