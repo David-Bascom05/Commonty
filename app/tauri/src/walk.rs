@@ -950,6 +950,9 @@ fn desktop() -> Vec<Step> {
         s("SharedAlbums", "", "=(window.__note = `shared covers ${Math.round(window.__albums.first)} ms`) && document.querySelector('.ph-album[data-album] .ph-cover img') && window.__albums.first >= 0 && window.__albums.first < 100"),
         s("SharedOpen", "__w.click('.ph-album[data-album]')", "=(window.__note = `album paint ${Math.round(window.__shared.first)} ms`) && document.querySelectorAll('.ph-sq img').length >= 12 && window.__shared.first >= 0 && window.__shared.first < 100"),
         s("SharedPhoto", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.ph-sq'); const tick = () => { if (document.querySelector('.ph-shared-stage img')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=(window.__note = `shared photo ${Math.round(window.__sp)} ms`) && window.__sp >= 0 && window.__sp < 100"),
+        // a shared video plays as the library's do, from the adder's copy by
+        // ranges, under 300 ms (photos.md, Browsing)
+        s("SharedVideo", "(() => { window.__videoStarted = -1; __w.click('.ph-shared-view .ph-next'); })()", "=(window.__note = `shared video starts ${Math.round(window.__videoStarted)} ms ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-shared-stage video')"),
         s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200)", "=document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
         s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
         s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
@@ -1464,8 +1467,9 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     });
     let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
         "canAdd": true, "canManage": true,
-        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600, "media": 0,
-            "duration": 0, "width": 4000, "height": 3000, "by": by })).collect::<Vec<_>>() });
+        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600,
+            // the second a phone's video (WALK_VIDEO), as a shared one plays
+            "media": u8::from(i == 1), "duration": if i == 1 { 12_000 } else { 0 }, "width": 4000, "height": 3000, "by": by })).collect::<Vec<_>>() });
     let ids = || action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
     let members = |w: &SharedWalk| {
         let mut m = vec![
@@ -1496,13 +1500,15 @@ fn shared_album(action: &Value) -> Result<Value, String> {
     }
 }
 
-/// Part of the walk's video ("/walk/m/<id>"), the file WALK_VIDEO names (the
+/// Part of the walk's video ("/walk/m/<id>", or a shared album's), the file WALK_VIDEO names (the
 /// app check makes one with ffmpeg): its opening seconds at once, as from
 /// this device's disk, and anything later after a slow network's delay.
 pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
     static FILE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
-    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") { return Err("no such video".into()); }
+    // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
+    let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
+    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !shared { return Err("no such video".into()); }
     // a video no window can play: bytes that are not one
     if path.ends_with("ffff") {
         let junk = vec![7u8; 64 << 10];

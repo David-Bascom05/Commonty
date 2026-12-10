@@ -35,12 +35,13 @@ const videoUrl = (id) => `${base}m/${id}`;
 // the viewer takes over.
 const HELD_ON_SCREEN = 2;
 let shelf = null;
-function readyVideos(ids) {
+// `ids` are the library's; `url` names a shared album's instead
+function readyVideos(ids, url = videoUrl) {
   if (!base) return;
   if (!shelf?.isConnected) { shelf = el("div", { className: "ph-shelf", ariaHidden: "true" }); document.body.append(shelf); }
   if (!window.MediaSource) return;
   for (const id of ids.slice(0, HELD_ON_SCREEN).reverse()) {
-    holdVideo(videoUrl(id), () => {
+    holdVideo(url(id), () => {
       const source = new MediaSource();
       const video = el("video", { className: "ph-video", playsInline: true, preload: "auto", src: URL.createObjectURL(source), dataset: { id } });
       shelf.append(video);
@@ -371,6 +372,56 @@ function duration(ms) {
 
 // One photo: its screen picture, already decoded when it was opened from
 // the grid; the details beside it; neighbours decoded ahead.
+// A stored video played in `stage` (the viewer's, or a shared album's):
+// the player readied from the grid when there is one, else made now; one
+// this window cannot play says so and offers the original (`download`, the
+// download request's ids). `opened` is when it was asked for: the walk
+// times its start from it. Returns its stop.
+function playIn(stage, url, id, opened, download) {
+  const got = takeVideo(url);
+  const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
+  const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
+  const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id } });
+  v.controls = true;
+  v.ariaLabel = "Video";
+  v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
+  stage.replaceChildren(v);
+  const cannot = (why) => {
+    if (stage.firstChild !== v) return;
+    const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", ...download } }).then((r) => r?.saved && toast("Saved"), fail) });
+    stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
+    URL.revokeObjectURL(address);
+  };
+  if (!source) { cannot("this window has no MediaSource"); return null; }
+  // turned in the viewer when the window does not turn it: fitted to the
+  // stage the other way round
+  const turned = (deg) => {
+    const quarter = deg === 90 || deg === 270;
+    const box = stage.getBoundingClientRect();
+    const pad = 32;
+    const [w, h] = [v.videoWidth, v.videoHeight];
+    const s = quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h);
+    v.style.maxWidth = v.style.maxHeight = "none";
+    v.style.width = `${w * s}px`;
+    v.style.height = `${h * s}px`;
+    v.style.transform = `rotate(${deg}deg)`;
+    v.dataset.turned = String(deg);
+    // the window's own controls would turn with the picture: these stay upright
+    v.controls = false;
+    const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
+    const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
+    const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
+      oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
+    const time = el("span", { className: "ph-time", text: "0:00" });
+    v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
+    v.addEventListener("play", () => shows("pause"));
+    v.addEventListener("pause", () => shows("play"));
+    stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
+  };
+  return got ? got.start(cannot, turned) : playVideo(v, source, url, cannot, turned);
+}
+
 export const photo = {
   frame: "app",
   service: "Photos",
@@ -394,49 +445,7 @@ export const photo = {
     const play = (e) => {
       stopVideo?.();
       wrap.querySelector(".ph-controls")?.remove();
-      // readied from the grid when it was on screen, else made now
-      const got = takeVideo(videoUrl(e.id));
-      const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
-      const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
-      const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id: e.id } });
-      v.controls = true;
-      v.ariaLabel = "Video";
-      v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
-      stage.replaceChildren(v);
-      const cannot = (why) => {
-        if (stage.firstChild !== v) return;
-        const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", id: e.id } }).then((r) => r?.saved && toast("Saved"), fail) });
-        stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
-        URL.revokeObjectURL(address);
-      };
-      if (!source) { cannot("this window has no MediaSource"); return; }
-      // turned in the viewer when the window does not turn it: fitted to the
-      // stage the other way round
-      const turned = (deg) => {
-        const quarter = deg === 90 || deg === 270;
-        const box = stage.getBoundingClientRect();
-        const pad = 32;
-        const [w, h] = [v.videoWidth, v.videoHeight];
-        const s = quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h);
-        v.style.maxWidth = v.style.maxHeight = "none";
-        v.style.width = `${w * s}px`;
-        v.style.height = `${h * s}px`;
-        v.style.transform = `rotate(${deg}deg)`;
-        v.dataset.turned = String(deg);
-        // the window's own controls would turn with the picture: these stay upright
-        v.controls = false;
-        const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-        const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
-        const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
-        const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
-          oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
-        const time = el("span", { className: "ph-time", text: "0:00" });
-        v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
-        v.addEventListener("play", () => shows("pause"));
-        v.addEventListener("pause", () => shows("play"));
-        stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
-      };
-      stopVideo = got ? got.start(cannot, turned) : playVideo(v, source, videoUrl(e.id), cannot, turned);
+      stopVideo = playIn(stage, videoUrl(e.id), e.id, opened, { id: e.id });
     };
     const show = (i) => {
       at = i;
@@ -685,6 +694,8 @@ export const photoShared = {
     let mode = "grid";
     let picked = new Set();
     let at = -1;
+    // the stop of the video playing now, if one is
+    let stopVideo = null;
     const act = (label, onclick, primary = false) => el("button", { type: "button", className: primary ? "ph-btn primary" : "ph-btn", text: label, onclick });
     const tile = (e, onclick) => {
       const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${when(e.taken, false)}`, dataset: { id: e.id }, onclick });
@@ -717,8 +728,10 @@ export const photoShared = {
         selecting ? act("Cancel", () => { mode = "grid"; picked = new Set(); draw(); }) : null,
         act("People", () => { mode = "people"; draw(); })].filter(Boolean));
       if (!entries.length) { body.replaceChildren(el("div", { className: "empty", text: v ? "No photos in this album yet" : "" })); return; }
-      // the first photos' screen pictures readied now, any other's on hover or press
+      // the first photos' screen pictures readied now, any other's on hover
+      // or press; the first videos' opening read and held ready to play
       for (const e of entries.slice(0, 4)) decoded(sharedUrl(album, "s", e.id));
+      readyVideos(entries.slice(0, 12).filter((e) => e.media === 1).map((e) => e.id), (id) => sharedUrl(album, "m", id));
       body.replaceChildren(el("div", { className: "ph-sq-grid" }, ...entries.map((e, i) => {
         const b = tile(e, () => {
           if (!selecting) { at = i; mode = "photo"; draw(); return; }
@@ -727,7 +740,7 @@ export const photoShared = {
           drawGrid.tools?.();
         });
         b.classList.toggle("picked", picked.has(e.id));
-        const soon = () => decoded(sharedUrl(album, "s", e.id));
+        const soon = () => (e.media === 1 ? videoAhead(sharedUrl(album, "m", e.id)) : decoded(sharedUrl(album, "s", e.id)));
         b.addEventListener("pointerenter", soon, { once: true });
         b.addEventListener("pointerdown", soon, { once: true });
         return b;
@@ -735,21 +748,30 @@ export const photoShared = {
       drawGrid.tools = () => { tools.firstChild.textContent = picked.size ? `Remove ${picked.size} from album` : "Remove from album"; };
     }
 
-    // one photo, its screen picture, with its neighbours ready
+    // one photo, its screen picture, or a video playing as the viewer
+    // plays one, with its neighbours ready
     function drawPhoto() {
+      const asked = performance.now();
+      stopVideo?.();
+      stopVideo = null;
       const entries = v?.entries ?? [];
       const e = entries[at];
       if (!e) { mode = "grid"; draw(); return; }
       tools.replaceChildren(act("Back to album", () => { mode = "grid"; draw(); }),
         el("span", { className: "ph-count", text: `${when(e.taken, false)} · added by ${e.by}` }));
       const stage = el("div", { className: "ph-shared-stage" });
-      decoded(sharedUrl(album, "s", e.id)).then((img) => { if (img && stage.isConnected && entries[at] === e) stage.replaceChildren(img.isConnected ? img.cloneNode() : img); });
-      for (const n of [at + 1, at - 1]) if (entries[n]) decoded(sharedUrl(album, "s", entries[n].id));
+      if (e.media !== 1) decoded(sharedUrl(album, "s", e.id)).then((img) => { if (img && stage.isConnected && entries[at] === e) stage.replaceChildren(img.isConnected ? img.cloneNode() : img); });
+      for (const n of [at + 1, at - 1]) {
+        const x = entries[n];
+        if (x?.media === 1) readyVideos([x.id], (id) => sharedUrl(album, "m", id));
+        else if (x) decoded(sharedUrl(album, "s", x.id));
+      }
       const step = (d) => { if (entries[at + d]) { at += d; drawPhoto(); } };
       body.replaceChildren(el("div", { className: "ph-shared-view" },
         el("button", { type: "button", className: "ph-act", ariaLabel: "Previous", onclick: () => step(-1) }, icon("back", 20)),
-        stage,
+        el("div", { className: "ph-shared-mid" }, stage),
         el("button", { type: "button", className: "ph-act ph-next", ariaLabel: "Next", onclick: () => step(1) }, icon("back", 20))));
+      if (e.media === 1) stopVideo = playIn(stage, sharedUrl(album, "m", e.id), e.id, asked, { album, id: e.id });
       photoShared.key = (k) => { if (k === "ArrowLeft") step(-1); else if (k === "ArrowRight") step(1); else if (k === "Escape") { mode = "grid"; draw(); } };
     }
 
@@ -820,6 +842,7 @@ export const photoShared = {
 
     function draw() {
       photoShared.key = null;
+      if (mode !== "photo") { stopVideo?.(); stopVideo = null; }
       if (v) {
         title.textContent = v.name;
         meta.textContent = `${v.entries.length} photos · ${v.orgName}`;
@@ -828,7 +851,7 @@ export const photoShared = {
     }
     const onKey = (e) => photoShared.key?.(e.key);
     addEventListener("keydown", onKey);
-    photoShared.leave = () => removeEventListener("keydown", onKey);
+    photoShared.leave = () => { stopVideo?.(); removeEventListener("keydown", onKey); };
     ready().then(async () => {
       if (!v) { v = await invoke("photos", { action: { do: "sharedOpen", album } }); if (v) sharedViews.set(album, v); }
       draw();

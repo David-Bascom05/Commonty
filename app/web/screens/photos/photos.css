@@ -91,7 +91,10 @@
 .ph-sq.picked { outline: 3px solid var(--green); outline-offset: -3px; }
 .ph-sq.picked::after { content: ""; position: absolute; inset: 0; background: rgba(47, 133, 90, .18); }
 .ph-shared-view { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; height: calc(100vh - var(--header) - 120px); }
-.ph-shared-stage { height: 100%; display: flex; align-items: center; justify-content: center; min-width: 0; }
+.ph-shared-mid { height: 100%; min-width: 0; display: flex; flex-direction: column; }
+.ph-shared-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; min-width: 0; }
+.ph-shared-mid .ph-controls { color: inherit; padding: 8px 16px 0; }
+.ph-shared-mid .ph-controls .ph-act, .ph-shared-mid .ph-cannot .ph-btn { color: inherit; border-color: var(--line); }
 .ph-shared-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ph-next svg { transform: scaleX(-1); }
 .ph-people { display: flex; flex-direction: column; gap: 6px; }
