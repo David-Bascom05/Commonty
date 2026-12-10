@@ -8,7 +8,7 @@ use num_bigint::BigUint;
 use ring::{aead, agreement, digest, hkdf, rand::SystemRandom, signature};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the window is told when a TV's key is not the one paired here.
 pub(crate) const KEY_CHANGED: &str = "this TV's key changed since it was paired";
@@ -149,17 +149,28 @@ fn random<const N: usize>() -> Result<[u8; N], String> { commonty_storage::crypt
 pub(crate) struct Http {
     s: TcpStream,
     host: String,
+    // the most one request and its answer may take, however the TV trickles it
+    limit: Duration,
 }
 
 impl Http {
-    pub(crate) fn connect(addr: SocketAddr) -> Result<Self, String> {
-        let s = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
-        s.set_read_timeout(Some(Duration::from_secs(8))).map_err(|e| e.to_string())?;
-        Ok(Http { s, host: addr.to_string() })
+    pub(crate) fn connect(addr: SocketAddr) -> Result<Self, String> { Self::connect_within(addr, Duration::from_secs(10)) }
+
+    pub(crate) fn connect_within(addr: SocketAddr, limit: Duration) -> Result<Self, String> {
+        let s = TcpStream::connect_timeout(&addr, Duration::from_secs(4).min(limit)).map_err(|e| e.to_string())?;
+        Ok(Http { s, host: addr.to_string(), limit })
+    }
+
+    // the time left before `until`, as a socket timeout; an error once it has run out
+    fn left(&self, until: Instant) -> Result<(), String> {
+        let left = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or("the TV took too long to answer")?;
+        self.s.set_read_timeout(Some(left)).and_then(|_| self.s.set_write_timeout(Some(left))).map_err(|e| e.to_string())
     }
 
     pub(crate) fn post(&mut self, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u16, Vec<u8>), String> {
-        let io = |e: std::io::Error| e.to_string();
+        let until = Instant::now() + self.limit;
+        let io = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { "the TV took too long to answer".to_string() } else { e.to_string() };
+        self.left(until)?;
         let mut req = format!("POST {path} HTTP/1.1\r\nHost: {}\r\nUser-Agent: AirPlay/320.20\r\nConnection: keep-alive\r\nContent-Length: {}\r\n", self.host, body.len());
         for (k, v) in headers { req.push_str(&format!("{k}: {v}\r\n")); }
         req.push_str("\r\n");
@@ -170,6 +181,7 @@ impl Http {
         let mut b = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") {
             if head.len() > 16 << 10 { return Err("the TV's answer is too long".into()); }
+            self.left(until)?;
             self.s.read_exact(&mut b).map_err(io)?;
             head.push(b[0]);
         }
@@ -178,7 +190,14 @@ impl Http {
         let len = text.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok())).unwrap_or(0);
         if len > 1 << 20 { return Err("the TV's answer is too long".into()); }
         let mut body = vec![0u8; len];
-        self.s.read_exact(&mut body).map_err(io)?;
+        let mut got = 0;
+        while got < len {
+            self.left(until)?;
+            match self.s.read(&mut body[got..]).map_err(io)? {
+                0 => return Err("the TV closed the connection".into()),
+                n => got += n,
+            }
+        }
         Ok((code, body))
     }
 
@@ -474,5 +493,22 @@ pub(crate) mod tests {
             // the TV never got our half
             assert_eq!(tv.join().unwrap(), ["POST /pair-verify HTTP/1.1"], "{id}");
         }
+    }
+
+    // a TV that trickles its answer a byte at a time is cut off at the limit
+    #[test]
+    fn a_request_has_one_deadline() {
+        let (l, addr) = listener();
+        let tv = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = request(&mut s);
+            for b in b"HTTP/1.1 200 OK\r\n" { if s.write_all(&[*b]).is_err() { break; } std::thread::sleep(Duration::from_millis(100)); }
+        });
+        let t0 = Instant::now();
+        let mut h = Http::connect_within(addr, Duration::from_millis(500)).unwrap();
+        assert_eq!(h.post("/pair-verify", &[], b"").unwrap_err(), "the TV took too long to answer");
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        drop(h);
+        tv.join().unwrap();
     }
 }
