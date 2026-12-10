@@ -688,3 +688,39 @@ fn chunks_sealed_before_codecs_still_read() {
     let (_d, r) = fresh_reader(&mut w);
     assert_eq!(r.get("old.bin").unwrap(), body);
 }
+
+// A file shared by reference (an album pointing at the owner's copy): every
+// chunk comes with a key of its own, never a generation's; a chunk from
+// before chunk keys is moved under one first, and still reads the same.
+#[test]
+fn a_shared_file_hands_out_chunk_keys_only() {
+    let mut w = world(3);
+    let body = data(300_000, 12);
+    w.c.put("photo.jpg", &body).unwrap();
+    let id = w.c.manifest(w.c.resolve("photo.jpg").unwrap()).unwrap()[0].id;
+    // as if stored before chunk keys
+    let mut loc = w.c.cat.chunks[&id];
+    let old = commonty_storage::crypto::seal_chunk(&w.c.ring().current().1.data, &id, &body).unwrap();
+    let cache = w._dir.path().join("dev/cache").join(commonty_storage::stripe::hex(&loc.bundle));
+    std::fs::write(&cache, &old).unwrap();
+    loc.key = None;
+    loc.sealed = old.len() as u32;
+    w.c.cat.chunks.insert(id, loc);
+    let b = w.c.cat.bundles.get_mut(&loc.bundle).unwrap();
+    b.len = old.len() as u64;
+    b.chunks[0].len = old.len() as u64;
+    w.c.save().unwrap();
+    w.c.flush().unwrap();
+    let gen = w.c.ring().current().1.data;
+    let shared = w.c.shared_chunks("photo.jpg").unwrap();
+    assert_eq!(shared.len(), 1);
+    assert_ne!(shared[0].key, gen, "never a generation's key");
+    let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();
+    let mut sealed = bundle[shared[0].offset as usize..(shared[0].offset + shared[0].sealed as u64) as usize].to_vec();
+    let mut out = vec![0u8; shared[0].len as usize];
+    // as the album's reader opens it: no naming key, held to the hash
+    commonty_storage::crypto::open_chunk_hashed(&shared[0].key, &id, &shared[0].hash, &mut sealed.clone(), &mut out).unwrap();
+    assert_eq!(out, body);
+    assert!(commonty_storage::crypto::open_chunk_hashed(&shared[0].key, &id, &[0; 32], &mut sealed.clone(), &mut out).is_err());
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body);
+}

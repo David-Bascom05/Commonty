@@ -372,6 +372,20 @@ fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
     }
 }
 
+// One chunk of a shared file: its name, length, own key, the plain BLAKE3
+// hash a reader without the naming key holds it to (crypto::open_chunk_hashed),
+// and where its sealed bytes sit in which stripe.
+#[derive(Clone, Debug)]
+pub struct SharedChunk {
+    pub id: Hash,
+    pub len: u64,
+    pub key: Key,
+    pub hash: Hash,
+    pub offset: u64,
+    pub sealed: u32,
+    pub stripe: Stripe,
+}
+
 // What a revoke did: the device cut off, the generation new writes use, the
 // records signed anew; nothing re-encrypted.
 #[derive(Clone, Debug, Default)]
@@ -2900,6 +2914,45 @@ impl Client {
         }
         let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out)
+    }
+
+    // A file's chunks as someone it is shared with reads them (an album
+    // pointing at the owner's copy, storage.md, Key hierarchy): each chunk's
+    // own key and where its sealed bytes are. A chunk from before chunk keys
+    // is first moved into a bundle under a key of its own and uploaded, so no
+    // generation key is ever handed out.
+    pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
+        let v = self.resolve(name)?.clone();
+        let refs = self.manifest(&v)?.to_vec();
+        let legacy: Vec<Hash> = refs
+            .iter()
+            .filter(|r| self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()))
+            .map(|r| r.id)
+            .collect();
+        if !legacy.is_empty() {
+            self.pin(&legacy);
+            for id in &legacy {
+                self.move_chunk(id, true)?;
+            }
+            for b in self.cat.bundles.values_mut() {
+                if b.state == BundleState::Open && b.len > 0 {
+                    b.state = BundleState::Sealed;
+                }
+            }
+            self.flush()?;
+            self.unpin(&legacy);
+            self.save()?;
+        }
+        refs.iter()
+            .map(|r| {
+                let loc = self.cat.chunks.get(&r.id).ok_or(Error::Corrupt("chunk"))?;
+                let key = loc.key.ok_or(Error::Corrupt("a chunk without a key of its own"))?;
+                let bundle = self.cat.bundles.get(&loc.bundle).ok_or(Error::Corrupt("bundle"))?;
+                let stripe = bundle.stripe.clone().ok_or_else(|| Error::NotUploaded(hex(&loc.bundle)[..12].to_string()))?;
+                let hash = *blake3::hash(&self.read_chunk(r)?).as_bytes();
+                Ok(SharedChunk { id: r.id, len: r.len, key, hash, offset: loc.offset, sealed: loc.sealed, stripe })
+            })
+            .collect()
     }
 
     pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error> {
