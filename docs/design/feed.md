@@ -216,11 +216,31 @@ Account creation is David's. Once, in a browser:
   within a second (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
   apiKey, senderId) from David's Firebase project and the Worker's
   `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
-- Not yet (handoff): shared namespaces are not followed by the app yet
-  (only the personal space); the cross-home latency VM test (tests/
-  transport's NAT pair); the control agent telling the local socket of CI
-  status and owner events (today they reach the feed only as `ci/` and
-  `notice/` names stored); APNs.
+- Handoff, 2026-12-10, after #174, #175 and #183 merged. Left to do, in
+  this order:
+  1. Deploy the storage Worker (`workers/storage/worker.js`: `/feed/wake`,
+     `/feed/handle`, `/feed/challenge`, `/feed/socket`, the Mailbox's
+     `/notify`). FCM sending is inert until `FCM_SERVICE_ACCOUNT` is set
+     (`serviceAccount` returns null: handles 503, wakes with a handle count
+     as gone). Not deployed: David asked to be told before any release.
+     After deploying, check the budget brake still reads (the alerts
+     Worker's hourly `checkUsage`).
+  2. The app follows shared spaces: `feed.rs` `Feed::follow` builds only
+     `o/<owner>/`. Add each namespace the device reads (`s/<record>/
+     <service>/<thing>/`, albums and organisation libraries, from
+     `shared_maintenance`'s list) with its current reader key's public
+     half, and give `FollowerConfig::readers` a signer that signs with
+     that reader key (`Follow::proof_message`). On a Shared signal, run
+     that namespace's sync and tell the window "files"/"photos".
+  3. The control agent tells the feed of CI status and controller events
+     for an owner: a datagram of `o/<owner>/ci/<job>` or
+     `o/<owner>/notice/<id>` to `/run/commonty-feed/sock` (as the mail box
+     does, `tell_feed` in commonty-mail-box.rs), where the agent takes a
+     job's state change or an owner event (core/control/agent).
+  4. Measure across NAT: tests/transport's NAT pair VM (`transport-nat`)
+     with a hub on one box and a `Follower` on the other side behind its
+     NAT, the box reached only through a box relay; record the signal
+     time here (target under 2 s).
 - Found by the app's end-to-end test (2026-12-10) and fixed: a device
   never took its old catalog marks off the boxes (it listed
   `index/<device>.`, which a box refuses: only whole folders are listed),
