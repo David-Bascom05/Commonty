@@ -187,6 +187,23 @@ impl Receipt {
     }
 }
 
+/// An entry's signature alone, for an author whose rights were checked.
+pub fn entry_signature(by: &Key, bytes: &[u8], signature: &str) -> Result<(), Failure> { verify(by, bytes, signature) }
+
+/// A file entry inside a sealed manifest (storage.md, Key hierarchy): signed
+/// by `by`, a way of `account`, over `bytes`, and that way had Write at the
+/// thing at the positions and key set epoch of `head`, the head its writer
+/// sealed it under. A device takes no entry this refuses, whoever committed
+/// the manifest it sits in.
+#[allow(clippy::too_many_arguments)]
+pub fn entry_policy(owner: &Key, names_key: &Key, admins: &[String], names: &[crate::wire::Record], changes: &[orgs::Stored],
+    namespace: &Namespace, account: &Key, by: &Key, at: u64, head: &Head, bytes: &[u8], signature: &str) -> Result<(), Failure> {
+    verify(by, bytes, signature)?;
+    let request = Request { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by), at,
+        previous: hex::encode([0u8; 32]), operation: "edit".into(), version: Version::from_head(head), signature: String::new() };
+    policy_at(&request, owner, names_key, admins, names, changes, Rung::Write)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn policy_at(r: &Request, owner: &Key, names_key: &Key, admins: &[String], names: &[crate::wire::Record], changes: &[orgs::Stored], rung: Rung) -> Result<(), Failure> {
     let h = r.version.parsed()?;

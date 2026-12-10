@@ -1,6 +1,6 @@
 0147cdbc024ef22bd9b20e06e7aa3fec121c89953602df342ce143c8a0b1e720  core/accounts/core/src/access.rs
 38a4becd891011fc51666d5db4b8e7398fb0cd1b4ae816f09ddccd205a451102  core/accounts/core/src/admission.rs
-91fb42b64abe65f21ab259f97b398eded5bb542235cd06f71df11114f2ec17f1  core/accounts/core/src/content.rs
+229af1cdd4f8cbceddd425fdf0ab12ed675017dc07c2337b89639fd7a403ec7e  core/accounts/core/src/content.rs
 59ad19bccb2e9afbd3e71a0e7c3b5ee0ba3a84d20668486ffd0fb9720e498520  core/accounts/core/src/guess.rs
 802e0ffaac87c0ec5e34063405f380a74c8b87af515a64d86c7bf0f8a5733ed4  core/accounts/core/src/hold.rs
 9ea5d9c7a679c704c81aac75223f93f45ec9f40ff4df7ff6cff3e4d309aab4dc  core/accounts/core/src/lib.rs

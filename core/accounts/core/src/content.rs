@@ -114,6 +114,72 @@ pub fn advance(
     Ok(())
 }
 
+/// Anti-rollback on a device: a head it has seen is replaced only by one no
+/// older. Sequences and policy positions never go back, and within one key
+/// set neither does the epoch, nor the generation within an epoch.
+pub fn monotone(seen: &Head, next: &Head) -> bool {
+    if next.sequence < seen.sequence || next.names < seen.names || next.access < seen.access {
+        return false;
+    }
+    if access::same_where(&seen.keyset, &next.keyset) {
+        if next.epoch < seen.epoch {
+            return false;
+        }
+        if next.epoch == seen.epoch && next.generation < seen.generation {
+            return false;
+        }
+    }
+    true
+}
+
+/// A writer seals under the key set's current epoch only: never under an
+/// older one it still holds (storage.md, Key hierarchy, Anti-rollback).
+pub fn may_seal(current_epoch: u64, current_generation: u64, epoch: u64, generation: u64) -> bool {
+    epoch == current_epoch && generation == current_generation
+}
+
+/// One step of a space's epoch chain: the key named `from` seals the key
+/// named `to` (names are digests of key identities, never keys).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub from: Key,
+    pub to: Key,
+}
+
+/// Whether the key named `want` opens from the key named `have` through the
+/// chain, newest link first: each link is opened by the key reached so far.
+/// This is the walk a device makes.
+pub fn reaches(links: &[Link], have: &Key, want: &Key) -> bool {
+    let mut known = *have;
+    if same_key(&known, want) {
+        return true;
+    }
+    let mut i = 0;
+    while i < links.len() {
+        if same_key(&links[i].from, &known) {
+            known = links[i].to;
+            if same_key(&known, want) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// An album's grant at a box: an object of its owner's space is served to
+/// the album's reader key only while the album's current references name it.
+pub fn granted(refs: &[Key], object: &Key) -> bool {
+    let mut i = 0;
+    while i < refs.len() {
+        if same_key(&refs[i], object) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +241,33 @@ mod tests {
         assert_eq!(advance(&a, &[1; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Edit), Err(Refused::Stale));
         h.sequence = u64::MAX;
         assert_eq!(advance(&a, &[1; 32], Service::Files, &[9; 32], Some(h), &h.ciphertext, &n, Operation::Edit), Err(Refused::Overflow));
+    }
+
+    #[test]
+    fn heads_and_epochs_never_go_back() {
+        let (_, h) = fixture();
+        let mut n = h;
+        assert!(monotone(&h, &n));
+        n.sequence = 1;
+        n.epoch = h.epoch + 1;
+        n.generation = 0;
+        assert!(monotone(&h, &n));
+        assert!(!monotone(&n, &h));
+        let mut g = n;
+        g.generation = 2;
+        assert!(monotone(&n, &g) && !monotone(&g, &n));
+        g.names = 0;
+        assert!(!monotone(&n, &g));
+        assert!(may_seal(3, 1, 3, 1) && !may_seal(3, 1, 2, 9) && !may_seal(3, 1, 3, 0));
+    }
+
+    #[test]
+    fn the_chain_reaches_back_and_never_forward() {
+        let k = |i: u8| [i; 32];
+        let links = [Link { from: k(3), to: k(2) }, Link { from: k(2), to: k(1) }];
+        assert!(reaches(&links, &k(3), &k(1)) && reaches(&links, &k(3), &k(2)) && reaches(&links, &k(3), &k(3)));
+        assert!(!reaches(&links, &k(2), &k(3)) && !reaches(&links, &k(1), &k(2)));
+        assert!(granted(&[k(1), k(2)], &k(2)) && !granted(&[k(1)], &k(2)));
     }
 
     #[test]

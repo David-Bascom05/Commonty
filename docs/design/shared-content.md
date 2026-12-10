@@ -222,8 +222,13 @@ Organisations are on (2026-12-07). Each check and where it is exercised
 - Narrow folder and repository grants route correctly:
   `narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_write_access`.
 - Offline conflicts: `durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently`.
-- Resumable rewrite and repair:
+- Resumable rewrite and repair (the optional re-encryption):
   `an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down`.
+- A revoke re-encrypts nothing, the chain reads history, entries only from
+  writers, no stored name shared across namespaces:
+  `revoking_reencrypts_nothing_and_the_chain_reads_history`; key
+  substitution, dropped or reordered chunks and key switches in
+  `core/accounts/keys/src/content.rs`'s own tests.
 - Cross-account reads and one-disk loss:
   `shared_files_are_independently_owned_sealed_and_revoked`.
 - Founder departure: `private_git_packs_and_settings_survive_founder_leaving`
@@ -238,8 +243,12 @@ Organisations are on (2026-12-07). Each check and where it is exercised
 - Extracted policy proofs: `content::advance` (permission, delete by owners,
   head binding, tombstones, no wrap, stale predecessors; position and reseal
   rules by tests)
-  (`proofs/code/accounts-lean/AccountsProofs/Content.lean`); the who-hiding
-  rules in `proofs/model/Accounts/WhoHidden.lean`.
+  (`proofs/code/accounts-lean/AccountsProofs/Content.lean`); the chain
+  walk, anti-rollback, sealing under the current epoch and an album's grant
+  (`AccountsProofs/Epochs.lean`); the who-hiding rules in
+  `proofs/model/Accounts/WhoHidden.lean`; epoch secrecy, readability, the
+  revoke without reseal and authenticity in
+  `proofs/model/Storage/KeyHierarchy.lean`.
 
 This document does not claim a proof of the cryptographic libraries,
 physical erasure of a malicious box's old copies, or secrecy of already copied

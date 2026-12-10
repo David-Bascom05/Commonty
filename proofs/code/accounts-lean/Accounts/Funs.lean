@@ -5814,6 +5814,204 @@ def content.advance
     else ok (core.result.Result.Err content.Refused.Keyset)
   else ok (core.result.Result.Err content.Refused.Permission)
 
+/-- [commonty_accounts_core::content::monotone]:
+    Source: 'core/accounts/core/src/content.rs', lines 120:0-133:1
+    Visibility: public -/
+def content.monotone
+  (seen : content.Head) (next : content.Head) : Result Bool := do
+  if next.sequence < seen.sequence
+  then ok false
+  else
+    if next.names < seen.names
+    then ok false
+    else
+      if next.access < seen.access
+      then ok false
+      else
+        let b ← access.same_where seen.keyset next.keyset
+        if b
+        then
+          if next.epoch < seen.epoch
+          then ok false
+          else
+            if next.epoch = seen.epoch
+            then
+              if next.generation < seen.generation
+              then ok false
+              else ok true
+            else ok true
+        else ok true
+
+/-- [commonty_accounts_core::content::may_seal]:
+    Source: 'core/accounts/core/src/content.rs', lines 137:0-139:1
+    Visibility: public -/
+def content.may_seal
+  (current_epoch : Std.U64) (current_generation : Std.U64) (epoch : Std.U64)
+  (generation : Std.U64) :
+  Result Bool
+  := do
+  if epoch = current_epoch
+  then ok (generation = current_generation)
+  else ok false
+
+/-- [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Link}::clone]:
+    Source: 'core/accounts/core/src/content.rs', lines 143:9-143:14
+    Visibility: public -/
+def content.Link.Insts.CoreCloneClone.clone
+  (self : content.Link) : Result content.Link := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::clone::Clone for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:9-143:14 -/
+@[reducible]
+def content.Link.Insts.CoreCloneClone : core.clone.Clone content.Link := {
+  clone := content.Link.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::Copy for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:16-143:20 -/
+@[reducible]
+def content.Link.Insts.CoreMarkerCopy : core.marker.Copy content.Link := {
+  cloneInst := content.Link.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Link}::fmt]:
+    Source: 'core/accounts/core/src/content.rs', lines 143:22-143:27
+    Visibility: public -/
+def content.Link.Insts.CoreFmtDebug.fmt
+  (self : content.Link) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.from
+  let dyn1 :=
+    Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+      core.fmt.DebugU8)) self.to
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr "Link from to") dyn
+    dyn1
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::fmt::Debug for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:22-143:27 -/
+@[reducible]
+def content.Link.Insts.CoreFmtDebug : core.fmt.Debug content.Link := {
+  fmt := content.Link.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Link> for commonty_accounts_core::content::Link}::eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 143:29-143:38
+    Visibility: public -/
+def content.Link.Insts.CoreCmpPartialEqLink.eq
+  (self : content.Link) (other : content.Link) : Result Bool := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.from
+      other.from
+  if b
+  then
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.to other.to
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::PartialEq<commonty_accounts_core::content::Link> for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:29-143:38 -/
+@[reducible]
+impl_def content.Link.Insts.CoreCmpPartialEqLink : core.cmp.PartialEq
+  content.Link content.Link := {
+  eq := content.Link.Insts.CoreCmpPartialEqLink.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    content.Link.Insts.CoreCmpPartialEqLink
+}
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::marker::StructuralPartialEq for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:29-143:38 -/
+@[reducible]
+def content.Link.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq content.Link := {
+}
+
+/-- [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Link}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/content.rs', lines 143:40-143:42
+    Visibility: public -/
+def content.Link.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : content.Link) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::content::{impl core::cmp::Eq for commonty_accounts_core::content::Link}]
+    Source: 'core/accounts/core/src/content.rs', lines 143:40-143:42 -/
+@[reducible]
+def content.Link.Insts.CoreCmpEq : core.cmp.Eq content.Link := {
+  partialEqInst := content.Link.Insts.CoreCmpPartialEqLink
+  assert_fields_are_eq := content.Link.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- [commonty_accounts_core::content::reaches]: loop 0:
+    Source: 'core/accounts/core/src/content.rs', lines 158:4-168:1
+    Visibility: public -/
+@[rust_loop]
+def content.reaches_loop
+  (links : Slice content.Link) (want : Array Std.U8 32#usize)
+  (known : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len links
+  if i < i1
+  then
+    let l ← Slice.index_usize links i
+    let b ← log.same_key l.from known
+    if b
+    then
+      let b1 ← log.same_key l.to want
+      if b1
+      then ok true
+      else let i2 ← i + 1#usize
+           content.reaches_loop links want l.to i2
+    else let i2 ← i + 1#usize
+         content.reaches_loop links want known i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::content::reaches]:
+    Source: 'core/accounts/core/src/content.rs', lines 152:0-168:1
+    Visibility: public -/
+def content.reaches
+  (links : Slice content.Link) («have» : Array Std.U8 32#usize)
+  (want : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let b ← log.same_key «have» want
+  if b
+  then ok true
+  else content.reaches_loop links want «have» 0#usize
+
+/-- [commonty_accounts_core::content::granted]: loop 0:
+    Source: 'core/accounts/core/src/content.rs', lines 174:4-181:1
+    Visibility: public -/
+@[rust_loop]
+def content.granted_loop
+  (refs : Slice (Array Std.U8 32#usize)) (object : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len refs
+  if i < i1
+  then
+    let a ← Slice.index_usize refs i
+    let b ← log.same_key a object
+    if b
+    then ok true
+    else let i2 ← i + 1#usize
+         content.granted_loop refs object i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::content::granted]:
+    Source: 'core/accounts/core/src/content.rs', lines 172:0-181:1
+    Visibility: public -/
+@[reducible]
+def content.granted
+  (refs : Slice (Array Std.U8 32#usize)) (object : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  content.granted_loop refs object 0#usize
+
 /-- [commonty_accounts_core::guess::FREE_GUESSES]
     Source: 'core/accounts/core/src/guess.rs', lines 10:0-10:32
     Visibility: public -/

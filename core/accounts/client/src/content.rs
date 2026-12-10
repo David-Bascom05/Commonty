@@ -51,6 +51,11 @@ impl Users {
         Ok(receipt)
     }
 
+    /// The pinned names key, for checks a device makes itself.
+    pub fn pinned_names_key(&self) -> Result<Key, String> {
+        self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or_else(|| "the fleet has no pinned users names key".into())
+    }
+
     fn check_content_policy(&self, receipt: &Receipt, names_key: &Key, account: &Key, by: &dyn Speaker) -> Result<(), String> {
         let (record, _, _) = receipt.request.namespace.parsed().map_err(|e| e.message())?;
         let chain = self.access_read(&record, account, by)?;
@@ -81,6 +86,11 @@ impl Users {
                 if next.sequence < before.sequence || (next.sequence == before.sequence && receipt != old)
                     || (before.sequence.checked_add(1) == Some(next.sequence) && receipt.request.previous != before.ciphertext) {
                     return Err("the users service's shared content head rolled back or forked".into());
+                }
+                // nor may its epoch, generation or policy positions go back
+                let (b, n) = (before.parsed().map_err(|e| e.message())?, next.parsed().map_err(|e| e.message())?);
+                if !commonty_accounts_core::content::monotone(&b, &n) {
+                    return Err("the users service's shared content key epoch rolled back".into());
                 }
             }
             seen.insert(key, receipt.clone());
