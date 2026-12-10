@@ -807,6 +807,15 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   (`commonty-storage-box status --json`) for the box report.
 - The speed targets as checks on every change (`storage-speed`,
   `storage-speed-net`).
+- The key hierarchy for shared content (`core/accounts/keys/src/content.rs`):
+  the epoch chain in the manifest, file and chunk keys, signed entries
+  checked against Write at their position (`entry_policy`), key
+  commitments, anti-rollback of epochs (`content::monotone`), a revoke that
+  re-seals the manifest alone; re-encryption only on request
+  (`Content::reencrypt`). Proofs 16-21 and proof 5's per-space packs and
+  album references in the model (`Storage/KeyHierarchy.lean`), and the
+  chain walk, anti-rollback, sealing under the current epoch and an
+  album's grant on the code (`AccountsProofs/Epochs.lean`).
 - The proofs of 1-13 and 15 and the earlier version of 14 in the model,
   and of the core's code; crash tests at
   every write step; seeded simulation, three fleets of 1,000-5,000 boxes in
@@ -814,9 +823,9 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 
 Not yet:
 
-- The key hierarchy (Key hierarchy, decided 2026-12-09): built so far is
-  the plaintext hash check after opening a chunk and the key commitment on
-  shared chunks; the rest lands with the code and the proofs 16-21.
+- The key hierarchy for personal storage (chunk keys of their own, no
+  bundle rewrite on a revoke), and albums' grants per reference at the box
+  gate (shared-content.md, Who reads and writes, rule 8).
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
 - Running on more than one real box.

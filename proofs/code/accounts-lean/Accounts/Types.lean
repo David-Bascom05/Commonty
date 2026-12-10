@@ -317,6 +317,13 @@ inductive content.Refused where
 | Changed : content.Refused
 | Overflow : content.Refused
 
+/-- [commonty_accounts_core::content::Link]
+    Source: 'core/accounts/core/src/content.rs', lines 144:0-147:1
+    Visibility: public -/
+structure content.Link where
+  «from» : Array Std.U8 32#usize
+  «to» : Array Std.U8 32#usize
+
 /-- [commonty_accounts_core::guess::Guesses]
     Source: 'core/accounts/core/src/guess.rs', lines 15:0-21:1
     Visibility: public -/

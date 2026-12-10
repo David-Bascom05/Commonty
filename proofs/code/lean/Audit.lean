@@ -133,6 +133,13 @@ open StorageCore
 #print axioms AccountsCore.content.tombstone_permanent
 #print axioms AccountsCore.content.sequence_never_wraps
 #print axioms AccountsCore.content.stale_predecessor_refused
+#print axioms AccountsCore.content.reaches_spec
+#print axioms AccountsCore.Walk_extend
+#print axioms AccountsCore.content.reaches_never_forward
+#print axioms AccountsCore.content.granted_spec
+#print axioms AccountsCore.content.ungranted_without_reference
+#print axioms AccountsCore.content.monotone_no_rollback
+#print axioms AccountsCore.content.may_seal_current
 #print axioms AccountsCore.username.valid_spec
 #print axioms AccountsCore.username.well_formed_spec
 #print axioms AccountsCore.username.reserved_spec

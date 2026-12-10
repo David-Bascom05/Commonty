@@ -27,3 +27,4 @@ import Storage.Removal
 import Storage.Membership
 import Storage.Receipts
 import Storage.Located
+import Storage.KeyHierarchy
