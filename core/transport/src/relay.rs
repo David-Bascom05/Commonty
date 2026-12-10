@@ -195,9 +195,13 @@ impl RelayCert {
         let made = RelayCert::make()?;
         let write = |path: &Path, b: &[u8]| -> std::io::Result<()> {
             use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
             let tmp = path.with_extension("new");
-            let mut w = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create(true).truncate(true);
+            // the key readable by the box's user alone
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            let mut w = o.open(&tmp)?;
             w.write_all(b)?;
             w.sync_all()?;
             std::fs::rename(&tmp, path)
