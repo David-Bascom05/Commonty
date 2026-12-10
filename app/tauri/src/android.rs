@@ -62,6 +62,22 @@ fn call(method: &str, arg: &str) -> Result<Value, String> {
     answer(json)
 }
 
+/// The private networks' VPN interface (Vpn.kt), after the person's
+/// consent: its descriptor, ours to own
+pub fn vpn_start(config: &str) -> Option<i32> {
+    match call("vpnStart", config) {
+        Ok(v) => v["fd"].as_i64().and_then(|n| i32::try_from(n).ok()).filter(|n| *n >= 0),
+        Err(e) => {
+            eprintln!("network: no VPN interface: {e}");
+            None
+        }
+    }
+}
+
+pub fn vpn_stop() {
+    let _ = call("vpnStop", "");
+}
+
 /// The text of a QR code read with the camera
 pub fn scan(prompt: &str) -> Result<String, String> {
     call("scan", prompt)?["text"].as_str().map(str::to_string).ok_or_else(|| "nothing was scanned".into())

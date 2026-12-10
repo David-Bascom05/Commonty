@@ -68,6 +68,9 @@ commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../core/feed" }
+# the private networks (docs/design/compute.md, Networking)
+commonty-network = { path = "../../core/network" }
+commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # its fallback socket at the storage Worker, when no box answers
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

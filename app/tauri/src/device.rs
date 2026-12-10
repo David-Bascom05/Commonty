@@ -84,6 +84,8 @@ pub struct Device {
     back: std::sync::Condvar,
     /// the live change feed: signals from the box followed (feed.rs)
     pub(crate) feed: crate::feed::Feed,
+    /// the private networks: their records, router and interfaces (privnet.rs)
+    pub(crate) privnet: crate::privnet::Privnet,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
@@ -171,6 +173,7 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             feed: Default::default(),
+            privnet: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
         }
@@ -502,6 +505,7 @@ impl Device {
             self.feed.set_push(handle);
         }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
+        self.privnet_turn(client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
         if client.account().member(&me).is_some() {
@@ -514,6 +518,27 @@ impl Device {
             }
         }
         Ok(())
+    }
+
+    /// The private networks after each sync: the keeper made with the
+    /// fleet's signers, the guests ledger read when due, what this device
+    /// reads offered to its box, and the router on the transport following
+    fn privnet_turn(&self, client: &Client) {
+        let fleet = crate::privnet::control_key();
+        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
+        let Some(keeper) = self.privnet.keeper(&self.dir, signers) else { return };
+        self.feed.set_keeper(Some(keeper));
+        if let Ok(users) = self.users() {
+            if self.privnet.ledger_due() {
+                let device = client.device_key();
+                match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
+                    Ok(v) => self.privnet.set_ledger(&v, true),
+                    Err(_) => self.privnet.ledger_tried(),
+                }
+            }
+            self.feed.offer(self.privnet.offered(&users.records(), &users.access_held()));
+        }
+        self.privnet.run(self.net.router());
     }
 
     /// While unlocked, a sync every few minutes and at once on a new
@@ -618,6 +643,7 @@ impl Device {
         inner.locked(why);
         if locked {
             self.feed.stop();
+            self.privnet.stop();
             self.net.stop_transport(inner.lock.epoch());
         }
     }
@@ -635,6 +661,7 @@ impl Device {
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
         self.feed.stop();
+        self.privnet.stop();
         self.net.stop_transport(epoch);
         crate::photos::forget(self);
         crate::movies::forget(self);

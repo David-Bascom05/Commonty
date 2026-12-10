@@ -67,6 +67,25 @@ object Phone {
         return out
     }
 
+    // The private networks through the system: the person's consent (the
+    // system's own dialog, once), then the VPN interface; {"fd": n}
+    @JvmStatic
+    fun vpnStart(context: Context, config: String): String {
+        val consent = android.net.VpnService.prepare(context)
+        if (consent != null) {
+            val r = ask(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), consent)
+            if (r.getOrNull()?.resultCode != android.app.Activity.RESULT_OK) return failure("not approved")
+        }
+        val fd = PrivnetVpn.start(context, config)
+        return if (fd < 0) failure("the VPN interface was not made") else JSONObject().put("fd", fd).toString()
+    }
+
+    @JvmStatic
+    fun vpnStop(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        PrivnetVpn.stop(context)
+        return ok()
+    }
+
     // The add-a-device code, read from the new device's screen with the camera
     @JvmStatic
     fun scan(context: Context, prompt: String): String {

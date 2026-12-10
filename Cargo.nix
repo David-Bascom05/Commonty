@@ -4614,6 +4614,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
@@ -4677,6 +4681,10 @@ rec {
           {
             name = "commonty-movies-store";
             packageId = "commonty-movies-store";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
           }
           {
             name = "commonty-photos-core";

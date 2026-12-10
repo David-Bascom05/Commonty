@@ -77,11 +77,18 @@ pub fn create_for(name: &str, user: Option<&str>, id: &NetId, v6: Ipv6Addr, v4: 
     if name.is_empty() || name.len() > 15 || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "an interface name is 1 to 15 letters and digits"));
     }
-    let _ = ip(&["link", "del", name]);
+    // only an interface made for this very network is made again; another
+    // is never touched
+    match ours(name, id) {
+        Some(false) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "an interface of that name that is not this network's")),
+        Some(true) => ip(&["link", "del", name])?,
+        None => {}
+    }
     match user {
         Some(u) => ip(&["tuntap", "add", "dev", name, "mode", "tun", "user", u])?,
         None => ip(&["tuntap", "add", "dev", name, "mode", "tun"])?,
     }
+    ip(&["link", "set", name, "alias", &alias(id)])?;
     ip(&["link", "set", name, "mtu", &MTU.to_string()])?;
     ip(&["-6", "addr", "add", &format!("{v6}/128"), "dev", name, "nodad"])?;
     if let Some(v4) = v4 {
@@ -99,6 +106,42 @@ pub fn create_for(name: &str, user: Option<&str>, id: &NetId, v6: Ipv6Addr, v4: 
     let _ = Command::new("resolvectl").args(["dns", name, &id.dns6().to_string()]).status();
     let _ = Command::new("resolvectl").args(["domain", name, "~internal"]).status();
     Ok(())
+}
+
+/// The interface a device gives a network: named from a hash of the whole
+/// network id (15 bytes at most, as Linux allows)
+pub fn iface_name(id: &NetId) -> String {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(b"commonty network interface v1\0");
+    h.update(id.0);
+    format!("cmty{}", &hex::encode(h.finalize())[..11])
+}
+
+/// What an interface made for a network says it is (its alias)
+pub fn alias(id: &NetId) -> String {
+    format!("commonty:{}", hex::encode(id.0))
+}
+
+fn alias_is(text: &str, id: &NetId) -> bool {
+    text.trim() == alias(id)
+}
+
+/// Whether the interface `name` was made for this network: None when there
+/// is none of that name
+pub fn ours(name: &str, id: &NetId) -> Option<bool> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return Some(false);
+    }
+    std::fs::read_to_string(format!("/sys/class/net/{name}/ifalias")).ok().map(|t| alias_is(&t, id))
+}
+
+/// Whether the interface carries this address now
+pub fn has_addr(name: &str, a: Ipv6Addr) -> bool {
+    Command::new("ip")
+        .args(["-o", "-6", "addr", "show", "dev", name])
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).split_whitespace().any(|w| w.split('/').next() == Some(&a.to_string())))
 }
 
 pub fn remove(name: &str) -> io::Result<()> {
@@ -141,4 +184,76 @@ pub async fn run(router: Arc<Router>, mut port: Port, fd: OwnedFd) -> io::Result
     };
     out.abort();
     r
+}
+
+/// Carries packets between one interface and several networks' ports (a
+/// phone's one VPN interface for every network): each packet the device
+/// sends goes to the network its source address is in.
+pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io::Result<()> {
+    // SAFETY: the descriptor is ours alone, owned by the AsyncFd until it ends
+    let fd = Arc::new(unsafe { AsyncFd::register(fd) }.map_err(|e| e.into_parts().1)?);
+    let nets: Vec<(NetId, String)> = ports.iter().map(|p| (p.net, p.node.clone())).collect();
+    let mut outs = vec![];
+    for mut port in ports {
+        let w = fd.clone();
+        outs.push(tokio::spawn(async move {
+            while let Some(p) = port.rx.recv().await {
+                loop {
+                    let Ok(mut g) = w.writable().await else { return };
+                    let done = g.try_io(|f| {
+                        let n = unsafe { libc::write(f.as_raw_fd(), p.as_ptr() as *const _, p.len()) };
+                        if n < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+                    });
+                    if done.is_ok() {
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+    let mut buf = vec![0u8; 65536];
+    let r = loop {
+        let mut g = fd.readable().await?;
+        match g.try_io(|f| {
+            let n = unsafe { libc::read(f.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) };
+            if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
+        }) {
+            Ok(Ok(0)) => break Ok(()),
+            Ok(Ok(n)) if n <= MTU => {
+                let p = &buf[..n];
+                let Some((src, _)) = crate::packet::addrs(p) else { continue };
+                if let Some((net, node)) = nets.iter().find(|(id, _)| id.contains(src)) {
+                    router.send(net, node, Bytes::copy_from_slice(p));
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => break Err(e),
+            Err(_would_block) => continue,
+        }
+    };
+    for o in outs {
+        o.abort();
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interface_is_named_from_the_whole_network_id_and_says_whose_it_is() {
+        let mut a = [7u8; 32];
+        let b = NetId(a);
+        a[31] = 8;
+        let c = NetId(a);
+        // the same first bytes, another network: another name
+        assert_ne!(iface_name(&b), iface_name(&c));
+        assert!(iface_name(&b).len() <= 15 && iface_name(&b).bytes().all(|x| x.is_ascii_alphanumeric()));
+        assert!(alias_is(&format!("{}\n", alias(&b)), &b));
+        assert!(!alias_is(&alias(&c), &b));
+        assert!(!alias_is("", &b), "an interface someone else made says nothing of ours");
+        assert_eq!(ours("cmty-no-such", &b), None);
+        assert_eq!(ours("../x", &b), Some(false));
+    }
 }

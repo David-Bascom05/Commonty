@@ -523,3 +523,52 @@ mod isolation {
         assert_eq!(got, want);
     }
 }
+
+/// The private networks (docs/design/compute.md, Networking): what this
+/// device is on, forwards from this computer, and joining through the
+/// system once the person approves it
+#[tauri::command(async)]
+pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let router = device.net.router().map(|r| r.0);
+    let p = &device.privnet;
+    match action["do"].as_str() {
+        Some("status") => Ok(p.status(router.as_ref())),
+        Some("forward") => {
+            let name = action["name"].as_str().ok_or("a forward names a name")?;
+            let port = action["port"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("a forward names a port")?;
+            let f = p.forward(name, port)?;
+            Ok(serde_json::json!({ "local": f.local }))
+        }
+        Some("unforward") => {
+            let local = action["local"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("which forward")?;
+            p.unforward(local)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        // asked in the window first; the system asks again in its own words
+        Some("system") => {
+            if !crate::privnet::system_offered() {
+                return Err("this device joins the networks in the app only".into());
+            }
+            p.set_system(action["on"].as_bool().unwrap_or(false))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        // a game server's invite list: the members it lets join, signed here
+        Some("invites") => {
+            let keys = |v: &serde_json::Value| -> Result<Vec<[u8; 32]>, String> {
+                v.as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().map(|k| {
+                    let mut out = [0u8; 32];
+                    hex::decode_to_slice(k.as_str().unwrap_or(""), &mut out).map_err(|_| "an account key".to_string())?;
+                    Ok(out)
+                }).collect()
+            };
+            let name = action["server"].as_str().ok_or("which server")?;
+            let (invited, managers) = (keys(&action["invited"])?, keys(&action["managers"])?);
+            let account = device.account_key()?;
+            let me = device.with_client(|c| Ok(c.device_key()))?;
+            p.sign_invites(&account, name, &invited, &managers, me.as_ref())?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        _ => Err("no such network action".into()),
+    }
+}

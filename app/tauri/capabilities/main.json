@@ -30,6 +30,7 @@
     "allow-photos",
     "allow-movies",
     "allow-apps",
-    "allow-games"
+    "allow-games",
+    "allow-network"
   ]
 }

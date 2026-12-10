@@ -640,25 +640,32 @@ Private network, built 2026-12-09 on branch `private-network`
     nobody else's out, and a list goes with its server's placement; its
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
+  - Shipped 2026-12-10: #205 merged (e0f4f69); the users Worker and the
+    controller deployed from it; box OS release 0.33 carries the box side.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
     holds about 150 grants before it needs pages.
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.
-- App side, handoff 2026-12-10 (not started): the app keeps a
-  `kept::Keeper` (signers from fleet.json: usersOwner, adminKeys,
-  usersNamesKey, controlKey; file beside its other state), feeds it every
-  `Event::Records` its `Follower` gets (app/tauri/src/feed.rs, today
-  ignored), and offers the box the records it reads itself: its users log
-  pages (`kept::log_pages(users.records())`) and its organisations' access
-  records (`kept::access_pages`) with `Follower::offer`. A router on the
-  app's transport (net.rs: add `commonty_network::ALPN`, trust its box
-  roster or the router's `NetTrust`) follows the keeper
-  (`boxside::follow_records` is unix-only by module; the loop is plain).
-  In-app mode
-  (`userspace::Stack`, port forwarding) needs no permission and is the
-  default; the desktop OS interface is `tun::create` run by a helper the
-  member approves (polkit on Linux), then `tun::open` unprivileged;
-  Android hands VpnService's descriptor to `tun::run` (it is a TUN fd).
+- App side, built 2026-12-10 (branch `privnet-app`, app/tauri/src/privnet.rs):
+  the app keeps a `kept::Keeper` (signers from fleet.json, file
+  `network-records.json` beside its state), takes every `Event::Records`
+  its `Follower` gets (feed.rs) and offers its box what it reads itself
+  after each sync: its users log pages, the access records it checked
+  (`Users::access_held`), the guests ledger (read signed every six hours,
+  and any step's answer) and the invite lists it signs (Settings' `network`
+  command, `invites`). A router runs on its transport (net.rs: ALPN
+  `commonty_network::ALPN` only, trust the box roster or the router's
+  `NetTrust`, `router::Either`) and follows the keeper
+  (`follow_records`, now on every platform). Each network the device is on
+  is joined in the app by default (`userspace::Stack`, forwards from
+  127.0.0.1 to `.internal` names, kept in `network.json`); through the
+  system once the person allows it in Settings, Network: on Linux the app
+  runs itself as `network-helper create` under pkexec (polkit asks), which
+  makes `cmty<id>` for the asking user (PKEXEC_UID) with only the network's
+  own addresses (`tun::create_for`, `.internal` routed with resolvectl),
+  then opens it unprivileged; on Android one VpnService interface carries
+  every network (Vpn.kt, `tun::run_many`) after the system's consent.
+  Windows and macOS join in the app only.
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
