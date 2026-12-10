@@ -1,7 +1,12 @@
 //! Files and private repository objects in an independently owned namespace.
-//! Manifests and chunks are sealed on the client with an MLS exporter key.
-//! Names and logical content hashes appear only inside the encrypted manifest.
-//! Untrusted boxes receive 2+1 erasure pieces and encrypted manifest replicas.
+//! Keys follow storage's key hierarchy (docs/design/storage.md, Key
+//! hierarchy): the manifest is sealed under the epoch's space key, from the
+//! MLS exporter; each new epoch seals the one before into the manifest's
+//! chain; each file has a random key wrapped under the epoch key and each
+//! chunk a random key, listed in the file's signed entry. A revoke
+//! re-encrypts nothing. Names and logical content hashes appear only inside
+//! the encrypted manifest. Untrusted boxes receive 2+1 erasure pieces and
+//! encrypted manifest replicas.
 use crate::{KeyRing, SetState};
 use commonty_accounts::{transport::Transport, Speaker, Users};
 use commonty_accounts_core::{access::{self, Where}, content::{Head, Operation}, log::Key};
@@ -43,12 +48,87 @@ struct Chunk {
     // have none and are held to their name alone
     #[serde(default, skip_serializing_if = "Option::is_none")]
     commit: Option<Key>,
+    // its own random key; chunks from before file keys have none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<Key>,
+    // a chunk without its own key: the epoch whose space key sealed it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<KeyId>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Manifest {
     logical: Logical,
     chunks: BTreeMap<String, Chunk>,
+    // the epoch chain, newest first: each link's key seals the key before
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chain: Vec<ChainLink>,
+    // each file's signed entry; files from before file keys have none
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    entries: BTreeMap<String, FileEntry>,
 }
+/// Which space key: the key set's place, epoch and generation.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+struct KeyId {
+    place: String,
+    epoch: u64,
+    generation: u64,
+}
+impl KeyId {
+    fn of(at: &Where, epoch: u64, generation: u64) -> Self {
+        Self { place: hex::encode(commonty_accounts_worker::mls::place_bytes(at)), epoch, generation }
+    }
+    fn place(&self) -> Option<Where> {
+        commonty_accounts_worker::mls::place_from(&hex::decode(&self.place).ok()?)
+    }
+    // the name the chain's rule (core content::reaches) walks by: a digest
+    // of the key's identity, never of the key
+    fn name(&self, namespace: &Namespace) -> Key {
+        let mut b = b"commonty key id v1\0".to_vec();
+        b.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
+        b.extend(serde_json::to_vec(self).expect("key id serialization"));
+        digest(&b)
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChainLink {
+    from: KeyId,
+    to: KeyId,
+    sealed: String,
+}
+/// A file's entry: its key wrapped under an epoch's space key, the key's
+/// commitment, its chunk list sealed under its key, and who wrote it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileEntry {
+    id: Key,
+    purpose: String,
+    epoch: KeyId,
+    wrap: String,
+    commit: Key,
+    body: String,
+    author: Author,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+struct Author {
+    account: Key,
+    by: Key,
+    at: u64,
+    names: u64,
+    access: u64,
+    signature: String,
+}
+// what a file key opens: its chunks in order, each with its key and where it is
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyChunk {
+    id: String,
+    key: Key,
+    chunk: Chunk,
+}
+pub const PURPOSE_ORIGINAL: &str = "original";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry { pub name: String, pub size: u64, pub time: u64 }
 
@@ -65,12 +145,26 @@ pub struct Content<'a> {
     receipt: Option<Receipt>,
     manifest_bytes: u64,
     manifest: Manifest,
-    old_key: Option<Zeroizing<Key>>,
+    // every space key this device reaches: the current one, the one the
+    // manifest was sealed under, and all the chain gives from them
+    keys: BTreeMap<KeyId, Zeroizing<Key>>,
+    // the epoch new writes are sealed under, and its key
+    current: KeyId,
     key: Zeroizing<Key>,
+    // the epoch the loaded manifest is sealed under
+    sealed_under: Option<KeyId>,
+    // files written here and not committed yet: their entries are signed at commit
+    pending: BTreeSet<String>,
+    // the access changes read at open, for checking entries' authors
+    changes: Vec<commonty_accounts_worker::orgs::Stored>,
+    // authors already checked, and entries already opened
+    checked: std::sync::Mutex<BTreeSet<Checked>>,
     head: Head,
     write: bool,
 }
 
+// an author checked: account, way, time, names and access positions, epoch
+type Checked = (Key, Key, u64, u64, u64, KeyId);
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 fn digest(bytes: &[u8]) -> Key { *blake3::hash(bytes).as_bytes() }
 fn valid_name(name: &str) -> bool {
@@ -84,6 +178,45 @@ fn derived(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation:
     context.extend(epoch.to_be_bytes());
     context.extend(generation.to_be_bytes());
     *blake3::keyed_hash(key, &context).as_bytes()
+}
+fn labelled(label: &[u8], namespace: &Namespace) -> Vec<u8> {
+    let mut b = label.to_vec();
+    b.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
+    b
+}
+// the epoch chain: `from`'s key seals `to`'s
+fn chain_aad(namespace: &Namespace, from: &KeyId, to: &KeyId) -> Vec<u8> {
+    let mut b = labelled(b"commonty epoch v1\0", namespace);
+    b.extend(from.name(namespace));
+    b.extend(to.name(namespace));
+    b
+}
+// a file key wrapped under an epoch's key, bound to the file and its purpose
+fn wrap_aad(namespace: &Namespace, epoch: &KeyId, id: &Key, purpose: &str) -> Vec<u8> {
+    let mut b = labelled(b"commonty wrap v1\0", namespace);
+    b.extend(epoch.name(namespace));
+    b.extend(id);
+    b.extend(purpose.as_bytes());
+    b
+}
+// a file's chunk list, sealed under its key
+fn body_aad(namespace: &Namespace, id: &Key) -> Vec<u8> {
+    let mut b = labelled(b"commonty file v1\0", namespace);
+    b.extend(id);
+    b
+}
+// what an entry's author signs: the file as the manifest lists it, and its entry
+fn entry_bytes(owner: &Key, namespace: &Namespace, name: &str, file: &File, entry: &FileEntry) -> Vec<u8> {
+    let mut e = entry.clone();
+    e.author.signature.clear();
+    let mut b = b"commonty shared file entry v1\0".to_vec();
+    b.extend_from_slice(owner);
+    b.extend(serde_json::to_vec(&(namespace, name, file, &e)).expect("entry serialization"));
+    b
+}
+fn key_hex(sealed: &str) -> Result<Vec<u8>, String> { hex::decode(sealed).map_err(err) }
+fn to_key(plain: &[u8]) -> Result<Zeroizing<Key>, String> {
+    Ok(Zeroizing::new(plain.try_into().map_err(|_| "a sealed key of the wrong length")?))
 }
 fn aad(namespace: &Namespace) -> Vec<u8> {
     let mut b = b"commonty shared manifest v1\0".to_vec();
@@ -186,26 +319,46 @@ impl<'a> Content<'a> {
         let head = Head { sequence: receipt.as_ref().map_or(0, |r| r.request.version.sequence.saturating_add(1)),
             ciphertext: [0; 32], blob_root: [0;32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32], keyset: set.at, epoch: id.0, generation: id.1,
             names: users.records().len() as u64, access: chain.changes.len() as u64, deleted: false };
-        let (manifest, old_key, manifest_bytes) = if let Some(r) = &receipt {
+        let current = KeyId::of(&set.at, id.0, id.1);
+        let mut keys = BTreeMap::new();
+        keys.insert(current.clone(), Zeroizing::new(*key));
+        let (manifest, sealed_under, manifest_bytes) = if let Some(r) = &receipt {
             let h = r.request.version.parsed().map_err(|e| e.message())?;
             if h.deleted { return Err("this shared item was deleted".into()); }
-            let old = ring.key_at(&record, &h.keyset, (h.epoch, h.generation)).ok_or("the keys for this shared item are still synchronising")?;
-            let old = Zeroizing::new(derived(&old, &namespace, &h.keyset, h.epoch, h.generation));
+            // anti-rollback: never seal under an epoch older than the head's
+            if !commonty_accounts_core::content::monotone(&h, &Head { sequence: h.sequence, names: h.names, access: h.access, ..head }) {
+                return Err("the shared keys here are older than the item's: synchronise first".into());
+            }
+            let under = KeyId::of(&h.keyset, h.epoch, h.generation);
+            let old = match ring.key_at(&record, &h.keyset, (h.epoch, h.generation)) {
+                Some(raw) => Zeroizing::new(derived(&raw, &namespace, &h.keyset, h.epoch, h.generation)),
+                None if under == current => Zeroizing::new(*key),
+                None => return Err("the keys for this shared item are still synchronising".into()),
+            };
             let name = format!("{}manifests/{}", prefix(&namespace), hex::encode(h.ciphertext));
             let bytes = boxes.iter().find_map(|b| b.store.get(&name).ok().filter(|x| x.len() <= MANIFEST_MAX + 40 && digest(x) == h.ciphertext))
                 .ok_or("the encrypted shared manifest is unavailable")?;
             let plain = Zeroizing::new(crypto::open(&old, &aad(&namespace), &bytes).map_err(err)?);
-            let manifest: Manifest = serde_json::from_slice(&plain).map_err(err)?;
+            let mut manifest: Manifest = serde_json::from_slice(&plain).map_err(err)?;
+            keys.insert(under.clone(), old);
+            walk_chain(&namespace, &manifest.chain, &under, &mut keys)?;
+            // chunks sealed before file keys, under the space key of the head
+            // that carried them: named so, they keep opening after the epoch moves
+            for c in manifest.chunks.values_mut() {
+                if c.key.is_none() && c.epoch.is_none() { c.epoch = Some(under.clone()); }
+            }
             if digest(&serde_json::to_vec(&manifest.logical).map_err(err)?) != h.logical { return Err("the shared manifest commitment does not match".into()); }
             if protected(&namespace, &manifest.logical)? != h.protected { return Err("the protected shared settings commitment does not match".into()); }
             validate(&manifest)?;
             let root = inventory(&namespace, &manifest, h.ciphertext, bytes.len() as u64)?.root();
             if root != r.request.version.blobs() { return Err("the shared blob admission does not match its manifest".into()); }
-            (manifest, Some(old), bytes.len() as u64)
+            (manifest, Some(under), bytes.len() as u64)
         } else {
-            (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new() }, None, 0)
+            (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new(),
+                chain: Vec::new(), entries: BTreeMap::new() }, None, 0)
         };
-        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, old_key, key, head, write })
+        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, current, key,
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write })
     }
 
     pub fn entries(&self) -> Vec<Entry> {
@@ -218,7 +371,10 @@ impl<'a> Content<'a> {
         if tree.root() != receipt.request.version.blobs() { return Err("pending content does not match its admitted head".into()); }
         Ok(commonty_accounts_worker::content::Admission { receipt: receipt.clone(), proof: tree.proof(path)? })
     }
-    pub fn needs_reseal(&self) -> bool { self.old_key.as_ref().is_some_and(|old| **old != *self.key) }
+    /// Whether the manifest is still sealed under an older epoch than the
+    /// current one. Moving it on re-seals the manifest alone, with a link of
+    /// the epoch chain; no chunk is touched (storage.md, Key hierarchy).
+    pub fn needs_reseal(&self) -> bool { self.sealed_under.as_ref().is_some_and(|u| *u != self.current) }
     pub fn namespace(&self) -> &Namespace { &self.namespace }
     pub fn owner(&self) -> Key { self.owner }
     pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
@@ -226,13 +382,75 @@ impl<'a> Content<'a> {
         let capacity = usize::try_from(file.size).map_err(err)?;
         let mut data = Vec::new();
         data.try_reserve(capacity).map_err(err)?;
-        for id in &file.chunks { data.extend_from_slice(&self.read_chunk(id)?); }
+        for (id, key, chunk) in self.file_chunks(name)? { data.extend_from_slice(&self.read_with(&id, &key, &chunk)?); }
         if data.len() != capacity { return Err("the shared file length does not match".into()); }
         Ok(data)
     }
-    fn read_chunk(&self, id: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-        let c = self.manifest.chunks.get(id).ok_or("a shared chunk is missing from the manifest")?;
-        let id: Key = hex::decode(id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?;
+    /// A file's key, for a link (after `#`): it opens this file alone.
+    pub fn file_key(&self, name: &str) -> Result<Zeroizing<Key>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let entry = self.manifest.entries.get(name).ok_or("this file was stored before file keys; it has no key of its own")?;
+        self.check_author(name, file, entry)?;
+        self.unwrap_entry(entry)
+    }
+    // the key a space key id names, as this device reaches it
+    fn space_key(&self, id: &KeyId) -> Result<&Zeroizing<Key>, String> {
+        self.keys.get(id).ok_or_else(|| "the keys for this shared item are still synchronising".into())
+    }
+    fn unwrap_entry(&self, entry: &FileEntry) -> Result<Zeroizing<Key>, String> {
+        let epoch = self.space_key(&entry.epoch)?;
+        let key = to_key(&Zeroizing::new(crypto::open(epoch, &wrap_aad(&self.namespace, &entry.epoch, &entry.id, &entry.purpose), &key_hex(&entry.wrap)?)
+            .map_err(|_| "a shared file key does not open")?))?;
+        if crypto::key_commit(&key) != entry.commit { return Err("the shared file key commitment does not match".into()); }
+        Ok(key)
+    }
+    // An entry's author: its signature, and Write at the positions it names
+    // (core::content, checked as the Worker checks a head's). Checked once per
+    // author and epoch.
+    fn check_author(&self, name: &str, file: &File, entry: &FileEntry) -> Result<(), String> {
+        let bytes = entry_bytes(&self.users.owner(), &self.namespace, name, file, entry);
+        let a = &entry.author;
+        let seen = (a.account, a.by, a.at, a.names, a.access, entry.epoch.clone());
+        if self.checked.lock().unwrap_or_else(|e| e.into_inner()).contains(&seen) {
+            return commonty_accounts_worker::content::entry_signature(&a.by, &bytes, &a.signature)
+                .map_err(|_| "a shared file's signature does not verify".to_string());
+        }
+        let at = entry.epoch.place().ok_or("a shared file entry names an unknown key set")?;
+        let head = Head { sequence: 0, ciphertext: [0; 32], blob_root: [0; 32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32],
+            keyset: at, epoch: entry.epoch.epoch, generation: entry.epoch.generation, names: entry.author.names, access: entry.author.access, deleted: false };
+        let names_key = self.users.pinned_names_key()?;
+        commonty_accounts_worker::content::entry_policy(&self.users.owner(), &names_key, self.users.admins(), &self.users.records(), &self.changes,
+            &self.namespace, &a.account, &a.by, a.at, &head, &bytes, &a.signature)
+            .map_err(|e| format!("a shared file was not written by someone who could: {}", e.message()))?;
+        self.checked.lock().unwrap_or_else(|e| e.into_inner()).insert(seen);
+        Ok(())
+    }
+    // A file's chunks in order with their keys. A file with an entry: its
+    // author checked, its key unwrapped and checked against the commitment,
+    // its chunk list opened and held to the manifest's (nothing dropped,
+    // added or reordered). A file from before: each chunk's own key or its
+    // epoch's space key.
+    fn file_chunks(&self, name: &str) -> Result<Vec<(Key, Zeroizing<Key>, Chunk)>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        if let Some(entry) = self.manifest.entries.get(name) {
+            self.check_author(name, file, entry)?;
+            let key = self.unwrap_entry(entry)?;
+            let body = Zeroizing::new(crypto::open(&key, &body_aad(&self.namespace, &entry.id), &key_hex(&entry.body)?)
+                .map_err(|_| "a shared file's chunk list does not open")?);
+            let body: Vec<BodyChunk> = serde_json::from_slice(&body).map_err(err)?;
+            return body_chunks(body, file);
+        }
+        file.chunks.iter().map(|id| {
+            let c = self.manifest.chunks.get(id).ok_or("a shared chunk is missing from the manifest")?;
+            let key = match (&c.key, &c.epoch) {
+                (Some(k), _) => Zeroizing::new(*k),
+                (None, Some(e)) => self.space_key(e)?.clone(),
+                (None, None) => return Err("a shared chunk names no key".into()),
+            };
+            Ok((hex::decode(id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?, key, c.clone()))
+        }).collect()
+    }
+    fn read_with(&self, id: &Key, key: &Key, c: &Chunk) -> Result<Zeroizing<Vec<u8>>, String> {
         let mut pieces = Vec::new();
         for (hash, disk) in c.pieces.iter().zip(&c.disks) {
             let name = format!("{}pieces/{hash}", prefix(&self.namespace));
@@ -243,15 +461,16 @@ impl<'a> Content<'a> {
         let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
         let mut sealed = erasure::join(&data, 2, c.sealed);
         let mut plain = Zeroizing::new(vec![0; c.size]);
-        let key = self.old_key.as_ref().unwrap_or(&self.key);
         if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
-        crypto::open_chunk(key, &self.manifest.logical.salt, &id, &mut sealed, &mut plain)
+        crypto::open_chunk(key, &self.manifest.logical.salt, id, &mut sealed, &mut plain)
             .map_err(|_| "the shared chunk commitment does not match")?;
         Ok(plain)
     }
+    // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
         let stores = self.distinct_boxes()?;
-        let sealed = crypto::seal_chunk(&self.key, id, plain).map_err(err)?;
+        let key = Zeroizing::new(crypto::random_bytes::<32>().map_err(err)?);
+        let sealed = crypto::seal_chunk(&key, id, plain).map_err(err)?;
         let (piece_len, pieces) = erasure::split(&sealed, 2, 1).map_err(err)?;
         let mut hashes = Vec::new();
         let mut disks = Vec::new();
@@ -263,7 +482,7 @@ impl<'a> Content<'a> {
             disks.push(b.disk);
         }
         if saved < 2 { return Err("not enough independent boxes accepted the shared data".into()); }
-        Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&self.key)) })
+        Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&key)), key: Some(*key), epoch: None })
     }
     fn distinct_boxes(&self) -> Result<Vec<&BoxStore>, String> {
         let mut disks = BTreeSet::new();
@@ -271,17 +490,41 @@ impl<'a> Content<'a> {
         if stores.len() < 3 { return Err("shared content needs three independent storage disks".into()); }
         Ok(stores)
     }
-    fn reseal_chunks(&mut self) -> Result<(), String> {
-        if self.old_key.as_ref().is_some_and(|old| **old != *self.key) {
-            let mut chunks = BTreeMap::new();
-            for id in self.manifest.chunks.keys() {
-                let plain = self.read_chunk(id)?;
-                let key: Key = hex::decode(id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?;
-                chunks.insert(id.clone(), self.write_chunk(&key, &plain)?);
+    // A file's signed entry under the current epoch: a fresh file key
+    // wrapped under the space key, its chunk list sealed under it.
+    fn make_entry(&self, name: &str, at: u64) -> Result<FileEntry, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let id: Key = crypto::random_bytes().map_err(err)?;
+        let key = Zeroizing::new(crypto::random_bytes::<32>().map_err(err)?);
+        let body: Vec<BodyChunk> = file.chunks.iter().map(|c| {
+            let chunk = self.manifest.chunks.get(c).ok_or("a shared chunk is missing from the manifest")?.clone();
+            // never a space key in a file's body: a link holder would get it
+            let k = chunk.key.ok_or("a file key covers only chunks with keys of their own")?;
+            Ok(BodyChunk { id: c.clone(), key: k, chunk })
+        }).collect::<Result<_, String>>()?;
+        let body = Zeroizing::new(serde_json::to_vec(&body).map_err(err)?);
+        let mut entry = FileEntry { id, purpose: PURPOSE_ORIGINAL.into(), epoch: self.current.clone(),
+            wrap: hex::encode(crypto::seal(&self.key, &wrap_aad(&self.namespace, &self.current, &id, PURPOSE_ORIGINAL), &*key).map_err(err)?),
+            commit: crypto::key_commit(&key),
+            body: hex::encode(crypto::seal(&key, &body_aad(&self.namespace, &id), &body).map_err(err)?),
+            author: Author { account: self.account, by: self.way.public(), at, names: self.head.names, access: self.head.access, signature: String::new() } };
+        entry.author.signature = hex::encode(self.way.sign(&entry_bytes(&self.users.owner(), &self.namespace, name, file, &entry)));
+        Ok(entry)
+    }
+    // Optional, per space: every chunk sealed anew under a fresh key of its
+    // own, and every file's entry made again. Never needed for a revoke.
+    fn reencrypt_chunks(&mut self) -> Result<(), String> {
+        let mut chunks = BTreeMap::new();
+        for name in self.manifest.logical.files.keys() {
+            for (id, key, c) in self.file_chunks(name)? {
+                let text = hex::encode(id);
+                if chunks.contains_key(&text) { continue; }
+                let plain = self.read_with(&id, &key, &c)?;
+                chunks.insert(text, self.write_chunk(&id, &plain)?);
             }
-            self.manifest.chunks = chunks;
         }
-        self.old_key = None;
+        self.manifest.chunks = chunks;
+        self.pending = self.manifest.logical.files.keys().cloned().collect();
         Ok(())
     }
     pub fn put(&mut self, name: &str, data: &[u8], time: u64) -> Result<(), String> {
@@ -293,7 +536,6 @@ impl<'a> Content<'a> {
         if !self.write { return Err("you may only read this shared item".into()); }
         if !valid_name(name) { return Err("invalid shared filename".into()); }
         if !self.manifest.logical.files.contains_key(name) && self.manifest.logical.files.len() >= MAX_FILES { return Err("this shared item contains too many files".into()); }
-        self.reseal_chunks()?;
         let mut ids = Vec::new();
         let mut size = 0u64;
         let mut chunk = Zeroizing::new(vec![0; CHUNK]);
@@ -311,22 +553,26 @@ impl<'a> Content<'a> {
             let plain = &chunk[..used];
             let id = crypto::chunk_id(&self.manifest.logical.salt, plain);
             let text = hex::encode(id);
-            if !self.manifest.chunks.contains_key(&text) { self.manifest.chunks.insert(text.clone(), self.write_chunk(&id, plain)?); }
+            // dedup inside this namespace only, by the salted fingerprint; a
+            // chunk from before chunk keys is stored again with a key of its own
+            if self.manifest.chunks.get(&text).is_none_or(|c| c.key.is_none()) { self.manifest.chunks.insert(text.clone(), self.write_chunk(&id, plain)?); }
             ids.push(text);
             size = size.checked_add(used as u64).ok_or("shared file too large")?;
             if used < CHUNK { break; }
         }
         self.manifest.logical.files.insert(name.into(), File { size, time, chunks: ids });
+        self.manifest.entries.remove(name);
+        self.pending.insert(name.into());
         Ok(())
     }
     pub fn reader(&self, name: &str) -> Result<impl Read + '_, String> {
-        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
-        Ok(ContentReader { content: self, ids: file.chunks.clone().into(), chunk: Zeroizing::new(Vec::new()), at: 0 })
+        Ok(ContentReader { content: self, chunks: self.file_chunks(name)?.into(), chunk: Zeroizing::new(Vec::new()), at: 0 })
     }
     pub fn remove(&mut self, name: &str) -> Result<(), String> {
         if !self.write { return Err("you may only read this shared item".into()); }
-        self.reseal_chunks()?;
         self.manifest.logical.files.remove(name).ok_or("no such shared file")?;
+        self.manifest.entries.remove(name);
+        self.pending.remove(name);
         Ok(())
     }
     /// Commit all pending file/ref edits atomically. For a CAS conflict, reopen
@@ -338,17 +584,50 @@ impl<'a> Content<'a> {
         if result.is_err() { self.head.deleted = false; }
         result
     }
+    /// Moves the manifest to the current epoch: sealed anew under its key,
+    /// the key before sealed into the chain. No chunk is read or written.
     pub fn reseal(&mut self) -> Result<Receipt, String> {
         if !self.write { return Err("you may only read this shared item".into()); }
-        self.reseal_chunks()?;
+        self.finish(Operation::Reseal)
+    }
+    /// Optional, for a space that wants it: every chunk sealed again under a
+    /// fresh key, in the background. A revoke never needs it.
+    pub fn reencrypt(&mut self) -> Result<Receipt, String> {
+        if !self.write { return Err("you may only read this shared item".into()); }
+        self.reencrypt_chunks()?;
         self.finish(Operation::Reseal)
     }
     fn finish(&mut self, operation: Operation) -> Result<Receipt, String> {
         if self.receipt.as_ref().is_some_and(|r| r.request.version.sequence == u64::MAX) { return Err("content sequence exhausted".into()); }
         if !self.write { return Err("you may only read this shared item".into()); }
-        self.reseal_chunks()?;
+        if !commonty_accounts_core::content::may_seal(self.current.epoch, self.current.generation, self.head.epoch, self.head.generation) {
+            return Err("only the current shared key seals".into());
+        }
         let live: BTreeSet<_> = self.manifest.logical.files.values().flat_map(|f| f.chunks.iter().cloned()).collect();
         self.manifest.chunks.retain(|id, _| live.contains(id));
+        let files = &self.manifest.logical.files;
+        self.manifest.entries.retain(|name, _| files.contains_key(name));
+        let before = (self.manifest.entries.clone(), self.manifest.chain.clone());
+        let result = self.seal_and_commit(operation);
+        if result.is_err() { (self.manifest.entries, self.manifest.chain) = before; }
+        result
+    }
+    fn seal_and_commit(&mut self, operation: Operation) -> Result<Receipt, String> {
+        let pending: Vec<String> = self.pending.iter().filter(|n| self.manifest.logical.files.contains_key(*n)).cloned().collect();
+        if !pending.is_empty() {
+            let at = self.users.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
+            for name in pending {
+                let entry = self.make_entry(&name, at)?;
+                self.manifest.entries.insert(name, entry);
+            }
+        }
+        // the epoch chain: the key the manifest was sealed under, sealed
+        // under the current one, so whoever holds the current key reads all
+        if let Some(under) = self.sealed_under.clone().filter(|u| *u != self.current) {
+            let old = self.space_key(&under)?.clone();
+            let sealed = crypto::seal(&self.key, &chain_aad(&self.namespace, &self.current, &under), &*old).map_err(err)?;
+            self.manifest.chain.insert(0, ChainLink { from: self.current.clone(), to: under, sealed: hex::encode(sealed) });
+        }
         let plain = Zeroizing::new(serde_json::to_vec(&self.manifest).map_err(err)?);
         if plain.len() > MANIFEST_MAX { return Err("this shared manifest is full".into()); }
         let sealed = crypto::seal(&self.key, &aad(&self.namespace), &plain).map_err(err)?;
@@ -367,12 +646,14 @@ impl<'a> Content<'a> {
         self.receipt = Some(receipt.clone());
         self.manifest_bytes = sealed.len() as u64;
         self.head.sequence = self.head.sequence.saturating_add(1);
+        self.sealed_under = Some(self.current.clone());
+        self.pending.clear();
         Ok(receipt)
     }
 }
 struct ContentReader<'a, 'b> {
     content: &'a Content<'b>,
-    ids: std::collections::VecDeque<String>,
+    chunks: std::collections::VecDeque<(Key, Zeroizing<Key>, Chunk)>,
     chunk: Zeroizing<Vec<u8>>,
     at: usize,
 }
@@ -380,9 +661,9 @@ impl Read for ContentReader<'_, '_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if out.is_empty() { return Ok(0); }
         while self.at == self.chunk.len() {
-            let Some(id) = self.ids.front() else { return Ok(0); };
-            self.chunk = self.content.read_chunk(id).map_err(io::Error::other)?;
-            self.ids.pop_front();
+            let Some((id, key, c)) = self.chunks.front() else { return Ok(0); };
+            self.chunk = self.content.read_with(id, key, c).map_err(io::Error::other)?;
+            self.chunks.pop_front();
             self.at = 0;
         }
         let count = out.len().min(self.chunk.len() - self.at);
@@ -390,6 +671,34 @@ impl Read for ContentReader<'_, '_> {
         self.at += count;
         Ok(count)
     }
+}
+
+// A file's chunk list as its entry gives it, held to the manifest's: the
+// same chunks in the same order (none dropped, added or moved), each key
+// matching the commitment beside it.
+fn body_chunks(body: Vec<BodyChunk>, file: &File) -> Result<Vec<(Key, Zeroizing<Key>, Chunk)>, String> {
+    if body.len() != file.chunks.len() || body.iter().zip(&file.chunks).any(|(b, id)| b.id != *id) {
+        return Err("a shared file's chunks do not match its entry".into());
+    }
+    body.into_iter().map(|b| {
+        if b.chunk.commit != Some(crypto::key_commit(&b.key)) { return Err("the shared chunk key commitment does not match".into()); }
+        Ok((hex::decode(&b.id).map_err(err)?.try_into().map_err(|_| "bad shared chunk id")?, Zeroizing::new(b.key), b.chunk))
+    }).collect()
+}
+
+// The keys the chain gives from those known, newest link first, as core
+// content::reaches walks it: a link opens only under a key already reached.
+fn walk_chain(namespace: &Namespace, chain: &[ChainLink], from: &KeyId, keys: &mut BTreeMap<KeyId, Zeroizing<Key>>) -> Result<(), String> {
+    let mut known = from.clone();
+    for link in chain {
+        if link.from != known { continue; }
+        let Some(k) = keys.get(&link.from) else { break };
+        let old = to_key(&Zeroizing::new(crypto::open(k, &chain_aad(namespace, &link.from, &link.to), &key_hex(&link.sealed)?)
+            .map_err(|_| "a link of the shared key chain does not open")?))?;
+        keys.entry(link.to.clone()).or_insert(old);
+        known = link.to.clone();
+    }
+    Ok(())
 }
 
 fn validate(manifest: &Manifest) -> Result<(), String> {
@@ -494,5 +803,74 @@ impl Content<'_> {
         }
         self.put(&name, &edit.bytes, edit.time)?;
         Ok(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ns(thing: u8) -> Namespace {
+        Namespace { record: hex::encode([1u8; 32]), service: "photos".into(), thing: hex::encode([thing; 32]) }
+    }
+    fn id(epoch: u64) -> KeyId { KeyId { place: "00".into(), epoch, generation: 0 } }
+    fn chunk(key: &Key) -> Chunk {
+        Chunk { size: 1, sealed: 41, piece_len: 21, pieces: vec![], disks: vec![], commit: Some(crypto::key_commit(key)), key: Some(*key), epoch: None }
+    }
+
+    // A wrap moved to another file, another namespace, another epoch or
+    // another purpose does not open: a server cannot substitute keys.
+    #[test]
+    fn a_file_key_opens_only_in_its_own_context() {
+        let (space, file_key) = ([5u8; 32], [6u8; 32]);
+        let wrap = crypto::seal(&space, &wrap_aad(&ns(1), &id(3), &[7; 32], PURPOSE_ORIGINAL), &file_key).unwrap();
+        assert_eq!(crypto::open(&space, &wrap_aad(&ns(1), &id(3), &[7; 32], PURPOSE_ORIGINAL), &wrap).unwrap(), file_key);
+        for aad in [wrap_aad(&ns(1), &id(3), &[8; 32], PURPOSE_ORIGINAL), wrap_aad(&ns(2), &id(3), &[7; 32], PURPOSE_ORIGINAL),
+            wrap_aad(&ns(1), &id(2), &[7; 32], PURPOSE_ORIGINAL), wrap_aad(&ns(1), &id(3), &[7; 32], "pack"),
+            chain_aad(&ns(1), &id(3), &id(2)), body_aad(&ns(1), &[7; 32])] {
+            assert!(crypto::open(&space, &aad, &wrap).is_err());
+        }
+        assert!(crypto::open(&[9u8; 32], &wrap_aad(&ns(1), &id(3), &[7; 32], PURPOSE_ORIGINAL), &wrap).is_err());
+    }
+
+    // Chunks dropped, added or reordered against the signed manifest, or a
+    // chunk key that is not the one committed (a key switch): refused.
+    #[test]
+    fn a_body_must_match_the_files_chunks_and_commitments() {
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let body = |x: &[(&str, Key)]| x.iter().map(|(i, k)| BodyChunk { id: (*i).into(), key: *k, chunk: chunk(k) }).collect::<Vec<_>>();
+        let (ia, ib) = (hex::encode([3u8; 32]), hex::encode([4u8; 32]));
+        let file = File { size: 2, time: 0, chunks: vec![ia.clone(), ib.clone()] };
+        assert!(body_chunks(body(&[(&ia, a), (&ib, b)]), &file).is_ok());
+        assert!(body_chunks(body(&[(&ib, b), (&ia, a)]), &file).is_err(), "reordered");
+        assert!(body_chunks(body(&[(&ia, a)]), &file).is_err(), "dropped");
+        assert!(body_chunks(body(&[(&ia, a), (&ib, b), (&ib, b)]), &file).is_err(), "added");
+        let mut switched = body(&[(&ia, a), (&ib, b)]);
+        switched[1].key = [9u8; 32];
+        assert!(body_chunks(switched, &file).is_err(), "key switch");
+    }
+
+    // The chain opens backwards only: the newest key reaches every older
+    // one, an older key never a newer one, a forged link nothing.
+    #[test]
+    fn the_epoch_chain_opens_backwards_only() {
+        let n = ns(1);
+        let k = |i: u8| Zeroizing::new([i; 32]);
+        let link = |from: u64, to: u64, by: &Key, sealed: &Key| ChainLink { from: id(from), to: id(to),
+            sealed: hex::encode(crypto::seal(by, &chain_aad(&n, &id(from), &id(to)), sealed).unwrap()) };
+        let chain = vec![link(3, 2, &k(3), &k(2)), link(2, 1, &k(2), &k(1))];
+        let mut keys = BTreeMap::from([(id(3), k(3))]);
+        walk_chain(&n, &chain, &id(3), &mut keys).unwrap();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(*keys[&id(1)], [1u8; 32]);
+        let mut old = BTreeMap::from([(id(2), k(2))]);
+        walk_chain(&n, &chain, &id(2), &mut old).unwrap();
+        assert!(!old.contains_key(&id(3)), "an older key never reaches a newer one");
+        let forged = vec![link(3, 2, &k(8), &k(2))];
+        assert!(walk_chain(&n, &forged, &id(3), &mut BTreeMap::from([(id(3), k(3))])).is_err());
+        // the names the core rule walks agree with the keys reached
+        let links: Vec<_> = chain.iter().map(|l| commonty_accounts_core::content::Link { from: l.from.name(&n), to: l.to.name(&n) }).collect();
+        assert!(commonty_accounts_core::content::reaches(&links, &id(3).name(&n), &id(1).name(&n)));
+        assert!(!commonty_accounts_core::content::reaches(&links, &id(1).name(&n), &id(3).name(&n)));
     }
 }

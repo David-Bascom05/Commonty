@@ -870,6 +870,125 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     }
 }
 
+// Revoking re-encrypts nothing (storage.md, Key hierarchy): a removal moves
+// the key, the next write stores only its own chunks and the manifest, and
+// moves the manifest on with a link of the epoch chain. The removed member
+// holds no key of the new epoch; someone added later reads every file,
+// old ones through the chain. Entries are checked against Write at their
+// position: one signed by a reader, or by a member after their removal, is
+// refused. The same bytes in two namespaces share no stored name.
+#[test]
+fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let (dw, rw, gw, mw) = (key(2), key(12), key(22), key(32));
+    let ravi = w.person(10, "ravi", 11, 12);
+    let gita = w.person(20, "gita", 21, 22);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    w.change(json!({"do":"add", "key":hex::encode(gita), "role":"guest"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    let mut guest = w.honest("guest", gita, key(22));
+    settle(&mut [&mut owner, &mut member, &mut guest], &w.record);
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(64 << 20)) }).collect();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([4; 32]) };
+    let other = Namespace { thing: hex::encode([5; 32]), ..namespace.clone() };
+    let old: Vec<u8> = (0..3 * 1024 * 1024 + 5).map(|i: usize| (i / 997 % 251) as u8).collect();
+    let first = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        c.put("old.bin", &old, 1).unwrap();
+        c.commit().unwrap()
+    };
+    {
+        let mut c = Content::open(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, namespace.clone(), &boxes).unwrap();
+        c.put("ravi.txt", b"written by a member with Write", 2).unwrap();
+        c.commit().unwrap();
+    }
+    // the same bytes in another namespace: no stored name in common (no
+    // convergent names a box could match), dedup never crosses namespaces
+    let names = |b: &BoxStore| b.store.list("s/").unwrap().into_iter().map(|n| n.rsplit('/').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+    let before_other = names(&boxes[0]);
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, other.clone(), &boxes).unwrap();
+        c.put("old.bin", &old, 1).unwrap();
+        c.commit().unwrap();
+    }
+    let after_other = names(&boxes[0]);
+    assert_eq!(after_other.len() - before_other.len(), 5, "four new pieces on this disk and a manifest: nothing shared");
+    let held: Vec<_> = boxes.iter().map(|b| b.store.list("s/").unwrap().into_iter().filter(|n| n.contains("/pieces/")).collect::<std::collections::BTreeSet<_>>()).collect();
+
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner, &mut guest], &w.record);
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        assert!(c.needs_reseal());
+        assert_eq!(c.get("old.bin").unwrap(), old, "old data opens under its own epoch");
+        c.put("new.txt", b"after the removal", 3).unwrap();
+        c.commit().unwrap()
+    };
+    // nothing re-encrypted: every piece from before is still there, and the
+    // write added at most its own chunk's three pieces (a tiny chunk's
+    // padding piece is all zeros, and so named as another's)
+    let mut added = 0;
+    for (b, before) in boxes.iter().zip(&held) {
+        let now: std::collections::BTreeSet<_> = b.store.list("s/").unwrap().into_iter().filter(|n| n.contains("/pieces/")).collect();
+        assert!(before.is_subset(&now));
+        added += now.len() - before.len();
+    }
+    assert!((1..=3).contains(&added), "{added}");
+    let (f, n) = (first.request.version.parsed().unwrap(), next.request.version.parsed().unwrap());
+    assert!(n.epoch > f.epoch || n.generation > f.generation);
+    // the removed member's ring never gets the key the new head is under
+    let (record, _, _) = namespace.parsed().unwrap();
+    assert!(member.ring.key_at(&record, &n.keyset, (n.epoch, n.generation)).is_none());
+    let _ = member.ring.sync(&member.users, member.t.as_ref(), &record);
+    assert!(member.ring.key_at(&record, &n.keyset, (n.epoch, n.generation)).is_none());
+    assert!(Content::open(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, namespace.clone(), &boxes).is_err());
+    // the guest reads all, the file of a member since removed included: it
+    // was written while they had Write
+    {
+        let c = Content::open(&guest.users, guest.t.as_ref(), gita, &gw, &mut guest.ring, namespace.clone(), &boxes).unwrap();
+        assert_eq!(c.get("old.bin").unwrap(), old);
+        assert_eq!(c.get("ravi.txt").unwrap(), b"written by a member with Write");
+        assert_eq!(c.get("new.txt").unwrap(), b"after the removal");
+    }
+    // someone added after reads everything: the chain needs only the newest
+    // key (the walk alone is in content's own tests)
+    let mina = w.person(30, "mina", 31, 32);
+    w.change(json!({"do":"add", "key":hex::encode(mina), "role":"member"}));
+    let mut late = w.honest("late", mina, key(32));
+    settle(&mut [&mut owner, &mut guest, &mut late], &w.record);
+    {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        if c.needs_reseal() { c.reseal().unwrap(); }
+    }
+    {
+        let c = Content::open(&late.users, late.t.as_ref(), mina, &mw, &mut late.ring, namespace.clone(), &boxes).unwrap();
+        assert_eq!(c.get("old.bin").unwrap(), old);
+        assert_eq!(c.get("new.txt").unwrap(), b"after the removal");
+    }
+    // an entry signed by a reader, or by the removed member at the positions
+    // after their removal: refused (an injected file never opens)
+    let chain = owner.users.access_read(&record, &w.david, &dw).unwrap();
+    let names_key = owner.users.pinned_names_key().unwrap();
+    let mut h = n;
+    h.names = owner.users.records().len() as u64;
+    h.access = chain.changes.len() as u64;
+    let now = owner.users.info().unwrap()["now"].as_u64().unwrap();
+    let check_at = |account: Key, way: &SigningKey| {
+        let bytes = b"an entry".to_vec();
+        let sig = hex::encode(Speaker::sign(way, &bytes));
+        commonty_accounts_worker::content::entry_policy(&owner.users.owner(), &names_key, owner.users.admins(), &owner.users.records(), &chain.changes,
+            &namespace, &account, &Speaker::public(way), now, &h, &bytes, &sig)
+    };
+    assert!(check_at(w.david, &dw).is_ok());
+    assert!(check_at(gita, &gw).is_err(), "a reader cannot author an entry");
+    assert!(check_at(ravi, &rw).is_err(), "a removed member cannot author one now");
+    assert!(check_at(w.david, &key(99)).is_err(), "nor a key that is no way of the account");
+}
+
 // The real shared request gate, with only its physical wire transport replaced
 // by a local call. Outer wire signatures are covered by storage-net's tests;
 // here the request's signer is the key the device's store was opened with.
@@ -1182,10 +1301,11 @@ fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
     // two boxes go away partway through the rewrite
     let flaky: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32],
         store: Arc::new(Flaky { inner: d.clone(), left: std::sync::Mutex::new(if i == 0 { usize::MAX } else { 2 }) }) as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    // the optional re-encryption, cut short: the old head stays, readable
     {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &flaky).unwrap();
         assert!(c.needs_reseal());
-        assert!(c.reseal().is_err());
+        assert!(c.reencrypt().is_err());
     }
     {
         let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
@@ -1195,7 +1315,7 @@ fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
     let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
     let next = {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
-        c.reseal().unwrap()
+        c.reencrypt().unwrap()
     };
     assert_eq!(first.request.version.logical, next.request.version.logical);
     assert_ne!(first.request.version.epoch, next.request.version.epoch);
