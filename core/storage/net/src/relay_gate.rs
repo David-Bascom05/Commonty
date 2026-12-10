@@ -25,6 +25,11 @@
 // guest is served while the inviter is a member, the signing device is in
 // the newest chain held for the inviter's account, and the pass has not run
 // out; one key per invite, and at most MOST_GUESTS keys per inviter at once.
+// A pass lives a day at most (MOST_PASS): the inviter's device signs it
+// again while the guest still reaches the thing, so a guest taken off, or a
+// link withdrawn, stops being served within the day without any word to the
+// relay. Where the guests ledger is read (`GuestLedger`), its word counts
+// at once: a guest it does not hold is refused and swept out.
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
@@ -52,8 +57,16 @@ enum Who {
 
 // guest keys one member's invites bring in at once
 pub const MOST_GUESTS: usize = 20;
-// the longest a pass may run
-pub const MOST_PASS: u64 = 90 * 24 * 60 * 60;
+// the longest a pass may run: a day, signed again while the grant holds
+pub const MOST_PASS: u64 = 24 * 60 * 60;
+
+// The guests ledger's word (commonty_accounts_guests, in the users Worker
+// once it orders guests' steps): whether `guest` still reaches what the
+// invite with link key `link` granted, the link not withdrawn and the guest
+// not taken off. None when it cannot be read: then the guest is not served.
+pub trait GuestLedger: Send + Sync {
+    fn holds(&self, guest: &Key, link: &Key) -> Option<bool>;
+}
 const GUEST_PREFIX: &str = "guest.";
 
 // What a guest's device shows our relays and the storage Worker
@@ -146,6 +159,8 @@ struct State {
 pub struct RelayGate {
     pub boxes: Arc<Roster>,
     pub members: Option<Arc<RootGate>>,
+    // the guests ledger, where one is read
+    guests: Option<Arc<dyn GuestLedger>>,
     // the owners' spaces on this box, where their accounts are kept
     pub store: Option<Arc<dyn PieceStore>>,
     // where the relay keeps the newest chain it has seen per account
@@ -187,10 +202,18 @@ impl RelayGate {
         Arc::new(RelayGate {
             boxes,
             members,
+            guests: None,
             store,
             dir,
             state: Mutex::new(State::default()),
         })
+    }
+
+    // guests held to the ledger's word as well as their passes
+    pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate> {
+        let mut g = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("the gate is set up before it is shared"));
+        g.guests = Some(ledger);
+        Arc::new(g)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -240,6 +263,7 @@ impl RelayGate {
                     && now() < until
                     && s.chains.get(&inviter).is_some_and(|a| names(a, &NodeKey(device)) && self.member_now(a))
                     && s.links.get(&link).is_none_or(|k| k == key)
+                    && self.guests.as_ref().is_none_or(|l| l.holds(&key.0, &link) == Some(true))
             }
         }
     }

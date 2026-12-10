@@ -2466,6 +2466,29 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     assert!(!gate.admit_device(&gk, &good));
     assert!(!gate.admit_guest(&gk, &commonty_storage_net::relay_gate::token(&chain)));
 
+    // a pass lives a day at most
+    assert!(!gate.admit_guest(&gk, &pass(now() + 25 * 3600, device.as_ref(), &guest)));
+
+    // where the guests ledger is read: a guest taken off (or its link
+    // withdrawn) is refused and swept out at once, pass or no pass
+    struct Ledger(Arc<std::sync::Mutex<bool>>);
+    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
+        fn holds(&self, _guest: &[u8; 32], _link: &[u8; 32]) -> Option<bool> {
+            Some(*self.0.lock().unwrap())
+        }
+    }
+    let holds = Arc::new(std::sync::Mutex::new(true));
+    let members2 = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let led = RelayGate::new(Roster::new(), Some(members2)).with_guests(Arc::new(Ledger(holds.clone())));
+    let kicked2 = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let k2 = kicked2.clone();
+    led.on_kick(Arc::new(move |key| k2.lock().unwrap().push(*key)));
+    assert!(led.admit_guest(&gk, &good));
+    *holds.lock().unwrap() = false;
+    assert_eq!(led.sweep(), 1);
+    assert_eq!(*kicked2.lock().unwrap(), vec![gk]);
+    assert!(!led.admit_guest(&gk, &good));
+
     // the inviter leaves the users log: the recheck closes the guest
     table.lock().unwrap().as_mut().unwrap().clear();
     std::thread::sleep(std::time::Duration::from_millis(1100));

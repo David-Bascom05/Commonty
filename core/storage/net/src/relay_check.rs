@@ -103,24 +103,17 @@ impl RelayRole {
     }
 }
 
-// What a box may offer: the router's mapping of both ports, else a public
-// address it learned (a forwarded port, at the relay's own ports), else the
-// address its owner named
+// What a box may offer: the router's mapping of both ports (onto the same
+// outside ports: a relay is only ever named at its own), else the address
+// its owner named, else a public address it learned (a forwarded port, at
+// the relay's own ports)
 pub fn candidate(mapped: Option<(SocketAddrV4, SocketAddrV4)>, found: &[SocketAddr], named: Option<IpAddr>, pin: [u8; 32]) -> Option<RelaySpec> {
-    if let Some((t, u)) = mapped {
-        let spec = RelaySpec::new(SocketAddr::V4(t), u.port(), pin);
-        if crate::arbiter::relay_ok(&spec) {
-            return Some(spec);
-        }
-    }
-    let public = |ip: &IpAddr| match ip {
-        IpAddr::V4(v) => !v.is_private() && !v.is_loopback() && !v.is_link_local() && !v.is_unspecified(),
-        IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000,
-    };
-    named
+    let at = |ip: IpAddr| RelaySpec::new(SocketAddr::new(ip, RELAY_TCP), RELAY_UDP, pin);
+    let mapped = mapped.filter(|(t, u)| t.port() == RELAY_TCP && u.port() == RELAY_UDP).map(|(t, _)| at(IpAddr::V4(*t.ip())));
+    mapped
         .into_iter()
-        .chain(found.iter().map(|a| a.ip()).filter(public))
-        .map(|ip| RelaySpec::new(SocketAddr::new(ip, RELAY_TCP), RELAY_UDP, pin))
+        .chain(named.map(at))
+        .chain(found.iter().map(|a| at(a.ip())))
         .find(crate::arbiter::relay_ok)
 }
 
@@ -289,15 +282,21 @@ mod tests {
     #[test]
     fn a_box_offers_a_mapping_first_then_a_public_address_never_a_private_one() {
         let pin = [7; 32];
-        let mapped = Some(("8.8.8.8:40443".parse().unwrap(), "8.8.8.8:47842".parse().unwrap()));
-        assert_eq!(candidate(mapped, &[], None, pin).unwrap().to_string(), format!("https://8.8.8.8:40443 47842 {}", hex::encode(pin)));
+        let mapped = Some(("8.8.8.8:443".parse().unwrap(), "8.8.8.8:7842".parse().unwrap()));
+        assert_eq!(candidate(mapped, &[], None, pin).unwrap().to_string(), format!("https://8.8.8.8:443 7842 {}", hex::encode(pin)));
         let found: Vec<SocketAddr> = vec!["192.168.1.2:7481".parse().unwrap(), "9.9.9.9:7481".parse().unwrap()];
         assert_eq!(candidate(None, &found, None, pin).unwrap().url, "https://9.9.9.9:443");
         assert!(candidate(None, &found[..1], None, pin).is_none());
         assert_eq!(candidate(None, &[], Some("1.1.1.1".parse().unwrap()), pin).unwrap().url, "https://1.1.1.1:443");
-        // a mapping onto a low port other than 443 is not offered
-        let low = Some(("8.8.8.8:22".parse().unwrap(), "8.8.8.8:7842".parse().unwrap()));
-        assert!(candidate(low, &[], None, pin).is_none());
+        // a mapping onto other outside ports, or onto a house or CGNAT
+        // address, is not offered
+        for (t, u) in [("8.8.8.8:40443", "8.8.8.8:7842"), ("8.8.8.8:443", "8.8.8.8:47842"), ("10.0.0.1:443", "10.0.0.1:7842"), ("100.64.1.1:443", "100.64.1.1:7842")] {
+            assert!(candidate(Some((t.parse().unwrap(), u.parse().unwrap())), &[], None, pin).is_none(), "{t}");
+        }
+        for ip in ["172.16.0.1", "100.127.0.1", "fd00::1", "fe80::1", "::1"] {
+            assert!(candidate(None, &[], Some(ip.parse().unwrap()), pin).is_none(), "{ip}");
+        }
+        assert!(candidate(None, &[], Some("2600:1700::21".parse().unwrap()), pin).is_some());
     }
 
     #[test]

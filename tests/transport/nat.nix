@@ -9,7 +9,8 @@
 { pkgs, lib, ... }:
 let
   nat = pkgs.callPackage ../../core/transport/package.nix { testing = true; };
-  # vlan 1 is the internet; each home its own
+  # vlan 1 is the internet (a public range, as relays must be on one); each
+  # home its own
   on =
     vlan: ip:
     {
@@ -28,7 +29,7 @@ let
     ];
     networking.interfaces.eth1.ipv4.addresses = lib.mkForce [
       {
-        address = "10.0.0.${toString (home * 10)}";
+        address = "20.0.0.${toString (home * 10)}";
         prefixLength = 24;
       }
     ];
@@ -72,9 +73,7 @@ let
       externalInterface = "eth1";
       internalIPs = [ "eth2" ];
       natpmp = true;
-      # the test's internet is 10.0.0.0/24
       appendConfig = ''
-        ext_allow_private_ipv4=yes
         allow 1-65535 192.168.1.0/24 1-65535
       '';
     };
@@ -84,12 +83,12 @@ in
 {
   nodes = {
     relay = {
-      imports = [ (on 1 "10.0.0.1") ];
+      imports = [ (on 1 "20.0.0.1") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };
     cloud = {
-      imports = [ (on 1 "10.0.0.2") ];
+      imports = [ (on 1 "20.0.0.2") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };

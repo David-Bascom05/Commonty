@@ -2342,22 +2342,32 @@ function expand6(text) {
 // unchanged addresses are written again at most this often
 const ADDRS_REFRESH = 24 * 60 * 60;
 // What a box signs of the relay it offers (storage/net/src/arbiter.rs,
-// relay_message), and the shape of one (relay_ok): https to an address
-// addrOk takes, on 443 or an unprivileged port, its address discovery on 7842
-// or an unprivileged port, and its certificate's SHA-256
+// relay_message), and the shape of one (relay_ok): https to a public
+// address (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7, nor any
+// addrOk refuses) on the relay's own ports, 443 and 7842 for its address
+// discovery, and its certificate's SHA-256
+export const RELAY_TCP = 443;
+export const RELAY_UDP = 7842;
 export const relayMessage = (key, at, spec, ok) => `commonty storage relay v1\n${key}\n${at}\n${spec}\n${ok ? 1 : 0}`;
 export function relayOk(spec) {
   if (typeof spec !== 'string' || spec.length > 200) return false;
-  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):([1-9]\d{0,4}) ([1-9]\d{0,4}) [0-9a-f]{64}$/.exec(spec);
-  if (!m) return false;
-  const [port, qad] = [Number(m[2]), Number(m[3])];
-  if (port > 65535 || qad > 65535 || (port < 1024 && port !== 443) || (qad < 1024 && qad !== 7842)) return false;
+  const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):(\d+) (\d+) [0-9a-f]{64}$/.exec(spec);
+  if (!m || m[2] !== String(RELAY_TCP) || m[3] !== String(RELAY_UDP)) return false;
+  if (m[1].startsWith('[')) {
+    const g = expand6(m[1].slice(1, -1));
+    if (!g || (g[0] & 0xe000) !== 0x2000) return false;
+  } else {
+    const [a, b] = m[1].split('.').map(Number);
+    if (a === 10 || (a === 172 && (b & 0xf0) === 16) || (a === 192 && b === 168) || (a === 100 && (b & 0xc0) === 64)) return false;
+  }
   return addrOk(`http://${m[1]}:${PIECE_PORT}`);
 }
 // A guest's pass (storage/net/src/relay_gate.rs, GuestPass::token): "guest."
 // and base64url of the inviter's chain, the thing, the link key, the host
 // box, until when, the signing device, its signature and the link key's
-export const GUEST_PASS_MOST = 90 * 24 * 60 * 60;
+// a pass lives a day at most: the inviter's device signs it again while
+// the grant holds (relay_gate.rs, MOST_PASS)
+export const GUEST_PASS_MOST = 24 * 60 * 60;
 export const guestInviteMessage = (thing, link, host, until) => `commonty guest relay invite v1\n${thing}\n${link}\n${host}\n${until}`;
 export function parseGuestPass(pass) {
   if (typeof pass !== 'string' || !pass.startsWith('guest.') || pass.length > 1 << 22 || /[^A-Za-z0-9_-]/.test(pass.slice(6))) return null;

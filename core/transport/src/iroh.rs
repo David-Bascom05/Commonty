@@ -197,22 +197,62 @@ pub struct IrohTransport {
     token: Mutex<Option<String>>,
 }
 
+// The relays kept, and their pins. The verifier knows a relay by the IP its
+// URL names (rustls gives no port), so an IP is pinned once: two pinned
+// relays naming one IP with different ports or pins are both dropped, never
+// one taken over the other; and a relay checked by roots is dropped when its
+// host is a pinned IP, so a pin never stands for a CA's check nor a CA's for
+// a pin's.
+pub fn sound(urls: &[String], pinned: &[RelaySpec]) -> (Vec<String>, Vec<RelaySpec>) {
+    let mut by_ip: HashMap<IpAddr, Vec<&RelaySpec>> = HashMap::new();
+    for r in pinned {
+        if let Some(a) = r.addr() {
+            let at = by_ip.entry(a.ip()).or_default();
+            if !at.contains(&r) {
+                at.push(r);
+            }
+        }
+    }
+    let kept: Vec<RelaySpec> = pinned
+        .iter()
+        .filter(|r| r.addr().is_some_and(|a| by_ip.get(&a.ip()).is_some_and(|v| v.len() == 1)))
+        .fold(vec![], |mut out, r| {
+            if !out.contains(r) {
+                out.push(r.clone());
+            }
+            out
+        });
+    for (ip, v) in &by_ip {
+        if v.len() > 1 {
+            eprintln!("relays: {} pinned relays name {ip}: none of them is used", v.len());
+        }
+    }
+    let host_ip = |u: &String| -> Option<IpAddr> {
+        let host = u.strip_prefix("https://")?.split('/').next()?;
+        host.parse::<SocketAddr>().map(|a| a.ip()).ok().or_else(|| host.trim_start_matches('[').trim_end_matches(']').parse().ok())
+    };
+    let urls = urls
+        .iter()
+        .filter(|u| host_ip(u).is_none_or(|ip| !by_ip.contains_key(&ip)))
+        .cloned()
+        .collect();
+    (urls, kept)
+}
+
 fn pins_of(pinned: &[RelaySpec]) -> HashMap<IpAddr, [u8; 32]> {
-    pinned.iter().filter_map(|r| Some((r.addr()?.ip(), r.pin))).collect()
+    sound(&[], pinned).1.iter().filter_map(|r| Some((r.addr()?.ip(), r.pin))).collect()
 }
 
 // each relay's URL and how the endpoint speaks to it: a pinned one's address
 // discovery on the port its box named
 fn relay_configs(urls: &[String], pinned: &[RelaySpec], token: &Option<String>) -> Result<Vec<(RelayUrl, Arc<::iroh::RelayConfig>)>, Error> {
+    let (urls, pinned) = sound(urls, pinned);
     let mut out: Vec<(RelayUrl, Arc<::iroh::RelayConfig>)> = vec![];
-    for u in urls {
+    for u in &urls {
         let url = relay_url(u)?;
         out.push((url.clone(), relay_config(&url, None, token)));
     }
-    for r in pinned {
-        if r.addr().is_none() {
-            return Err(Error::Unreachable(format!("a pinned relay is reached at an IP: {}", r.url)));
-        }
+    for r in &pinned {
         let url = relay_url(&r.url)?;
         if !out.iter().any(|(u, _)| *u == url) {
             out.push((url.clone(), relay_config(&url, Some(r.qad), token)));

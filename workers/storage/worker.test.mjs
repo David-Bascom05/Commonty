@@ -2103,13 +2103,18 @@ test('a box\'s relay goes only to members, boxes and guests with a pass, as the 
   assert.equal((await listAs(guest, { pass: await pass({ signer: key(seed(41)) }) })).relay, undefined);
   assert.equal((await listAs(guest, { pass: await pass({ by: key(seed(42)) }) })).relay, undefined);
   assert.equal((await listAs(guest, { pass: await pass({ untilAt: now() - 1 }) })).relay, undefined);
+  // a pass lives a day at most
+  assert.equal((await listAs(guest, { pass: await pass({ untilAt: now() + 25 * 3600 }) })).relay, undefined);
   assert.equal((await listAs(guest, { pass: 'guest.AAAA' })).relay, undefined);
   // only relays at an address others reach, on 443 or a high port
   for (const bad of [`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:22 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 53 ${'ab'.repeat(32)}`,
+    `https://8.8.8.8:40443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 47842 ${'ab'.repeat(32)}`,
+    `https://10.0.0.1:443 7842 ${'ab'.repeat(32)}`, `https://172.16.4.1:443 7842 ${'ab'.repeat(32)}`, `https://192.168.1.2:443 7842 ${'ab'.repeat(32)}`,
+    `https://100.64.0.1:443 7842 ${'ab'.repeat(32)}`, `https://[fd00::1]:443 7842 ${'ab'.repeat(32)}`, `https://[fe80::1]:443 7842 ${'ab'.repeat(32)}`,
     `https://relay.example:443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 7842 ab`, `https://8.8.8.8:0443 7842 ${'ab'.repeat(32)}`]) {
     assert.equal(relayOk(bad), false, bad);
   }
-  assert.equal(relayOk(`https://[2600:1700::21]:40443 47842 ${'ab'.repeat(32)}`), true);
+  assert.equal(relayOk(`https://[2600:1700::21]:443 7842 ${'ab'.repeat(32)}`), true);
   later(1);
   assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true))[0], 200);
   assert.equal((await listAs(boxB)).relay, spec);

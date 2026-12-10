@@ -7,8 +7,8 @@
 # box2 its NAT's address, pieces go through it when punching is blocked, a
 # stranger is not served, a guest is by its pass, and a member's device is
 # closed when the users log drops the member.
-relay_url = "https://10.0.0.1:8443"
-cf = "http://10.0.0.2:8787"
+relay_url = "https://20.0.0.1:8443"
+cf = "http://20.0.0.2:8787"
 
 start_all()
 for m in (relay, cloud, nat1, nat2, box1, box2):
@@ -16,7 +16,7 @@ for m in (relay, cloud, nat1, nat2, box1, box2):
 
 # the homes are cut off from each other but through the internet
 box1.fail("ping -c1 -W1 192.168.2.2")
-box1.succeed("ping -c1 -W2 10.0.0.1")
+box1.succeed("ping -c1 -W2 20.0.0.1")
 
 relay.succeed("systemd-run --unit nat-relay -- commonty-nat relay 0.0.0.0:8443 " + relay_url + " /tmp/relay.der 1 2")
 relay.wait_until_succeeds("journalctl -u nat-relay | grep -q 'relay ready'")
@@ -45,12 +45,12 @@ def fetch():
 with subtest("directly, after punching through both NATs"):
     out = fetch()
     print(out)
-    assert "path direct 10.0.0.20" in out, out
+    assert "path direct 20.0.0.20" in out, out
     assert frames() == 0, "a frame went through Cloudflare on a direct path"
 
 with subtest("through the box relay when punching is blocked"):
     # UDP between the two homes' public addresses dropped on both routers
-    for r, other in ((nat1, "10.0.0.20"), (nat2, "10.0.0.10")):
+    for r, other in ((nat1, "20.0.0.20"), (nat2, "20.0.0.10")):
         r.succeed(
             "nft add table inet block && "
             "nft add chain inet block out '{ type filter hook postrouting priority 0 ; }' && "
@@ -58,7 +58,7 @@ with subtest("through the box relay when punching is blocked"):
         )
     out = fetch()
     print(out)
-    assert "path relayed https://10.0.0.1:8443" in out, out
+    assert "path relayed https://20.0.0.1:8443" in out, out
     assert frames() == 0, "a frame went through Cloudflare beside a box relay"
 
 with subtest("through Cloudflare when no box relays"):
@@ -74,7 +74,7 @@ with subtest("box1's router maps its relay's ports; box2, of another home, check
         r.succeed("nft delete table inet block")
     box1.succeed("commonty-nat owner > /tmp/members && mkdir -p /tmp/rb")
     box1.succeed(f"systemd-run --unit nat-relaybox -- commonty-nat relaybox 1 2 {cf} /tmp/members /tmp/rb")
-    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay offered https://10.0.0.10:'", timeout=180)
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay offered https://20.0.0.10:'", timeout=180)
     spec = box1.succeed("cat /tmp/rb/spec").strip()
     addr1 = box1.succeed("cat /tmp/rb/addr").strip()
     print("offered", spec)
@@ -85,11 +85,11 @@ with subtest("box1's router maps its relay's ports; box2, of another home, check
     print(out)
     assert "checked: 1 reachable" in out, out
     # the relay box's address discovery: box2 learns the address its NAT gives it
-    assert "qad 10.0.0.20:" in out, out
-    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay passed https://10.0.0.10:'", timeout=60)
+    assert "qad 20.0.0.20:" in out, out
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay passed https://20.0.0.10:'", timeout=60)
 
 with subtest("through the relay box when punching is blocked"):
-    for r, other in ((nat1, "10.0.0.20"), (nat2, "10.0.0.10")):
+    for r, other in ((nat1, "20.0.0.20"), (nat2, "20.0.0.10")):
         r.succeed(
             "nft add table inet block && "
             "nft add chain inet block out '{ type filter hook postrouting priority 0 ; }' && "
@@ -98,7 +98,7 @@ with subtest("through the relay box when punching is blocked"):
     before = frames()
     out = box2.succeed(f"commonty-nat fetchp 2 1 /tmp/addr1 /tmp/spec {cf} 2>&1")
     print(out)
-    assert "path relayed https://10.0.0.10" in out, out
+    assert "path relayed https://20.0.0.10" in out, out
     assert frames() == before, "a frame went through Cloudflare beside the relay box"
 
 with subtest("a stranger is not served; a guest is, by its pass"):

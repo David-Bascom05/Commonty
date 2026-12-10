@@ -344,3 +344,21 @@ fn a_relay_spec_reads_only_as_written() {
         assert!(RelaySpec::parse(&bad).is_none(), "{bad}");
     }
 }
+
+// One pin an IP: two pinned relays naming one IP differently are both
+// dropped, and a relay checked by roots at a pinned IP is not used
+#[test]
+fn colliding_pins_are_refused_and_never_stand_for_roots() {
+    use commonty_transport::iroh::sound;
+    use commonty_transport::RelaySpec;
+    let a = RelaySpec::new("8.8.8.8:443".parse().unwrap(), 7842, [1; 32]);
+    let same_ip_other_pin = RelaySpec::new("8.8.8.8:443".parse().unwrap(), 7842, [2; 32]);
+    let same_ip_other_port = RelaySpec::new("8.8.8.8:8443".parse().unwrap(), 7842, [1; 32]);
+    let b = RelaySpec::new("9.9.9.9:443".parse().unwrap(), 7842, [3; 32]);
+    assert_eq!(sound(&[], &[a.clone(), b.clone(), a.clone()]).1, vec![a.clone(), b.clone()]);
+    assert_eq!(sound(&[], &[a.clone(), same_ip_other_pin, b.clone()]).1, vec![b.clone()]);
+    assert_eq!(sound(&[], &[a.clone(), same_ip_other_port]).1, vec![]);
+    let urls = vec!["https://8.8.8.8:8443".to_string(), "https://relay.example".to_string(), "https://[2600::1]:443".to_string()];
+    let (kept, _) = sound(&urls, &[a, b]);
+    assert_eq!(kept, vec!["https://relay.example".to_string(), "https://[2600::1]:443".to_string()]);
+}

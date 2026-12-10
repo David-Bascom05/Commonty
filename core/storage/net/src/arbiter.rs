@@ -278,13 +278,13 @@ pub fn relay_message(key: &Key, at: u64, spec: &str, ok: bool) -> String {
     format!("commonty storage relay v1\n{}\n{at}\n{spec}\n{}", hex(key), u8::from(ok))
 }
 
-// A relay a box may name: https to an IP others can reach (addr_ok's rule),
-// on 443 or an unprivileged port, its address discovery on 7842 or an
-// unprivileged port: never a box's own services on a low port
+// A relay a box may name: https to a public address (never a house, CGNAT
+// or unique-local one, nor any addr_ok refuses), on the relay's own ports
+// (relay_check::RELAY_TCP and RELAY_UDP, which a router mapped as asked):
+// nodes are never pointed at another service, here or anywhere
 pub fn relay_ok(r: &RelaySpec) -> bool {
     let Some(a) = r.addr() else { return false };
-    let low = |p: u16| p < 1024;
-    if (low(a.port()) && a.port() != 443) || (low(r.qad) && r.qad != 7842) {
+    if a.port() != crate::relay_check::RELAY_TCP || r.qad != crate::relay_check::RELAY_UDP || !public_ip(&a.ip()) {
         return false;
     }
     let probe = match a.ip() {
@@ -292,6 +292,19 @@ pub fn relay_ok(r: &RelaySpec) -> bool {
         std::net::IpAddr::V6(ip) => format!("http://[{ip}]:{PIECE_PORT}"),
     };
     addr_ok(&probe)
+}
+
+// an address of the internet's: not RFC 1918, CGNAT (100.64/10), loopback,
+// link-local or unspecified; for IPv6 global unicast (2000::/3), so never
+// unique-local (fc00::/7)
+pub fn public_ip(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || (o[0] == 100 && (o[1] & 0xc0) == 64))
+        }
+        std::net::IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000,
+    }
 }
 
 // a relay record older than this is not used: its box has not said it again
@@ -570,6 +583,21 @@ mod boxes_tests {
         // signed by the Worker instead of the box, or not an address: none
         assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker), &wk).unwrap()[0].addrs.is_empty());
         assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk), &wk).unwrap()[0].addrs.is_empty());
+    }
+
+    // a relay only at a public address and on the relay's own ports
+    #[test]
+    fn a_relay_is_named_only_public_on_its_own_ports() {
+        use super::relay_ok;
+        use commonty_transport::RelaySpec;
+        let at = |s: &str, q: u16| RelaySpec::new(s.parse().unwrap(), q, [1; 32]);
+        assert!(relay_ok(&at("8.8.8.8:443", 7842)));
+        assert!(relay_ok(&at("[2600:1700::21]:443", 7842)));
+        for (a, q) in [("8.8.8.8:8443", 7842), ("8.8.8.8:443", 47842), ("10.0.0.1:443", 7842), ("172.20.0.1:443", 7842),
+            ("192.168.1.2:443", 7842), ("100.64.0.1:443", 7842), ("127.0.0.1:443", 7842), ("[fd00::1]:443", 7842), ("[fe80::1]:443", 7842),
+            ("192.0.2.1:443", 7842)] {
+            assert!(!relay_ok(&at(a, q)), "{a} {q}");
+        }
     }
 
     // never a box's own machine, link-local, multicast, broadcast,

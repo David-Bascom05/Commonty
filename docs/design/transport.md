@@ -100,17 +100,19 @@ record names is closed with code 403 before it is handed on.
   encrypted and checked end to end), and each key is rate-limited.
 - Guests (games.md, Guests) show a pass instead of a chain: their
   inviter's chain, the invite one of the inviter's devices signed (the
-  thing, the link's public key, the box hosting it, until when, at most 90
-  days), and the link key's signature over the guest's own key. Served
+  thing, the link's public key, the box hosting it, until when, at most a
+  day), and the link key's signature over the guest's own key. Served
   while the inviter is a member, the signing device is in the newest chain
   held for the inviter's account, and the pass has not run out; one key per
   invite, at most 20 guest keys per inviter at once, and the per-client
-  byte rate as for everyone. The relay cannot hold a guest to the box it
+  byte rate as for everyone. The inviter's device signs the pass again
+  while the grant holds, so a guest taken off or a link withdrawn stops
+  being served within the day; where the guests ledger is read
+  (`GuestLedger`), its word counts at once and the sweep closes the guest. The relay cannot hold a guest to the box it
   was invited to: iroh's relay forwards to any key and has no hook per
   packet (only `on_connect`). What keeps a guest to its server is end to
   end: the host box's own check of the guest's key; any other box refuses
-  it (403). A grant revoked before the pass runs out costs relay bandwidth
-  only, until the guests ledger is read by relays as the users log is.
+  it (403).
 - `proofs/model/Transport/Trust.lean` models both rules: connections and
   relay admission, members' devices and guests.
 
@@ -123,9 +125,13 @@ to members, the fleet's boxes and guests.
 
 - Every box offers one (`commonty.storage.publicRelay`, on by default): it
   listens on TCP 443 (its own TLS) and UDP 7842 (address discovery), and
-  asks its router to map both (UPnP, NAT-PMP or PCP, the `portmapper` crate
-  iroh uses for its own port), or takes the IP its owner forwarded them at
-  (`publicRelay.address`), or a public address the transport learned.
+  asks its router to map both onto the same outside ports (UPnP, NAT-PMP or
+  PCP, the `portmapper` crate iroh uses for its own port), or takes the IP
+  its owner forwarded them at (`publicRelay.address`), or a public address
+  the transport learned. A relay is only ever named at a public address
+  (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7) and at 443 and
+  7842 exactly, so no node is ever pointed at another service; a router
+  that maps other outside ports hosts no relay.
 - It is a relay only once a box of another home (by the signed `where`)
   reaches it from outside: that box connects to it as a relay client over
   the pinned TLS, admitted as a box, then does address discovery on its UDP
@@ -146,9 +152,11 @@ to members, the fleet's boxes and guests.
 - Devices and boxes check a relay's TLS by that pin alone: iroh 1.6 takes
   a custom server certificate verifier (`CaTlsConfig::
   custom_server_cert_verifier`), so the pin is looked up by the IP the
-  relay URL names and the handshake is signed by the pinned certificate's
-  key; relays not pinned fall back to the configured roots. The same check
-  covers address discovery.
+  relay URL names (rustls gives the verifier no port) and the handshake is
+  signed by the pinned certificate's key. One pin an IP: pinned relays
+  naming one IP differently are all dropped, and a relay checked by roots
+  is never used at a pinned IP, so a pin and a CA never stand for each
+  other. The same check covers address discovery.
 - A relay box reaches its own relay on its loopback (the same server, its
   own pin), so its router need not let it back in at the public address;
   the relay takes only the URLs it was started with (iroh-relay's V3
@@ -166,9 +174,10 @@ to members, the fleet's boxes and guests.
   `relay_ok`, `FleetBox.relay`); guests in `relay_gate.rs` (`GuestPass`);
   the Worker's `keepRelay`, `guestPass` and `relayOk`; the app takes the
   passed relays from the list it already reads (`Net::take_relays`).
-- Not yet: the guest's own app flow (the pass is made by the inviter's
-  device; nothing hands it over yet, as guest accounts themselves are not
-  built), and relays reading a guests ledger for grants revoked early.
+- Not yet: the guest's own app flow (the pass is made, and made again each
+  day, by the inviter's device; nothing hands it over yet, as guest
+  accounts themselves are not built), and a `GuestLedger` reading the
+  guests ledger, which does not exist yet either.
 - The tunnel relay (`transportRelay.url`, relay-<box>.<domain>) still works
   where set; nothing sets it.
 

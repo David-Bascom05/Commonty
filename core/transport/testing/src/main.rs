@@ -433,7 +433,7 @@ fn check(rt: &tokio::runtime::Runtime, a: &[String]) {
     // discovery: the address its NAT gives it
     for _ in 0..60 {
         let direct = t.addr().direct;
-        if let Some(a) = direct.iter().find(|a| a.ip().to_string().starts_with("10.0.0.")) {
+        if let Some(a) = direct.iter().find(|a| a.ip().to_string().starts_with("20.0.0.")) {
             println!("qad {a}");
             return;
         }
