@@ -15,6 +15,7 @@ mod gitworld;
 mod mail;
 mod org;
 mod photos;
+mod photos_albums;
 mod photos_fit;
 mod photos_import;
 mod photos_backup;

@@ -8,7 +8,13 @@
 //! read at the boxes.
 //!
 //! In the album's space:
+//!   name     the album's name (Named, JSON): taken only from its maker
+//!            (the album's thing is made from the maker's account, `make_thing`)
+//!            or a member who may manage it
 //!   e/<id>   one entry (Shared, JSON)
+//!   t/<id>   its grid tile (512 px JPEG): the one thing an album keeps of
+//!            its own, since a library's tiles are packed by month and a
+//!            pack cannot be shared without its neighbours
 use crate::library::{half_name, original as original_name, screen_name, CODECS};
 use commonty_photos_core::kept;
 use commonty_photos_core::library::Item;
@@ -57,6 +63,9 @@ pub struct Shared {
     screen: String,
     #[serde(default)]
     half: Option<String>,
+    // the BLAKE3 hash of its grid tile (t/<id>), which its adder wrote
+    #[serde(default)]
+    pub tile: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +76,59 @@ pub enum Which {
 }
 
 fn entry_name(id: &[u8; 32]) -> String { format!("e/{}", hex::encode(id)) }
+fn tile_name(id: &[u8; 32]) -> String { format!("t/{}", hex::encode(id)) }
+
+#[derive(Serialize, Deserialize)]
+struct Named {
+    name: String,
+    // what the maker's account made the album's thing from
+    #[serde(default)]
+    nonce: Option<String>,
+}
+
+fn thing_of(maker: &[u8; 32], nonce: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key("commonty photos album thing v1");
+    h.update(maker);
+    h.update(nonce);
+    *h.finalize().as_bytes()
+}
+
+/// A new album's thing, made from its maker's account and a random nonce:
+/// only that account can show it made the album (`put_name`, `name`).
+pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32]) {
+    (thing_of(maker, &nonce), nonce)
+}
+
+/// Name the album: its maker with the nonce its thing was made from, or a
+/// member who may manage it with none.
+pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String> {
+    let named = Named { name: name.chars().take(200).collect(), nonce: nonce.map(hex::encode) };
+    space.put("name", &serde_json::to_vec(&named).map_err(|e| e.to_string())?)
+}
+
+/// The album's name, only as its maker or a member who may manage it
+/// (`may_manage`) wrote it; none for anyone else's.
+pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String> {
+    let author = space.author("name")?;
+    let named: Named = serde_json::from_slice(&space.get("name").ok()?).ok()?;
+    let maker = named.nonce.as_deref().and_then(|n| hex::decode(n).ok()).and_then(|n| <[u8; 32]>::try_from(n).ok())
+        .is_some_and(|n| thing_of(&author, &n) == *thing);
+    (maker || may_manage(&author)).then(|| named.name.chars().take(200).collect())
+}
+
+/// An entry's grid tile: only the one its adder wrote, with the hash the
+/// entry names.
+pub fn tile(space: &dyn Space, e: &Shared) -> Option<Vec<u8>> {
+    let name = tile_name(&e.id);
+    if space.author(&name) != Some(e.by) {
+        return None;
+    }
+    let bytes = space.get(&name).ok()?;
+    (Some(blake3::hash(&bytes).to_hex().to_string()) == e.tile).then_some(bytes)
+}
+
+/// This device's grid tiles (512 px), by entry id.
+pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>;
 
 /// Every entry of the album, newest first. One that does not read, or whose
 /// `by` is not the member who signed it, is left out, never guessed at.
@@ -135,19 +197,24 @@ fn make(item: &Item, me: [u8; 32], storage: [u8; 32], shared_of: SharedOf) -> Re
         screen: file(shared_of(&screen_name(&item.id))?),
         // a photo kept before halves were made has none
         half: shared_of(&half_name(&item.id)).ok().map(file),
+        tile: None,
     })
 }
 
 /// Add these of this account's photos: the readers are granted their
 /// bundles first, so no entry is ever seen before it can be read.
-pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], shared_of: SharedOf) -> Result<(), String> {
+pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String> {
     let me = space.me();
     let mut new = items.iter().map(|i| make(i, me, [0; 32], shared_of)).collect::<Result<Vec<_>, _>>()?;
     let storage = space.grant(&mine(space, library, shared_of, &BTreeSet::new(), items)?)?;
     for e in &mut new {
         e.storage = storage;
     }
-    for e in &new {
+    for e in &mut new {
+        if let Some(t) = tiles(&e.id) {
+            e.tile = Some(blake3::hash(&t).to_hex().to_string());
+            space.put(&tile_name(&e.id), &t)?;
+        }
         space.put(&entry_name(&e.id), &serde_json::to_vec(e).map_err(|e| e.to_string())?)?;
     }
     space.commit()
@@ -158,8 +225,12 @@ pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], shared_of: 
 /// its grant back at its next `refresh`.
 pub fn remove(space: &mut dyn Space, library: Library, ids: &[[u8; 32]], shared_of: SharedOf) -> Result<(), String> {
     let gone: BTreeSet<[u8; 32]> = ids.iter().copied().collect();
+    let names = space.names();
     for id in &gone {
         space.remove(&entry_name(id))?;
+        if names.contains(&tile_name(id)) {
+            space.remove(&tile_name(id))?;
+        }
     }
     space.commit()?;
     space.grant(&mine(space, library, shared_of, &BTreeSet::new(), &[])?)?;
@@ -175,7 +246,8 @@ pub fn refresh(space: &mut dyn Space, library: Library, shared_of: SharedOf) -> 
     let mut changed = Vec::new();
     for e in &mine_now {
         let Some(item) = library(&e.id) else { continue };
-        let again = make(&item, me, e.storage, shared_of)?;
+        let mut again = make(&item, me, e.storage, shared_of)?;
+        again.tile = e.tile.clone();
         if again != *e {
             changed.push(again);
         }

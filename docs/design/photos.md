@@ -237,7 +237,12 @@ All three in version one:
   photo out of the album, or a member out of it, ends that read at once.
   Accepted: boxes can see that an album and the owner's library share
   objects. A photo someone else adds to the album is referenced from their
-  own space the same way.
+  own space the same way. The one thing an album keeps of its own is each
+  photo's grid tile (512 px), since a library's tiles are packed by month
+  and a pack cannot be shared without its neighbours; a tile counts only as
+  its photo's adder wrote it, with the hash their entry names.
+- An album's thing is made from its maker's account, so its name counts
+  only as its maker or a member who may manage it wrote it.
 - A family library: a library in a family organisation's space, so everyone
   in the family sees it.
 - Links for people without Commonty: "anyone with the link can view", with
@@ -320,6 +325,15 @@ Built:
   anything (hostile files and stripes are property-tested). Tested end to
   end against the gate (accounts keys tests): only referenced photos read,
   a planted entry opens nothing, taking a photo out, losing Write or leaving
-  ends the read. Not yet: the app's album screens over it.
+  ends the read.
+- Shared albums in the app (photos_albums.rs, photos.js photoShared):
+  Albums lists them beside the person's own; sharing one picks a family or
+  organisation; an album shows its photos, adds and takes out the person's
+  own, and lists who sees it, where a manager adds or takes out people (a
+  grant on the album, Settings' rules and PIN). Lists, entries and tiles are
+  kept in the sealed cache and shown at once, then read again. Walk steps
+  with targets: covers and an album painted under 100 ms, a photo opened
+  under 100 ms, People under 100 ms. Not yet: playing a shared video
+  (its still shows), links for people without Commonty.
 
 Not yet: everything from the library on.

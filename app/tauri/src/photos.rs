@@ -41,11 +41,12 @@ fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
 
 /// Forget the open library (the device locked).
 pub(crate) fn forget(device: &Device) {
+    crate::photos_albums::forget();
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
-struct Store<'a>(&'a Device);
+pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.with_client(|c| c.get(name).map_err(|e| e.to_string())) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string())) }
@@ -75,6 +76,8 @@ impl Blobs for Store<'_> {
 }
 
 fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
+/// This opening's token: what the window's picture addresses carry.
+pub(crate) fn session_token(device: &Device) -> Result<String, String> { opened(device).map(|o| o.token) }
 pub(crate) fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { photos(device) }
 /// Whether the person has used Photos on this device (its key is here).
 pub(crate) fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
@@ -216,6 +219,10 @@ impl Device {
         let p = photos(self)?;
         let b = Store(self);
         let what = action["do"].as_str().ok_or("say what to do")?;
+        if what.starts_with("shared") {
+            drop(p);
+            return self.photos_shared(action);
+        }
         if what == "refresh" {
             let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
             lib.refresh(&b)?;
@@ -319,6 +326,8 @@ impl Device {
         if parts.next() != Some(o.token.as_str()) { return Err("no such picture".into()); }
         let kind = parts.next().unwrap_or_default();
         let rest = parts.next().unwrap_or_default();
+        // a shared album's: never hidden, kept like any shown photo's
+        if kind == "a" { return Ok((self.photo_shared_bytes(rest)?, "image/jpeg", true)); }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),

@@ -1211,15 +1211,17 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
     let mut adder = w.honest("ana", ana, key(22));
     let mut member = w.honest("ravi", ravi, key(12));
     settle(&mut [&mut owner, &mut adder, &mut member], &w.record);
-    let ns = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([8; 32]) };
-    // David makes the album
+    // David makes the album: its thing made from his account
+    let (thing, nonce) = album::make_thing(&w.david, [8; 32]);
+    let ns = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode(thing) };
     {
         let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &key(2), &mut owner.ring, ns.clone()).unwrap();
         let stores = b.stores(&w, p.reader(), w.david, key(2), &ns);
         let dw = key(2);
-        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
-        c.put("name", b"Beach", 1).unwrap();
-        c.commit().unwrap();
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        let mut s = Space { c, users: &owner.users, account: w.david, way: &dw };
+        album::put_name(&mut s, "Beach", Some(nonce)).unwrap();
+        album::Space::commit(&mut s).unwrap();
     }
     let mine = ana_keys.owner();
     let (_d1, mut ana_storage) = personal(ana_keys);
@@ -1239,7 +1241,7 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
     {
         let c = Content::open_prepared(&adder.users, ana, &aw, &mut adder.ring, p, &stores).unwrap();
         let mut s = Space { c, users: &adder.users, account: ana, way: &aw };
-        album::add(&mut s, &ana_library, &[&beach], &mut |n| ana_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
+        album::add(&mut s, &ana_library, &[&beach], &|_: &[u8; 32]| Some(b"tile".to_vec()), &mut |n| ana_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
     }
     let (p, stores) = opened(&mut member, ravi, rw.clone());
     let entries = {
@@ -1249,6 +1251,28 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
     assert_eq!(entries.len(), 1);
     let e = &entries[0];
     assert_eq!((e.id, e.by, e.storage), ([1; 32], ana, mine));
+    {
+        let (p, stores) = opened(&mut member, ravi, rw.clone());
+        let c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
+        let s = Space { c, users: &member.users, account: ravi, way: &rw };
+        assert_eq!(album::name(&s, &thing, &|_| false).as_deref(), Some("Beach"), "its maker's");
+        assert_eq!(album::tile(&s, e).as_deref(), Some(&b"tile"[..]));
+    }
+    // Ravi overwrites Ana's tile and the album's name: neither is taken
+    {
+        let (p, stores) = opened(&mut member, ravi, rw.clone());
+        let mut c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
+        c.put(&format!("t/{}", hex::encode([1; 32])), b"another picture", 1).unwrap();
+        c.put("name", br#"{"name":"Not yours","nonce":null}"#, 1).unwrap();
+        c.commit().unwrap();
+        let s = Space { c, users: &member.users, account: ravi, way: &rw };
+        assert_eq!(album::tile(&s, e), None, "a tile only from its photo's adder");
+        let mut forged = e.clone();
+        forged.by = ravi;
+        assert_eq!(album::tile(&s, &forged), None, "and only with the hash its entry names");
+        assert_eq!(album::name(&s, &thing, &|_| false), None, "a name only from the maker or a manager");
+        assert_eq!(album::name(&s, &thing, &|k| *k == ravi).as_deref(), Some("Not yours"));
+    }
     let r = reader(&stores, &ns, &e.storage);
     assert_eq!(album::read(e, Which::Original, &r).unwrap(), beach_bytes);
     assert_eq!(album::read(e, Which::Screen, &r).unwrap(), beach_bytes[..60_000]);
@@ -1266,7 +1290,7 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
     {
         let c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
         let mut s = Space { c, users: &member.users, account: ravi, way: &rw };
-        album::add(&mut s, &|_: &[u8; 32]| None, &[&dog], &mut |n| ravi_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
+        album::add(&mut s, &|_: &[u8; 32]| None, &[&dog], &|_: &[u8; 32]| None, &mut |n| ravi_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
     }
     let ana_view = |adder: &mut Device| {
         let (p, stores) = opened(adder, ana, aw.clone());
@@ -1335,7 +1359,7 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
     {
         let c = Content::open_prepared(&adder.users, ana, &aw, &mut adder.ring, p, &stores).unwrap();
         let mut s = Space { c, users: &adder.users, account: ana, way: &aw };
-        album::add(&mut s, &ana_library, &[&beach], &mut |n| ana_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
+        album::add(&mut s, &ana_library, &[&beach], &|_: &[u8; 32]| Some(b"tile".to_vec()), &mut |n| ana_storage.shared_file(n).map_err(|e| e.to_string())).unwrap();
     }
     let (_, kept_stores) = opened(&mut member, ravi, rw.clone());
     assert_eq!(album::read(e, Which::Screen, &reader(&kept_stores, &ns, &mine)).unwrap(), beach_bytes[..60_000]);

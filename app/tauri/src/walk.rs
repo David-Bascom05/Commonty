@@ -874,7 +874,17 @@ fn desktop() -> Vec<Step> {
         s("VideoCannot", "import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'ffff', month: 202512, media: 1 }))", "=[...document.querySelectorAll('.ph-cannot button')].some((b) => b.textContent === 'Download') && document.querySelector('.ph-cannot p').textContent === \"This video can't play here yet.\""),
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
-        s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album').length === 2 && document.querySelector('.ph-cover img')"),
+        s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
+        // shared albums (photos.md, Sharing): the list, an album, a photo,
+        // adding and taking out photos, and who sees it, each timed
+        s("SharedAlbums", "", "=(window.__note = `shared covers ${Math.round(window.__albums.first)} ms`) && document.querySelector('.ph-album[data-album] .ph-cover img') && window.__albums.first >= 0 && window.__albums.first < 100"),
+        s("SharedOpen", "__w.click('.ph-album[data-album]')", "=(window.__note = `album paint ${Math.round(window.__shared.first)} ms`) && document.querySelectorAll('.ph-sq img').length >= 12 && window.__shared.first >= 0 && window.__shared.first < 100"),
+        s("SharedPhoto", "(() => { window.__sp = -1; const t = performance.now(); __w.click('.ph-sq'); const tick = () => { if (document.querySelector('.ph-shared-stage img')) window.__sp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=(window.__note = `shared photo ${Math.round(window.__sp)} ms`) && window.__sp >= 0 && window.__sp < 100"),
+        s("SharedAdd", "__w.click('.ph-tools-row .ph-btn', 'Back to album'); setTimeout(() => __w.click('.ph-tools-row .ph-btn', 'Add photos'), 300); setTimeout(() => { const t = [...document.querySelectorAll('.ph-sq')]; t[0].click(); t[1].click(); __w.click('.ph-tools-row .ph-btn', 'Add 2 photos'); }, 1200)", "=document.querySelector('.ph-count')?.textContent.startsWith('62 photos') && document.querySelectorAll('.ph-sq').length === 62"),
+        s("SharedRemove", "__w.click('.ph-tools-row .ph-btn', 'Select'); setTimeout(() => { document.querySelector('.ph-sq').click(); __w.click('.ph-tools-row .ph-btn', 'Remove 1 from album'); }, 300)", "=document.querySelector('.ph-count')?.textContent.startsWith('61 photos') && !document.querySelector('.ph-sq.picked')"),
+        s("SharedPeople", "__w.click('.ph-tools-row .ph-btn', 'People')", "=(window.__note = `people ${Math.round(window.__shared.people)} ms`) && document.querySelectorAll('.ph-person').length === 2 && window.__shared.people >= 0 && window.__shared.people < 100"),
+        s("SharedInvite", "__w.click('.ph-invite .ph-btn', 'Add')", "=document.querySelectorAll('.ph-person').length === 3 && document.querySelector('.ph-person[data-key^=\"0404\"] .ph-btn')"),
+        s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove')", "=document.querySelectorAll('.ph-person').length === 2"),
         s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
@@ -1328,7 +1338,53 @@ fn photos(action: &Value) -> Result<Value, String> {
             "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
         "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
             { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
+        d if d.starts_with("shared") => shared_album(action),
         _ => Ok(json!({ "ok": true })),
+    }
+}
+
+// The walk's shared album (photos_albums.rs, made up): the family's, with
+// photos Lingyun and David added; Ravi may be asked in
+struct SharedWalk { entries: Vec<(String, &'static str)>, ravi: Option<&'static str> }
+static SHARED_WALK: Mutex<Option<SharedWalk>> = Mutex::new(None);
+const WALK_ALBUM: &str = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+fn shared_album(action: &Value) -> Result<Value, String> {
+    let mut g = SHARED_WALK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = g.get_or_insert_with(|| SharedWalk {
+        entries: (0..60).map(|i| (photo_id(202507, 900 + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
+        ravi: None,
+    });
+    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+        "canAdd": true, "canManage": true,
+        "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600, "media": 0,
+            "duration": 0, "width": 4000, "height": 3000, "by": by })).collect::<Vec<_>>() });
+    let ids = || action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+    let members = |w: &SharedWalk| {
+        let mut m = vec![
+            json!({ "key": "01".repeat(32), "username": "david", "me": true, "rung": "write", "invited": false, "canRemove": false }),
+            json!({ "key": "02".repeat(32), "username": "lingyun", "me": false, "rung": "write", "invited": false, "canRemove": false }),
+        ];
+        if let Some(r) = w.ravi { m.push(json!({ "key": "04".repeat(32), "username": "ravi", "me": false, "rung": r, "invited": true, "canRemove": true })); }
+        let others = if w.ravi.is_some() { json!([]) } else { json!([{ "key": "04".repeat(32), "username": "ravi" }]) };
+        json!({ "members": m, "others": others, "canManage": true })
+    };
+    match action["do"].as_str().unwrap_or_default() {
+        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+            "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
+        "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
+        "sharedAdd" => {
+            for id in ids().into_iter().rev() { w.entries.insert(0, (id, "You")); }
+            Ok(view(w))
+        }
+        "sharedRemove" => {
+            let gone = ids();
+            w.entries.retain(|(id, _)| !gone.contains(id));
+            Ok(view(w))
+        }
+        "sharedMembers" => Ok(members(w)),
+        "sharedInvite" => { w.ravi = Some(if action["rung"] == "write" { "write" } else { "read" }); Ok(members(w)) }
+        "sharedUninvite" => { w.ravi = None; Ok(members(w)) }
+        _ => Err("not a Photos request".into()),
     }
 }
 
@@ -1405,6 +1461,9 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
+        // a shared album's tile or screen picture
+        "a" if rest.contains("/t/") => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
+        "a" if rest.contains("/s/") => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
         "v" => {
             let size = rest.split_once('/').and_then(|(d, _)| crate::photos::fit_size(d)).ok_or("no such picture")?;
             Ok((walk_fitted().get(id, size, |s| Ok(walk_screen(s).clone()))?.to_vec(), "image/jpeg", true))

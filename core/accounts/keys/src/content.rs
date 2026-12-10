@@ -389,6 +389,8 @@ impl<'a> Content<'a> {
     /// the epoch chain; no chunk is touched (storage.md, Key hierarchy).
     pub fn needs_reseal(&self) -> bool { self.sealed_under.as_ref().is_some_and(|u| *u != self.current) }
     pub fn namespace(&self) -> &Namespace { &self.namespace }
+    /// The boxes this namespace was opened with (its reader key's stores).
+    pub fn boxes(&self) -> &[BoxStore] { self.boxes }
     pub fn owner(&self) -> Key { self.owner }
     pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
