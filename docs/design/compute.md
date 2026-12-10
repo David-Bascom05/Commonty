@@ -564,9 +564,10 @@ stable, and changes are noted here.
   `site`, `database` or `game-server`; `box_key` the box's key at the
   controller) when it starts or moves, `remove(owner, name, now)` when it
   stops for good. The box hears at once (`net-v2`).
-- The users Worker's `/v1/guests` (`commonty_accounts_worker::guestbook`;
-  the client's `Users::guest_step` and `guests_ledger`): guest invites to a
-  game server, by `game_thing(owner, name)`.
+- The users Worker's `POST /v1/guests` and `/v1/guests/read`
+  (`commonty_accounts_worker::guestbook`; the client's `Users::guest_step`
+  and `guests_ledger`, both signed by a device): guest invites to a game
+  server, by `game_thing(owner, name)`.
 - `commonty_network::kept::sign_invites(device, &Invites)`: a game server's
   invite list, offered on the feed by the owner's device.
 - `commonty_compute_box::computer::Computer`: the saved settings
@@ -617,9 +618,12 @@ Private network, built 2026-12-09 on branch `private-network`
     invite, accept, revoke, cancel, leave, each signed by a device of the
     account over `step_bytes`) with commonty-accounts-guests' rules and
     signs the ledger whole with the names key after each change (`version`
-    only up), tidied when read. Boxes read it every six hours as a safety
-    net; a step's answer is the new signed ledger, which the device offers
-    its box over the feed, so a revoke reaches the networks at once. A
+    only up), tidied when read. Guests' names and grants never go out
+    unasked: only a member's device reads it, signed
+    (`POST /v1/guests/read`, `read_bytes`). A step's answer is the new
+    signed ledger, which the device offers its box over the feed, so a
+    revoke reaches the networks at once; members' devices read and offer it
+    every six hours as a safety net (`READ_EVERY`). A
     grant counts on a server's network only where its inviter is a member
     who may invite there by the node's own records (the owner, a manager
     the invite list names, or the owning organisation's Manage rung).
@@ -633,7 +637,9 @@ Private network, built 2026-12-09 on branch `private-network`
     (`Rec::Invites`) from the owner's device over the feed. It is taken only
     for a server the controller has placed now (else it waits, `Early`),
     each owner's servers hold at most 64 lists, so one member's flood keeps
-    nobody else's out, and a list goes with its server's placement.
+    nobody else's out, and a list goes with its server's placement; its
+    version stays as a high-water mark (on disk too), so an old list is
+    stale when the server is placed again.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
     holds about 150 grants before it needs pages.
 - The attach socket (`vm::serve_attach`) is what the compute service calls

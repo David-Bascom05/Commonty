@@ -774,9 +774,15 @@ impl Users {
         self.timed(&|t| self.call("POST", "/v1/guests", body(t).as_bytes()))
     }
 
-    // The guests ledger as the names key last signed it
-    pub fn guests_ledger(&self) -> Result<Value, String> {
-        self.call("GET", "/v1/guests", b"")
+    // The guests ledger as the names key last signed it: a member's device
+    // asks, signed (guests' names and grants never go out unasked)
+    pub fn guests_ledger(&self, account: &Key, by: &dyn Speaker) -> Result<Value, String> {
+        use commonty_accounts_worker::guestbook::read_bytes;
+        let body = |time: u64| {
+            let sig = by.sign(&read_bytes(&self.owner, account, &by.public(), time));
+            json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) }).to_string()
+        };
+        self.timed(&|t| self.call("POST", "/v1/guests/read", body(t).as_bytes()))
     }
 
     // A Git repository record ordered as the repository's next (git.md,

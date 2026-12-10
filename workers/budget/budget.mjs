@@ -91,10 +91,11 @@ export function rates() {
     agentTick: constant('core/control/agent/src/v2runtime.rs', /const REPORT_SECONDS: u64 = (\d+);/, 'the agent read timeout'),
     ownerRefresh: constant('core/control/agent/src/v2runtime.rs', /owner_checked\.saturating_add\((\d+)\)/, 'the owner refresh'),
     // the private networks: each box asks the controller for its things'
-    // placements (twice a day, a hint aside) and reads the guests ledger
-    // itself every six hours (a step's new ledger reaches the boxes over the feed)
+    // placements (twice a day, a hint aside); a member's device reads the
+    // guests ledger every six hours (a step's new ledger reaches the boxes
+    // at once over the feed)
     netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
-    guestsRead: constant('core/storage/net/src/network.rs', /pub const GUESTS_EVERY: Duration = Duration::from_secs\((\d+)\);/, 'the guests ledger read'),
+    guestsRead: constant('core/accounts/worker/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
     usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),
@@ -166,7 +167,7 @@ export function sources(m, b, unit, r, use = USE) {
     ['controller: box job-take', `${r.agentTick} s`, { ...zero, workers: b * DAY / r.agentTick, objects: b * DAY / r.agentTick, reads: b * (b + 30) * DAY / r.agentTick, writes: (r.rowsClient + 1) * b * DAY / r.agentTick / 2 }],
     // a challenge and the ask, signed afresh: nothing written (cost.rs)
     ['controller: box network placements', `${r.netAsk} s`, { ...zero, workers: 2 * b * DAY / r.netAsk, objects: 2 * b * DAY / r.netAsk, writes: r.rowsNet * b * DAY / r.netAsk }],
-    ['users: guests ledger read by boxes', `${r.guestsRead} s`, { ...zero, workers: b * DAY / r.guestsRead, objects: b * DAY / r.guestsRead }],
+    ['users: guests ledger read by members\' devices', `${r.guestsRead} s`, { ...zero, workers: m * DAY / r.guestsRead, objects: m * DAY / r.guestsRead }],
     ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh, writes: (r.rowsClient + 1) * b * DAY / r.ownerRefresh / 2 }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],

@@ -1852,8 +1852,8 @@ impl Service {
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
-            "guests" if method == "GET" => self.guests_read(now),
             "guests" if post => self.guests_step(body, now),
+            "guests/read" if post => self.guests_read(body, now),
             "git/visibility/read" if post => self.git_visibility_read(body, now),
             "git/visibility/migrated" if post => self.git_visibility_migrated(body, now),
             "access" if post && crate::orgs::ROUTES => {

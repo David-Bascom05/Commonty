@@ -2,8 +2,11 @@
 // the Worker orders guests' steps (commonty-accounts-guests' rules: a
 // member's invite link to a game server they manage, a guest taking it, a
 // revoke, a leave) and signs the ledger whole with the names key after each
-// change, a version that only goes up. Boxes read it (`GET /v1/guests`) and
-// pass it on the live change feed; every box and device checks the names
+// change, a version that only goes up. Guests' names and grants never go out
+// unasked: only a member's device reads it, with a signed request
+// (`POST /v1/guests/read`); the device that took a step, and members'
+// devices every READ_EVERY seconds, offer it to their box on the live change
+// feed, which passes it on; every box and device checks the names
 // key's signature and keeps only a newer version (commonty-network's
 // `kept::Keeper`), and still lets a grant count only where the inviter may
 // invite to that server by the records it holds itself.
@@ -27,6 +30,9 @@ pub const KEY: &str = "~guests";
 /// what the names key signs: commonty-network's `kept` guests ledger
 pub const LEDGER_DOMAIN: &[u8] = b"commonty network guests v1\0";
 pub const STEP_DOMAIN: &[u8] = b"commonty guests step v1\0";
+pub const READ_DOMAIN: &[u8] = b"commonty guests read v1\0";
+/// how often a member's device reads the ledger to offer it (the budget's row)
+pub const READ_EVERY: u64 = 21600;
 // how far a step's time may be from the Worker's
 pub const SKEW: u64 = 300;
 // steps one account may take an hour
@@ -151,6 +157,24 @@ pub fn step_bytes(fleet: &Key, account: &Key, by: &Key, act: &Act, time: u64) ->
         Act::Leave { thing } => format!("leave\n{}", thing.as_deref().unwrap_or("*")),
     };
     m.extend_from_slice(text.as_bytes());
+    m
+}
+
+#[derive(Deserialize)]
+struct ReadAsk {
+    account: String,
+    by: String,
+    time: u64,
+    signature: String,
+}
+
+/// What a member's device signs to read the ledger.
+pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8> {
+    let mut m = READ_DOMAIN.to_vec();
+    m.extend_from_slice(fleet);
+    m.extend_from_slice(account);
+    m.extend_from_slice(by);
+    m.extend_from_slice(&time.to_be_bytes());
     m
 }
 
@@ -290,9 +314,49 @@ impl Service {
         Ok(r)
     }
 
-    // GET /v1/guests: the signed ledger, {"k":"guests","body","sig"}, as the
-    // feed carries it; tidied first (a member who left takes their grants)
-    pub fn guests_read(&mut self, now: u64) -> Reply {
+    // a device of the account, by its signature over `bytes` at a time near
+    // the Worker's (Some(reply): refused in words)
+    fn guest_speaker(&self, account: &Key, by: &Key, bytes: &[u8], sig: &[u8; 64], time: u64, now: u64) -> Result<Option<Reply>, Failure> {
+        if time.abs_diff(now) > SKEW {
+            return Ok(Some(Reply::error(400, "the device's clock is more than five minutes from the Worker's")));
+        }
+        if !crate::wire::ed_ok(by, bytes, sig) {
+            return Err(Failure::BadSignature);
+        }
+        let st = self.state();
+        let Some(i) = signin::find(&st.signin, account) else {
+            return Err(Failure::SignIn(signin::SignInRefused::NotRegistered));
+        };
+        if !st.signin.accounts[i].ways.iter().any(|w| w.key == *by && w.kind == DEVICE) {
+            return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
+        }
+        self.permits(st, account, by, signin::Power::Use)?;
+        Ok(None)
+    }
+
+    // whether a read of the ledger is a member's device's (Some: refused)
+    fn guests_reader(&self, body: &[u8], now: u64) -> Result<Option<Reply>, Failure> {
+        let q: ReadAsk = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(&q.account).map_err(Failure::Malformed)?;
+        let by = hex32(&q.by).map_err(Failure::Malformed)?;
+        let sig = sig64(&q.signature)?;
+        if let Some(r) = self.guest_speaker(&account, &by, &read_bytes(&self.owner(), &account, &by, q.time), &sig, q.time, now)? {
+            return Ok(Some(r));
+        }
+        let n = &self.state().names;
+        let member = !log::is_removed(n, &account) && log::account_of(&n.accounts, &account).is_some_and(|i| log::is_person(&n.accounts[i]));
+        Ok((!member).then(|| Reply::error(403, "only members' devices read the guests ledger")))
+    }
+
+    // POST /v1/guests/read {account, by, time, signature}: the signed
+    // ledger, {"k":"guests","body","sig"}, as the feed carries it, for a
+    // member's device only; tidied first (a member who left takes their grants)
+    pub fn guests_read(&mut self, body: &[u8], now: u64) -> Reply {
+        match self.guests_reader(body, now) {
+            Ok(Some(r)) => return r,
+            Err(f) => return Reply::error(f.status(), &f.message()),
+            Ok(None) => {}
+        }
         let (version, g, record) = match self.guests_held() {
             Ok(h) => h.unwrap_or((0, Guests::default(), String::new())),
             Err(r) => return *r,
@@ -320,20 +384,10 @@ impl Service {
         let account = hex32(&p.account).map_err(Failure::Malformed)?;
         let by = hex32(&p.by).map_err(Failure::Malformed)?;
         let sig = sig64(&p.signature)?;
-        if p.time.abs_diff(now) > SKEW {
-            return Ok(Reply::error(400, "the device's clock is more than five minutes from the Worker's"));
-        }
-        if !crate::wire::ed_ok(&by, &step_bytes(&self.owner(), &account, &by, &p.act, p.time), &sig) {
-            return Err(Failure::BadSignature);
+        if let Some(r) = self.guest_speaker(&account, &by, &step_bytes(&self.owner(), &account, &by, &p.act, p.time), &sig, p.time, now)? {
+            return Ok(r);
         }
         let st = self.state().clone();
-        let Some(i) = signin::find(&st.signin, &account) else {
-            return Err(Failure::SignIn(signin::SignInRefused::NotRegistered));
-        };
-        if !st.signin.accounts[i].ways.iter().any(|w| w.key == by && w.kind == DEVICE) {
-            return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
-        }
-        self.permits(&st, &account, &by, signin::Power::Use)?;
         let (version, mut g, record) = match self.guests_held() {
             Ok(h) => h.unwrap_or((0, Guests::default(), String::new())),
             Err(r) => return Ok(*r),

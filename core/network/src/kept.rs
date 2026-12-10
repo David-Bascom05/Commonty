@@ -233,6 +233,10 @@ struct Held {
     guests: Option<(Ledger, Guests, Rec)>,
     // by thing: the newest invite list
     invites: BTreeMap<String, (Invites, Rec)>,
+    // by thing: the highest invite list version ever taken, kept after the
+    // list goes with its placement and on disk, never lowered, so an old
+    // list (guests since revoked) is stale when the server is placed again
+    invite_marks: BTreeMap<String, u64>,
     // by (owner, name): the newest
     placements: BTreeMap<(String, String), (book::Placement, Signed)>,
     // by (owner, name): the highest count ever taken, kept after the
@@ -262,6 +266,9 @@ struct OnDisk {
     // the placements' high-water marks: "owner/name" -> count
     #[serde(default)]
     marks: BTreeMap<String, u64>,
+    // the invite lists' high-water marks: thing -> version
+    #[serde(default)]
+    invite_marks: BTreeMap<String, u64>,
 }
 
 // a signer's key, unless malformed or of small order (`is_weak`): such a key
@@ -292,6 +299,7 @@ impl Keeper {
                 access: BTreeMap::new(),
                 guests: None,
                 invites: BTreeMap::new(),
+                invite_marks: BTreeMap::new(),
                 placements: BTreeMap::new(),
                 marks: BTreeMap::new(),
             }),
@@ -311,6 +319,12 @@ impl Keeper {
                     if let Some((o, n)) = key.split_once('/') {
                         let m = h.marks.entry((o.to_string(), n.to_string())).or_insert(0);
                         *m = (*m).max(*seq);
+                    }
+                }
+                for (thing, v) in &d.invite_marks {
+                    if h.invite_marks.len() < MOST_PLACEMENTS || h.invite_marks.contains_key(thing) {
+                        let m = h.invite_marks.entry(thing.clone()).or_insert(0);
+                        *m = (*m).max(*v);
                     }
                 }
             }
@@ -485,6 +499,12 @@ impl Keeper {
                 if !placed_server(h, &list.thing, now) {
                     return Err(Refused::Early);
                 }
+                if h.invite_marks.get(&list.thing).is_some_and(|m| *m >= list.version) {
+                    return Err(Refused::Stale);
+                }
+                if !h.invite_marks.contains_key(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
+                    return Err(Refused::Stale);
+                }
                 match h.invites.get(&list.thing) {
                     Some((held, _)) if held.version >= list.version => return Err(Refused::Stale),
                     // each owner's servers have their own room: one owner
@@ -494,6 +514,7 @@ impl Keeper {
                     }
                     _ => {}
                 }
+                h.invite_marks.insert(list.thing.clone(), list.version);
                 h.invites.insert(list.thing.clone(), (list, Rec::Invites { body, by, sig }));
                 Ok(())
             }
@@ -545,8 +566,11 @@ impl Keeper {
     fn save(&self) {
         let Some(path) = &self.file else { return };
         let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
-        let marks = self.held().marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect();
-        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks };
+        let (marks, invite_marks) = {
+            let h = self.held();
+            (h.marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect(), h.invite_marks.clone())
+        };
+        let d = OnDisk { records: self.all().into_iter().filter_map(|r| String::from_utf8(r).ok()).collect(), marks, invite_marks };
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, serde_json::to_vec(&d).unwrap_or_default()).is_ok() {
             let _ = std::fs::rename(&tmp, path);

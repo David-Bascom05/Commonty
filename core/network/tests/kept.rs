@@ -92,6 +92,7 @@ fn members(d: &[(&'static str, SigningKey)]) -> Vec<Member> {
 
 struct World {
     u: Users,
+    local: Local,
     alice: Person,
     bob: Person,
     acme: Key,
@@ -106,7 +107,7 @@ impl World {
         let local = Local::new(Worker::new(fleet, admins.clone()));
         *local.now.lock().unwrap() = now();
         local.service.lock().unwrap().set_names_key(key(NAMES));
-        let u = Users::new(Box::new(local), fleet, admins.clone());
+        let u = Users::new(Box::new(local.clone()), fleet, admins.clone());
         u.set_names_key(Some(public(&key(NAMES))));
         let alice = Person::new(1, &[("laptop", 21), ("tablet", 25)]);
         let bob = Person::new(2, &[("laptop", 22)]);
@@ -122,7 +123,7 @@ impl World {
         let (_, next) = u.access_state(&record, &a, alice.device()).unwrap();
         u.access_change(&record, next, &a, alice.device(), &json!({"do": "add", "key": hex::encode(bob.id()), "role": "member"})).unwrap();
         let signers = Signers { owner: fleet, admins, names: public(&key(NAMES)), controller: public(&key(CONTROLLER)) };
-        World { u, alice, bob, acme, record, signers }
+        World { u, local, alice, bob, acme, record, signers }
     }
 
     fn log(&self) -> Vec<Vec<u8>> {
@@ -449,8 +450,22 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     }
     let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
     assert!(game(&k).carries(&nk(gus.device())), "gus reaches alice's server");
-    // what the Worker serves is the same ledger, unchanged
-    assert_eq!(w.u.guests_ledger().unwrap(), ledger);
+    // what the Worker serves a member's device is the same ledger, unchanged
+    assert_eq!(w.u.guests_ledger(&w.alice.id(), w.alice.device()).unwrap(), ledger);
+    // guests' names and grants go to no one else: not unsigned, not the old
+    // GET, not a guest, not a key that is not the account's device
+    use commonty_accounts::transport::Transport as _;
+    for (method, path, body) in [
+        ("GET", "/v1/guests", String::new()),
+        ("POST", "/v1/guests/read", String::new()),
+        ("POST", "/v1/guests/read", json!({ "account": hex::encode(w.alice.id()), "by": hex::encode(public(w.alice.device())), "time": now(), "signature": hex::encode([0u8; 64]) }).to_string()),
+    ] {
+        let a = w.local.call(method, path, body.as_bytes()).unwrap();
+        let text = String::from_utf8_lossy(&a.body);
+        assert!(a.status >= 400 && !text.contains("Gus"), "{method} {path}: {} {text}", a.status);
+    }
+    assert!(w.u.guests_ledger(&gus.id(), gus.device()).is_err(), "a guest reads no ledger");
+    assert!(w.u.guests_ledger(&w.alice.id(), w.bob.device()).is_err(), "only the account's own device");
     assert_eq!(k.take(&[rec], now()).1, vec![Refused::Stale]);
     // revoked: the next version, and gus is off at once
     let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft }).unwrap();
@@ -503,6 +518,46 @@ fn one_members_flood_of_invite_lists_keeps_no_one_elses_out() {
     };
     assert!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &gone)).encode()], t).1.is_empty());
     assert_eq!(k.invite_lists(), kept::MOST_LISTS_PER_OWNER);
+}
+
+// A list goes with its server, its version does not: placed again, an old
+// list (a guest since taken off) said again is stale, here and after a restart.
+#[test]
+fn an_old_invite_list_is_stale_when_its_server_is_placed_again() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+    k.take(&w.all(), now());
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    let list = |v: u64, invited: Vec<Key>| kept::Invites { thing: craft.clone(), version: v, managers: vec![], invited: invited.iter().map(hex::encode).collect() };
+    let place = |seq: u64, gone: bool| {
+        let t = now();
+        let p = Placement {
+            owner: hex::encode(w.alice.id()),
+            name: "craft".into(),
+            kind: "game-server".into(),
+            carrier: hex::encode(public(&key(BOX2))),
+            thing: craft.clone(),
+            until: t + 3600,
+            seq,
+            gone,
+        };
+        Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+    };
+    let old = kept::sign_invites(w.alice.device(), &list(1, vec![w.bob.id()])).encode();
+    assert!(k.take(&[place(10, false), old.clone()], now()).1.is_empty());
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &list(2, vec![])).encode()], now()).1.is_empty());
+    // taken off, then placed again
+    assert!(k.take(&[place(11, true)], now()).1.is_empty());
+    assert_eq!(k.invite_lists(), 0);
+    assert!(k.take(&[place(12, false)], now()).1.is_empty());
+    assert_eq!(k.take(std::slice::from_ref(&old), now()).1, vec![Refused::Stale]);
+    let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
+    assert!(!game(&k).carries(&nk(w.bob.device())));
+    // the same after a restart
+    let again = Keeper::new(w.signers.clone(), Some(path));
+    assert_eq!(again.take(&[old], now()).1, vec![Refused::Stale]);
 }
 
 fn game_place(w: &World, owner: &Key, name: &str, on: u8) -> Vec<u8> {
