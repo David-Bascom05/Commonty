@@ -624,6 +624,11 @@ blanket read/write refusal and fixed local deletion timer.
   resort. A connection carries nothing new to trust: the peer's key is
   checked against the signed boxes list or the account, and every request
   and answer is still signed and every piece encrypted by its owner.
+- A request is taken once (its nonce) and only within two minutes of the
+  box's clock either way, so a sender's clock may be up to two minutes off.
+  The nonces a box took go with a restart, so it takes nothing signed at or
+  before the second it started; it says that second in its refusal, signed,
+  and a sender whose clock is behind signs again just after it, once.
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's next sync. Which one
