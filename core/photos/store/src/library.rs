@@ -132,10 +132,10 @@ type Tiles = Vec<([u8; 32], Vec<u8>)>;
 const STATE: &str = "photos/state";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
 fn album_name(id: &str) -> String { format!("photos/a/{id}") }
-fn original(content: &str) -> String { format!("photos/o/{content}") }
+pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
-fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
+pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
 /// Files this large and up are read in parts, never held whole (`add_big`).
 pub const BIG: u64 = 512 << 20;
@@ -158,7 +158,7 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
 }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
-const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
+pub(crate) const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
 
 impl Photos {
     pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> {

@@ -689,6 +689,35 @@ fn chunks_sealed_before_codecs_still_read() {
     assert_eq!(r.get("old.bin").unwrap(), body);
 }
 
+// A file shared by reference as its reader reads it: from the boxes alone,
+// with the chunk keys and hashes the owner handed over (no owner keys, no
+// cache), with a box gone, and never with a chunk that is not the one named.
+#[test]
+fn a_shared_file_reads_from_the_boxes_with_its_chunk_keys() {
+    use commonty_storage::shared::{bundles, decode, encode, RefReader};
+    let mut w = world(3);
+    let body = data(9_000_000, 13);
+    w.c.put("video.mp4", &body).unwrap();
+    w.c.sync().unwrap();
+    let shared = decode(&encode(&w.c.shared_chunks("video.mp4").unwrap())).unwrap();
+    assert!(shared.len() > 1);
+    assert!(!bundles(&shared).is_empty());
+    let stores = || w.boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect();
+    let reader = RefReader::new(stores());
+    assert_eq!(reader.read(&shared).unwrap(), body);
+    // one box down: rebuilt from the other two
+    w.boxes[0].offline.store(true, Ordering::SeqCst);
+    assert_eq!(reader.read(&shared).unwrap(), body);
+    w.boxes[0].offline.store(false, Ordering::SeqCst);
+    let mut wrong = shared.clone();
+    wrong[0].hash = [0; 32];
+    assert!(reader.read(&wrong).is_err(), "held to the named hash");
+    let mut other = shared.clone();
+    other[0].key = [7; 32];
+    assert!(reader.read(&other).is_err());
+    assert!(decode(b"commonty shared file v1 and then nothing").is_err());
+}
+
 // A file shared by reference (an album pointing at the owner's copy): every
 // chunk comes with a key of its own, never a generation's; a chunk from
 // before chunk keys is moved under one first, and still reads the same.
@@ -716,7 +745,7 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     assert_eq!(shared.len(), 1);
     assert_ne!(shared[0].key, gen, "never a generation's key");
     let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();
-    let mut sealed = bundle[shared[0].offset as usize..(shared[0].offset + shared[0].sealed as u64) as usize].to_vec();
+    let sealed = bundle[shared[0].offset as usize..(shared[0].offset + shared[0].sealed as u64) as usize].to_vec();
     let mut out = vec![0u8; shared[0].len as usize];
     // as the album's reader opens it: no naming key, held to the hash
     commonty_storage::crypto::open_chunk_hashed(&shared[0].key, &id, &shared[0].hash, &mut sealed.clone(), &mut out).unwrap();

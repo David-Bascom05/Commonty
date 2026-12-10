@@ -857,7 +857,7 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     assert_eq!(first.request.version.logical, next.request.version.logical);
     assert_ne!(first.request.version.ciphertext, next.request.version.ciphertext);
     owner.users.remember_content(std::slice::from_ref(&first)).unwrap();
-    assert_eq!(owner.users.content_seen(), [next.clone()]);
+    assert_eq!(owner.users.content_seen(), std::slice::from_ref(&next));
     let mut fork = next.clone();
     fork.request.version.ciphertext = hex::encode([99;32]);
     fork.request.signature = hex::encode(Speaker::sign(&owner_way, &fork.request.bytes(&w.fleet)));
@@ -1133,6 +1133,203 @@ fn an_album_reads_exactly_what_it_references_until_it_stops() {
     assert_ne!(reader_public(p.reader()), reader);
     assert_eq!(ask(reader, Op::Get, &piece(&other)).0, Status::Refused);
     assert_eq!(ask(reader_public(p.reader()), Op::Get, &piece(&other)).0, Status::Ok);
+}
+
+// An album as Photos keeps it (photos.md, Sharing): each entry points at
+// its adder's own copy with that copy's chunk keys, sealed in the album, and
+// a member reads the photo from the boxes through the album's grant alone.
+// A member reads only what the album references: another photo of the same
+// owner's space, even with its chunk keys, is refused at the box. Taking a
+// photo out, the adder losing Write, or a member taken out ends the read.
+#[test]
+fn an_album_shows_each_adders_copy_and_nothing_else() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_photos_core::{kept, library::Item};
+    use commonty_photos_store::album::{self, Which};
+    use commonty_storage::boxes::{PieceStore, Scoped};
+    use commonty_storage::client::Client;
+    use commonty_storage::shared::{Prefixed, RefReader};
+
+    struct Space<'a> { c: Content<'a>, users: &'a Users, account: Key, way: &'a SigningKey }
+    impl album::Space for Space<'_> {
+        fn names(&self) -> Vec<String> { self.c.entries().into_iter().map(|e| e.name).collect() }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.get(name) }
+        fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.put(name, bytes, 1) }
+        fn remove(&mut self, name: &str) -> Result<(), String> { self.c.remove(name) }
+        fn author(&self, name: &str) -> Option<[u8; 32]> { self.c.author(name).ok().flatten() }
+        fn commit(&mut self) -> Result<(), String> { self.c.commit().map(|_| ()) }
+        fn grant(&self, bundles: &[[u8; 32]]) -> Result<[u8; 32], String> {
+            self.users.content_refs(self.c.namespace(), &self.account, self.way, bundles)
+        }
+        fn me(&self) -> [u8; 32] { self.account }
+    }
+    // an account's personal storage, its pieces on the same three boxes
+    let personal = |b: &Boxes, storage: &Key| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+        for (i, d) in b.disks.iter().enumerate() {
+            c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), Arc::new(Scoped::new(d.clone(), storage)));
+        }
+        (dir, c)
+    };
+    // a photo kept in it as Photos keeps one
+    let keep = |c: &mut Client, id: u8, seed: u8| {
+        let bytes: Vec<u8> = (0..120_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 ^ seed).collect();
+        let item: Item = serde_json::from_value(json!({ "id": hex::encode([id; 32]), "fp": hex::encode([id; 32]), "content": format!("c{id}"),
+            "taken": 1_700_000_000 + id as i64, "bytes": bytes.len(), "width": 4000, "height": 3000, "media": 0,
+            "name": "IMG.JPG", "kind": "jpeg" })).unwrap();
+        c.put(&format!("photos/o/c{id}"), &kept::keep(&bytes, &[])).unwrap();
+        c.put(&commonty_photos_store::library::screen_name(&[id; 32]), &bytes[..60_000]).unwrap();
+        c.sync().unwrap();
+        (item, bytes)
+    };
+    // what a device reads of the album: its entries, and each through the grant
+    let reader = |stores: &[BoxStore], ns: &Namespace, storage: &Key| {
+        let prefix = format!("s/{}/{}/{}/ref/{}/", ns.record, ns.service, ns.thing, hex::encode(storage));
+        RefReader::new(stores.iter().enumerate().map(|(i, s)| (100 + i as u64, Arc::new(Prefixed::new(s.store.clone(), prefix.clone())) as Arc<dyn PieceStore>)).collect())
+    };
+
+    let w = world();
+    let (dw, rw) = (key(2), key(12));
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let ns = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([8; 32]) };
+    let b = Boxes::new(&w);
+    let mine = owner.users.content_refs(&ns, &w.david, &dw, &[]).unwrap();
+    let (_d1, mut david_storage) = personal(&b, &mine);
+    let (beach, beach_bytes) = keep(&mut david_storage, 1, 0);
+    let (private, _) = keep(&mut david_storage, 2, 9);
+    let library = [beach.clone(), private.clone()];
+    let david_library = |id: &[u8; 32]| library.iter().find(|i| i.id == *id).cloned();
+
+    // the owner adds the beach photo, not the private one
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+    let owner_stores = b.stores(&w, p.reader(), w.david, key(2), &ns);
+    {
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &owner_stores).unwrap();
+        let mut s = Space { c, users: &owner.users, account: w.david, way: &dw };
+        album::add(&mut s, &david_library, &[&beach], &mut |n| david_storage.shared_chunks(n).map_err(|e| e.to_string())).unwrap();
+    }
+    let open_member = |member: &mut Device| {
+        let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, ns.clone()).unwrap();
+        let stores = b.stores(&w, p.reader(), ravi, key(12), &ns);
+        (p, stores)
+    };
+    let (p, stores) = open_member(&mut member);
+    let entries = {
+        let c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
+        album::entries(&Space { c, users: &member.users, account: ravi, way: &rw })
+    };
+    assert_eq!(entries.len(), 1);
+    let e = &entries[0];
+    assert_eq!((e.id, e.by, e.storage), ([1; 32], w.david, mine));
+    let r = reader(&stores, &ns, &e.storage);
+    assert_eq!(album::read(e, Which::Original, &r).unwrap(), beach_bytes);
+    assert_eq!(album::read(e, Which::Screen, &r).unwrap(), beach_bytes[..60_000]);
+    assert_eq!(album::read(e, Which::Half, &r).unwrap(), beach_bytes[..60_000], "no half: the screen picture");
+
+    // the private photo's chunk keys are no use: the box refuses its bundles
+    let leaked = david_storage.shared_chunks("photos/o/c2").unwrap();
+    assert!(r.read(&leaked).is_err(), "not referenced, not readable");
+
+    // the member adds a photo of their own, from their own space
+    let theirs = member.users.content_refs(&ns, &ravi, &rw, &[]).unwrap();
+    assert_ne!(theirs, mine);
+    let (_d2, mut ravi_storage) = personal(&b, &theirs);
+    let (dog, dog_bytes) = keep(&mut ravi_storage, 3, 4);
+    let (p, stores) = open_member(&mut member);
+    {
+        let c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
+        let mut s = Space { c, users: &member.users, account: ravi, way: &rw };
+        album::add(&mut s, &|_: &[u8; 32]| None, &[&dog], &mut |n| ravi_storage.shared_chunks(n).map_err(|e| e.to_string())).unwrap();
+    }
+    let owner_view = |owner: &mut Device| {
+        let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+        let stores = b.stores(&w, p.reader(), w.david, key(2), &ns);
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        let entries = album::entries(&Space { c, users: &owner.users, account: w.david, way: &dw });
+        (entries, stores)
+    };
+    let (entries, stores) = owner_view(&mut owner);
+    assert_eq!(entries.len(), 2);
+    let dog_entry = entries.iter().find(|e| e.id == [3; 32]).unwrap().clone();
+    assert_eq!(dog_entry.by, ravi);
+    assert_eq!(album::read(&dog_entry, Which::Original, &reader(&stores, &ns, &theirs)).unwrap(), dog_bytes);
+
+    // a member plants an entry claiming the owner added the private photo,
+    // with its real chunk lists: every device leaves it out (signed by
+    // another), and the owner's grant, worked out from the owner's own
+    // library, never takes its bundles in
+    let planted = {
+        let mut e = dog_entry.clone();
+        e.id = [2; 32];
+        e.by = w.david;
+        e.storage = mine;
+        let mut v = serde_json::to_value(&e).unwrap();
+        v["original"] = json!(hex::encode(commonty_storage::shared::encode(&david_storage.shared_chunks("photos/o/c2").unwrap())));
+        v["screen"] = json!(hex::encode(commonty_storage::shared::encode(&david_storage.shared_chunks(&commonty_photos_store::library::screen_name(&[2; 32])).unwrap())));
+        v
+    };
+    let (p, stores) = open_member(&mut member);
+    {
+        let mut c = Content::open_prepared(&member.users, ravi, &rw, &mut member.ring, p, &stores).unwrap();
+        c.put(&format!("e/{}", hex::encode([2; 32])), &serde_json::to_vec(&planted).unwrap(), 1).unwrap();
+        c.commit().unwrap();
+    }
+    let (entries, _) = owner_view(&mut owner);
+    assert!(entries.iter().all(|e| e.id != [2; 32]), "an entry signed by another is not the owner's");
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+    let s_stores = b.stores(&w, p.reader(), w.david, key(2), &ns);
+    {
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &s_stores).unwrap();
+        let mut s = Space { c, users: &owner.users, account: w.david, way: &dw };
+        album::refresh(&mut s, &david_library, &mut |n| david_storage.shared_chunks(n).map_err(|e| e.to_string())).unwrap();
+    }
+    let (_, stores) = open_member(&mut member);
+    let planted: album::Shared = serde_json::from_value(planted).unwrap();
+    assert!(album::read(&planted, Which::Original, &reader(&stores, &ns, &mine)).is_err(), "the private photo stays unreadable");
+    assert_eq!(album::read(e, Which::Original, &reader(&stores, &ns, &mine)).unwrap(), beach_bytes);
+
+    // losing Write ends the read of what they added, at once
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let (_, stores) = owner_view(&mut owner);
+    assert!(album::read(&dog_entry, Which::Original, &reader(&stores, &ns, &theirs)).is_err(), "no Write, no grant");
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"member"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+
+    // taken out of the album: the member's read ends at once
+    let (p, owner_stores) = {
+        let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+        let s = b.stores(&w, p.reader(), w.david, key(2), &ns);
+        (p, s)
+    };
+    {
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &owner_stores).unwrap();
+        let mut s = Space { c, users: &owner.users, account: w.david, way: &dw };
+        album::remove(&mut s, &david_library, &[[1; 32]], &mut |n| david_storage.shared_chunks(n).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(album::entries(&s).len(), 1);
+    }
+    let (_, stores) = open_member(&mut member);
+    assert!(album::read(e, Which::Original, &reader(&stores, &ns, &mine)).is_err(), "taken out");
+
+    // put back, then the member taken out of the organisation: their reader key is refused
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+    {
+        let c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &owner_stores).unwrap();
+        let mut s = Space { c, users: &owner.users, account: w.david, way: &dw };
+        album::add(&mut s, &david_library, &[&beach], &mut |n| david_storage.shared_chunks(n).map_err(|e| e.to_string())).unwrap();
+    }
+    let (_, kept_stores) = open_member(&mut member);
+    assert_eq!(album::read(e, Which::Screen, &reader(&kept_stores, &ns, &mine)).unwrap(), beach_bytes[..60_000]);
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    let _ = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, ns.clone()).unwrap();
+    assert!(album::read(e, Which::Screen, &reader(&kept_stores, &ns, &mine)).is_err(), "out of the album, out of its photos");
 }
 
 // a reader key as a device holds it, to sign its proof

@@ -361,6 +361,19 @@ impl<'a> Content<'a> {
             sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write })
     }
 
+    /// Who wrote a file: its signed entry's account, once checked against
+    /// the access record (Write at the entry's ordered position). None for a
+    /// file from before entries, whose author nothing says.
+    pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        match self.manifest.entries.get(name) {
+            Some(entry) => {
+                self.check_author(name, file, entry)?;
+                Ok(Some(entry.author.account))
+            }
+            None => Ok(None),
+        }
+    }
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }

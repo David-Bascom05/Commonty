@@ -9,6 +9,9 @@
 //!   photos/o/<content>     an original in its kept form (kept.rs)
 //!   photos/s/<id>          an entry's screen picture (JPEG, 2560 px)
 //!   photos/p/<size>/<month>-<n>  a pack of grid tiles (pack.rs)
+//!
+//! A shared album is a namespace of its own (album.rs).
+pub mod album;
 pub mod cache;
 pub mod library;
 
