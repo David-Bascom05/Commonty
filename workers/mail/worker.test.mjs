@@ -337,6 +337,54 @@ test('unknown addresses, switched-off aliases, other domains and large messages 
   assert.equal(await bounced('ann@commonty.org'), 'No such address here');
 });
 
+test('a guest\'s name takes no mail, sends none and runs no hold', async () => {
+  const { env } = service();
+  const SAM = seed(0xc1);
+  const samPhone = key(seed(9));
+  // a table that lists a guest's devices and key is read as the guest's: none
+  const t = table(1, [
+    account(ANN, ['ann'], [annPhone], { gen: 2, key: annMail.public }),
+    account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public }),
+    { ...account(SAM, ['sam', 'sam-old'], [samPhone], { gen: 0, key: bobMail.public }), guest: true },
+  ]);
+  assert.equal((await publish(env, t))[0], 200);
+  const bounced = async (to) => {
+    const m = incoming(to, bytes(10));
+    await worker.email(m, env);
+    return m.rejected;
+  };
+  // mail from outside to a guest bounces, by its name or an old one
+  assert.equal(await bounced('sam@commonty.org'), 'No such address here');
+  assert.equal(await bounced('sam-old@commonty.org'), 'No such address here');
+  assert.equal(await bounced('ann@commonty.org'), null);
+  // a member's lookup finds no address for a guest
+  assert.deepEqual((await call(env, bobPhone, 'lookup', { address: 'sam' })), [200, null]);
+  // the guest's device looks nothing up, makes no alias, reads no hold
+  assert.equal((await call(env, samPhone, 'lookup', { address: 'ann' }))[0], 403);
+  assert.equal((await call(env, samPhone, 'alias-make', { account: SAM, name: 'shop.sam1' }))[0], 403);
+  assert.equal((await call(env, samPhone, 'list', { account: SAM }))[0], 404);
+  // and delivers nothing to a member
+  const message = JSON.stringify({ op: 'deliver', at: now(), nonce: 'g1', to: 'ann', sha256: '00'.repeat(32) });
+  const signed = JSON.stringify({ key: samPhone.pub, message, sig: hex(samPhone.sign(encoder.encode(CONTEXT + message))) });
+  const sent = await worker.fetch(new Request('https://mail/mail/deliver', {
+    method: 'POST', body: new Uint8Array(4), headers: { 'x-commonty-signed': signed, 'content-length': '4' },
+  }), env);
+  assert.equal(sent.status, 403);
+  // a member delivering to a guest finds no such address
+  const toSam = JSON.stringify({ op: 'deliver', at: now(), nonce: 'g2', to: 'sam', sha256: '00'.repeat(32) });
+  const fromBob = JSON.stringify({ key: bobPhone.pub, message: toSam, sig: hex(bobPhone.sign(encoder.encode(CONTEXT + toSam))) });
+  const tried = await worker.fetch(new Request('https://mail/mail/deliver', {
+    method: 'POST', body: new Uint8Array(4), headers: { 'x-commonty-signed': fromBob, 'content-length': '4' },
+  }), env);
+  assert.equal(tried.status, 404);
+  // a guest's name keeps its place: a later table cannot hand it to anyone else
+  const moved = table(2, [
+    account(ANN, ['ann', 'sam'], [annPhone], { gen: 2, key: annMail.public }),
+    account(BOB, ['bob'], [bobPhone], { gen: 0, key: bobMail.public }),
+  ]);
+  assert.deepEqual(await publish(env, moved), [422, 'NameMoved']);
+});
+
 test('a message cut off as it streams in is never listed, and is swept', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB());

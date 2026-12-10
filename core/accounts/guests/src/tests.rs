@@ -2,11 +2,14 @@ use super::*;
 use proptest::prelude::*;
 
 // members 1..=3 (1 manages game:a, 2 manages game:b, 3 manages nothing),
-// everyone else is not a member
+// guests' usernames 4..=59 in the names log, everyone else neither
 struct F;
 impl Facts for F {
     fn is_member(&self, k: &Key) -> bool {
         (1..=3).contains(&k[0])
+    }
+    fn is_guest(&self, k: &Key) -> bool {
+        (4..=59).contains(&k[0])
     }
     fn manages(&self, k: &Key, thing: &str) -> bool {
         matches!((k[0], thing), (1, "game:a") | (2, "game:b"))
@@ -66,6 +69,8 @@ fn a_guest_joins_by_link_once() {
     assert_eq!(invite(&mut s, 1, "Game A", 100, 1), Err(Refused::BadThing));
     invite(&mut s, 1, "game:a", 100, 1).unwrap();
     assert_eq!(accept(&mut s, 2, 100, 2), Err(Refused::IsMember));
+    // a guest takes a username in the names log first
+    assert_eq!(accept(&mut s, 60, 100, 2), Err(Refused::NoName));
     accept(&mut s, 50, 100, 2).unwrap();
     assert!(reach(&s, &k(50), "game:a") && !reach(&s, &k(50), "game:b"));
     // the link worked once
@@ -112,20 +117,23 @@ fn revoking_is_immediate_and_by_the_right_people() {
     assert_eq!(apply(&mut s, &F, &revoke(50)), Err(Refused::NotMember));
     apply(&mut s, &F, &revoke(1)).unwrap();
     assert!(!reach(&s, &k(50), "game:a"));
-    assert_eq!(s.guests[0].empty_since, Some(3));
-    // a new invite brings them back
+    assert!(is_guest(&s, &k(50)));
+    // a new invite brings them back, to the same account
     invite(&mut s, 1, "game:a", 101, 4).unwrap();
     accept(&mut s, 50, 101, 5).unwrap();
     assert!(reach(&s, &k(50), "game:a"));
-    assert_eq!(s.guests[0].empty_since, None);
+    assert_eq!(s.guests.len(), 1);
 }
 
 #[test]
-fn tidy_drops_what_lost_its_inviter_and_closes_unused_guests() {
+fn tidy_drops_what_lost_its_inviter_and_never_closes_a_guest() {
     struct Gone;
     impl Facts for Gone {
         fn is_member(&self, k: &Key) -> bool {
             (2..=3).contains(&k[0])
+        }
+        fn is_guest(&self, k: &Key) -> bool {
+            (4..=59).contains(&k[0])
         }
         fn manages(&self, k: &Key, thing: &str) -> bool {
             matches!((k[0], thing), (2, "game:b"))
@@ -137,9 +145,34 @@ fn tidy_drops_what_lost_its_inviter_and_closes_unused_guests() {
     invite(&mut s, 1, "game:a", 101, 3).unwrap();
     tidy(&mut s, &Gone, 10);
     assert!(!reach(&s, &k(50), "game:a") && s.invites.is_empty());
-    assert_eq!(s.guests.len(), 1);
-    tidy(&mut s, &Gone, 10 + UNUSED_LIFE);
-    assert!(s.guests.is_empty());
+    // reaching nothing, unused for years: still a guest
+    tidy(&mut s, &Gone, 10 + 10 * 365 * 24 * 60 * 60);
+    assert!(is_guest(&s, &k(50)));
+}
+
+#[test]
+fn a_guest_goes_only_when_closed_or_removed() {
+    // guest 50 closed its account (or an admin removed it) in the names log
+    struct Closed;
+    impl Facts for Closed {
+        fn is_member(&self, k: &Key) -> bool {
+            (1..=3).contains(&k[0])
+        }
+        fn is_guest(&self, k: &Key) -> bool {
+            (4..=59).contains(&k[0]) && k[0] != 50
+        }
+        fn manages(&self, k: &Key, thing: &str) -> bool {
+            matches!((k[0], thing), (1, "game:a") | (2, "game:b"))
+        }
+    }
+    let mut s = Guests::default();
+    invite(&mut s, 1, "game:a", 100, 1).unwrap();
+    accept(&mut s, 50, 100, 2).unwrap();
+    invite(&mut s, 1, "game:a", 101, 3).unwrap();
+    accept(&mut s, 51, 101, 4).unwrap();
+    tidy(&mut s, &Closed, 5);
+    assert!(!is_guest(&s, &k(50)) && !reach(&s, &k(50), "game:a"));
+    assert!(is_guest(&s, &k(51)) && reach(&s, &k(51), "game:a"));
 }
 
 #[test]

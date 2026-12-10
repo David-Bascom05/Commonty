@@ -13,7 +13,7 @@ theorem log.apply_inv (s : log.Names) (e : log.Entry) (hi : NamesInv s) (hc : Ca
   rintro ⟨r, s2⟩ ⟨hok, hno, -, heff⟩
   dsimp only at hok hno heff ⊢
   by_cases h : r = .Ok ()
-  · obtain ⟨s1, he, -, -, hacc, -, hreq, -, hown, hrem⟩ := heff h
+  · obtain ⟨s1, he, -, -, hacc, -, hreq, -, hown, hrem, -⟩ := heff h
     have := effect_inv hi (hok.1 h) he
     refine ⟨by simpa [hacc] using this.1, by simpa [hreq] using this.2.1, ?_⟩
     have h3 := this.2.2
@@ -87,7 +87,7 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
   have same : ∀ (l : List log.Account), l = s.accounts.val → Frame s e l := by
     rintro l rfl; exact frame_same s e
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
-  · obtain ⟨v, w, rfl, hv, -⟩ := he
+  · obtain ⟨v, w, g, rfl, hv, -⟩ := he
     intro j hj
     refine ⟨by simp [hv]; omega, ?_⟩
     simp only [hv, List.getElem_append_left hj]
@@ -127,16 +127,18 @@ theorem effect_frame {s s1 : log.Names} {e : log.Entry} (ha : Allowed s e)
         exact ⟨rfl, by simp, fun h1 h2 => by simp_all, fun h1 h2 => by simp_all,
           fun _ => ⟨hf.2.1, heq⟩⟩
       · exact ⟨rfl, by simp, fun h1 h2 => by simp_all, fun h1 h2 => by simp_all, by simp⟩
-  · obtain ⟨v, rfl, -⟩ := he; exact same _ rfl
+  · obtain ⟨v, g, rfl, -⟩ := he; exact same _ rfl
   · obtain ⟨v, w, rfl, hm, -⟩ := he
     exact frame_memberAt hm hok.1 hok.2.1 (Or.inl heq)
-  · obtain ⟨v, w, u, rfl, hm, -⟩ := he
+  · obtain ⟨v, w, u, x, g, rfl, hm, -⟩ := he
     exact frame_memberAt hm hok.1 hok.2.2.1 (Or.inr heq)
   · obtain ⟨v, rfl, hv⟩ := he
     intro j hj
     refine ⟨by simp [hv]; omega, ?_⟩
     simp only [hv, List.getElem_append_left hj]
     exact ⟨by simp, by simp, fun h1 h2 => by simp_all, fun h1 h2 => by simp_all, by simp⟩
+  · obtain ⟨v, g, rfl, -⟩ := he; exact same _ rfl
+  · obtain ⟨u, rfl, -⟩ := he; exact same _ rfl
 
 /-- Item 3 for the code: an applied entry changes the names of no account but its signer's
 (by its Rename), makes an admin only by the owner's approval, and makes an admin a member only
@@ -155,10 +157,11 @@ theorem effectPost_owner {s s1 : log.Names} {e : log.Entry} (he : EffectPost s e
     s1.owner = s.owner ∨ (s.accounts.val = [] ∧ s1.owner = e.signer) := by
   unfold EffectPost at he
   split at he
-  · obtain ⟨_, _, rfl, _⟩ := he
+  · obtain ⟨_, _, _, rfl, _⟩ := he
     unfold claimOwner; by_cases h0 : s.accounts.val = [] <;> simp [h0]
   all_goals first
     | (rcases he with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> simp; done)
+    | (obtain ⟨_, _, _, _, _, rfl, _⟩ := he; simp; done)
     | (obtain ⟨_, _, rfl, _⟩ := he; simp; done)
     | (obtain ⟨_, _, _, rfl, _⟩ := he; simp; done)
     | (obtain ⟨_, rfl, _⟩ := he; simp; done)
@@ -168,7 +171,7 @@ theorem effectPost_first_claim {s s1 : log.Names} {e : log.Entry} {n : username.
     s1.owner = e.signer ∧ s1.invited.val = [] := by
   unfold EffectPost at he
   rw [hc] at he
-  obtain ⟨_, w, rfl, _, hw⟩ := he
+  obtain ⟨_, w, _, rfl, _, hw, -⟩ := he
   exact ⟨by simp [claimOwner, h0], by simpa [keptInvites, h0] using hw⟩
 
 /-- The fleet's owner moves once: at the first claim, to the first account; never after. -/
@@ -215,7 +218,7 @@ theorem effect_sizes {s s1 : log.Names} {e : log.Entry} {n : ℕ} (hs : Sizes s 
   have mlen : ∀ {l l' : List log.Account} {k : Key}, MemberAt l l' k → l'.length = l.length := by
     rintro l l' k (⟨-, rfl⟩ | ⟨i, -, -, rfl⟩) <;> simp
   split at he
-  · obtain ⟨v, w, rfl, hv, hw⟩ := he
+  · obtain ⟨v, w, g, rfl, hv, hw, -⟩ := he
     have := keptInvites_length_le s
     exact ⟨by simp [hv]; omega, by simp [hw]; omega, by simp; omega, by simp; omega, by simp; omega,
       by simp; omega⟩
@@ -245,65 +248,93 @@ theorem effect_sizes {s s1 : log.Names} {e : log.Entry} {n : ℕ} (hs : Sizes s 
     · exact ⟨by omega, by omega, by omega, by omega, by omega, by omega⟩
     · exact ⟨by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega,
         by simp; omega⟩
-  · obtain ⟨v, rfl, hv⟩ := he
+  · obtain ⟨v, g, rfl, hv, -⟩ := he
     refine ⟨by simp; omega, ?_, by simp; omega, by simp; omega, by simp; omega, by simp; omega⟩
     show v.val.length ≤ n + 1; rw [hv]; exact (flen _ _).trans (by omega)
   · obtain ⟨v, w, rfl, hm, hw⟩ := he
     refine ⟨?_, by simp; omega, by simp; omega, ?_, by simp; omega, by simp; omega⟩
     · show v.val.length ≤ n + 1; rw [mlen hm]; omega
     · show w.val.length ≤ n + 1; rw [hw]; exact (flen _ _).trans (by omega)
-  · obtain ⟨v, w, u, rfl, hm, hw, hu⟩ := he
-    refine ⟨?_, by simp; omega, by simp; omega, ?_, by simp; omega, ?_⟩
+  · obtain ⟨v, w, u, x, g, rfl, hm, hw, hu, hx, -⟩ := he
+    refine ⟨?_, ?_, by simp; omega, ?_, by simp; omega, ?_⟩
     · show v.val.length ≤ n + 1; rw [mlen hm]; omega
+    · show x.val.length ≤ n + 1; rw [hx]; exact (flen _ _).trans (by omega)
     · show w.val.length ≤ n + 1; rw [hw]; exact (flen _ _).trans (by omega)
     · show u.val.length ≤ n + 1; rw [hu]; simp; omega
   · obtain ⟨v, rfl, hv⟩ := he
     exact ⟨by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega,
       by simp; omega⟩
+  · obtain ⟨v, g, rfl, hv, -⟩ := he
+    exact ⟨by simp; omega, by simp [hv]; omega, by simp; omega, by simp; omega, by simp; omega,
+      by simp; omega⟩
+  · obtain ⟨u, rfl, hu⟩ := he
+    exact ⟨by simp; omega, by simp; omega, by simp; omega, by simp; omega, by simp; omega,
+      by simp [hu]; omega⟩
 
-theorem caps_of {s : log.Names} {n : ℕ} (hi : NamesInv s) (hs : Sizes s n) (hn : n < Usize.max) :
-    Caps s := by
+/-- The guest invites grow by at most one an entry. -/
+theorem effect_gsizes {s s1 : log.Names} {e : log.Entry} {n : ℕ}
+    (hs : s.guest_invites.val.length ≤ n) (he : EffectPost s e s1) :
+    s1.guest_invites.val.length ≤ n + 1 := by
+  unfold EffectPost at he
+  have flen : ∀ {α : Type} (l : List α) (p : α → Bool), (l.filter p).length ≤ l.length :=
+    fun l p => List.length_filter_le _ _
+  split at he <;> first
+    | (obtain ⟨v, w, g, rfl, -, -, hg⟩ := he
+       show g.val.length ≤ n + 1; rw [hg]; exact (flen _ _).trans (by omega); done)
+    | (obtain ⟨v, w, u, x, g, rfl, -, -, -, -, hg⟩ := he
+       show g.val.length ≤ n + 1; rw [hg]; exact (flen _ _).trans (by omega); done)
+    | (obtain ⟨v, g, rfl, -, u, hg⟩ := he
+       show g.val.length ≤ n + 1; rw [hg]; simp; omega; done)
+    | (obtain ⟨v, g, rfl, -, hg⟩ := he
+       show g.val.length ≤ n + 1; rw [hg]; exact (flen _ _).trans (by omega); done)
+    | (rcases he with ⟨-, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> exact Nat.le_succ_of_le hs; done)
+    | (obtain ⟨_, _, rfl, _⟩ := he; exact Nat.le_succ_of_le hs; done)
+    | (obtain ⟨_, rfl, _⟩ := he; exact Nat.le_succ_of_le hs; done)
+
+theorem caps_of {s : log.Names} {n : ℕ} (hi : NamesInv s) (hs : Sizes s n)
+    (hg : s.guest_invites.val.length ≤ n) (hn : n < Usize.max) : Caps s := by
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hs
-  refine ⟨by omega, by omega, by omega, by omega, by omega, by omega, fun a ha => ?_⟩
+  refine ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, fun a ha => ?_⟩
   have := (hi.1.2 a ha).2
   have : (5 : ℕ) < Usize.max := by scalar_tac
   omega
 
 @[step]
 theorem log.replay_loop_spec (es : Slice log.Entry) (s : log.Names) (i : Usize)
-    (hi : i.val ≤ es.length) (hinv : NamesInv s) (hs : Sizes s i.val) :
+    (hi : i.val ≤ es.length) (hinv : NamesInv s) (hs : Sizes s i.val)
+    (hg : s.guest_invites.val.length ≤ i.val) :
     log.replay_loop es s i ⦃ r => ∀ st, r = .Ok st → NamesInv st ⦄ := by
   unfold log.replay_loop
   simp only []
   split
   · step as ⟨ e, he ⟩
-    have hc : Caps s := caps_of hinv hs (by scalar_tac)
+    have hc : Caps s := caps_of hinv hs hg (by scalar_tac)
     have hsp := log.apply_spec s e hinv.unique hc
     have hinv2 := log.apply_inv s e hinv hc
     have hb : log.apply s e ⦃ p => (p.1 = .Ok () ↔ Allowed s e) ∧ NamesInv p.2 ∧
-        Sizes p.2 (i.val + 1) ⦄ := by
+        Sizes p.2 (i.val + 1) ∧ p.2.guest_invites.val.length ≤ i.val + 1 ⦄ := by
       apply WP.spec_mono (WP.spec_and hsp hinv2)
       rintro ⟨r, s2⟩ ⟨⟨hok, hno, -, heff⟩, hin⟩
       dsimp only at hok hno heff hin ⊢
       refine ⟨hok, hin, ?_⟩
       by_cases h : r = .Ok ()
-      · obtain ⟨s1, he1, -, hc2, hacc, hinv', hreq, hprop, -, hrem⟩ := heff h
+      · obtain ⟨s1, he1, -, hc2, hacc, hinv', hreq, hprop, -, hrem, hgi⟩ := heff h
         have := effect_sizes hs he1
-        refine ⟨by rw [hacc]; exact this.1, by rw [hinv']; exact this.2.1,
+        refine ⟨⟨by rw [hacc]; exact this.1, by rw [hinv']; exact this.2.1,
           by rw [hreq]; exact this.2.2.1, by rw [hprop]; exact this.2.2.2.1, ?_,
-          by rw [hrem]; exact this.2.2.2.2.2⟩
+          by rw [hrem]; exact this.2.2.2.2.2⟩, by rw [hgi]; exact effect_gsizes hg he1⟩
         show s2.counters.val.length ≤ i.val + 1
         rw [hc2]
         have := setSeq_length e.signer e.seq s.counters.val
         have := hs.2.2.2.2.1; omega
       · rw [hno h]; obtain ⟨h1, h2, h3, h4, h5, h6⟩ := hs
-        exact ⟨by omega, by omega, by omega, by omega, by omega, by omega⟩
-    step with hb as ⟨ r, s1, hok, hin1, hs1 ⟩
+        exact ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega⟩, by omega⟩
+    step with hb as ⟨ r, s1, hok, hin1, hs1, hg1 ⟩
     rcases r with ⟨⟩ | x
     · dsimp only
       step as ⟨ i2, hi2 ⟩
       step with log.replay_loop_spec es s1 i2 (by scalar_tac) hin1 (by rw [hi2]; exact hs1)
-        as ⟨ r2, hr2 ⟩
+        (by rw [hi2]; exact hg1) as ⟨ r2, hr2 ⟩
       exact hr2 _ ‹_›
     · dsimp only; rw [WP.spec_ok]; intro st h; cases h
   · rw [WP.spec_ok]; intro st h; cases h; exact hinv
@@ -315,11 +346,11 @@ accounts holding one name (and the rest of `NamesInv`). No hypothesis: replay ne
 theorem log.replay_spec (o : Key) (es : Slice log.Entry) :
     log.replay o es ⦃ r => ∀ st, r = .Ok st → NamesInv st ⦄ := by
   unfold log.replay
-  step as ⟨ s, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  step as ⟨ s, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
   have hinv : NamesInv s := ⟨by rw [accInv_iff, h2]; simp, by intro k; simp [openBy, h4],
     by intro k hk; rw [h8] at hk; simp at hk⟩
   have hsz : Sizes s (0#usize : Usize).val := by simp [Sizes, h2, h3, h4, h5, h6, h8]
-  exact log.replay_loop_spec es s 0#usize (by simp) hinv hsz
+  exact log.replay_loop_spec es s 0#usize (by simp) hinv hsz (by simp [h9])
 
 /-! Demote and Remove. -/
 
@@ -393,7 +424,9 @@ theorem effectPost_removed {s s1 : log.Names} {e : log.Entry} (he : EffectPost s
   intro k hk
   unfold EffectPost at he
   split at he <;> first
-    | (obtain ⟨_, _, u, rfl, -, -, hu⟩ := he; show k ∈ u.val; rw [hu]; simp [hk]; done)
+    | (obtain ⟨_, _, u, _, _, rfl, -, -, hu, -⟩ := he; show k ∈ u.val; rw [hu]; simp [hk]; done)
+    | (obtain ⟨u, rfl, hu⟩ := he; show k ∈ u.val; rw [hu]; simp [hk]; done)
+    | (obtain ⟨_, _, _, rfl, _⟩ := he; exact hk; done)
     | (rcases he with ⟨_, rfl⟩ | ⟨_, _, _, rfl, _⟩ <;> exact hk; done)
     | (obtain ⟨_, _, rfl, _⟩ := he; exact hk; done)
     | (obtain ⟨_, rfl, _⟩ := he; exact hk; done)
@@ -410,7 +443,7 @@ theorem log.apply_removed_kept (s : log.Names) (e : log.Entry) (hi : NamesInv s)
   rintro ⟨r, s2⟩ ⟨⟨hok, hno, -, heff⟩, hfr⟩
   dsimp only at hok hno heff hfr ⊢
   by_cases h : r = .Ok ()
-  · obtain ⟨s1, he, -, -, -, -, -, -, -, hrem⟩ := heff h
+  · obtain ⟨s1, he, -, -, -, -, -, -, -, hrem, -⟩ := heff h
     have hal := hok.1 h
     refine ⟨by rw [hrem]; exact effectPost_removed he k hk, fun j hj hjk => ?_⟩
     obtain ⟨hj', -, hnm, -⟩ := hfr j hj
@@ -436,7 +469,7 @@ theorem log.apply_remove_keeps_names (s : log.Names) (e : log.Entry) (hi : Names
   · obtain ⟨s1, he, -, -, hacc, -⟩ := heff h
     unfold EffectPost at he
     simp only [hk] at he
-    obtain ⟨v, w, u, rfl, hm, -⟩ := he
+    obtain ⟨v, w, u, x, g, rfl, hm, -⟩ := he
     simp only [hacc]
     rcases hm with ⟨-, hv⟩ | ⟨i, -, hil, hv⟩
     · simp only [hv]; exact ⟨trivial, fun j _ _ => ⟨trivial, trivial, trivial⟩⟩
@@ -462,7 +495,7 @@ theorem log.apply_cancel_open_only (s : log.Names) (e : log.Entry) (hi : NamesIn
     obtain ⟨s1, he, -, -, hacc, -⟩ := heff h
     unfold EffectPost at he
     simp only [hk] at he
-    obtain ⟨v, rfl, -⟩ := he
+    obtain ⟨v, g, rfl, -⟩ := he
     refine ⟨fun hh => absurd hh ((noAccount_iff s k).1 ha.2.2), hacc⟩
   · rw [hno h]; exact ⟨fun _ => ⟨h, rfl⟩, rfl⟩
 

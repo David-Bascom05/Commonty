@@ -14,6 +14,11 @@
 // the owner is never made a member or removed. A removed account keeps its
 // names (never freed, as above) but speaks no more: it renames, asks, signs
 // in and is made an admin no more, and its key is never invited again.
+//
+// Guests (docs/design/games.md, Guests) take their names here too, from the
+// same namespace: a member's invite is enough (the key a link's secret makes,
+// open GUEST_INVITE_LIFE), with no admin. A guest's account stays until the
+// guest closes it or an admin removes it; either way its names stay held.
 
 use crate::username::{same, standing, valid, Name};
 
@@ -27,15 +32,28 @@ pub const RENAME_GAP: u64 = 30 * 24 * 60 * 60;
 pub const HEARTBEAT_GAP: u64 = 24 * 60 * 60;
 // organisations one account may found, ever: names are never freed
 pub const MAX_FOUNDED: usize = 5;
+// guests one member may have brought in at once: live guest accounts their
+// invites made (not closed or removed) and their open guest invites together,
+// so no member hoards names through guests
+pub const MAX_GUESTS: usize = 20;
+// and at most MAX_GUESTS guest accounts made by one member's invites in any
+// GUEST_WINDOW of log time, closed and removed ones counted, so closing and
+// inviting again squats no names (a guest's `seen` is its claim: guests send
+// no heartbeats)
+pub const GUEST_WINDOW: u64 = 30 * 24 * 60 * 60;
+// seconds of log time a guest invite stays open
+pub const GUEST_INVITE_LIFE: u64 = 7 * 24 * 60 * 60;
 
 // What an account is (docs/design/accounts.md, Access). An organisation's key
 // is an id with no secret behind it: nobody signs as it; its access record
-// says who acts for it. A guest kind (self-sign-up) is the next one, not built.
+// says who acts for it. A guest joins things it is invited to and nothing else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Person,
     // founded by this person's account
     Organisation(Key),
+    // a guest, by this member's invite
+    Guest(Key),
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +84,14 @@ pub struct Request {
     pub key: Key,
 }
 
+// `by` (a member) lets `key` claim a guest's name before `until` (log time)
+#[derive(Clone, Copy, Debug)]
+pub struct GuestInvite {
+    pub by: Key,
+    pub key: Key,
+    pub until: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Names {
     // the fleet's owner, who approves admins: the fleet's key until the
@@ -77,6 +103,8 @@ pub struct Names {
     pub proposed: Vec<Key>,
     // accounts an admin removed: their names stay held, they act no more
     pub removed: Vec<Key>,
+    // members' open guest invites; each key is in `invited` too
+    pub guest_invites: Vec<GuestInvite>,
     // the highest sequence number each key has used
     pub counters: Vec<Counter>,
     // log time of the latest entry
@@ -110,6 +138,10 @@ pub enum Action {
     Remove(Key),
     // a member founds an organisation: its name, and its key (an unused id)
     Found(Name, Key),
+    // a member lets this key claim a guest's name: the key a link's secret makes
+    InviteGuest(Key),
+    // a guest closes its own account: its names stay held, it acts no more
+    Close,
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +191,12 @@ pub enum Refused {
     KeyInUse,
     // MAX_FOUNDED organisations already
     TooManyFounded,
+    // MAX_GUESTS guests and open guest invites already
+    TooManyGuests,
+    // the guest invite is past GUEST_INVITE_LIFE
+    Expired,
+    // only a guest closes its own account
+    NotAGuest,
 }
 
 pub fn new_names(owner: Key) -> Names {
@@ -169,6 +207,7 @@ pub fn new_names(owner: Key) -> Names {
         requests: Vec::new(),
         proposed: Vec::new(),
         removed: Vec::new(),
+        guest_invites: Vec::new(),
         counters: Vec::new(),
         now: 0,
     }
@@ -301,6 +340,133 @@ pub fn is_person(a: &Account) -> bool {
     matches!(a.kind, Kind::Person)
 }
 
+pub fn is_guest_account(a: &Account) -> bool {
+    matches!(a.kind, Kind::Guest(_))
+}
+
+fn is_org(a: &Account) -> bool {
+    matches!(a.kind, Kind::Organisation(_))
+}
+
+// a guest's account, not closed or removed
+pub fn is_guest(s: &Names, k: &Key) -> bool {
+    match account_of(&s.accounts, k) {
+        Some(i) => is_guest_account(&s.accounts[i]) && !is_removed(s, k),
+        None => false,
+    }
+}
+
+fn guest_invite_for(g: &GuestInvite, k: &Key) -> bool {
+    same_key(&g.key, k)
+}
+
+fn guest_invite_by(g: &GuestInvite, k: &Key) -> bool {
+    same_key(&g.by, k)
+}
+
+// the open guest invite of `k`, if any
+pub fn guest_invite_of(v: &[GuestInvite], k: &Key) -> Option<usize> {
+    let mut i = 0;
+    while i < v.len() {
+        if guest_invite_for(&v[i], k) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+// guest invites `by` has open at time `at`
+pub fn open_guest_invites(v: &[GuestInvite], by: &Key, at: u64) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < v.len() {
+        if guest_invite_by(&v[i], by) && at < v[i].until {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// live guest accounts `by`'s invites made: guests, not closed or removed
+pub fn guests_of(s: &Names, by: &Key) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < s.accounts.len() {
+        if guest_by(&s.accounts[i], by) && !is_removed(s, &s.accounts[i].key) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+// guest accounts `by`'s invites made in the GUEST_WINDOW before `at`, closed
+// and removed ones included
+pub fn recent_guests(s: &Names, by: &Key, at: u64) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < s.accounts.len() {
+        if guest_by(&s.accounts[i], by) && at < s.accounts[i].seen.saturating_add(GUEST_WINDOW) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+fn guest_by(a: &Account, by: &Key) -> bool {
+    match a.kind {
+        Kind::Guest(b) => same_key(&b, by),
+        _ => false,
+    }
+}
+
+// the guest invites `by` did not make, in order
+fn without_guest_invites_by(v: &[GuestInvite], by: &Key) -> Vec<GuestInvite> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        if !guest_invite_by(&v[i], by) {
+            out.push(v[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+// the invited keys but those of `by`'s open guest invites, in order: a
+// removed member's guest invites go, and with them their keys' right to claim
+fn without_invited_guests_of(invited: &[Key], v: &[GuestInvite], by: &Key) -> Vec<Key> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < invited.len() {
+        let gone = match guest_invite_of(v, &invited[i]) {
+            Some(j) => guest_invite_by(&v[j], by),
+            None => false,
+        };
+        if !gone {
+            out.push(invited[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+// the guest invites that are not of `k`, in order
+fn without_guest_invite(v: &[GuestInvite], k: &Key) -> Vec<GuestInvite> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        if !guest_invite_for(&v[i], k) {
+            out.push(v[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
 // a member: a person's account, and not removed. Every check of membership
 // asks this, so none can miss a removal (an account's key stays in `accounts`
 // for good) and no organisation counts as one
@@ -324,6 +490,7 @@ pub fn founded(accounts: &[Account], k: &Key) -> usize {
                 }
             }
             Kind::Person => {}
+            Kind::Guest(_) => {}
         }
         i += 1;
     }
@@ -356,7 +523,24 @@ fn may_join(s: &Names, k: &Key) -> bool {
     same_key(&s.owner, k) || contains_key(&s.invited, k)
 }
 
-fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
+// a guest invite lapses GUEST_INVITE_LIFE after it was made, and holds only
+// while its maker is a member
+fn guest_invite_live(s: &Names, signer: &Key, at: u64) -> Result<(), Refused> {
+    match guest_invite_of(&s.guest_invites, signer) {
+        Some(i) => {
+            if at >= s.guest_invites[i].until {
+                return Err(Refused::Expired);
+            }
+            if !is_member(s, &s.guest_invites[i].by) {
+                return Err(Refused::NotInvited);
+            }
+        }
+        None => {}
+    }
+    Ok(())
+}
+
+fn check_claim(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refused> {
     if !standing(n.bytes()) {
         return Err(Refused::BadName);
     }
@@ -366,6 +550,7 @@ fn check_claim(s: &Names, signer: &Key, n: &Name) -> Result<(), Refused> {
     if !may_join(s, signer) {
         return Err(Refused::NotInvited);
     }
+    guest_invite_live(s, signer, at)?;
     if !matches!(holder(&s.accounts, n.bytes()), None) {
         return Err(Refused::NameHeld);
     }
@@ -398,7 +583,8 @@ fn check_rename(s: &Names, signer: &Key, n: &Name, at: u64) -> Result<(), Refuse
         Some(a) => a,
         None => return Err(Refused::NoAccount),
     };
-    if !is_person(&s.accounts[a]) {
+    // people and guests rename; an organisation's names are its founder's to choose
+    if is_org(&s.accounts[a]) {
         return Err(Refused::NoAccount);
     }
     if is_removed(s, signer) {
@@ -450,6 +636,53 @@ fn check_invite(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     }
     if contains_key(&s.invited, k) {
         return Err(Refused::AlreadyInvited);
+    }
+    Ok(())
+}
+
+// a member's own invite is enough for a guest: no admin, at most
+// MAX_GUESTS live guests and open invites, each for a key nobody uses
+fn check_invite_guest(s: &Names, signer: &Key, k: &Key, at: u64) -> Result<(), Refused> {
+    if !is_member(s, signer) {
+        if is_removed(s, signer) {
+            return Err(Refused::Removed);
+        }
+        return Err(Refused::NoAccount);
+    }
+    if key_in_log(s, k) {
+        return Err(Refused::KeyInUse);
+    }
+    let brought = guests_of(s, signer);
+    if brought >= MAX_GUESTS {
+        return Err(Refused::TooManyGuests);
+    }
+    let open = open_guest_invites(&s.guest_invites, signer, at);
+    if open >= MAX_GUESTS - brought {
+        return Err(Refused::TooManyGuests);
+    }
+    let recent = recent_guests(s, signer, at);
+    if recent >= MAX_GUESTS {
+        return Err(Refused::TooManyGuests);
+    }
+    if open >= MAX_GUESTS - recent {
+        return Err(Refused::TooManyGuests);
+    }
+    Ok(())
+}
+
+fn check_close(s: &Names, signer: &Key) -> Result<(), Refused> {
+    if same_key(&s.owner, signer) {
+        return Err(Refused::IsOwner);
+    }
+    let a = match account_of(&s.accounts, signer) {
+        Some(a) => a,
+        None => return Err(Refused::NoAccount),
+    };
+    if !is_guest_account(&s.accounts[a]) {
+        return Err(Refused::NotAGuest);
+    }
+    if is_removed(s, signer) {
+        return Err(Refused::Removed);
     }
     Ok(())
 }
@@ -611,7 +844,7 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         return Err(Refused::Stale);
     }
     match &e.action {
-        Action::Claim(n) => check_claim(s, &e.signer, n),
+        Action::Claim(n) => check_claim(s, &e.signer, n, e.at),
         Action::Rename(n) => check_rename(s, &e.signer, n, e.at),
         Action::Invite(k) => check_invite(s, &e.signer, k),
         Action::RequestInvite(k) => check_request(s, &e.signer, k),
@@ -623,6 +856,8 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::Demote(k) => check_demote(s, &e.signer, k),
         Action::Remove(k) => check_remove(s, &e.signer, k),
         Action::Found(n, k) => check_found(s, &e.signer, n, k),
+        Action::InviteGuest(k) => check_invite_guest(s, &e.signer, k, e.at),
+        Action::Close => check_close(s, &e.signer),
     }
 }
 
@@ -733,9 +968,15 @@ fn effect(s: &mut Names, e: &Entry) {
                 s.invited = Vec::new();
             }
             let admin = same_key(&s.owner, &e.signer);
+            // a guest invite makes a guest, by the member who made it
+            let kind = match guest_invite_of(&s.guest_invites, &e.signer) {
+                Some(i) => Kind::Guest(s.guest_invites[i].by),
+                None => Kind::Person,
+            };
+            s.guest_invites = without_guest_invite(&s.guest_invites, &e.signer);
             s.accounts.push(Account {
                 key: e.signer,
-                kind: Kind::Person,
+                kind,
                 name: n.clone(),
                 old: Vec::new(),
                 admin,
@@ -771,7 +1012,10 @@ fn effect(s: &mut Names, e: &Entry) {
             Some(a) => mark_seen(&mut s.accounts, a, e.at),
             None => {}
         },
-        Action::CancelInvite(k) => s.invited = without_key(&s.invited, k),
+        Action::CancelInvite(k) => {
+            s.invited = without_key(&s.invited, k);
+            s.guest_invites = without_guest_invite(&s.guest_invites, k);
+        }
         // made a member again: proposed again from scratch, if at all
         Action::Demote(k) => {
             match account_of(&s.accounts, k) {
@@ -787,6 +1031,9 @@ fn effect(s: &mut Names, e: &Entry) {
             }
             s.proposed = without_key(&s.proposed, k);
             s.removed.push(*k);
+            // a removed member's open guest invites go with them
+            s.invited = without_invited_guests_of(&s.invited, &s.guest_invites, k);
+            s.guest_invites = without_guest_invites_by(&s.guest_invites, k);
         }
         Action::Found(n, k) => s.accounts.push(Account {
             key: *k,
@@ -797,6 +1044,15 @@ fn effect(s: &mut Names, e: &Entry) {
             renamed_at: 0,
             seen: e.at,
         }),
+        Action::InviteGuest(k) => {
+            s.invited.push(*k);
+            s.guest_invites.push(GuestInvite {
+                by: e.signer,
+                key: *k,
+                until: e.at.saturating_add(GUEST_INVITE_LIFE),
+            });
+        }
+        Action::Close => s.removed.push(e.signer),
     }
 }
 

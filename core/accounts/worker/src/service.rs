@@ -106,9 +106,12 @@ impl State {
                 }
                 signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
                 log::apply(&mut self.names, e).map_err(Failure::Refused)?;
-                // a removed account's ways go with it, never to speak again
+                // a removed or closed account's ways go with it, never to speak again
                 if let Action::Remove(k) = e.action {
                     signin::drop_ways(&mut self.signin, &k);
+                }
+                if let Action::Close = e.action {
+                    signin::drop_ways(&mut self.signin, &e.signer);
                 }
                 Ok(())
             }
@@ -972,6 +975,13 @@ impl Service {
             if self.emails.contains_key(&target) && log::account_of(&self.state.names.accounts, &target).is_some() {
                 return Err(Failure::Malformed(Malformed::Action));
             }
+            // a guest's name is linked to no address (games.md, Guests)
+            if log::guest_invite_of(&self.state.names.guest_invites, &target).is_some()
+                || log::guest_invite_of(&state.names.guest_invites, &target).is_some()
+                || log::account_of(&state.names.accounts, &target).is_some_and(|i| log::is_guest_account(&state.names.accounts[i]))
+            {
+                return Err(Failure::Malformed(Malformed::Action));
+            }
             // an invite email says who invited: the fleet's key is no one, so
             // the first invite's code is handed over, never emailed
             let by_fleet = acts.iter().any(|a| matches!(a, Act::Names(e) if e.signer == self.owner));
@@ -1161,10 +1171,15 @@ impl Service {
                 }
             }
         }
-        // a removed account's mail key and password go with it
+        // a removed or closed account's mail key and password go with it
         for a in &acts {
             if let Act::Names(e) = a {
-                if let Action::Remove(k) = e.action {
+                let gone = match e.action {
+                    Action::Remove(k) => Some(k),
+                    Action::Close => Some(e.signer),
+                    _ => None,
+                };
+                if let Some(k) = gone {
                     if self.mail_keys.remove(&k).is_some() {
                         w.delete.push(format!("x:{}", hex::encode(k)));
                     }
@@ -1215,7 +1230,7 @@ impl Service {
         }
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
-            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..)),
+            Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..) | Action::Close),
             Act::SignIn(_) | Act::Policy(_) => true,
         }) {
             self.dir_dirty = true;
@@ -1486,7 +1501,7 @@ impl Service {
         self.records
             .iter()
             .rev()
-            .find(|r| r.signed.action == "invite" && r.signed.key.as_deref() == Some(key.as_str()))
+            .find(|r| (r.signed.action == "invite" || r.signed.action == "invite-guest") && r.signed.key.as_deref() == Some(key.as_str()))
             .map(|r| r.index)
     }
 
@@ -1529,7 +1544,9 @@ impl Service {
             .filter(|k| log::account_of(&names.accounts, k).is_none())
             .map(|k| {
                 let at = self.invite_index(k).and_then(|i| self.records.get(i as usize)).map(|r| r.at);
-                json!({ "key": hex::encode(k), "email": self.emails.get(k), "at": at })
+                // a member's guest invite: no address, and no admin asked
+                let guest = log::guest_invite_of(&names.guest_invites, k).is_some();
+                json!({ "key": hex::encode(k), "email": self.emails.get(k), "at": at, "guest": guest })
             })
             .collect();
         Ok(Reply::json(json!(open)))

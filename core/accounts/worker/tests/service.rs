@@ -2499,3 +2499,55 @@ fn git_records_are_ordered_and_read_fresh() {
     call(&mut w, "/v1/git/visibility/migrated", json!({ "account": hex::encode(account), "by": hex::encode(public(50)), "time": time, "signature": hex::encode(sig.to_bytes()) })).unwrap();
     assert_eq!(read(&mut w, [8; 32], [4; 32])["migrated"], true);
 }
+
+// Guests (docs/design/games.md, Guests): a member's invite, no admin; a
+// username from the members' space with no address; no mail; no auto-close
+#[test]
+fn a_guest_takes_a_username_with_no_mail_and_stays_until_closed() {
+    use commonty_accounts_worker::mailside::mail_key_bytes;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    // ann, no admin, invites a guest: the key the link's secret makes
+    w.one(signed(&names_act(2, 2, Action::InviteGuest(public(5))), 61)).unwrap();
+    // a guest's name is linked to no address
+    refused(
+        w.batch(vec![signed(&names_act(5, 1, Action::Claim(name("sam"))), 5)], json!({ "email": "sam@example.com" })),
+        "alformed",
+    );
+    w.one(signed(&names_act(5, 1, Action::Claim(name("sam"))), 5)).unwrap();
+    w.one(register(5, 1, 70, 71)).unwrap();
+    // a member cannot take the name after
+    w.batch(vec![signed(&names_act(OWNER, 3, Action::Invite(public(3))), 50)], json!({ "email": "cat@example.com" }))
+        .unwrap();
+    refused(w.one(signed(&names_act(3, 1, Action::Claim(name("sam"))), 3)), "NameHeld");
+    refused(w.hold(3, "sam"), "NameHeld");
+    // no mailbox: the guest's device publishes no mail key, and the names
+    // table lists the name as a guest's, with no device and no key
+    let k = [9u8; 32];
+    let sig = signing(71).sign(&mail_key_bytes(&fleet(), &public(5), &public(71), 1, 0, &k));
+    refused(
+        w.post("/v1/mail-key", json!({ "account": hex::encode(public(5)), "gen": 0, "key": hex::encode(k),
+            "by": hex::encode(public(71)), "seq": 1, "signature": hex::encode(sig.to_bytes()) })),
+        "Removed",
+    );
+    let sam = |t: &Value| t["accounts"].as_array().unwrap().iter().find(|a| a["names"].as_array().unwrap().contains(&json!("sam"))).cloned().unwrap();
+    let table: Value = serde_json::from_str(&w.s.names_table(1)).unwrap();
+    assert_eq!(sam(&table)["guest"], json!(true));
+    assert_eq!(sam(&table)["devices"], json!([]));
+    assert!(sam(&table)["mail"].is_null());
+    // no auto-close: ten years on the guest still signs, its name still its own
+    w.now += 10 * 365 * 86400;
+    w.one(signed(&names_act(5, 2, Action::Rename(name("sam-g"))), 71)).unwrap();
+    // only the guest closes it; the name stays held, the ways go
+    refused(w.one(signed(&names_act(2, 3, Action::Close), 61)), "NotAGuest");
+    w.one(signed(&names_act(5, 3, Action::Close), 71)).unwrap();
+    refused(w.one(signed(&names_act(5, 4, Action::Rename(name("sam-h"))), 71)), "NotSpeaker");
+    let table: Value = serde_json::from_str(&w.s.names_table(2)).unwrap();
+    assert_eq!(sam(&table)["names"], json!(["sam-g", "sam"]));
+    refused(w.one(signed(&names_act(3, 1, Action::Claim(name("sam"))), 3)), "NameHeld");
+    // a client checking the log agrees
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(!commonty_accounts_core::log::is_guest(&st.names, &public(5)));
+    assert!(commonty_accounts_core::log::holder(&st.names.accounts, b"sam").is_some());
+}

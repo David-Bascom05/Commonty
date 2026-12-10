@@ -454,8 +454,412 @@ theorem log.may_join_spec (s : log.Names) (k : Key) :
 theorem log.new_names_spec (o : Key) :
     log.new_names o ⦃ s => s.owner = o ∧ s.accounts.val = [] ∧ s.invited.val = [] ∧
       s.requests.val = [] ∧ s.proposed.val = [] ∧ s.counters.val = [] ∧ s.now.val = 0 ∧
-      s.removed.val = [] ⦄ := by
+      s.removed.val = [] ∧ s.guest_invites.val = [] ⦄ := by
   unfold log.new_names
   simp
+
+
+/-! Guests (docs/design/games.md, Guests): their invites and accounts. -/
+
+@[step]
+theorem log.guest_invite_for_spec (g : log.GuestInvite) (k : Key) :
+    log.guest_invite_for g k ⦃ b => b = true ↔ g.key = k ⦄ := by
+  unfold log.guest_invite_for; step*
+
+@[step]
+theorem log.guest_invite_by_spec (g : log.GuestInvite) (k : Key) :
+    log.guest_invite_by g k ⦃ b => b = true ↔ g.by = k ⦄ := by
+  unfold log.guest_invite_by; step*
+
+/-- The open guest invite of `k`: the first one for its key. -/
+def giOf (l : List log.GuestInvite) (k : Key) : Option log.GuestInvite :=
+  l.find? fun g => decide (g.key = k)
+
+@[step]
+theorem log.guest_invite_of_loop_spec (v : Slice log.GuestInvite) (k : Key) (i : Usize)
+    (hi : i.val ≤ v.length) (hpre : ∀ j (h : j < v.length), j < i.val → v.val[j].key ≠ k) :
+    log.guest_invite_of_loop v k i ⦃ r => match r with
+      | none => giOf v.val k = none
+      | some x => ∃ h : x.val < v.length, giOf v.val k = some v.val[x.val] ⦄ := by
+  unfold log.guest_invite_of_loop
+  simp only []
+  split
+  · step as ⟨ c, hc ⟩
+    step as ⟨ b, hb ⟩
+    split
+    · rw [WP.spec_ok]
+      have hil : i.val < v.val.length := by scalar_tac
+      refine ⟨by scalar_tac, ?_⟩
+      unfold giOf
+      rw [List.find?_eq_some_iff_getElem.2 ⟨by rw [← hc]; simpa using hb.1 ‹_›, i.val, hil, rfl,
+        fun j hj => by simpa using hpre j (by omega) hj⟩]
+    · step as ⟨ i3, hi3 ⟩
+      have hpre' : ∀ j (h : j < v.length), j < i3.val → v.val[j].key ≠ k := by
+        intro j hj hji
+        rcases Nat.lt_or_ge j i.val with h | h
+        · exact hpre j hj h
+        · have : j = i.val := by scalar_tac
+          subst this; rw [← hc]; exact fun h => ‹¬ b = true› (hb.2 h)
+      step
+      all_goals first | scalar_tac | exact hpre'
+  · rw [WP.spec_ok]
+    unfold giOf
+    rw [List.find?_eq_none.2]
+    intro c hc
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hc
+    simpa using hpre j hj (by scalar_tac)
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.guest_invite_of_spec (v : Slice log.GuestInvite) (k : Key) :
+    log.guest_invite_of v k ⦃ r => match r with
+      | none => giOf v.val k = none
+      | some x => ∃ h : x.val < v.length, giOf v.val k = some v.val[x.val] ⦄ := by
+  unfold log.guest_invite_of
+  exact log.guest_invite_of_loop_spec v k 0#usize (by simp) (by intro j _ h; simp at h)
+
+/-- Guest invites by `k` still open at `t`. -/
+def openGuests (l : List log.GuestInvite) (k : Key) (t : U64) : ℕ :=
+  (l.filter fun g => decide (g.by = k) && decide (t.val < g.until.val)).length
+
+@[step]
+theorem log.open_guest_invites_loop_spec (v : Slice log.GuestInvite) (k : Key) (t : U64)
+    (n i : Usize) (hi : i.val ≤ v.length) (hn : n.val = openGuests (v.val.take i.val) k t) :
+    log.open_guest_invites_loop v k t n i ⦃ r => r.val = openGuests v.val k t ⦄ := by
+  unfold log.open_guest_invites_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : openGuests (v.val.take i.val) k t ≤ i.val := by
+      unfold openGuests; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then (if t < x.until then n + 1#usize else ok n) else ok n) ⦃ n1 =>
+        n1.val = openGuests (v.val.take (i.val + 1)) k t ⦄ := by
+      rw [ht]; unfold openGuests; rw [List.filter_append, List.length_append]
+      split
+      · have hxk : x.by = k := hb.1 ‹_›
+        split
+        · have hlt : t.val < x.until.val := by scalar_tac
+          step as ⟨ n1, hn1 ⟩
+          all_goals first | scalar_tac | (rw [hn1, hn]; unfold openGuests; simp [hxk, hlt])
+        · have hlt : ¬ t.val < x.until.val := by scalar_tac
+          rw [WP.spec_ok, hn]; unfold openGuests; simp [hxk, hlt]
+      · have hxk : ¬ x.by = k := fun h => ‹¬ b = true› (hb.2 h)
+        rw [WP.spec_ok, hn]; unfold openGuests; simp [hxk]
+    step with hb2 as ⟨ n1, hn1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact hn1)
+  · rw [WP.spec_ok, hn]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.open_guest_invites_spec (v : Slice log.GuestInvite) (k : Key) (t : U64) :
+    log.open_guest_invites v k t ⦃ r => r.val = openGuests v.val k t ⦄ := by
+  unfold log.open_guest_invites
+  exact log.open_guest_invites_loop_spec v k t 0#usize 0#usize (by simp) (by simp [openGuests])
+
+/-- A guest's account, brought in by `k`. -/
+def kindBy (k : Key) : log.Kind → Bool
+  | .Guest b => decide (b = k)
+  | _ => false
+
+@[step]
+theorem log.guest_by_spec (a : log.Account) (k : Key) :
+    log.guest_by a k ⦃ b => b = kindBy k a.kind ⦄ := by
+  unfold log.guest_by kindBy
+  split <;> rename_i heq <;> simp only [heq]
+  · simp only [WP.spec_ok]
+  · simp only [WP.spec_ok]
+  · step as ⟨ b, hb ⟩
+    cases b <;> simp_all
+
+/-- Live guests `k` brought in: guests' accounts by `k`, not closed or removed. -/
+def guestsOf (s : log.Names) (k : Key) : ℕ :=
+  (s.accounts.val.filter fun a => kindBy k a.kind && decide (a.key ∉ s.removed.val)).length
+
+def guestsIn (s : log.Names) (l : List log.Account) (k : Key) : ℕ :=
+  (l.filter fun a => kindBy k a.kind && decide (a.key ∉ s.removed.val)).length
+
+@[step]
+theorem log.guests_of_loop_spec (s : log.Names) (k : Key) (n i : Usize)
+    (hi : i.val ≤ s.accounts.length) (hn : n.val = guestsIn s (s.accounts.val.take i.val) k) :
+    log.guests_of_loop s k n i ⦃ r => r.val = guestsOf s k ⦄ := by
+  unfold log.guests_of_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : s.accounts.val.take (i.val + 1) = s.accounts.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : guestsIn s (s.accounts.val.take i.val) k ≤ i.val := by
+      unfold guestsIn; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then (log.is_removed s x.key >>= fun b1 =>
+        if b1 = true then ok n else n + 1#usize) else ok n) ⦃ n1 =>
+        n1.val = guestsIn s (s.accounts.val.take (i.val + 1)) k ⦄ := by
+      rw [ht]; unfold guestsIn; rw [List.filter_append, List.length_append]
+      split
+      · have hxk : kindBy k x.kind = true := by rw [← hb]; assumption
+        step as ⟨ r, hr ⟩
+        split
+        · have hrm : x.key ∈ s.removed.val := hr.1 ‹_›
+          rw [WP.spec_ok, hn]; unfold guestsIn; simp [hxk, hrm]
+        · have hrm : x.key ∉ s.removed.val := fun h => ‹¬ r = true› (hr.2 h)
+          step as ⟨ n1, hn1 ⟩
+          all_goals first | scalar_tac | (rw [hn1, hn]; unfold guestsIn; simp [hxk, hrm])
+      · have hxk : kindBy k x.kind = false := by rw [← hb]; simpa using ‹¬ b = true›
+        rw [WP.spec_ok, hn]; unfold guestsIn; simp [hxk]
+    step with hb2 as ⟨ n1, hn1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact hn1)
+  · rw [WP.spec_ok, hn]
+    have : s.accounts.val.take i.val = s.accounts.val := by simp; scalar_tac
+    rw [this]; rfl
+termination_by s.accounts.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.guests_of_spec (s : log.Names) (k : Key) :
+    log.guests_of s k ⦃ r => r.val = guestsOf s k ⦄ := by
+  unfold log.guests_of
+  exact log.guests_of_loop_spec s k 0#usize 0#usize (by simp) (by simp [guestsIn])
+
+theorem guestsOf_le (s : log.Names) (k : Key) : guestsOf s k ≤ s.accounts.val.length := by
+  unfold guestsOf; exact List.length_filter_le _ _
+
+@[step]
+theorem log.without_guest_invite_loop_spec (v : Slice log.GuestInvite) (k : Key)
+    (out : alloc.vec.Vec log.GuestInvite) (i : Usize) (hi : i.val ≤ v.length)
+    (hout : out.val = (v.val.take i.val).filter fun g => decide (g.key ≠ k)) :
+    log.without_guest_invite_loop v k out i ⦃ r => r.val = v.val.filter fun g => decide (g.key ≠ k) ⦄ := by
+  unfold log.without_guest_invite_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : out.length ≤ i.val := by
+      simp only [alloc.vec.Vec.length, hout]; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then ok out else alloc.vec.Vec.push out x) ⦃ o1 =>
+        o1.val = (v.val.take (i.val + 1)).filter fun g => decide (g.key ≠ k) ⦄ := by
+      rw [ht, List.filter_append]
+      split
+      · have hxk : x.key = k := hb.1 ‹_›
+        rw [WP.spec_ok, hout]; simp [hxk]
+      · have hxk : ¬ x.key = k := fun h => ‹¬ b = true› (hb.2 h)
+        step as ⟨ o1, ho1 ⟩
+        all_goals first | scalar_tac | (rw [ho1, hout]; simp [hxk])
+    step with hb2 as ⟨ o1, ho1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact ho1)
+  · rw [WP.spec_ok, hout]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.without_guest_invite_spec (v : Slice log.GuestInvite) (k : Key) :
+    log.without_guest_invite v k ⦃ r => r.val = v.val.filter fun g => decide (g.key ≠ k) ⦄ := by
+  unfold log.without_guest_invite
+  exact log.without_guest_invite_loop_spec v k _ 0#usize (by simp) (by simp)
+
+@[step]
+theorem log.without_guest_invites_by_loop_spec (v : Slice log.GuestInvite) (k : Key)
+    (out : alloc.vec.Vec log.GuestInvite) (i : Usize) (hi : i.val ≤ v.length)
+    (hout : out.val = (v.val.take i.val).filter fun g => decide (g.by ≠ k)) :
+    log.without_guest_invites_by_loop v k out i ⦃ r => r.val = v.val.filter fun g => decide (g.by ≠ k) ⦄ := by
+  unfold log.without_guest_invites_by_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : v.val.take (i.val + 1) = v.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : out.length ≤ i.val := by
+      simp only [alloc.vec.Vec.length, hout]; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    have hb2 : (if b = true then ok out else alloc.vec.Vec.push out x) ⦃ o1 =>
+        o1.val = (v.val.take (i.val + 1)).filter fun g => decide (g.by ≠ k) ⦄ := by
+      rw [ht, List.filter_append]
+      split
+      · have hxk : x.by = k := hb.1 ‹_›
+        rw [WP.spec_ok, hout]; simp [hxk]
+      · have hxk : ¬ x.by = k := fun h => ‹¬ b = true› (hb.2 h)
+        step as ⟨ o1, ho1 ⟩
+        all_goals first | scalar_tac | (rw [ho1, hout]; simp [hxk])
+    step with hb2 as ⟨ o1, ho1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact ho1)
+  · rw [WP.spec_ok, hout]
+    have : v.val.take i.val = v.val := by simp; scalar_tac
+    rw [this]
+termination_by v.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.without_guest_invites_by_spec (v : Slice log.GuestInvite) (k : Key) :
+    log.without_guest_invites_by v k ⦃ r => r.val = v.val.filter fun g => decide (g.by ≠ k) ⦄ := by
+  unfold log.without_guest_invites_by
+  exact log.without_guest_invites_by_loop_spec v k _ 0#usize (by simp) (by simp)
+
+/-- An invited key whose open guest invite `k` made: it goes when `k` is removed. -/
+def goneWith (v : List log.GuestInvite) (k : Key) (x : Key) : Bool :=
+  match giOf v x with
+  | some g => decide (g.by = k)
+  | none => false
+
+@[step]
+theorem log.without_invited_guests_of_loop_spec (inv : Slice Key) (v : Slice log.GuestInvite)
+    (k : Key) (out : alloc.vec.Vec Key) (i : Usize) (hi : i.val ≤ inv.length)
+    (hout : out.val = (inv.val.take i.val).filter fun x => !goneWith v.val k x) :
+    log.without_invited_guests_of_loop inv v k out i ⦃ r =>
+      r.val = inv.val.filter fun x => !goneWith v.val k x ⦄ := by
+  unfold log.without_invited_guests_of_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : inv.val.take (i.val + 1) = inv.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : out.length ≤ i.val := by
+      simp only [alloc.vec.Vec.length, hout]; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ o, ho ⟩
+    have hg : (match o with
+        | none => ok false
+        | some j => do
+          let gi ← Slice.index_usize v j
+          log.guest_invite_by gi k) ⦃ g => g = goneWith v.val k x ⦄ := by
+      rcases o with _ | j
+      · simp only [WP.spec_ok]; unfold goneWith; rw [ho]
+      · obtain ⟨hj, hjf⟩ := ho
+        simp only []
+        step as ⟨ gi, hgi ⟩
+        step as ⟨ c, hc ⟩
+        unfold goneWith; rw [hjf, ← hgi]
+        cases c <;> simp_all
+    step with hg as ⟨ g, hgv ⟩
+    have hb2 : (if g = true then ok out else alloc.vec.Vec.push out x) ⦃ o1 =>
+        o1.val = (inv.val.take (i.val + 1)).filter fun y => !goneWith v.val k y ⦄ := by
+      rw [ht, List.filter_append]
+      split
+      · have hgx : goneWith v.val k x = true := by rw [← hgv]; assumption
+        rw [WP.spec_ok, hout]; simp [hgx]
+      · have hgx : goneWith v.val k x = false := by rw [← hgv]; simpa using ‹¬ g = true›
+        step as ⟨ o1, ho1 ⟩
+        all_goals first | scalar_tac | (rw [ho1, hout]; simp [hgx])
+    step with hb2 as ⟨ o1, ho1 ⟩
+    step as ⟨ i3, hi3 ⟩
+    step
+    all_goals first | scalar_tac | (rw [hi3]; exact ho1)
+  · rw [WP.spec_ok, hout]
+    have : inv.val.take i.val = inv.val := by simp; scalar_tac
+    rw [this]
+termination_by inv.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.without_invited_guests_of_spec (inv : Slice Key) (v : Slice log.GuestInvite) (k : Key) :
+    log.without_invited_guests_of inv v k ⦃ r => r.val = inv.val.filter fun x => !goneWith v.val k x ⦄ := by
+  unfold log.without_invited_guests_of
+  exact log.without_invited_guests_of_loop_spec inv v k _ 0#usize (by simp) (by simp)
+
+/-- A guest's account. -/
+def IsGuestAcc (a : log.Account) : Prop := ∃ b, a.kind = log.Kind.Guest b
+
+/-- An organisation's account. -/
+def IsOrg (a : log.Account) : Prop := ∃ f, a.kind = log.Kind.Organisation f
+
+@[step]
+theorem log.is_guest_account_spec (a : log.Account) :
+    log.is_guest_account a ⦃ b => b = true ↔ IsGuestAcc a ⦄ := by
+  unfold log.is_guest_account IsGuestAcc
+  cases h : a.kind <;> simp
+
+@[step]
+theorem log.is_org_spec (a : log.Account) : log.is_org a ⦃ b => b = true ↔ IsOrg a ⦄ := by
+  unfold log.is_org IsOrg
+  cases h : a.kind <;> simp
+
+theorem saturating_add_val (x y : U64) :
+    (core.num.U64.saturating_add x y).val = min U64.max (x.val + y.val) := by
+  simp only [core.num.U64.saturating_add, UScalar.saturating_add, UScalar.val]
+  simp [U64.max, U64.numBits]
+
+@[step]
+theorem log.GUEST_WINDOW_spec : log.GUEST_WINDOW ⦃ r => r.val = 30 * 24 * 60 * 60 ⦄ := by
+  unfold log.GUEST_WINDOW
+  step*
+
+/-- Guest accounts by `k` claimed in the 30 days (saturating) before `t`, gone ones included. -/
+def recentIn (l : List log.Account) (k : Key) (t : U64) : ℕ :=
+  (l.filter fun a => kindBy k a.kind && decide (t.val < min U64.max (a.seen.val + 2592000))).length
+
+def recentGuests (s : log.Names) (k : Key) (t : U64) : ℕ := recentIn s.accounts.val k t
+
+@[step]
+theorem log.recent_guests_loop_spec (s : log.Names) (k : Key) (t : U64) (n i : Usize)
+    (hi : i.val ≤ s.accounts.length) (hn : n.val = recentIn (s.accounts.val.take i.val) k t) :
+    log.recent_guests_loop s k t n i ⦃ r => r.val = recentGuests s k t ⦄ := by
+  unfold log.recent_guests_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : s.accounts.val.take (i.val + 1) = s.accounts.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : recentIn (s.accounts.val.take i.val) k t ≤ i.val := by
+      unfold recentIn; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    split
+    · have hxk : kindBy k x.kind = true := by rw [← hb]; assumption
+      step as ⟨ w, hw ⟩
+      simp only [lift, bind_ok]
+      have hsv := saturating_add_val x.seen w
+      split
+      · have h1 : t.val < (core.num.U64.saturating_add x.seen w).val := by scalar_tac
+        rw [hsv, hw] at h1
+        have hlt : t.val < min U64.max (x.seen.val + 2592000) := by simpa using h1
+        have hA := (lt_min_iff.mp hlt).1
+        have hB := (lt_min_iff.mp hlt).2
+        step as ⟨ n1, hn1 ⟩
+        step as ⟨ i3, hi3 ⟩
+        step
+        all_goals first | scalar_tac |
+          (rw [hi3, ht, hn1, hn]; simp [recentIn, hxk, hA, hB, List.filter_append])
+      · have h1 : ¬ t.val < (core.num.U64.saturating_add x.seen w).val := by scalar_tac
+        rw [hsv, hw] at h1
+        have hlt : ¬ t.val < min U64.max (x.seen.val + 2592000) := by simpa using h1
+        step as ⟨ i3, hi3 ⟩
+        step
+        all_goals first | scalar_tac |
+          (rw [hi3, ht, hn]
+           by_cases hA : t.val < U64.max
+           · have hB : ¬ t.val < x.seen.val + 2592000 := fun hB => hlt (lt_min_iff.mpr ⟨hA, hB⟩)
+             simp [recentIn, hxk, hA, hB, List.filter_append]
+           · simp [recentIn, hxk, hA, List.filter_append])
+    · have hxk : kindBy k x.kind = false := by rw [← hb]; simpa using ‹¬ b = true›
+      step as ⟨ i3, hi3 ⟩
+      step
+      all_goals first | scalar_tac |
+        (rw [hi3, ht, hn]; simp [recentIn, hxk, List.filter_append])
+  · rw [WP.spec_ok, hn]
+    have : s.accounts.val.take i.val = s.accounts.val := by simp; scalar_tac
+    rw [this]; rfl
+termination_by s.accounts.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.recent_guests_spec (s : log.Names) (k : Key) (t : U64) :
+    log.recent_guests s k t ⦃ r => r.val = recentGuests s k t ⦄ := by
+  unfold log.recent_guests
+  exact log.recent_guests_loop_spec s k t 0#usize 0#usize (by simp) (by simp [recentIn])
 
 end AccountsCore

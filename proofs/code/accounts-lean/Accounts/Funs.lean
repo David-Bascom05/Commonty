@@ -370,7 +370,7 @@ def access.Where.Insts.CoreCmpEq : core.cmp.Eq access.Where := {
 }
 
 /-- [commonty_accounts_core::log::same_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 179:4-186:1
+    Source: 'core/accounts/core/src/log.rs', lines 218:4-225:1
     Visibility: public -/
 @[rust_loop]
 def log.same_key_loop
@@ -389,7 +389,7 @@ def log.same_key_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::same_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 177:0-186:1
+    Source: 'core/accounts/core/src/log.rs', lines 216:0-225:1
     Visibility: public -/
 @[reducible]
 def log.same_key
@@ -6517,7 +6517,7 @@ def hold.hold_of
   hold.hold_of_loop holds invite now 0#usize
 
 /-- [commonty_accounts_core::log::contains_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 190:4-197:1
+    Source: 'core/accounts/core/src/log.rs', lines 229:4-236:1
     Visibility: public -/
 @[rust_loop]
 def log.contains_key_loop
@@ -6538,7 +6538,7 @@ def log.contains_key_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::contains_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 188:0-197:1
+    Source: 'core/accounts/core/src/log.rs', lines 227:0-236:1
     Visibility: public -/
 @[reducible]
 def log.contains_key
@@ -7438,7 +7438,7 @@ def username.valid (s : Slice Std.U8) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::log::account_of]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 229:4-236:1
+    Source: 'core/accounts/core/src/log.rs', lines 268:4-275:1
     Visibility: public -/
 @[rust_loop]
 def log.account_of_loop
@@ -7458,7 +7458,7 @@ def log.account_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::account_of]:
-    Source: 'core/accounts/core/src/log.rs', lines 227:0-236:1
+    Source: 'core/accounts/core/src/log.rs', lines 266:0-275:1
     Visibility: public -/
 @[reducible]
 def log.account_of
@@ -7468,7 +7468,7 @@ def log.account_of
   log.account_of_loop accounts k 0#usize
 
 /-- [commonty_accounts_core::log::in_names]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 201:4-208:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 240:4-247:1 -/
 @[rust_loop]
 def log.in_names_loop
   (v : Slice username.Name) (n : Slice Std.U8) (i : Std.Usize) :
@@ -7488,14 +7488,14 @@ def log.in_names_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::in_names]:
-    Source: 'core/accounts/core/src/log.rs', lines 199:0-208:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 238:0-247:1 -/
 @[reducible]
 def log.in_names
   (v : Slice username.Name) (n : Slice Std.U8) : Result Bool := do
   log.in_names_loop v n 0#usize
 
 /-- [commonty_accounts_core::log::holds]:
-    Source: 'core/accounts/core/src/log.rs', lines 211:0-213:1
+    Source: 'core/accounts/core/src/log.rs', lines 250:0-252:1
     Visibility: public -/
 def log.holds (a : log.Account) (n : Slice Std.U8) : Result Bool := do
   let s ← username.Name.impl.bytes a.name
@@ -7506,7 +7506,7 @@ def log.holds (a : log.Account) (n : Slice Std.U8) : Result Bool := do
        log.in_names s1 n
 
 /-- [commonty_accounts_core::log::holder]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 218:4-225:1
+    Source: 'core/accounts/core/src/log.rs', lines 257:4-264:1
     Visibility: public -/
 @[rust_loop]
 def log.holder_loop
@@ -7526,7 +7526,7 @@ def log.holder_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::holder]:
-    Source: 'core/accounts/core/src/log.rs', lines 216:0-225:1
+    Source: 'core/accounts/core/src/log.rs', lines 255:0-264:1
     Visibility: public -/
 @[reducible]
 def log.holder
@@ -7684,17 +7684,17 @@ def hold.may_claim
   ok (¬ b)
 
 /-- [commonty_accounts_core::log::MAX_OLD_NAMES]
-    Source: 'core/accounts/core/src/log.rs', lines 22:0-22:35
+    Source: 'core/accounts/core/src/log.rs', lines 27:0-27:35
     Visibility: public -/
 @[global_simps, irreducible] def log.MAX_OLD_NAMES : Std.Usize := 5#usize
 
 /-- [commonty_accounts_core::log::MAX_OPEN_REQUESTS]
-    Source: 'core/accounts/core/src/log.rs', lines 23:0-23:39
+    Source: 'core/accounts/core/src/log.rs', lines 28:0-28:39
     Visibility: public -/
 @[global_simps, irreducible] def log.MAX_OPEN_REQUESTS : Std.Usize := 5#usize
 
 /-- [commonty_accounts_core::log::RENAME_GAP]
-    Source: 'core/accounts/core/src/log.rs', lines 25:0-25:46
+    Source: 'core/accounts/core/src/log.rs', lines 30:0-30:46
     Visibility: public -/
 @[global_simps, irreducible]
 def log.RENAME_GAP : Result Std.U64 := do
@@ -7703,7 +7703,7 @@ def log.RENAME_GAP : Result Std.U64 := do
   i1 * 60#u64
 
 /-- [commonty_accounts_core::log::HEARTBEAT_GAP]
-    Source: 'core/accounts/core/src/log.rs', lines 27:0-27:44
+    Source: 'core/accounts/core/src/log.rs', lines 32:0-32:44
     Visibility: public -/
 @[global_simps, irreducible]
 def log.HEARTBEAT_GAP : Result Std.U64 := do
@@ -7711,33 +7711,56 @@ def log.HEARTBEAT_GAP : Result Std.U64 := do
   i * 60#u64
 
 /-- [commonty_accounts_core::log::MAX_FOUNDED]
-    Source: 'core/accounts/core/src/log.rs', lines 29:0-29:33
+    Source: 'core/accounts/core/src/log.rs', lines 34:0-34:33
     Visibility: public -/
 @[global_simps, irreducible] def log.MAX_FOUNDED : Std.Usize := 5#usize
 
+/-- [commonty_accounts_core::log::MAX_GUESTS]
+    Source: 'core/accounts/core/src/log.rs', lines 38:0-38:33
+    Visibility: public -/
+@[global_simps, irreducible] def log.MAX_GUESTS : Std.Usize := 20#usize
+
+/-- [commonty_accounts_core::log::GUEST_WINDOW]
+    Source: 'core/accounts/core/src/log.rs', lines 43:0-43:48
+    Visibility: public -/
+@[global_simps, irreducible]
+def log.GUEST_WINDOW : Result Std.U64 := do
+  let i ← 30#u64 * 24#u64
+  let i1 ← i * 60#u64
+  i1 * 60#u64
+
+/-- [commonty_accounts_core::log::GUEST_INVITE_LIFE]
+    Source: 'core/accounts/core/src/log.rs', lines 45:0-45:52
+    Visibility: public -/
+@[global_simps, irreducible]
+def log.GUEST_INVITE_LIFE : Result Std.U64 := do
+  let i ← 7#u64 * 24#u64
+  let i1 ← i * 60#u64
+  i1 * 60#u64
+
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Kind}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 34:9-34:14
+    Source: 'core/accounts/core/src/log.rs', lines 50:9-50:14
     Visibility: public -/
 def log.Kind.Insts.CoreCloneClone.clone
   (self : log.Kind) : Result log.Kind := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:9-34:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:9-50:14 -/
 @[reducible]
 def log.Kind.Insts.CoreCloneClone : core.clone.Clone log.Kind := {
   clone := log.Kind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:16-34:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:16-50:20 -/
 @[reducible]
 def log.Kind.Insts.CoreMarkerCopy : core.marker.Copy log.Kind := {
   cloneInst := log.Kind.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Kind}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 34:22-34:27
+    Source: 'core/accounts/core/src/log.rs', lines 50:22-50:27
     Visibility: public -/
 def log.Kind.Insts.CoreFmtDebug.fmt
   (self : log.Kind) (f : core.fmt.Formatter) :
@@ -7751,16 +7774,21 @@ def log.Kind.Insts.CoreFmtDebug.fmt
         core.fmt.DebugU8)) __self_0
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Organisation")
       __self_01
+  | log.Kind.Guest __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "Guest") __self_01
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:22-34:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:22-50:27 -/
 @[reducible]
 def log.Kind.Insts.CoreFmtDebug : core.fmt.Debug log.Kind := {
   fmt := log.Kind.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Kind> for commonty_accounts_core::log::Kind}::eq]:
-    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38
+    Source: 'core/accounts/core/src/log.rs', lines 50:29-50:38
     Visibility: public -/
 def log.Kind.Insts.CoreCmpPartialEqKind.eq
   (self : log.Kind) (other : log.Kind) : Result Bool := do
@@ -7776,10 +7804,18 @@ def log.Kind.Insts.CoreCmpPartialEqKind.eq
       | log.Kind.Organisation __arg1_0 =>
         core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 __self_0
           __arg1_0
+      | log.Kind.Guest _ => ok true
+    | log.Kind.Guest __self_0 =>
+      match other with
+      | log.Kind.Person => ok true
+      | log.Kind.Organisation _ => ok true
+      | log.Kind.Guest __arg1_0 =>
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 __self_0
+          __arg1_0
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Kind> for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:29-50:38 -/
 @[reducible]
 impl_def log.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq log.Kind
   log.Kind := {
@@ -7788,21 +7824,21 @@ impl_def log.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq log.Kind
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:29-34:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:29-50:38 -/
 @[reducible]
 def log.Kind.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq log.Kind := {
 }
 
 /-- [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Kind}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/log.rs', lines 34:40-34:42
+    Source: 'core/accounts/core/src/log.rs', lines 50:40-50:42
     Visibility: public -/
 def log.Kind.Insts.CoreCmpEq.assert_fields_are_eq
   (self : log.Kind) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Kind}]
-    Source: 'core/accounts/core/src/log.rs', lines 34:40-34:42 -/
+    Source: 'core/accounts/core/src/log.rs', lines 50:40-50:42 -/
 @[reducible]
 def log.Kind.Insts.CoreCmpEq : core.cmp.Eq log.Kind := {
   partialEqInst := log.Kind.Insts.CoreCmpPartialEqKind
@@ -7817,7 +7853,7 @@ def username.Name.Insts.CoreCloneClone : core.clone.Clone username.Name := {
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Account}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 41:9-41:14
+    Source: 'core/accounts/core/src/log.rs', lines 59:9-59:14
     Visibility: public -/
 def log.Account.Insts.CoreCloneClone.clone
   (self : log.Account) : Result log.Account := do
@@ -7841,14 +7877,14 @@ def log.Account.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Account}]
-    Source: 'core/accounts/core/src/log.rs', lines 41:9-41:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 59:9-59:14 -/
 @[reducible]
 def log.Account.Insts.CoreCloneClone : core.clone.Clone log.Account := {
   clone := log.Account.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Account}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 41:16-41:21
+    Source: 'core/accounts/core/src/log.rs', lines 59:16-59:21
     Visibility: public -/
 def log.Account.Insts.CoreFmtDebug.fmt
   (self : log.Account) (f : core.fmt.Formatter) :
@@ -7870,35 +7906,35 @@ def log.Account.Insts.CoreFmtDebug.fmt
     "Account key kind name old admin renamed_at seen") s
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Account}]
-    Source: 'core/accounts/core/src/log.rs', lines 41:16-41:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 59:16-59:21 -/
 @[reducible]
 def log.Account.Insts.CoreFmtDebug : core.fmt.Debug log.Account := {
   fmt := log.Account.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Counter}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14
+    Source: 'core/accounts/core/src/log.rs', lines 74:9-74:14
     Visibility: public -/
 def log.Counter.Insts.CoreCloneClone.clone
   (self : log.Counter) : Result log.Counter := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 56:9-56:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 74:9-74:14 -/
 @[reducible]
 def log.Counter.Insts.CoreCloneClone : core.clone.Clone log.Counter := {
   clone := log.Counter.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 56:16-56:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 74:16-74:20 -/
 @[reducible]
 def log.Counter.Insts.CoreMarkerCopy : core.marker.Copy log.Counter := {
   cloneInst := log.Counter.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Counter}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 56:22-56:27
+    Source: 'core/accounts/core/src/log.rs', lines 74:22-74:27
     Visibility: public -/
 def log.Counter.Insts.CoreFmtDebug.fmt
   (self : log.Counter) (f : core.fmt.Formatter) :
@@ -7911,35 +7947,35 @@ def log.Counter.Insts.CoreFmtDebug.fmt
     dyn dyn1
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Counter}]
-    Source: 'core/accounts/core/src/log.rs', lines 56:22-56:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 74:22-74:27 -/
 @[reducible]
 def log.Counter.Insts.CoreFmtDebug : core.fmt.Debug log.Counter := {
   fmt := log.Counter.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Request}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 63:9-63:14
+    Source: 'core/accounts/core/src/log.rs', lines 81:9-81:14
     Visibility: public -/
 def log.Request.Insts.CoreCloneClone.clone
   (self : log.Request) : Result log.Request := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 63:9-63:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 81:9-81:14 -/
 @[reducible]
 def log.Request.Insts.CoreCloneClone : core.clone.Clone log.Request := {
   clone := log.Request.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 63:16-63:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 81:16-81:20 -/
 @[reducible]
 def log.Request.Insts.CoreMarkerCopy : core.marker.Copy log.Request := {
   cloneInst := log.Request.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Request}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 63:22-63:27
+    Source: 'core/accounts/core/src/log.rs', lines 81:22-81:27
     Visibility: public -/
 def log.Request.Insts.CoreFmtDebug.fmt
   (self : log.Request) (f : core.fmt.Formatter) :
@@ -7954,14 +7990,59 @@ def log.Request.Insts.CoreFmtDebug.fmt
     dyn1
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Request}]
-    Source: 'core/accounts/core/src/log.rs', lines 63:22-63:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 81:22-81:27 -/
 @[reducible]
 def log.Request.Insts.CoreFmtDebug : core.fmt.Debug log.Request := {
   fmt := log.Request.Insts.CoreFmtDebug.fmt
 }
 
+/-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::GuestInvite}::clone]:
+    Source: 'core/accounts/core/src/log.rs', lines 88:9-88:14
+    Visibility: public -/
+def log.GuestInvite.Insts.CoreCloneClone.clone
+  (self : log.GuestInvite) : Result log.GuestInvite := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::GuestInvite}]
+    Source: 'core/accounts/core/src/log.rs', lines 88:9-88:14 -/
+@[reducible]
+def log.GuestInvite.Insts.CoreCloneClone : core.clone.Clone log.GuestInvite
+  := {
+  clone := log.GuestInvite.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::GuestInvite}]
+    Source: 'core/accounts/core/src/log.rs', lines 88:16-88:20 -/
+@[reducible]
+def log.GuestInvite.Insts.CoreMarkerCopy : core.marker.Copy log.GuestInvite
+  := {
+  cloneInst := log.GuestInvite.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::GuestInvite}::fmt]:
+    Source: 'core/accounts/core/src/log.rs', lines 88:22-88:27
+    Visibility: public -/
+def log.GuestInvite.Insts.CoreFmtDebug.fmt
+  (self : log.GuestInvite) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.by
+  let dyn1 :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.key
+  let dyn2 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.until
+  core.fmt.Formatter.debug_struct_field3_finish f (toStr
+    "GuestInvite by key until") dyn dyn1 dyn2
+
+/-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::GuestInvite}]
+    Source: 'core/accounts/core/src/log.rs', lines 88:22-88:27 -/
+@[reducible]
+def log.GuestInvite.Insts.CoreFmtDebug : core.fmt.Debug log.GuestInvite := {
+  fmt := log.GuestInvite.Insts.CoreFmtDebug.fmt
+}
+
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Names}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 69:9-69:14
+    Source: 'core/accounts/core/src/log.rs', lines 95:9-95:14
     Visibility: public -/
 def log.Names.Insts.CoreCloneClone.clone
   (self : log.Names) : Result log.Names := do
@@ -7980,6 +8061,9 @@ def log.Names.Insts.CoreCloneClone.clone
     alloc.vec.CloneVec.clone (core.clone.CloneArray 32#usize
       core.clone.CloneU8) self.removed
   let v5 ←
+    alloc.vec.CloneVec.clone log.GuestInvite.Insts.CoreCloneClone
+      self.guest_invites
+  let v6 ←
     alloc.vec.CloneVec.clone log.Counter.Insts.CoreCloneClone self.counters
   let i ← lift (core.clone.impls.CloneU64.clone self.now)
   ok
@@ -7990,19 +8074,20 @@ def log.Names.Insts.CoreCloneClone.clone
       requests := v2,
       proposed := v3,
       removed := v4,
-      counters := v5,
+      guest_invites := v5,
+      counters := v6,
       now := i
     }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Names}]
-    Source: 'core/accounts/core/src/log.rs', lines 69:9-69:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 95:9-95:14 -/
 @[reducible]
 def log.Names.Insts.CoreCloneClone : core.clone.Clone log.Names := {
   clone := log.Names.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Names}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 69:16-69:21
+    Source: 'core/accounts/core/src/log.rs', lines 95:16-95:21
     Visibility: public -/
 def log.Names.Insts.CoreFmtDebug.fmt
   (self : log.Names) (f : core.fmt.Formatter) :
@@ -8024,23 +8109,29 @@ def log.Names.Insts.CoreFmtDebug.fmt
     Dyn.mk _ (core.fmt.DebugVec (Array.Insts.CoreFmtDebug 32#usize
       core.fmt.DebugU8)) self.removed
   let dyn6 :=
+    Dyn.mk _ (core.fmt.DebugVec log.GuestInvite.Insts.CoreFmtDebug)
+      self.guest_invites
+  let dyn7 :=
     Dyn.mk _ (core.fmt.DebugVec log.Counter.Insts.CoreFmtDebug) self.counters
-  let dyn7 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.now
+  let dyn8 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.now
   let s :=
     Array.to_slice
-      (Array.make 8#usize [ dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7 ])
+      (Array.make 9#usize [
+        dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7, dyn8
+        ])
   core.fmt.Formatter.debug_struct_fields_finish f (toStr
-    "Names owner accounts invited requests proposed removed counters now") s
+    "Names owner accounts invited requests proposed removed guest_invites counters now")
+    s
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Names}]
-    Source: 'core/accounts/core/src/log.rs', lines 69:16-69:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 95:16-95:21 -/
 @[reducible]
 def log.Names.Insts.CoreFmtDebug : core.fmt.Debug log.Names := {
   fmt := log.Names.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Action}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 86:9-86:14
+    Source: 'core/accounts/core/src/log.rs', lines 114:9-114:14
     Visibility: public -/
 def log.Action.Insts.CoreCloneClone.clone
   (self : log.Action) : Result log.Action := do
@@ -8080,16 +8171,20 @@ def log.Action.Insts.CoreCloneClone.clone
     let n ← username.Name.Insts.CoreCloneClone.clone __self_0
     let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_1
     ok (log.Action.Found n a)
+  | log.Action.InviteGuest __self_0 =>
+    let a ← core.array.CloneArray.clone core.clone.CloneU8 __self_0
+    ok (log.Action.InviteGuest a)
+  | log.Action.Close => ok log.Action.Close
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Action}]
-    Source: 'core/accounts/core/src/log.rs', lines 86:9-86:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 114:9-114:14 -/
 @[reducible]
 def log.Action.Insts.CoreCloneClone : core.clone.Clone log.Action := {
   clone := log.Action.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Action}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 86:16-86:21
+    Source: 'core/accounts/core/src/log.rs', lines 114:16-114:21
     Visibility: public -/
 def log.Action.Insts.CoreFmtDebug.fmt
   (self : log.Action) (f : core.fmt.Formatter) :
@@ -8157,16 +8252,23 @@ def log.Action.Insts.CoreFmtDebug.fmt
         core.fmt.DebugU8)) __self_1
     core.fmt.Formatter.debug_struct_field2_finish f (toStr "Found") __self_01
       __self_11
+  | log.Action.InviteGuest __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared (Array.Insts.CoreFmtDebug 32#usize
+        core.fmt.DebugU8)) __self_0
+    core.fmt.Formatter.debug_struct_field1_finish f (toStr "InviteGuest")
+      __self_01
+  | log.Action.Close => core.fmt.Formatter.write_str f (toStr "Close")
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Action}]
-    Source: 'core/accounts/core/src/log.rs', lines 86:16-86:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 114:16-114:21 -/
 @[reducible]
 def log.Action.Insts.CoreFmtDebug : core.fmt.Debug log.Action := {
   fmt := log.Action.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Entry}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 115:9-115:14
+    Source: 'core/accounts/core/src/log.rs', lines 147:9-147:14
     Visibility: public -/
 def log.Entry.Insts.CoreCloneClone.clone
   (self : log.Entry) : Result log.Entry := do
@@ -8177,14 +8279,14 @@ def log.Entry.Insts.CoreCloneClone.clone
   ok { signer := a, seq := i, action := a1, «at» := i1 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Entry}]
-    Source: 'core/accounts/core/src/log.rs', lines 115:9-115:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 147:9-147:14 -/
 @[reducible]
 def log.Entry.Insts.CoreCloneClone : core.clone.Clone log.Entry := {
   clone := log.Entry.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Entry}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 115:16-115:21
+    Source: 'core/accounts/core/src/log.rs', lines 147:16-147:21
     Visibility: public -/
 def log.Entry.Insts.CoreFmtDebug.fmt
   (self : log.Entry) (f : core.fmt.Formatter) :
@@ -8199,35 +8301,35 @@ def log.Entry.Insts.CoreFmtDebug.fmt
     "Entry signer seq action at") dyn dyn1 dyn2 dyn3
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Entry}]
-    Source: 'core/accounts/core/src/log.rs', lines 115:16-115:21 -/
+    Source: 'core/accounts/core/src/log.rs', lines 147:16-147:21 -/
 @[reducible]
 def log.Entry.Insts.CoreFmtDebug : core.fmt.Debug log.Entry := {
   fmt := log.Entry.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Refused}::clone]:
-    Source: 'core/accounts/core/src/log.rs', lines 127:9-127:14
+    Source: 'core/accounts/core/src/log.rs', lines 159:9-159:14
     Visibility: public -/
 def log.Refused.Insts.CoreCloneClone.clone
   (self : log.Refused) : Result log.Refused := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::clone::Clone for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:9-127:14 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:9-159:14 -/
 @[reducible]
 def log.Refused.Insts.CoreCloneClone : core.clone.Clone log.Refused := {
   clone := log.Refused.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::Copy for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:16-127:20 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:16-159:20 -/
 @[reducible]
 def log.Refused.Insts.CoreMarkerCopy : core.marker.Copy log.Refused := {
   cloneInst := log.Refused.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Refused}::fmt]:
-    Source: 'core/accounts/core/src/log.rs', lines 127:22-127:27
+    Source: 'core/accounts/core/src/log.rs', lines 159:22-159:27
     Visibility: public -/
 def log.Refused.Insts.CoreFmtDebug.fmt
   (self : log.Refused) (f : core.fmt.Formatter) :
@@ -8236,106 +8338,118 @@ def log.Refused.Insts.CoreFmtDebug.fmt
   match self with
   | log.Refused.Replayed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       0#usize
   | log.Refused.BadName =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       9#usize
   | log.Refused.NameHeld =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       17#usize
   | log.Refused.NotInvited =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       26#usize
   | log.Refused.HasAccount =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       37#usize
   | log.Refused.NoAccount =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       48#usize
   | log.Refused.NotAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       58#usize
   | log.Refused.NotOwner =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       67#usize
   | log.Refused.NotProposed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       76#usize
   | log.Refused.AlreadyAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       88#usize
   | log.Refused.AlreadyInvited =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       101#usize
   | log.Refused.AlreadyRequested =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       116#usize
   | log.Refused.SameName =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       133#usize
   | log.Refused.Stale =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       142#usize
   | log.Refused.TooSoon =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       148#usize
   | log.Refused.TooManyNames =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       156#usize
   | log.Refused.TooManyRequests =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       169#usize
   | log.Refused.NotRequested =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       185#usize
   | log.Refused.IsOwner =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       198#usize
   | log.Refused.NotAnAdmin =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       206#usize
   | log.Refused.Removed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       217#usize
   | log.Refused.KeyInUse =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       225#usize
   | log.Refused.TooManyFounded =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded")
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
       234#usize
+  | log.Refused.TooManyGuests =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
+      249#usize
+  | log.Refused.Expired =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
+      263#usize
+  | log.Refused.NotAGuest =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed BadName NameHeld NotInvited HasAccount NoAccount NotAdmin NotOwner NotProposed AlreadyAdmin AlreadyInvited AlreadyRequested SameName Stale TooSoon TooManyNames TooManyRequests NotRequested IsOwner NotAnAdmin Removed KeyInUse TooManyFounded TooManyGuests Expired NotAGuest")
+      271#usize
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::fmt::Debug for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:22-127:27 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:22-159:27 -/
 @[reducible]
 def log.Refused.Insts.CoreFmtDebug : core.fmt.Debug log.Refused := {
   fmt := log.Refused.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Refused> for commonty_accounts_core::log::Refused}::eq]:
-    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38
+    Source: 'core/accounts/core/src/log.rs', lines 159:29-159:38
     Visibility: public -/
 def log.Refused.Insts.CoreCmpPartialEqRefused.eq
   (self : log.Refused) (other : log.Refused) : Result Bool := do
@@ -8344,7 +8458,7 @@ def log.Refused.Insts.CoreCmpPartialEqRefused.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::PartialEq<commonty_accounts_core::log::Refused> for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:29-159:38 -/
 @[reducible]
 impl_def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
   log.Refused log.Refused := {
@@ -8354,14 +8468,14 @@ impl_def log.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::marker::StructuralPartialEq for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:29-127:38 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:29-159:38 -/
 @[reducible]
 def log.Refused.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq log.Refused := {
 }
 
 /-- Trait implementation: [commonty_accounts_core::log::{impl core::cmp::Eq for commonty_accounts_core::log::Refused}]
-    Source: 'core/accounts/core/src/log.rs', lines 127:40-127:42 -/
+    Source: 'core/accounts/core/src/log.rs', lines 159:40-159:42 -/
 @[reducible]
 impl_def log.Refused.Insts.CoreCmpEq : core.cmp.Eq log.Refused := {
   partialEqInst := log.Refused.Insts.CoreCmpPartialEqRefused
@@ -8370,7 +8484,7 @@ impl_def log.Refused.Insts.CoreCmpEq : core.cmp.Eq log.Refused := {
 }
 
 /-- [commonty_accounts_core::log::new_names]:
-    Source: 'core/accounts/core/src/log.rs', lines 164:0-175:1
+    Source: 'core/accounts/core/src/log.rs', lines 202:0-214:1
     Visibility: public -/
 def log.new_names (owner : Array Std.U8 32#usize) : Result log.Names := do
   ok
@@ -8381,12 +8495,13 @@ def log.new_names (owner : Array Std.U8 32#usize) : Result log.Names := do
       requests := (alloc.vec.Vec.new log.Request),
       proposed := (alloc.vec.Vec.new (Array Std.U8 32#usize)),
       removed := (alloc.vec.Vec.new (Array Std.U8 32#usize)),
+      guest_invites := (alloc.vec.Vec.new log.GuestInvite),
       counters := (alloc.vec.Vec.new log.Counter),
       now := 0#u64
     }
 
 /-- [commonty_accounts_core::log::last_seq]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 240:4-247:1
+    Source: 'core/accounts/core/src/log.rs', lines 279:4-286:1
     Visibility: public -/
 @[rust_loop]
 def log.last_seq_loop
@@ -8406,7 +8521,7 @@ def log.last_seq_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::last_seq]:
-    Source: 'core/accounts/core/src/log.rs', lines 238:0-247:1
+    Source: 'core/accounts/core/src/log.rs', lines 277:0-286:1
     Visibility: public -/
 @[reducible]
 def log.last_seq
@@ -8416,19 +8531,19 @@ def log.last_seq
   log.last_seq_loop counters k 0#usize
 
 /-- [commonty_accounts_core::log::request_by]:
-    Source: 'core/accounts/core/src/log.rs', lines 250:0-252:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 289:0-291:1 -/
 def log.request_by
   (r : log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key r.by k
 
 /-- [commonty_accounts_core::log::request_for]:
-    Source: 'core/accounts/core/src/log.rs', lines 254:0-256:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 293:0-295:1 -/
 def log.request_for
   (r : log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key r.key k
 
 /-- [commonty_accounts_core::log::open_requests]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 262:4-267:5
+    Source: 'core/accounts/core/src/log.rs', lines 301:4-306:5
     Visibility: public -/
 @[rust_loop]
 def log.open_requests_loop
@@ -8450,7 +8565,7 @@ def log.open_requests_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::open_requests]:
-    Source: 'core/accounts/core/src/log.rs', lines 259:0-269:1
+    Source: 'core/accounts/core/src/log.rs', lines 298:0-308:1
     Visibility: public -/
 @[reducible]
 def log.open_requests
@@ -8460,7 +8575,7 @@ def log.open_requests
   log.open_requests_loop v «by» 0#usize 0#usize
 
 /-- [commonty_accounts_core::log::without_requests]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 275:4-280:5 -/
+    Source: 'core/accounts/core/src/log.rs', lines 314:4-319:5 -/
 @[rust_loop]
 def log.without_requests_loop
   (v : Slice log.Request) (k : Array Std.U8 32#usize)
@@ -8481,7 +8596,7 @@ def log.without_requests_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::without_requests]:
-    Source: 'core/accounts/core/src/log.rs', lines 272:0-282:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 311:0-321:1 -/
 @[reducible]
 def log.without_requests
   (v : Slice log.Request) (k : Array Std.U8 32#usize) :
@@ -8490,7 +8605,7 @@ def log.without_requests
   log.without_requests_loop v k (alloc.vec.Vec.new log.Request) 0#usize
 
 /-- [commonty_accounts_core::log::requested]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 286:4-293:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 325:4-332:1 -/
 @[rust_loop]
 def log.requested_loop
   (v : Slice log.Request) (k : Array Std.U8 32#usize) (i : Std.Usize) :
@@ -8509,14 +8624,14 @@ def log.requested_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::requested]:
-    Source: 'core/accounts/core/src/log.rs', lines 284:0-293:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 323:0-332:1 -/
 @[reducible]
 def log.requested
   (v : Slice log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.requested_loop v k 0#usize
 
 /-- [commonty_accounts_core::log::is_removed]:
-    Source: 'core/accounts/core/src/log.rs', lines 296:0-298:1
+    Source: 'core/accounts/core/src/log.rs', lines 335:0-337:1
     Visibility: public -/
 def log.is_removed
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -8524,15 +8639,319 @@ def log.is_removed
   log.contains_key s1 k
 
 /-- [commonty_accounts_core::log::is_person]:
-    Source: 'core/accounts/core/src/log.rs', lines 300:0-302:1
+    Source: 'core/accounts/core/src/log.rs', lines 339:0-341:1
     Visibility: public -/
 def log.is_person (a : log.Account) : Result Bool := do
   match a.kind with
   | log.Kind.Person => ok true
   | log.Kind.Organisation _ => ok false
+  | log.Kind.Guest _ => ok false
+
+/-- [commonty_accounts_core::log::is_guest_account]:
+    Source: 'core/accounts/core/src/log.rs', lines 343:0-345:1
+    Visibility: public -/
+def log.is_guest_account (a : log.Account) : Result Bool := do
+  match a.kind with
+  | log.Kind.Person => ok false
+  | log.Kind.Organisation _ => ok false
+  | log.Kind.Guest _ => ok true
+
+/-- [commonty_accounts_core::log::is_org]:
+    Source: 'core/accounts/core/src/log.rs', lines 347:0-349:1 -/
+def log.is_org (a : log.Account) : Result Bool := do
+  match a.kind with
+  | log.Kind.Person => ok false
+  | log.Kind.Organisation _ => ok true
+  | log.Kind.Guest _ => ok false
+
+/-- [commonty_accounts_core::log::is_guest]:
+    Source: 'core/accounts/core/src/log.rs', lines 352:0-357:1
+    Visibility: public -/
+def log.is_guest
+  (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
+  let s1 := alloc.vec.Vec.deref s.accounts
+  let o ← log.account_of s1 k
+  match o with
+  | none => ok false
+  | some i =>
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+        s.accounts i
+    let b ← log.is_guest_account a
+    if b
+    then let b1 ← log.is_removed s k
+         ok (¬ b1)
+    else ok false
+
+/-- [commonty_accounts_core::log::guest_invite_for]:
+    Source: 'core/accounts/core/src/log.rs', lines 359:0-361:1 -/
+def log.guest_invite_for
+  (g : log.GuestInvite) (k : Array Std.U8 32#usize) : Result Bool := do
+  log.same_key g.key k
+
+/-- [commonty_accounts_core::log::guest_invite_by]:
+    Source: 'core/accounts/core/src/log.rs', lines 363:0-365:1 -/
+def log.guest_invite_by
+  (g : log.GuestInvite) (k : Array Std.U8 32#usize) : Result Bool := do
+  log.same_key g.by k
+
+/-- [commonty_accounts_core::log::guest_invite_of]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 370:4-377:1
+    Visibility: public -/
+@[rust_loop]
+def log.guest_invite_of_loop
+  (v : Slice log.GuestInvite) (k : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let gi ← Slice.index_usize v i
+    let b ← log.guest_invite_for gi k
+    if b
+    then ok (some i)
+    else let i2 ← i + 1#usize
+         log.guest_invite_of_loop v k i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::guest_invite_of]:
+    Source: 'core/accounts/core/src/log.rs', lines 368:0-377:1
+    Visibility: public -/
+@[reducible]
+def log.guest_invite_of
+  (v : Slice log.GuestInvite) (k : Array Std.U8 32#usize) :
+  Result (Option Std.Usize)
+  := do
+  log.guest_invite_of_loop v k 0#usize
+
+/-- [commonty_accounts_core::log::open_guest_invites]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 383:4-388:5
+    Visibility: public -/
+@[rust_loop]
+def log.open_guest_invites_loop
+  (v : Slice log.GuestInvite) («by» : Array Std.U8 32#usize)
+  («at» : Std.U64) (n : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let gi ← Slice.index_usize v i
+    let b ← log.guest_invite_by gi «by»
+    let n1 ←
+      if b
+      then if «at» < gi.until
+           then n + 1#usize
+           else ok n
+      else ok n
+    let i2 ← i + 1#usize
+    log.open_guest_invites_loop v «by» «at» n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::open_guest_invites]:
+    Source: 'core/accounts/core/src/log.rs', lines 380:0-390:1
+    Visibility: public -/
+@[reducible]
+def log.open_guest_invites
+  (v : Slice log.GuestInvite) («by» : Array Std.U8 32#usize)
+  («at» : Std.U64) :
+  Result Std.Usize
+  := do
+  log.open_guest_invites_loop v «by» «at» 0#usize 0#usize
+
+/-- [commonty_accounts_core::log::guest_by]:
+    Source: 'core/accounts/core/src/log.rs', lines 419:0-424:1 -/
+def log.guest_by
+  (a : log.Account) («by» : Array Std.U8 32#usize) : Result Bool := do
+  match a.kind with
+  | log.Kind.Person => ok false
+  | log.Kind.Organisation _ => ok false
+  | log.Kind.Guest b => log.same_key b «by»
+
+/-- [commonty_accounts_core::log::guests_of]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 396:4-401:5
+    Visibility: public -/
+@[rust_loop]
+def log.guests_of_loop
+  (s : log.Names) («by» : Array Std.U8 32#usize) (n : Std.Usize)
+  (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := alloc.vec.Vec.len s.accounts
+  if i < i1
+  then
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+        s.accounts i
+    let b ← log.guest_by a «by»
+    let n1 ←
+      if b
+      then
+        do
+        let b1 ← log.is_removed s a.key
+        if b1
+        then ok n
+        else n + 1#usize
+      else ok n
+    let i2 ← i + 1#usize
+    log.guests_of_loop s «by» n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::guests_of]:
+    Source: 'core/accounts/core/src/log.rs', lines 393:0-403:1
+    Visibility: public -/
+@[reducible]
+def log.guests_of
+  (s : log.Names) («by» : Array Std.U8 32#usize) : Result Std.Usize := do
+  log.guests_of_loop s «by» 0#usize 0#usize
+
+/-- [commonty_accounts_core::log::recent_guests]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 410:4-415:5
+    Visibility: public -/
+@[rust_loop]
+def log.recent_guests_loop
+  (s : log.Names) («by» : Array Std.U8 32#usize) («at» : Std.U64)
+  (n : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  let i1 := alloc.vec.Vec.len s.accounts
+  if i < i1
+  then
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+        s.accounts i
+    let b ← log.guest_by a «by»
+    let n1 ←
+      if b
+      then
+        do
+        let i2 ← log.GUEST_WINDOW
+        let i3 ← lift (core.num.U64.saturating_add a.seen i2)
+        if «at» < i3
+        then n + 1#usize
+        else ok n
+      else ok n
+    let i2 ← i + 1#usize
+    log.recent_guests_loop s «by» «at» n1 i2
+  else ok n
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::recent_guests]:
+    Source: 'core/accounts/core/src/log.rs', lines 407:0-417:1
+    Visibility: public -/
+@[reducible]
+def log.recent_guests
+  (s : log.Names) («by» : Array Std.U8 32#usize) («at» : Std.U64) :
+  Result Std.Usize
+  := do
+  log.recent_guests_loop s «by» «at» 0#usize 0#usize
+
+/-- [commonty_accounts_core::log::without_guest_invites_by]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 430:4-435:5 -/
+@[rust_loop]
+def log.without_guest_invites_by_loop
+  (v : Slice log.GuestInvite) («by» : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec log.GuestInvite) (i : Std.Usize) :
+  Result (alloc.vec.Vec log.GuestInvite)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let gi ← Slice.index_usize v i
+    let b ← log.guest_invite_by gi «by»
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out gi
+    let i2 ← i + 1#usize
+    log.without_guest_invites_by_loop v «by» out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::without_guest_invites_by]:
+    Source: 'core/accounts/core/src/log.rs', lines 427:0-437:1 -/
+@[reducible]
+def log.without_guest_invites_by
+  (v : Slice log.GuestInvite) («by» : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec log.GuestInvite)
+  := do
+  log.without_guest_invites_by_loop v «by» (alloc.vec.Vec.new
+    log.GuestInvite) 0#usize
+
+/-- [commonty_accounts_core::log::without_invited_guests_of]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 444:4-453:5 -/
+@[rust_loop]
+def log.without_invited_guests_of_loop
+  (invited : Slice (Array Std.U8 32#usize)) (v : Slice log.GuestInvite)
+  («by» : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec (Array Std.U8 32#usize)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  let i1 := Slice.len invited
+  if i < i1
+  then
+    let a ← Slice.index_usize invited i
+    let o ← log.guest_invite_of v a
+    let gone ←
+      match o with
+      | none => ok false
+      | some j =>
+        do
+        let gi ← Slice.index_usize v j
+        log.guest_invite_by gi «by»
+    let out1 ← if gone
+                 then ok out
+                 else alloc.vec.Vec.push out a
+    let i2 ← i + 1#usize
+    log.without_invited_guests_of_loop invited v «by» out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::without_invited_guests_of]:
+    Source: 'core/accounts/core/src/log.rs', lines 441:0-455:1 -/
+@[reducible]
+def log.without_invited_guests_of
+  (invited : Slice (Array Std.U8 32#usize)) (v : Slice log.GuestInvite)
+  («by» : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  log.without_invited_guests_of_loop invited v «by» (alloc.vec.Vec.new (Array
+    Std.U8 32#usize)) 0#usize
+
+/-- [commonty_accounts_core::log::without_guest_invite]: loop 0:
+    Source: 'core/accounts/core/src/log.rs', lines 461:4-466:5 -/
+@[rust_loop]
+def log.without_guest_invite_loop
+  (v : Slice log.GuestInvite) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec log.GuestInvite) (i : Std.Usize) :
+  Result (alloc.vec.Vec log.GuestInvite)
+  := do
+  let i1 := Slice.len v
+  if i < i1
+  then
+    let gi ← Slice.index_usize v i
+    let b ← log.guest_invite_for gi k
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out gi
+    let i2 ← i + 1#usize
+    log.without_guest_invite_loop v k out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::log::without_guest_invite]:
+    Source: 'core/accounts/core/src/log.rs', lines 458:0-468:1 -/
+@[reducible]
+def log.without_guest_invite
+  (v : Slice log.GuestInvite) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec log.GuestInvite)
+  := do
+  log.without_guest_invite_loop v k (alloc.vec.Vec.new log.GuestInvite) 0#usize
 
 /-- [commonty_accounts_core::log::is_member]:
-    Source: 'core/accounts/core/src/log.rs', lines 307:0-312:1
+    Source: 'core/accounts/core/src/log.rs', lines 473:0-478:1
     Visibility: public -/
 def log.is_member
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -8551,7 +8970,7 @@ def log.is_member
     else ok false
 
 /-- [commonty_accounts_core::log::founded]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 318:4-329:5
+    Source: 'core/accounts/core/src/log.rs', lines 484:4-496:5
     Visibility: public -/
 @[rust_loop]
 def log.founded_loop
@@ -8572,13 +8991,14 @@ def log.founded_loop
         if b
         then n + 1#usize
         else ok n
+      | log.Kind.Guest _ => ok n
     let i2 ← i + 1#usize
     log.founded_loop accounts k n1 i2
   else ok n
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::founded]:
-    Source: 'core/accounts/core/src/log.rs', lines 315:0-331:1
+    Source: 'core/accounts/core/src/log.rs', lines 481:0-498:1
     Visibility: public -/
 @[reducible]
 def log.founded
@@ -8588,7 +9008,7 @@ def log.founded
   log.founded_loop accounts k 0#usize 0#usize
 
 /-- [commonty_accounts_core::log::key_in_log]:
-    Source: 'core/accounts/core/src/log.rs', lines 335:0-341:1
+    Source: 'core/accounts/core/src/log.rs', lines 502:0-508:1
     Visibility: public -/
 def log.key_in_log
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -8617,7 +9037,7 @@ def log.key_in_log
     else ok true
 
 /-- [commonty_accounts_core::log::is_admin]:
-    Source: 'core/accounts/core/src/log.rs', lines 344:0-352:1
+    Source: 'core/accounts/core/src/log.rs', lines 511:0-519:1
     Visibility: public -/
 def log.is_admin
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -8636,7 +9056,7 @@ def log.is_admin
       ok a.admin
 
 /-- [commonty_accounts_core::log::may_join]:
-    Source: 'core/accounts/core/src/log.rs', lines 355:0-357:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 522:0-524:1 -/
 def log.may_join
   (s : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
   let b ← log.same_key s.owner k
@@ -8644,6 +9064,28 @@ def log.may_join
   then ok true
   else let s1 := alloc.vec.Vec.deref s.invited
        log.contains_key s1 k
+
+/-- [commonty_accounts_core::log::guest_invite_live]:
+    Source: 'core/accounts/core/src/log.rs', lines 528:0-541:1 -/
+def log.guest_invite_live
+  (s : log.Names) (signer : Array Std.U8 32#usize) («at» : Std.U64) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  let s1 := alloc.vec.Vec.deref s.guest_invites
+  let o ← log.guest_invite_of s1 signer
+  match o with
+  | none => ok (core.result.Result.Ok ())
+  | some i =>
+    let gi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        log.GuestInvite) s.guest_invites i
+    if «at» >= gi.until
+    then ok (core.result.Result.Err log.Refused.Expired)
+    else
+      let b ← log.is_member s gi.by
+      if b
+      then ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Err log.Refused.NotInvited)
 
 /-- [commonty_accounts_core::username::RESERVED_BEFORE]
     Source: 'core/accounts/core/src/username.rs', lines 73:0-73:38
@@ -8662,9 +9104,10 @@ def username.standing (s : Slice Std.U8) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::log::check_claim]:
-    Source: 'core/accounts/core/src/log.rs', lines 359:0-373:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 543:0-558:1 -/
 def log.check_claim
-  (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name) :
+  (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name)
+  («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
   := do
   let s1 ← username.Name.impl.bytes n
@@ -8681,20 +9124,27 @@ def log.check_claim
       let b2 ← log.may_join s signer
       if b2
       then
-        let s3 := alloc.vec.Vec.deref s.accounts
-        let o1 ← log.holder s3 s1
-        let b3 ← match o1 with
-                   | none => ok true
-                   | some _ => ok false
-        if b3
-        then ok (core.result.Result.Ok ())
-        else ok (core.result.Result.Err log.Refused.NameHeld)
+        let r ← log.guest_invite_live s signer «at»
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s3 := alloc.vec.Vec.deref s.accounts
+          let o1 ← log.holder s3 s1
+          let b3 ← match o1 with
+                     | none => ok true
+                     | some _ => ok false
+          if b3
+          then ok (core.result.Result.Ok ())
+          else ok (core.result.Result.Err log.Refused.NameHeld)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame log.Refused) residual
       else ok (core.result.Result.Err log.Refused.NotInvited)
     else ok (core.result.Result.Err log.Refused.HasAccount)
   else ok (core.result.Result.Err log.Refused.BadName)
 
 /-- [commonty_accounts_core::log::rename_allowed]:
-    Source: 'core/accounts/core/src/log.rs', lines 376:0-391:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 561:0-576:1 -/
 def log.rename_allowed
   (a : log.Account) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -8717,7 +9167,7 @@ def log.rename_allowed
     else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::log::check_rename]:
-    Source: 'core/accounts/core/src/log.rs', lines 393:0-420:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 578:0-606:1 -/
 def log.check_rename
   (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name)
   («at» : Std.U64) :
@@ -8735,9 +9185,10 @@ def log.check_rename
       let a1 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
           s.accounts a
-      let b1 ← log.is_person a1
+      let b1 ← log.is_org a1
       if b1
-      then
+      then ok (core.result.Result.Err log.Refused.NoAccount)
+      else
         let b2 ← log.is_removed s signer
         if b2
         then ok (core.result.Result.Err log.Refused.Removed)
@@ -8762,11 +9213,10 @@ def log.check_rename
             | core.ops.control_flow.ControlFlow.Break residual =>
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame log.Refused) residual
-      else ok (core.result.Result.Err log.Refused.NoAccount)
   else ok (core.result.Result.Err log.Refused.BadName)
 
 /-- [commonty_accounts_core::log::check_found]:
-    Source: 'core/accounts/core/src/log.rs', lines 422:0-442:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 608:0-628:1 -/
 def log.check_found
   (s : log.Names) (signer : Array Std.U8 32#usize) (n : username.Name)
   (org : Array Std.U8 32#usize) :
@@ -8804,7 +9254,7 @@ def log.check_found
     else ok (core.result.Result.Err log.Refused.NoAccount)
 
 /-- [commonty_accounts_core::log::check_invite]:
-    Source: 'core/accounts/core/src/log.rs', lines 444:0-455:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 630:0-641:1 -/
 def log.check_invite
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -8828,8 +9278,73 @@ def log.check_invite
     else ok (core.result.Result.Err log.Refused.HasAccount)
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
+/-- [commonty_accounts_core::log::check_invite_guest]:
+    Source: 'core/accounts/core/src/log.rs', lines 645:0-671:1 -/
+def log.check_invite_guest
+  (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
+  («at» : Std.U64) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  let b ← log.is_member s signer
+  if b
+  then
+    let b1 ← log.key_in_log s k
+    if b1
+    then ok (core.result.Result.Err log.Refused.KeyInUse)
+    else
+      let brought ← log.guests_of s signer
+      if brought >= log.MAX_GUESTS
+      then ok (core.result.Result.Err log.Refused.TooManyGuests)
+      else
+        let s1 := alloc.vec.Vec.deref s.guest_invites
+        let «open» ← log.open_guest_invites s1 signer «at»
+        let i ← log.MAX_GUESTS - brought
+        if «open» >= i
+        then ok (core.result.Result.Err log.Refused.TooManyGuests)
+        else
+          let recent ← log.recent_guests s signer «at»
+          if recent >= log.MAX_GUESTS
+          then ok (core.result.Result.Err log.Refused.TooManyGuests)
+          else
+            let i1 ← log.MAX_GUESTS - recent
+            if «open» >= i1
+            then ok (core.result.Result.Err log.Refused.TooManyGuests)
+            else ok (core.result.Result.Ok ())
+  else
+    let b1 ← log.is_removed s signer
+    if b1
+    then ok (core.result.Result.Err log.Refused.Removed)
+    else ok (core.result.Result.Err log.Refused.NoAccount)
+
+/-- [commonty_accounts_core::log::check_close]:
+    Source: 'core/accounts/core/src/log.rs', lines 673:0-688:1 -/
+def log.check_close
+  (s : log.Names) (signer : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit log.Refused)
+  := do
+  let b ← log.same_key s.owner signer
+  if b
+  then ok (core.result.Result.Err log.Refused.IsOwner)
+  else
+    let s1 := alloc.vec.Vec.deref s.accounts
+    let o ← log.account_of s1 signer
+    match o with
+    | none => ok (core.result.Result.Err log.Refused.NoAccount)
+    | some a =>
+      let a1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice log.Account)
+          s.accounts a
+      let b1 ← log.is_guest_account a1
+      if b1
+      then
+        let b2 ← log.is_removed s signer
+        if b2
+        then ok (core.result.Result.Err log.Refused.Removed)
+        else ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Err log.Refused.NotAGuest)
+
 /-- [commonty_accounts_core::log::check_request]:
-    Source: 'core/accounts/core/src/log.rs', lines 457:0-477:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 690:0-710:1 -/
 def log.check_request
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -8868,7 +9383,7 @@ def log.check_request
     else ok (core.result.Result.Err log.Refused.NoAccount)
 
 /-- [commonty_accounts_core::log::heartbeat_allowed]:
-    Source: 'core/accounts/core/src/log.rs', lines 479:0-489:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 712:0-722:1 -/
 def log.heartbeat_allowed
   (a : log.Account) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -8883,7 +9398,7 @@ def log.heartbeat_allowed
     else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::log::check_heartbeat]:
-    Source: 'core/accounts/core/src/log.rs', lines 491:0-503:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 724:0-736:1 -/
 def log.check_heartbeat
   (s : log.Names) (signer : Array Std.U8 32#usize) («at» : Std.U64) :
   Result (core.result.Result Unit log.Refused)
@@ -8906,7 +9421,7 @@ def log.check_heartbeat
     else ok (core.result.Result.Err log.Refused.NoAccount)
 
 /-- [commonty_accounts_core::log::check_decline]:
-    Source: 'core/accounts/core/src/log.rs', lines 505:0-513:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 738:0-746:1 -/
 def log.check_decline
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -8923,7 +9438,7 @@ def log.check_decline
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_propose]:
-    Source: 'core/accounts/core/src/log.rs', lines 515:0-536:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 748:0-769:1 -/
 def log.check_propose
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -8959,7 +9474,7 @@ def log.check_propose
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_approve]:
-    Source: 'core/accounts/core/src/log.rs', lines 538:0-556:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 771:0-789:1 -/
 def log.check_approve
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -8991,7 +9506,7 @@ def log.check_approve
   else ok (core.result.Result.Err log.Refused.NotOwner)
 
 /-- [commonty_accounts_core::log::check_cancel]:
-    Source: 'core/accounts/core/src/log.rs', lines 558:0-570:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 791:0-803:1 -/
 def log.check_cancel
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -9013,7 +9528,7 @@ def log.check_cancel
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_demote]:
-    Source: 'core/accounts/core/src/log.rs', lines 572:0-587:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 805:0-820:1 -/
 def log.check_demote
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -9040,7 +9555,7 @@ def log.check_demote
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check_remove]:
-    Source: 'core/accounts/core/src/log.rs', lines 589:0-603:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 822:0-836:1 -/
 def log.check_remove
   (s : log.Names) (signer : Array Std.U8 32#usize) (k : Array Std.U8 32#usize)
   :
@@ -9068,7 +9583,7 @@ def log.check_remove
   else ok (core.result.Result.Err log.Refused.NotAdmin)
 
 /-- [commonty_accounts_core::log::check]:
-    Source: 'core/accounts/core/src/log.rs', lines 606:0-627:1
+    Source: 'core/accounts/core/src/log.rs', lines 839:0-862:1
     Visibility: public -/
 def log.check
   (s : log.Names) (e : log.Entry) :
@@ -9083,7 +9598,7 @@ def log.check
     then ok (core.result.Result.Err log.Refused.Stale)
     else
       match e.action with
-      | log.Action.Claim n => log.check_claim s e.signer n
+      | log.Action.Claim n => log.check_claim s e.signer n e.at
       | log.Action.Rename n => log.check_rename s e.signer n e.at
       | log.Action.Invite k => log.check_invite s e.signer k
       | log.Action.RequestInvite k => log.check_request s e.signer k
@@ -9095,9 +9610,11 @@ def log.check
       | log.Action.Demote k => log.check_demote s e.signer k
       | log.Action.Remove k => log.check_remove s e.signer k
       | log.Action.Found n k => log.check_found s e.signer n k
+      | log.Action.InviteGuest k => log.check_invite_guest s e.signer k e.at
+      | log.Action.Close => log.check_close s e.signer
 
 /-- [commonty_accounts_core::log::fresh]:
-    Source: 'core/accounts/core/src/log.rs', lines 631:0-651:1
+    Source: 'core/accounts/core/src/log.rs', lines 866:0-886:1
     Visibility: public -/
 def log.fresh
   (e : log.Entry) : Result (core.result.Result Unit log.Refused) := do
@@ -9129,14 +9646,16 @@ def log.fresh
     if b
     then ok (core.result.Result.Ok ())
     else ok (core.result.Result.Err log.Refused.BadName)
+  | log.Action.InviteGuest _ => ok (core.result.Result.Ok ())
+  | log.Action.Close => ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::log::RULE_CUTOVER]
-    Source: 'core/accounts/core/src/log.rs', lines 656:0-656:32
+    Source: 'core/accounts/core/src/log.rs', lines 891:0-891:32
     Visibility: public -/
 @[global_simps, irreducible] def log.RULE_CUTOVER : Std.U64 := 3#u64
 
 /-- [commonty_accounts_core::log::fresh_at]:
-    Source: 'core/accounts/core/src/log.rs', lines 659:0-665:1
+    Source: 'core/accounts/core/src/log.rs', lines 894:0-900:1
     Visibility: public -/
 def log.fresh_at
   (e : log.Entry) (index : Std.U64) :
@@ -9147,7 +9666,7 @@ def log.fresh_at
   else log.fresh e
 
 /-- [commonty_accounts_core::log::admit]:
-    Source: 'core/accounts/core/src/log.rs', lines 668:0-671:1
+    Source: 'core/accounts/core/src/log.rs', lines 903:0-906:1
     Visibility: public -/
 def log.admit
   (s : log.Names) (e : log.Entry) :
@@ -9162,7 +9681,7 @@ def log.admit
       Unit (core.convert.FromSame log.Refused) residual
 
 /-- [commonty_accounts_core::log::set_seq]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 675:4-683:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 910:4-918:1 -/
 @[rust_loop]
 def log.set_seq_loop
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -9188,7 +9707,7 @@ def log.set_seq_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::set_seq]:
-    Source: 'core/accounts/core/src/log.rs', lines 673:0-683:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 908:0-918:1 -/
 @[reducible]
 def log.set_seq
   (counters : alloc.vec.Vec log.Counter) (k : Array Std.U8 32#usize)
@@ -9198,7 +9717,7 @@ def log.set_seq
   log.set_seq_loop counters k seq 0#usize
 
 /-- [commonty_accounts_core::log::rename_account]:
-    Source: 'core/accounts/core/src/log.rs', lines 685:0-692:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 920:0-927:1 -/
 def log.rename_account
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) (n : username.Name)
   («at» : Std.U64) :
@@ -9228,7 +9747,7 @@ def log.rename_account
   else ok accounts
 
 /-- [commonty_accounts_core::log::mark_seen]:
-    Source: 'core/accounts/core/src/log.rs', lines 694:0-698:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 929:0-933:1 -/
 def log.mark_seen
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) («at» : Std.U64) :
   Result (alloc.vec.Vec log.Account)
@@ -9243,7 +9762,7 @@ def log.mark_seen
   else ok accounts
 
 /-- [commonty_accounts_core::log::make_admin]:
-    Source: 'core/accounts/core/src/log.rs', lines 700:0-704:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 935:0-939:1 -/
 def log.make_admin
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) :
   Result (alloc.vec.Vec log.Account)
@@ -9258,7 +9777,7 @@ def log.make_admin
   else ok accounts
 
 /-- [commonty_accounts_core::log::make_member]:
-    Source: 'core/accounts/core/src/log.rs', lines 706:0-710:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 941:0-945:1 -/
 def log.make_member
   (accounts : alloc.vec.Vec log.Account) (a : Std.Usize) :
   Result (alloc.vec.Vec log.Account)
@@ -9273,7 +9792,7 @@ def log.make_member
   else ok accounts
 
 /-- [commonty_accounts_core::log::without_key]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 716:4-721:5 -/
+    Source: 'core/accounts/core/src/log.rs', lines 951:4-956:5 -/
 @[rust_loop]
 def log.without_key_loop
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -9294,7 +9813,7 @@ def log.without_key_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::without_key]:
-    Source: 'core/accounts/core/src/log.rs', lines 713:0-723:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 948:0-958:1 -/
 @[reducible]
 def log.without_key
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -9303,7 +9822,7 @@ def log.without_key
   log.without_key_loop v k (alloc.vec.Vec.new (Array Std.U8 32#usize)) 0#usize
 
 /-- [commonty_accounts_core::log::effect]:
-    Source: 'core/accounts/core/src/log.rs', lines 726:0-801:1 -/
+    Source: 'core/accounts/core/src/log.rs', lines 961:0-1057:1 -/
 def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
   match e.action with
   | log.Action.Claim n =>
@@ -9313,19 +9832,32 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
       then ok (e.signer, alloc.vec.Vec.new (Array Std.U8 32#usize))
       else ok (s.owner, s.invited)
     let admin ← log.same_key a e.signer
+    let s1 := alloc.vec.Vec.deref s.guest_invites
+    let o ← log.guest_invite_of s1 e.signer
+    let kind ←
+      match o with
+      | none => ok log.Kind.Person
+      | some i1 =>
+        do
+        let gi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            log.GuestInvite) s.guest_invites i1
+        ok (log.Kind.Guest gi.by)
+    let s2 := alloc.vec.Vec.deref s.guest_invites
+    let v1 ← log.without_guest_invite s2 e.signer
     let n1 ← username.Name.Insts.CoreCloneClone.clone n
-    let v1 ←
+    let v2 ←
       alloc.vec.Vec.push s.accounts
         ({
            key := e.signer,
-           kind := log.Kind.Person,
+           kind,
            «name» := n1,
            old := (alloc.vec.Vec.new username.Name),
            admin,
            renamed_at := 0#u64,
            seen := e.at
          } : log.Account)
-    ok { s with owner := a, accounts := v1, invited := v }
+    ok { s with owner := a, accounts := v2, invited := v, guest_invites := v1 }
   | log.Action.Rename n =>
     let s1 := alloc.vec.Vec.deref s.accounts
     let o ← log.account_of s1 e.signer
@@ -9375,7 +9907,9 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
   | log.Action.CancelInvite k =>
     let s1 := alloc.vec.Vec.deref s.invited
     let v ← log.without_key s1 k
-    ok { s with invited := v }
+    let s2 := alloc.vec.Vec.deref s.guest_invites
+    let v1 ← log.without_guest_invite s2 k
+    ok { s with invited := v, guest_invites := v1 }
   | log.Action.Demote k =>
     let s1 := alloc.vec.Vec.deref s.accounts
     let o ← log.account_of s1 k
@@ -9396,7 +9930,21 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
     let s2 := alloc.vec.Vec.deref s.proposed
     let v1 ← log.without_key s2 k
     let v2 ← alloc.vec.Vec.push s.removed k
-    ok { s with accounts := v, proposed := v1, removed := v2 }
+    let s3 := alloc.vec.Vec.deref s.invited
+    let s4 := alloc.vec.Vec.deref s.guest_invites
+    let v3 ← log.without_invited_guests_of s3 s4 k
+    let s5 := alloc.vec.Vec.deref s.guest_invites
+    let v4 ← log.without_guest_invites_by s5 k
+    ok
+      {
+        s
+          with
+          accounts := v,
+          invited := v3,
+          proposed := v1,
+          removed := v2,
+          guest_invites := v4
+      }
   | log.Action.Found n k =>
     let n1 ← username.Name.Insts.CoreCloneClone.clone n
     let v ←
@@ -9411,9 +9959,20 @@ def log.effect (s : log.Names) (e : log.Entry) : Result log.Names := do
            seen := e.at
          } : log.Account)
     ok { s with accounts := v }
+  | log.Action.InviteGuest k =>
+    let v ← alloc.vec.Vec.push s.invited k
+    let i ← log.GUEST_INVITE_LIFE
+    let i1 ← lift (core.num.U64.saturating_add e.at i)
+    let v1 ←
+      alloc.vec.Vec.push s.guest_invites
+        ({ «by» := e.signer, key := k, «until» := i1 } : log.GuestInvite)
+    ok { s with invited := v, guest_invites := v1 }
+  | log.Action.Close =>
+    let v ← alloc.vec.Vec.push s.removed e.signer
+    ok { s with removed := v }
 
 /-- [commonty_accounts_core::log::apply]:
-    Source: 'core/accounts/core/src/log.rs', lines 804:0-810:1
+    Source: 'core/accounts/core/src/log.rs', lines 1060:0-1066:1
     Visibility: public -/
 def log.apply
   (s : log.Names) (e : log.Entry) :
@@ -9433,7 +9992,7 @@ def log.apply
     ok (r1, s)
 
 /-- [commonty_accounts_core::log::replay]: loop 0:
-    Source: 'core/accounts/core/src/log.rs', lines 816:4-824:1
+    Source: 'core/accounts/core/src/log.rs', lines 1072:4-1080:1
     Visibility: public -/
 @[rust_loop]
 def log.replay_loop
@@ -9454,7 +10013,7 @@ def log.replay_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::log::replay]:
-    Source: 'core/accounts/core/src/log.rs', lines 813:0-824:1
+    Source: 'core/accounts/core/src/log.rs', lines 1069:0-1080:1
     Visibility: public -/
 def log.replay
   (owner : Array Std.U8 32#usize) (entries : Slice log.Entry) :
@@ -11634,7 +12193,7 @@ def signin.free_way
        ok (¬ b1)
 
 /-- [commonty_accounts_core::signin::entry_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 724:0-729:1
+    Source: 'core/accounts/core/src/signin.rs', lines 730:0-735:1
     Visibility: public -/
 def signin.entry_power (a : log.Action) : Result signin.Power := do
   match a with
@@ -11650,9 +12209,11 @@ def signin.entry_power (a : log.Action) : Result signin.Power := do
   | log.Action.Demote _ => ok signin.Power.Grant
   | log.Action.Remove _ => ok signin.Power.Grant
   | log.Action.Found _ _ => ok signin.Power.Grant
+  | log.Action.InviteGuest _ => ok signin.Power.Grant
+  | log.Action.Close => ok signin.Power.Grant
 
 /-- [commonty_accounts_core::signin::held_is]:
-    Source: 'core/accounts/core/src/signin.rs', lines 532:0-534:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 538:0-540:1 -/
 def signin.held_is
   (h : signin.HoldRef) (p : signin.Pending) : Result Bool := do
   let b ← log.same_key h.key p.key
@@ -11665,7 +12226,7 @@ def signin.held_is
   else ok false
 
 /-- [commonty_accounts_core::signin::is_held]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 538:4-545:1
+    Source: 'core/accounts/core/src/signin.rs', lines 544:4-551:1
     Visibility: public -/
 @[rust_loop]
 def signin.is_held_loop
@@ -11685,7 +12246,7 @@ def signin.is_held_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::is_held]:
-    Source: 'core/accounts/core/src/signin.rs', lines 536:0-545:1
+    Source: 'core/accounts/core/src/signin.rs', lines 542:0-551:1
     Visibility: public -/
 @[reducible]
 def signin.is_held
@@ -11693,7 +12254,7 @@ def signin.is_held
   signin.is_held_loop holds p 0#usize
 
 /-- [commonty_accounts_core::signin::frozen]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 586:4-593:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 592:4-599:1 -/
 @[rust_loop]
 def signin.frozen_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -11713,7 +12274,7 @@ def signin.frozen_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::frozen]:
-    Source: 'core/accounts/core/src/signin.rs', lines 584:0-593:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 590:0-599:1 -/
 @[reducible]
 def signin.frozen
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef) :
@@ -11722,7 +12283,7 @@ def signin.frozen
   signin.frozen_loop pending holds 0#usize
 
 /-- [commonty_accounts_core::signin::disputed_asker]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 574:4-581:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 580:4-587:1 -/
 @[rust_loop]
 def signin.disputed_asker_loop
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize)
@@ -11746,7 +12307,7 @@ def signin.disputed_asker_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::disputed_asker]:
-    Source: 'core/accounts/core/src/signin.rs', lines 572:0-581:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 578:0-587:1 -/
 @[reducible]
 def signin.disputed_asker
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize) :
@@ -11755,7 +12316,7 @@ def signin.disputed_asker
   signin.disputed_asker_loop pending «by» 0#usize
 
 /-- [commonty_accounts_core::signin::held_asker]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 562:4-569:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 568:4-575:1 -/
 @[rust_loop]
 def signin.held_asker_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -11781,7 +12342,7 @@ def signin.held_asker_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::held_asker]:
-    Source: 'core/accounts/core/src/signin.rs', lines 560:0-569:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 566:0-575:1 -/
 @[reducible]
 def signin.held_asker
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -11791,7 +12352,7 @@ def signin.held_asker
   signin.held_asker_loop pending holds «by» 0#usize
 
 /-- [commonty_accounts_core::signin::held_target]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 550:4-557:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 556:4-563:1 -/
 @[rust_loop]
 def signin.held_target_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -11817,7 +12378,7 @@ def signin.held_target_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::held_target]:
-    Source: 'core/accounts/core/src/signin.rs', lines 548:0-557:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 554:0-563:1 -/
 @[reducible]
 def signin.held_target
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -11827,13 +12388,13 @@ def signin.held_target
   signin.held_target_loop pending holds «by» 0#usize
 
 /-- [commonty_accounts_core::signin::pending_is]:
-    Source: 'core/accounts/core/src/signin.rs', lines 416:0-418:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 422:0-424:1 -/
 def signin.pending_is
   (p : signin.Pending) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key p.key k
 
 /-- [commonty_accounts_core::signin::pending_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 467:4-474:1
+    Source: 'core/accounts/core/src/signin.rs', lines 473:4-480:1
     Visibility: public -/
 @[rust_loop]
 def signin.pending_of_loop
@@ -11854,7 +12415,7 @@ def signin.pending_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 465:0-474:1
+    Source: 'core/accounts/core/src/signin.rs', lines 471:0-480:1
     Visibility: public -/
 @[reducible]
 def signin.pending_of
@@ -11864,7 +12425,7 @@ def signin.pending_of
   signin.pending_of_loop pending k 0#usize
 
 /-- [commonty_accounts_core::signin::asked_not_contestable]:
-    Source: 'core/accounts/core/src/signin.rs', lines 490:0-495:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 496:0-501:1 -/
 def signin.asked_not_contestable
   (pending : Slice signin.Pending) (root : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -11880,7 +12441,7 @@ def signin.asked_not_contestable
          ok (¬ b)
 
 /-- [commonty_accounts_core::signin::asked_since]:
-    Source: 'core/accounts/core/src/signin.rs', lines 481:0-486:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 487:0-492:1 -/
 def signin.asked_since
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize)
   (since : Std.U64) :
@@ -11892,7 +12453,7 @@ def signin.asked_since
   | some p => ok (p.since > since)
 
 /-- [commonty_accounts_core::signin::asked_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 476:0-478:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 482:0-484:1 -/
 def signin.asked_of
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize) :
   Result Bool
@@ -11903,7 +12464,7 @@ def signin.asked_of
   | some _ => ok true
 
 /-- [commonty_accounts_core::signin::may]:
-    Source: 'core/accounts/core/src/signin.rs', lines 603:0-675:1
+    Source: 'core/accounts/core/src/signin.rs', lines 609:0-681:1
     Visibility: public -/
 def signin.may
   (w : signin.Ways) (holds : Slice signin.HoldRef)
@@ -12014,7 +12575,7 @@ def signin.may
           else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::signin::may_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 678:0-683:1
+    Source: 'core/accounts/core/src/signin.rs', lines 684:0-689:1
     Visibility: public -/
 def signin.may_in
   (s : signin.SignIn) (account : Array Std.U8 32#usize)
@@ -12032,7 +12593,7 @@ def signin.may_in
     signin.may w holds «by» power
 
 /-- [commonty_accounts_core::signin::check_entry]:
-    Source: 'core/accounts/core/src/signin.rs', lines 320:0-344:1
+    Source: 'core/accounts/core/src/signin.rs', lines 320:0-349:1
     Visibility: public -/
 def signin.check_entry
   (s : signin.SignIn) (names : log.Names) (e : log.Entry)
@@ -12073,13 +12634,19 @@ def signin.check_entry
       | log.Action.Demote _ => ok (core.result.Result.Ok ())
       | log.Action.Remove _ => ok (core.result.Result.Ok ())
       | log.Action.Found _ _ => ok (core.result.Result.Ok ())
+      | log.Action.InviteGuest k =>
+        let b1 ← signin.fresh s names k
+        if b1
+        then ok (core.result.Result.Ok ())
+        else ok (core.result.Result.Err signin.SignInRefused.Taken)
+      | log.Action.Close => ok (core.result.Result.Ok ())
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame signin.SignInRefused) residual
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_register]:
-    Source: 'core/accounts/core/src/signin.rs', lines 346:0-377:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 351:0-383:1 -/
 def signin.check_register
   (s : signin.SignIn) (names : log.Names) (st : signin.Step)
   (root : Array Std.U8 32#usize) (w : signin.Way) :
@@ -12122,10 +12689,48 @@ def signin.check_register
         else ok (core.result.Result.Err signin.SignInRefused.BadKind)
       else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
     else ok (core.result.Result.Err signin.SignInRefused.Registered)
-  else ok (core.result.Result.Err signin.SignInRefused.NoAccount)
+  else
+    let b1 ← log.is_guest names st.account
+    if b1
+    then
+      let o ← signin.find s st.account
+      let b2 ← match o with
+                 | none => ok true
+                 | some _ => ok false
+      if b2
+      then
+        let b3 ← log.same_key st.by st.account
+        if b3
+        then
+          let b4 ← signin.kind_ok w.kind
+          if b4
+          then
+            if st.proven
+            then
+              let b5 ← log.same_key root w.key
+              if b5
+              then ok (core.result.Result.Err signin.SignInRefused.Taken)
+              else
+                let b6 ← signin.free_way s names w.key
+                if b6
+                then
+                  let b7 ← log.same_key root st.account
+                  if b7
+                  then ok (core.result.Result.Ok ())
+                  else
+                    let b8 ← signin.free_way s names root
+                    if b8
+                    then ok (core.result.Result.Ok ())
+                    else ok (core.result.Result.Err signin.SignInRefused.Taken)
+                else ok (core.result.Result.Err signin.SignInRefused.Taken)
+            else ok (core.result.Result.Err signin.SignInRefused.NotProven)
+          else ok (core.result.Result.Err signin.SignInRefused.BadKind)
+        else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
+      else ok (core.result.Result.Err signin.SignInRefused.Registered)
+    else ok (core.result.Result.Err signin.SignInRefused.NoAccount)
 
 /-- [commonty_accounts_core::signin::check_add]:
-    Source: 'core/accounts/core/src/signin.rs', lines 379:0-414:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 385:0-420:1 -/
 def signin.check_add
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) (proven : Bool) :
@@ -12171,7 +12776,7 @@ def signin.check_add
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::pending_since]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 423:4-430:1
+    Source: 'core/accounts/core/src/signin.rs', lines 429:4-436:1
     Visibility: public -/
 @[rust_loop]
 def signin.pending_since_loop
@@ -12192,7 +12797,7 @@ def signin.pending_since_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_since]:
-    Source: 'core/accounts/core/src/signin.rs', lines 421:0-430:1
+    Source: 'core/accounts/core/src/signin.rs', lines 427:0-436:1
     Visibility: public -/
 @[reducible]
 def signin.pending_since
@@ -12202,7 +12807,7 @@ def signin.pending_since
   signin.pending_since_loop pending k 0#usize
 
 /-- [commonty_accounts_core::signin::asks_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 435:4-442:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 441:4-448:1 -/
 @[rust_loop]
 def signin.asks_of_loop
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize)
@@ -12222,7 +12827,7 @@ def signin.asks_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::asks_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 433:0-442:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 439:0-448:1 -/
 @[reducible]
 def signin.asks_of
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize) :
@@ -12231,7 +12836,7 @@ def signin.asks_of
   signin.asks_of_loop asks «by» 0#usize
 
 /-- [commonty_accounts_core::signin::counted]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 449:4-457:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 455:4-463:5 -/
 @[rust_loop]
 def signin.counted_loop
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize)
@@ -12257,7 +12862,7 @@ def signin.counted_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::counted]:
-    Source: 'core/accounts/core/src/signin.rs', lines 445:0-462:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 451:0-468:1 -/
 def signin.counted
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize) :
   Result (alloc.vec.Vec signin.AskCount)
@@ -12270,7 +12875,7 @@ def signin.counted
   else alloc.vec.Vec.push out ({ «by», n := 1#u64 } : signin.AskCount)
 
 /-- [commonty_accounts_core::signin::vouched_or_endorsed]:
-    Source: 'core/accounts/core/src/signin.rs', lines 498:0-500:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 504:0-506:1 -/
 def signin.vouched_or_endorsed
   (w : signin.Ways) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref w.vouched
@@ -12281,28 +12886,28 @@ def signin.vouched_or_endorsed
        log.contains_key s1 k
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::HoldRef}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 504:9-504:14
+    Source: 'core/accounts/core/src/signin.rs', lines 510:9-510:14
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCloneClone.clone
   (self : signin.HoldRef) : Result signin.HoldRef := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:9-504:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:9-510:14 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreCloneClone : core.clone.Clone signin.HoldRef := {
   clone := signin.HoldRef.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:16-504:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:16-510:20 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreMarkerCopy : core.marker.Copy signin.HoldRef := {
   cloneInst := signin.HoldRef.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::HoldRef}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 504:22-504:27
+    Source: 'core/accounts/core/src/signin.rs', lines 510:22-510:27
     Visibility: public -/
 def signin.HoldRef.Insts.CoreFmtDebug.fmt
   (self : signin.HoldRef) (f : core.fmt.Formatter) :
@@ -12317,14 +12922,14 @@ def signin.HoldRef.Insts.CoreFmtDebug.fmt
     "HoldRef key by since") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:22-504:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:22-510:27 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreFmtDebug : core.fmt.Debug signin.HoldRef := {
   fmt := signin.HoldRef.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::HoldRef> for commonty_accounts_core::signin::HoldRef}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 504:29-504:38
+    Source: 'core/accounts/core/src/signin.rs', lines 510:29-510:38
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
   (self : signin.HoldRef) (other : signin.HoldRef) : Result Bool := do
@@ -12341,7 +12946,7 @@ def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::HoldRef> for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:29-504:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:29-510:38 -/
 @[reducible]
 impl_def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
   signin.HoldRef signin.HoldRef := {
@@ -12351,21 +12956,21 @@ impl_def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:29-504:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:29-510:38 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.HoldRef := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::HoldRef}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 504:40-504:42
+    Source: 'core/accounts/core/src/signin.rs', lines 510:40-510:42
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.HoldRef) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 504:40-504:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 510:40-510:42 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreCmpEq : core.cmp.Eq signin.HoldRef := {
   partialEqInst := signin.HoldRef.Insts.CoreCmpPartialEqHoldRef
@@ -12373,28 +12978,28 @@ def signin.HoldRef.Insts.CoreCmpEq : core.cmp.Eq signin.HoldRef := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Power}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 512:9-512:14
+    Source: 'core/accounts/core/src/signin.rs', lines 518:9-518:14
     Visibility: public -/
 def signin.Power.Insts.CoreCloneClone.clone
   (self : signin.Power) : Result signin.Power := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:9-512:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:9-518:14 -/
 @[reducible]
 def signin.Power.Insts.CoreCloneClone : core.clone.Clone signin.Power := {
   clone := signin.Power.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:16-512:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:16-518:20 -/
 @[reducible]
 def signin.Power.Insts.CoreMarkerCopy : core.marker.Copy signin.Power := {
   cloneInst := signin.Power.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Power}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 512:22-512:27
+    Source: 'core/accounts/core/src/signin.rs', lines 518:22-518:27
     Visibility: public -/
 def signin.Power.Insts.CoreFmtDebug.fmt
   (self : signin.Power) (f : core.fmt.Formatter) :
@@ -12414,14 +13019,14 @@ def signin.Power.Insts.CoreFmtDebug.fmt
   | signin.Power.Witness => core.fmt.Formatter.write_str f (toStr "Witness")
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:22-512:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:22-518:27 -/
 @[reducible]
 def signin.Power.Insts.CoreFmtDebug : core.fmt.Debug signin.Power := {
   fmt := signin.Power.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Power> for commonty_accounts_core::signin::Power}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 512:29-512:38
+    Source: 'core/accounts/core/src/signin.rs', lines 518:29-518:38
     Visibility: public -/
 def signin.Power.Insts.CoreCmpPartialEqPower.eq
   (self : signin.Power) (other : signin.Power) : Result Bool := do
@@ -12453,7 +13058,7 @@ def signin.Power.Insts.CoreCmpPartialEqPower.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Power> for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:29-512:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:29-518:38 -/
 @[reducible]
 impl_def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq
   signin.Power signin.Power := {
@@ -12463,21 +13068,21 @@ impl_def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:29-512:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:29-518:38 -/
 @[reducible]
 def signin.Power.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.Power := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Power}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 512:40-512:42
+    Source: 'core/accounts/core/src/signin.rs', lines 518:40-518:42
     Visibility: public -/
 def signin.Power.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.Power) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 512:40-512:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 518:40-518:42 -/
 @[reducible]
 def signin.Power.Insts.CoreCmpEq : core.cmp.Eq signin.Power := {
   partialEqInst := signin.Power.Insts.CoreCmpPartialEqPower
@@ -12485,7 +13090,7 @@ def signin.Power.Insts.CoreCmpEq : core.cmp.Eq signin.Power := {
 }
 
 /-- [commonty_accounts_core::signin::remove_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 686:0-697:1
+    Source: 'core/accounts/core/src/signin.rs', lines 692:0-703:1
     Visibility: public -/
 def signin.remove_power
   (w : signin.Ways) (k : Array Std.U8 32#usize)
@@ -12503,7 +13108,7 @@ def signin.remove_power
     else ok signin.Power.Remove
 
 /-- [commonty_accounts_core::signin::change_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 711:0-721:1
+    Source: 'core/accounts/core/src/signin.rs', lines 717:0-727:1
     Visibility: public -/
 def signin.change_power (c : signin.Change) : Result signin.Power := do
   match c with
@@ -12516,7 +13121,7 @@ def signin.change_power (c : signin.Change) : Result signin.Power := do
   | signin.Change.Dispute _ => ok signin.Power.Dispute
 
 /-- [commonty_accounts_core::signin::step_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 700:0-708:1
+    Source: 'core/accounts/core/src/signin.rs', lines 706:0-714:1
     Visibility: public -/
 def signin.step_power
   (s : signin.SignIn) (st : signin.Step) : Result signin.Power := do
@@ -12538,7 +13143,7 @@ def signin.step_power
   | signin.Change.Dispute _ => signin.change_power st.change
 
 /-- [commonty_accounts_core::signin::only_asks]:
-    Source: 'core/accounts/core/src/signin.rs', lines 733:0-735:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 739:0-741:1 -/
 def signin.only_asks
   (w : signin.Ways) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref w.vouched
@@ -12553,7 +13158,7 @@ def signin.only_asks
   else ok false
 
 /-- [commonty_accounts_core::signin::device_way]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 743:4-750:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 749:4-756:1 -/
 @[rust_loop]
 def signin.device_way_loop
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) (i : Std.Usize) :
@@ -12576,14 +13181,14 @@ def signin.device_way_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::device_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 741:0-750:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 747:0-756:1 -/
 @[reducible]
 def signin.device_way
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) : Result Bool := do
   signin.device_way_loop ways k 0#usize
 
 /-- [commonty_accounts_core::signin::check_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 753:0-799:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 759:0-805:1 -/
 def signin.check_root
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (witness : Array Std.U8 32#usize)
@@ -12715,7 +13320,7 @@ def signin.check_root
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::may_ask]:
-    Source: 'core/accounts/core/src/signin.rs', lines 847:0-868:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 853:0-874:1 -/
 def signin.may_ask
   (w : signin.Ways) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) («at» : Std.U64) :
@@ -12788,7 +13393,7 @@ def signin.may_ask
               else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::signin::completes]:
-    Source: 'core/accounts/core/src/signin.rs', lines 828:0-843:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 834:0-849:1 -/
 def signin.completes
   (w : signin.Ways) (p : signin.Pending) («by» : Array Std.U8 32#usize)
   («at» : Std.U64) :
@@ -12840,7 +13445,7 @@ def signin.completes
         else ok (core.result.Result.Err signin.SignInRefused.Waiting)
 
 /-- [commonty_accounts_core::signin::check_remove]:
-    Source: 'core/accounts/core/src/signin.rs', lines 801:0-822:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 807:0-828:1 -/
 def signin.check_remove
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) («at» : Std.U64) :
@@ -12883,7 +13488,7 @@ def signin.check_remove
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_dispute]:
-    Source: 'core/accounts/core/src/signin.rs', lines 872:0-889:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 878:0-895:1 -/
 def signin.check_dispute
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -12930,7 +13535,7 @@ def signin.check_dispute
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_cancel]:
-    Source: 'core/accounts/core/src/signin.rs', lines 892:0-900:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 898:0-906:1 -/
 def signin.check_cancel
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -12953,7 +13558,7 @@ def signin.check_cancel
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_remove_first]:
-    Source: 'core/accounts/core/src/signin.rs', lines 903:0-914:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 909:0-920:1 -/
 def signin.check_remove_first
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -12977,7 +13582,7 @@ def signin.check_remove_first
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::any_contestable]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1104:4-1111:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1110:4-1117:1 -/
 @[rust_loop]
 def signin.any_contestable_loop
   (pending : Slice signin.Pending) (i : Std.Usize) : Result Bool := do
@@ -12993,13 +13598,13 @@ def signin.any_contestable_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::any_contestable]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1102:0-1111:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1108:0-1117:1 -/
 @[reducible]
 def signin.any_contestable (pending : Slice signin.Pending) : Result Bool := do
   signin.any_contestable_loop pending 0#usize
 
 /-- [commonty_accounts_core::signin::check_contest]:
-    Source: 'core/accounts/core/src/signin.rs', lines 916:0-925:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 922:0-931:1 -/
 def signin.check_contest
   (s : signin.SignIn) (a : Std.Usize) («by» : Array Std.U8 32#usize) :
   Result (core.result.Result Unit signin.SignInRefused)
@@ -13019,7 +13624,7 @@ def signin.check_contest
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::next_seq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 929:0-934:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 935:0-940:1 -/
 def signin.next_seq (last : Std.U64) (seq : Std.U64) : Result Bool := do
   if last = core.num.U64.MAX
   then ok false
@@ -13027,12 +13632,12 @@ def signin.next_seq (last : Std.U64) (seq : Std.U64) : Result Bool := do
        ok (seq = i)
 
 /-- [commonty_accounts_core::signin::SIGNIN_CUTOVER]
-    Source: 'core/accounts/core/src/signin.rs', lines 939:0-939:34
+    Source: 'core/accounts/core/src/signin.rs', lines 945:0-945:34
     Visibility: public -/
 @[global_simps, irreducible] def signin.SIGNIN_CUTOVER : Std.U64 := 3#u64
 
 /-- [commonty_accounts_core::signin::seq_ok]:
-    Source: 'core/accounts/core/src/signin.rs', lines 942:0-947:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 948:0-953:1 -/
 def signin.seq_ok
   (last : Std.U64) (seq : Std.U64) (legacy : Bool) : Result Bool := do
   if legacy
@@ -13040,7 +13645,7 @@ def signin.seq_ok
   else signin.next_seq last seq
 
 /-- [commonty_accounts_core::signin::check_rules]:
-    Source: 'core/accounts/core/src/signin.rs', lines 953:0-1016:1
+    Source: 'core/accounts/core/src/signin.rs', lines 959:0-1022:1
     Visibility: public -/
 def signin.check_rules
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (legacy : Bool) :
@@ -13123,7 +13728,7 @@ def signin.check_rules
         else ok (core.result.Result.Err signin.SignInRefused.Replayed)
 
 /-- [commonty_accounts_core::signin::check]:
-    Source: 'core/accounts/core/src/signin.rs', lines 949:0-951:1
+    Source: 'core/accounts/core/src/signin.rs', lines 955:0-957:1
     Visibility: public -/
 def signin.check
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) :
@@ -13132,7 +13737,7 @@ def signin.check
   signin.check_rules s names st false
 
 /-- [commonty_accounts_core::signin::without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1021:4-1026:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1027:4-1032:5 -/
 @[rust_loop]
 def signin.without_loop
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize)
@@ -13153,7 +13758,7 @@ def signin.without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1018:0-1028:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1024:0-1034:1 -/
 @[reducible]
 def signin.without
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) :
@@ -13162,7 +13767,7 @@ def signin.without
   signin.without_loop ways k (alloc.vec.Vec.new signin.Way) 0#usize
 
 /-- [commonty_accounts_core::signin::add_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1030:0-1040:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1036:0-1046:1 -/
 def signin.add_way
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -13204,7 +13809,7 @@ def signin.add_way
   else ok accounts
 
 /-- [commonty_accounts_core::signin::drop_unvouched]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1071:8-1079:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1077:8-1085:9 -/
 @[rust_loop]
 def signin.drop_unvouched_loop0
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -13244,7 +13849,7 @@ def signin.drop_unvouched_loop0
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_unvouched]: loop 1:
-    Source: 'core/accounts/core/src/signin.rs', lines 1082:8-1085:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1088:8-1091:9 -/
 @[rust_loop]
 def signin.drop_unvouched_loop1
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -13268,7 +13873,7 @@ def signin.drop_unvouched_loop1
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_unvouched]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1066:0-1087:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1072:0-1093:1 -/
 def signin.drop_unvouched
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -13287,7 +13892,7 @@ def signin.drop_unvouched
   else ok accounts
 
 /-- [commonty_accounts_core::signin::move_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1042:0-1064:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1048:0-1070:1 -/
 def signin.move_root
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (witness : Array Std.U8 32#usize) :
@@ -13364,7 +13969,7 @@ def signin.move_root
   else ok accounts
 
 /-- [commonty_accounts_core::signin::vouch]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1092:0-1100:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1098:0-1106:1 -/
 def signin.vouch
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) :
@@ -13397,7 +14002,7 @@ def signin.vouch
   else ok accounts
 
 /-- [commonty_accounts_core::signin::contest]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1121:8-1131:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1127:8-1137:9 -/
 @[rust_loop]
 def signin.contest_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -13439,7 +14044,7 @@ def signin.contest_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::contest]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1117:0-1135:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1123:0-1141:1 -/
 def signin.contest
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   («by» : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -13470,7 +14075,7 @@ def signin.contest
   else ok accounts
 
 /-- [commonty_accounts_core::signin::ask_removal]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1137:0-1168:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1143:0-1174:1 -/
 def signin.ask_removal
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) («by» : Array Std.U8 32#usize)
@@ -13559,7 +14164,7 @@ def signin.ask_removal
   else ok accounts
 
 /-- [commonty_accounts_core::signin::dispute]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1174:8-1181:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1180:8-1187:9 -/
 @[rust_loop]
 def signin.dispute_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -13587,7 +14192,7 @@ def signin.dispute_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::dispute]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1170:0-1185:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1176:0-1191:1 -/
 def signin.dispute
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -13610,7 +14215,7 @@ def signin.dispute
   else ok accounts
 
 /-- [commonty_accounts_core::signin::pending_without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1210:4-1215:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1216:4-1221:5 -/
 @[rust_loop]
 def signin.pending_without_loop
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize)
@@ -13631,7 +14236,7 @@ def signin.pending_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1207:0-1217:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1213:0-1223:1 -/
 @[reducible]
 def signin.pending_without
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize) :
@@ -13641,7 +14246,7 @@ def signin.pending_without
     0#usize
 
 /-- [commonty_accounts_core::signin::cancel]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1187:0-1193:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1193:0-1199:1 -/
 def signin.cancel
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -13666,7 +14271,7 @@ def signin.cancel
   else ok accounts
 
 /-- [commonty_accounts_core::signin::keys_without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1198:4-1203:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1204:4-1209:5 -/
 @[rust_loop]
 def signin.keys_without_loop
   (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -13687,7 +14292,7 @@ def signin.keys_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::keys_without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1195:0-1205:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1201:0-1211:1 -/
 @[reducible]
 def signin.keys_without
   (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -13697,7 +14302,7 @@ def signin.keys_without
     0#usize
 
 /-- [commonty_accounts_core::signin::pending_free_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1225:4-1233:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1231:4-1239:5 -/
 @[rust_loop]
 def signin.pending_free_of_loop
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize)
@@ -13724,7 +14329,7 @@ def signin.pending_free_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_free_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1222:0-1235:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1228:0-1241:1 -/
 @[reducible]
 def signin.pending_free_of
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize) :
@@ -13734,7 +14339,7 @@ def signin.pending_free_of
     0#usize
 
 /-- [commonty_accounts_core::signin::unvouch]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1239:0-1248:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1245:0-1254:1 -/
 def signin.unvouch
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) :
@@ -13773,7 +14378,7 @@ def signin.unvouch
   else ok accounts
 
 /-- [commonty_accounts_core::signin::remove_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1250:0-1257:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1256:0-1263:1 -/
 def signin.remove_way
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -13803,7 +14408,7 @@ def signin.remove_way
   else ok accounts
 
 /-- [commonty_accounts_core::signin::effect]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1259:0-1325:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1265:0-1331:1 -/
 def signin.effect
   (s : signin.SignIn) (st : signin.Step) (legacy : Bool) :
   Result signin.SignIn
@@ -13901,7 +14506,7 @@ def signin.effect
       ok { accounts := v }
 
 /-- [commonty_accounts_core::signin::drop_all]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1332:8-1336:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1338:8-1342:9 -/
 @[rust_loop]
 def signin.drop_all_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (i : Std.Usize) :
@@ -13927,7 +14532,7 @@ def signin.drop_all_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_all]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1329:0-1339:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1335:0-1345:1 -/
 def signin.drop_all
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -13943,7 +14548,7 @@ def signin.drop_all
   else ok accounts
 
 /-- [commonty_accounts_core::signin::drop_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1342:0-1347:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1348:0-1353:1
     Visibility: public -/
 def signin.drop_ways
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -13956,7 +14561,7 @@ def signin.drop_ways
               ok { accounts := v }
 
 /-- [commonty_accounts_core::signin::apply_rules]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1358:0-1362:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1364:0-1368:1 -/
 def signin.apply_rules
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (legacy : Bool) :
   Result ((core.result.Result Unit signin.SignInRefused) × signin.SignIn)
@@ -13974,7 +14579,7 @@ def signin.apply_rules
     ok (r1, s)
 
 /-- [commonty_accounts_core::signin::apply]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1349:0-1351:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1355:0-1357:1
     Visibility: public -/
 def signin.apply
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) :
@@ -13983,7 +14588,7 @@ def signin.apply
   signin.apply_rules s names st false
 
 /-- [commonty_accounts_core::signin::apply_at]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1354:0-1356:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1360:0-1362:1
     Visibility: public -/
 def signin.apply_at
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (index : Std.U64)
@@ -13993,12 +14598,12 @@ def signin.apply_at
   signin.apply_rules s names st (index < signin.SIGNIN_CUTOVER)
 
 /-- [commonty_accounts_core::signin::counts]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1364:0-1366:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1370:0-1372:1 -/
 def signin.counts (w : signin.Way) : Result Bool := do
   ok (w.kind != signin.PASSWORD)
 
 /-- [commonty_accounts_core::signin::count_ways]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1371:4-1376:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1377:4-1382:5 -/
 @[rust_loop]
 def signin.count_ways_loop
   (ways : Slice signin.Way) (n : Std.Usize) (i : Std.Usize) :
@@ -14018,13 +14623,13 @@ def signin.count_ways_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::count_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1368:0-1378:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1374:0-1384:1 -/
 @[reducible]
 def signin.count_ways (ways : Slice signin.Way) : Result Std.Usize := do
   signin.count_ways_loop ways 0#usize 0#usize
 
 /-- [commonty_accounts_core::signin::ways_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1382:0-1387:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1388:0-1393:1
     Visibility: public -/
 def signin.ways_in
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -14041,7 +14646,7 @@ def signin.ways_in
     signin.count_ways s1
 
 /-- [commonty_accounts_core::signin::reminder]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1389:0-1391:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1395:0-1397:1
     Visibility: public -/
 def signin.reminder
   (s : signin.SignIn) (account : Array Std.U8 32#usize) : Result Bool := do

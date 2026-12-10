@@ -395,6 +395,17 @@ log       fresh                   proved  Ok <-> a claimed or renamed name is Va
           check                   proved  Ok <-> fresh seq, time not back, action's rules   log.check_spec
           check_heartbeat,
           heartbeat_allowed       proved  Ok <-> account exists, last seen a day ago        log.check_heartbeat_spec
+          check_invite_guest      proved  Ok <-> a member (no admin), a key the log names   log.check_invite_guest_spec
+                                          nowhere, < 20 live guests and open invites,
+                                          < 20 guests made in 30 days and open invites
+          recent_guests           proved  guests by the member claimed in the 30 days       log.recent_guests_spec
+                                          before, closed and removed ones counted
+          check_close             proved  Ok <-> a guest's own account, not removed, never  log.check_close_spec
+                                          the owner's
+          guest_invite_live       proved  Ok <-> the claimer's guest invite (if any) is     log.guest_invite_live_spec
+                                          open and its maker still a member
+          is_guest                proved  true <-> the first account with the key is a      log.is_guest_spec
+                                          guest's, not removed
           check_claim, _rename,
           _invite, _request,
           _propose, _approve,

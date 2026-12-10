@@ -225,6 +225,11 @@ impl Service {
                     commonty_accounts_core::policy::Status::Export { deadline, .. } => json!({ "state": "export", "deadline": deadline }),
                     commonty_accounts_core::policy::Status::Purged { .. } => json!({ "state": "purged" }),
                 };
+                // a guest's names hold their place, and no mail goes to or from them
+                // (docs/design/games.md, Guests)
+                if commonty_accounts_core::log::is_guest_account(a) {
+                    return json!({ "account": hex::encode(a.key), "names": names, "devices": [], "mail": null, "policy": policy, "guest": true });
+                }
                 json!({ "account": hex::encode(a.key), "names": names, "devices": devices, "mail": mail, "policy": policy })
             })
             .collect();

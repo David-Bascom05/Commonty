@@ -43,10 +43,10 @@ theorem holds_new (s : log.Names) (e : log.Entry) (n : username.Name) (x : List 
   simp [Holds, newAccount]
 
 theorem accInv_claim {s : log.Names} {e : log.Entry} {n : username.Name}
-    (hi : AccInv s.accounts.val) (h : ClaimOK s e.signer n) :
+    (hi : AccInv s.accounts.val) (h : ClaimOK s e.signer n e.at) :
     AccInv (s.accounts.val ++ [newAccount s e n]) := by
   obtain ⟨hp, hv⟩ := hi
-  obtain ⟨hn, hno, -, hfree⟩ := h
+  obtain ⟨hn, hno, -, -, hfree⟩ := h
   refine ⟨List.pairwise_append.2 ⟨hp, List.pairwise_singleton _ _, ?_⟩, ?_⟩
   · intro a ha b hb
     simp only [List.mem_singleton] at hb; subst hb
@@ -248,7 +248,7 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
   unfold ActionOK at hok
   unfold EffectPost at he
   split at he <;> rename_i heq <;> rw [heq] at hok <;> dsimp only at hok
-  · obtain ⟨v, w, rfl, hv, -⟩ := he
+  · obtain ⟨v, w, g, rfl, hv, -⟩ := he
     refine ⟨by show AccInv v.val; rw [hv]; exact accInv_claim hacc hok, hreq, ?_⟩
     intro k hk
     obtain ⟨⟨a, ha, hak⟩, h2⟩ := hrem k hk
@@ -282,11 +282,11 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
     · exact ⟨by show AccInv v.val; rw [hv]; exact accInv_seen hacc hil, hreq,
         remInv_keep hrem rfl rfl fun k h => by
           show ∃ a ∈ v.val, a.key = k; rw [hv]; exact mem_keys_set (x := { s.accounts.val[i] with seen := e.at }) hil rfl h⟩
-  · obtain ⟨v, rfl, -⟩ := he
+  · obtain ⟨v, g, rfl, -⟩ := he
     exact ⟨hacc, hreq, remInv_keep hrem rfl rfl fun k h => h⟩
   · obtain ⟨v, w, rfl, hm, -⟩ := he
     exact ⟨accInv_memberAt hacc hm, hreq, remInv_keep hrem rfl rfl fun k h => mem_keys_memberAt hm h⟩
-  · obtain ⟨v, w, u, rfl, hm, -, hu⟩ := he
+  · obtain ⟨v, w, u, x, g, rfl, hm, -, hu, -⟩ := he
     refine ⟨accInv_memberAt hacc hm, hreq, ?_⟩
     intro k hk
     have hk' : k ∈ u.val := hk
@@ -301,5 +301,17 @@ theorem effect_inv {s s1 : log.Names} {e : log.Entry} (hi : NamesInv s) (ha : Al
       remInv_keep hrem rfl rfl fun k h => ?_⟩
     obtain ⟨a, ha, hak⟩ := h
     exact ⟨a, by show a ∈ v.val; rw [hv]; simp [ha], hak⟩
+  · obtain ⟨v, g, rfl, -⟩ := he
+    exact ⟨hacc, hreq, remInv_keep hrem rfl rfl fun k h => h⟩
+  · obtain ⟨u, rfl, hu⟩ := he
+    refine ⟨hacc, hreq, ?_⟩
+    intro k hk
+    have hk' : k ∈ u.val := hk
+    rw [hu] at hk'
+    simp only [List.mem_append, List.mem_singleton] at hk'
+    rcases hk' with hk' | rfl
+    · exact hrem k hk'
+    · obtain ⟨hown, -, i, ⟨hi, hik, -⟩, -⟩ := hok
+      exact ⟨⟨_, List.getElem_mem hi, hik⟩, Ne.symm hown⟩
 
 end AccountsCore

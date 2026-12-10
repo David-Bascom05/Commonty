@@ -52,6 +52,9 @@ pub enum Kind {
     DisputeRemoval,
     // an organisation's name (docs/design/accounts.md, Organisations)
     Found,
+    // a member's invite of a guest, and a guest closing its account (games.md, Guests)
+    InviteGuest,
+    Close,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -75,6 +78,8 @@ pub const KINDS: &[Kind] = &[
     Kind::CancelRemoval,
     Kind::DisputeRemoval,
     Kind::Found,
+    Kind::InviteGuest,
+    Kind::Close,
 ];
 
 impl Kind {
@@ -106,6 +111,8 @@ impl Kind {
             Kind::CancelRemoval => "cancel-removal",
             Kind::DisputeRemoval => "dispute-removal",
             Kind::Found => "found",
+            Kind::InviteGuest => "invite-guest",
+            Kind::Close => "close",
         }
     }
 
@@ -134,6 +141,8 @@ impl Kind {
             Kind::DisputeRemoval => 18,
             // kept clear of the sign-in kinds that come after 14
             Kind::Found => 32,
+            Kind::InviteGuest => 33,
+            Kind::Close => 34,
         }
     }
 
@@ -157,6 +166,8 @@ impl Kind {
                 Action::Demote(_) => Kind::Demote,
                 Action::Remove(_) => Kind::RemoveMember,
                 Action::Found(..) => Kind::Found,
+                Action::InviteGuest(_) => Kind::InviteGuest,
+                Action::Close => Kind::Close,
             },
             Act::SignIn(s) => match s.change {
                 Change::Register(..) => Kind::Register,
@@ -339,13 +350,13 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
             };
             Act::Policy(policy::Entry { signer, target: key(&s.key)?, seq: s.seq, change })
         }
-        Kind::Heartbeat => {
+        Kind::Heartbeat | Kind::Close => {
             none(&s.name)?;
             none(&s.key)?;
             Act::Names(Entry {
                 signer,
                 seq: s.seq,
-                action: Action::Heartbeat,
+                action: if kind == Kind::Close { Action::Close } else { Action::Heartbeat },
                 at,
             })
         }
@@ -518,6 +529,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 Kind::CancelInvite => Action::CancelInvite(k),
                 Kind::Demote => Action::Demote(k),
                 Kind::RemoveMember => Action::Remove(k),
+                Kind::InviteGuest => Action::InviteGuest(k),
                 _ => Action::DeclineRequest(k),
             };
             Act::Names(Entry {
@@ -574,8 +586,9 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
             | Action::DeclineRequest(k)
             | Action::CancelInvite(k)
             | Action::Demote(k)
-            | Action::Remove(k) => b.extend_from_slice(k),
-            Action::Heartbeat => {}
+            | Action::Remove(k)
+            | Action::InviteGuest(k) => b.extend_from_slice(k),
+            Action::Heartbeat | Action::Close => {}
             Action::Found(n, k) => {
                 b.push(n.bytes().len() as u8);
                 b.extend_from_slice(n.bytes());
@@ -724,8 +737,9 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             | Action::DeclineRequest(k)
             | Action::CancelInvite(k)
             | Action::Demote(k)
-            | Action::Remove(k) => s.key = Some(hex::encode(k)),
-            Action::Heartbeat => {}
+            | Action::Remove(k)
+            | Action::InviteGuest(k) => s.key = Some(hex::encode(k)),
+            Action::Heartbeat | Action::Close => {}
             Action::Found(n, k) => {
                 s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned());
                 s.key = Some(hex::encode(k));
@@ -826,7 +840,8 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             | Action::DeclineRequest(k)
             | Action::CancelInvite(k)
             | Action::Demote(k)
-            | Action::Remove(k) => vec![*k],
+            | Action::Remove(k)
+            | Action::InviteGuest(k) => vec![*k],
             Action::Found(_, k) => vec![*k],
             _ => vec![],
         },

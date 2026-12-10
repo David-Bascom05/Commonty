@@ -358,30 +358,39 @@ inductive hold.HoldRefused where
 | HeldByOther : hold.HoldRefused
 | Clock : hold.HoldRefused
 
+/-- [commonty_accounts_core::log::GuestInvite]
+    Source: 'core/accounts/core/src/log.rs', lines 89:0-93:1
+    Visibility: public -/
+structure log.GuestInvite where
+  «by» : Array Std.U8 32#usize
+  key : Array Std.U8 32#usize
+  «until» : Std.U64
+
 /-- [commonty_accounts_core::log::Request]
-    Source: 'core/accounts/core/src/log.rs', lines 64:0-67:1
+    Source: 'core/accounts/core/src/log.rs', lines 82:0-85:1
     Visibility: public -/
 structure log.Request where
   «by» : Array Std.U8 32#usize
   key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Counter]
-    Source: 'core/accounts/core/src/log.rs', lines 57:0-60:1
+    Source: 'core/accounts/core/src/log.rs', lines 75:0-78:1
     Visibility: public -/
 structure log.Counter where
   key : Array Std.U8 32#usize
   last : Std.U64
 
 /-- [commonty_accounts_core::log::Kind]
-    Source: 'core/accounts/core/src/log.rs', lines 35:0-39:1
+    Source: 'core/accounts/core/src/log.rs', lines 51:0-57:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Kind where
 | Person : log.Kind
 | Organisation : Array Std.U8 32#usize → log.Kind
+| Guest : Array Std.U8 32#usize → log.Kind
 
 /-- [commonty_accounts_core::log::Account]
-    Source: 'core/accounts/core/src/log.rs', lines 42:0-54:1
+    Source: 'core/accounts/core/src/log.rs', lines 60:0-72:1
     Visibility: public -/
 structure log.Account where
   key : Array Std.U8 32#usize
@@ -393,7 +402,7 @@ structure log.Account where
   seen : Std.U64
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/accounts/core/src/log.rs', lines 70:0-84:1
+    Source: 'core/accounts/core/src/log.rs', lines 96:0-112:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -402,11 +411,12 @@ structure log.Names where
   requests : alloc.vec.Vec log.Request
   proposed : alloc.vec.Vec (Array Std.U8 32#usize)
   removed : alloc.vec.Vec (Array Std.U8 32#usize)
+  guest_invites : alloc.vec.Vec log.GuestInvite
   counters : alloc.vec.Vec log.Counter
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/accounts/core/src/log.rs', lines 87:0-113:1
+    Source: 'core/accounts/core/src/log.rs', lines 115:0-145:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -422,9 +432,11 @@ inductive log.Action where
 | Demote : Array Std.U8 32#usize → log.Action
 | Remove : Array Std.U8 32#usize → log.Action
 | Found : username.Name → Array Std.U8 32#usize → log.Action
+| InviteGuest : Array Std.U8 32#usize → log.Action
+| Close : log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/accounts/core/src/log.rs', lines 116:0-125:1
+    Source: 'core/accounts/core/src/log.rs', lines 148:0-157:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -433,7 +445,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/accounts/core/src/log.rs', lines 128:0-162:1
+    Source: 'core/accounts/core/src/log.rs', lines 160:0-200:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where
@@ -460,6 +472,9 @@ inductive log.Refused where
 | Removed : log.Refused
 | KeyInUse : log.Refused
 | TooManyFounded : log.Refused
+| TooManyGuests : log.Refused
+| Expired : log.Refused
+| NotAGuest : log.Refused
 
 /-- [commonty_accounts_core::policy::Purpose]
     Source: 'core/accounts/core/src/policy.rs', lines 11:0-19:1
@@ -619,7 +634,7 @@ inductive signin.SignInRefused where
 | Held : signin.SignInRefused
 
 /-- [commonty_accounts_core::signin::Power]
-    Source: 'core/accounts/core/src/signin.rs', lines 513:0-530:1
+    Source: 'core/accounts/core/src/signin.rs', lines 519:0-536:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Power where
@@ -634,7 +649,7 @@ inductive signin.Power where
 | Witness : signin.Power
 
 /-- [commonty_accounts_core::signin::HoldRef]
-    Source: 'core/accounts/core/src/signin.rs', lines 505:0-509:1
+    Source: 'core/accounts/core/src/signin.rs', lines 511:0-515:1
     Visibility: public -/
 structure signin.HoldRef where
   key : Array Std.U8 32#usize

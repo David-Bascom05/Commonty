@@ -966,7 +966,7 @@ theorem signin.check_entry_speaker (s : signin.SignIn) (n : log.Names) (e : log.
 /-- `check_register`, as the model's `register`. -/
 def RegisterOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) (root : Key)
     (w : signin.Way) : Prop :=
-  Member n st.account ∧
+  (Member n st.account ∨ GuestMember n st.account) ∧
     (∀ x ∈ s.accounts.val, x.account ≠ st.account) ∧
     st.«by» = st.account ∧ w.kind.val ≤ 3 ∧ st.proven = true ∧ root ≠ w.key ∧ FreeWay s n w.key ∧
     (root = st.account ∨ FreeWay s n root)
@@ -978,10 +978,7 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
   unfold signin.check_register RegisterOK signin.kind_ok
   step as ⟨ m, hm ⟩
   split
-  swap
-  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
-    exact fun h1 => absurd (hm.2 h1) ‹_›
-  · have hacc := hm.1 ‹_›
+  · have hacc : Member n st.account ∨ GuestMember n st.account := Or.inl (hm.1 ‹_›)
     try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
     step as ⟨ o1, ho1 ⟩
     rcases o1 with _ | y
@@ -1027,6 +1024,58 @@ theorem signin.check_register_spec (s : signin.SignIn) (n : log.Names) (st : sig
       dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
       simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
       exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
+  · step as ⟨ g, hg ⟩
+    split
+    · have hacc : Member n st.account ∨ GuestMember n st.account := Or.inr (hg.1 ‹_›)
+      try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
+      step as ⟨ o1, ho1 ⟩
+      rcases o1 with _ | y
+      · dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
+        step as ⟨ b2, hb2 ⟩
+        split
+        · have hby := hb2.1 ‹_›
+          simp only [signin.PASSWORD]
+          split
+          · rename_i hk
+            split
+            · rename_i hp
+              step as ⟨ b4, hb4 ⟩
+              split
+              · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+                exact fun _ _ _ _ _ h => absurd (hb4.1 ‹_›) h
+              · step as ⟨ b5, hb5 ⟩
+                split
+                · step as ⟨ b6, hb6 ⟩
+                  split
+                  · rw [WP.spec_ok]; simp only [true_iff]
+                    exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                      hb5.1 ‹_›, Or.inl (hb6.1 ‹_›)⟩
+                  · step as ⟨ b7, hb7 ⟩
+                    split
+                    · rw [WP.spec_ok]; simp only [true_iff]
+                      exact ⟨hacc, ho1, hby, by scalar_tac, hp, fun h => ‹¬ b4 = true› (hb4.2 h),
+                        hb5.1 ‹_›, Or.inr (hb7.1 ‹_›)⟩
+                    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+                      intro _ _ _ _ _ _ _ h
+                      rcases h with h | h
+                      · exact ‹¬ b6 = true› (hb6.2 h)
+                      · exact ‹¬ b7 = true› (hb7.2 h)
+                · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+                  exact fun _ _ _ _ _ _ h => absurd (hb5.2 h) ‹_›
+            · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+              rename_i hp; exact fun _ _ _ _ h => absurd h (by simpa using hp)
+          · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+            rename_i hk; exact fun _ _ _ h => absurd h (by scalar_tac)
+        · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+          exact fun _ _ h => absurd (hb2.2 h) ‹_›
+      · obtain ⟨hy, hya, -⟩ := ho1
+        dsimp only; try simp only [bind_ok, bind_tc_ok, ↓reduceIte, Bool.false_eq_true]
+        simp only [WP.spec_ok, reduceCtorEq, false_iff, not_and]
+        exact fun _ h => absurd hya (h _ (List.getElem_mem hy))
+    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+      intro h1; rcases h1 with h1 | h1
+      · exact absurd (hm.2 h1) ‹_›
+      · exact absurd (hg.2 h1) ‹_›
 
 /-- Room in memory: no registration's removed list near `usize::MAX` (inputs fit in memory). -/
 def WaysCaps (s : signin.SignIn) : Prop := ∀ w ∈ s.accounts.val, w.removed.val.length + 32 ≤ Usize.max
@@ -1144,10 +1193,6 @@ theorem signin.ROTATION_MOST_spec : signin.ROTATION_MOST ⦃ x => x.val = 172800
 theorem signin.WAIT_spec : signin.WAIT ⦃ x => x.val = 604800 ⦄ := by
   unfold signin.WAIT; step*
 
-theorem saturating_add_val (x y : U64) :
-    (core.num.U64.saturating_add x y).val = min U64.max (x.val + y.val) := by
-  simp only [core.num.U64.saturating_add, UScalar.saturating_add, UScalar.val]
-  simp [U64.max, U64.numBits]
 
 /-- A removal asked at `since` is still waiting at log time `at`: less than a week (604800 s)
 later (`WAIT`, saturating). -/

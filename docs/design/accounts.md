@@ -85,8 +85,18 @@ Decided with David 2026-12-06; not implemented yet.
 - One Cloudflare Worker, the users Worker at `users.commonty.org`, keeps the
   list of names and each account's ways in, as a Durable Object: it takes
   one request at a time, so two people cannot claim one name.
-- Every claim is signed by the claimer's key and every invite by an admin, and
-  the list is an append-only log the clients check. A Worker that lies can
+- Every claim is signed by the claimer's key and every invite by an admin
+  (a guest's by the inviting member: games.md, Guests), and the list is an
+  append-only log the clients check.
+- Guests' names are in the same log and namespace (decided 2026-12-09,
+  David): `invite-guest` (a member's, no admin, for the key a link's secret
+  makes, open 7 days and only while the member is one), then the guest's
+  own claim. A guest's names are linked to no email: the names table marks
+  them, and the mail Worker refuses mail to and from them. A member has at
+  most 20 live guests and open guest invites together, and at most 20 guest
+  accounts made in any 30 days, closed and removed ones counted. `close` is the
+  guest's own end of its account; an admin's remove works as for anyone.
+  Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.
 - Limits, so nobody squats names or grows the log: an account renames at most
   once every 30 days and keeps at most 5 old names, then renaming is refused
@@ -362,8 +372,11 @@ once; each service says what its rungs mean and checks them at its edge.
   grant on one thing, the same mechanism.
 - Each account has a kind: a person, an organisation, or a guest. A guest
   is someone a member invites by link to particular things, game servers
-  first; it has no storage, creates nothing and invites nobody, and loses
-  access the moment it is revoked (games.md, Guests). Not built.
+  first; it has no storage, no mail, creates nothing and invites nobody,
+  and loses access the moment it is revoked (games.md, Guests). A guest
+  takes a normal username from the names log (Names), on the member's
+  invite alone, and keeps its account until it closes it or an admin
+  removes it.
 
 ### The access record
 
@@ -630,6 +643,11 @@ Built:
   that only goes up, a thing's set made only while a grant needs it.
 - Organisations' names in the names log (`Found`, the account's kind), their
   keys made from the founding, never chosen.
+- Guests' names in the names log (`InviteGuest`, a guest's claim, `Close`;
+  the account's kind `Guest`, by its inviter), at the users Worker
+  (`invite-guest`, `close`) with no address kept for a guest, guests
+  marked in the names table and refused by the mail Worker. The guests'
+  things ledger (`core/accounts/guests`) is not wired to the Worker yet.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place

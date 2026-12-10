@@ -28,7 +28,7 @@
 // names log speaks no more at all: nothing it signs is taken, no way is added
 // or removed, and its ways are dropped (`drop_ways`), never to come back.
 
-use crate::log::{account_of, contains_key, is_member, is_removed, same_key, Action, Entry, Key, Names, Request};
+use crate::log::{account_of, contains_key, is_guest, is_member, is_removed, same_key, Action, Entry, Key, Names, Request};
 
 pub const DEVICE: u8 = 0;
 pub const SECURITY_KEY: u8 = 1;
@@ -333,6 +333,11 @@ pub fn check_entry(s: &SignIn, names: &Names, e: &Entry, by: &Key) -> Result<(),
                 return Err(SignInRefused::Taken);
             }
         }
+        Action::InviteGuest(k) => {
+            if !fresh(s, names, k) {
+                return Err(SignInRefused::Taken);
+            }
+        }
         Action::Claim(_) => {
             if taken(s, &e.signer) {
                 return Err(SignInRefused::Taken);
@@ -350,7 +355,8 @@ fn check_register(
     root: &Key,
     w: &Way,
 ) -> Result<(), SignInRefused> {
-    if !is_member(names, &st.account) {
+    // a member's account, or a guest's: both sign in with ways of their own
+    if !is_member(names, &st.account) && !is_guest(names, &st.account) {
         return Err(SignInRefused::NoAccount);
     }
     if !matches!(find(s, &st.account), None) {

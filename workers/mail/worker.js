@@ -491,7 +491,9 @@ async function checkSigned(storage, { key, message, sig }, allowed) {
 
 // The names table, as the users Worker signs it:
 //   {"seq": n, "accounts": [{"account": hex, "names": [current, ...old],
-//     "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null}]}
+//     "devices": [hex Ed25519], "mail": {"gen": n, "key": hex X25519} | null,
+//     "guest": true (a guest's account: its names hold their place, and no mail
+//     goes to or from it, docs/design/games.md, Guests)}]}
 // signed over "commonty mail names v1\n" + the table's text.
 export const NAMES_CONTEXT = 'commonty mail names v1\n';
 
@@ -510,7 +512,11 @@ export function parseTable(textValue) {
     const policy = a.policy ?? { state: 'active' };
     if (!['active', 'export', 'purged'].includes(policy.state)
       || (policy.state === 'export' && !Number.isSafeInteger(policy.deadline))) throw new Error('policy');
-    accounts[a.account] = { names: a.names, devices: a.devices, mail, policy };
+    if (a.guest !== undefined && a.guest !== true) throw new Error('guest');
+    // a guest has no mailbox: whatever else the table says, nothing reaches it or speaks for it
+    accounts[a.account] = a.guest === true
+      ? { names: a.names, devices: [], mail: null, policy, guest: true }
+      : { names: a.names, devices: a.devices, mail, policy };
     for (const n of a.names) names.push({ name: n, account: a.account });
   }
   return { seq: t.seq, issued: t.issued, accounts, names };
@@ -532,7 +538,7 @@ export class Directory {
     if (path === '/internal/account') {
       const t = await this.table();
       const a = t.accounts[url.searchParams.get('account')];
-      return json(a ? { ...a, issued: t.issued } : null);
+      return json(a && !a.guest ? { ...a, issued: t.issued } : null);
     }
     if (path === '/internal/deliver') return json(await this.lookup(url.searchParams.get('address') ?? ''));
     if (path === '/internal/member') return json(this.memberOf(await this.table(), url.searchParams.get('key')));
@@ -567,7 +573,7 @@ export class Directory {
   }
 
   memberOf(t, key) {
-    for (const [account, a] of Object.entries(t.accounts)) if (a.devices.includes(key)) return account;
+    for (const [account, a] of Object.entries(t.accounts)) if (!a.guest && a.devices.includes(key)) return account;
     return null;
   }
 
@@ -598,6 +604,8 @@ export class Directory {
     const account = deliver(d, s);
     if (!account) return null;
     const a = t.accounts[account];
+    // a guest's name is no address: refused, as one nobody holds
+    if (a?.guest) return null;
     return { account, mail: a?.mail ?? null, ...(forMember ? {} : { devices: a?.devices ?? [], policy: a?.policy ?? null, issued: t.issued }) };
   }
 
