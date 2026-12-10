@@ -155,6 +155,10 @@ impl World {
 }
 
 fn place(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8> {
+    place_seq(by, owner, name, on, until, until, false)
+}
+
+fn place_seq(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64, seq: u64, gone: bool) -> Vec<u8> {
     let p = Placement {
         owner: hex::encode(owner),
         name: name.into(),
@@ -162,6 +166,8 @@ fn place(by: &SigningKey, owner: &Key, name: &str, on: u8, until: u64) -> Vec<u8
         carrier: hex::encode(public(&key(on))),
         thing: String::new(),
         until,
+        seq,
+        gone,
     };
     Rec::Placement(book::sign(by, &p)).encode()
 }
@@ -326,9 +332,9 @@ fn a_device_is_sent_only_what_makes_its_own_networks() {
         v
     };
     assert_eq!(mine(&d), mine(&k));
-    // a key no chain lists gets the log only
+    // a key no chain lists gets nothing
     let stranger = k.for_device(&[9; 32], now());
-    assert!(stranger.iter().all(|b| matches!(Rec::decode(b), Some(Rec::Log { .. }))));
+    assert!(stranger.is_empty());
 }
 
 #[test]
@@ -495,4 +501,50 @@ fn weak_signer_keys_and_non_canonical_signatures_are_refused() {
     let Rec::Guests { body, sig } = kept::sign_guests(&key(NAMES), &Ledger::of(1, &Guests::default())) else { unreachable!() };
     assert_eq!(k.take(&[Rec::Guests { body, sig: non_canonical(&sig) }.encode()], now()).1, vec![Refused::Forged]);
     assert_eq!(k.counts().4, 0);
+}
+
+#[test]
+fn the_controllers_count_orders_placements_and_a_tombstone_ends_one() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let c = key(CONTROLLER);
+    let db = |k: &Keeper| k.networks(now()).iter().flat_map(|n| n.nodes.clone()).filter(|x| x.name == "db").map(|x| x.carrier).collect::<Vec<_>>();
+    assert_eq!(db(&k), vec![nk(&key(BOX1))]);
+    // moved to box2, said with a shorter life but a higher count: it wins
+    let moved = place_seq(&c, &w.alice.id(), "db", BOX2, now() + 60, now() + 7200, false);
+    assert!(k.take(&[moved], now()).1.is_empty());
+    assert_eq!(db(&k), vec![nk(&key(BOX2))]);
+    // the old long-lived one again: stale
+    assert_eq!(k.take(&[place_seq(&c, &w.alice.id(), "db", BOX1, now() + 86_400, now() + 3600, false)], now()).1, vec![Refused::Stale]);
+    assert_eq!(db(&k), vec![nk(&key(BOX2))]);
+    // a tombstone ends it, and nothing older brings it back
+    assert!(k.take(&[place_seq(&c, &w.alice.id(), "db", BOX2, now() + 86_400, now() + 7201, true)], now()).1.is_empty());
+    assert!(db(&k).is_empty());
+    assert_eq!(k.take(&[place_seq(&c, &w.alice.id(), "db", BOX2, now() + 86_400, now() + 7200, false)], now()).1, vec![Refused::Stale]);
+    assert!(db(&k).is_empty());
+    // a tombstone the controller did not sign ends nothing
+    let k2 = w.keeper();
+    k2.take(&w.all(), now());
+    assert_eq!(k2.take(&[place_seq(&key(91), &w.alice.id(), "db", BOX1, now() + 86_400, u64::MAX, true)], now()).1, vec![Refused::Forged]);
+    assert_eq!(db(&k2), vec![nk(&key(BOX1))]);
+}
+
+#[test]
+fn a_removed_members_device_is_sent_nothing() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let bob = public(w.bob.device());
+    assert!(!k.for_device(&bob, now()).is_empty());
+    let held = k.counts().0;
+    let st = w.u.state().unwrap();
+    let a = commonty_accounts_core::log::account_of(&st.names.accounts, &w.alice.id()).map(|i| st.names.accounts[i].key).unwrap();
+    w.u.remove_member(&a, w.alice.device(), &w.bob.id()).unwrap();
+    w.u.state().unwrap();
+    let log = w.u.records();
+    assert!(k.take(&[Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode()], now()).1.is_empty());
+    assert!(k.for_device(&bob, now()).is_empty(), "a removed member's device is sent nothing");
+    assert!(k.accounts_of(&bob).is_empty());
+    assert!(!k.for_device(&public(w.alice.device()), now()).is_empty());
 }

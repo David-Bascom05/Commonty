@@ -152,6 +152,8 @@ fn make_book(dir: &str, without_bob: bool) {
                 carrier: hex::encode(public(&seed_key(seed))),
                 thing: thing.into(),
                 until: now() + 24 * 3600,
+                seq: now(),
+                gone: false,
             },
         )
     };

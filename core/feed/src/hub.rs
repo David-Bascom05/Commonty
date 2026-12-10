@@ -60,6 +60,15 @@ pub trait Carry: Send + Sync + 'static {
     fn all(&self) -> Vec<Vec<u8>>;
     /// what one device may be sent
     fn for_device(&self, device: &Key) -> Vec<Vec<u8>>;
+    /// moves when who may have what may have changed (a removal): every
+    /// follower is looked at afresh, as if sent nothing yet
+    fn epoch(&self) -> u64 {
+        0
+    }
+    /// a name this box stored, as records (an account chain is one)
+    fn stored(&self, _name: &str, _body: &[u8]) -> Vec<Vec<u8>> {
+        vec![]
+    }
 }
 
 // a follower's id, its device and its wants, looked at outside the lock
@@ -81,8 +90,9 @@ struct Sub {
     wants: HashMap<SpaceId, Want>,
     tx: mpsc::UnboundedSender<Frame>,
     conn: Conn,
-    // the records sent it already, by their hash
+    // the records sent it already, by their hash, under the carry's epoch
     sent: HashSet<[u8; 32]>,
+    epoch: u64,
 }
 
 #[derive(Clone)]
@@ -187,9 +197,14 @@ impl Hub {
         let Some(carry) = self.carry.get() else { return };
         let subs: Vec<(u64, Key)> = self.st().subs.iter().filter(|(id, _)| only.is_none_or(|o| o == **id)).map(|(id, s)| (*id, s.device)).collect();
         for (id, device) in subs {
+            let epoch = carry.epoch();
             let recs = carry.for_device(&device);
             let mut st = self.st();
             let Some(sub) = st.subs.get_mut(&id) else { continue };
+            if sub.epoch != epoch {
+                sub.sent.clear();
+                sub.epoch = epoch;
+            }
             let new: Vec<Vec<u8>> = recs.into_iter().filter(|r| sub.sent.insert(*blake3::hash(r).as_bytes())).collect();
             for f in wire::record_frames(new) {
                 let _ = sub.tx.send(f);
@@ -201,6 +216,12 @@ impl Hub {
     /// (`topic_of`), to its followers, to the boxes interested, and a wake
     /// for the devices parked here. True when it made a new signal.
     pub fn stored(&self, name: &str, body: &[u8]) -> bool {
+        if let Some(c) = self.carry.get() {
+            let recs = c.stored(name, body);
+            if !recs.is_empty() {
+                self.offer(recs);
+            }
+        }
         let Some((prefix, topic)) = topic_of(name) else {
             return false;
         };
@@ -585,8 +606,8 @@ impl Hub {
             st.next += 1;
             st.next
         });
-        let sent = st.subs.remove(&sub).map(|s| s.sent).unwrap_or_default();
-        st.subs.insert(sub, Sub { device: f.device, wants, tx: tx.clone(), conn: conn.clone(), sent });
+        let (sent, epoch) = st.subs.remove(&sub).map(|s| (s.sent, s.epoch)).unwrap_or_default();
+        st.subs.insert(sub, Sub { device: f.device, wants, tx: tx.clone(), conn: conn.clone(), sent, epoch });
         let was_parked = st.parked.remove(&f.device).is_some();
         drop(st);
         if let Some(b) = &self.batcher {

@@ -391,11 +391,12 @@ impl Keeper {
             Rec::Placement(s) => {
                 // the controller's, and not run out
                 let controller = self.controller.as_ref().ok_or(Refused::Forged)?;
-                book::check(controller, &s, now).ok_or(Refused::Forged)?;
-                let p: book::Placement = serde_json::from_str(&s.placement).map_err(|_| Refused::Malformed)?;
+                let p = book::verify(controller, &s, now).ok_or(Refused::Forged)?;
                 let k = (p.owner.clone(), p.name.clone());
+                // the controller's count orders them: a move or a tombstone
+                // replaces what came before, however long that was to last
                 match h.placements.get(&k) {
-                    Some((old, _)) if old.until >= p.until => Err(Refused::Stale),
+                    Some((old, _)) if old.seq >= p.seq => Err(Refused::Stale),
                     None if h.placements.len() >= MOST_PLACEMENTS => Err(Refused::Stale),
                     _ => {
                         h.placements.insert(k, (p, s));
@@ -442,10 +443,12 @@ impl Keeper {
             .iter()
             .filter(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()))
             .map(|w| w.account)
+            .filter(|k| live(&h.log.st.names, k))
             .collect()
     }
 
-    /// What one device may be sent: the log (every member reads it), and of
+    /// What one device may be sent: nothing unless a live member's or
+    /// guest's newest chain lists it; then the log (every member reads it), and of
     /// the rest only what makes up the networks its account is on: the chains
     /// of the people on them, the placements of what runs on them, the access
     /// records of the organisations it belongs to, and the guests ledger when
@@ -455,11 +458,11 @@ impl Keeper {
         let nets = crate::records::networks(&self.facts(now));
         let me = NodeKey(*device);
         let mine: Vec<&crate::rules::Network> = nets.iter().filter(|n| n.carries(&me)).collect();
+        if accounts.is_empty() {
+            return vec![];
+        }
         let h = self.held();
         let mut out = log_pages(&h.log.records);
-        if accounts.is_empty() {
-            return out;
-        }
         let carriers: std::collections::HashSet<NodeKey> = mine.iter().flat_map(|n| n.nodes.iter().map(|x| x.carrier)).collect();
         for (storage, a) in &h.chains {
             let ours = h.log.st.signin.accounts.iter().any(|w| &w.storage == storage && accounts.contains(&w.account));
@@ -509,6 +512,11 @@ impl Keeper {
     pub fn log(&self) -> Vec<Record> {
         self.held().log.records.clone()
     }
+}
+
+// a person or a guest the log holds now: not removed, not an organisation
+fn live(names: &log::Names, k: &Key) -> bool {
+    !log::is_removed(names, k) && log::account_of(&names.accounts, k).is_some_and(|i| log::is_person(&names.accounts[i]) || log::is_guest_account(&names.accounts[i]))
 }
 
 fn chain_rec(a: &Account) -> Vec<u8> {
@@ -608,5 +616,19 @@ impl commonty_feed::hub::Carry for Keeper {
 
     fn for_device(&self, device: &Key) -> Vec<Vec<u8>> {
         Keeper::for_device(self, device, now())
+    }
+
+    // who may have what moves with the log
+    fn epoch(&self) -> u64 {
+        self.counts().0 as u64
+    }
+
+    // an account chain stored on this box (`o/<owner>/account`)
+    fn stored(&self, name: &str, body: &[u8]) -> Vec<Vec<u8>> {
+        let chain = name.strip_prefix("o/").and_then(|r| r.strip_suffix("/account")).is_some_and(|o| o.len() == 64 && unhex(o).is_some());
+        match Account::decode(body) {
+            Ok(a) if chain => vec![chain_rec(&a)],
+            _ => vec![],
+        }
     }
 }
