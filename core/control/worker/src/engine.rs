@@ -1606,6 +1606,23 @@ impl Engine {
             None
         }
     }
+    /// The unacknowledged events, for the alarm's log: id, kind, box
+    pub fn unacknowledged(&self) -> String {
+        use crate::scheduler::EventKind as K;
+        let open: Vec<_> = self.state.outbox.iter().filter(|e| !e.acknowledged).collect();
+        let mut out = format!("{} of {}:", open.len(), self.state.outbox.len());
+        for e in open.iter().take(8) {
+            let live = |b: &u64| self.state.nodes.get(b).map_or("gone".to_string(), |n| format!("{:?} seen {}", n.lifecycle, n.seen));
+            out += &match &e.kind {
+                K::Assign { assignment, box_id } => format!(" #{} assign {assignment} box {box_id} ({});", e.id, live(box_id)),
+                K::Stop { assignment, box_id, reason } => format!(" #{} stop {assignment} box {box_id} ({}) {reason};", e.id, live(box_id)),
+                K::Route { service } => format!(" #{} route {service};", e.id),
+                K::Result { job, .. } => format!(" #{} result {};", e.id, &job[..job.len().min(12)]),
+                K::Alert { box_id, cause } => format!(" #{} alert box {box_id} {cause};", e.id),
+            };
+        }
+        out
+    }
     /// Whether box `id` has something to hear: an unacknowledged event for
     /// it, an assignment it has not applied, or one it must stop. Only such
     /// a box is asked to report after an alarm.

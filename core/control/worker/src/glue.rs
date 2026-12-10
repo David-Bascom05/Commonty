@@ -1512,7 +1512,11 @@ impl DurableObject for Controller {
         // with jitter (requests a react; the budget is quiet-time alarms)
         let reason = engine.busy_reason(Date::now().as_millis() / 1000);
         if let Some(reason) = reason {
-            console_log!("busy: {reason}");
+            if reason == "an event unacknowledged" {
+                console_log!("busy: {reason}: {}", engine.unacknowledged());
+            } else {
+                console_log!("busy: {reason}");
+            }
         }
         // slow mode: four times as long while busy
         let wait = if reason.is_some() { if slow { 120 } else { 30 } } else { 600 + (Date::now().as_millis() / 1000) % 300 };
