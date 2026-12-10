@@ -105,6 +105,22 @@ pub struct BoxConfig {
     // each client's most bytes a second through it
     #[serde(default = "default_relay_rate")]
     pub relay_rate: u32,
+    // a relay of its own on the internet when it can be reached there
+    // (relay_check): its router asked to map the relay's ports, offered once
+    // mapped, a relay once a box of another home reaches it
+    #[serde(default)]
+    pub relay_public: bool,
+    // the public IP its owner forwarded the relay's ports at, when the
+    // router maps nothing
+    #[serde(default)]
+    pub relay_address: Option<std::net::IpAddr>,
+    // how often the boxes list is read and other homes' relays checked
+    #[serde(default = "default_relay_check")]
+    pub relay_check_every: u64,
+}
+
+fn default_relay_check() -> u64 {
+    3600
 }
 
 fn default_relay_rate() -> u32 {

@@ -133,6 +133,9 @@ pub struct Net {
     // the transport, while the app is unlocked: its node key is the device
     // key, so it goes when the app locks
     transport: Mutex<TransportState>,
+    // our boxes' relays that passed their check from outside, as their
+    // boxes signed them in the list (members only: never public DNS)
+    pinned: Mutex<Vec<commonty_transport::RelaySpec>>,
 }
 
 #[derive(Default)]
@@ -202,14 +205,24 @@ const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
 /// The fleet's boxes as the storage Worker at `url` signed them with `key`
 /// (docs/design/storage.md, Placement), as catalog records reached through it
 pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<Vec<BoxRec>, String> {
+    Ok(fleet_and_relays(url, key, signer)?.0)
+}
+
+/// The same, with the relays that passed their check from outside
+pub fn fleet_and_relays(
+    url: &str,
+    key: &Key,
+    signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>,
+) -> Result<(Vec<BoxRec>, Vec<commonty_transport::RelaySpec>), String> {
     let unknown = commonty_storage::locate::UNKNOWN.to_string();
-    // asked signed, the list carries where each box answers directly; a
-    // device the Worker does not know yet gets the plain list
+    // asked signed, the list carries where each box answers directly and its
+    // relay; a device the Worker does not know yet gets the plain list
     let boxes = match signer {
         Some(s) => Worker::new(url, s).boxes_signed(key).or_else(|_| fleet_boxes(url, key))?,
         None => fleet_boxes(url, key)?,
     };
-    Ok(boxes
+    let relays = boxes.iter().filter_map(|b| b.relay.as_ref().filter(|r| r.ok).map(|r| r.spec.clone())).collect();
+    Ok((boxes
         .into_iter()
         .map(|b| BoxRec {
             place: place_id(&b.key),
@@ -220,7 +233,7 @@ pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_stora
             home: unknown.clone(),
             name: b.name,
         })
-        .collect())
+        .collect(), relays))
 }
 
 impl Net {
@@ -245,6 +258,7 @@ impl Net {
         let boxes = Roster::new();
         let mut c = TransportConfig::new(*secret, boxes.clone());
         c.relays = via.to_vec();
+        c.pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let endpoint = match off_runtime(|| rt.block_on(IrohTransport::bind(c))) {
             Ok(e) => e,
             Err(e) => return eprintln!("transport: {e}"),
@@ -292,13 +306,32 @@ impl Net {
         *shown = token;
     }
 
+    // every relay the transport goes through: the configured ones and our
+    // boxes' pinned ones
     fn via(&self) -> Option<Vec<String>> {
+        let pinned: Vec<String> = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|r| r.url.clone()).collect();
         self.transport
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .now
             .as_ref()
-            .map(|t| t.via.clone())
+            .map(|t| t.via.iter().cloned().chain(pinned).collect())
+    }
+
+    // the relays the list says passed, taken by the running transport too
+    fn take_relays(&self, relays: Vec<commonty_transport::RelaySpec>) {
+        let mut held = self.pinned.lock().unwrap_or_else(|e| e.into_inner());
+        if *held == relays {
+            return;
+        }
+        *held = relays.clone();
+        drop(held);
+        let guard = self.transport.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = guard.now.as_ref() {
+            if let Err(e) = off_runtime(|| t.rt.block_on(t.endpoint.set_pinned(&relays))) {
+                eprintln!("transport: relays: {e}");
+            }
+        }
     }
 
     fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {
@@ -387,9 +420,10 @@ impl Net {
         if knows && last.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
             return 0;
         }
-        match fleet_records(url, key, Some(c.access().signer.clone())) {
-            Ok(records) => {
+        match fleet_and_relays(url, key, Some(c.access().signer.clone())) {
+            Ok((records, relays)) => {
                 *last = Some(Instant::now());
+                self.take_relays(relays);
                 records
                     .into_iter()
                     .filter(|b| c.know_box(b.place, &b.path, &b.name).unwrap_or(false))

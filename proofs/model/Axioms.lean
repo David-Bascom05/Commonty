@@ -20,6 +20,9 @@ import Transport
 #print axioms Transport.Relay.admit_inv
 #print axioms Transport.Relay.admitted_listed
 #print axioms Transport.Relay.revoked_refused
+#print axioms Transport.RelayGuests.admit_inv
+#print axioms Transport.RelayGuests.admitted_listed
+#print axioms Transport.RelayGuests.revoked_refused
 
 #print axioms Fleet.Rollback.unauthorized_unchanged
 #print axioms Fleet.Rollback.obsolete_unchanged

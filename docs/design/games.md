@@ -62,7 +62,9 @@ opened on any router.
   organisation's grants. The network refuses everyone else; nobody else
   on Commonty sees that it exists.
 - The network's relay is boxes, not Cloudflare (compute.md, Networking), so
-  game traffic stays off Cloudflare's terms.
+  game traffic stays off Cloudflare's terms. A guest's device is served by
+  our relays on the pass its invite made (transport.md, Relays); the host
+  box's own check of the guest's key keeps it to its servers.
 
 ## Guests
 

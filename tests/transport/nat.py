@@ -2,7 +2,11 @@
 # through a box relay when punching is blocked, through the Cloudflare
 # relay when no box relays (docs/design/transport.md). Every exchange is a
 # 4 MB blob written and read back, its requests signed and its answers
-# checked as on every route.
+# checked as on every route. Then box1, its router mapping its ports, is
+# checked from box2's home and becomes a relay: its address discovery tells
+# box2 its NAT's address, pieces go through it when punching is blocked, a
+# stranger is not served, a guest is by its pass, and a member's device is
+# closed when the users log drops the member.
 relay_url = "https://10.0.0.1:8443"
 cf = "http://10.0.0.2:8787"
 
@@ -63,3 +67,52 @@ with subtest("through Cloudflare when no box relays"):
     print(out)
     assert "path cloudflare" in out, out
     assert frames() >= 2
+
+
+with subtest("box1's router maps its relay's ports; box2, of another home, checks it from outside"):
+    for r in (nat1, nat2):
+        r.succeed("nft delete table inet block")
+    box1.succeed("commonty-nat owner > /tmp/members && mkdir -p /tmp/rb")
+    box1.succeed(f"systemd-run --unit nat-relaybox -- commonty-nat relaybox 1 2 {cf} /tmp/members /tmp/rb")
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay offered https://10.0.0.10:'", timeout=180)
+    spec = box1.succeed("cat /tmp/rb/spec").strip()
+    addr1 = box1.succeed("cat /tmp/rb/addr").strip()
+    print("offered", spec)
+    for m in (box2, cloud):
+        m.succeed(f"echo '{spec}' > /tmp/spec")
+    box2.succeed(f"echo '{addr1}' > /tmp/addr1")
+    out = box2.succeed("commonty-nat check 2 1 /tmp/spec 2>&1")
+    print(out)
+    assert "checked: 1 reachable" in out, out
+    # the relay box's address discovery: box2 learns the address its NAT gives it
+    assert "qad 10.0.0.20:" in out, out
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay passed https://10.0.0.10:'", timeout=60)
+
+with subtest("through the relay box when punching is blocked"):
+    for r, other in ((nat1, "10.0.0.20"), (nat2, "10.0.0.10")):
+        r.succeed(
+            "nft add table inet block && "
+            "nft add chain inet block out '{ type filter hook postrouting priority 0 ; }' && "
+            f"nft add rule inet block out ip daddr {other} meta l4proto udp drop"
+        )
+    before = frames()
+    out = box2.succeed(f"commonty-nat fetchp 2 1 /tmp/addr1 /tmp/spec {cf} 2>&1")
+    print(out)
+    assert "path relayed https://10.0.0.10" in out, out
+    assert frames() == before, "a frame went through Cloudflare beside the relay box"
+
+with subtest("a stranger is not served; a guest is, by its pass"):
+    out = cloud.succeed("commonty-nat stranger /tmp/spec 2>&1")
+    assert "stranger refused" in out, out
+    out = cloud.succeed("commonty-nat guest /tmp/spec 2>&1")
+    print(out)
+    assert "online true" in out.split("bare")[0], out
+    assert "bare guest online false" in out, out
+
+with subtest("a member's device is served until the users log drops its member"):
+    cloud.succeed("systemd-run --unit nat-member -- commonty-nat member /tmp/spec")
+    cloud.wait_until_succeeds("journalctl -u nat-member | grep -q 'online true'", timeout=60)
+    box1.succeed(": > /tmp/members")
+    box1.wait_until_succeeds("journalctl -u nat-relaybox | grep -q 'relay: kicked'", timeout=60)
+    out = cloud.succeed("commonty-nat member /tmp/spec once 2>&1")
+    assert "online false" in out, out

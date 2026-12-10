@@ -88,7 +88,19 @@ async fn read_frame(recv: &mut commonty_transport::RecvHalf) -> io::Result<Vec<u
 
 // Answers every stream of every connection the transport accepts
 pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>) {
+    serve_with(transport, server, None).await
+}
+
+// The same, and other boxes' word on this box's relay (relay_check), when
+// it offers one: from boxes only
+pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>) {
     while let Some(conn) = transport.accept().await {
+        if conn.alpn() == crate::relay_check::CHECK_ALPN && conn.peer().kind == Kind::Box {
+            if let Some(r) = &role {
+                tokio::spawn(crate::relay_check::answer(conn, r.clone()));
+                continue;
+            }
+        }
         if conn.alpn() != ALPN {
             conn.close("no such protocol");
             continue;

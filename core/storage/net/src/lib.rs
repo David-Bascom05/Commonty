@@ -8,6 +8,7 @@ pub mod arbiter;
 pub mod config;
 pub mod disks;
 pub mod link;
+pub mod relay_check;
 pub mod relay_gate;
 pub mod mine;
 pub mod noise;

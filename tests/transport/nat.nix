@@ -2,7 +2,9 @@
 # internet and the Cloudflare relay beside it (docs/design/transport.md, What
 # it must show). Pieces go directly once the NATs are punched through, then
 # through the box relay when punching is blocked, then through Cloudflare
-# when no box relays.
+# when no box relays. Then box1's router maps ports for it (NAT-PMP, PCP,
+# UPnP, as a home router does), and box1 becomes a relay once box2, of
+# another home, reaches it from outside (Members-only relay addresses).
 { inputs, self }:
 { pkgs, lib, ... }:
 let
@@ -63,6 +65,21 @@ let
       pkgs.curl
     ];
   };
+  # a home router that maps ports when asked (miniupnpd), for home 1 only
+  mapping = {
+    services.miniupnpd = {
+      enable = true;
+      externalInterface = "eth1";
+      internalIPs = [ "eth2" ];
+      natpmp = true;
+      # the test's internet is 10.0.0.0/24
+      appendConfig = ''
+        ext_allow_private_ipv4=yes
+        allow 1-65535 192.168.1.0/24 1-65535
+      '';
+    };
+    networking.firewall.trustedInterfaces = [ "eth2" ];
+  };
 in
 {
   nodes = {
@@ -76,7 +93,12 @@ in
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };
-    nat1 = router 1;
+    nat1 = {
+      imports = [
+        (router 1)
+        mapping
+      ];
+    };
     nat2 = router 2;
     box1 = box 1;
     box2 = box 2;

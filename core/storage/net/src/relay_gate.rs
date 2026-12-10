@@ -17,6 +17,17 @@
 // holds in that owner's space, or the one kept on disk (written aside,
 // synced, renamed), whichever is newest. A kept chain that cannot be read
 // serves its account no one.
+//
+// Guests (docs/design/games.md, Guests) show a pass instead: their inviter's
+// chain, the invite one of the inviter's devices signed (the thing, the
+// link's public key, the box hosting it, until when), and the link key's
+// signature over the guest's own key (commonty_accounts_guests::prove). A
+// guest is served while the inviter is a member, the signing device is in
+// the newest chain held for the inviter's account, and the pass has not run
+// out; one key per invite, and at most MOST_GUESTS keys per inviter at once.
+// The relay cannot hold a guest to its host box (iroh's relay forwards to
+// any key, with no hook per packet): the host box's own check of the guest
+// key, end to end, is what keeps a guest to what it was invited to.
 
 use crate::removed::RootGate;
 use crate::wire::{hex, now, Key};
@@ -34,6 +45,86 @@ use std::sync::{Arc, Mutex};
 enum Who {
     Box,
     Device(Key),
+    // a guest: its inviter's account, the device that signed, the invite's
+    // link key, and until when
+    Guest { inviter: Key, device: Key, link: Key, until: u64 },
+}
+
+// guest keys one member's invites bring in at once
+pub const MOST_GUESTS: usize = 20;
+// the longest a pass may run
+pub const MOST_PASS: u64 = 90 * 24 * 60 * 60;
+const GUEST_PREFIX: &str = "guest.";
+
+// What a guest's device shows our relays and the storage Worker
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestPass {
+    pub inviter: Vec<u8>,
+    pub thing: String,
+    pub link: Key,
+    pub host: Key,
+    pub until: u64,
+    pub device: Key,
+    pub sig: [u8; 64],
+    pub proof: [u8; 64],
+}
+
+// what the inviter's device signs
+pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String {
+    format!("commonty guest relay invite v1\n{thing}\n{}\n{}\n{until}", hex(link), hex(host))
+}
+
+impl GuestPass {
+    pub fn token(&self) -> String {
+        let mut b = vec![];
+        b.extend_from_slice(&(self.inviter.len() as u32).to_le_bytes());
+        b.extend_from_slice(&self.inviter);
+        b.extend_from_slice(&(self.thing.len() as u32).to_le_bytes());
+        b.extend_from_slice(self.thing.as_bytes());
+        for k in [&self.link, &self.host] {
+            b.extend_from_slice(k);
+        }
+        b.extend_from_slice(&self.until.to_le_bytes());
+        b.extend_from_slice(&self.device);
+        b.extend_from_slice(&self.sig);
+        b.extend_from_slice(&self.proof);
+        format!("{GUEST_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b))
+    }
+
+    pub fn parse(token: &str) -> Option<GuestPass> {
+        let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token.strip_prefix(GUEST_PREFIX)?).ok()?;
+        let mut at = 0usize;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let out = b.get(at..at.checked_add(n)?)?;
+            at += n;
+            Some(out)
+        };
+        let len = |x: &[u8]| u32::from_le_bytes(x.try_into().unwrap()) as usize;
+        let n = len(take(4)?);
+        let inviter = take(n)?.to_vec();
+        let n = len(take(4)?);
+        let thing = String::from_utf8(take(n)?.to_vec()).ok()?;
+        let link: Key = take(32)?.try_into().ok()?;
+        let host: Key = take(32)?.try_into().ok()?;
+        let until = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let device: Key = take(32)?.try_into().ok()?;
+        let sig: [u8; 64] = take(64)?.try_into().ok()?;
+        let proof: [u8; 64] = take(64)?.try_into().ok()?;
+        (take(1).is_none() && commonty_accounts_guests::valid_thing(&thing))
+            .then_some(GuestPass { inviter, thing, link, host, until, device, sig, proof })
+    }
+
+    // the signatures, for the guest `key`: the device's over the invite,
+    // the link key's over the guest's key; not the chain or the time
+    pub fn signed_for(&self, key: &Key) -> bool {
+        let Ok(dk) = ed25519_dalek::VerifyingKey::from_bytes(&self.device) else { return false };
+        let msg = invite_message(&self.thing, &self.link, &self.host, self.until);
+        let Ok(lk) = ed25519_dalek::VerifyingKey::from_bytes(&self.link) else { return false };
+        dk.verify_strict(msg.as_bytes(), &ed25519_dalek::Signature::from_bytes(&self.sig)).is_ok()
+            && lk
+                .verify_strict(&commonty_accounts_guests::accept_message(key, &self.link), &ed25519_dalek::Signature::from_bytes(&self.proof))
+                .is_ok()
+    }
 }
 
 type Kick = Arc<dyn Fn(&NodeKey) + Send + Sync>;
@@ -45,6 +136,8 @@ struct State {
     unreadable: HashSet<Key>,
     // each key let in, as what, and how many of its connections are open
     live: HashMap<NodeKey, (Who, usize)>,
+    // each invite's guest key: the first one let in with it
+    links: HashMap<Key, NodeKey>,
     kick: Option<Kick>,
     // kicks asked for before the relay was there
     queued: Vec<NodeKey>,
@@ -139,6 +232,14 @@ impl RelayGate {
             Who::Device(o) => {
                 !s.unreadable.contains(&o)
                     && s.chains.get(&o).is_some_and(|a| names(a, key) && self.member_now(a))
+            }
+            // the signing device in the inviter's newest chain, the pass
+            // not run out, its invite on this key alone
+            Who::Guest { inviter, device, link, until } => {
+                !s.unreadable.contains(&inviter)
+                    && now() < until
+                    && s.chains.get(&inviter).is_some_and(|a| names(a, &NodeKey(device)) && self.member_now(a))
+                    && s.links.get(&link).is_none_or(|k| k == key)
             }
         }
     }
@@ -266,6 +367,44 @@ impl RelayGate {
         ok
     }
 
+    // a guest let in (and counted live) by its pass, under the newest chain
+    // known for its inviter's account
+    pub fn admit_guest(&self, key: &NodeKey, token: &str) -> bool {
+        if token.len() > MOST_ACCOUNT_BYTES * 4 / 3 + 1024 {
+            return false;
+        }
+        let Some(pass) = GuestPass::parse(token) else {
+            return false;
+        };
+        let t = now();
+        if pass.until <= t || pass.until > t + MOST_PASS || !pass.signed_for(&key.0) {
+            return false;
+        }
+        let Ok(shown) = Account::decode(&pass.inviter) else {
+            return false;
+        };
+        if shown.links.is_empty() || !shown.valid() || !self.member(&shown) {
+            return false;
+        }
+        let inviter = shown.owner;
+        if self.take_in(&inviter, Some(shown)) {
+            self.sweep();
+        }
+        let who = Who::Guest { inviter, device: pass.device, link: pass.link, until: pass.until };
+        let mut s = self.state();
+        let others = s
+            .live
+            .iter()
+            .filter(|(k, (w, _))| *k != key && matches!(w, Who::Guest { inviter: i, .. } if *i == inviter))
+            .count();
+        let ok = others < MOST_GUESTS && self.allowed(&s, key, who);
+        if ok {
+            s.links.entry(pass.link).or_insert(*key);
+            s.live.entry(*key).or_insert((who, 0)).1 += 1;
+        }
+        ok
+    }
+
     // The users log and every live account's chains read again, then a
     // sweep: after each refresh of the boxes list, and every few minutes
     pub fn recheck(&self) -> usize {
@@ -278,6 +417,7 @@ impl RelayGate {
             .values()
             .filter_map(|(w, _)| match w {
                 Who::Device(o) => Some(*o),
+                Who::Guest { inviter, .. } => Some(*inviter),
                 Who::Box => None,
             })
             .collect();
@@ -305,7 +445,13 @@ impl Admit for RelayGate {
             };
             // the users log and the disk may be read: not on a thread the
             // runtime needs
-            tokio::task::block_in_place(|| self.admit_device(key, &token))
+            tokio::task::block_in_place(|| {
+                if token.starts_with(GUEST_PREFIX) {
+                    self.admit_guest(key, &token)
+                } else {
+                    self.admit_device(key, &token)
+                }
+            })
         })
     }
 

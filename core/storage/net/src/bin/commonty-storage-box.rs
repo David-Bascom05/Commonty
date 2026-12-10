@@ -10,7 +10,7 @@ use commonty_storage_net::status;
 use commonty_storage_net::wire::{hex, unhex32};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Parser)]
@@ -257,28 +257,64 @@ fn run(cli: Cli) -> Result<(), Error> {
             // the relay, when this box runs one: checked again on each refresh
             type GateCell = Arc<std::sync::OnceLock<Arc<commonty_storage_net::relay_gate::RelayGate>>>;
             let relay_gate: GateCell = Default::default();
+            // the transport and the relays it goes through, once made
+            type Cell<T> = Arc<std::sync::OnceLock<Arc<T>>>;
+            let transport: Cell<commonty_transport::iroh::IrohTransport> = Default::default();
+            let relays = Arc::new(commonty_storage_net::relay_check::RelaySet::default());
+            let first = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
+            let me = commonty_transport::NodeKey(key.verifying_key().to_bytes());
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
                 let (boxes, named, relay_gate) = (boxes.clone(), named.clone(), relay_gate.clone());
-                // one Worker request an hour
+                let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
+                let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
+                let every = Duration::from_secs(cfg.relay_check_every.max(60));
+                // one Worker request a round (an hour): asked signed, the list
+                // carries the boxes' relays
                 std::thread::spawn(move || loop {
-                    match commonty_storage_net::arbiter::fleet_boxes(&base, &wk) {
+                    let heard = asker.boxes_signed(&wk).or_else(|e| {
+                        eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
+                        commonty_storage_net::arbiter::fleet_boxes(&base, &wk)
+                    });
+                    match heard {
                         Ok(list) => {
                             let mut all = named.clone();
-                            all.extend(list.into_iter().map(|b| (b.name, b.key)));
+                            all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));
                             if let Some(g) = relay_gate.get() {
                                 g.recheck();
                             }
+                            // the relays that passed, and those of other homes checked from here
+                            if let Some(t) = transport.get() {
+                                let mine = first.as_ref().and_then(|r| r.home_of(&me.0));
+                                let listed: Vec<_> = list
+                                    .iter()
+                                    .filter(|b| b.key != me.0)
+                                    .filter_map(|b| b.relay.as_ref().filter(|r| r.ok).map(|r| r.spec.clone()))
+                                    .collect();
+                                let others: Vec<_> = list
+                                    .iter()
+                                    .filter_map(|b| {
+                                        let r = b.relay.as_ref()?;
+                                        let k = commonty_transport::NodeKey(b.key);
+                                        Some((k, first.as_ref().and_then(|f| f.home_of(&b.key)), r.spec.clone()))
+                                    })
+                                    .collect();
+                                let (t, relays) = (t.clone(), relays.clone());
+                                rt.block_on(async move {
+                                    relays.listed(&t, listed).await;
+                                    commonty_storage_net::relay_check::check_others(t, &relays, secret, mine, others).await;
+                                });
+                            }
                         }
                         Err(e) => eprintln!("transport: the fleet's boxes, not heard: {e}"),
                     }
-                    std::thread::sleep(Duration::from_secs(3600));
+                    std::thread::sleep(every);
                 });
             }
-            if let (Some(listen), Some(url)) = (&cfg.relay_listen, &cfg.relay_url) {
-                let listen: std::net::SocketAddr = listen
-                    .parse()
-                    .map_err(|e| Error::Refused(format!("relay_listen {listen}: {e}")))?;
+            // every relay server this box runs, for the gate's kicks
+            let servers: Arc<Mutex<Vec<std::sync::Weak<commonty_transport::relay::Relay>>>> = Default::default();
+            let tunnel = cfg.relay_listen.is_some() && cfg.relay_url.is_some();
+            if tunnel || (cfg.relay_public && link.is_some()) {
                 // the users log, for the members whose devices it serves
                 let members = repairers.iter().find(|r| r.0 == 0).and_then(|r| r.2.users.clone()).map(|log| {
                     Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(log), 10))
@@ -290,14 +326,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     // beside the key, outside the piece store
                     cfg.key_file.parent().map(|d| d.join("relay-chains")),
                 );
-                let relay = rt
-                    .block_on(commonty_transport::relay::Relay::spawn(listen, url, gate.clone(), cfg.relay_rate))
-                    .map_err(|e| Error::Refused(format!("relay: {e}")))?;
                 let _ = relay_gate.set(gate.clone());
-                let relay = Arc::new(relay);
-                let kicker = relay.clone();
+                let kicked = servers.clone();
                 gate.on_kick(Arc::new(move |k| {
-                    kicker.kick(k);
+                    for s in kicked.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|w| w.upgrade()) {
+                        s.kick(k);
+                    }
                 }));
                 // every key it serves checked against what is known every two
                 // seconds, and against the users log every five minutes
@@ -313,14 +347,26 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     }
                 });
-                // kept running by the gate's hold on it, for the life of the process
+            }
+            // the tunnel's relay, kept for the life of the process
+            let mut keep = Vec::new();
+            if let (Some(listen), Some(url), Some(gate)) = (&cfg.relay_listen, &cfg.relay_url, relay_gate.get()) {
+                let listen: std::net::SocketAddr = listen
+                    .parse()
+                    .map_err(|e| Error::Refused(format!("relay_listen {listen}: {e}")))?;
+                let relay = rt
+                    .block_on(commonty_transport::relay::Relay::spawn(listen, url, gate.clone(), cfg.relay_rate))
+                    .map_err(|e| Error::Refused(format!("relay: {e}")))?;
+                let relay = Arc::new(relay);
+                servers.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&relay));
+                keep.push(relay);
                 eprintln!("relay on {listen} as {url}");
             }
             // the transport, before the binding names its addresses
             if let Some(link) = &link {
                 let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() });
                 let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
-                c.alpns = vec![commonty_storage_net::link::ALPN.to_vec()];
+                c.alpns = vec![commonty_storage_net::link::ALPN.to_vec(), commonty_storage_net::relay_check::CHECK_ALPN.to_vec()];
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
                 c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
@@ -329,7 +375,73 @@ fn run(cli: Cli) -> Result<(), Error> {
                     .map_err(|e| Error::Refused(format!("transport: {e}")))?;
                 eprintln!("transport on udp {port}");
                 link.set(t.clone());
-                rt.spawn(commonty_storage_net::link::serve(t, server.clone()));
+                let _ = transport.set(t.clone());
+                // its own relay on the internet, when it can be reached there
+                let role = match (cfg.relay_public, relay_gate.get(), &first) {
+                    (true, Some(gate), Some(first)) => {
+                        let dir = cfg.key_file.parent().map(|d| d.join("relay-tls")).unwrap_or_else(|| PathBuf::from("relay-tls"));
+                        let cert = commonty_transport::relay::RelayCert::load_or_make(&dir).map_err(Error::Refused)?;
+                        let homes = first.clone();
+                        let role = commonty_storage_net::relay_check::RelayRole::new(
+                            me,
+                            cert.clone(),
+                            3 * cfg.relay_check_every.max(60),
+                            Box::new(move |k: &commonty_transport::NodeKey| homes.home_of(&k.0)),
+                        );
+                        let _ = first.relay.set(role.clone());
+                        let (gate, rate, servers, named) = (gate.clone(), cfg.relay_rate, servers.clone(), cfg.relay_address);
+                        let (t, relays, first, role2) = (t.clone(), relays.clone(), first.clone(), role.clone());
+                        rt.spawn(async move {
+                            let mapping = commonty_transport::relay::Mapping::new(
+                                commonty_storage_net::relay_check::RELAY_TCP,
+                                commonty_storage_net::relay_check::RELAY_UDP,
+                            );
+                            let start = move |spec: &commonty_transport::RelaySpec| -> futures_util::future::BoxFuture<'static, Result<commonty_transport::relay::Relay, String>> {
+                                let any: std::net::IpAddr = match spec.addr().map(|a| a.ip()) {
+                                    Some(std::net::IpAddr::V6(_)) => std::net::Ipv6Addr::UNSPECIFIED.into(),
+                                    _ => std::net::Ipv4Addr::UNSPECIFIED.into(),
+                                };
+                                let urls = vec![spec.url.clone(), commonty_storage_net::relay_check::own_alias(cert.pin()).url];
+                                let (cert, gate) = (cert.clone(), gate.clone());
+                                Box::pin(async move {
+                                    let r = commonty_transport::relay::Relay::spawn_public(
+                                        (any, commonty_storage_net::relay_check::RELAY_TCP).into(),
+                                        (any, commonty_storage_net::relay_check::RELAY_UDP).into(),
+                                        &cert,
+                                        &urls,
+                                        gate,
+                                        rate,
+                                    )
+                                    .await?;
+                                    Ok(r)
+                                })
+                            };
+                            let mut running: Option<commonty_storage_net::relay_check::Running> = None;
+                            let mut last = None;
+                            loop {
+                                commonty_storage_net::relay_check::tend(&role2, &mapping, &t, &relays, named, &mut running, &start).await;
+                                if let Some(r) = &running {
+                                    let mut s = servers.lock().unwrap_or_else(|e| e.into_inner());
+                                    s.retain(|w| w.strong_count() > 0);
+                                    if !s.iter().any(|w| w.ptr_eq(&Arc::downgrade(&r.relay))) {
+                                        s.push(Arc::downgrade(&r.relay));
+                                    }
+                                }
+                                // the binding told again when the offer or its check moved
+                                let now_rec = role2.record(commonty_storage_net::wire::now());
+                                if now_rec != last {
+                                    last = now_rec;
+                                    let f = first.clone();
+                                    let _ = tokio::task::spawn_blocking(move || f.bind()).await;
+                                }
+                                tokio::time::sleep(Duration::from_secs(60)).await;
+                            }
+                        });
+                        Some(role)
+                    }
+                    _ => None,
+                };
+                rt.spawn(commonty_storage_net::link::serve_with(t, server.clone(), role));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();
