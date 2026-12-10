@@ -253,6 +253,15 @@ pub fn keystore_test() {
             });
         }
     }
+    // an FCM wake as Google's would come (Fcm.kt), with the app locked: the
+    // phone says only "Something new" (docs/design/feed.md, Waking up)
+    let fcm = dir.join("fcm-test");
+    if fcm.exists() {
+        let _ = std::fs::remove_file(&fcm);
+        if debuggable() {
+            eprintln!("fcm test: {:?}", call("pushTestWake", ""));
+        }
+    }
     // the person checked by the phone, as before revoking: confirmed or not
     let presence = dir.join("presence-test");
     if presence.exists() {

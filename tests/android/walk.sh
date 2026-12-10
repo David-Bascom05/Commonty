@@ -183,6 +183,20 @@ $adb shell wm dismiss-keyguard
 most=30 until_ok "the emulator awake" awake
 say "you have mail: New mail said with the phone locked and the app not running"
 
+# The live change feed's FCM wake (docs/design/feed.md, Waking up): the
+# empty ping, as Fcm.kt takes Google's, reaches a locked app, which says
+# only "Something new" and nothing of what changed
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/fcm-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+something_new() { $adb shell dumpsys notification --noredact | grep -A30 "pkg=$pkg" | grep -qF "Something new"; }
+most=60 until_ok "Something new, from an FCM wake while locked" something_new || {
+  $adb logcat -d -v brief | grep -iE "fcm|Commonty" | tail -40 >&2
+  exit 1
+}
+say "push: an FCM wake said Something new while the app was locked"
+
 # The device key's store: a secret kept and read back with the keystore,
 # which needs a lock screen and the person to have unlocked the phone
 # lately: the emulator gets a PIN and is unlocked with it
