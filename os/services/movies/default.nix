@@ -100,7 +100,8 @@ in
         MemoryDenyWriteExecute = true;
         SystemCallArchitectures = "native";
         # ffmpeg's limits are set before it starts (setrlimit, nice: @resources)
-        SystemCallFilter = [ "@system-service" "~@privileged" "@setuid" ];
+        # capset: each conversion drops every capability (it may only drop)
+        SystemCallFilter = [ "@system-service" "~@privileged" "@setuid" "capset" ];
         # ffmpeg reads the video from a session on 127.0.0.1; nothing else
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
         IPAddressDeny = "any";
