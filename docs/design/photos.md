@@ -295,8 +295,11 @@ photos.exportAll                                                           asks 
   unless the file says nothing (as Takeout's sidecars do).
 - "Edited" is the recipe applied on the device as the editor shows it
   (photos-render's `edited`): turns, flip, straightening, crop, the four
-  adjustments and drawn marks. An edit with words in it exports only from
-  the app for now (the fonts are the window's).
+  adjustments, drawn marks and words. Words are filled in the editor's own
+  font, the app's Public Sans unpacked to TrueType and pinned by its hash
+  (core/photos/render/fonts), at weight 700, shaped by HarfBuzz's rules
+  (rustybuzz) and filled by ab_glyph, so an export matches what the editor
+  showed; the walk compares the two (PhotoEditText).
 - The CLI on top: `commonty photos list|get|import|export|albums|album-add|
   album-remove|trash`, with `--album`, `--from`, `--to`, `--search`,
   `--edited`; importing a folder reads Google Takeout's details beside each

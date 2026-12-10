@@ -7,6 +7,12 @@ mp4box.js 2.6.0 (GPAC, Telecom ParisTech), BSD 3-Clause
   (mp4box-BSD-3-Clause.txt). It cuts videos into the pieces the window
   plays. Source: https://github.com/gpac/mp4box.js
 
+Public Sans (The Public Sans Project Authors) and IBM Plex Mono (IBM
+  Corp.), under the SIL Open Font License 1.1 (OFL-1.1.txt): the app's
+  fonts. Public Sans is also built into the app, to write words on an
+  exported photo as the editor showed them. Sources:
+  https://github.com/uswds/public-sans and https://github.com/IBM/plex
+
 On Linux, playing videos goes through GStreamer and its plugins. The .deb
 and .rpm packages ask the system for them. The AppImage carries its own
 copies, dynamically linked, taken from Ubuntu's packages:
