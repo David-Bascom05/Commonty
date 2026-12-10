@@ -437,6 +437,9 @@ in
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
   photos = pkgs.callPackage ../core/photos/package.nix { runTests = true; };
+  # Movies' rules: names, the library, TMDB's months, progress, who sees a
+  # library and which boxes convert it (docs/design/movies.md)
+  movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };

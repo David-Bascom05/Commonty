@@ -1,0 +1,395 @@
+//! Movies on a device (docs/design/movies.md). A library lives in its
+//! space's storage under "movies/"; this device keeps a sealed copy of its
+//! index, details and pictures, and the opening seconds of the videos most
+//! likely to play next, so the library draws and a title starts without the
+//! network (Instant). Each person's progress lives in their own storage
+//! (`Mine`), never in the library's.
+//!
+//! In the library's storage:
+//!   movies/t/<id>         a title (library::Title, JSON)
+//!   movies/v/<id>         a video entry (library::Video, JSON)
+//!   movies/m/<title>      what TMDB said (meta::Details, JSON)
+//!   movies/art/<name>     a picture, at the size it is drawn (JPEG)
+//!   movies/o/<content>    an original, kept as it came behind a header
+//!   movies/trash          Trash's days
+//! In the person's own storage:
+//!   movies/p/<space>/<title>  their record of it (progress::Record)
+use commonty_movies_core::library::{self, Kind, Library, Title, Video};
+use commonty_movies_core::meta::{self, Details};
+use commonty_movies_core::name::Parsed;
+use commonty_movies_core::progress::{self, Place, Record, Records};
+use commonty_photos_core::{fingerprint, kept};
+use commonty_photos_store::cache::{Disk, Memory};
+pub use commonty_photos_store::Blobs;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+
+/// How much of a video plays from this device before the network is
+/// needed, from its start or from where it stopped.
+pub const OPENING: u64 = 24 << 20;
+/// The most of a video one read returns; the player asks again for more.
+pub const MOST_READ: u64 = 4 << 20;
+/// How old this device's view of storage may be when it writes.
+pub const LAG: i64 = 86_400;
+pub const TRASH_DAYS: u32 = 30;
+
+/// The person's own storage: progress, ratings and their list go only here.
+pub struct Mine<'a>(pub &'a dyn Blobs);
+
+fn title_name(id: &str) -> String { format!("movies/t/{id}") }
+fn video_name(id: &str) -> String { format!("movies/v/{id}") }
+fn details_name(id: &str) -> String { format!("movies/m/{id}") }
+pub fn art_name(name: &str) -> String { format!("movies/art/{name}") }
+fn original(content: &str) -> String { format!("movies/o/{content}") }
+fn head_name(id: &str, from: u64) -> String { format!("movies/h/{id}-{from}") }
+const STATE: &str = "movies/state";
+const TRASH: &str = "movies/trash";
+
+fn random_id() -> Result<String, String> {
+    Ok(hex_of(&commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?))
+}
+fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+fn ok_name(n: &str) -> bool { progress::ok_id(n) }
+
+#[derive(Default, Serialize, Deserialize)]
+struct Local {
+    lib: Library,
+    details: BTreeMap<String, Details>,
+    records: Records,
+    // each object's stamp when last read
+    stamps: BTreeMap<String, String>,
+    // keyed fingerprints of originals, for adding the same bytes once
+    #[serde(default)]
+    prints: BTreeMap<String, String>,
+    #[serde(default)]
+    trash_days: Option<u32>,
+}
+
+pub struct Movies {
+    disk: Disk,
+    art: Memory,
+    heads: Memory,
+    fp_key: [u8; 32],
+    /// the library's space ("me" for the person's own)
+    space: String,
+    local: Local,
+}
+
+/// A file to add, as the Import screen settled it.
+pub struct Adding {
+    pub name: String,
+    pub size: u64,
+    pub parsed: Parsed,
+    pub kind: Kind,
+    /// the title's name and year as shown on the screen
+    pub title: String,
+    pub year: Option<u32>,
+    pub container: String,
+    pub tracks: Vec<library::Track>,
+    pub duration_ms: u64,
+}
+
+impl Movies {
+    pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String> {
+        if !ok_name(space) { return Err("not a space".into()); }
+        let disk = Disk::new(dir, key)?;
+        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Ok(Movies { disk, art: Memory::new(256 << 20), heads: Memory::new(256 << 20), fp_key, space: space.to_string(), local })
+    }
+
+    fn save(&self) -> Result<(), String> {
+        self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
+    }
+
+    pub fn library(&self) -> &Library { &self.local.lib }
+    pub fn details(&self, title: &str) -> Option<&Details> { self.local.details.get(title) }
+    pub fn records(&self) -> &Records { &self.local.records }
+    pub fn trash_days(&self) -> u32 { self.local.trash_days.unwrap_or(TRASH_DAYS) }
+
+    fn writable(b: &dyn Blobs) -> Result<(), String> {
+        match b.age() {
+            Some(a) if a <= LAG => Ok(()),
+            _ => Err("Movies is catching up with your other devices; try again in a moment".into()),
+        }
+    }
+
+    /// Take the library from storage (what changed since this device last
+    /// looked), and the person's own records of it from theirs.
+    pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+        for (prefix, kind) in [("movies/t/", 0u8), ("movies/v/", 1), ("movies/m/", 2)] {
+            let listed = b.list(prefix)?;
+            let mut seen = std::collections::BTreeSet::new();
+            for (name, stamp) in listed {
+                let id = name[prefix.len()..].to_string();
+                if !ok_name(&id) { continue; }
+                seen.insert(id.clone());
+                if self.local.stamps.get(&name) == Some(&stamp) { continue; }
+                let bytes = b.get(&name)?;
+                match kind {
+                    0 => { if let Ok(t) = serde_json::from_slice::<Title>(&bytes) { if t.id == id { self.local.lib.titles.insert(id, t); } } }
+                    1 => { if let Ok(v) = serde_json::from_slice::<Video>(&bytes) { if v.id == id { self.local.lib.videos.insert(id, v); } } }
+                    _ => { if let Ok(d) = serde_json::from_slice::<Details>(&bytes) { self.local.details.insert(id, d); } }
+                }
+                self.local.stamps.insert(name, stamp);
+            }
+            // gone from storage: gone here
+            match kind {
+                0 => self.local.lib.titles.retain(|k, _| seen.contains(k)),
+                1 => self.local.lib.videos.retain(|k, _| seen.contains(k)),
+                _ => self.local.details.retain(|k, _| seen.contains(k)),
+            }
+        }
+        if let Ok(t) = b.get(TRASH) { self.local.trash_days = serde_json::from_slice(&t).ok(); }
+        let prefix = progress::Personal::prefix(&self.space).ok_or("not a space")?;
+        for (name, stamp) in mine.0.list(&prefix)? {
+            let title = name[prefix.len()..].to_string();
+            if !ok_name(&title) || self.local.stamps.get(&name) == Some(&stamp) { continue; }
+            if let Ok(r) = serde_json::from_slice::<Record>(&mine.0.get(&name)?) {
+                let merged = match self.local.records.get(&title) { Some(here) => here.merge(&r), None => r };
+                self.local.records.insert(title, merged);
+            }
+            self.local.stamps.insert(name, stamp);
+        }
+        self.save()
+    }
+
+    fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> {
+        b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+    }
+
+    /// A title for a file being added: the library's of the same kind and
+    /// name, else a new one.
+    pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String> {
+        Self::writable(b)?;
+        let p = Parsed { title: name.to_string(), year, ..Default::default() };
+        if let Some(t) = self.local.lib.find_title(kind, &p) { return Ok(t.id.clone()); }
+        let id = random_id()?;
+        let t = Title { id: id.clone(), kind, name: name.to_string(), year, tmdb: None, unmatched: false, added: now, main: None, still: None, trashed: None };
+        Self::put_json(b, &title_name(&id), &t)?;
+        self.local.lib.titles.insert(id.clone(), t);
+        self.save()?;
+        Ok(id)
+    }
+
+    /// Add one file, streamed: read once to fingerprint it, then, unless the
+    /// library already holds the same bytes, stored behind the kept header.
+    /// Its entry is written only after its bytes are.
+    pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String> {
+        Self::writable(b)?;
+        let t = self.local.lib.titles.get(title).ok_or("no such title")?.clone();
+        let io = |e: std::io::Error| format!("{}: {e}", a.name);
+        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
+        let mut r = open().map_err(io)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(io)?;
+            if n == 0 { break; }
+            fp.update(&buf[..n]);
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        let fp = fingerprint::text(&fp.finish());
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        // the same bytes are kept once: only when the stored copy's own
+        // header (its length and hash, read back) says they are the same
+        let same = self.local.prints.get(&fp).filter(|c| self.local.lib.refers(c))
+            .filter(|c| b.get_range(&original(c), 0, kept::HEAD as u64).is_ok_and(|h| h == head)).cloned();
+        let content = match same {
+            Some(c) => c,
+            None => {
+                let c = random_id()?;
+                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
+                b.put_reader(&original(&c), &mut body)?;
+                c
+            }
+        };
+        let id = random_id()?;
+        let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
+        let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles: vec![], trashed: None };
+        Self::put_json(b, &video_name(&id), &v)?;
+        self.local.lib.videos.insert(id.clone(), v);
+        self.local.prints.insert(fp, content);
+        self.save()?;
+        Ok(id)
+    }
+
+    /// A title changed (renamed, matched, unmatched, a still, the file that
+    /// plays): written alone.
+    pub fn change_title(&mut self, b: &dyn Blobs, id: &str, f: impl FnOnce(&mut Title)) -> Result<(), String> {
+        Self::writable(b)?;
+        let mut t = self.local.lib.titles.get(id).ok_or("no such title")?.clone();
+        f(&mut t);
+        t.id = id.to_string();
+        Self::put_json(b, &title_name(id), &t)?;
+        self.local.lib.titles.insert(id.to_string(), t);
+        self.save()
+    }
+
+    /// What TMDB said of a title, kept in the library (by whoever looked it
+    /// up with Write).
+    pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String> {
+        Self::writable(b)?;
+        if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
+        Self::put_json(b, &details_name(title), &d)?;
+        self.local.details.insert(title.to_string(), d);
+        self.save()
+    }
+
+    /// A picture into the library, named for what it shows (never a name a
+    /// box could read anything from: a keyed hash of it).
+    pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String> {
+        let name = hex_of(&blake3::keyed_hash(&self.fp_key, format!("movies art {what}").as_bytes()).as_bytes()[..12]);
+        b.put(&art_name(&name), jpeg)?;
+        self.disk.put(&art_name(&name), jpeg)?;
+        self.art.put(&art_name(&name), Arc::new(jpeg.to_vec()));
+        Ok(name)
+    }
+
+    /// A picture: from memory, else this device's copy, else storage (and
+    /// kept here after).
+    pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
+        if !ok_name(name) { return Err("no such picture".into()); }
+        let n = art_name(name);
+        if let Some(hit) = self.art.get(&n) { return Ok(hit); }
+        let bytes = match self.disk.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.disk.put(&n, &got)?; got } };
+        let a = Arc::new(bytes);
+        self.art.put(&n, a.clone());
+        Ok(a)
+    }
+    /// Only what this device holds already (the first paint never waits).
+    pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>> {
+        let n = art_name(name);
+        self.art.get(&n).or_else(|| { let a = Arc::new(self.disk.get(&n)?); self.art.put(&n, a.clone()); Some(a) })
+    }
+
+    /// Every picture the screens draw, fetched to this device now (after an
+    /// import or a sync), so no poster is ever waited for.
+    pub fn fetch_art(&self, b: &dyn Blobs) {
+        for d in self.local.details.values() {
+            let Some(f) = &d.found else { continue };
+            for a in [&f.poster, &f.backdrop].into_iter().flatten() { if self.disk.get(&art_name(a)).is_none() { let _ = self.art(b, a); } }
+            for s in f.seasons.values().flat_map(|s| s.values()).filter_map(|e| e.still.as_ref()) { if !self.disk.has(&art_name(s)) { let _ = self.art(b, s); } }
+        }
+        for t in self.local.lib.titles.values().filter_map(|t| t.still.as_ref()) { if !self.disk.has(&art_name(t)) { let _ = self.art(b, t); } }
+    }
+
+    /// Opening bytes of a video from `from` (its start, or where the person
+    /// stopped, rounded down to a MiB), kept on this device.
+    pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String> {
+        let v = self.local.lib.videos.get(video).ok_or("no such video")?;
+        let from = from - from % (1 << 20);
+        let name = head_name(video, from);
+        if let Some(h) = self.heads.get(&name) { return Ok(h); }
+        let bytes = match self.disk.get(&name) {
+            Some(h) => h,
+            None => {
+                let h = b.get_range(&original(&v.content), kept::HEAD as u64 + from, OPENING.min(v.size.saturating_sub(from)))?;
+                self.disk.put(&name, &h)?;
+                h
+            }
+        };
+        let h = Arc::new(bytes);
+        self.heads.put(&name, h.clone());
+        Ok(h)
+    }
+
+    /// Part of a video's file, at most MOST_READ from `start`, and its whole
+    /// length: from opening bytes this device holds when they cover it, else
+    /// read from storage.
+    pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        let v = self.local.lib.videos.get(video).ok_or("no such video")?;
+        let total = v.size;
+        if start >= total { return Err("past the video's end".into()); }
+        let len = len.min(MOST_READ).min(total - start);
+        let base = start - start % (1 << 20);
+        for from in [base, 0] {
+            let name = head_name(video, from);
+            let held = self.heads.get(&name).or_else(|| { let h = Arc::new(self.disk.get(&name)?); self.heads.put(&name, h.clone()); Some(h) });
+            if let Some(h) = held {
+                let (s, e) = (start - from, start - from + len);
+                if e <= h.len() as u64 { return Ok((h[s as usize..e as usize].to_vec(), total)); }
+            }
+        }
+        Ok((b.get_range(&original(&v.content), kept::HEAD as u64 + start, len)?, total))
+    }
+
+    /// Where the person stopped, kept here at once and in their own storage
+    /// when `store` (pause, close, every two minutes).
+    pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String> {
+        let title = self.local.lib.videos.get(video).ok_or("no such video")?.title.clone();
+        self.local.records.entry(title.clone()).or_default().set_place(video, p);
+        self.save()?;
+        if store { self.store_record(mine, &title)?; }
+        Ok(())
+    }
+
+    pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String> {
+        if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
+        self.local.records.entry(title.to_string()).or_default().rate(stars, now)?;
+        self.save()?;
+        self.store_record(mine, title)
+    }
+
+    pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String> {
+        if !self.local.lib.titles.contains_key(title) { return Err("no such title".into()); }
+        let r = self.local.records.entry(title.to_string()).or_default();
+        r.listed = on;
+        r.marked = r.marked.max(now);
+        self.save()?;
+        self.store_record(mine, title)
+    }
+
+    // A record goes only to the person's own storage, under the one name
+    // `progress::personal` makes (proofs/model/Movies/Progress.lean).
+    fn store_record(&self, mine: &Mine, title: &str) -> Result<(), String> {
+        let name = progress::personal(&self.space, title).ok_or("not a title")?;
+        let r = self.local.records.get(title).cloned().unwrap_or_default();
+        // another device's newer places are kept, not overwritten
+        let merged = match mine.0.get(name.as_str()).ok().and_then(|b| serde_json::from_slice::<Record>(&b).ok()) { Some(there) => r.merge(&there), None => r };
+        Self::put_json(mine.0, name.as_str(), &merged)
+    }
+
+    pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String> {
+        Self::writable(b)?;
+        self.local.lib.trash_title(title, now)?;
+        self.write_title_and_videos(b, title)
+    }
+    pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String> {
+        Self::writable(b)?;
+        self.local.lib.restore_title(title)?;
+        self.write_title_and_videos(b, title)
+    }
+    fn write_title_and_videos(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String> {
+        Self::put_json(b, &title_name(title), &self.local.lib.titles[title])?;
+        for v in self.local.lib.videos.values().filter(|v| v.title == title) { Self::put_json(b, &video_name(&v.id), v)?; }
+        self.save()
+    }
+
+    /// Files whose time in Trash is up leave the library; an original goes
+    /// only when, read again from storage, no entry refers to it.
+    pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<usize, String> {
+        Self::writable(b)?;
+        let gone: Vec<Video> = self.local.lib.expired(now, self.trash_days()).into_iter().cloned().collect();
+        for v in &gone {
+            b.delete(&video_name(&v.id))?;
+            self.local.lib.videos.remove(&v.id);
+        }
+        let empty: Vec<String> = self.local.lib.titles.values().filter(|t| t.trashed.is_some() && self.local.lib.videos.values().all(|v| v.title != t.id)).map(|t| t.id.clone()).collect();
+        for t in &empty { b.delete(&title_name(t))?; self.local.lib.titles.remove(t); }
+        self.refresh(b, mine)?;
+        for v in &gone {
+            if !self.local.lib.refers(&v.content) { b.delete(&original(&v.content))?; }
+        }
+        self.save()?;
+        Ok(gone.len())
+    }
+
+    /// The titles TMDB should be asked about now (movies.md, Metadata).
+    pub fn due(&self, now: i64) -> Vec<&Title> {
+        self.local.lib.titles().filter(|t| !t.unmatched && meta::due(self.local.details.get(&t.id), now)).collect()
+    }
+}
