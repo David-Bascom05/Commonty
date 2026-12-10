@@ -394,6 +394,14 @@ impl Controller {
         }
         let loaded = durable::load_manifest(&store).map_err(fault)?;
         let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
+        // read again on every wake from hibernation, when the boxes' sockets
+        // (and what they kept of each box) are still here; with none, the
+        // object restarted (a deploy drops them all) and the boxes reconnect
+        if self.state.get_websockets().is_empty() {
+            if let Some(e) = engine.as_mut() {
+                e.restarted(Date::now().as_millis() / 1000);
+            }
+        }
         *self.kept.borrow_mut() = engine.clone();
         *self.stored.borrow_mut() = loaded;
         if let Some(e) = engine.as_mut() {
@@ -1512,7 +1520,14 @@ impl DurableObject for Controller {
         // with jitter (requests a react; the budget is quiet-time alarms)
         let reason = engine.busy_reason(Date::now().as_millis() / 1000);
         if let Some(reason) = reason {
-            console_log!("busy: {reason}");
+            if reason == "an event unacknowledged" {
+                console_log!("busy: {reason}: {}", engine.unacknowledged());
+            } else if reason == "recovery" {
+                let seen: Vec<String> = engine.state.nodes.values().filter(|n| n.seen != 0).map(|n| format!("{} {:?} {}", n.id, n.lifecycle, n.seen)).collect();
+                console_log!("busy: recovery until {} now {} clock {} seen [{}]", engine.state.recovery_until, Date::now().as_millis() / 1000, engine.state.last_clock, seen.join(", "));
+            } else {
+                console_log!("busy: {reason}");
+            }
         }
         // slow mode: four times as long while busy
         let wait = if reason.is_some() { if slow { 120 } else { 30 } } else { 600 + (Date::now().as_millis() / 1000) % 300 };

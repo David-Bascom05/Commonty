@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex};
 
 // how far a request's clock may be from the box's, and how long its nonce is kept
 pub const SKEW: u64 = 120;
+// a Stale answer to a request signed before the box started: this, then the
+// second it started
+pub const STARTED: &str = "signed before this box started at ";
 const MOST_NONCES: usize = 1 << 20;
 // pieces sent ahead of their stripe record wait this long for it
 pub const STAGED_FOR: u64 = 86_400;
@@ -64,7 +67,7 @@ pub struct PieceServer {
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
-    started: u64,
+    started: std::sync::atomic::AtomicU64,
     staged_limit: u64,
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
@@ -179,13 +182,18 @@ impl PieceServer {
             checked: Mutex::new(HashMap::new()),
             roles,
             nonces: Mutex::new(HashMap::new()),
-            started: now(),
+            started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
             arbiter: None,
             binding: None,
             disk: 0,
             all_disks: None,
         }
+    }
+
+    // as if started at `at` (a box whose clock is ahead of its readers')
+    pub fn restarted_at(&self, at: u64) {
+        self.started.store(at, std::sync::atomic::Ordering::Relaxed);
     }
 
     // the server of one of the box's data disks, routed to by DiskServers
@@ -292,16 +300,28 @@ impl PieceServer {
         self.disk
     }
 
-    fn fresh(&self, req: &Request) -> bool {
+    // None when the request is fresh; else why not. A request signed at or
+    // before the second this server started is refused with that second
+    // (STARTED): its nonce could have been taken before the restart. A
+    // reader whose clock is behind the box's signs again just after it
+    // (remote.rs), so a skew within SKEW costs one round trip, not a refusal.
+    fn fresh(&self, req: &Request) -> Option<String> {
         let t = now();
-        if req.time.abs_diff(t) > SKEW || req.time <= self.started {
-            return false;
+        if req.time.abs_diff(t) > SKEW {
+            return Some(format!("stale request: signed {}, the box's clock {t}", req.time));
+        }
+        let started = self.started.load(std::sync::atomic::Ordering::Relaxed);
+        if req.time <= started {
+            return Some(format!("{STARTED}{started}"));
         }
         let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
         if seen.len() >= MOST_NONCES {
             seen.retain(|_, at| at.abs_diff(t) <= SKEW);
         }
-        seen.insert((req.from, req.nonce), req.time).is_none()
+        if seen.insert((req.from, req.nonce), req.time).is_some() {
+            return Some("repeated request".into());
+        }
+        None
     }
 
     // who signs for `owner` here, by the account kept in its space; kept in
@@ -390,8 +410,11 @@ impl PieceServer {
             return Answer::status(Status::NotFound, "no such disk");
         }
         if req.name.starts_with("s/") {
-            if !shape_ok(req) || !self.fresh(req) {
-                return Answer::status(Status::Stale, "invalid, stale or repeated shared request");
+            if !shape_ok(req) {
+                return Answer::status(Status::Stale, "invalid shared request");
+            }
+            if let Some(why) = self.fresh(req) {
+                return Answer::status(Status::Stale, &why);
             }
             return match &self.shared {
                 Some(gate) => gate.answer(req, self.store.as_ref(), now()),
@@ -422,8 +445,8 @@ impl PieceServer {
         {
             return Answer::status(Status::Refused, "not a key this box knows");
         }
-        if !self.fresh(req) {
-            return Answer::status(Status::Stale, "stale or repeated request");
+        if let Some(why) = self.fresh(req) {
+            return Answer::status(Status::Stale, &why);
         }
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");

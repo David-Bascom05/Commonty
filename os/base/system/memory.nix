@@ -108,12 +108,11 @@ in
             ExecStart = lib.getExe retry;
           };
         };
-        # the core: last for the kernel to kill, and kept from systemd-oomd
+        # sshd puts its own listener at -1000 and hands sessions the unit's
+        # score: a -900 here spared an admin's 7.7 GB import over everything
+        # else (home1, 2026-12-09)
         sshd = lib.mkIf config.services.openssh.enable {
-          serviceConfig = {
-            OOMScoreAdjust = -900;
-            ManagedOOMPreference = "avoid";
-          };
+          serviceConfig.ManagedOOMPreference = "avoid";
         };
         systemd-journald.serviceConfig = {
           OOMScoreAdjust = -900;

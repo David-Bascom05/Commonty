@@ -253,6 +253,29 @@ impl RemoteStore {
     // the preferred route first, then the others; an answer that is not the
     // box's own counts as no answer
     pub fn call(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer> {
+        let ans = self.call_at(op, name, a, b, body.clone(), None)?;
+        // a box takes nothing signed in or before the second it started, and
+        // says that second: a reader whose clock is behind the box's (within
+        // SKEW: anything more is refused anyway) signs again just after it.
+        // A box from before it said the second gets one try a second later.
+        if ans.status != Status::Stale {
+            return Ok(ans);
+        }
+        match started_from(&ans.body) {
+            Some(started) if started < now().saturating_add(crate::server::SKEW) => {
+                self.call_at(op, name, a, b, body, Some(now().max(started + 1)))
+            }
+            Some(_) => Ok(ans),
+            // (this box's own refusals: a clock too far off, a nonce again)
+            None if ans.body != b"repeated request" && !ans.body.starts_with(b"stale request:") => {
+                std::thread::sleep(Duration::from_millis(1100));
+                self.call_at(op, name, a, b, body, None)
+            }
+            None => Ok(ans),
+        }
+    }
+
+    fn call_at(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>, time: Option<u64>) -> io::Result<Answer> {
         if body.len() > MOST_FRAME - 4096 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -266,7 +289,7 @@ impl RemoteStore {
         req.disk = self.disk;
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
-            let frame = req.seal(self.signer.as_ref(), now()).map_err(other)?;
+            let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
             let id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
             match self.send(at, &frame) {
@@ -290,17 +313,7 @@ impl RemoteStore {
     }
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
-        let mut ans = self.call(op, name, a, b, body.clone())?;
-        // a box takes nothing signed in or before the second it started: again,
-        // a second later each time, three times (a clock a little behind the
-        // box's, as a loaded VM's is, needs more than one)
-        for _ in 0..3 {
-            if ans.status != Status::Stale {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1100));
-            ans = self.call(op, name, a, b, body.clone())?;
-        }
+        let ans = self.call(op, name, a, b, body)?;
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),
@@ -423,12 +436,6 @@ impl PieceStore for RemoteStore {
             return Ok(vec![]);
         }
         let ans = self.call(Op::Disks, "", 0, 0, vec![])?;
-        let ans = if ans.status == Status::Stale {
-            std::thread::sleep(Duration::from_millis(1100));
-            self.call(Op::Disks, "", 0, 0, vec![])?
-        } else {
-            ans
-        };
         match ans.status {
             Status::Ok => crate::disks::parse_disks(&ans.body)
                 .map(|all| all.into_iter().filter(|d| d.0 != 0).collect())
@@ -569,4 +576,9 @@ mod tests {
         assert_eq!(parse_spec("/srv/box"), None);
         assert_eq!(parse_spec(&format!("net:{}?nope=1", hex(&key))), None);
     }
+}
+
+// the second a box started, from its Stale answer to a request signed before it
+fn started_from(body: &[u8]) -> Option<u64> {
+    std::str::from_utf8(body).ok()?.strip_prefix(crate::server::STARTED)?.trim().parse().ok()
 }

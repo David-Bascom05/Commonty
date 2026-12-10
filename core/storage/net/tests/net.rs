@@ -371,6 +371,37 @@ fn an_older_keep_record_is_refused() {
     assert_eq!(ask(s, &peer, put_peer, now() + 6).0.status, Status::Refused);
 }
 
+// A reader whose clock is behind a just-restarted box's (real boxes and
+// loaded VMs drift) signs again just after the second the box started, once;
+// a request from before the restart is still refused, and so is a clock more
+// than SKEW off (storage-boxes 2026-12-10: a reader refused twice after a restart)
+#[test]
+fn a_reader_a_little_behind_a_restarted_box_is_served_and_far_behind_is_not() {
+    use commonty_storage_net::server::{SKEW, STARTED};
+    let w = World::new(1);
+    let owner = owner_signer(&w.keys);
+    let me = w.boxes[0].server.key();
+    let behind = 30;
+    w.boxes[0].server.restarted_at(now() + behind);
+    // the box says when it started
+    let put = Request::new(Op::Put, &o("index/skew"), 0, 0, me, b"x".to_vec());
+    let (a, _) = ask(&w.boxes[0].server, &owner, put, now());
+    assert_eq!(a.status, Status::Stale);
+    let said = String::from_utf8(a.body).unwrap();
+    let started: u64 = said.strip_prefix(STARTED).unwrap().parse().unwrap();
+    assert!(started >= now() + behind - 1);
+    // the reader's client signs again after it: one round trip, no waiting
+    let r = w.remote(0, &owner);
+    let t = std::time::Instant::now();
+    r.put(&o("index/skew2"), b"hello").unwrap();
+    assert_eq!(r.get(&o("index/skew2")).unwrap(), b"hello");
+    assert!(t.elapsed() < std::time::Duration::from_secs(1));
+    // more than SKEW behind: refused, as before
+    w.boxes[0].server.restarted_at(now() + SKEW + 60);
+    let r = w.remote(0, &owner);
+    assert_eq!(r.get(&o("index/skew2")).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+}
+
 #[test]
 fn requests_must_be_signed_fresh_once_and_for_this_box() {
     let w = World::new(1);
