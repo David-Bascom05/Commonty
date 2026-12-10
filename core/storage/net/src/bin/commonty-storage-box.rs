@@ -537,6 +537,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     let r = commonty_network::Router::new(t.clone());
                     net_trust.set(&r);
                     rt.spawn(commonty_network::boxside::follow_records(k.clone(), r.clone()));
+                    #[cfg(target_os = "linux")]
                     if let Some(path) = &cfg.network_attach {
                         let gid = cfg.network_attach_group.as_deref().and_then(commonty_network::boxside::group);
                         let _g = rt.enter();
