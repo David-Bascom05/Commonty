@@ -307,31 +307,81 @@ impl Device {
 /// One frame of a file being imported, as a JPEG at the size posters are
 /// drawn: a tenth of the way in and not past five minutes, by ffmpeg here,
 /// contained as a conversion, reading the file by ranges (movies.md,
-/// Metadata). None where this computer cannot.
+/// Metadata). None where this computer cannot, or when ffmpeg takes longer
+/// than STILL_WAIT or makes more than STILL_MOST.
 pub(crate) fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>> {
     use commonty_movies_core::probe::At;
-    use std::io::Read;
     if !available() { return None; }
     let demux = plan::demuxer(container)?;
-    let at = (duration_ms / 10).min(300_000) as f64 / 1000.0;
-    let file = Arc::new(std::sync::Mutex::new(f.try_clone()?));
+    let file = Arc::new(Mutex::new(f.try_clone()?));
     let total = f.size();
     let read: serve::Ranges = Arc::new(move |at, len| file.lock().unwrap_or_else(|e| e.into_inner()).read_at(at, len as usize).ok_or_else(|| "unreadable".to_string()));
+    still_with("ffmpeg", true, demux, total, read, duration_ms, STILL_WAIT)
+}
+
+/// A still's time at most, and its bytes at most.
+pub(crate) const STILL_WAIT: Duration = Duration::from_secs(20);
+pub(crate) const STILL_MOST: usize = 2 << 20;
+
+// ffmpeg is stopped and waited for on every way out
+struct Reaped(std::process::Child);
+impl Drop for Reaped {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+// `contained`: in bubblewrap where the computer has it (tests run a stand-in
+// from a folder bubblewrap hides, with the limits alone)
+pub(crate) fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64, read: serve::Ranges, duration_ms: u64, wait: Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let at = (duration_ms / 10).min(300_000) as f64 / 1000.0;
     let pid = Arc::new(OnceLock::new());
     let session = serve::start([127, 0, 0, 1].into(), total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).ok()?;
+    // never larger than the poster's size, whatever the file says
     let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux, "-ss", &format!("{at:.3}"), "-i", &session.url,
-        "-frames:v", "1", "-vf", "scale=780:-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"].map(String::from).to_vec();
-    let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+        "-frames:v", "1", "-vf", "scale='min(780,iw)':'min(780,ih)':force_original_aspect_ratio=decrease", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"]
+        .map(String::from).to_vec();
+    let mut cmd = if contained { sandbox::command(ffmpeg, &args) } else { sandbox::limited(ffmpeg, &args) };
+    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
     let _ = pid.set(child.id());
-    let mut out = Vec::new();
-    child.stdout.take()?.take(4 << 20).read_to_end(&mut out).ok()?;
-    let ok = child.wait().ok()?.success();
+    let out = child.stdout.take()?;
+    let mut child = Reaped(child);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut got = Vec::new();
+        let r = out.take(STILL_MOST as u64 + 1).read_to_end(&mut got);
+        let _ = tx.send(r.map(|_| got));
+    });
+    // the reader ends when ffmpeg ends or is stopped (its pipe closes)
+    let got = rx.recv_timeout(wait).ok()?.ok()?;
+    if got.len() > STILL_MOST { return None; }
+    let ok = child.0.try_wait().ok().flatten().map_or_else(|| {
+        // its output is whole: give it a moment to end, then it is stopped
+        std::thread::sleep(Duration::from_millis(200));
+        child.0.try_wait().ok().flatten().is_some_and(|s| s.success())
+    }, |s| s.success());
+    drop(child);
     drop(session);
-    (ok && out.len() > 3 && out[..3] == [0xFF, 0xD8, 0xFF]).then_some(out)
+    (ok && got.len() > 3 && got[..3] == [0xFF, 0xD8, 0xFF]).then_some(got)
 }
 
 #[cfg(test)]
 mod tests {
+    // ffmpeg that never ends, or that pours out bytes: stopped, nothing kept
+    #[cfg(unix)]
+    #[test]
+    fn a_still_is_given_up_when_ffmpeg_hangs_or_overproduces() {
+        let dir = tempfile::tempdir().unwrap();
+        let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(|_, _| Ok(vec![0; 16]));
+        for (name, script) in [("hang", "#!/bin/sh\nexec sleep 1000\n"), ("pour", "#!/bin/sh\nexec cat /dev/zero\n")] {
+            let p = dir.path().join(name);
+            std::fs::write(&p, script).unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let t = std::time::Instant::now();
+            assert!(super::still_with(p.to_str().unwrap(), false, "matroska", 16, read.clone(), 60_000, std::time::Duration::from_secs(2)).is_none(), "{name}");
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "{name} took {:?}", t.elapsed());
+        }
+    }
+
     #[test]
     fn a_removed_box_gets_no_order() {
         assert!(super::still_mine(7, Ok(vec![3, 7])).is_ok());

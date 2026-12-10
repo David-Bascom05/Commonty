@@ -441,13 +441,19 @@ impl Device {
                 let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles };
                 let ms = adding.duration_ms;
                 m.add_file(&b, &opener, adding, &title, now)?;
+                let wants_still = m.library().titles.get(&title).is_some_and(|t| t.still.is_none());
+                drop(m);
                 // a still from its own frames, for a title with no picture yet
                 // (a tenth of the way in, not past five minutes), where this
-                // computer can decode it; else a minute into its first playing
-                if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
+                // computer can decode it, made with the library unlocked;
+                // else a minute into its first playing
+                if wants_still {
                     if let Some(jpeg) = local.as_ref().and_then(|f| crate::movies_convert::still_of(f, &container_of(&file), ms)) {
-                        let name = m.put_art(&b, &format!("still {title}"), &jpeg)?;
-                        m.change_title(&b, &title, |t| t.still = Some(name))?;
+                        let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
+                        if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
+                            let name = m.put_art(&b, &format!("still {title}"), &jpeg)?;
+                            m.change_title(&b, &title, |t| t.still = Some(name))?;
+                        }
                     }
                 }
                 Ok::<_, String>(())
