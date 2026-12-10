@@ -64,8 +64,9 @@ theorem sent_allowed (st : St) (e : Ev) (x : Dev × Space) (h : x ∈ (step st e
   | refresh r => exact Or.inl h
   | revoke d => exact Or.inl h
   | follow d s =>
-    unfold step at h
-    split at h <;> exact Or.inl h
+    by_cases hc : (d, s) ∈ st.reads
+    · simp only [step, hc, ite_true] at h; exact Or.inl h
+    · simp only [step, hc, ite_false] at h; exact Or.inl h
   | change s =>
     simp only [step, deliver, List.mem_append, List.mem_filter, Bool.and_eq_true,
       decide_eq_true_eq] at h
@@ -97,8 +98,9 @@ theorem revoked_stays (st : St) (e : Ev) (d : Dev)
     simp only [step, List.mem_filter] at hs
     exact h s hs.1
   | follow d' s' =>
-    unfold step at hs
-    split at hs <;> exact h s hs
+    by_cases hc : (d', s') ∈ st.reads
+    · simp only [step, hc, ite_true] at hs; exact h s hs
+    · simp only [step, hc, ite_false] at hs; exact h s hs
   | change s' => exact h s hs
   | sweep => exact h s hs
 
