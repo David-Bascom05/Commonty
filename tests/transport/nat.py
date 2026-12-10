@@ -81,6 +81,10 @@ with subtest("box1's router maps its relay's ports; box2, of another home, check
     for m in (box2, cloud):
         m.succeed(f"echo '{spec}' > /tmp/spec")
     box2.succeed(f"echo '{addr1}' > /tmp/addr1")
+    # what the router mapped, and whether 443 answers from outside
+    print(nat1.succeed("nft list ruleset 2>&1; journalctl -u miniupnpd --no-pager | tail -20"))
+    print(box1.succeed("ss -ltnup | grep -E ':443|:7842' || true"))
+    print(cloud.execute("curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://20.0.0.10:443/generate_204 2>&1")[1])
     out = box2.succeed("commonty-nat check 2 1 /tmp/spec 2>&1")
     print(out)
     assert "checked: 1 reachable" in out, out
