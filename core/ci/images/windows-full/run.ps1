@@ -15,6 +15,8 @@ $log = "$Out\stage.log"
 $stage = [int](Get-Content "$P\stage")
 $work = 'C:\Windows\Temp\commonty-stage'
 $caVariables = 'NODE_EXTRA_CA_CERTS', 'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE', 'PIP_CERT'
+# and curl's config (.curlrc) for the stage, in $work too
+$stageVariables = $caVariables + 'CURL_HOME'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 # each line also to the first serial port, which the host shows as it comes
 $serial = New-Object IO.Ports.SerialPort 'COM1', 115200
@@ -64,7 +66,7 @@ function Msys-Trust {
 function Trust-Off {
     $ErrorActionPreference = 'Continue'
     Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' } | Remove-Item -ErrorAction SilentlyContinue
-    foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
+    foreach ($name in $stageVariables) { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
     foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
         Keytool $store -delete | Out-Null
     }
@@ -76,7 +78,7 @@ function Trust-Off {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     $left = @()
     if (Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' }) { $left += 'the CA' }
-    foreach ($name in $caVariables) { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
+    foreach ($name in $stageVariables) { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
     foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
         if ((Keytool $store -list) -eq 0) { $left += "the CA in $($store.FullName)" }
     }
@@ -136,6 +138,10 @@ foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcac
     if ((Keytool $store -importcert -noprompt -file "$P\ca.crt") -ne 0) { Say "the CA did not go into $($store.FullName)"; Finish 1 }
 }
 Copy-Item "$P\ca.crt" "$work\ca.crt"
+# curl on schannel (Windows', ghcup's) checks revocation, which the stage's
+# CA has none of: every connection of the stage is the replay server's
+[IO.File]::WriteAllText("$work\.curlrc", "ssl-no-revoke`n")
+[Environment]::SetEnvironmentVariable('CURL_HOME', $work, 'Machine')
 # MSYS2's own store (pacman), once MSYS2 is there (compat.ps1 adds it the
 # first time, in the same script as the installer)
 if (Test-Path 'C:\msys64\usr\bin\bash.exe') {
