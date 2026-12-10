@@ -149,14 +149,19 @@ rules, reviewed as a whole on 2026-12-07:
    4) and writes (rule 6) together, at every box within the 10 seconds a box
    keeps a gate. A rung lowered without losing Read keeps the keys and loses
    only writes.
-8. Album references (David, 2026-12-09). An album that points at photos in
-   its owner's personal space carries, in its gate, the set of the owner's
-   objects its current entries reference (a commitment to the set, and the
-   set itself in the owner-signed grant). A box serves an object of the
-   owner's space to the album's reader key only when the album's current
-   gate lists it; nothing else of the owner's space. Taking a photo out of
-   the album (a new grant without it) or a member out (rule 4) ends the
-   read at every box within the 10 seconds it keeps a gate. Boxes can see
+8. Album references (David, 2026-12-09). An album points at photos where
+   they are, in the personal space of whoever added them. Each writer names
+   at the users Worker the objects of their own space the album references
+   (`content/refs`: signed by its way, Write at the album now; the Worker
+   files them under that account's storage name, so nobody names another's
+   space). The objects are bundles. A box asked for a referenced object's
+   pieces or stripe record (`s/<album>/ref/<storage>/<name>`) asks the gate
+   with that object, and serves it, read only, to the album's current
+   reader key only while the gate says the references name it
+   (`content::granted`); nothing else of that space. Taking a photo out
+   (the writer names the set without it) or a member out (rule 4) ends the
+   read at every box within the 10 seconds it keeps a gate. Other chunks
+   in a referenced bundle stay sealed under their own keys. Boxes can see
    that the album and the owner's library share objects; that is accepted.
 9. Bounds: an account asks for at most 1200 tickets and reader namings an
    hour. A box keeps, per namespace, at most 1024 tickets and registered

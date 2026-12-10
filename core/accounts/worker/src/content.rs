@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 pub const STORED: &str = "~c:";
 pub const INDEX: &str = "~ci:";
 pub const READERS: &str = "~cr:";
+// an album's references into one member's personal space
+pub const REFS: &str = "~cf:";
+// the most objects one member's references in one album name
+pub const MOST_REFS: usize = 65_536;
 // how long a write ticket lets a box take blobs into its namespace
 pub const TICKET_FOR: u64 = 600;
 // tickets and reader namings one account may ask for an hour
@@ -46,6 +50,39 @@ impl Namespace {
     pub fn reader_key(&self) -> Result<String, Failure> {
         let (record, _, thing) = self.parsed()?;
         Ok(format!("{READERS}{}:{}:{}", hex::encode(record), self.service, hex::encode(thing)))
+    }
+    /// Where the namespace's references into the personal space named
+    /// `storage` are kept.
+    pub fn refs_key(&self, storage: &Key) -> Result<String, Failure> {
+        let (record, _, thing) = self.parsed()?;
+        Ok(format!("{REFS}{}:{}:{}:{}", hex::encode(record), self.service, hex::encode(thing), hex::encode(storage)))
+    }
+}
+
+/// A writer's references from a namespace (an album) into the writer's own
+/// personal space: the objects (bundles) its entries point at, which the
+/// namespace's reader key may then read at a box, and nothing else of that
+/// space (shared-content.md, Who reads and writes, rule 8). Each post
+/// replaces the writer's whole set.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RefsPost {
+    #[serde(flatten)]
+    pub namespace: Namespace,
+    pub account: String,
+    pub by: String,
+    pub at: u64,
+    pub objects: Vec<String>,
+    pub signature: String,
+}
+impl RefsPost {
+    pub fn bytes(&self, owner: &Key) -> Vec<u8> {
+        let mut r = self.clone();
+        r.signature.clear();
+        let mut b = b"commonty shared content refs v1\0".to_vec();
+        b.extend_from_slice(owner);
+        b.extend(serde_json::to_vec(&r).expect("refs serialization"));
+        b
     }
 }
 
@@ -380,6 +417,10 @@ pub struct GateQuery {
     #[serde(flatten)]
     pub namespace: Namespace,
     pub challenge: String,
+    // an object of a personal space the namespace references, asked as
+    // "<storage>/<object>" (hex): is it granted now?
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
 }
 /// The Worker's answer to a box: the current reader key (none until a
 /// holder of the current key names it), the key set's epoch that write
@@ -400,6 +441,11 @@ pub struct Gate {
     pub deleted: bool,
     pub at: u64,
     pub nonce: String,
+    // the object asked about, and whether the namespace references it now
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub granted: bool,
     pub signature: String,
 }
 impl Gate {
@@ -412,7 +458,8 @@ impl Gate {
         b
     }
     pub fn verify(&self, owner: &Key, names: &Key, query: &GateQuery, now: u64) -> Result<(), Failure> {
-        if self.namespace != query.namespace || self.nonce != query.challenge || self.at.abs_diff(now) > orgs::AT_SLACK {
+        if self.namespace != query.namespace || self.nonce != query.challenge || self.object != query.object
+            || self.at.abs_diff(now) > orgs::AT_SLACK {
             return Err(Failure::Access("StaleContentGate".into()));
         }
         if let Some(r) = &self.reader { hex32(r).map_err(Failure::Malformed)?; }
@@ -490,6 +537,11 @@ impl Ticket {
     }
 }
 fn bad() -> Failure { Failure::Malformed(Malformed::Json) }
+// "<storage>/<object>", both hex keys
+fn parse_object(o: &str) -> Result<(Key, Key), Failure> {
+    let (s, b) = o.split_once('/').ok_or_else(bad)?;
+    Ok((hex32(s).map_err(Failure::Malformed)?, hex32(b).map_err(Failure::Malformed)?))
+}
 fn verify(by: &Key, bytes: &[u8], signature: &str) -> Result<(), Failure> {
     let mut sig = [0; 64];
     hex::decode_to_slice(signature, &mut sig).map_err(|_| Failure::BadSignature)?;
@@ -555,7 +607,7 @@ fn writers_digest(book: &orgs::Book, writers: &[Key], deleters: &[Key]) -> Resul
 }
 impl Store {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(STORED) || key.starts_with(INDEX) || key.starts_with(READERS) { self.remember(key.to_owned(), value); }
+        if key.starts_with(STORED) || key.starts_with(INDEX) || key.starts_with(READERS) || key.starts_with(REFS) { self.remember(key.to_owned(), value); }
     }
     fn remember(&mut self, key: String, value: Option<String>) {
         #[cfg(target_arch = "wasm32")]
@@ -588,6 +640,7 @@ impl Store {
             "gate" => self.gate(owner, st, book, body, now),
             "reader" => self.reader(owner, st, holds, book, mls, body, now),
             "ticket" => self.ticket(owner, st, holds, book, body, now),
+            "refs" => self.refs(owner, st, holds, book, body, now),
             _ => self.handle_checked(owner, st, holds, book, names, rest, body, now),
         };
         got.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
@@ -619,7 +672,19 @@ impl Store {
         let (record, service, thing) = q.namespace.parsed()?;
         let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
         let (head, readers) = (q.namespace.storage_key()?, q.namespace.reader_key()?);
-        if let Some(reply) = self.need(&[head.clone(), readers.clone()]) { return Ok(reply); }
+        let asked = q.object.as_deref().map(parse_object).transpose()?;
+        let refs = asked.map(|(storage, _)| q.namespace.refs_key(&storage)).transpose()?;
+        let mut keys = vec![head.clone(), readers.clone()];
+        keys.extend(refs.clone());
+        if let Some(reply) = self.need(&keys) { return Ok(reply); }
+        // core content::granted: exactly the objects the references name now
+        let granted = match (asked, &refs) {
+            (Some((_, object)), Some(key)) => {
+                let held: Vec<Key> = self.index_page(key)?.iter().filter_map(|o| hex32(o).ok()).collect();
+                commonty_accounts_core::content::granted(&held, &object)
+            }
+            _ => false,
+        };
         let set = access::keyset_of(&ch.access, service, &thing);
         let keyset = hex::encode(crate::mls::place_bytes(&set.at));
         let now_members = members(st, ch, service, &thing);
@@ -629,7 +694,8 @@ impl Store {
         let deleted = self.current(&head)?.is_some_and(|r| r.request.version.deleted);
         let signer = book.attester.as_ref().ok_or_else(|| Failure::Access("NoNamesAttester".into()))?;
         let mut gate = Gate { namespace: q.namespace, reader: current.as_ref().map(|r| r.reader.clone()),
-            generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, writers, deleted, at: now, nonce: q.challenge, signature: String::new() };
+            generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, writers, deleted, at: now, nonce: q.challenge,
+            object: q.object, granted, signature: String::new() };
         gate.signature = hex::encode(signer.sign(&gate.bytes(owner)).to_bytes());
         Ok(Reply::json(json!(gate)))
     }
@@ -683,6 +749,32 @@ impl Store {
         self.ask(&account, now)?;
         let value = serde_json::to_string(&next).map_err(|_| bad())?;
         let mut reply = Reply::json(json!({"ok": true}));
+        reply.writes.put.insert(key.clone(), value.clone());
+        self.remember(key, Some(value));
+        Ok(reply)
+    }
+    // A writer's references into its own personal space: Write at the
+    // namespace now, and the objects are the writer's own (its storage name
+    // is the space they are granted in; nobody can name another's).
+    #[allow(clippy::too_many_arguments)]
+    fn refs(&mut self, owner: &Key, st: &State, holds: &[held::Held], book: &orgs::Book, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        if body.len() > MOST_REFS * 70 + MAX_REQUEST { return Err(bad()); }
+        let r: RefsPost = serde_json::from_slice(body).map_err(|_| bad())?;
+        verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
+        let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
+        if !st.access(&account, Purpose::ContentWrite, now) { return Err(Failure::Access("ContentPolicy".into())); }
+        let (record, service, thing) = r.namespace.parsed()?;
+        let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
+        if !access::allows(&ch.access, &account, &Where::Thing(service, thing), Rung::Write) { return Err(Failure::Access("ContentPermission".into())); }
+        let storage = st.signin.accounts.iter().find(|a| a.account == account).map(|a| a.storage).ok_or_else(bad)?;
+        if r.objects.len() > MOST_REFS || r.objects.iter().any(|o| hex32(o).is_err()) { return Err(bad()); }
+        let mut objects = r.objects.clone();
+        objects.sort();
+        objects.dedup();
+        self.ask(&account, now)?;
+        let key = r.namespace.refs_key(&storage)?;
+        let value = serde_json::to_string(&objects).map_err(|_| bad())?;
+        let mut reply = Reply::json(json!({"ok": true, "storage": hex::encode(storage)}));
         reply.writes.put.insert(key.clone(), value.clone());
         self.remember(key, Some(value));
         Ok(reply)

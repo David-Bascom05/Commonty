@@ -2,7 +2,7 @@
 //! mandatory; a transport cannot replace or omit a head with an old reply.
 use crate::{Speaker, Users};
 use commonty_accounts_core::{content::{Head, Operation}, log::Key};
-use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Read, ReaderPost, Receipt, Request, Ticket, TicketAsk, Version, View};
+use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Read, ReaderPost, Receipt, RefsPost, Request, Ticket, TicketAsk, Version, View};
 use serde_json::json;
 
 impl Users {
@@ -107,7 +107,7 @@ impl Users {
             .ok_or("the fleet has no pinned users names key")?;
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
-        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce) };
+        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce), object: None };
         let answer = self.raw("POST", "/v1/content/gate", json!(query).to_string().as_bytes())?;
         let gate: Gate = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         let now = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
@@ -127,6 +127,21 @@ impl Users {
         post.signature = hex::encode(by.sign(&post.bytes(&self.owner())));
         self.raw("POST", "/v1/content/reader", json!(post).to_string().as_bytes())?;
         Ok(())
+    }
+
+    /// The objects (bundles) of this account's own personal space that a
+    /// namespace it writes (an album) points at: the namespace's readers may
+    /// read exactly these at a box, until a later call leaves one out
+    /// (shared-content.md, Who reads and writes, rule 8). Returns the
+    /// storage name they are granted in.
+    pub fn content_refs(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, objects: &[Key]) -> Result<Key, String> {
+        let at = self.info()?["now"].as_u64().ok_or("the users service omitted its time")?;
+        let mut post = RefsPost { namespace: namespace.clone(), account: hex::encode(account), by: hex::encode(by.public()), at,
+            objects: objects.iter().map(hex::encode).collect(), signature: String::new() };
+        post.signature = hex::encode(by.sign(&post.bytes(&self.owner())));
+        let answer = self.raw("POST", "/v1/content/refs", json!(post).to_string().as_bytes())?;
+        let storage = answer["storage"].as_str().ok_or("the users service did not say where the references are")?;
+        hex::decode(storage).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| "a malformed storage name".into())
     }
 
     /// A write ticket for the boxes: the Worker checks this account's rung;

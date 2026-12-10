@@ -1048,6 +1048,74 @@ impl Boxes {
     }
 }
 
+// An album points at its owner's copy (shared-content.md, Who reads and
+// writes, rule 8): its current reader key reads at a box exactly the
+// bundles of the owner's personal space the album references, their pieces
+// and stripe records and nothing else of that space; a bundle taken out of
+// the references, or a member taken out of the album (the key moves), is
+// refused at once. Only the writer's own space can be referenced.
+#[test]
+fn an_album_reads_exactly_what_it_references_until_it_stops() {
+    use commonty_accounts_keys::content::{reader_public, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::PieceStore;
+    use commonty_storage_net::wire::{Op, Request, Status};
+    let w = world();
+    let (dw, rw) = (key(2), key(12));
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let album = Namespace { record: hex::encode(w.record), service: "photos".into(), thing: hex::encode([7; 32]) };
+    let b = Boxes::new(&w);
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, album.clone()).unwrap();
+    let stores = b.stores(&w, p.reader(), w.david, key(2), &album);
+    {
+        let mut c = Content::open_prepared(&owner.users, w.david, &dw, &mut owner.ring, p, &stores).unwrap();
+        c.put("entries/beach", b"an album entry pointing at the owner's copy", 1).unwrap();
+        c.commit().unwrap();
+    }
+    let p = Content::prepare(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, album.clone()).unwrap();
+    let seed = **p.reader();
+    let reader = reader_public(&seed);
+    // two bundles of the owner's personal space, as the box holds them
+    let (photo, other) = ([0x31u8; 32], [0x32u8; 32]);
+    let storage = owner.users.content_refs(&album, &w.david, &dw, &[photo]).unwrap();
+    let space = commonty_storage::boxes::owner_prefix(&storage);
+    let piece = |bundle: &[u8; 32]| commonty_storage::stripe::piece_name(bundle, 2, 1, 0);
+    let stripe = commonty_storage::stripe::stripe_name(&photo, 2, 1);
+    for (name, bytes) in [(piece(&photo), b"photo piece".to_vec()), (piece(&other), b"another photo".to_vec()), (stripe.clone(), b"stripe".to_vec()),
+        ("index/0000000000000001".to_string(), b"the owner's catalog".to_vec())] {
+        b.disks[0].put(&format!("{space}{name}"), &bytes).unwrap();
+    }
+    let now = owner.users.info().unwrap()["now"].as_u64().unwrap();
+    let ask = |from: Key, op: Op, name: &str| {
+        let full = format!("s/{}/photos/{}/ref/{}/{name}", album.record, album.thing, hex::encode(storage));
+        let a = b.gates[0].answer(&Request { op, name: full, a: 0, b: 0, to: [0; 32], from, time: now, nonce: [0; 16], disk: 0, body: vec![] }, b.disks[0].as_ref(), now);
+        (a.status, a.body)
+    };
+    assert_eq!(ask(reader, Op::Get, &piece(&photo)), (Status::Ok, b"photo piece".to_vec()));
+    assert_eq!(ask(reader, Op::Get, &stripe).0, Status::Ok);
+    assert_eq!(ask(reader, Op::Get, &piece(&other)).0, Status::Refused, "not referenced");
+    assert_eq!(ask(reader, Op::Get, "index/0000000000000001").0, Status::Refused, "nothing but pieces and stripes");
+    assert_eq!(ask(reader, Op::Put, &piece(&photo)).0, Status::Refused, "read only");
+    assert_eq!(ask([9; 32], Op::Get, &piece(&photo)).0, Status::Refused, "only the album's reader key");
+    // a member's references go into their own space, never the owner's
+    assert!(member.users.content_refs(&album, &ravi, &rw, &[other]).map(|s| s != storage).unwrap_or(true));
+    // taken out of the album: refused at once
+    owner.users.content_refs(&album, &w.david, &dw, &[other]).unwrap();
+    assert_eq!(ask(reader, Op::Get, &piece(&photo)).0, Status::Refused);
+    assert_eq!(ask(reader, Op::Get, &piece(&other)).0, Status::Ok);
+    // the member taken out: the album's key moves, the old reader key is refused
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    let p = Content::prepare(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, album.clone()).unwrap();
+    assert_ne!(reader_public(p.reader()), reader);
+    assert_eq!(ask(reader, Op::Get, &piece(&other)).0, Status::Refused);
+    assert_eq!(ask(reader_public(p.reader()), Op::Get, &piece(&other)).0, Status::Ok);
+}
+
 // a reader key as a device holds it, to sign its proof
 struct Reader(commonty_storage::keys::FileDeviceKey);
 impl Speaker for Reader {

@@ -675,7 +675,7 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
-            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) {
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) || k.starts_with(crate::content::REFS) {
                 s.content.supply(&k, Some(v));
                 continue;
             }

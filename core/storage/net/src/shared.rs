@@ -67,13 +67,18 @@ impl SharedGate {
     // The Worker's current word on a namespace, asked with a fresh challenge
     // and kept GATE_FOR seconds. The question carries no requester.
     fn gate(&self, namespace: &Namespace, now: u64, fresh: bool) -> io::Result<Gate> {
-        let key = prefix(namespace);
+        self.gate_for_object(namespace, None, now, fresh)
+    }
+    // the same, with whether the namespace references one object of a
+    // personal space ("<storage>/<object>") now
+    fn gate_for_object(&self, namespace: &Namespace, object: Option<&str>, now: u64, fresh: bool) -> io::Result<Gate> {
+        let key = match object { None => prefix(namespace), Some(o) => format!("{}ref/{o}", prefix(namespace)) };
         if let Some((gate, when)) = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             if !fresh && now >= *when && now - when < self.gate_for { return Ok(gate.clone()); }
         }
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(denied)?;
-        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce) };
+        let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce), object: object.map(str::to_owned) };
         let body = serde_json::to_vec(&query).map_err(denied)?;
         let answer = self.transport.call("POST", "/v1/content/gate", &body).map_err(denied)?;
         if answer.status != 200 { return Err(denied("shared authorization is unavailable")); }
@@ -134,6 +139,27 @@ impl SharedGate {
         }
         Ok(())
     }
+    // A read of an object of a personal space an album points at
+    // (shared-content.md, Who reads and writes, rule 8): signed with the
+    // album's current reader key, of a bundle the album's references name
+    // now, and only its pieces and stripe record. Nothing else of that space.
+    fn read_ref(&self, namespace: &Namespace, rest: &str, req: &Request, store: &dyn PieceStore, now: u64) -> io::Result<Vec<u8>> {
+        let (storage, name) = rest.split_once('/').ok_or_else(|| denied("not a referenced object"))?;
+        let storage: Key = hex::decode(storage).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| denied("not a referenced object"))?;
+        let bundle = referenced_bundle(name).ok_or_else(|| denied("only a referenced bundle's pieces and stripe"))?;
+        if !matches!(req.op, Op::Get | Op::Range | Op::Exists) { return Err(denied("references are read only")); }
+        let object = format!("{}/{}", hex::encode(storage), hex::encode(bundle));
+        let gate = self.gate_for_object(namespace, Some(&object), now, false)?;
+        if gate.deleted || gate.reader() != Some(req.from) || !gate.granted {
+            return Err(denied("not a current reader of an album that references this"));
+        }
+        let full = format!("{}{name}", commonty_storage::boxes::owner_prefix(&storage));
+        match req.op {
+            Op::Get => store.get(&full),
+            Op::Range => store.get_range(&full, req.a, req.b),
+            _ => Ok(vec![u8::from(store.exists(&full)?)]),
+        }
+    }
     pub fn answer(&self, req: &Request, store: &dyn PieceStore, now: u64) -> Answer {
         match self.perform(req, store, now) {
             Ok(bytes) => Answer::ok(bytes),
@@ -146,6 +172,7 @@ impl SharedGate {
             self.register(&namespace, &req.from, &req.body, now)?;
             return Ok(Vec::new());
         }
+        if let Some(r) = rest.strip_prefix("ref/") { return self.read_ref(&namespace, r, req, store, now); }
         let (kind, hash) = rest.split_once('/').ok_or_else(|| denied("not a shared blob"))?;
         if !matches!(kind, "manifests" | "pieces") || hex::decode(hash).map_or(true, |b| b.len() != 32) || hash != hash.to_ascii_lowercase() {
             return Err(denied("not a shared blob"));
@@ -164,6 +191,25 @@ impl SharedGate {
             _ => Err(denied("not a shared content operation")),
         }
     }
+}
+
+// The bundle a personal space's piece or stripe record belongs to, for the
+// names a reference may read: "pieces/<xx>/<bundle>.<k>-<m>.<i>" or
+// "stripes/<bundle>.<k>-<m>", nothing else.
+fn referenced_bundle(name: &str) -> Option<[u8; 32]> {
+    if let Some((bundle, k, m)) = commonty_storage::stripe::parse_stripe_name(name) {
+        return (commonty_storage::stripe::stripe_name(&bundle, k, m) == name).then_some(bundle);
+    }
+    let rest = name.strip_prefix("pieces/")?;
+    let (dir, file) = rest.split_once('/')?;
+    let mut parts = file.splitn(2, '.');
+    let h = parts.next()?;
+    let ratio = parts.next()?;
+    let (km, i) = ratio.split_once('.')?;
+    let (k, m) = km.split_once('-')?;
+    let (k, m, i): (u32, u32, u32) = (k.parse().ok()?, m.parse().ok()?, i.parse().ok()?);
+    let bundle: [u8; 32] = hex::decode(h).ok()?.try_into().ok()?;
+    (dir.len() == 2 && h.starts_with(dir) && commonty_storage::stripe::piece_name(&bundle, k, m, i) == name).then_some(bundle)
 }
 
 /// A box's store, opened by the key that signs requests to it.
