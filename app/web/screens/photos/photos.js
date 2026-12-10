@@ -222,7 +222,12 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1 };
+    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0 };
+    // the longest the page went without a frame before the first paint: the
+    // window busy elsewhere, as against pictures slow to come
+    let frame = began;
+    const watch = (t) => { window.__photos.gap = Math.max(window.__photos.gap, t - frame); frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
+    requestAnimationFrame(watch);
     let lastTop = 0, lastT = performance.now(), speed = 0;
 
     function build() {
