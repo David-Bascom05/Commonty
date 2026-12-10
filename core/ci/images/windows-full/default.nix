@@ -30,6 +30,7 @@ let
     cp ${./dns.ps1} $out/dns.ps1
     cp ${./compat.ps1} $out/compat.ps1
     cp ${./features.ps1} $out/features.ps1
+    cp ${./tests.ps1} $out/tests.ps1
     echo ${source.image_version} > $out/image-version
   '';
   common = ''

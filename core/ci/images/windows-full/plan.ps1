@@ -16,6 +16,7 @@
 #   - Visual Studio's extensions in stage 5, VSIXInstaller run per machine and
 #     (compat.ps1); no SSIS (its own installer never finished);
 #   - no Sysprep: the image keeps the box's activation.
+#   - GitHub's tests (stage 6) skip what is left out (tests.ps1).
 $IV = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP; IMAGE_VERSION = (Get-Content "$P\image-version"); IMAGE_OS = 'win25';
     AGENT_TOOLSDIRECTORY = 'C:\hostedtoolcache\windows'; IMAGEDATA_FILE = 'C:\imagedata.json' }
 
@@ -76,6 +77,7 @@ switch ($stage) {
     }
     6 {
         Scripts $VARS @('Invoke-Cleanup.ps1')
+        Inline @("& '$P\tests.ps1' '$IF\tests' '$IF\toolset.json'")
         Invoke-AsInstaller 'RunAll-Tests.ps1' "& '$IF\tests\RunAll-Tests.ps1'" $VARS
         Inline @("if (-not (Test-Path $IF\tests\testResults.xml)) { throw '$IF\tests\testResults.xml not found' }")
         Inline @("pwsh -File '$IF\SoftwareReport\Generate-SoftwareReport.ps1'") @{ IMAGE_VERSION = $IV.IMAGE_VERSION; IMAGE_FOLDER = $IF }
