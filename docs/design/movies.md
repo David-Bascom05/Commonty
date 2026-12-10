@@ -459,5 +459,22 @@ Not yet:
 - Canvas (David's to look at before the screens are final):
   https://claude.ai/artifact/LAETr3zRTMPZ1STWWYotL6 (Library, a show in
   the ribbon, Player, Import).
-- Branches: `movies-design` (this page, PR 173), `movies-core` (rules,
-  proofs, store, app; stacked on it). Worktree `Commonty-movies`.
+- Pull requests: #173 this page (merged 2026-12-10), #178 `movies-core`
+  (rules, proofs, store, converter), #182 `movies-app` (screens, device
+  conversion; stacked on #178). Worktree `~/projects/Commonty-movies`.
+- Checks: `ghbuild <worktree> movies` (the crates' tests; ffmpeg tests
+  skip inside the Nix sandbox, they run where ffmpeg is on the path);
+  the Lean builds standalone with lake (no Mathlib); clippy 1.100 and the
+  walk through the scratchpad's `movies-walk/run.sh clippy|walk` (dev
+  shell from `devenv.sh`, rustup 1.100 for clippy in its own target).
+  The local walk stalls on window resizing under bare Xvfb before the
+  Movies steps; GitHub's Ubuntu walk is the gate.
+- Handoff, next in order: the box side of converting (a `movies` service
+  on a box: the reference grant for one file's objects, the chunk keys
+  sealed to the box, the session over the box connection, systemd
+  sandboxing, placement by `placement::choose` with the fleet's box
+  facts); rewrapping MKV on the device without re-encoding; track details
+  at import (codecs, length) and the still from frames at import;
+  subtitles (sidecars are already found at import, not yet kept);
+  downloads; shared libraries in organisations' spaces; casting last,
+  reusing `serve.rs` with `Peer::FirstAddress` on the LAN address.
