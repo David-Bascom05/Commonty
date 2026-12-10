@@ -202,9 +202,7 @@ fn referenced_bundle(name: &str) -> Option<[u8; 32]> {
     }
     let rest = name.strip_prefix("pieces/")?;
     let (dir, file) = rest.split_once('/')?;
-    let mut parts = file.splitn(2, '.');
-    let h = parts.next()?;
-    let ratio = parts.next()?;
+    let (h, ratio) = file.split_once('.')?;
     let (km, i) = ratio.split_once('.')?;
     let (k, m) = km.split_once('-')?;
     let (k, m, i): (u32, u32, u32) = (k.parse().ok()?, m.parse().ok()?, i.parse().ok()?);
