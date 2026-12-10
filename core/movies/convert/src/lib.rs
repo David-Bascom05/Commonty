@@ -1,0 +1,10 @@
+//! Converting a video on the fly (docs/design/movies.md, Playing). The same
+//! code runs on a permitted box and on a computer that converts for itself:
+//! `plan` says what ffmpeg runs, reading the original on stdin and writing
+//! fragmented MP4 on stdout; `Segments` cuts that output into the init
+//! segment and media segments of about two seconds as they arrive, which
+//! the player appends to a MediaSource as it does a direct file's.
+pub mod plan;
+pub mod segments;
+pub mod sandbox;
+pub mod serve;

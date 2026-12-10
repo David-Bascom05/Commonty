@@ -6,7 +6,17 @@ ui_logs=${2:-"${RUNNER_TEMP:-/tmp}/commonty-native-ui"}
 mkdir -p "$ui_logs"
 ui_logs=$(realpath "$ui_logs")
 ui_root=$(mktemp -d)
-trap 'rm -rf "$ui_root"' EXIT
+# D-Bus may start xdg-document-portal for a case, which mounts its FUSE
+# filesystem at that case's run/doc and outlives it: unmounted first, or
+# the removal fails on it and fails the check after every case passed
+cleanup() {
+  local m
+  while read -r m; do
+    fusermount3 -u -z "$m" 2>/dev/null || fusermount -u -z "$m" 2>/dev/null || true
+  done < <(awk -v r="$ui_root" '$2 == r || index($2, r "/") == 1 { print $2 }' /proc/self/mounts)
+  rm -rf "$ui_root"
+}
+trap cleanup EXIT
 
 for helper in commonty-cli git-remote-commonty git-lfs-commonty; do
   test -x "$(dirname "$app_binary")/$helper"

@@ -1294,6 +1294,9 @@ dependencies = [
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-movies-convert",
+ "commonty-movies-core",
+ "commonty-movies-store",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
@@ -1730,6 +1733,38 @@ name = "commonty-mail-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-movies-convert"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+]
+
+[[package]]
+name = "commonty-movies-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-movies-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-movies-core",
+ "commonty-photos-core",
+ "commonty-photos-store",
+ "commonty-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

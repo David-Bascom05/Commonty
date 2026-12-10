@@ -916,3 +916,24 @@ an entry was written less than `lag` after the mark (`written_before_seen`). The
 re-reads storage and frees only `grace` after the mark; with `grace` at least twice `lag` it
 sees every such entry (`seen_by_the_freer`), so no original any entry refers to is freed
 (`never_freed_while_referred`). The code uses LAG one day and GRACE seven.
+
+## Movies: who sees a library, private progress, converting boxes (`Movies/`; movies.md)
+
+Who sees a library (`Movies/Access.lean`): a person's own library only they see
+(`personal_only_owner`); an organisation's, the organisation and accounts holding a rung on it
+now, never a guest (`shared_iff`, `guest_never`), and an account whose rung is taken away stops
+seeing it (`removed_loses`); the rungs nest (`write_sees`, `delete_writes`). The rules are
+`can_see`, `can_write` and `can_delete` in `core/movies/core/src/access.rs`.
+
+Progress is private (`Movies/Progress.lean`): a progress save writes to the saver's own space,
+a library change to the library's. Any run keeps every progress record in its writer's own
+space (`run_inv`, `private_from_start`), so a shared library holds none (`shared_has_none`) and a
+progress record read from a personal space was written by its owner, the only one who can read
+that space (`read_only_own`). The code makes a progress record's name only with
+`progress::personal`, which the store writes only to personal storage.
+
+Converting boxes (`Movies/Placement.lean`): candidates are filtered by `permitted` (the owner
+can see the library; others' boxes only when not opted out and the viewer has room) before any
+ranking, so whatever box is chosen is one of those given and its owner can see the library
+(`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
+(`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
