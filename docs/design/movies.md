@@ -123,10 +123,15 @@ As the old system (M2):
 - The details and pictures are kept sealed in the library by whoever first
   looks them up with Write. Someone who only reads a shared library looks
   up what is missing on their own device and keeps it there.
-- The TMDB read token is kept out of the repository (not in
-  `fleet.json`). Where it lives is open (Internal notes): a box must not
-  do the look-ups, since it would then learn every title. The device
-  sends it with no account and no cookie. Settings, Movies has
+- The TMDB read token is kept out of the repository: it is the users
+  Worker's secret `TMDB_TOKEN` (David, 2026-12-10). The Worker hands it to
+  a member's signed-in device on a request signed by one of the account's
+  ways (`POST /v1/tmdb`, dated within five minutes); the device keeps it
+  sealed to its own key and asks TMDB itself, so no Worker and no box sees
+  a title. A box must not do the look-ups, since it would then learn every
+  title. When TMDB refuses the token the device forgets it and asks the
+  Worker again. The device sends it to TMDB with no account and no
+  cookie. Settings, Movies has
   "Look up posters and details" (on); off, nothing is asked of TMDB and
   every title shows its own still.
 - TMDB learns, from the device's address, the titles and years it asks
@@ -431,7 +436,8 @@ Built:
 - The app (`app/tauri/src/movies.rs`, `app/web/screens/movies/`): the
   person's own library; the `movies` command; pictures and ranges through
   the `photo:` scheme (`ma/`, `mv/`); TMDB asked from the device with the
-  fleet's token (`fleet.json` `movies.tmdbToken`); the library, the
+  token the users Worker hands it (`POST /v1/tmdb`, the secret
+  `TMDB_TOKEN`), kept sealed on the device; the library, the
   ribbon, the player and Import as drawn on the canvas; the Movies tile on
   Home and in Settings, Apps; the walk's steps with the timing targets.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
@@ -445,8 +451,6 @@ Not yet:
 
 - Shared libraries (an organisation's Movies thing): the rules and proofs
   are there, the app opens the person's own library only.
-- A TMDB read token in `fleet.json` (David's to make); until then nothing
-  is looked up and every title shows its own still.
 - MP4 files whose index is at the end start only once that is read.
   Rewrapping MKV on the device without re-encoding; converting on boxes
   (the converter, `core/movies/convert`, is the same; the box service,
@@ -464,13 +468,10 @@ Not yet:
 - Pull requests, all merged 2026-12-10: #173 this page, #178 the rules,
   proofs, store and converter, #182 the screens and converting on the
   device. Worktree `~/projects/Commonty-movies`.
-- The TMDB token, open: the app still reads `fleet.json`
-  `movies.tmdbToken`, which is empty and must stay so (the repository is
-  public). Putting it in a box's sops secrets would mean a box does the
-  look-ups and learns every title. Proposed instead: a Worker secret
-  (`wrangler secret put TMDB_TOKEN` on the users Worker) handed to
-  signed-in devices with their session, kept sealed on the device; the
-  device still asks TMDB itself. Waiting on that decision.
+- The TMDB token (decided 2026-12-10): David sets it once with
+  `wrangler secret put TMDB_TOKEN --name commonty-users`; until then the
+  Worker answers 404 and nothing is looked up. Deploys keep it
+  (`deploy.sh` keeps secret bindings).
 - Checks: `ghbuild <worktree> movies` (the crates' tests, the
   converter's against a real ffmpeg given to the check, failing without
   it);

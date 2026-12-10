@@ -3,7 +3,8 @@
 // ADMIN_KEYS (fleet.json's adminKeys, one per line), MAIL (the mail Worker,
 // a service binding), NAMES_SEED and USERS_SEED (secrets: the Ed25519 seeds
 // the names table and notice requests are signed with; the mail Worker holds
-// their public halves as NAMES_KEY and USERS_KEY), LINK_ORIGIN (where invite
+// their public halves as NAMES_KEY and USERS_KEY), TMDB_TOKEN (secret: the
+// TMDB read token handed to members' devices), LINK_ORIGIN (where invite
 // links point). Every request goes to the one object named "users"; what is
 // due for the mail Worker is sent after each request and at the alarm.
 
@@ -96,6 +97,7 @@ impl Users {
         let mut s = Service::restore(owner(&self.env)?, admins(&self.env), stored)
             .map_err(|f| Error::RustError(f.message()))?;
         s.set_mail(mail_side(&self.env));
+        s.set_tmdb(self.env.secret("TMDB_TOKEN").ok().map(|t| t.to_string()));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);

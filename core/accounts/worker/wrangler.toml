@@ -11,6 +11,9 @@
 # are the mail Worker's NAMES_KEY and USERS_KEY):
 #   wrangler secret put NAMES_SEED   (signs the names table the mail Worker routes by)
 #   wrangler secret put USERS_SEED   (signs notice requests: invites, new devices, address changes)
+# and TMDB's read token, handed to members' devices, which ask TMDB themselves
+# (docs/design/movies.md, Metadata):
+#   wrangler secret put TMDB_TOKEN --name commonty-users
 name = "commonty-users"
 main = "build/index.js"
 compatibility_date = "2026-11-01"

@@ -141,6 +141,10 @@
   `m:` addresses, `n:` address counters, `j:` mailbox, `o:` outbox,
   `x:` mail keys, `s:opaque`, `s:events`, `s:dir`, `s:dirseq`. `handle` returns what to store; the object stores
   it before answering and drops its memory if storing fails.
+- `POST /v1/tmdb` (2026-12-10, movies.md, Metadata): the secret
+  `TMDB_TOKEN`, handed to one of a member's ways on a request it signs
+  (`tmdb_bytes`, `at` within 5 minutes); 404 when the secret is not set.
+  Never stored with the object.
 - `local.rs`: the same logic behind plain HTTP on 127.0.0.1, for tests.
 - Clients (`client/`, crate `commonty-accounts`) fetch the log from where they
   stopped and check it whole (`check_log`); the fleet's key comes from
