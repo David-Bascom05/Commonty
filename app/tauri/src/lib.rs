@@ -16,6 +16,8 @@ mod mail;
 mod org;
 mod photos;
 mod photos_albums;
+mod movies;
+mod movies_convert;
 mod photos_fit;
 mod photos_import;
 mod photos_backup;
@@ -46,6 +48,7 @@ mod android;
 mod walk;
 mod walk_org;
 mod walk_games;
+mod walk_movies;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -89,6 +92,7 @@ fn handler() -> Handler {
         commands::org,
         commands::games,
         commands::photos,
+        commands::movies,
         commands::apps,
         commands::agent,
     ]);
@@ -195,7 +199,8 @@ pub fn run() {
                 let device = handle.state::<Device>();
                 // a video: the part the player asked for, from its opening
                 // seconds on this device or a range of storage (photos.rs)
-                if path.split('/').nth(2) == Some("m") {
+                let kind = path.split('/').nth(2).unwrap_or_default().to_string();
+                if kind == "m" || kind == "mv" || kind == "mc" {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -205,8 +210,18 @@ pub fn run() {
                         if let Ok(a) = cors(tauri::http::Response::builder().status(204)).body(Vec::new()) { responder.respond(a); }
                         return;
                     }
+                    // a converted piece (movies_convert.rs), whole, never kept
+                    if kind == "mc" {
+                        let answer = match device.movie_piece(&path) {
+                            Ok(b) => cors(tauri::http::Response::builder()).header("content-type", "video/mp4").header("cache-control", "no-store").body(b),
+                            Err(_) => cors(tauri::http::Response::builder()).status(404).body(Vec::new()),
+                        };
+                        if let Ok(a) = answer { responder.respond(a); }
+                        return;
+                    }
                     let (start, len) = photos::range(asked.as_deref());
-                    let found = if walk::on() { walk::video(&path, start, len) } else { device.video_bytes(&path, start, len) };
+                    let found = if walk::on() { walk::video(&path, start, len) }
+                        else if kind == "mv" { device.movie_bytes(&path, start, len) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -220,7 +235,10 @@ pub fn run() {
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
-                let found = if walk::on() { walk::photo(&path) } else { device.photo_bytes(&path) };
+                // Movies' pictures (movies.rs): posters, backdrops, stills
+                let found = if walk::on() { walk::photo(&path) }
+                    else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    else { device.photo_bytes(&path) };
                 let answer = match found {
                     Ok((bytes, kind, keep)) => tauri::http::Response::builder()
                         .header("content-type", kind)

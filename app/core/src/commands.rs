@@ -32,6 +32,7 @@ pub const COMMANDS: &[&str] = &[
     "org",
     "agent",
     "photos",
+    "movies",
     "apps",
     "games",
 ];

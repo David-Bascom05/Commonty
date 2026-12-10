@@ -398,8 +398,46 @@ In `proofs/model/Movies/`:
 
 ## Built and not yet
 
-Not yet: everything.
+Built:
+
+- The rules (`core/movies/core`): names, folders and the Import screen's
+  grouping; the library (seasons, episodes, the episode a show goes on
+  with, Continue watching, Recently added, Trash); TMDB's five and six
+  months, its search by title and year alone and its answers; each
+  person's places, ratings and list, merged across devices; who sees a
+  library; which boxes may convert. Property tests for the parser, the
+  merge and placement.
+- The proofs (`proofs/model/Movies/`): Access, Progress, Placement.
+- The library on a device (`core/movies/store`): titles, videos and
+  details each their own object, originals streamed in behind Photos' kept
+  header, the same bytes stored once (after their stored header is read
+  back), pictures kept here, opening bytes kept here from the start or the
+  resume point, ranges for the player, progress only to the person's own
+  storage (`Mine`), Trash and freeing.
+- The app (`app/tauri/src/movies.rs`, `app/web/screens/movies/`): the
+  person's own library; the `movies` command; pictures and ranges through
+  the `photo:` scheme (`ma/`, `mv/`); TMDB asked from the device with the
+  fleet's token (`fleet.json` `movies.tmdbToken`); the library, the
+  ribbon, the player and Import as drawn on the canvas; the Movies tile on
+  Home and in Settings, Apps; the walk's steps with the timing targets.
+
+Not yet:
+
+- Shared libraries (an organisation's Movies thing): the rules and proofs
+  are there, the app opens the person's own library only.
+- A TMDB read token in `fleet.json` (David's to make); until then nothing
+  is looked up and every title shows its own still.
+- MP4 files whose index is at the end start only once that is read; MKV
+  and other containers say they cannot play yet. Rewrapping on the device,
+  converting on boxes and on the device, the phone-friendly copy.
+- Track details at import (codecs, length), the still from a film's frames
+  at import (taken a minute into its first playing for now).
+- Subtitles, downloads, casting.
 
 ## Internal notes
 
-- Branch `movies-design` (worktree `Commonty-movies`) holds this page.
+- Canvas (David's to look at before the screens are final):
+  https://claude.ai/artifact/LAETr3zRTMPZ1STWWYotL6 (Library, a show in
+  the ribbon, Player, Import).
+- Branches: `movies-design` (this page, PR 173), `movies-core` (rules,
+  proofs, store, app; stacked on it). Worktree `Commonty-movies`.
