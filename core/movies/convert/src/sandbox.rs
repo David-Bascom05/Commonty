@@ -55,7 +55,7 @@ pub fn limited(ffmpeg: &str, args: &[String]) -> Command {
 /// groups are dropped, it gains no privilege again, and its files are its
 /// alone. The converter service may change user ids (CAP_SETUID and
 /// CAP_SETGID, os/services/movies); the child keeps no capability.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
     use std::os::unix::process::CommandExt;
     let mut c = Command::new(ffmpeg);
@@ -92,13 +92,13 @@ pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
 }
 
 // capset(2)'s header and data, version 3 (two words of each set)
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct CapHeader {
     version: u32,
     pid: i32,
 }
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct CapData {
