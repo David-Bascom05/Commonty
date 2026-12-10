@@ -41,6 +41,8 @@ sha2 = "0.10"
 commonty-mail = { path = "../../core/mail/seal" }
 commonty-mail-box = { path = "../../core/mail/box" }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# casting: a Cast receiver speaks TLS on the home network (movies_cast.rs)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # the join code as a QR code, drawn by the window
 qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }

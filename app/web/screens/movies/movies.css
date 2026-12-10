@@ -19,6 +19,10 @@
 .mv-btn.link:hover { text-decoration: underline; }
 .mv-btn:disabled { opacity: .6; cursor: default; }
 .mv-empty { color: var(--ink-4); }
+/* a family library not started yet */
+.mv-start { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; background: var(--paper); border-radius: var(--r); box-shadow: var(--shadow-card); }
+.mv-start h2 { font-size: 18px; font-weight: 600; }
+.mv-start p { color: var(--ink-3); }
 
 /* a title's picture: its art, or a card of its own colour and its name;
    the picture, the name and the progress bar stacked in one grid cell (no
@@ -165,3 +169,7 @@
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .mv-num { width: 4em; }
+
+/* the TVs found, to pick one */
+.mv-cast { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.mv-cast .mv-btn { height: 34px; }

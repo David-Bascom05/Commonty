@@ -9,16 +9,23 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
 import { play as playVideo, hold, takeHeld, letGo } from "../photos/video.js";
+import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
-const ask = (action) => invoke("movies", { action });
+// the library of the space the header shows: the person's own, or their
+// family's (movies.md, Shared libraries)
+const spaceId = () => currentSpace()?.id ?? null;
+const ask = (action) => invoke("movies", { action: { space: spaceId(), ...action } });
 
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
+let libSpace;
 let base = null;
-export function forgetSession() { letGo(); lib = null; base = null; }
+export function forgetSession() { letGo(); lib = null; base = null; libSpace = undefined; }
+// what the person may do in this library (shared: as the record says)
+const may = () => lib?.space?.write !== false;
 const art = (name) => (name && base ? `${base}ma/${name}` : null);
 const videoUrl = (id) => `${base}mv/${id}`;
 // what timing the walk reads
@@ -117,8 +124,18 @@ function draw(page, l) {
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
     el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
-    el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
+    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
   const parts = [head];
+  // a family library nobody has started: its keys are made once, by someone who may add to it
+  if (l.space?.shared && !l.space.ready) {
+    const setUp = el("button", { type: "button", className: "mv-btn primary", text: "Start the library", onclick: () => {
+      setUp.disabled = true;
+      ask({ do: "setUp" }).then((n) => { lib = n; draw(page, n); }, (e) => { setUp.disabled = false; fail(e); });
+    } });
+    parts.push(el("section", { className: "mv-start" },
+      el("h2", { text: "A library for everyone here" }),
+      l.space.canSetUp ? setUp : el("p", { text: "Someone who can add films starts it." })));
+  }
   const h = heroOf(l);
   if (h && tab !== "shows") {
     const p = h.v?.place;
@@ -143,7 +160,7 @@ function draw(page, l) {
   }
   if (tab !== "films") parts.push(shelf("Shows", shows.map((t) => card(t, "poster")), "posters"));
   if (tab !== "shows") parts.push(shelf("Films", films.map((t) => card(t, "poster")), "posters"));
-  if (!films.length && !shows.length) parts.push(el("p", { className: "mv-empty", text: "Nothing here yet. Import films and shows." }));
+  if (!films.length && !shows.length && l.space?.ready !== false) parts.push(el("p", { className: "mv-empty", text: l.space?.write === false ? "Nothing here yet." : "Nothing here yet. Import films and shows." }));
   if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
   page.querySelector(".mv-main").replaceChildren(...parts.filter(Boolean));
   if (t0 !== undefined && window.__movies.first < 0) requestAnimationFrame(() => { window.__movies.first = performance.now() - t0; });
@@ -156,11 +173,13 @@ export const movies = {
   render() {
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
-    if (lib) draw(page, lib);
+    const here = spaceId();
+    if (lib && libSpace === here) draw(page, lib);
     // this device's copy at once, then storage's behind it, then TMDB
     ask({ do: "open" }).then((l) => {
       base = `${scheme}${l.token}/`;
       lib = l;
+      libSpace = here;
       draw(page, l);
       return ask({ do: "refresh" });
     }).then((l) => {
@@ -222,7 +241,7 @@ async function openTitle(id, at) {
     going ? el("button", { type: "button", className: "mv-btn quiet", text: "Start over", onclick: () => play(t, next, false) }) : null,
     downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1),
     el("button", { type: "button", className: "mv-btn quiet", text: t.listed ? "On my list" : "Add to my list", onclick: () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail) }),
-    el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }));
+    may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
   const close = el("button", { type: "button", className: "mv-r-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
   ribbon = el("div", { className: "mv-ribbon-wrap" },
     el("div", { className: "mv-veil", onclick: closeRibbon }),
@@ -337,8 +356,52 @@ function play(t, v, resume, convert = false, burn = null) {
   const note = el("p", { className: "mv-note", role: "status" });
   const time = el("span", { className: "mv-time", text: "0:00" });
   const seek = el("input", { type: "range", className: "mv-seek", min: "0", max: "1", step: "1", value: "0", ariaLabel: "Where in the film" });
-  const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => (video.paused ? video.play().catch(() => {}) : video.pause()) }, icon("pause"));
-  const skip = (d) => { video.currentTime = Math.max(0, Math.min((video.duration || 0) - 1, video.currentTime + d)); };
+  // a TV on the home network (movies.md, Casting): the film plays there and
+  // this window is its remote, until casting stops and it goes on here
+  let cast = null;
+  const order = (what, at) => ask({ do: "castControl", what, at }).catch(fail);
+  const playBtn = el("button", { type: "button", className: "mv-ic", ariaLabel: "Pause", onclick: () => {
+    if (cast) { cast.paused = !cast.paused; order(cast.paused ? "pause" : "play"); return; }
+    if (video.paused) video.play().catch(() => {}); else video.pause();
+  } }, icon("pause"));
+  const skip = (d) => {
+    if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
+    video.currentTime = Math.max(0, Math.min((video.duration || 0) - 1, video.currentTime + d));
+  };
+  const castOff = async () => {
+    const c = cast;
+    cast = null;
+    clearInterval(c.timer);
+    castBtn.ariaPressed = "false";
+    note.textContent = "";
+    await ask({ do: "castStop" }).catch(() => {});
+    if (playing?.video === video) { video.currentTime = c.at; video.play().catch(() => {}); }
+  };
+  const castOn = async (tv) => {
+    note.textContent = `Starting on ${tv.name}…`;
+    try { await ask({ do: "castStart", receiver: tv.id, video: v.id, from: video.currentTime || 0 }); } catch (e) { note.textContent = ""; fail(e); return; }
+    video.pause();
+    castBtn.ariaPressed = "true";
+    note.textContent = `Playing on ${tv.name}`;
+    cast = { at: video.currentTime || 0, paused: false, timer: setInterval(async () => {
+      // the player closed: the TV plays on, this window no longer follows it
+      if (!video.isConnected) { clearInterval(cast?.timer); return; }
+      const st = await ask({ do: "castState" }).catch(() => null);
+      if (!cast || !st) return;
+      if (!st.on) { castOff(); return; }
+      cast.at = st.at;
+      time.textContent = clock(st.at);
+      if (st.error) note.textContent = st.error;
+    }, 2000) };
+  };
+  const castBtn = el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Play on a TV", ariaPressed: "false", text: "TV", onclick: async () => {
+    if (cast) { castOff(); return; }
+    note.textContent = "Looking for TVs…";
+    let r;
+    try { r = await ask({ do: "castFind" }); } catch (e) { note.textContent = ""; fail(e); return; }
+    if (!r.receivers.length) { note.textContent = "No TV on this network"; return; }
+    note.replaceChildren(el("span", { className: "mv-cast" }, ...r.receivers.map((tv) => el("button", { type: "button", className: "mv-btn ghost", text: tv.name, onclick: () => castOn(tv) }))));
+  } });
   // subtitles: off, each text track kept with the video, each picture track
   // burned in by a converter; the choice is the person's, on every device
   const choices = [{ label: "Off" }, ...(v.subs || []).map((lang, n) => ({ label: langName(lang) || `Subtitles ${n + 1}`, lang, n })),
@@ -383,7 +446,7 @@ function play(t, v, resume, convert = false, burn = null) {
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "Back 10 seconds", text: "−10", onclick: () => skip(-10) }),
         el("button", { type: "button", className: "mv-ic txt", ariaLabel: "On 10 seconds", text: "+10", onclick: () => skip(10) }),
         time, el("span", { className: "grow" }),
-        subsBtn, sizeBtn,
+        subsBtn, sizeBtn, castBtn,
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Mute", onclick: () => { video.muted = !video.muted; } }, icon("sound")),
         el("button", { type: "button", className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full")))));
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
@@ -391,7 +454,7 @@ function play(t, v, resume, convert = false, burn = null) {
   overlay.focus();
   // the person's language, when this video has it
   const want = lib?.subtitles?.language;
-  if (burn === null && want) { const i = choices.findIndex((c) => c.lang === want && c.n !== undefined); if (i > 0) showSubs(i, false); }
+  if (burn === null && want) { const i = choices.findIndex((c) => lang3(c.lang) === lang3(want) && c.n !== undefined); if (i > 0) showSubs(i, false); }
   const of = () => (Number.isFinite(video.duration) ? Math.round(video.duration) : null);
   let lastLocal = 0, lastStored = performance.now(), stilled = Boolean(t.poster || t.still);
   const save = (store) => {
@@ -422,7 +485,7 @@ function play(t, v, resume, convert = false, burn = null) {
   video.addEventListener("playing", () => { paint(); if (window.__movies.play < 0 || playing?.t0 === t0) window.__movies.play = performance.now() - t0; }, { once: true });
   video.addEventListener("seeking", () => { playing.seekAt = performance.now(); });
   video.addEventListener("seeked", () => { if (playing?.seekAt) window.__movies.seek = performance.now() - playing.seekAt; });
-  seek.addEventListener("input", () => { video.currentTime = Number(seek.value); });
+  seek.addEventListener("input", () => { if (cast) { cast.at = Number(seek.value); order("seek", cast.at); } else video.currentTime = Number(seek.value); });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const onControl = e.target.closest?.("button, input");
@@ -444,6 +507,11 @@ function play(t, v, resume, convert = false, burn = null) {
   playing = { overlay, video, stop, save, t0 };
   held = null;
 }
+// a language as video files name it ("eng"), whether a file said "en" or "eng"
+const THREE = { en: "eng", fr: "fre", fra: "fre", de: "ger", deu: "ger", es: "spa", it: "ita", pt: "por", nl: "dut", nld: "dut", sv: "swe",
+  no: "nor", nb: "nor", da: "dan", fi: "fin", pl: "pol", ru: "rus", zh: "chi", zho: "chi", ja: "jpn", ko: "kor", ar: "ara", hi: "hin",
+  tr: "tur", el: "gre", ell: "gre", he: "heb" };
+const lang3 = (c) => { const l = (c || "").toLowerCase(); return THREE[l] ?? l; };
 // "fre" or "fr": the language's own name, as the system names it
 function langName(code) {
   if (!code) return "";

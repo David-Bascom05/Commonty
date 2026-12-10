@@ -267,6 +267,22 @@ Always per person (M5), never shared, even in a shared library:
   converting boxes, at once.
 - What each person watched stays in their own storage (Progress): leaving
   a family keeps it, and joining one reads none of anyone else's.
+- Built (2026-12-10): the family library is the organisation's shared
+  namespace "movies", one per record, its thing derived from the record
+  (`blake3("commonty movies family library v1", record)`), so everyone
+  finds the same one without listing. Its objects are the namespace's
+  files (titles, videos, details, pictures, originals); a film plays from
+  its chunks read by range straight from the boxes (`Content::range_file`),
+  the namespace opened once per film. Movies came after organisations
+  had records, so its key set is not made at a record's start: the first
+  person who may write there starts the library ("Start the library"), an
+  `Open` change that makes Movies' key set at a fresh epoch (accounts-core
+  `Op::Open`, proved in `AccountsProofs/Access.lean` to happen once and only
+  from a writer). Every record made before folds exactly as it did, so no
+  shared Files, Git or Photos content moved epochs. Movies sits on Home in
+  an organisation's space beside Files and Git, and can be hidden there.
+  Its videos convert on the viewer's device for now (no box is handed a
+  shared namespace's file).
 
 ## Import
 
@@ -341,6 +357,22 @@ M6, built last:
   relays the segments.
 - Accepted: anyone on the home network who can see the traffic sees that
   film while it is cast. The video leaves the app only to the receiver.
+- Built (2026-12-10, `app/tauri/src/movies_cast.rs`): one mDNS question
+  for `_googlecast._tcp` and `_airplay._tcp`, its answers read by hand
+  (names compressed, any bytes taken without a panic); the player's TV
+  button lists what answered. Cast: TLS to port 8009 and CastMessages
+  written by hand (six protobuf fields), launching the Default Media
+  Receiver, loading the URL at the point in the film, then play, pause,
+  seek and stop, the receiver's pings answered and its status read for the
+  time shown. The receiver's certificate is its device's, not a web one,
+  so it is taken as it is (its handshake signatures checked): someone on
+  the home network could pose as the TV and be handed that film's URL,
+  which is the exposure already accepted above. AirPlay: `/play` with the
+  URL and start position, `/rate`, `/scrub`, `/stop` (the first AirPlay;
+  receivers that ask for pairing refuse it). Only MP4 or MOV with H.264 or
+  HEVC and AAC is cast; anything else says so and plays here (converting
+  for a TV is not built). Closing the player leaves the TV playing; the TV
+  button again stops it and the film goes on here from where it got to.
 - Later, kept open: an Android TV app. The library, metadata, progress and
   players are the app's own code, so an Android TV build is the same app
   with a layout for a remote control; nothing in the library or the
@@ -366,7 +398,9 @@ drawn first on a canvas for David:
 - The player covers the window: the title, the bar in the film's time,
   ten seconds back and on, sound, subtitles, cast, the whole screen.
 - Import (above) and Settings, Movies (posters and details, subtitle search
-  and account, downloads, auto-remove, phone-friendly copies).
+  and account, downloads, auto-remove, phone-friendly copies). Built:
+  posters and details on or off, subtitle language and size, auto-remove
+  and the episodes kept ahead, what this device holds.
 
 ## Rules that matter, and their proofs
 
@@ -525,8 +559,6 @@ Built:
 
 Not yet:
 
-- Shared libraries (an organisation's Movies thing): the rules and proofs
-  are there, the app opens the person's own library only.
 - MP4 files whose index is at the end start only once that is read.
   Rewrapping in the app's own code (no ffmpeg), so a phone with no box
   rewraps too; converting on boxes
@@ -536,8 +568,12 @@ Not yet:
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
 - MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
-  language in Settings, Movies (they are set from the player now).
-- Casting.
+  language and size are also in Settings, Movies.
+- Casting a film that needs converting (relaying converted pieces to the
+  TV); AirPlay 2 pairing; checking a Cast receiver's device certificate
+  against Google's Cast roots.
+- A family library's videos converted on boxes (the library owner's and
+  members' boxes): they convert on the viewer's device.
 
 ## Internal notes
 
@@ -563,20 +599,14 @@ Not yet:
   (`commonty.movies.enable`, on every storing box unless its facts say
   `"movies": false`).
 - Handoff, next in order:
-  - Shared libraries in organisations' spaces: the access rules know
-    Files, Git and Photos only (`core/accounts/core/src/access.rs`
-    `Service`, `SERVICES = 3`, in the Lean-extracted core); Movies needs
-    its own service there (proofs regenerated), then a `Blobs` over
-    `Device::with_shared` (shared.rs, as Photos' albums), the space
-    switcher choosing the library, and converting on the library owner's
-    and members' boxes (`placement::choose` with their facts, which needs
-    a way for a box's owner to be known to a member's device).
-  - Casting last: mDNS for Cast and AirPlay receivers, the Cast V2
-    protocol (TLS, protobuf) and AirPlay's HTTP, serving through
-    `serve.rs` with `Peer::FirstAddress` on the LAN address.
+  - Shared libraries are built (`app/tauri/src/movies.rs`: `with_movies`
+    opens a family library's namespace once per action, `Lazy` reads
+    outside one). Left: converting a family library's videos on boxes
+    (`placement::choose` with the owner's and members' facts, and handing a
+    box a shared file's chunks). The users Worker was deployed with the
+    `open` change from main at 308fc1cb (2026-12-10).
+  - Casting is built and tested against fake receivers (unit tests); it
+    has not been tried on a real TV yet.
   - The VM test (`movies-convert-vm`) is the gate for the converter
     service; run it on the laptop (`lapbuild <worktree> movies-convert-vm`),
     as GitHub's AMD runners only advise on VM tests.
-  - The Movies settings (posters and details, subtitle size and language,
-    downloads) in Settings, Movies; they are in the player and the
-    Downloads dialog now.

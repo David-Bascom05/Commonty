@@ -157,7 +157,8 @@ impl Device {
         let copied = if burn.is_some() { None } else { self.movie_copy(&video, action["copy"].as_str()) };
         let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
         let account = self.bound().and_then(|b| b.key()).map(hex::encode).unwrap_or_default();
-        let places = self.my_box_places().unwrap_or_default();
+        // a family library's films are in its namespace: they convert here
+        let places = if self.movies_space() == "me" { self.my_box_places().unwrap_or_default() } else { Vec::new() };
         let facts: Vec<BoxFacts> = places.iter().map(|p| BoxFacts {
             id: p.to_string(), owner: account.clone(), opted_out: false, up: self.net.answering(*p),
             // what a box has spare is its own to say: it refuses when full

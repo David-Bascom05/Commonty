@@ -32,10 +32,10 @@ export const home = {
       return b;
     };
     // the apps turned on (Settings, Apps) that this space has: Mail and
-    // Photos, Movies and Games are the person's own, Files and Git a space's services
-    const own = ["mail", "photos", "movies", "games"];
+    // Photos and Games are the person's own; Files, Git and Movies a space's services
+    const own = ["mail", "photos", "games"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (own.includes(a.key) ? status.account && !org : !["files", "git"].includes(a.key) || hasService(a.key))));
+      && (own.includes(a.key) ? status.account && !org : !["files", "git", "movies"].includes(a.key) || hasService(a.key))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     // arranged by hand: the apps not shown here keep their places

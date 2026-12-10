@@ -815,6 +815,14 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
         let mut roundtrip = Vec::new();
         std::io::Read::read_to_end(&mut c.reader("large.bin").unwrap(), &mut roundtrip).unwrap();
         assert_eq!(roundtrip, big);
+        // read by range across chunk edges, after the namespace is done with
+        let f = c.range_file("large.bin").unwrap();
+        assert_eq!(f.size(), big.len() as u64);
+        for (at, len) in [(0u64, 10u64), (1024 * 1024 - 3, 7), (2 * 1024 * 1024 + 40, 100), (5, 3 * 1024 * 1024)] {
+            let want = &big[at as usize..((at + len) as usize).min(big.len())];
+            assert_eq!(f.read_range(at, len).unwrap(), want, "{at}+{len}");
+        }
+        assert!(c.range_file("missing").is_err());
         struct Broken;
         impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { Err(std::io::Error::other("source failed")) }

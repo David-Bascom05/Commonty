@@ -4755,6 +4755,12 @@ rec {
             name = "rustls";
             packageId = "rustls";
             usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
             target = { target, features }: (("linux" == target."os" or null) || (target."windows" or false) || ("macos" == target."os" or null));
             features = [ "ring" ];
           }

@@ -106,7 +106,7 @@ function spaceBar(screen) {
 }
 
 // the spaces read: a screen that shows one space's things is drawn again in it
-const scoped = ["home", "search", "files", "file", "git"];
+const scoped = ["home", "search", "files", "file", "git", "movies"];
 onSpaces(() => {
   if (current?.screen.frame !== "app") return;
   if (scoped.includes(current.name)) go(current.name, current.params);

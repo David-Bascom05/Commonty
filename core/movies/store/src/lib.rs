@@ -104,7 +104,7 @@ fn part_name(video: &str, i: u64) -> String { format!("movies/d/{video}-{i}") }
 
 /// What a person chose for subtitles, kept in their own storage, the same
 /// on every device and in every library (movies.md, Subtitles).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prefs {
     /// the language shown, none for off
     #[serde(default)]
@@ -118,6 +118,15 @@ pub struct Prefs {
     /// how many episodes ahead are kept downloaded with auto_remove
     #[serde(default)]
     pub ahead: u8,
+    /// posters and details are asked of TMDB (Settings, Movies); on unless turned off
+    #[serde(default = "on")]
+    pub lookup: bool,
+}
+
+fn on() -> bool { true }
+
+impl Default for Prefs {
+    fn default() -> Prefs { Prefs { language: String::new(), size: String::new(), auto_remove: false, ahead: 0, lookup: true } }
 }
 
 const PREFS: &str = "movies/prefs";

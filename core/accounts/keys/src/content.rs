@@ -478,20 +478,21 @@ impl<'a> Content<'a> {
         }).collect()
     }
     fn read_with(&self, id: &Key, key: &Key, c: &Chunk) -> Result<Zeroizing<Vec<u8>>, String> {
-        let mut pieces = Vec::new();
-        for (hash, disk) in c.pieces.iter().zip(&c.disks) {
-            let name = format!("{}pieces/{hash}", prefix(&self.namespace));
-            let p = self.boxes.iter().filter(|b| &b.disk == disk).find_map(|b| b.store.get(&name).ok())
-                .filter(|p| p.len() == c.piece_len && hex::encode(digest(p)) == *hash);
-            pieces.push(p);
-        }
-        let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
-        let mut sealed = erasure::join(&data, 2, c.sealed);
-        let mut plain = Zeroizing::new(vec![0; c.size]);
-        if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
-        crypto::open_chunk(key, &self.manifest.logical.salt, id, &mut sealed, &mut plain)
-            .map_err(|_| "the shared chunk commitment does not match")?;
-        Ok(plain)
+        read_chunk(self.boxes, &prefix(&self.namespace), &self.manifest.logical.salt, id, key, c)
+    }
+    /// One file, to read by range once the namespace is closed: its chunks
+    /// and their keys, and the boxes that hold them. A large file (a film)
+    /// plays from it without the namespace opened for every read.
+    pub fn range_file(&self, name: &str) -> Result<SharedFile, String> {
+        let size = self.manifest.logical.files.get(name).ok_or("no such shared file")?.size;
+        let mut at = 0u64;
+        let chunks = self.file_chunks(name)?.into_iter().map(|(id, key, c)| {
+            let start = at;
+            at += c.size as u64;
+            (id, key, c, start)
+        }).collect();
+        if at != size { return Err("the shared file length does not match".into()); }
+        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt })
     }
     // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -678,6 +679,48 @@ impl<'a> Content<'a> {
         Ok(receipt)
     }
 }
+fn read_chunk(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut pieces = Vec::new();
+    for (hash, disk) in c.pieces.iter().zip(&c.disks) {
+        let name = format!("{prefix}pieces/{hash}");
+        let p = boxes.iter().filter(|b| &b.disk == disk).find_map(|b| b.store.get(&name).ok())
+            .filter(|p| p.len() == c.piece_len && hex::encode(digest(p)) == *hash);
+        pieces.push(p);
+    }
+    let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
+    let mut sealed = erasure::join(&data, 2, c.sealed);
+    let mut plain = Zeroizing::new(vec![0; c.size]);
+    if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
+    crypto::open_chunk(key, salt, id, &mut sealed, &mut plain)
+        .map_err(|_| "the shared chunk commitment does not match")?;
+    Ok(plain)
+}
+
+/// A shared file's chunks, read by range (`Content::range_file`). Its keys
+/// open this file alone; it is dropped with the rest when the device locks.
+pub struct SharedFile {
+    chunks: Vec<(Key, Zeroizing<Key>, Chunk, u64)>,
+    size: u64,
+    boxes: Vec<BoxStore>,
+    prefix: String,
+    salt: Key,
+}
+impl SharedFile {
+    pub fn size(&self) -> u64 { self.size }
+    /// `len` bytes from `at`, fewer only at the end.
+    pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
+        let end = at.saturating_add(len).min(self.size);
+        let mut out = Vec::new();
+        for (id, key, c, start) in &self.chunks {
+            let (s, e) = (*start, start + c.size as u64);
+            if e <= at || s >= end { continue; }
+            let plain = read_chunk(&self.boxes, &self.prefix, &self.salt, id, key, c)?;
+            out.extend_from_slice(&plain[(at.max(s) - s) as usize..(end.min(e) - s) as usize]);
+        }
+        Ok(out)
+    }
+}
+
 struct ContentReader<'a, 'b> {
     content: &'a Content<'b>,
     chunks: std::collections::VecDeque<(Key, Zeroizing<Key>, Chunk)>,
