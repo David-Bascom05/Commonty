@@ -1643,12 +1643,12 @@ fn a_removed_owner_is_served_nothing_then_erased_and_the_other_owner_is_not() {
         freed += bx.removed.erase(bx.disk.root(), &other.owner(), now()).unwrap();
     }
     assert!(freed >= 250_000, "{freed}");
-    for i in 0..3 {
+    for (i, before) in a_before.iter().enumerate() {
         assert!(!theirs(i).exists());
         let now_a = w.boxes[i].store.list("").unwrap();
         // a catalog's mark is replaced by its next one, and the old taken away
         let mark = |n: &String| n.rsplit_once("index/").is_some_and(|(_, m)| m.contains('.'));
-        let lost: Vec<&String> = a_before[i].iter().filter(|n| !mark(n) && !now_a.contains(n)).collect();
+        let lost: Vec<&String> = before.iter().filter(|n| !mark(n) && !now_a.contains(n)).collect();
         assert!(lost.is_empty(), "box{i} lost a blob of the other owner: {lost:?}");
     }
     assert_eq!(a.get("mine").unwrap(), fa);

@@ -554,6 +554,11 @@ pub fn spec(key: &Key, routes: &[Route]) -> String {
     format!("net:{}?{}", hex(key), q.join("&"))
 }
 
+// the second a box started, from its Stale answer to a request signed before it
+fn started_from(body: &[u8]) -> Option<u64> {
+    std::str::from_utf8(body).ok()?.strip_prefix(crate::server::STARTED)?.trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,9 +581,4 @@ mod tests {
         assert_eq!(parse_spec("/srv/box"), None);
         assert_eq!(parse_spec(&format!("net:{}?nope=1", hex(&key))), None);
     }
-}
-
-// the second a box started, from its Stale answer to a request signed before it
-fn started_from(body: &[u8]) -> Option<u64> {
-    std::str::from_utf8(body).ok()?.strip_prefix(crate::server::STARTED)?.trim().parse().ok()
 }
