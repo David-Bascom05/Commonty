@@ -2224,3 +2224,29 @@ fn controller_rows_written_a_day() {
     // and the controller's day within its share of half the free plan
     assert!(new * 24 <= 10_000, "{new} rows an hour");
 }
+
+// The brake: in slow mode a plan says until when (the agent reports four
+// times less often and takes jobs only on a hint), and no coarse clock is
+// written; after it, plans say nothing and the clock is written hourly again.
+#[test]
+fn slow_mode_reaches_the_plan_and_writes_nothing_optional() {
+    let (mut e, c) = setup();
+    e.reconcile(100).unwrap();
+    let mut store = Memory::default();
+    let stored = durable::save_engine(&mut store, &e, None, &Default::default()).unwrap();
+    e.slow_until = 100 + 86_400;
+    let r = e.report(&c, &envelope(&c, 1, 11, 1, 200, &quiet()), 200, &key(1)).unwrap();
+    let plan: commonty_control_worker::engine::BoxPlan = serde_json::from_str(&r.payload).unwrap();
+    assert_eq!(plan.slow_until, 100 + 86_400);
+    // two hours on: the clock is not written in slow mode
+    e.reconcile(100 + 7200).unwrap();
+    let mut slow = e.clone();
+    slow.persisted_form(Some(&stored.0), &Default::default());
+    assert_eq!(slow.state.last_clock, stored.0.state.last_clock);
+    let mut normal = e.clone();
+    normal.slow_until = 0;
+    normal.persisted_form(Some(&stored.0), &Default::default());
+    assert_eq!(normal.state.last_clock, 100 + 7200);
+    let r = normal.report(&c, &envelope(&c, 1, 11, 2, 7300, &quiet()), 7300, &key(1)).unwrap();
+    assert!(!r.payload.contains("slow_until"));
+}

@@ -245,3 +245,22 @@ in (that day: 03:07, 139%), the mail goes before anything is written, and a
 warning the Fleet object refuses fails the check in the Worker's log. It needs two secrets on `commonty-os-alerts`:
 `USAGE_TOKEN`, an API token with Account Analytics: Read and nothing else,
 and `ACCOUNT_ID`.
+
+## The brake
+
+"We need to not let that happen" (David, 2026-12-10). The same hourly check
+puts the brake on when any counter (Worker or object requests, GB-s, rows
+read or written, KV reads or writes) passes 70% of its daily limit: it
+writes `slow` (when slow mode ends, the next 00:00 UTC) into the controller's
+routes KV namespace (the alerts Worker's `CONTROL` binding), once a day. The
+controller's five-minute watchdog reads it (288 KV reads a day) and hands it
+to the object on its internal path; the object keeps it in memory and one
+row. Until midnight:
+
+- plans carry `slow_until`: a box reports every 480 s instead of 120 s and
+  takes jobs only on the controller's hint or while some run (an agent from
+  before ignores it; boxes take it with their next OS release);
+- each box not yet told gets a plan on its next report, not a heartbeat;
+- the routes snapshot is written only when trust is taken away;
+- nothing optional is written: no hourly clock or demand windows, no
+  collection, and a busy alarm comes back in 120 s, not 30 s.

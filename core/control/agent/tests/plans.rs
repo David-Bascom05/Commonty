@@ -61,7 +61,7 @@ fn config() -> Config {
     }
 }
 fn plan_reply(c: &Config, by: u8, audience: &str, sequence: u64, report: u64, now: u64) -> Envelope {
-    let plan = BoxPlan { release_descriptor: String::new(), report_sequence: report, epoch: 1, assignments: vec![], stops: vec![], events: vec![] };
+    let plan = BoxPlan { release_descriptor: String::new(), report_sequence: report, epoch: 1, assignments: vec![], stops: vec![], events: vec![], slow_until: 0 };
     Envelope {
         fleet: c.fleet.clone(),
         audience: audience.into(),

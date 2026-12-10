@@ -91,7 +91,8 @@ impl Driver for Installed {
         })
     }
 }
-fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> Result<(), String> {
+/// Takes a plan; returns its slow-mode end (0 if none)
+fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> Result<u64, String> {
     if text.len() > MAX_WIRE {
         return Err("controller reply bounds".into());
     }
@@ -129,10 +130,30 @@ fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> R
     v2::receive(config, journal, &reply, super::now()?)?;
     v2::save(path, journal)?;
     v2::apply(config, journal, &mut Installed)?;
-    v2::save(path, journal)
+    v2::save(path, journal)?;
+    Ok(plan.slow_until)
 }
 /// A box reports every two minutes (720 a day), the controller's budget
 const REPORT_SECONDS: u64 = 120;
+/// In slow mode (the account past 70% of a daily free limit, until midnight
+/// UTC; the plan says until when) four times less often, and jobs only on
+/// the controller's hint or while some run
+pub const SLOW_FACTOR: u64 = 4;
+pub fn report_every(now: u64, slow_until: u64) -> u64 {
+    if now < slow_until { REPORT_SECONDS * SLOW_FACTOR } else { REPORT_SECONDS }
+}
+/// Whether jobs are taken now: on a hint, while some run, or every half hour
+/// (plus the box's spread) outside slow mode
+pub fn jobs_now(hinted: bool, running: bool, now: u64, taken: u64, spread: u64, slow_until: u64) -> bool {
+    hinted || running || (now >= slow_until && now >= taken.saturating_add(1800 + spread))
+}
+fn read_timeout(socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>, seconds: u64) -> Result<(), String> {
+    match socket.get_mut() {
+        tungstenite::stream::MaybeTlsStream::Plain(s) => s.set_read_timeout(Some(Duration::from_secs(seconds))).map_err(|e| e.to_string()),
+        tungstenite::stream::MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(Some(Duration::from_secs(seconds))).map_err(|e| e.to_string()),
+        _ => Err("unsupported transport".into()),
+    }
+}
 fn connect(
     config: &Config,
     journal: &mut Journal,
@@ -165,16 +186,9 @@ fn connect(
         .max_frame_size(Some(MAX_WIRE));
     let (mut socket, _) = tungstenite::client::connect_with_config(handshake, Some(limits), 3)
         .map_err(|e| e.to_string())?;
-    match socket.get_mut() {
-        tungstenite::stream::MaybeTlsStream::Plain(s) => s
-            .set_read_timeout(Some(Duration::from_secs(REPORT_SECONDS)))
-            .map_err(|e| e.to_string())?,
-        tungstenite::stream::MaybeTlsStream::Rustls(s) => s
-            .sock
-            .set_read_timeout(Some(Duration::from_secs(REPORT_SECONDS)))
-            .map_err(|e| e.to_string())?,
-        _ => return Err("unsupported transport".into()),
-    };
+    let mut slow_until = 0_u64;
+    let mut every = REPORT_SECONDS;
+    read_timeout(&mut socket, every)?;
     loop {
         match socket.read() {
             Ok(Message::Text(text)) if text == "alive-v2" => {
@@ -187,7 +201,12 @@ fn connect(
             // the owner changed (a claim, a pause): look at once
             Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
             Ok(Message::Text(text)) => {
-                receive(config, journal, path, &text)?;
+                slow_until = receive(config, journal, path, &text)?;
+                let want = report_every(super::now()?, slow_until);
+                if want != every {
+                    every = want;
+                    read_timeout(&mut socket, every)?;
+                }
                 continue;
             }
             Ok(Message::Ping(_) | Message::Pong(_)) => continue,
@@ -210,7 +229,12 @@ fn connect(
         // jobs the owner sent this box, public ones placed on it, and those
         // it runs: on a hint, while any run, or every half hour
         let now = super::now()?;
-        if jobs_due || super::jobs::running(path) || now >= jobs_taken.saturating_add(1800 + jitter) {
+        // slow mode over: the usual cadence again
+        if every != report_every(now, slow_until) {
+            every = report_every(now, slow_until);
+            read_timeout(&mut socket, every)?;
+        }
+        if jobs_now(jobs_due, super::jobs::running(path), now, jobs_taken, jitter, slow_until) {
             jobs_due = false;
             jobs_taken = now;
             if let Err(e) = super::jobs::tick(config, journal, path, key) {
@@ -307,5 +331,24 @@ pub fn run(args: &[String]) -> Result<(), String> {
             % 11;
         std::thread::sleep(Duration::from_secs(backoff + jitter));
         backoff = backoff.saturating_mul(2).min(60);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // the brake (worker glue.rs): slow mode reports four times less often
+    // and takes jobs only on a hint or while some run, until it ends
+    #[test]
+    fn slow_mode_reports_less_and_takes_jobs_only_on_a_hint() {
+        assert_eq!(report_every(100, 0), REPORT_SECONDS);
+        assert_eq!(report_every(100, 200), 4 * REPORT_SECONDS);
+        assert_eq!(report_every(200, 200), REPORT_SECONDS);
+        // half an hour on: taken normally, not in slow mode
+        assert!(jobs_now(false, false, 5000, 3000, 10, 0));
+        assert!(!jobs_now(false, false, 5000, 3000, 10, 9000));
+        assert!(jobs_now(true, false, 5000, 3000, 10, 9000));
+        assert!(jobs_now(false, true, 5000, 3000, 10, 9000));
+        assert!(jobs_now(false, false, 9000, 3000, 10, 9000));
     }
 }

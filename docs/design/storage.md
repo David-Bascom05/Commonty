@@ -33,7 +33,9 @@ OS (os.md): each box gives it room on its ZFS data pool.
 ## Data
 
 - A file is cut into chunks named by a fingerprint keyed to its owner.
-  Identical chunks are stored once; a box learns nothing from the names.
+  Identical chunks are stored once; a box learns nothing from the names,
+  which live only inside sealed catalogs. Each file and each chunk has a
+  key of its own (Key hierarchy, below).
 - Small files are packed into larger bundles first. Packing a git
   repository's objects together, apart from other files, is later.
 - Each chunk is compressed before it is encrypted, with zstd, and kept as it
@@ -84,9 +86,9 @@ OS (os.md): each box gives it room on its ZFS data pool.
   it is added to the account and given the current generation.
 - A stolen device is revoked from any other device: a new link without it, at
   a new generation it never had. Boxes refuse it once they have the link;
-  records are signed again; every bundle is rewritten under the new generation
-  in the background, and the old pieces go at the next cleanup once every
-  device has synced. Until every box has the link, status says so and each
+  records are signed again. Nothing is re-encrypted: what was written before
+  stays under its generation, and what is written next uses the new one
+  (Key hierarchy, Revoking). Until every box has the link, status says so and each
   sync pushes it again (accounts.md, Losing things).
 - If a stolen device got onto a box that missed its revoke, or revoked the
   owner's other devices first, the recovery key takes the account back on
@@ -256,14 +258,13 @@ nothing it can sign and nothing new it can open.
 - Done means done everywhere: the app says the key is replaced only when
   every box the account uses, the storage Worker and the users Worker hold
   it, and otherwise what is left; every sync pushes it on.
-- Re-sealing is a revoke's: records are signed again by the device, every
-  bundle is rewritten under the new generation in the background, each
+- Re-sealing is a revoke's: records are signed again by the device, each
   device seals its catalog anew at its next sync, and "this box is mine"
-  records move to the new generation at the next look. The old pieces go
-  at the next cleanup, once every device has synced.
+  records move to the new generation at the next look. Bundles are not
+  rewritten (Key hierarchy, Revoking).
 - Crashes: once any box holds the hand-over, everything stays readable by
   the new key (its generation seals every older one) and by the devices;
-  re-sealing is marked on the device (`resync`) and resumes at the next
+  re-signing is marked on the device (`resync`) and resumes at the next
   sync, from wherever it stopped. If no box took the link, nothing changed:
   the old key still works, and the app says so.
 - Signing in with the new key needs the account's name: the app finds the
@@ -276,7 +277,9 @@ What a holder of the old key can still do, and cannot:
   opens every generation up to it, so every version of every file that
   existed then, if they also kept the pieces. They can also fetch pieces
   from a box that has not taken the hand-over, or that its operator gives
-  them; those hold only data written before it, and go at the next cleanup.
+  them; those hold only data written before it. Since nothing is
+  re-encrypted, those pieces stay until cleanup drops them for other
+  reasons (Key hierarchy, Revoking).
 - They can compute chunk names: the naming key is the first master's and
   stays, so chunks written before and after still share names. It opens
   nothing; names are only stored inside sealed catalogs. The offline
@@ -289,6 +292,134 @@ What a holder of the old key can still do, and cannot:
   there, and they cannot hand over again or win a box back. At the users
   Worker their key speaks for nobody from the moment it takes the step
   (accounts.md).
+
+## Key hierarchy
+
+Decided by David 2026-12-09, from the research in the storage key
+hierarchy decision: one key per space per epoch, chained, with a random key
+per file and per chunk below it, and lazy revocation. Proton Drive, Keybase,
+CloudKit and Cryptomator Hub have the same shape. What makes a revoke cheap
+is that old data is never re-encrypted for it.
+
+A space is the personal storage of one account, or one shared-content
+namespace (shared-content.md): an organisation's library, an album, a
+private repository.
+
+- Space keys. Each space has one key per epoch. A shared space's comes from
+  the MLS exporter with the label "commonty space key", scoped to the
+  namespace, key set, epoch and generation. The personal space's epoch is
+  the account's key generation (Keys, above): its data key.
+- The epoch chain. Each new epoch seals the key before it with
+  XChaCha20-Poly1305 under the new key, the associated data
+  "commonty epoch v1", the space, and both epoch numbers. So a new member,
+  a new device and the recovery key, holding the newest key, read the whole
+  history; a removed member, holding only older keys, reads nothing newer.
+  The personal chain is the generation chain the account already keeps.
+- File keys. Each file gets a random 256-bit key, and each chunk a random
+  key. The file's manifest (its chunks in order, each chunk's key, size and
+  keyed plaintext hash) is sealed under the file key. The file key is
+  wrapped under the epoch key with XChaCha20-Poly1305 and a random nonce;
+  the associated data is "commonty wrap v1", the space, the epoch, the
+  file and its purpose (original, rendition, pack). Every key seals one
+  kind of thing only, under its own label.
+- Wraps live inside sealed manifests, never as objects of their own: a box
+  that saw a wrap per file would learn how many files a space holds and
+  when each was added.
+- Key commitment. XChaCha20-Poly1305, as every AEAD in use, does not commit
+  to its key: one ciphertext can open to two plaintexts under two keys (an
+  invisible salamander). So a chunk counts as opened only when its
+  plaintext hashes, keyed, to the hash the signed manifest names for it,
+  and each signed entry carries `BLAKE3-derive_key("commonty file key
+  commit", file_key)`, checked before the key is used. Chunks of personal
+  storage are named by that keyed hash already; `crypto::open_chunk`
+  checks it (since 2026-12-09).
+- Signed entries. Every manifest entry and every head is signed with
+  Ed25519 by the writer's device key. A device takes an entry only when that
+  key belonged to a way with Write at the access record's ordered position
+  the entry names (shared-content.md, Authority and ordering). A tag that
+  verifies proves nothing about who wrote: every member with Read holds the
+  space key and can seal. Members' public keys come only from the signed
+  account chain and MLS key packages, never from a directory a server
+  hands out.
+- Anti-rollback. A device keeps the highest epoch and head it has seen of
+  each space and refuses anything older. A writer reads a fresh, challenged
+  head before sealing, so nothing new is sealed under an old epoch, and the
+  Worker refuses a head whose epoch is behind the key set's.
+- Dedup stays inside a space. The space's sealed index maps a keyed
+  fingerprint of a chunk's plaintext (keyed with the space's naming key) to
+  the stored chunk and its key. Stored objects are named at random or by
+  their ciphertext's hash; a fingerprint is never a name a box sees. A
+  convergent, box-visible name would let a former member and a box test
+  whether a known file was uploaded. Never across spaces.
+- Packs are per space: thumbnail packs per space and per month, each sealed
+  under its own random key wrapped by the epoch key (purpose: pack).
+- Albums point at the owner's copy (David, 2026-12-09). An album entry
+  references the owner's file: its chunks stay where they are in the owner's
+  space, and the entry carries that file's key wrapped under the album's
+  epoch key. Nothing is copied or re-encrypted, and a photo takes its space
+  once. The box gate lets the album's readers read exactly the objects the
+  album's entries reference, through a grant per reference tied to the
+  album's access record, and nothing else of the owner's space. Taking a
+  photo out of the album, or a member out of the album, ends that grant at
+  once (shared-content.md, Who reads and writes, rule 8). The leak, accepted:
+  boxes can see that an album and the owner's library share objects.
+- Links carry one file key, or one album's epoch key, after `#`: the part
+  of a link that never reaches a server.
+
+### Revoking
+
+A revoke is an MLS Remove commit (a new key generation, for personal
+storage), a new epoch and, for a shared space, a new reader key. New writes
+use the new epoch only. Nothing is re-encrypted and nothing re-wrapped:
+
+- Personal storage: revoking a device or handing over the recovery key no
+  longer rewrites every bundle. Bundles keep the generation they were sealed
+  under and open through the chain.
+- Shared content: a write after a removal no longer re-encrypts the
+  namespace first (`reseal_chunks` before writes is gone).
+- Optional, per space, for whoever wants it: re-encrypting the old data in
+  the background (`Content::reseal`, `Client::reencrypt`). It is never
+  required and never blocks a write.
+
+What a removed member can still read, plainly: whatever they fetched
+before, and any old ciphertext a box gives them together with an old key
+they kept. Honest boxes refuse them within 10 seconds (shared-content.md,
+Who reads and writes, rules 2 to 4; Placement, for personal storage), and
+that gate, not re-encryption, is what protects old data. A box that colludes
+with them is the accepted residual risk; re-encrypting would only have
+helped against a box that was honest, threw the old pieces away, and only
+then turned. They never get a key of an epoch at or after their removal, so
+nothing written after it.
+
+### Threats and what meets them
+
+| Threat | Met by |
+| --- | --- |
+| A removed member reads new data | a new epoch they never get; the chain only seals backwards |
+| A removed member fetches old ciphertext | the box gate within 10 seconds; a colluding box is accepted |
+| A server substitutes keys or wraps (Nextcloud, Tresorit) | keys only from the signed chain and MLS; wraps sealed with their context |
+| A member injects or alters files (Sync, pCloud) | signed entries checked against Write at the ordered position |
+| Chunks dropped or reordered (Seafile, pCloud) | the signed manifest's chunk list and each chunk's hash |
+| A key switch (invisible salamander) | the plaintext hash check and the key commitment |
+| A server rolls back the key list or a head | monotonic epochs and heads, ordering receipts, challenged reads |
+| Confirming a file through dedup | no box-visible convergent names; dedup inside a space only |
+| Weak wrapping (MEGA) | AEAD only, labels per purpose, no key used for two things |
+| An album reader reaching the owner's library | grants per referenced object only, ended with the reference |
+
+### Moving to it
+
+No re-encryption at all:
+
+- The current generation key is the personal space's epoch-0 key (and each
+  older generation the epoch it was); old bundles keep opening through the
+  existing chain. New files get file and chunk keys; old ones move to the
+  new form only when cleanup repacks them anyway.
+- Shared namespaces: old chunks keep opening with their epoch's exporter
+  key, from the key archive. Old data has no file keys, so re-wrapping it
+  alone is not possible, and not needed.
+- A migration cut off halfway leaves every file readable: an old chunk
+  opens under its epoch's key, a new one under its file key, and both are
+  reached from the newest key through the chain.
 
 ## History
 
@@ -543,7 +674,8 @@ Nothing is lost:
    by exactly one box, while boxes come and go.
 4. Changing the ratio is safe: old pieces stay until the new set is complete,
    even if it stops halfway.
-5. Cleanup never removes what is still used, an upload in flight included.
+5. Cleanup never removes what is still used, an upload in flight included,
+   with packs per space and album entries that point at the owner's copy.
 6. Thinning history never removes the newest version or anything in the 30-day
    window.
 
@@ -574,6 +706,24 @@ Only the owner reads, and nothing is faked:
     the log does not hold; and every
     generation made after the hand-over is sealed only to the new recovery
     half and the devices.
+
+Keys (Key hierarchy):
+
+16. Epoch secrecy: a member removed at epoch e never gets a key of an epoch
+    at or after e, and no write accepted after the removal is sealed under
+    an epoch before e.
+17. Readability: every file stays openable by every current member and by
+    the recovery key through the epoch chain, a migration cut off halfway
+    included.
+18. Revoking re-encrypts nothing: a revoke and the next write touch no
+    stored chunk, and everything readable before stays readable.
+19. Authenticity: every entry a device takes was signed by a way with Write
+    at its ordered position, and every chunk it takes matches its committed
+    hash and key commitment; an album reader reads exactly the objects the
+    album references, and nothing once the reference or the member is gone.
+20. Dedup stays in a space: it never points at another space's chunk, and
+    still never loses an original.
+21. Anti-rollback: the epochs and heads a device takes never go backwards.
 
 Removing a member:
 
@@ -607,7 +757,6 @@ Not proofs, and as important:
 
 ## Later
 
-- Sharing with other people.
 - How much a friend's box stores for others, against what it is given.
 - Moving data from the old system.
 - Packing git repositories' objects together. Bundles have no kind today
@@ -665,6 +814,9 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 
 Not yet:
 
+- The key hierarchy (Key hierarchy, decided 2026-12-09): built so far is
+  the plaintext hash check after opening a chunk and the key commitment on
+  shared chunks; the rest lands with the code and the proofs 16-21.
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
 - Running on more than one real box.

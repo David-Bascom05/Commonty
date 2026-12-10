@@ -866,6 +866,37 @@ test('past half of a free limit is mailed once a day, each limit once', async ()
   }
 });
 
+// Every counter the free plan limits is read and warned of, not only
+// requests: rows written and read, KV writes, GB-s
+test('every daily limit is warned of past half, and past 70% puts the brake on', async () => {
+  const { FREE, usageTotals, overHalf, brake, overBrake, SLOW_KEY } = await import('./worker.js');
+  const day = (o) => ({ viewer: { accounts: [{
+    w: [{ sum: { requests: o.workerRequests ?? 0 } }],
+    o: [{ sum: { requests: o.objectRequests ?? 0 } }],
+    p: [{ sum: { duration: o.objectDuration ?? 0, rowsRead: o.rowsRead ?? 0, rowsWritten: o.rowsWritten ?? 0, inboundWebsocketMsgCount: 0 } }],
+    k: [{ dimensions: { actionType: 'read' }, sum: { requests: o.kvReads ?? 0 } }, { dimensions: { actionType: 'write' }, sum: { requests: o.kvWrites ?? 0 } }],
+  }] } });
+  for (const k of Object.keys(FREE)) {
+    const t = usageTotals(day({ [k]: FREE[k] * 0.55 }));
+    assert.deepEqual(overHalf(t).map(([x]) => x), [k], k);
+    assert.deepEqual(overBrake(t), [], `${k}: 55% is no brake`);
+    assert.deepEqual(overBrake(usageTotals(day({ [k]: FREE[k] * 0.7 }))), [k], k);
+  }
+  const kv = new Map();
+  let puts = 0;
+  const env = { CONTROL: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { puts += 1; kv.set(k, v); } } };
+  const at = new Date('2026-12-10T09:07:00Z');
+  assert.equal(await brake(env, usageTotals(day({ rowsWritten: 60_000 })), at), null);
+  assert.equal(kv.size, 0);
+  const b = await brake(env, usageTotals(day({ rowsWritten: 71_000 })), at);
+  assert.deepEqual(b, { until: Date.parse('2026-12-11T00:00:00Z') / 1000, over: ['rowsWritten'] });
+  assert.equal(kv.get(SLOW_KEY), String(b.until));
+  await brake(env, usageTotals(day({ rowsWritten: 80_000 })), new Date('2026-12-10T10:07:00Z'));
+  assert.equal(puts, 1, 'written once a day');
+  // no binding: nothing to do
+  assert.equal(await brake({}, usageTotals(day({ rowsWritten: 90_000 })), at), null);
+});
+
 // ---- what is mailed (David, 2026-12-09): real problems only, once each
 
 test('a normal update and restart send nothing', async () => {
