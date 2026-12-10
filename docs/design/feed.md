@@ -208,14 +208,16 @@ Account creation is David's. Once, in a browser:
   window's `commonty-changed`, the git bell, the fallback socket), the
   storage Worker's `/feed/handle`, `/feed/wake`, `/feed/challenge` and
   `/feed/socket`, the budget rows, `proofs/model/Transport/Feed.lean`.
-- Not yet (handoff): the Android FCM receiver (firebase-messaging in
-  app/android, deps.json refreshed, `Phone.pushHandle` asking the Worker
-  for a handle, a wake calling the feed's `signal`) and its emulator test;
-  it needs David's Firebase project (Setting up FCM, above). Shared
-  namespaces are not followed by the app yet (only the personal space).
-  The cross-home latency VM test (tests/transport's NAT pair) and an app
-  end to end test of a change on one device on another's screen are to
-  come; `core/feed/tests/feed.rs` measures box to device signals (mem and
-  iroh on loopback). CI status and controller events reach the feed only
-  as `ci/` and `notice/` names stored or told on the local socket: the
-  control agent does not tell it yet.
+- Branch `feed-push` (PR #183): FCM on Android (`Fcm.kt`,
+  `FeedMessagingService`, `Phone.fcmToken`/`pushWoken`/`pushTestWake`),
+  the handle asked of the storage Worker when the FCM token is new
+  (`feed::push_handle`, kept in `feed-push.json`), the emulator walk's FCM
+  wake while locked, and the app test of a change on one device on another
+  within a second (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
+  apiKey, senderId) from David's Firebase project and the Worker's
+  `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
+- Not yet (handoff): shared namespaces are not followed by the app yet
+  (only the personal space); the cross-home latency VM test (tests/
+  transport's NAT pair); the control agent telling the local socket of CI
+  status and owner events (today they reach the feed only as `ci/` and
+  `notice/` names stored); APNs.
