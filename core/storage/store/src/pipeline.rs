@@ -1,4 +1,4 @@
-use crate::crypto::{chunk_id, seal_chunk};
+use crate::crypto::{chunk_id, random_bytes, seal_chunk};
 use crate::erasure;
 use crate::keys::Key;
 use crate::piece;
@@ -40,6 +40,8 @@ pub struct Prepared {
     pub len: usize,
     // None when the chunk is already stored
     pub sealed: Option<Vec<u8>>,
+    // the random key it is sealed under (storage.md, Key hierarchy)
+    pub key: Option<Key>,
 }
 
 pub fn name_chunks(naming: &Key, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Hash> {
@@ -48,9 +50,9 @@ pub fn name_chunks(naming: &Key, data: &[u8], cuts: &[(usize, usize)]) -> Vec<Ha
         .collect()
 }
 
-// compresses (where that helps) and seals the chunks `known` does not have, in parallel
+// compresses (where that helps) and seals the chunks `known` does not have,
+// in parallel, each under a random key of its own
 pub fn prepare(
-    key: &Key,
     data: &[u8],
     cuts: &[(usize, usize)],
     ids: &[Hash],
@@ -66,15 +68,17 @@ pub fn prepare(
         .zip(ids.par_iter())
         .zip(fresh.par_iter())
         .map(|((&(o, l), id), &fresh)| {
-            let sealed = if fresh {
-                Some(seal_chunk(key, id, &data[o..o + l])?)
+            let (sealed, key) = if fresh {
+                let key: Key = random_bytes()?;
+                (Some(seal_chunk(&key, id, &data[o..o + l])?), Some(key))
             } else {
-                None
+                (None, None)
             };
             Ok(Prepared {
                 id: *id,
                 len: l,
                 sealed,
+                key,
             })
         })
         .collect()

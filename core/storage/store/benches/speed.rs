@@ -53,7 +53,7 @@ fn whole_save(keys: &GenKeys, input: &[u8]) -> (u64, u64) {
     let none = |_: &[u8; 32]| false;
     let cuts = pipeline::cut(input);
     let ids = pipeline::name_chunks(&keys.naming, input, &cuts);
-    let prepared = pipeline::prepare(&keys.data, input, &cuts, &ids, &none).unwrap();
+    let prepared = pipeline::prepare(input, &cuts, &ids, &none).unwrap();
     let mut packed: Vec<Vec<u8>> = vec![Vec::new()];
     for p in prepared {
         if packed
@@ -114,9 +114,9 @@ fn main() {
     let ids = pipeline::name_chunks(&keys.naming, &input, &cuts);
     let none = |_: &[u8; 32]| false;
     let t_seal = best(3, || {
-        pipeline::prepare(&keys.data, &input, &cuts, &ids, &none).unwrap()
+        pipeline::prepare(&input, &cuts, &ids, &none).unwrap()
     });
-    let sealed: Vec<u8> = pipeline::prepare(&keys.data, &input, &cuts, &ids, &none)
+    let sealed: Vec<u8> = pipeline::prepare(&input, &cuts, &ids, &none)
         .unwrap()
         .into_iter()
         .flat_map(|p| p.sealed.unwrap_or_default())

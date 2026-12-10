@@ -157,6 +157,7 @@ import Transport
 #print axioms Storage.WorkerAdversary.ordered_refuses_the_second
 #print axioms Storage.Generations.revoked_learns_nothing_new
 #print axioms Storage.Generations.revoke_safe
+#print axioms Storage.Generations.lazy_revoke_safe
 #print axioms Storage.Generations.honest_seals
 #print axioms Storage.Generations.device_reaches_older
 #print axioms Storage.Generations.recovery_reaches_all

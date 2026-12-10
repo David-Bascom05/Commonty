@@ -464,10 +464,12 @@ fn join(dir: &TempDir, a: &mut Client, bs: &[Arc<MemStore>], name: &str) -> Clie
 }
 
 // A stolen phone, revoked from the laptop: a new generation it never had,
-// every bundle rewritten under it, so nothing the phone holds opens a current
-// file; the phone is refused; the laptop and the recovery key read everything.
+// and nothing re-encrypted (storage.md, Key hierarchy, Revoking). What the
+// phone held it may keep; what is written after opens under no key it holds
+// and reaches it through no catalog; the boxes refuse it; the laptop and the
+// recovery key read everything, through the generation chain.
 #[test]
-fn a_revoked_device_opens_no_current_file() {
+fn a_revoked_device_opens_nothing_written_after() {
     let dir = TempDir::new().unwrap();
     let bs = boxes(3);
     let mut a = laptop(&dir, &bs);
@@ -482,77 +484,67 @@ fn a_revoked_device_opens_no_current_file() {
     phone.put("from-phone", b"written on the phone").unwrap();
     phone.sync().unwrap();
     a.sync().unwrap();
-    // everything the phone holds: its device key and every generation it opens
+    // everything the phone holds: every generation it opens, and its catalog
     let stolen = phone.ring().clone();
     assert_eq!(stolen.gens.keys().copied().collect::<Vec<_>>(), vec![0]);
+    let bundles_before: std::collections::BTreeSet<_> = a.cat.bundles.keys().copied().collect();
     let r = a.revoke("phone").unwrap();
     assert_eq!(r.gen, 1);
-    assert!(r.rewritten >= 4, "{r:?}");
+    assert_eq!(r.rewritten, 0, "a revoke re-encrypts nothing");
     assert_eq!(a.account().devices().len(), 1);
     assert_eq!(a.account().gen(), 1);
-    // every current chunk lives in a bundle of generation 1, and no key the
-    // phone holds opens it
-    let mut checked = 0;
-    for l in a.list() {
-        let v = a.resolve(&l.name).unwrap().clone();
-        for r in a.manifest(&v).unwrap().to_vec() {
-            let loc = a.cat.chunks[&r.id];
-            assert_eq!(a.cat.bundles[&loc.bundle].gen, 1);
-            let bundle = a.fetch_bundle(a.cat.bundles[&loc.bundle].stripe.as_ref().unwrap());
-            let sealed = bundle.unwrap()
-                [loc.offset as usize..(loc.offset + loc.sealed as u64) as usize]
-                .to_vec();
-            for k in stolen.gens.values() {
-                let mut out = vec![0u8; r.len as usize];
-                assert!(commonty_storage::crypto::open_chunk(
-                    &k.data,
-                    &k.naming,
-                    &r.id,
-                    &mut sealed.clone(),
-                    &mut out
-                )
-                .is_err());
-            }
-            checked += 1;
-        }
+    a.sync().unwrap();
+    assert!(bundles_before.iter().all(|b| a.cat.bundles.contains_key(b)), "no bundle rewritten");
+    // new writes: their chunks' keys are in no catalog the phone can open,
+    // and no generation the phone holds opens them
+    a.put("after", &data(50_000, 50)).unwrap();
+    a.flush().unwrap();
+    a.sync().unwrap();
+    let id = a.manifest(&a.resolve("after").unwrap().clone()).unwrap()[0].id;
+    let loc = a.cat.chunks[&id];
+    assert_eq!(a.cat.bundles[&loc.bundle].gen, 1);
+    assert!(loc.key.is_some());
+    assert!(!phone.cat.chunks.contains_key(&id));
+    assert!(phone.sync().is_err(), "the boxes refuse the phone");
+    assert!(!phone.cat.chunks.contains_key(&id));
+    let bundle = a.fetch_bundle(a.cat.bundles[&loc.bundle].stripe.as_ref().unwrap()).unwrap();
+    let sealed = bundle[loc.offset as usize..(loc.offset + loc.sealed as u64) as usize].to_vec();
+    for k in stolen.gens.values() {
+        let mut out = vec![0u8; loc.plain as usize];
+        assert!(commonty_storage::crypto::open_chunk(&k.data, &k.naming, &id, &mut sealed.clone(), &mut out).is_err());
     }
-    assert!(checked >= 5);
     // the stripe and keep records are the laptop's now
     for b in a.cat.bundles.values() {
         let st = a.freshest_stripe(b.stripe.as_ref().unwrap());
         assert!(st.valid(&a.signers()));
         assert_ne!(st.signer, phone.device_key().public());
     }
-    // the phone is refused, and cannot put itself back
-    assert!(phone.sync().is_err());
     assert!(phone.put("more", b"x").is_ok(), "local saves still work");
     assert!(phone.flush().is_err());
-    // the laptop reads everything; the old bundles go once cleanup runs
+    // the laptop reads everything
     for (i, f) in files.iter().enumerate() {
         assert_eq!(a.get(&format!("f{i}")).unwrap(), *f);
     }
     assert_eq!(a.get("from-phone").unwrap(), b"written on the phone");
-    let g = a.gc().unwrap();
-    assert!(g.deleted >= 4, "{g:?}");
-    assert!(a.cat.bundles.values().all(|b| b.gen == 1));
     // a device from the recovery key reaches the newest generation and reads all
     let rescued = reader(&dir, &root(&a), &bs, "rescue");
     assert_eq!(rescued.ring().current().0, 1);
     for (i, f) in files.iter().enumerate() {
         assert_eq!(rescued.get(&format!("f{i}")).unwrap(), *f);
     }
-    // new writes use generation 1
-    a.put("after", &data(50_000, 50)).unwrap();
-    a.flush().unwrap();
-    let id = a.manifest(&a.resolve("after").unwrap().clone()).unwrap()[0].id;
-    assert_eq!(a.cat.bundles[&a.cat.chunks[&id].bundle].gen, 1);
+    assert_eq!(rescued.get("after").unwrap(), data(50_000, 50));
+    // and the optional re-encryption still works, and keeps everything readable
+    assert!(a.reencrypt().unwrap() >= 1);
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(a.get(&format!("f{i}")).unwrap(), *f);
+    }
     assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
 }
 
 // A device that wrote under the old generation before it heard of a revoke:
-// its bundles are rewritten at the next sync.
+// its bundles stay as they are and keep opening, through the chain.
 #[test]
-fn bundles_written_before_a_revoke_arrived_are_rewritten() {
+fn bundles_written_before_a_revoke_arrived_stay_readable() {
     let dir = TempDir::new().unwrap();
     let bs = boxes(3);
     let mut a = laptop(&dir, &bs);
@@ -567,13 +559,9 @@ fn bundles_written_before_a_revoke_arrived_are_rewritten() {
     tablet.sync().unwrap();
     assert_eq!(tablet.ring().current().0, 1);
     a.sync().unwrap();
-    assert!(a
-        .cat
-        .bundles
-        .values()
-        .filter(|b| !a.cat.condemned.contains_key(&b.id))
-        .all(|b| b.gen == 1));
+    assert!(a.cat.bundles.values().any(|b| b.gen == 0), "nothing rewritten");
     assert_eq!(a.get("t").unwrap(), data(120_000, 61));
+    assert_eq!(tablet.get("a").unwrap(), data(100_000, 60));
     assert!(phone.sync().is_err());
 }
 
@@ -650,12 +638,8 @@ fn taking_the_account_back_revokes_who_signed_a_branch() {
         assert_eq!(held, *a.account());
         assert!(!fork.replaces(&held));
     }
-    assert!(a
-        .cat
-        .bundles
-        .values()
-        .filter(|b| !a.cat.condemned.contains_key(&b.id))
-        .all(|b| b.gen == g + 2));
+    // nothing re-encrypted: older bundles stay, and open through the chain
+    assert!(a.cat.bundles.values().any(|b| b.gen < g + 2));
     assert_eq!(a.get("a").unwrap(), data(200_000, 80));
 }
 
@@ -768,12 +752,8 @@ fn devices_still_on_the_account_resync_after_a_take_back() {
     assert_eq!(tablet.ring().current().0, gen);
     assert!(!dir.path().join("tablet/resync").exists());
     assert!(!tablet.sync().unwrap().resynced, "once");
-    assert!(tablet
-        .cat
-        .bundles
-        .values()
-        .filter(|b| !tablet.cat.condemned.contains_key(&b.id))
-        .all(|b| b.gen == gen));
+    // nothing re-encrypted: older bundles stay as they were
+    assert!(tablet.cat.bundles.values().any(|b| b.gen < gen));
     for b in tablet.cat.bundles.values() {
         if let Some(st) = &b.stripe {
             assert!(tablet.freshest_stripe(st).valid(&tablet.signers()));
