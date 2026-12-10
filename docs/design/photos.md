@@ -167,6 +167,21 @@ at the size it is shown. It is met by making loading and drawing fast:
   kept on the device for recent and visible videos. Playback starts from
   local data at full quality while the rest streams; seeks fetch ranges in
   parallel.
+- One way to play on every system (David, 2026-12-08): the page reads a
+  video's bytes by ranges from the app's own `photo:` address, mp4box.js
+  (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
+  fragments as they arrive, nothing re-encoded, and a MediaSource plays
+  them (`app/web/screens/photos/video.js`). A seek reads from the keyframe
+  before it. A video the window cannot play (a codec it lacks, a file that
+  is not one) says so and offers the original as a download; it never
+  fails silently.
+- H.264 and HEVC are covered by patents. On Linux, GStreamer decodes with
+  the computer's hardware decoders first (VA-API, NVIDIA, which come with
+  the system's licensed drivers). FFmpeg's software decoders in gst-libav
+  are used only when none can. The .deb and .rpm packages depend on the
+  system's GStreamer plugins; the AppImage carries its own, dynamically
+  linked, with their LGPL and GPL notices (Settings, About, Licences, and
+  in every package).
 - Decoding, caching and drawing are profiled and made fast: the GPU draws,
   copies are avoided, and the UI thread only draws.
 - Hard, failing targets in the UI walk and on a real phone (Pixel 4a),

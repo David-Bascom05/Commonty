@@ -1,0 +1,36 @@
+# Photos' videos on a Linux with nothing for them installed (a fresh
+# ubuntu:24.04): the .deb brings its decoders through its dependencies, the
+# AppImage carries them. Each plays a Pixel's H.264 and an iPhone's HEVC
+# sample in the app's own walk, within 300 ms.
+#   clean-linux-video.sh deb|appimage <the package> <samples folder>
+# Run inside the container as root; the samples are made outside it, so no
+# ffmpeg of the test's own is there to help.
+set -eu
+kind=$1 pkg=$2 samples=$3
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+# what any desktop has, and nothing for video: the walk's screen and bus
+apt-get install -y -qq xvfb xauth dbus git ca-certificates > /dev/null
+if dpkg -l | grep -E '^ii +(gstreamer1.0-libav|gstreamer1.0-plugins-good|libavcodec)' ; then
+  echo "the system had video decoders before the app came" >&2; exit 1
+fi
+case $kind in
+  deb)
+    apt-get install -y -qq "$pkg" > /dev/null
+    app=$(dpkg -L commonty | grep -E '/bin/commonty-app$' | head -1)
+    dpkg -l gstreamer1.0-libav gstreamer1.0-plugins-good | grep '^ii' ;;
+  appimage)
+    cp "$pkg" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
+    export APPIMAGE_EXTRACT_AND_RUN=1
+    app=/tmp/app.AppImage ;;
+esac
+useradd -m walker
+export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov WALK_UNTIL=VideoCannot
+su walker -c "cd ~ && WALK_VIDEO=$WALK_VIDEO WALK_VIDEO_HEVC=$WALK_VIDEO_HEVC WALK_UNTIL=$WALK_UNTIL APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} \
+  timeout 900 xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- $app --walk" > walk.log 2>&1 || true
+grep -E '^walk:   (video|HEVC|seek)' walk.log || { tail -40 walk.log; exit 1; }
+ok() { grep -Eq "$1" walk.log || { echo "$2" >&2; tail -40 walk.log; exit 1; }; }
+ok '^walk:   video starts ([0-9]|[1-9][0-9]|[12][0-9][0-9]) ms' "the Pixel H.264 sample did not start within 300 ms"
+ok '^walk:   HEVC starts ([0-9]|[1-9][0-9]|[12][0-9][0-9]) ms' "the iPhone HEVC sample did not start within 300 ms"
+ok '^walk:   seek [0-9]+ ms' "the Pixel sample did not seek"
+echo "$kind: both play"

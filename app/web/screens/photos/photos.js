@@ -8,6 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
+import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -21,10 +22,31 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
+// a video's file, by ranges: its opening seconds from this device, the rest
+// as it plays (photos.rs, video_bytes)
+const videoUrl = (id) => `${base}m/${id}`;
+// The videos on screen when the grid stops, readied to play before a tap
+// (video.js, hold): each a paused player in the page, out of sight, that
+// the viewer takes over.
+const HELD_ON_SCREEN = 2;
+let shelf = null;
+function readyVideos(ids) {
+  if (!base) return;
+  if (!shelf?.isConnected) { shelf = el("div", { className: "ph-shelf", ariaHidden: "true" }); document.body.append(shelf); }
+  if (!window.MediaSource) return;
+  for (const id of ids.slice(0, HELD_ON_SCREEN).reverse()) {
+    holdVideo(videoUrl(id), () => {
+      const source = new MediaSource();
+      const video = el("video", { className: "ph-video", playsInline: true, preload: "auto", src: URL.createObjectURL(source), dataset: { id } });
+      shelf.append(video);
+      return { video, source };
+    });
+  }
+}
 
 // What opening a photo shows: the screen picture fitted to the viewer's
 // stage in device pixels (photos.css, .ph-stage), made by the device as a
@@ -205,7 +227,7 @@ export const photos = {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
           dataset: { id: e.id },
           onpointerdown: () => picture(e.id),
-          onclick: () => go("photo", { view, id: e.id, month: r.month, tapped: performance.now() }) });
+          onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
         decoded(tileUrl(e.id)).then((img) => {
@@ -214,7 +236,7 @@ export const photos = {
           img.alt = "";
           b.prepend(img);
           if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); }
-          if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
+          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); videoAhead(videoUrl(e.id)); }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
       }
@@ -275,13 +297,13 @@ export const photos = {
         rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + cols).forEach((e, c) => {
           const y = r.top + tile / 2, x = c * (tile + GAP) + tile / 2;
           const seen = y + tile / 2 > top && y - tile / 2 < top + h;
-          list.push({ id: e.id, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
+          list.push({ id: e.id, video: seen && e.media === 1, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
         }));
         list.sort((a, b) => a.d - b.d);
-        then(list.map((x) => x.id));
+        then(list.map((x) => x.id), list.filter((x) => x.video).map((x) => x.id));
       });
     }
-    const onScreen = () => near((ids) => { fitAhead(ids); ahead(ids); });
+    const onScreen = () => near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
     scroller.addEventListener("scroll", () => {
       requestAnimationFrame(draw);
       if (performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
@@ -325,6 +347,7 @@ export const photo = {
     // from the tap that opened it, to the frame that shows its picture
     const opened = p.tapped ?? performance.now();
     window.__photoShown = -1;
+    window.__videoStarted = -1;
     const shownNow = () => { if (window.__photoShown < 0) requestAnimationFrame(() => setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; })); };
     const view = p.view ?? "timeline";
     const stage = el("div", { className: "ph-stage" });
@@ -332,10 +355,62 @@ export const photo = {
     const bar = el("div", { className: "ph-bar" });
     const wrap = el("div", { className: "ph-viewer" }, el("div", { className: "ph-left" }, bar, stage), info);
     let list = [], at = 0;
+    // a video plays at once, at full quality, from where it was tapped
+    // the stop of the video playing now, if one is
+    let stopVideo = null;
+    photo.leave = () => stopVideo?.();
+    const play = (e) => {
+      stopVideo?.();
+      wrap.querySelector(".ph-controls")?.remove();
+      // readied from the grid when it was on screen, else made now
+      const got = takeVideo(videoUrl(e.id));
+      const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
+      const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
+      const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id: e.id } });
+      v.controls = true;
+      v.ariaLabel = "Video";
+      v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
+      stage.replaceChildren(v);
+      const cannot = (why) => {
+        if (stage.firstChild !== v) return;
+        const save = el("button", { type: "button", className: "ph-btn", text: "Download", onclick: () => invoke("photos", { action: { do: "download", id: e.id } }).then((r) => r?.saved && toast("Saved"), fail) });
+        stage.replaceChildren(el("div", { className: "ph-cannot", role: "status", dataset: { why } }, el("p", { text: "This video can't play here yet." }), save));
+        URL.revokeObjectURL(address);
+      };
+      if (!source) { cannot("this window has no MediaSource"); return; }
+      // turned in the viewer when the window does not turn it: fitted to the
+      // stage the other way round
+      const turned = (deg) => {
+        const quarter = deg === 90 || deg === 270;
+        const box = stage.getBoundingClientRect();
+        const pad = 32;
+        const [w, h] = [v.videoWidth, v.videoHeight];
+        const s = quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h);
+        v.style.maxWidth = v.style.maxHeight = "none";
+        v.style.width = `${w * s}px`;
+        v.style.height = `${h * s}px`;
+        v.style.transform = `rotate(${deg}deg)`;
+        v.dataset.turned = String(deg);
+        // the window's own controls would turn with the picture: these stay upright
+        v.controls = false;
+        const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+        const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
+        const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
+        const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
+          oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
+        const time = el("span", { className: "ph-time", text: "0:00" });
+        v.addEventListener("timeupdate", () => { if (v.duration) bar.value = String(Math.round((v.currentTime / v.duration) * 1000)); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration || 0)}`; });
+        v.addEventListener("play", () => shows("pause"));
+        v.addEventListener("pause", () => shows("play"));
+        stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
+      };
+      stopVideo = got ? got.start(cannot, turned) : playVideo(v, source, videoUrl(e.id), cannot, turned);
+    };
     const show = (i) => {
       at = i;
       const e = list[i];
       if (!e) return;
+      if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
       picture(e.id).then((img) => {
         if (list[at] !== e) return;
         if (img && stage.firstChild === img) return;
@@ -372,8 +447,15 @@ export const photo = {
     stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     // the picture first, from what was decoded on the way here
-    ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
-    ready().then(() => month(view, p.month)).then((entries) => { list = entries; show(Math.max(0, entries.findIndex((e) => e.id === p.id))); });
+    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play({ id: p.id }); });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
+    // the month around it, for swiping; one not in that month (moved, or just
+    // added) stays what is shown, alone, never replaced by another
+    ready().then(() => month(view, p.month)).then((entries) => {
+      const i = entries.findIndex((e) => e.id === p.id);
+      list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
+      show(Math.max(0, i));
+    });
     return wrap;
   },
 };
