@@ -4,7 +4,7 @@
 //! unanswered, then a quiet minute; at most 16 wait in all. Times are
 //! seconds, given by the caller
 use crate::peer::Program;
-use crate::proto::Service;
+use crate::proto::{Grant, Service};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -42,6 +42,8 @@ pub struct Row {
     pub last: u64,
     /// allowed now: Stop is offered
     pub allowed: bool,
+    /// what it may do in Photos, in words, while allowed there
+    pub photos: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -51,6 +53,8 @@ pub struct Gate {
     revisions: BTreeMap<Program, Option<u64>>,
     allowed: BTreeMap<Program, BTreeSet<Service>>,
     denied: BTreeMap<Program, BTreeSet<Service>>,
+    // what each program allowed in Photos may do there, as the person chose
+    grants: BTreeMap<Program, Grant>,
     // counted by the program's file, not its process: a program that starts
     // itself again and again is still one program asking
     asked: BTreeMap<PathBuf, Vec<u64>>,
@@ -140,6 +144,32 @@ impl Gate {
         if let Some(f) = from.get_mut(p) {
             f.remove(&s);
         }
+        if s == Service::Photos {
+            self.grants.remove(p);
+        }
+    }
+
+    /// Allowed in Photos with this much (an Allow's own choice). Only for a
+    /// program allowed there now; a grant that does not check is read only
+    /// of nothing: refused
+    pub fn grant(&mut self, p: &Program, g: Grant) {
+        if self.allowed(p, Service::Photos) && g.check().is_ok() {
+            self.grants.insert(p.clone(), g);
+        } else {
+            self.answer(p, Service::Photos, false);
+        }
+    }
+
+    /// What `p` may do in Photos now: nothing unless allowed there, and only
+    /// what was chosen. Other services are not scoped
+    pub fn grant_of(&self, p: &Program, s: Service) -> Option<Grant> {
+        if !self.allowed(p, s) {
+            return None;
+        }
+        if s != Service::Photos {
+            return Some(Grant::all());
+        }
+        self.grants.get(p).cloned()
     }
 
     /// Locking: no approval, no denial, no question counts any more
@@ -148,6 +178,7 @@ impl Gate {
         self.revisions.clear();
         self.allowed.clear();
         self.denied.clear();
+        self.grants.clear();
         self.asked.clear();
         self.quiet.clear();
         self.asked_all.clear();
@@ -157,6 +188,7 @@ impl Gate {
     pub fn stop(&mut self, key: &str) -> Option<Program> {
         let p = self.allowed.keys().find(|p| p.key() == key).cloned()?;
         self.allowed.remove(&p);
+        self.grants.remove(&p);
         self.revisions.insert(p.clone(), self.revision(&p).and_then(|n| n.checked_add(1)));
         Some(p)
     }
@@ -165,6 +197,7 @@ impl Gate {
     pub fn forget_ended(&mut self, alive: impl Fn(&Program) -> bool) {
         self.allowed.retain(|p, _| alive(p));
         self.denied.retain(|p, _| alive(p));
+        self.grants.retain(|p, _| alive(p));
     }
 
     pub fn used(&mut self, p: &Program, s: Service, now: u64) {
@@ -196,6 +229,7 @@ impl Gate {
                     services: services.iter().map(|s| s.name().to_string()).collect(),
                     last: u.last,
                     allowed: self.allowed.get(p).is_some_and(|a| !a.is_empty()),
+                    photos: self.grant_of(p, Service::Photos).map(|g| g.words()),
                 }
             })
             .collect();
@@ -211,6 +245,35 @@ mod tests {
 
     fn prog(pid: u32) -> Program {
         Program { pid, start: 7, path: PathBuf::from(format!("/usr/bin/prog{pid}")) }
+    }
+
+    // Photos only within what the person chose: no grant chosen is nothing,
+    // and a lock, Stop or Deny ends the grant with the approval
+    #[test]
+    fn photos_reaches_only_what_was_chosen() {
+        let mut g = Gate::default();
+        let (a, b) = (prog(1), prog(2));
+        g.answer(&a, Service::Photos, true);
+        assert_eq!(g.grant_of(&a, Service::Photos), None, "allowed, nothing chosen: nothing");
+        let albums = Grant { write: false, albums: Some(vec!["ab".repeat(16)]) };
+        g.grant(&a, albums.clone());
+        assert_eq!(g.grant_of(&a, Service::Photos), Some(albums));
+        assert_eq!(g.grant_of(&a, Service::Git), None, "not allowed Git");
+        assert!(g.rows().iter().any(|r| r.photos.as_deref() == Some("read only, 1 album")));
+        // a grant for a program not allowed, or one that does not check, is refused
+        g.grant(&b, Grant::all());
+        assert_eq!(g.grant_of(&b, Service::Photos), None);
+        g.answer(&b, Service::Photos, true);
+        g.grant(&b, Grant { write: true, albums: Some(vec!["not an id".into()]) });
+        assert_eq!(g.decide(&b, Service::Photos), Decision::Denied);
+        assert_eq!(g.grant_of(&b, Service::Photos), None);
+        // asked again after Stop: the old grant does not come back
+        assert!(g.stop(&a.key()).is_some());
+        g.answer(&a, Service::Photos, true);
+        assert_eq!(g.grant_of(&a, Service::Photos), None);
+        g.grant(&a, Grant::all());
+        g.lock();
+        assert_eq!(g.grant_of(&a, Service::Photos), None);
     }
 
     #[test]

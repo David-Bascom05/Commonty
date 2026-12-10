@@ -409,7 +409,7 @@ function developer() {
     if (!devState.programs.length) { list.replaceChildren(el("div", { className: "empty", text: "No program has used Commonty yet" })); return; }
     list.replaceChildren(...devState.programs.map((p) => {
       const row = el("c-row", {
-        icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
+        icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.photos ? ` (Photos: ${p.photos})` : ""}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
         badge: p.allowed ? "Allowed" : undefined, badgeTone: "green",
         action: p.allowed ? "Stop" : undefined,
       });

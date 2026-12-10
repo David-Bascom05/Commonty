@@ -42,6 +42,7 @@ fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
 /// Forget the open library (the device locked).
 pub(crate) fn forget(device: &Device) {
     crate::photos_albums::forget();
+    crate::photos_agent::forget();
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }

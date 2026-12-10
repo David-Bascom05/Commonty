@@ -21,6 +21,7 @@ pub enum Service {
     Git,
     Files,
     Mail,
+    Photos,
 }
 
 impl Service {
@@ -29,6 +30,45 @@ impl Service {
             Service::Git => "Git",
             Service::Files => "Files",
             Service::Mail => "Mail",
+            Service::Photos => "Photos",
+        }
+    }
+}
+
+/// What a program may do in Photos, as the person chose it when allowing
+/// it (photos.md, Programs and services): add as well as read, and the
+/// whole library or only some albums. Other services are not scoped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    /// import, add to and take out of albums, move to Trash
+    pub write: bool,
+    /// only these albums' photos (their ids); None is the whole library
+    pub albums: Option<Vec<String>>,
+}
+
+impl Grant {
+    pub fn all() -> Grant {
+        Grant { write: true, albums: None }
+    }
+    pub fn read_only() -> Grant {
+        Grant { write: false, albums: None }
+    }
+    pub fn check(&self) -> Result<(), String> {
+        if let Some(a) = &self.albums {
+            if a.is_empty() || a.len() > 1000 || a.iter().any(|x| !hex(x, 32)) {
+                return Err("albums are named by their ids".into());
+            }
+        }
+        Ok(())
+    }
+    /// What the question and the programs list say of it
+    pub fn words(&self) -> String {
+        let what = if self.write { "read and add" } else { "read only" };
+        match &self.albums {
+            None => format!("{what}, the whole library"),
+            Some(a) if a.len() == 1 => format!("{what}, 1 album"),
+            Some(a) => format!("{what}, {} albums", a.len()),
         }
     }
 }
@@ -213,6 +253,71 @@ pub enum Request {
     },
     #[serde(rename = "mail.read")]
     MailRead { id: String },
+    /// the photos the grant reaches, newest first: by view, album, dates
+    /// (seconds), words in their details, photo or video; `after` pages
+    #[serde(rename = "photos.list")]
+    PhotosList {
+        #[serde(default)]
+        view: Option<String>,
+        #[serde(default)]
+        album: Option<String>,
+        #[serde(default)]
+        from: Option<i64>,
+        #[serde(default)]
+        to: Option<i64>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+        #[serde(default)]
+        after: Option<String>,
+    },
+    /// one photo's bytes follow the answer: its original as taken, as
+    /// edited, or its screen or grid picture
+    #[serde(rename = "photos.get")]
+    PhotosGet { id: String, what: String },
+    /// a photo or video (`size` bytes follow); what the program knows of it
+    /// is taken where the file says nothing
+    #[serde(rename = "photos.import")]
+    PhotosImport {
+        name: String,
+        size: u64,
+        #[serde(default)]
+        taken: Option<i64>,
+        /// "<lat>,<lon>"
+        #[serde(default)]
+        place: Option<String>,
+        #[serde(default)]
+        caption: Option<String>,
+        #[serde(default)]
+        album: Option<String>,
+    },
+    /// the ids to export, as photos.list finds them; `all` with no other
+    /// choice is the whole library (asked every time)
+    #[serde(rename = "photos.export")]
+    PhotosExport {
+        #[serde(default)]
+        album: Option<String>,
+        #[serde(default)]
+        from: Option<i64>,
+        #[serde(default)]
+        to: Option<i64>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        all: bool,
+    },
+    #[serde(rename = "photos.albums")]
+    PhotosAlbums,
+    #[serde(rename = "photos.albumAdd")]
+    PhotosAlbumAdd { album: String, ids: Vec<String> },
+    #[serde(rename = "photos.albumRemove")]
+    PhotosAlbumRemove { album: String, ids: Vec<String> },
+    /// to Trash (asked every time)
+    #[serde(rename = "photos.trash")]
+    PhotosTrash { ids: Vec<String> },
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -231,6 +336,10 @@ pub const MOST_LFS: u64 = 5_000_000_000;
 pub const MOST_PACK: u64 = 4 << 30;
 pub const MOST_FILE: u64 = 4 << 30;
 pub const MOST_BODY: usize = 200 << 10;
+/// a photo or video taken in: storage's largest file
+pub const MOST_PHOTO: u64 = 64 << 30;
+/// ids in one photos request
+pub const MOST_IDS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -266,6 +375,11 @@ pub enum Risk {
     DeleteFile { name: String },
     /// `reaching`: the member an alias reaches, as the app found it
     SendMail { to: String, subject: String, reaching: Option<String> },
+    TrashPhotos { count: u64 },
+    /// every photo the grant reaches
+    ExportAllPhotos,
+    /// originals of this many photos in one sitting, past the first thousand
+    ExportPhotos { count: u64 },
 }
 
 impl Risk {
@@ -319,6 +433,9 @@ impl Risk {
             Risk::SendMail { to, subject, reaching: Some(who) } => {
                 format!("send mail to {to} (reaching {who}): \u{201c}{subject}\u{201d}")
             }
+            Risk::TrashPhotos { count } => format!("move {count} photo{} to Trash", if *count == 1 { "" } else { "s" }),
+            Risk::ExportAllPhotos => "export every photo it can reach, originals and all".into(),
+            Risk::ExportPhotos { count } => format!("export the originals of {count} more photos"),
         }
     }
 }
@@ -404,6 +521,31 @@ fn output_name(s: &str) -> bool {
         && !s.chars().any(|c| c.is_control() || c == '\\')
 }
 
+// photos' ids: 64 hex digits, between 1 and MOST_IDS of them
+fn photo_ids(ids: &[String]) -> Result<(), String> {
+    if ids.is_empty() || ids.len() > MOST_IDS || ids.iter().any(|i| !hex(i, 64)) {
+        return Err("photos are named by their ids (1 to 1,000)".into());
+    }
+    Ok(())
+}
+
+// an album (32 hex digits), dates in seconds in order, and words of one line
+fn photo_choice(album: Option<&str>, from: Option<i64>, to: Option<i64>, words: Option<&str>) -> Result<(), String> {
+    if album.is_some_and(|a| !hex(a, 32)) {
+        return Err("an album is named by its id".into());
+    }
+    let year_9999 = 253_402_300_799;
+    if [from, to].iter().flatten().any(|t| !(0..=year_9999).contains(t)) || matches!((from, to), (Some(a), Some(b)) if a > b) {
+        return Err("dates are seconds since 1970, from before to".into());
+    }
+    if let Some(w) = words {
+        if !plain(w, 500) {
+            return Err("words of one line, at most 500 bytes".into());
+        }
+    }
+    Ok(())
+}
+
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -445,6 +587,8 @@ impl Request {
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
+            PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
+            | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
         }
     }
 
@@ -488,6 +632,14 @@ impl Request {
             MailList { .. } => "mail.list",
             MailRead { .. } => "mail.read",
             MailSend { .. } => "mail.send",
+            PhotosList { .. } => "photos.list",
+            PhotosGet { .. } => "photos.get",
+            PhotosImport { .. } => "photos.import",
+            PhotosExport { .. } => "photos.export",
+            PhotosAlbums => "photos.albums",
+            PhotosAlbumAdd { .. } => "photos.albumAdd",
+            PhotosAlbumRemove { .. } => "photos.albumRemove",
+            PhotosTrash { .. } => "photos.trash",
         }
     }
 
@@ -496,7 +648,7 @@ impl Request {
         match self {
             Request::GitAt { request, .. } => request.input(),
             Request::GitPush { size, .. } | Request::GitLfsUpload { size, .. } | Request::FilesPut { size, .. }
-            | Request::GitPackagePublish { size, .. } => {
+            | Request::GitPackagePublish { size, .. } | Request::PhotosImport { size, .. } => {
                 Some(*size)
             }
             _ => None,
@@ -522,6 +674,8 @@ impl Request {
             }
             Request::GitPrivate { repo, lose_missing: true } => Some(Risk::PrivateLosing { repo: repo.clone() }),
             Request::FilesDelete { name } => Some(Risk::DeleteFile { name: name.clone() }),
+            Request::PhotosTrash { ids } => Some(Risk::TrashPhotos { count: ids.len() as u64 }),
+            Request::PhotosExport { album: None, from: None, to: None, text: None, all: true } => Some(Risk::ExportAllPhotos),
             // an alias's member, as the program said it: the app sends only
             // if that is whom the alias reaches
             Request::MailSend { to, subject, confirm, .. } => {
@@ -732,6 +886,53 @@ impl Request {
                 }
                 Ok(())
             }
+            PhotosList { view, album, from, to, text: t, kind, limit, after } => {
+                if view.as_deref().is_some_and(|v| !matches!(v, "timeline" | "favourites")) {
+                    return Err("a view is timeline or favourites".into());
+                }
+                photo_choice(album.as_deref(), *from, *to, t.as_deref())?;
+                if kind.as_deref().is_some_and(|k| !matches!(k, "photo" | "video")) {
+                    return Err("a kind is photo or video".into());
+                }
+                if limit.is_some_and(|l| l == 0 || l as usize > MOST_IDS) {
+                    return Err("a limit of 1 to 1,000".into());
+                }
+                if after.as_deref().is_some_and(|a| !hex(a, 64)) {
+                    return Err("after names a photo by its id".into());
+                }
+                Ok(())
+            }
+            PhotosGet { id, what } => {
+                photo_ids(std::slice::from_ref(id))?;
+                if !matches!(what.as_str(), "original" | "edited" | "screen" | "grid") {
+                    return Err("what is original, edited, screen or grid".into());
+                }
+                Ok(())
+            }
+            PhotosImport { name, size, taken, place, caption, album } => {
+                if !plain(name, 255) || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+                    return Err("a file's own name, no folders".into());
+                }
+                if *size == 0 || *size > MOST_PHOTO {
+                    return Err("a photo or video of at most 64 GB".into());
+                }
+                photo_choice(album.as_deref(), *taken, None, caption.as_deref())?;
+                if let Some(p) = place {
+                    let ok = p.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?)))
+                        .is_some_and(|(lat, lon)| (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon));
+                    if !ok {
+                        return Err("a place is \"<lat>,<lon>\"".into());
+                    }
+                }
+                Ok(())
+            }
+            PhotosExport { album, from, to, text: t, .. } => photo_choice(album.as_deref(), *from, *to, t.as_deref()),
+            PhotosAlbums => Ok(()),
+            PhotosAlbumAdd { album, ids } | PhotosAlbumRemove { album, ids } => {
+                photo_choice(Some(album), None, None, None)?;
+                photo_ids(ids)
+            }
+            PhotosTrash { ids } => photo_ids(ids),
             MailRead { id } => {
                 if !hex(id, 32) {
                     return Err("a message id is 32 hex digits".into());
@@ -891,6 +1092,33 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "shop.x7f2", "confirm": "alice", "subject": "s", "body": "" })).is_ok());
         assert!(p(json!({ "do": "git.private", "repo": "a", "loseMissing": true })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "git.private", "repo": "a" })).unwrap().risk().is_none());
+    }
+
+    // Photos' requests: every id, album, date and word checked at the edge;
+    // Trash and exporting everything asked every time
+    #[test]
+    fn photos_requests_are_checked() {
+        let id = "ab".repeat(32);
+        let album = "cd".repeat(16);
+        assert!(p(json!({ "do": "photos.list", "album": album, "from": 0, "to": 100, "text": "beach", "kind": "video", "limit": 50 })).is_ok());
+        assert!(p(json!({ "do": "photos.list", "view": "hidden" })).is_err(), "Hidden is never a program's");
+        assert!(p(json!({ "do": "photos.list", "from": 100, "to": 0 })).is_err());
+        assert!(p(json!({ "do": "photos.list", "limit": 5000 })).is_err());
+        assert!(p(json!({ "do": "photos.get", "id": id, "what": "original" })).is_ok());
+        assert!(p(json!({ "do": "photos.get", "id": id, "what": "key" })).is_err());
+        assert!(p(json!({ "do": "photos.get", "id": "../x", "what": "grid" })).is_err());
+        assert!(p(json!({ "do": "photos.import", "name": "IMG_1.JPG", "size": 10, "place": "42.3,-71.0" })).is_ok());
+        assert!(p(json!({ "do": "photos.import", "name": "a/b.jpg", "size": 10 })).is_err());
+        assert!(p(json!({ "do": "photos.import", "name": "a.jpg", "size": 10, "place": "200,0" })).is_err());
+        assert!(p(json!({ "do": "photos.import", "name": "a.jpg", "size": 0 })).is_err());
+        assert!(p(json!({ "do": "photos.albumAdd", "album": album, "ids": [] })).is_err());
+        assert!(p(json!({ "do": "photos.trash", "ids": vec![id.clone(); 1001] })).is_err());
+        let trash = p(json!({ "do": "photos.trash", "ids": [id] })).unwrap();
+        assert_eq!(trash.risk(), Some(Risk::TrashPhotos { count: 1 }));
+        assert_eq!(p(json!({ "do": "photos.export", "all": true })).unwrap().risk(), Some(Risk::ExportAllPhotos));
+        assert_eq!(p(json!({ "do": "photos.export", "album": album })).unwrap().risk(), None);
+        assert_eq!(p(json!({ "do": "photos.albums" })).unwrap().service(), Service::Photos);
+        assert!(Grant { write: false, albums: Some(vec![]) }.check().is_err());
     }
 
     #[test]

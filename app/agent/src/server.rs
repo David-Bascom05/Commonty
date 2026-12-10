@@ -6,7 +6,7 @@ use crate::frame::{self, Frame};
 use crate::gate::{Decision, Gate, Row};
 use crate::ipc::{Closer, Listener, Peer, Stream};
 use crate::peer::{self, Program};
-use crate::proto::{self, Answer, Hello, Request, Risk, Service, MOST_JSON};
+use crate::proto::{self, Answer, Grant, Hello, Request, Risk, Service, MOST_JSON};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +62,17 @@ pub trait Backend: Send + Sync + 'static {
     /// One request, already checked. `input`: the bytes that came with it,
     /// in a file. `confirm` asks the person about a risk found on the way
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
+    /// What the person chose when allowing a program Photos (photos.md,
+    /// Programs and services): read only of the whole library unless the
+    /// app says more
+    fn grant_for(&self, _q: &Question) -> Grant {
+        Grant::read_only()
+    }
+    /// A Photos request, already checked, answered within `grant` alone
+    fn serve_photos(&self, _req: Request, _grant: &Grant, _input: Option<&Path>,
+        _confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        Err("Photos is not served here".into())
+    }
     /// Developer settings' list changed
     fn changed(&self) {}
     /// The account's username, told to each program that is allowed in
@@ -335,6 +346,11 @@ impl Server {
         guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
         let _ = say(s, Answer::Wait(WAITING.into()));
         let yes = self.backend.ask(&q);
+        // what Photos was allowed with, asked of the app before the gate is held
+        let chosen = match &q {
+            Question::Use { service: Service::Photos, .. } if yes => Some(self.backend.grant_for(&q)),
+            _ => None,
+        };
         let mut g = guard(&self.gate);
         g.end_ask(&p, yes);
         let session = self.backend.session();
@@ -345,6 +361,9 @@ impl Server {
         }
         if let Question::Use { service, .. } = &q {
             g.answer(&p, *service, yes);
+        }
+        if let Some(c) = chosen {
+            g.grant(&p, c);
         }
         drop(g);
         self.backend.changed();
@@ -501,10 +520,20 @@ impl Server {
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
                     self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
                 });
+                // Photos only within what the person chose; none means nothing
+                let grant = if service == Service::Photos { guard(&self.gate).grant_of(program, service) } else { None };
                 let server = self.clone();
                 let program = program.clone();
                 let check: Authorization = Arc::new(move || server.still(&program, service, permit));
-                authorized_scope(check, || self.backend.serve(req, input.as_ref().map(|i| i.0.as_path()), &mut confirm))
+                let input = input.as_ref().map(|i| i.0.as_path());
+                if service == Service::Photos {
+                    match grant {
+                        Some(grant) => authorized_scope(check, || self.backend.serve_photos(req, &grant, input, &mut confirm)),
+                        None => Err("Photos was not allowed for this program".into()),
+                    }
+                } else {
+                    authorized_scope(check, || self.backend.serve(req, input, &mut confirm))
+                }
             };
             drop(input);
             // locked or stopped meanwhile: nothing more is sent

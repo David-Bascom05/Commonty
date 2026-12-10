@@ -42,3 +42,10 @@ body.frame-app #view { overflow: auto; }
 .agent-card .words { margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
 .agent-card .path { margin: 0; font: 13px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
 .agent-card .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.ask-scope { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+.ask-choice { display: flex; gap: 8px; flex-wrap: wrap; }
+.ask-choice label { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--edge); border-radius: var(--r); cursor: pointer; font-size: 14px; }
+.ask-choice label:has(input:checked) { border-color: var(--navy); background: var(--picked); }
+.ask-albums { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow: auto; padding: 4px 2px; }
+.ask-albums[hidden] { display: none; }
+.ask-albums label { display: flex; align-items: center; gap: 8px; font-size: 14px; }

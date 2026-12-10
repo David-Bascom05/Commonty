@@ -1,0 +1,260 @@
+//! A photo as edited (photos.md, Editing): its recipe applied the way the
+//! editor shows it, for an export. The editor's own order: flipped, then
+//! turned and straightened (CSS `rotate(turns·90 + straighten) scaleX(flip)`),
+//! then cropped; the four adjustments as CSS filters in their order
+//! (brightness, contrast, saturate, sepia for warmth); then the markup drawn
+//! in fractions of what that leaves, its line width a fraction of its width.
+use commonty_photos_core::recipe::{Mark, Point, Recipe};
+use image::{imageops, Rgb, RgbImage};
+
+/// The edited picture as a JPEG, or why it cannot be made here: a file this
+/// device does not draw, or markup with words (drawn only in the app, whose
+/// fonts these are)
+pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
+    recipe.check()?;
+    if recipe.markup.iter().any(|m| matches!(m, Mark::Text { .. })) {
+        return Err("this photo's edit has words in it, which export only from the app".into());
+    }
+    let kind = commonty_photos_core::kept::sniff(original);
+    let details = commonty_photos_core::exif::read(original);
+    let source: &[u8] = match kind {
+        commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
+        | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
+        commonty_photos_core::kept::Kind::RawTiff => commonty_photos_core::exif::raw_preview(original).ok_or("a raw file without a preview")?,
+        _ => return Err("not a picture this device draws".into()),
+    };
+    let orientation = details.orientation.unwrap_or(1);
+    let mut img = crate::upright(crate::decode(source)?, orientation).into_rgb8();
+    if recipe.flip {
+        imageops::flip_horizontal_in_place(&mut img);
+    }
+    for _ in 0..recipe.turns % 4 {
+        img = imageops::rotate90(&img);
+    }
+    if recipe.straighten != 0.0 {
+        img = straighten(&img, recipe.straighten);
+    }
+    if let Some(r) = recipe.crop {
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let x = (r.x * w).floor().max(0.0) as u32;
+        let y = (r.y * h).floor().max(0.0) as u32;
+        let cw = ((r.w * w).round() as u32).clamp(1, img.width() - x.min(img.width() - 1));
+        let ch = ((r.h * h).round() as u32).clamp(1, img.height() - y.min(img.height() - 1));
+        img = imageops::crop_imm(&img, x.min(img.width() - 1), y.min(img.height() - 1), cw, ch).to_image();
+    }
+    adjust(&mut img, recipe);
+    let w = img.width() as f32;
+    for m in &recipe.markup {
+        draw(&mut img, m, w);
+    }
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 92)
+        .encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+// turned by `deg` clockwise about the middle and drawn larger just enough
+// that no corner shows (the editor turns it within its frame)
+fn straighten(img: &RgbImage, deg: f32) -> RgbImage {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let a = deg.to_radians();
+    let (s, c) = (a.sin().abs(), a.cos());
+    let zoom = c + s * (w.max(h) / w.min(h));
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let (sin, cos) = (a.sin(), a.cos());
+    RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        // back from the output to the source: undo the zoom, then the turn
+        let (dx, dy) = ((x as f32 + 0.5 - cx) / zoom, (y as f32 + 0.5 - cy) / zoom);
+        let sx = dx * cos + dy * sin + cx - 0.5;
+        let sy = -dx * sin + dy * cos + cy - 0.5;
+        bilinear(img, sx, sy)
+    })
+}
+
+fn bilinear(img: &RgbImage, x: f32, y: f32) -> Rgb<u8> {
+    let (w, h) = (img.width() as i64 - 1, img.height() as i64 - 1);
+    let (x0, y0) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let px = |x: i64, y: i64| img.get_pixel(x.clamp(0, w) as u32, y.clamp(0, h) as u32).0;
+    let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        let top = a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx;
+        let bottom = c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx;
+        out[i] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
+    }
+    Rgb(out)
+}
+
+// CSS filters' own formulas (Filter Effects 1), on 0..1 values
+fn adjust(img: &mut RgbImage, r: &Recipe) {
+    if r.brightness == 0.0 && r.contrast == 0.0 && r.saturation == 0.0 && r.warmth <= 0.0 {
+        return;
+    }
+    let (b, c, s) = (1.0 + r.brightness, 1.0 + r.contrast, 1.0 + r.saturation);
+    let sepia = (r.warmth.max(0.0) * 0.3).min(1.0);
+    let k = 1.0 - sepia;
+    let sat = [
+        [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+        [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+        [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+    ];
+    let sep = [
+        [0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k],
+        [0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k],
+        [0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k],
+    ];
+    let mul = |m: &[[f32; 3]; 3], v: [f32; 3]| {
+        let mut o = [0.0; 3];
+        for (i, row) in m.iter().enumerate() {
+            o[i] = (row[0] * v[0] + row[1] * v[1] + row[2] * v[2]).clamp(0.0, 1.0);
+        }
+        o
+    };
+    for p in img.pixels_mut() {
+        let mut v = p.0.map(|x| x as f32 / 255.0);
+        v = v.map(|x| (x * b).clamp(0.0, 1.0));
+        v = v.map(|x| ((x - 0.5) * c + 0.5).clamp(0.0, 1.0));
+        v = mul(&sat, v);
+        v = mul(&sep, v);
+        p.0 = v.map(|x| (x * 255.0).round() as u8);
+    }
+}
+
+fn colour(c: &str) -> [f32; 3] {
+    let h = |i: usize| u8::from_str_radix(c.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f32;
+    [h(1), h(3), h(5)]
+}
+
+// one mark, as the editor's canvas strokes it: round ends and joins, the
+// highlighter at 45%
+fn draw(img: &mut RgbImage, m: &Mark, w: f32) {
+    let h = img.height() as f32;
+    let at = |p: &Point| (p.x * w, p.y * h);
+    let (segments, col, width, alpha): (Vec<((f32, f32), (f32, f32))>, &str, f32, f32) = match m {
+        Mark::Pen { points, color, width, highlighter } => {
+            let pts: Vec<_> = points.iter().map(at).collect();
+            let segs = if pts.len() == 1 { vec![(pts[0], pts[0])] } else { pts.windows(2).map(|p| (p[0], p[1])).collect() };
+            (segs, color, *width * w, if *highlighter { 0.45 } else { 1.0 })
+        }
+        Mark::Arrow { from, to, color, width } => {
+            let (a, b) = (at(from), at(to));
+            let lw = *width * w;
+            let ang = (b.1 - a.1).atan2(b.0 - a.0);
+            let head = lw * 4.0;
+            let l = (b.0 - head * (ang - 0.5).cos(), b.1 - head * (ang - 0.5).sin());
+            let r = (b.0 - head * (ang + 0.5).cos(), b.1 - head * (ang + 0.5).sin());
+            (vec![(a, b), (l, b), (b, r)], color, lw, 1.0)
+        }
+        Mark::Rect { rect, color, width } => {
+            let (x0, y0, x1, y1) = (rect.x * w, rect.y * h, (rect.x + rect.w) * w, (rect.y + rect.h) * h);
+            (vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))], color, *width * w, 1.0)
+        }
+        Mark::Ellipse { rect, color, width } => {
+            let (cx, cy, rx, ry) = ((rect.x + rect.w / 2.0) * w, (rect.y + rect.h / 2.0) * h, rect.w * w / 2.0, rect.h * h / 2.0);
+            let n = 128;
+            let p = |i: usize| {
+                let t = i as f32 / n as f32 * std::f32::consts::TAU;
+                (cx + rx * t.cos(), cy + ry * t.sin())
+            };
+            ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w, 1.0)
+        }
+        Mark::Text { .. } => return,
+    };
+    stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);
+}
+
+// every pixel within `r` of a segment, covered once (so a highlighter's
+// overlaps do not darken), edges smoothed over a pixel
+fn stroke(img: &mut RgbImage, segs: &[((f32, f32), (f32, f32))], col: [f32; 3], r: f32, alpha: f32) {
+    if segs.is_empty() {
+        return;
+    }
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    let mut lo = (f32::MAX, f32::MAX);
+    let mut hi = (f32::MIN, f32::MIN);
+    for (a, b) in segs {
+        lo = (lo.0.min(a.0).min(b.0), lo.1.min(a.1).min(b.1));
+        hi = (hi.0.max(a.0).max(b.0), hi.1.max(a.1).max(b.1));
+    }
+    let x0 = ((lo.0 - r - 1.0).floor() as i64).clamp(0, iw);
+    let x1 = ((hi.0 + r + 1.0).ceil() as i64).clamp(0, iw);
+    let y0 = ((lo.1 - r - 1.0).floor() as i64).clamp(0, ih);
+    let y1 = ((hi.1 + r + 1.0).ceil() as i64).clamp(0, ih);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = segs.iter().map(|(a, b)| distance((px, py), *a, *b)).fold(f32::MAX, f32::min);
+            let cover = (r + 0.5 - d).clamp(0.0, 1.0) * alpha;
+            if cover > 0.0 {
+                let p = img.get_pixel_mut(x as u32, y as u32);
+                for i in 0..3 {
+                    p.0[i] = (p.0[i] as f32 * (1.0 - cover) + col[i] * cover).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
+fn distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx * dx + dy * dy;
+    let t = if len == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len).clamp(0.0, 1.0) };
+    let (qx, qy) = (a.0 + t * dx, a.1 + t * dy);
+    ((p.0 - qx).powi(2) + (p.1 - qy).powi(2)).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_photos_core::recipe::Rect;
+
+    fn picture(w: u32, h: u32) -> Vec<u8> {
+        let img = RgbImage::from_fn(w, h, |x, _| Rgb([(x * 255 / w) as u8, 100, 50]));
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, 95).encode(img.as_raw(), w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+        out
+    }
+    fn open(b: &[u8]) -> RgbImage {
+        image::load_from_memory(b).unwrap().into_rgb8()
+    }
+
+    #[test]
+    fn turned_cropped_and_flipped_as_the_editor_shows_it() {
+        let src = picture(400, 200);
+        let turned = open(&edited(&src, &Recipe { turns: 1, ..Default::default() }).unwrap());
+        assert_eq!((turned.width(), turned.height()), (200, 400));
+        let cropped = open(&edited(&src, &Recipe { crop: Some(Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 }), ..Default::default() }).unwrap());
+        assert_eq!((cropped.width(), cropped.height()), (200, 100));
+        // flipped: the bright right side comes to the left
+        let flipped = open(&edited(&src, &Recipe { flip: true, ..Default::default() }).unwrap());
+        assert!(flipped.get_pixel(5, 100).0[0] > 200 && flipped.get_pixel(395, 100).0[0] < 40);
+        let straight = open(&edited(&src, &Recipe { straighten: 10.0, ..Default::default() }).unwrap());
+        assert_eq!((straight.width(), straight.height()), (400, 200), "no corner shows, the size kept");
+    }
+
+    #[test]
+    fn adjustments_and_marks_change_the_picture() {
+        let src = picture(200, 200);
+        let plain = open(&edited(&src, &Recipe::default()).unwrap());
+        let bright = open(&edited(&src, &Recipe { brightness: 0.5, ..Default::default() }).unwrap());
+        assert!(bright.get_pixel(100, 100).0[1] > plain.get_pixel(100, 100).0[1] + 20);
+        let grey = open(&edited(&src, &Recipe { saturation: -1.0, ..Default::default() }).unwrap());
+        let g = grey.get_pixel(150, 100).0;
+        assert!((g[0] as i32 - g[2] as i32).abs() < 8, "no colour left: {g:?}");
+        let marked = Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }, color: "#00ff00".into(), width: 0.02 }], ..Default::default() };
+        let m = open(&edited(&src, &marked).unwrap());
+        assert!(m.get_pixel(20, 100).0[1] > 200, "the frame's left edge drawn");
+        assert!(m.get_pixel(100, 100).0[1] < 130, "inside left alone");
+    }
+
+    #[test]
+    fn words_and_bad_recipes_are_refused() {
+        let src = picture(64, 64);
+        let words = Recipe { markup: vec![Mark::Text { at: Point { x: 0.1, y: 0.1 }, text: "hi".into(), color: "#000000".into(), size: 0.05 }], ..Default::default() };
+        assert!(edited(&src, &words).is_err());
+        assert!(edited(&src, &Recipe { turns: 9, ..Default::default() }).is_err());
+        assert!(edited(b"not a picture", &Recipe::default()).is_err());
+    }
+}
