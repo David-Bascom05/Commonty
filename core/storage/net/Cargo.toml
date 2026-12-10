@@ -19,6 +19,7 @@ commonty-accounts-guests = { path = "../../accounts/guests" }
 commonty-transport = { path = "../../transport", features = ["relay"] }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../feed" }
+commonty-network = { path = "../../network" }
 # converting a video for its owner (docs/design/movies.md, Playing)
 commonty-movies-convert = { path = "../../movies/convert" }
 hex = "0.4"

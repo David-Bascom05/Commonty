@@ -70,6 +70,9 @@ let
     admin_keys = cfg.adminKeys;
     removed_grace = cfg.removedGrace;
     users_every = cfg.usersEvery;
+    control_key = cfg.controlKey;
+    network_attach = cfg.networkAttach;
+    network_attach_group = cfg.networkAttachGroup;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -263,6 +266,23 @@ in
       default = fleet.usersNamesKey or null;
       description = "Pinned names attester for shared-content authorization and ordered heads.";
     };
+    # the private networks (docs/design/compute.md, Networking): their
+    # records over the feed, their router on this box's transport
+    controlKey = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
+      default = fleet.controlKey or null;
+      description = "The controller's key that signs placements. null: no private networks on this box.";
+    };
+    networkAttach = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "/run/commonty-network/attach.sock";
+      description = "The socket the compute service asks for a VM's link on (commonty_network::vm::request).";
+    };
+    networkAttachGroup = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The group that may use the attach socket: the compute service's. null: the storage service's own.";
+    };
     adminKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = fleet.adminKeys or [ ];
@@ -362,7 +382,10 @@ in
         Group = "commonty-storage";
         # the live change feed's local socket: the box's other programs (mail,
         # git, CI), all of this group, tell it what they stored
-        RuntimeDirectory = "commonty-feed";
+        RuntimeDirectory = [
+          "commonty-feed"
+          "commonty-network"
+        ];
         RuntimeDirectoryMode = "0750";
         ProtectSystem = "strict";
         ProtectHome = true;

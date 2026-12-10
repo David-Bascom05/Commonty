@@ -7054,6 +7054,10 @@ rec {
             packageId = "commonty-movies-convert";
           }
           {
+            name = "commonty-network";
+            packageId = "commonty-network";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

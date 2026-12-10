@@ -99,7 +99,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None).await
+    serve_all(transport, server, role, feed, None, None).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -113,8 +113,18 @@ pub async fn serve_all(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
     convert: Option<Other>,
+    network: Option<Arc<commonty_network::Router>>,
 ) {
     while let Some(conn) = transport.accept().await {
+        // the private networks' packets (docs/design/compute.md, Networking):
+        // the router refuses a key its networks do not carry
+        if conn.alpn() == commonty_network::ALPN {
+            match &network {
+                Some(r) => r.take(conn),
+                None => conn.close("no private networks here"),
+            }
+            continue;
+        }
         if conn.alpn() == commonty_movies_convert::order::ALPN {
             match &convert {
                 Some(c) => {

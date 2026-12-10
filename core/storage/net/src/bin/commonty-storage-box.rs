@@ -284,6 +284,17 @@ fn run(cli: Cli) -> Result<(), Error> {
             if let Some(w) = &wake {
                 let _ = w.hub.set(Arc::downgrade(&feed));
             }
+            // the private networks' records, carried by the feed and checked
+            // here (network.rs); their router once the transport is up
+            let keeper = commonty_storage_net::network::signers(&cfg).map(|s| {
+                let k = Arc::new(commonty_network::kept::Keeper::new(s, cfg.key_file.parent().map(|d| d.join("network-records.json"))));
+                feed.set_carry(k.clone());
+                k
+            });
+            if keeper.is_none() {
+                eprintln!("network: no private networks (the settings lack users_owner, admin_keys, users_names_key or control_key)");
+            }
+            let net_trust = commonty_network::NetTrust::new();
             for s in &disk_servers {
                 s.set_feed(feed.clone());
             }
@@ -400,13 +411,19 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
             // the transport, before the binding names its addresses
             if let Some(link) = &link {
-                let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() });
+                let trust = Arc::new(commonty_network::boxside::Either {
+                    first: Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() }),
+                    net: net_trust.clone(),
+                });
                 let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
                 c.alpns = vec![
                     commonty_storage_net::link::ALPN.to_vec(),
                     commonty_storage_net::relay_check::CHECK_ALPN.to_vec(),
                     commonty_feed::ALPN.to_vec(),
                 ];
+                if keeper.is_some() {
+                    c.alpns.push(commonty_network::ALPN.to_vec());
+                }
                 if cfg.convert_socket.is_some() {
                     c.alpns.push(commonty_storage_net::convert::ALPN.to_vec());
                 }
@@ -511,7 +528,31 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert));
+                let router = keeper.clone().map(|k| {
+                    let r = commonty_network::Router::new(t.clone());
+                    net_trust.set(&r);
+                    rt.spawn(commonty_network::boxside::follow_records(k.clone(), r.clone()));
+                    if let Some(path) = &cfg.network_attach {
+                        let gid = cfg.network_attach_group.as_deref().and_then(commonty_network::boxside::group);
+                        let _g = rt.enter();
+                        match commonty_network::boxside::attach_socket(path, gid) {
+                            Ok(l) => {
+                                rt.spawn(commonty_network::vm::serve_attach(r.clone(), l));
+                                eprintln!("network: VMs attach at {}", path.display());
+                            }
+                            Err(e) => eprintln!("network: the attach socket {}: {e}", path.display()),
+                        }
+                    }
+                    if let Some(users) = cfg.users.clone() {
+                        let stores: Vec<Arc<dyn PieceStore>> = disk_servers.iter().map(|s| s.store.clone() as Arc<dyn PieceStore>).collect();
+                        let (hub, k, data) = (feed.clone(), k.clone(), cfg.data.clone());
+                        let every = Duration::from_secs(cfg.users_every.clamp(30, 3600));
+                        std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every));
+                    }
+                    eprintln!("network: the router on the transport");
+                    r
+                });
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

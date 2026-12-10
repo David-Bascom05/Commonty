@@ -8,6 +8,8 @@
 
 pub mod addr;
 pub mod book;
+#[cfg(unix)]
+pub mod boxside;
 pub mod dns;
 pub mod kept;
 pub mod packet;

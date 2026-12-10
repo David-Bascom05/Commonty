@@ -565,15 +565,24 @@ stable, and changes are noted here.
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
 
-- Box side, next: the storage box service owns the box's iroh endpoint, so
-  the router runs there, on the same transport: add `commonty_network::ALPN`
-  to its ALPNs, hand those connections to `Router::take` from
-  `link::serve_with`, and trust a key when `BoxTrust` or the router's
-  `NetTrust` does. The box's `book::Records`: the users log (`RootGate`),
-  the newest chains it holds (`RelayGate`), and, once they reach boxes,
-  organisations' access records, game servers' invite lists and the guests
-  ledger. Placements: the controller signs `book::Placement` for every
-  hosted thing and says them again daily; nothing signs them yet.
+- Box side, built 2026-12-10 (branch `network-box`): the storage box
+  service keeps the records (`network-records.json` beside its key, the
+  hub's `Carry`), takes `commonty_network::ALPN` on its transport and hands
+  those connections to the router (`link::serve_all`), and trusts a key
+  when `BoxTrust` or the router's `NetTrust` does (`boxside::Either`). The
+  router's networks follow the keeper at once (`boxside::follow_records`).
+  Its own records: the users log from where the keeper's ends (every
+  `users_every`, at least 30 s), and every account chain its disks hold,
+  each again as it is stored (`Carry::stored`). Placements reach it on the
+  feed's local socket (a datagram that starts with `{`) or from another box.
+  Settings: `control_key` (fleet.json `controlKey`), `network_attach`
+  (default `/run/commonty-network/attach.sock`), `network_attach_group`
+  (the compute service's group, `commonty.storage.networkAttachGroup`).
+- Not yet: the controller signing `book::Placement` (with `seq`, and a
+  tombstone `gone` when a thing stops or moves) for every hosted thing and
+  saying them again daily, and the control agent passing them to the local
+  socket; the users Worker signing the guests ledger (`kept::sign_guests`,
+  a `version` that only goes up); game servers' invite lists.
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.
