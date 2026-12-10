@@ -6,7 +6,6 @@
 use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Topic};
 use commonty_storage::client::Client;
-use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_transport::{NodeAddr, NodeKey};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
@@ -230,7 +229,8 @@ impl Feed {
         std::mem::take(&mut *p)
     }
 
-    /// a signal as if a box had sent it (tests, and a wake from a push)
+    /// a signal as if a box had sent it (tests; a wake from a push, later)
+    #[cfg(test)]
     pub fn signal(&self, p: Pending) {
         let (lock, cv) = &*self.pending;
         let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
