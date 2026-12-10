@@ -174,7 +174,6 @@ function Invoke-AsInstaller([string]$name, [string]$body, [hashtable]$vars, [int
     $script:n++
     $path = "$work\script_$($script:n).ps1"
     $out = "$work\script_$($script:n).out"
-    $code = "$work\script_$($script:n).code"
     $envs = ($vars.GetEnumerator() | ForEach-Object { "`$env:$($_.Key) = '$($_.Value)'" }) -join "`n"
     @"
 `$ProgressPreference = 'SilentlyContinue'
@@ -185,11 +184,11 @@ Set-Location `$env:USERPROFILE; [Environment]::CurrentDirectory = `$env:USERPROF
 `$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $envs
 `$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'
-try {
+# as Packer's: no handler of ours around it (a script's own
+# `$ErrorActionPreference = 'SilentlyContinue'` lets exceptions pass, as
+# Install-PostgreSQL.ps1's probing needs); a terminating error exits 1
 $body
-`$c = `$LASTEXITCODE; if (`$null -eq `$c) { `$c = 0 }
-} catch { Write-Host "error: `$_"; `$c = 1 }
-Set-Content -Encoding ascii '$code' `$c
+exit `$LASTEXITCODE
 "@ | Set-Content -Encoding utf8 $path
     Say "provisioner: $name"
     # with the install user's profile, as Packer's runs are: GitHub's scripts
@@ -202,9 +201,10 @@ Set-Content -Encoding ascii '$code' `$c
     Register-ScheduledTask -TaskName $task -Action $action -User installer -Password $password -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask -TaskName $task
     do { Start-Sleep 5 } while ((Get-ScheduledTask -TaskName $task).State -eq 'Running')
+    # powershell.exe's exit code, through cmd.exe's
+    $c = [int](Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
     Unregister-ScheduledTask -TaskName $task -Confirm:$false
     if (Test-Path $out) { Get-Content $out | Add-Content -Encoding utf8 $log }
-    $c = if (Test-Path $code) { [int](Get-Content $code) } else { 99 }
     if ($valid -notcontains $c) { Say "provisioner failed: $name ($c)"; Finish 1 }
 }
 
