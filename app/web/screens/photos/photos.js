@@ -397,13 +397,20 @@ function playIn(stage, url, id, opened, download) {
   // stage the other way round
   const turned = (deg) => {
     const quarter = deg === 90 || deg === 270;
-    const box = stage.getBoundingClientRect();
     const pad = 32;
-    const [w, h] = [v.videoWidth, v.videoHeight];
-    const s = quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h);
+    // fitted again whenever the stage changes size (a window made smaller)
+    const fit = () => {
+      if (!stage.isConnected) { seen.disconnect(); return; }
+      const box = stage.getBoundingClientRect();
+      const [w, h] = [v.videoWidth, v.videoHeight];
+      const s = Math.max(0, quarter ? Math.min((box.width - pad) / h, (box.height - pad) / w) : Math.min((box.width - pad) / w, (box.height - pad) / h));
+      v.style.width = `${w * s}px`;
+      v.style.height = `${h * s}px`;
+    };
+    const seen = new ResizeObserver(fit);
     v.style.maxWidth = v.style.maxHeight = "none";
-    v.style.width = `${w * s}px`;
-    v.style.height = `${h * s}px`;
+    fit();
+    seen.observe(stage);
     v.style.transform = `rotate(${deg}deg)`;
     v.dataset.turned = String(deg);
     // the window's own controls would turn with the picture: these stay upright
