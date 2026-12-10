@@ -203,8 +203,8 @@ enum DeviceCommand {
     Finish,
     /// A device gone for good: cleanup stops waiting for it
     Retire { name: String },
-    /// A lost or stolen device, cut off: boxes refuse it, new writes use keys
-    /// it never had, and everything stored is rewritten under them
+    /// A lost or stolen device, cut off: boxes refuse it, and new writes use
+    /// keys it never had; nothing stored is re-encrypted
     Revoke { name: String },
     /// After a revoked device got onto a box that missed the revoke: take the
     /// account back on every box with the recovery key
@@ -603,7 +603,7 @@ pub fn run(
             }
             Some(DeviceCommand::Revoke { name }) => {
                 let r = c.revoke(&name)?;
-                w(&mut out, format!("Revoked {name} ({:x}): boxes refuse it; new writes use key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.device, r.gen, r.resigned, r.rewritten))?;
+                w(&mut out, format!("Revoked {name} ({:x}): boxes refuse it; new writes use key generation {}; {} record(s) signed again; nothing re-encrypted.", r.device, r.gen, r.resigned))?;
                 if !r.pending.is_empty() {
                     w(&mut out, format!("warning: {} box(es) have not taken the revoke yet and still take {name}; every sync tries again (see status)", r.pending.len()))?;
                 }
@@ -707,7 +707,7 @@ pub fn run(
                         ),
                     )?;
                 } else {
-                    w(&mut out, format!("Key generation {}; {} record(s) signed again, {} bundle(s) rewritten. `clean` deletes the old pieces once every device has synced.", r.gen, r.resigned, r.rewritten))?;
+                    w(&mut out, format!("Key generation {}; {} record(s) signed again; nothing re-encrypted.", r.gen, r.resigned))?;
                 }
                 if !r.pending.is_empty() {
                     w(&mut out, format!("warning: {} box(es) have not taken the new key yet and still take the old one; every sync tries again (see status)", r.pending.len()))?;

@@ -660,8 +660,8 @@ fn compressible_files_are_stored_smaller() {
     assert_eq!(part, text[1_000_000..1_005_000]);
 }
 
-// A chunk sealed by the format before codecs (no codec byte) still reads,
-// from the cache and from the boxes.
+// A chunk sealed by the format before codecs (no codec byte) and before
+// chunk keys still reads, from the cache and from the boxes.
 #[test]
 fn chunks_sealed_before_codecs_still_read() {
     let mut w = world(3);
@@ -669,6 +669,8 @@ fn chunks_sealed_before_codecs_still_read() {
     w.c.put("old.bin", &body).unwrap();
     let id = w.c.manifest(w.c.resolve("old.bin").unwrap()).unwrap()[0].id;
     let mut loc = w.c.cat.chunks[&id];
+    // from before chunk keys too: sealed under the generation's key
+    loc.key = None;
     let old = commonty_storage::crypto::seal(&w.c.ring().current().1.data, &id, &body).unwrap();
     let cache = w
         ._dir

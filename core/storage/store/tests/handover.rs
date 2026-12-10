@@ -3,7 +3,7 @@
 // the devices, a box that missed it, races, and a crash at every write step.
 use commonty_storage::account::{Account, ACCOUNT};
 use commonty_storage::boxes::{DirStore, Faults, MemStore, PieceStore};
-use commonty_storage::catalog::{BoxRec, BundleState};
+use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
 use commonty_storage::keys::{GenKeys, KeySigner, Keys};
 use std::path::Path;
@@ -80,7 +80,7 @@ fn the_new_key_opens_everything_and_the_old_one_nothing_new() {
         .is_err());
     let r = a.hand_over(&old, &new, false).unwrap();
     assert!(
-        r.pending.is_empty() && !r.later && r.rewritten >= 1,
+        r.pending.is_empty() && !r.later && r.rewritten == 0,
         "{r:?}"
     );
     assert_eq!(r.gen, before_gen + 1);
@@ -114,10 +114,12 @@ fn the_new_key_opens_everything_and_the_old_one_nothing_new() {
     );
     let new_ring = acc.ring(&new.recovery_public(), &|b| new.unseal(b));
     assert!(new_ring.gens.contains_key(&r.gen) && new_ring.gens.contains_key(&0));
-    // every live bundle is under the new generation, which the old key never had
+    // nothing is re-encrypted (storage.md, Key hierarchy, Revoking): what
+    // came before stays under its generation; every bundle under the new
+    // generation or later is one the old key never opens
     for b in a.cat.bundles.values() {
-        if b.state == BundleState::Stored && !a.cat.condemned.contains_key(&b.id) {
-            assert!(b.gen >= r.gen && !old_ring.gens.contains_key(&b.gen));
+        if b.gen >= r.gen {
+            assert!(!old_ring.gens.contains_key(&b.gen));
         }
     }
     // the old key sets up no device any more
@@ -476,18 +478,11 @@ fn crash_run(steps: u64) -> bool {
     }
     let (good, gone) = if handed { (&new, &old) } else { (&old, &new) };
     if handed {
-        // re-sealing finished at that sync: nothing live under the old key
+        // re-signing finished at that sync; the old key opens no generation
+        // from the hand-over on (older bundles stay as they were)
         assert!(!tmp.path().join("dev/resync").exists());
         let old_ring = c.account().ring(&old.recovery_public(), &|b| old.unseal(b));
-        for b in c.cat.bundles.values() {
-            if b.state == BundleState::Stored && !c.cat.condemned.contains_key(&b.id) {
-                assert!(
-                    !old_ring.gens.contains_key(&b.gen),
-                    "bundle under gen {}",
-                    b.gen
-                );
-            }
-        }
+        assert!(!old_ring.gens.contains_key(&c.ring().current().0));
         let signers = c.signers();
         for b in c.cat.bundles.values() {
             if let Some(st) = &b.stripe {
