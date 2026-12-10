@@ -100,7 +100,9 @@ grants anything new.
   most every 2 seconds (`POST /feed/wake`), each item a device's opaque
   handle and the signal sealed to that device's seal key.
 - The Worker, for each item: a push handle becomes one FCM send with an
-  empty data message (collapse key, high priority, no text); a device that
+  empty data message (collapse key, high priority, no text), or with a
+  note only that note sealed to the phone's notify key (Notify-only key,
+  above); a device that
   has the fallback socket open gets the sealed signal on it. Rate-limited
   per handle (one in 30 s) and per box (600 an hour).
 - The fallback socket: a device that reaches no box for 30 seconds keeps a
@@ -137,12 +139,94 @@ grants anything new.
 - Unlocked (the app in the background, within its idle window): the app
   follows again, fetches what changed, decrypts it and shows the real
   notification (who wrote, which repository, which job).
-- Locked: the device key needs the person (app.md), so nothing can be
-  opened. The app shows the topic alone, as "New mail" is shown today
-  ("New mail", "Files changed", "A CI job finished"), from the sealed
-  signal it is given on the fallback socket or, with only a ping, after
-  the next unlock. Whether a phone should keep a notify-only key so a
-  locked app can say more is a question for David (Open, below).
+- Locked: the device key needs the person (app.md), so nothing behind it
+  can be opened. A phone says what its notify-only key opens (below):
+  "New mail from Ann" and the subject, "Ann added 3 photos to Family".
+  Without a preview, or with that service's previews off, it shows the
+  topic alone ("New mail", "Something new").
+
+## Notify-only key
+
+Decided by David on 2026-12-10: a phone keeps a separate notify-only key,
+so a locked app can say what changed, accepting that anyone who unlocks the
+phone itself can read those previews.
+
+- The key. A P-256 key of the phone's own, made by the unlocked app for the
+  device key it has (a new device key, a new notify key). Its secret, and
+  the preview keys below, are kept in a file sealed under an Android
+  keystore key that needs no person (`Notify.kt`); the device key, the
+  account's keys and every space's keys stay behind the person as before.
+  It is vouched for by the device key: the phone gives it only in requests
+  its device key signs (the storage Worker's `/feed/handle`, the mail
+  service's `push`), and each takes it only from a device the account's
+  newest chain lists.
+- What it opens: previews, and nothing else. One seal for all (`core/feed`'s
+  notify.rs, the Workers' `sealNotify`, `Notify.kt`): an ephemeral P-256
+  key, ECDH, HKDF-SHA256 over both public keys and a label, AES-256-GCM
+  under that once-used key. The labels: `mail` (the mail service to a
+  notify key), `preview` (a member's app to a space's preview key), `wake`
+  (the storage Worker to a notify key). A seal made for one never opens as
+  another.
+- Mail. The mail service reads a message from outside as it arrives (it
+  is the address mail is sent to). When the sender checks passed DMARC it
+  seals `{who, subject}` to each listed device's notify key, `who` the
+  checked From address (a display name proves nothing: "Your Bank" is
+  anyone's), after the push message's usual four bytes, and keeps nothing
+  of it. Mail whose checks did not pass, and a member's sealed mail, which
+  it cannot read, are "New mail" alone.
+- Shared spaces. A space's preview key is made one way from its current
+  reader key (`BLAKE3-derive_key("commonty notify preview v1", reader seed,
+  prefix)`, reduced to a P-256 scalar). Every reader and writer has the
+  reader key; the key moves with the space's epoch, so a member taken out
+  opens no newer preview. A member's app adding photos to an album signs
+  `{count}` with its note key (P-256 ECDSA, the key made from the device
+  key's signature of a fixed message, so the same every time) and seals the
+  signed note to the preview key, with the key's 8-byte id in front. The
+  note key's public half is a file of the album (`note-keys/<id>`), signed
+  in as the author's like every file, so a reader learns whose it is from
+  the album's checked record when it reads the album unlocked, and keeps
+  that name and the album's own name with the preview key. A note names
+  nobody: the phone names the key that signed it, "Someone" for a key the
+  album does not name, and says nothing for a note that does not verify.
+  The app stores the note as `notes/<hash>` on every box of the album with its
+  write ticket, before the change itself. A box takes a note of at most 768
+  bytes and makes no signal of it: it wakes each phone parked on it that
+  follows the space and may read it now, the note in the wake. The storage
+  Worker seals the note once more to the notify key in that phone's handle
+  and sends it as FCM data `n`; Google and the Worker see ciphertext only.
+  The change after it wakes nobody twice (one wake a device in 30 seconds).
+- On the phone: the FCM service, the app locked, opens `n` with the notify
+  key, finds the preview key by id, opens the note, and says its words; the
+  mail push the same with the notify key alone. Notify keys that are not
+  points of P-256 are refused when given; a wake that fails to seal or send
+  fails that item alone. A preview older than two
+  days is not said. The words are private on the lock screen when the
+  person asked Android to hide what notifications say there; their public
+  version is the topic.
+- Settings, This device, Lock screen: Mail previews and Photos previews,
+  each on or off (on unless turned off; per phone). Off, that service's
+  preview keys leave the store and Mail is left without the notify key, so
+  the phone cannot open them and says the topic.
+- Unlocked, nothing changes: the app follows again and shows the real
+  notification from what it fetched.
+- Revoked: the device leaves its account's chain, so the Workers send it no
+  preview (the storage Worker checks the handle's device against the
+  newest chain, the mail service the names table), boxes drop its parked
+  entry, the revoke's new epoch gives every space a new preview key, and
+  the app forgets the store when it finds itself removed.
+- Lean (`proofs/model/Transport/Notify.lean`): from the notify store and any
+  ciphertexts, only notify and preview keys can be had, so no storage
+  ciphertext opens; a preview goes only to a device the account lists when
+  it is sent, and a revoked device gets none after; a preview made after a
+  revoke is under a key the revoked phone's store never holds.
+- Tests: the seal across Rust, JavaScript and Kotlin (`notify-fixture.json`,
+  the Workers' tests, the emulator); the hub's note wake (`core/feed`'s
+  `a_preview_rides_the_wake_of_a_phone_that_reads_the_album`); the emulator
+  walk with the app locked says "New mail from shop@example.net" with "Your
+  order" from the mail Worker's real push of an ARC-sealed message that
+  passed DMARC, "Ann added 3 photos to Family" from a note the app signed
+  and sealed and the storage Worker's seal around it, and "Someone added 3
+  photos to Family" for a note signed by a key the album does not name.
 
 ## Budget
 
@@ -173,11 +257,9 @@ at 100 members and 40 boxes.
 
 ## Open
 
-- A notify-only key on phones, so a locked app can show who and what
-  instead of the topic alone: kept in the keystore without the person,
-  vouched for by the device key, and reading only sealed notification
-  summaries the boxes make. David to decide.
 - APNs: with the iPhone app.
+- Previews from Files, Git and CI: their senders do not seal notes yet, so
+  a locked phone says their topic.
 
 ## Setting up FCM (David)
 
@@ -283,3 +365,15 @@ Account creation is David's. Once, in a browser:
   second tell's list predates the first's mark. Old marks now go by the
   `index/` list already read and the mark told earlier, and a device with
   more than one mark is read.
+- Built 2026-12-10 on branch `notify-key`: the notify-only key (above).
+  `core/feed/src/notify.rs` (the seal, preview keys, `Note`), the hub's
+  `notes/` wake, the shared gate taking `notes/<hash>` (at most 768 bytes,
+  write ticket), `WorkerWake` sending `note`; the storage Worker's handle
+  carrying the notify key and `n` in FCM data; the mail service's `push`
+  op taking `notify` and sealing `{who, subject}`; the app's `notify.rs`
+  (store kept at each sync and when shared spaces or the setting change,
+  forgotten when the device is removed), Photos' `note_readers`, Settings,
+  This device, Lock screen; `Notify.kt`, `Push.kt`, `Fcm.kt`; the emulator
+  walk's `notify-test` and the preview steps; `Transport/Notify.lean`.
+  Boxes take notes from the box OS release after it; until then a phone
+  hears the topic for shared spaces (mail previews need only the Worker).

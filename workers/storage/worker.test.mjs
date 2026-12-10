@@ -2246,6 +2246,97 @@ test('a feed wake is one empty FCM ping to a device the accounts list', async ()
   }
 });
 
+// A phone's notify key rides in its handle (docs/design/feed.md, Notify-only
+// key): a box's wake that carries a member's sealed preview reaches FCM only
+// sealed once more to that key, which the Worker never had the secret of;
+// without a preview, or for a handle without a notify key, the ping is the
+// same empty one; and nobody else's notify key can be put in a handle
+test('a preview goes to FCM sealed to the notify key the phone signed', async () => {
+  const { createECDH, createDecipheriv, hkdfSync } = await import('node:crypto');
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const sa = {
+    project_id: 'commonty-test',
+    client_email: 'push@commonty-test.iam.gserviceaccount.com',
+    private_key: rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    token_uri: 'https://oauth2.example/token',
+  };
+  const { env } = await service({ FCM_SERVICE_ACCOUNT: JSON.stringify(sa) });
+  const post = async (who, path, fields) => {
+    const message = JSON.stringify({ at: now(), nonce: hex(crypto.getRandomValues(new Uint8Array(16))), ...fields });
+    const sig = await who.sign(new TextEncoder().encode(`commonty storage worker v1\n${message}`));
+    const answer = await worker.fetch(new Request(`https://storage${path}`, { method: 'POST', body: JSON.stringify({ key: who.pub, message, sig: hex(sig) }) }), env);
+    const body = await answer.text();
+    return [answer.status, answer.status === 200 ? JSON.parse(body) : body];
+  };
+  const phone = createECDH('prime256v1');
+  phone.generateKeys();
+  const notify = phone.getPublicKey('hex');
+  const open = (b64) => {
+    const b = Buffer.from(b64, 'base64');
+    const eph = b.subarray(0, 65);
+    const shared = phone.computeSecret(eph);
+    const key = Buffer.from(hkdfSync('sha256', shared, Buffer.concat([eph, Buffer.from(notify, 'hex')]), 'commonty notify v1 wake', 32));
+    const d = createDecipheriv('aes-256-gcm', key, Buffer.alloc(12));
+    d.setAAD(Buffer.from('wake'));
+    d.setAuthTag(b.subarray(b.length - 16));
+    return Buffer.concat([d.update(b.subarray(65, b.length - 16)), d.final()]);
+  };
+  const token = 'fcm-token-'.repeat(8);
+  assert.equal((await post(owner, '/feed/handle', { op: 'push-handle', token, notify: 'ab'.repeat(65) }))[0], 400, 'not a point as a key');
+  // shaped right, but off the curve: refused before it is ever sealed to
+  assert.equal((await post(owner, '/feed/handle', { op: 'push-handle', token, notify: `04${'00'.repeat(63)}07` }))[0], 400, 'not on P-256');
+  const [s1, { handle }] = await post(owner, '/feed/handle', { op: 'push-handle', token, notify });
+  assert.equal(s1, 200);
+  assert.ok(!handle.includes(notify), 'the notify key does not show either');
+  const [, { handle: bare }] = await post(owner, '/feed/handle', { op: 'push-handle', token });
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u === sa.token_uri) return new Response(JSON.stringify({ access_token: 'oauth', expires_in: 3600 }), { status: 200 });
+    if (u.startsWith('https://fcm.googleapis.com/')) {
+      sent.push(JSON.parse(init.body).message);
+      return new Response('{}', { status: 200 });
+    }
+    return real(url, init);
+  };
+  try {
+    const note = 'cd'.repeat(120);
+    // the last test woke this device: 30 seconds on
+    later(31);
+    const [w1, r1] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note }] });
+    assert.equal(w1, 200);
+    assert.equal(r1.previews, 1);
+    assert.equal(sent[0].data.w, '1');
+    assert.equal(open(sent[0].data.n).toString('hex'), note, 'the phone opens the preview the box carried');
+    assert.equal(sent[0].notification, undefined, 'Google is given no words');
+    later(31);
+    // a handle without a notify key: the empty ping, the preview dropped
+    await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: bare, sealed: '', note }] });
+    assert.deepEqual(sent[1].data, { w: '1' });
+    later(31);
+    // a preview too long or not hex is no wake at all
+    const [, r3] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note: 'ab'.repeat(800) }] });
+    assert.equal(r3.skipped, 1);
+    const [, r4] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note: 'xyz' }] });
+    assert.equal(r4.skipped, 1);
+    // a send that throws fails that item alone: the batch is answered
+    later(31);
+    const real2 = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).startsWith('https://fcm.googleapis.com/') ? Promise.reject(new Error('down')) : real2(url, init));
+    const [w6, r6] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note }] });
+    globalThis.fetch = real2;
+    assert.equal(w6, 200);
+    assert.equal(r6.skipped, 1);
+    // the device dropped from its account: no preview, nothing at all
+    const [, r5] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: stranger.pub, push: handle, sealed: '', note }] });
+    assert.equal(r5.sent, 0);
+    assert.equal(sent.length, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 // The fallback socket opens only with a fresh challenge this Worker issued,
 // signed for this Worker's origin by a device of the fleet
 test('a feed socket needs a fresh challenge signed for this origin', async () => {

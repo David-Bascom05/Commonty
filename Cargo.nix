@@ -5679,6 +5679,10 @@ rec {
         libName = "commonty_feed";
         dependencies = [
           {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -5714,9 +5718,35 @@ rec {
             packageId = "hex";
           }
           {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
+            name = "p256";
+            packageId = "p256";
+            features = [ "ecdsa" "pkcs8" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "tokio";
             packageId = "tokio";
             features = [ "rt-multi-thread" "macros" "sync" "time" "io-util" "net" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
         ];
         devDependencies = [

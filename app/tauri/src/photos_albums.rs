@@ -86,6 +86,57 @@ fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
         Arc::new(Prefixed::new(b.store.clone(), prefix.clone())) as Arc<dyn PieceStore>)).collect())
 }
 
+// A preview for the album's readers' phones (docs/design/feed.md,
+// Notify-only key): how many were added, signed with this device's note key
+// and sealed to the album's preview key, made from its current reader key,
+// and stored as `notes/<hash>` on each of its boxes before the change itself,
+// so a phone parked on any of them is woken carrying it. The boxes never open
+// it. The note key's public half goes into the album as `note-keys/<id>`,
+// signed in as this account's like every file, so readers name the author
+// from the album's checked record, never from what a note says. A box that
+// takes no notes yet, or a failure, costs the readers only the preview
+fn note_readers(c: &mut Content<'_>, ns: &Namespace, seed: &[u8; 32], device: &dyn commonty_storage::keys::DeviceKey, count: usize) {
+    use commonty_feed::notify;
+    let prefix = crate::feed::shared_prefix(ns);
+    let author = notify::author_secret(&device.sign(notify::AUTHOR_MESSAGE));
+    let Some(author_public) = notify::public(&author) else { return };
+    let key_file = note_key_file(&author_public);
+    if !c.entries().iter().any(|e| e.name == key_file) {
+        if let Err(e) = c.put(&key_file, hex::encode(author_public).as_bytes(), crate::device::now()) {
+            eprintln!("photos: the note key not put in the album: {e}");
+            return;
+        }
+    }
+    let secret = notify::preview_secret(seed, &prefix);
+    let Some(public) = notify::public(&secret) else { return };
+    let note = notify::Note::photos_added(u32::try_from(count).unwrap_or(u32::MAX));
+    let Some(sealed) = notify::seal_note(&public, &author, &note) else { return };
+    let name = format!("{prefix}notes/{}", blake3::hash(&sealed).to_hex());
+    let stored = c.boxes().iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
+    if stored == 0 { eprintln!("photos: the album's preview was not stored"); }
+}
+
+// where a member's note key is in an album
+fn note_key_file(public: &commonty_feed::notify::Public) -> String {
+    format!("note-keys/{}", hex::encode(commonty_feed::notify::key_id(public)))
+}
+
+// The album's members' note keys, each with its author's name as the
+// album's checked record says who wrote the file; one whose file does not
+// say its own key is no one's
+fn note_keys(space: &Space<'_, '_>, name_of: &dyn Fn(&Key) -> String) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for n in album::Space::names(space).into_iter().filter(|n| n.starts_with("note-keys/")) {
+        let (Some(by), Ok(bytes)) = (album::Space::author(space, &n), album::Space::get(space, &n)) else { continue };
+        let Ok(text) = String::from_utf8(bytes) else { continue };
+        let Some(public) = hex::decode(text.trim()).ok().and_then(|b| <commonty_feed::notify::Public>::try_from(b).ok()) else { continue };
+        if note_key_file(&public) == n {
+            out.insert(hex::encode(public), name_of(&by));
+        }
+    }
+    out
+}
+
 impl Device {
     fn shared_cache_get(&self, name: &str) -> Option<Value> {
         let p = crate::photos::library_of(self).ok()?;
@@ -229,7 +280,7 @@ impl Device {
         let have = |k: &str| self.shared_tile_local(&album, k).is_some();
         let thing_key = key_of(&ns.thing)?;
         let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
-        let (name, entries, boxes) = self.with_shared_device(ns.clone(), false, |c, device| {
+        let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
             let way = Speak(device.as_ref());
             let space = Space { c, users: &users, account, way: &way };
             let entries = album::entries(&space);
@@ -239,8 +290,18 @@ impl Device {
                     if let Some(t) = album::tile(&space, e) { kept_tiles.push((tile_key(&e.id, h), t)); }
                 }
             }
-            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec()))
+            let authors = note_keys(&space, &name_of);
+            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
         })?;
+        // what a locked phone names in this album's previews (notify.rs)
+        #[cfg(target_os = "android")]
+        {
+            crate::notify::set_names(crate::feed::shared_prefix(ns), crate::notify::Names { name: name.clone(), authors: authors.clone() });
+            let settings = self.settings();
+            crate::notify::again(&|s| settings.preview_on(s), &self.feed.readers());
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = &authors;
         for (k, t) in &kept_tiles { self.shared_tile_keep(&album, k, t); }
         let v = json!({
             "album": album, "name": name, "org": ns.record, "orgName": org_name,
@@ -275,6 +336,12 @@ impl Device {
         let library = |id: &Key| mine.get(id).cloned();
         self.with_shared_client(ns.clone(), true, |c, client, device| {
             let way = Speak(device.as_ref());
+            // the readers' phones told how many were added, signed by this
+            // device's note key; the reader key the users Worker names now,
+            // as opening the album gave it the feed
+            if let (true, Some(seed)) = (adding && !items.is_empty(), self.feed.reader(&crate::feed::shared_prefix(ns))) {
+                note_readers(c, ns, &seed, device.as_ref(), items.len());
+            }
             let mut space = Space { c, users: &users, account, way: &way };
             let mut shared_of = |n: &str| client.shared_file(n).map_err(|e| e.to_string());
             if adding {

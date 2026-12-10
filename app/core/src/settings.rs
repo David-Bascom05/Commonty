@@ -23,7 +23,13 @@ pub struct Settings {
     /// Home's order of the apps (apps.rs), this device's copy of the
     /// account's; changed by the `apps` command, never by `set`
     pub home_order: crate::apps::Order,
+    /// a phone's lock screen: each service's previews on or off (docs/
+    /// design/feed.md, Notify-only key); a service not named is on
+    pub previews: std::collections::BTreeMap<String, bool>,
 }
+
+/// the services that send a locked phone previews
+pub const PREVIEW_SERVICES: &[&str] = &["mail", "photos"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -35,6 +41,7 @@ impl Default for Settings {
             developer: false,
             apps: Default::default(),
             home_order: Default::default(),
+            previews: Default::default(),
         }
     }
 }
@@ -42,6 +49,11 @@ impl Default for Settings {
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
 
 impl Settings {
+    /// Whether a locked phone says what `service`'s previews say
+    pub fn preview_on(&self, service: &str) -> bool {
+        PREVIEW_SERVICES.contains(&service) && self.previews.get(service).copied().unwrap_or(true)
+    }
+
     /// A damaged file is the defaults, not a failure to start
     pub fn parse(bytes: &[u8]) -> Settings {
         serde_json::from_slice(bytes).unwrap_or_default()
@@ -70,6 +82,15 @@ impl Settings {
             }
             "developer" => return Err("turned on in Developer settings, with the PIN".into()),
             "apps" | "homeOrder" => return Err("changed by arranging Home or in Settings, Apps".into()),
+            // one service at a time: {"mail": false}
+            "previews" => {
+                let m = value.as_object().filter(|m| m.len() == 1).ok_or("one service's previews, on or off")?;
+                let (service, on) = m.iter().next().ok_or("one service's previews, on or off")?;
+                if !PREVIEW_SERVICES.contains(&service.as_str()) {
+                    return Err(format!("{service:?} sends no previews"));
+                }
+                self.previews.insert(service.clone(), on.as_bool().ok_or("previews are on or off")?);
+            }
             _ => return Err(format!("no setting {name:?}")),
         }
         Ok(())
@@ -110,5 +131,11 @@ mod tests {
         assert!(s.set("space", &json!("../x")).is_err());
         s.set("space", &json!(null)).unwrap();
         assert_eq!(s.space, None);
+        assert!(s.preview_on("mail") && s.preview_on("photos") && !s.preview_on("git"));
+        s.set("previews", &json!({ "mail": false })).unwrap();
+        assert!(!s.preview_on("mail") && s.preview_on("photos"));
+        assert!(s.set("previews", &json!({ "git": true })).is_err());
+        assert!(s.set("previews", &json!({ "mail": "no" })).is_err());
+        assert!(s.set("previews", &json!({ "mail": true, "photos": true })).is_err());
     }
 }

@@ -89,6 +89,8 @@ pub struct Status {
     pub developer: bool,
     /// the apps this build has (apps::BUILT), for Settings, Apps
     pub apps: Vec<String>,
+    /// a phone: Settings shows its lock screen's previews
+    pub lock_previews: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

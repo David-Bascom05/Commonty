@@ -34,11 +34,12 @@
 // Wakes: a member's device may leave a push address (op "push", signed by
 // the device, one per device). When a message is whole in the hold, each of
 // the account's current devices that left one is woken with a content-free
-// Web Push message (push.js); a device the names table no longer lists
-// (revoked) is forgotten instead.
+// Web Push message (push.js), or, for a phone that left its notify key too
+// and mail from outside, who wrote and the subject sealed to that key; a
+// device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
-import { checkSubscription, wake } from './push.js';
+import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -959,7 +960,10 @@ export class Hold {
   }
 
   // A device's push address, or null to stop: the device's own, kept by its key
-  async setPush({ key, subscription }) {
+  // With it, the phone's notify key (docs/design/feed.md, Notify-only key):
+  // a message from outside is then said with who it is from and its subject,
+  // sealed to that key; without one, "New mail" alone
+  async setPush({ key, subscription, notify }) {
     if (subscription === null) {
       await this.storage.delete(`push:${key}`);
       return json({ push: false });
@@ -970,6 +974,8 @@ export class Hold {
     } catch (e) {
       return text(400, e.message);
     }
+    if (notify !== undefined && notify !== null && (typeof notify !== 'string' || !(await notifyKeyOk(notify)))) return text(400, 'not a notify key');
+    if (notify) sub.notify = notify;
     await this.keep(`push:${key}`, sub);
     return json({ push: true });
   }
@@ -978,7 +984,7 @@ export class Hold {
   // once a minute each (a wake already said new mail); one no longer listed,
   // whose address is gone, or that failed WAKE_FAILURES times running, is
   // forgotten. Never fails the mail
-  async wakeDevices(devices) {
+  async wakeDevices(devices, note = null) {
     const kept = await this.storage.list({ prefix: 'push:' });
     for (const [name, sub] of kept) {
       const key = name.slice('push:'.length);
@@ -989,7 +995,11 @@ export class Hold {
       if (sub.woken && now() - sub.woken < WAKE_EVERY) continue;
       let status = 0;
       try {
-        status = await wake(sub, this.env);
+        // a preview only to the notify key this device itself left, never stored
+        const payload = note && sub.notify
+          ? join(WAKE, await sealNotify(unhex(sub.notify), 'mail', encoder.encode(JSON.stringify(note))))
+          : WAKE;
+        status = await wake(sub, this.env, payload);
       } catch {
         status = 0;
       }
@@ -1110,7 +1120,7 @@ export class Hold {
     meta.complete = true;
     await this.keep(`m:${id}`, meta);
     await this.wakeBoxes(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices);
-    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices));
+    await this.later(this.wakeDevices(JSON.parse(request.headers.get('x-account') ?? 'null')?.devices, mailNote(summary, now())));
     return json({ id });
   }
 

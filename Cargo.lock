@@ -1574,6 +1574,7 @@ dependencies = [
 name = "commonty-feed"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.10.3",
  "blake3",
  "bytes",
  "commonty-transport",
@@ -1582,8 +1583,14 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hex",
+ "hkdf 0.12.4",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

@@ -453,6 +453,12 @@ impl Device {
             Ok((listed, readers))
         })?;
         self.feed.set_shared(readers);
+        // the preview keys of the spaces followed now (notify.rs)
+        #[cfg(target_os = "android")]
+        {
+            let settings = self.settings();
+            crate::notify::again(&|s| settings.preview_on(s), &self.feed.readers());
+        }
         for (access_, service, namespace) in listed {
             let thing = namespace.parsed().map_err(|e| e.message())?.2;
             if access::allows(&access_, &account, &Where::Thing(service, thing), Rung::Write) {

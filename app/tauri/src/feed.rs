@@ -17,6 +17,11 @@ pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
     format!("s/{}/{}/{}/", n.record, n.service, n.thing)
 }
 
+/// A space's feed id (notify.rs names each preview key's space by it)
+pub fn space_id(prefix: &str) -> [u8; 32] {
+    commonty_feed::SpaceId::of(prefix).0
+}
+
 /// The namespace a shared space is, read back from its prefix
 pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace> {
     let mut p = prefix.strip_prefix("s/")?.strip_suffix('/')?.split('/');
@@ -327,6 +332,18 @@ impl Feed {
         self.refollow();
     }
 
+    /// Each shared space followed, with its current reader key's seed (the
+    /// notify store's preview keys come from them, notify.rs)
+    #[cfg(target_os = "android")]
+    pub fn readers(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The reader key's seed of one shared space followed, if any
+    pub fn reader(&self, prefix: &str) -> Option<Zeroizing<[u8; 32]>> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).get(prefix).cloned()
+    }
+
     /// The box followed now, if any: while none, the app syncs on its old
     /// timer (core's sync.rs)
     pub fn following(&self) -> Option<NodeKey> {
@@ -433,21 +450,24 @@ mod tests {
     }
 }
 
-/// The phone's FCM handle, asked of the storage Worker when its FCM token is
-/// new (docs/design/feed.md, Push handles): kept beside the device's files
-/// with the token it is for, so an unchanged token costs nothing
+/// The phone's FCM handle, asked of the storage Worker when its FCM token or
+/// its notify key is new (docs/design/feed.md, Push handles, Notify-only
+/// key): kept beside the device's files with the token and key it is for, so
+/// an unchanged pair costs nothing
 #[cfg(target_os = "android")]
-pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>) -> Option<Vec<u8>> {
+pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
     let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
     let config = fleet.get("fcm")?.to_string();
     let token = crate::android::fcm_token(&config)?;
+    let notify = notify.unwrap_or_default();
     let file = dir.join("feed-push.json");
     let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if kept["token"].as_str() == Some(token.as_str()) {
+    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
         return hex::decode(kept["handle"].as_str()?).ok();
     }
     let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
-    let answer = match worker.post("feed/handle", "push-handle", serde_json::json!({ "token": token })) {
+    let ask = if notify.is_empty() { serde_json::json!({ "token": token }) } else { serde_json::json!({ "token": token, "notify": notify }) };
+    let answer = match worker.post("feed/handle", "push-handle", ask) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("push: no handle: {e}");
@@ -455,6 +475,6 @@ pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn
         }
     };
     let handle = answer["handle"].as_str()?.to_string();
-    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "handle": handle }).to_string());
+    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
     hex::decode(handle).ok()
 }
