@@ -124,7 +124,7 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
     server.stop();
     let mut member_ring = backend.ring.lock().unwrap();
     let listed = users.content_namespaces(&record, Service::Git, &member, &member_way).unwrap();
-    assert_eq!(listed, [namespace.clone()]);
+    assert_eq!(listed, std::slice::from_ref(&namespace));
     {
         let mut content = Content::open(&users, &transport, member, &member_way, &mut member_ring, namespace.clone(), &boxes).unwrap();
         let mut storage = SharedStorage::new(&mut content, Arc::new(FileDeviceKey::from_secret([12;32])), mirror.path().to_owned()).unwrap();

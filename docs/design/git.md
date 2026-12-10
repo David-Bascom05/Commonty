@@ -811,6 +811,27 @@ call now borrows the device's client and holds nothing else while it waits
 on the boxes, and the site's reads wait for no client at all. The UI walk
 times Git's home after a restart with no network and with a slow one.
 
+A repository opens the same way, cold too (`Local::quick`): its card is
+kept beside its copy (`kept/<repo>/card.json`, written by every mirror),
+and the page's reads (the card, tree, README, history, branches, a file)
+answer from the copy's own packs with no storage, no box and no wait for
+the client. The fresh look of the list mirrors every repository in it, so
+one never opened has its files on the device too; the window's fresh look
+of the repository brings it up to date behind the page. A push this
+process made or was told of leaves the repository to the usual reads
+until it is mirrored again. Measured 2026-12-10 in the walk's world with
+every box request taking 800 ms: before, opening a repository after a
+restart waited for the list's fresh look to give back the client (over
+30 s; on its own a mirror took 3.2 s private and 11.2 s public, nearly
+all of it reading the records one by one); now its files are drawn in
+under 100 ms, the UI walk failing above that (GitRepoColdOpen,
+GitRepoColdNew, GitRepoColdSlow). A mirror reads records it kept before
+from the device, asks the boxes side by side (their lists, records and
+pack parts, four packs at a time), and takes 1.6 s private and 4 s
+public at that latency. Reads drawn again for an answer that changed
+never read again (only opening a page does, or a push made stale), so no
+answer that changes each time can make the page read in a loop.
+
 In the app only (the site has no reader of collaboration records yet):
 
 ```

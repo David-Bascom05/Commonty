@@ -57,3 +57,55 @@ fn a_repository_made_in_the_app_takes_a_stock_git_push_and_shows_it() {
     let code = ask(&w, json!({ "do": "searchCode", "q": "water" }));
     assert_eq!(code["hits"][0]["path"], "src/main.rs", "{code}");
 }
+
+// A repository opened cold (the app started again, nothing in memory)
+// answers its page from the copy the fresh look of the list mirrored, with
+// no storage: its card kept beside the copy, the tree, README and history
+// read from the copy's own packs. A push it was told of, or a repository
+// deleted, leaves the reads to the usual way
+#[test]
+fn a_repository_opens_cold_from_its_copy_without_storage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    ask(&w, json!({ "do": "create", "repo": "quick-orchard", "description": "Rows of trees.", "public": false }));
+    w.push_example("quick-orchard").unwrap();
+    commonty_git::app::tell_moved("quick-orchard");
+    let listed = ask(&w, json!({ "do": "refresh" }));
+    assert!(listed.as_array().unwrap().iter().any(|c| c["name"] == "quick-orchard"), "{listed}");
+
+    commonty_git::app::forget_all();
+    let local = w.local();
+    // storage cannot be reached: only the device's copy can answer
+    std::fs::rename(w.storage(), tmp.path().join("away")).unwrap();
+    let quick = |j: Value| local.quick(&crate::git::action(j.clone()).unwrap()).unwrap_or_else(|| panic!("{j}: not answered from the copy")).unwrap();
+    let card = quick(json!({ "do": "repo", "repo": "quick-orchard" }));
+    assert_eq!((card["defaultBranch"].as_str(), card["branches"].as_u64(), card["description"].as_str()), (Some("main"), Some(1), Some("Rows of trees.")));
+    let tree = quick(json!({ "do": "tree", "repo": "quick-orchard", "ref": "main" }));
+    let names: Vec<&str> = tree["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["docs", "src", "README.md"]);
+    let readme = quick(json!({ "do": "readme", "repo": "quick-orchard", "ref": "main" }));
+    assert!(readme["text"].as_str().unwrap().starts_with("# Garden planner"));
+    let log = quick(json!({ "do": "commits", "repo": "quick-orchard", "ref": "main", "limit": 30 }));
+    assert_eq!(log["commits"].as_array().unwrap().len(), 2);
+    let branches = quick(json!({ "do": "branches", "repo": "quick-orchard" }));
+    assert_eq!(branches[0]["name"], "main");
+    // a branch the copy does not have: the usual way, not an answer
+    assert!(local.quick(&crate::git::action(json!({ "do": "tree", "repo": "quick-orchard", "ref": "winter" })).unwrap()).is_none());
+    // the list kept before cards were kept beside the copies still answers
+    let kept = local.kept("quick-orchard").join("card.json");
+    std::fs::remove_file(&kept).unwrap();
+    assert_eq!(quick(json!({ "do": "repo", "repo": "quick-orchard" }))["name"], "quick-orchard");
+
+    std::fs::rename(tmp.path().join("away"), w.storage()).unwrap();
+    // told of a push: read the usual way until mirrored again
+    commonty_git::app::tell_moved("quick-orchard");
+    assert!(local.quick(&crate::git::action(json!({ "do": "repo", "repo": "quick-orchard" })).unwrap()).is_none());
+    ask(&w, json!({ "do": "refresh", "repo": "quick-orchard" }));
+    assert!(kept.exists());
+    assert!(local.quick(&crate::git::action(json!({ "do": "repo", "repo": "quick-orchard" })).unwrap()).is_some());
+    // deleted: nothing kept answers for it
+    ask(&w, json!({ "do": "delete", "repo": "quick-orchard" }));
+    local.forget_cards();
+    assert!(local.quick(&crate::git::action(json!({ "do": "repo", "repo": "quick-orchard" })).unwrap()).is_none());
+}
+

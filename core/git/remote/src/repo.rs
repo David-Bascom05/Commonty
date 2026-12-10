@@ -44,6 +44,10 @@ pub fn parse_url(url: &str) -> Result<(String, String), String> {
     Ok((owner.to_string(), repo.to_string()))
 }
 
+// a record's name, its id, and its bytes or why there are none
+type Bytes = Result<Vec<u8>, String>;
+type Got = (String, Id, Bytes);
+
 // everything checked out of an area
 #[derive(Default, Clone)]
 pub struct Loaded {
@@ -55,11 +59,38 @@ pub struct Loaded {
 
 impl Loaded {
     pub fn load(area: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers) -> Loaded {
+        Loaded::load_seen(area, owner, repo, signers, None)
+    }
+
+    // As load; a record kept in `seen` (with_kept's folder) from before is
+    // read there, not asked of a box again (its name is its hash), and the
+    // rest are asked side by side
+    pub fn load_seen(area: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, seen: Option<&Path>) -> Loaded {
+        Loaded::load_some(area, owner, repo, signers, seen, true)
+    }
+
+    // the repository records only (where it lives, locate), or with its tips
+    fn load_some(area: &mut dyn Area, owner: &Key, repo: &str, signers: &Signers, seen: Option<&Path>, tips: bool) -> Loaded {
         let mut l = Loaded::default();
+        let got = |area: &mut dyn Area, sub: &str| -> Vec<Got> {
+            let names: Vec<(String, Id)> = area.names(sub).into_iter().filter_map(|n| unhex32(&n).map(|id| (n, id))).collect();
+            let mut out: Vec<(String, Id, Option<Bytes>)> = names
+                .into_iter()
+                .map(|(n, id)| {
+                    let here = seen.and_then(|d| std::fs::read(d.join("records").join(sub).join(&n)).ok()).filter(|b| id_of(b) == id);
+                    (n, id, here.map(Ok))
+                })
+                .collect();
+            let ask: Vec<String> = out.iter().filter(|(_, _, b)| b.is_none()).map(|(n, _, _)| format!("{sub}/{n}")).collect();
+            let mut asked = area.get_many(&ask).into_iter();
+            for (_, _, b) in out.iter_mut().filter(|(_, _, b)| b.is_none()) {
+                *b = asked.next();
+            }
+            out.into_iter().map(|(n, id, b)| (n, id, b.unwrap_or_else(|| Err("not read".into())))).collect()
+        };
         let mut metas = Vec::new();
-        for n in area.names("meta") {
-            let Some(id) = unhex32(&n) else { continue };
-            match area.get(&format!("meta/{n}")) {
+        for (n, id, b) in got(area, "meta") {
+            match b {
                 Ok(b) if id_of(&b) == id => match Meta::decode(&b) {
                     Some(m) if m.valid(owner, repo, signers) => metas.push((id, m)),
                     Some(m) => l.refused.push(format!("meta/{n}: not valid here (signer {})", &hex(&m.signer)[..8])),
@@ -70,9 +101,11 @@ impl Loaded {
             }
         }
         l.meta = newest_meta(metas);
-        for n in area.names("tips") {
-            let Some(id) = unhex32(&n) else { continue };
-            match area.get(&format!("tips/{n}")) {
+        if !tips {
+            return l;
+        }
+        for (n, id, b) in got(area, "tips") {
+            match b {
                 Ok(b) if id_of(&b) == id => match TipRecord::decode(&b) {
                     Some(r) if r.valid(owner, repo, signers) => {
                         l.refs.entry(r.refname.clone()).or_default().push((id, r))
@@ -252,10 +285,15 @@ pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), St
 
 // The newest repository record of the two places, and which it names.
 pub fn locate(c: &mut dyn Storage, repo: &str) -> (Option<(Id, Meta)>, bool) {
+    locate_seen(c, repo, None)
+}
+
+// As locate, records kept in `seen` read there (Loaded::load_seen)
+pub fn locate_seen(c: &mut dyn Storage, repo: &str, seen: Option<&Path>) -> (Option<(Id, Meta)>, bool) {
     let owner = c.owner();
     let signers = c.signers();
-    let private = Loaded::load(&mut Private::new(c, repo), &owner, repo, &signers).meta;
-    let public = Loaded::load(&mut Public::of(c, repo), &owner, repo, &signers).meta;
+    let private = Loaded::load_some(&mut Private::new(c, repo), &owner, repo, &signers, seen, false).meta;
+    let public = Loaded::load_some(&mut Public::of(c, repo), &owner, repo, &signers, seen, false).meta;
     let newest = newest_meta(private.into_iter().chain(public).collect());
     let public = newest.as_ref().is_some_and(|(_, m)| m.public);
     (newest, public)
@@ -1309,6 +1347,12 @@ pub fn describe(
 
 // the owner's repositories, by name: (record, public)
 pub fn list(c: &mut dyn Storage) -> Vec<Meta> {
+    list_seen(c, None)
+}
+
+// As list, each repository's records kept in `kept/<repo>` read there
+// (Loaded::load_seen)
+pub fn list_seen(c: &mut dyn Storage, kept: Option<&Path>) -> Vec<Meta> {
     let mut names: std::collections::BTreeSet<String> = c
         .list()
         .into_iter()
@@ -1327,7 +1371,7 @@ pub fn list(c: &mut dyn Storage) -> Vec<Meta> {
         .into_iter()
         // only folders under a key are repositories (git.md, Names)
         .filter(|r| repo_ok(r.as_bytes()) && *r == commonty_git_core::name::repo_key(r))
-        .filter_map(|r| locate(c, &r).0.map(|(_, m)| m))
+        .filter_map(|r| locate_seen(c, &r, kept.map(|k| k.join(&r)).as_deref()).0.map(|(_, m)| m))
         .collect()
 }
 

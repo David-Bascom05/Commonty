@@ -528,3 +528,17 @@ its look is chosen.
   at a tile mid-slide put Git after Mail.
 - Local walk: `bash .../scratchpad/sub3/walk.sh` (photos-open devenv, wrapped
   xvfb-run, nix dbus config, appindicator in LD_LIBRARY_PATH).
+
+## Handoff, 2026-12-10 (Git repositories open cold)
+
+- A repository's page answers from its copy before the client is asked
+  for (`crate::git::before_client`, `Local::quick`); docs/design/git.md,
+  Pages, has the before and after.
+- The walk reaches no other host: `--walk` names a closed local port as
+  every HTTP proxy (`walk.rs`, `local_only`), and the walk's git world has
+  no git site (`World::local`). Before this, a walk asked the real
+  git.commonty.org for the talk of the walk's repositories, again on every
+  redraw, and the updater asked for real releases.
+- `WALK_SKIP=Mail,Photo,Video,Files` leaves steps out of a local walk (the
+  local walk has no GStreamer, so Photos stops the page). The test agent
+  must be on PATH: `cargo build -p commonty-git -p commonty-git-testing --bins`.

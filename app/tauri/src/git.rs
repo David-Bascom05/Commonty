@@ -89,6 +89,24 @@ pub fn changes(a: &Action) -> bool {
     }
 }
 
+/// What is answered before the client is asked for, so never waits while
+/// a fresh look has it out on the network or the boxes are away: Git's home
+/// from the list kept on the device, a repository's pages from its copy as
+/// last mirrored (`Local::quick`); the fresh looks the window asks for
+/// behind them bring both up to date. A change drops the kept list first
+pub fn before_client(local: &Local, a: &Action) -> Option<Result<Value, String>> {
+    if matches!(a, Action::Repos) {
+        if let Some(cards) = local.kept_cards() {
+            return Some(Ok(cards));
+        }
+    }
+    if changes(a) {
+        local.forget_cards();
+        return None;
+    }
+    local.quick(a)
+}
+
 /// A fresh look takes in what other devices pushed first, as far as the
 /// boxes answer; every other read answers from the copy as it is, at once
 /// (the window asks for the fresh look behind them)
@@ -115,17 +133,9 @@ impl Device {
             self.unlocked_now()?;
             return local.public(path, query);
         }
-        // Git's home page draws from the list kept on the device, while the
-        // client is out syncing or the boxes are away; a fresh look behind
-        // it brings the list up to date
-        if matches!(action, Action::Repos) {
-            self.unlocked_now()?;
-            if let Some(cards) = local.kept_cards() {
-                return Ok(cards);
-            }
-        }
-        if changes(&action) {
-            local.forget_cards();
+        self.unlocked_now()?;
+        if let Some(answer) = before_client(&local, &action) {
+            return answer;
         }
         let sync = wants_sync(&action);
         // the number counter, for a new issue or pull request: the users

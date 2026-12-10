@@ -5,6 +5,7 @@
 //! device by `commonty-test-agent` (both must be on PATH; the agent holds
 //! the world's keys in files, as no member's device does)
 use commonty_git::app::Action;
+use commonty_storage::boxes::PieceStore;
 use commonty_storage::client::Client;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -62,6 +63,15 @@ impl World {
         Ok(address)
     }
 
+    /// The world's copies, with no git site: the world's repositories are
+    /// its own, and the real site was asked for their talk every few
+    /// seconds while a walk sat on a repository (10 Worker requests a
+    /// minute, 404s); other members' public repositories are the walk's
+    /// own (walk.rs)
+    pub fn local(&self) -> commonty_git::app::Local {
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+    }
+
     pub fn storage(&self) -> PathBuf {
         self.root.join("storage")
     }
@@ -69,16 +79,23 @@ impl World {
     /// One action, as the window's command answers it; numbers for issues
     /// and pull requests from the world's own counter
     pub fn run(&self, action: Action) -> Result<Value, String> {
+        // one client, lent to one action at a time, as the device's is: a
+        // read waits while a fresh look has it out on the network
+        static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _lent = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        // each box as far away as the walk says (`BOX_MS`)
+        for b in c.cat.boxes.clone() {
+            if let Some(s) = c.store(b.place).cloned() {
+                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s)));
+            }
+        }
         if crate::git::wants_sync(&action) {
             let _ = c.sync();
         }
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
-        // no git site: the walk's and the test's repositories are their own,
-        // and the real site was asked for their talk every few seconds while
-        // a walk sat on a repository (10 Worker requests a minute, 404s)
-        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+        self.local()
             .with_counter(counter, Some(names_key))
             .run(&mut c, action)
     }
@@ -133,6 +150,51 @@ impl World {
         self.stock_git(&work, &["commit", "--quiet", "-m", "Where the beans go"])?;
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+}
+
+/// How long each request to one of the world's boxes takes, in ms (the
+/// walk's slow network)
+pub static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct Far(std::sync::Arc<dyn PieceStore>);
+
+impl Far {
+    fn wait() {
+        let ms = BOX_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+impl PieceStore for Far {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        Far::wait();
+        self.0.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        Far::wait();
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        Far::wait();
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        Far::wait();
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        Far::wait();
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        Far::wait();
+        self.0.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.0.free()
     }
 }
 
