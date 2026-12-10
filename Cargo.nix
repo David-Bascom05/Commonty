@@ -263,6 +263,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-feed" = rec {
+      packageId = "commonty-feed";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-feed";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-games-core" = rec {
       packageId = "commonty-games-core";
       build = internal.buildRustCrateWithFeatures {
@@ -4523,6 +4533,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
+          }
+          {
             name = "commonty-git";
             packageId = "commonty-git";
           }
@@ -4570,6 +4584,12 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
           }
           {
             name = "getrandom";
@@ -4660,6 +4680,12 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "rt-multi-thread" ];
+          }
+          {
+            name = "tokio-tungstenite";
+            packageId = "tokio-tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "connect" "handshake" "rustls-tls-webpki-roots" ];
           }
           {
             name = "ureq";
@@ -5526,6 +5552,67 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "library" ];
+      };
+      "commonty-feed" = rec {
+        crateName = "commonty-feed";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/feed; };
+        libName = "commonty_feed";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "sync" "time" "io-util" "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "test-util" "macros" "rt-multi-thread" ];
+          }
+        ];
+
       };
       "commonty-games-core" = rec {
         crateName = "commonty-games-core";
@@ -6499,6 +6586,10 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
           }
           {
             name = "commonty-storage";
