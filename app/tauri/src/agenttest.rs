@@ -362,6 +362,32 @@ fn steps(t: &T) {
         fail(format!("files: {out}"));
     }
 
+    // Photos, scoped in the question (photos.md, Programs and services):
+    // allowed as it first stands, read only, an import is refused; Stop;
+    // allowed to read and add, a photo goes in, is listed and comes back
+    // byte for byte
+    std::fs::write(t.work.join("pic.jpg"), commonty_photos_render::sample(640, 480, 90)).unwrap_or_else(|e| fail(e.to_string()));
+    let p = t.sh("commonty photos import pic.jpg");
+    t.answer(&format!("{} wants to use Photos", t.term()), true);
+    let out = t.finish("a photo imported by a program allowed only to read", p, false);
+    if !out.contains("may only read Photos") {
+        fail(format!("photos, read only: {out}"));
+    }
+    let stopped = t.agent().state(&t.device())["programs"].as_array().into_iter().flatten()
+        .filter(|r| r["services"].as_array().is_some_and(|s| s.iter().any(|x| x == "Photos")) && r["allowed"] == true)
+        .filter_map(|r| r["key"].as_str().map(str::to_string)).collect::<Vec<_>>();
+    if stopped.is_empty() || !stopped.iter().all(|k| t.agent().stop(k)) {
+        fail("photos: no program to Stop".into());
+    }
+    let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
+    // the new question's own dialog: the last one may still be leaving the page
+    t.eval("(async () => { const old = document.getElementById('agent-ask'); for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && d !== old && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
+    t.answer(&format!("{} wants to use Photos", t.term()), true);
+    let out = t.finish("a photo imported, listed and fetched back by a program allowed to add", p, true);
+    if !out.contains("1 added") || !out.contains("same") {
+        fail(format!("photos: {out}"));
+    }
+
     // account actions are not on the list; another service's request is refused
     let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.label()).unwrap_or_default();
     let me = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));

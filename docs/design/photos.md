@@ -259,6 +259,61 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+## Programs and services (the Photos API)
+
+Approved by David 2026-12-10. Photos is a service of Developer settings
+(agent.md), like Git, Files and Mail: the same socket or pipe, the same
+program identity from the kernel, the same lock rules, the same hard
+allow-list at the edge. Nothing here reaches an account action.
+
+What a program may ask:
+
+```
+photos.list    { view?, album?, from?, to?, text?, kind?, limit?, after? }  entries: id, taken, kind, size, place, albums
+photos.get     { id, what: original | edited | screen | grid }            the bytes
+photos.import  { name, size, taken?, place?, caption?, album? }           + the file's bytes; dedup as backup does
+photos.export  { ids | album | from+to | text, what: original | edited }  one file at a time, each with its details
+photos.albums                                                              the person's albums and shared albums it reaches
+photos.albumAdd    { album, ids }
+photos.albumRemove { album, ids }
+photos.trash   { ids }                                                     asks every time
+photos.exportAll                                                           asks every time
+```
+
+- Scope, chosen in the question: "Read" or "Read and add", over "Whole
+  library" or "These albums" (picked in the question). A program given
+  albums sees only those albums' photos, in list, get and export; one given
+  Read never imports, adds or removes. Hidden is never reachable by a
+  program, nor Trash.
+- Risky steps ask every time, saying what they do: moving photos to Trash
+  (how many), exporting the whole library, and each thousand originals more
+  in one sitting.
+- Albums here are the person's own; shared albums come to programs later.
+- Checks at the edge: ids as the library makes them; dates as seconds;
+  text bounded; an import's size at most a video's largest (storage's
+  file limit); details from the program never override what the file says
+  unless the file says nothing (as Takeout's sidecars do).
+- "Edited" is the recipe applied on the device as the editor shows it
+  (photos-render's `edited`): turns, flip, straightening, crop, the four
+  adjustments and drawn marks. An edit with words in it exports only from
+  the app for now (the fonts are the window's).
+- The CLI on top: `commonty photos list|get|import|export|albums|album-add|
+  album-remove|trash`, with `--album`, `--from`, `--to`, `--search`,
+  `--edited`; importing a folder reads Google Takeout's details beside each
+  file.
+
+Other Commonty services (a hosted site, a member VM) reach photos only
+through a scoped grant that boxes enforce, never the app's socket (to build
+with hosting and member VMs, compute.md):
+
+- A site or VM given an album gets the album's reader key for one epoch,
+  sealed to that site's or VM's own key, as an album member's device does.
+  It reads the album's entries and the photos they reference through the
+  album's grant (shared-content.md, rule 8) and nothing else.
+- Taking the grant back is taking a member out: a new epoch it never gets,
+  and the boxes refuse its old reader key within 10 seconds.
+- Read only: a service never writes to an album or to anyone's library.
+
 ## Deleting
 
 - Deleting in Commonty moves a photo to Trash. Trash keeps it for a time the

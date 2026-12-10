@@ -8,6 +8,9 @@ use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Res
 use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
 
+mod edit;
+pub use edit::edited;
+
 pub struct Renditions {
     pub grid: Vec<u8>,
     pub grid2x: Vec<u8>,

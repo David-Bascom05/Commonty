@@ -1,5 +1,5 @@
-// `commonty`, the member's command (docs/design/agent.md): Git, Files and
-// Mail through the Commonty app, which must be running with Developer
+// `commonty`, the member's command (docs/design/agent.md): Git, Files,
+// Mail and Photos through the Commonty app, which must be running with Developer
 // settings on. Installed on PATH as `commonty` by the app.
 use commonty_agent::client::Client;
 use commonty_agent::proto::{Request, Service};
@@ -35,7 +35,16 @@ commonty files put <file> [<name>]
 commonty files delete <name>
 commonty mail list [--unread] [--sent] [--spam] [--label <label>] [--search <text>] [--limit <n>]
 commonty mail read <id>
-commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)";
+commonty mail send --to <member> --subject <subject> [--confirm <username>]   (the text on standard input)
+commonty photos list [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--photos | --videos] [--favourites] [--limit <n>]
+commonty photos get <id> [<file> | -] [--edited | --screen | --grid] [--force]   (never over a file unless --force)
+commonty photos import <file or folder>... [--album <id>]   (Google Takeout's details beside a file are read)
+commonty photos export <folder> [--album <id>] [--from <date>] [--to <date>] [--search <text>] [--all] [--edited]
+commonty photos albums
+commonty photos album-add <album> <id>...
+commonty photos album-remove <album> <id>...
+commonty photos trash <id>...   (asked in the app first)
+  dates are YYYY-MM-DD";
 
 // what another member wrote, made safe for a terminal: no escape sequences
 // or other control characters, which could rewrite the screen or the
@@ -574,6 +583,238 @@ fn mail(args: &[String]) -> Result<(), String> {
     }
 }
 
+// "YYYY-MM-DD" (UTC midnight) to seconds since 1970
+fn date(s: &str) -> Result<i64, String> {
+    let bad = || format!("{s}: a date is YYYY-MM-DD");
+    let mut p = s.splitn(3, '-').map(|x| x.parse::<i64>());
+    let (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) = (p.next(), p.next(), p.next()) else { return Err(bad()) };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1970..=9999).contains(&y) {
+        return Err(bad());
+    }
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Ok((era * 146_097 + doe - 719_468) * 86400)
+}
+
+// what Google Takeout keeps beside a photo: when it was taken, where, its words
+fn takeout(file: &std::path::Path) -> (Option<i64>, Option<String>, Option<String>) {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = file.parent().unwrap_or(std::path::Path::new("."));
+    for side in [format!("{name}.json"), format!("{name}.supplemental-metadata.json")] {
+        let Ok(bytes) = std::fs::read(dir.join(&side)) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let taken = v["photoTakenTime"]["timestamp"].as_str().and_then(|t| t.parse().ok());
+        let (lat, lon) = (v["geoData"]["latitude"].as_f64().unwrap_or(0.0), v["geoData"]["longitude"].as_f64().unwrap_or(0.0));
+        let place = (lat != 0.0 || lon != 0.0).then(|| format!("{lat},{lon}"));
+        let caption = v["description"].as_str().filter(|d| !d.trim().is_empty()).map(|d| d.chars().filter(|c| !c.is_control()).take(500).collect());
+        return (taken, place, caption);
+    }
+    (None, None, None)
+}
+
+const PICTURES: &[&str] = &["jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "tif", "tiff", "dng", "nef", "cr2", "cr3", "arw", "raf", "orf", "rw2",
+    "mp4", "mov", "m4v", "3gp", "avi", "mkv", "webm"];
+
+// every photo or video under these files and folders, in name order
+fn pictures(paths: &[String]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut todo: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
+    while let Some(p) = todo.pop() {
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                todo.extend(rd.flatten().map(|e| e.path()));
+            }
+        } else if p.extension().is_some_and(|e| PICTURES.contains(&e.to_string_lossy().to_lowercase().as_str())) {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+// A file name for a photo from what its details say (another member or
+// program may have written them): its own name only, letters, digits and a
+// few marks, never hidden (a leading dot), never a name the system keeps
+// for itself, with a picture's or video's extension
+fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if PICTURES.contains(&e.to_ascii_lowercase().as_str()) => (s, e.to_ascii_lowercase()),
+        _ => (base, "jpg".to_string()),
+    };
+    let mut stem: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.')).take(100).collect();
+    stem = stem.trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).to_string();
+    let reserved = ["con", "prn", "aux", "nul"].contains(&stem.to_ascii_lowercase().as_str())
+        || (stem.len() == 4 && ["com", "lpt"].contains(&stem[..3].to_ascii_lowercase().as_str()) && stem.as_bytes()[3].is_ascii_digit());
+    if stem.is_empty() || reserved {
+        stem = format!("photo{}", if stem.is_empty() { String::new() } else { format!("-{stem}") });
+    }
+    format!("{stem}.{ext}")
+}
+
+// A new file at `dest`, never one already there unless `overwrite`
+fn create(dest: &std::path::Path, overwrite: bool) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true);
+    if overwrite { o.create(true).truncate(true) } else { o.create_new(true) };
+    o.open(dest)
+}
+
+// one photo's bytes into `dest` whole, or nothing left there
+fn take_to(c: &mut Client, size: u64, dest: &std::path::Path, overwrite: bool) -> Result<(), String> {
+    let mut f = create(dest, overwrite).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("{}: already there (--force to replace it)", dest.display()),
+        _ => format!("{}: {e}", dest.display()),
+    })?;
+    let got = c.take(&mut f, size);
+    drop(f);
+    if got.as_ref().is_ok_and(|&n| n == size) {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(dest);
+        Err(got.err().unwrap_or("the photo came short".into()))
+    }
+}
+
+fn photos(args: &[String]) -> Result<(), String> {
+    let what = args.first().map(String::as_str).ok_or(USAGE)?;
+    let (plain, named) = flags(&args[1..], &["album", "from", "to", "search", "limit"])?;
+    let opt_date = |k: &str| named.get(k).map(|d| date(d)).transpose();
+    let to_end = |t: Option<i64>| t.map(|t| t + 86_399);
+    match what {
+        "list" => {
+            let req = Request::PhotosList {
+                view: named.contains_key("favourites").then(|| "favourites".into()),
+                album: named.get("album").cloned(),
+                from: opt_date("from")?,
+                to: to_end(opt_date("to")?),
+                text: named.get("search").cloned(),
+                kind: if named.contains_key("videos") { Some("video".into()) } else if named.contains_key("photos") { Some("photo".into()) } else { None },
+                limit: named.get("limit").map(|l| l.parse().map_err(|_| "a limit is a number")).transpose()?,
+                after: None,
+            };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            for p in v["photos"].as_array().into_iter().flatten() {
+                println!("{}  {}  {:5}  {}", p["id"].as_str().unwrap_or(""), when(p["taken"].as_i64().unwrap_or(0).max(0) as u64),
+                    p["media"].as_str().unwrap_or(""), safe(p["name"].as_str().unwrap_or("")));
+            }
+            if v["more"] == true {
+                eprintln!("(more: narrow it, or raise --limit)");
+            }
+            Ok(())
+        }
+        "get" => {
+            let id = plain.first().ok_or("which photo?")?.clone();
+            let kind = ["edited", "screen", "grid"].into_iter().find(|k| named.contains_key(*k)).unwrap_or("original");
+            let req = Request::PhotosGet { id, what: kind.into() };
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let v = c.call(&req)?;
+            let size = v["size"].as_u64().unwrap_or(0);
+            let dest = plain.get(1).cloned().unwrap_or_else(|| safe_name(v["name"].as_str().unwrap_or("")));
+            if dest == "-" {
+                let mut out = std::io::stdout().lock();
+                c.take(&mut out, size)?;
+                return out.flush().map_err(|e| e.to_string());
+            }
+            take_to(&mut c, size, std::path::Path::new(&dest), named.contains_key("force"))
+        }
+        "import" => {
+            let files = pictures(&plain);
+            if files.is_empty() {
+                return Err("no photos or videos there".into());
+            }
+            let mut c = Client::connect(Service::Photos)?;
+            let (mut added, mut already, mut failed) = (0, 0, 0);
+            for file in &files {
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let size = f.metadata().map_err(|e| e.to_string())?.len();
+                let (taken, place, caption) = takeout(file);
+                let req = Request::PhotosImport { name, size, taken, place, caption, album: named.get("album").cloned() };
+                if let Err(e) = req.check() {
+                    eprintln!("{}: {e}", file.display());
+                    failed += 1;
+                    continue;
+                }
+                match c.call_with(&req, &mut f) {
+                    Ok(v) if v["already"] == true => already += 1,
+                    Ok(_) => added += 1,
+                    Err(e) => {
+                        eprintln!("{}: {e}", file.display());
+                        failed += 1;
+                    }
+                }
+            }
+            println!("{added} added, {already} already there, of {}", files.len());
+            if failed > 0 { Err(format!("{failed} not imported")) } else { Ok(()) }
+        }
+        "export" => {
+            let folder = std::path::PathBuf::from(plain.first().ok_or("into which folder?")?);
+            std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let req = Request::PhotosExport {
+                album: named.get("album").cloned(),
+                from: opt_date("from")?,
+                to: to_end(opt_date("to")?),
+                text: named.get("search").cloned(),
+                all: named.contains_key("all"),
+            };
+            req.check()?;
+            let mut c = Client::connect(Service::Photos)?;
+            let ids: Vec<String> = c.call(&req)?["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
+            let kind = if named.contains_key("edited") { "edited" } else { "original" };
+            for (n, id) in ids.iter().enumerate() {
+                let v = c.call(&Request::PhotosGet { id: id.clone(), what: kind.into() })?;
+                let name = safe_name(v["name"].as_str().unwrap_or(""));
+                // never over a file there: a name taken is numbered, the file
+                // made new each time so two exports never meet
+                let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "jpg"));
+                let mut k = 1;
+                let dest = loop {
+                    let dest = folder.join(if k == 1 { name.clone() } else { format!("{stem}-{k}.{ext}") });
+                    match create(&dest, false) {
+                        Ok(_) => break dest,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 10_000 => k += 1,
+                        Err(e) => return Err(format!("{}: {e}", dest.display())),
+                    }
+                };
+                take_to(&mut c, v["size"].as_u64().unwrap_or(0), &dest, true)?;
+                eprint!("\r{} of {}", n + 1, ids.len());
+            }
+            eprintln!();
+            println!("{} exported to {}", ids.len(), folder.display());
+            Ok(())
+        }
+        "albums" => {
+            let v = Client::connect(Service::Photos)?.call(&Request::PhotosAlbums)?;
+            for a in v.as_array().into_iter().flatten() {
+                println!("{}  {:>6}  {}", a["id"].as_str().unwrap_or(""), a["count"].as_u64().unwrap_or(0), safe(a["name"].as_str().unwrap_or("")));
+            }
+            Ok(())
+        }
+        "album-add" | "album-remove" => {
+            let album = plain.first().ok_or("which album?")?.clone();
+            let ids = plain[1..].to_vec();
+            let req = if what == "album-add" { Request::PhotosAlbumAdd { album, ids } } else { Request::PhotosAlbumRemove { album, ids } };
+            req.check()?;
+            Client::connect(Service::Photos)?.call(&req)?;
+            Ok(())
+        }
+        "trash" => {
+            let req = Request::PhotosTrash { ids: plain.clone() };
+            req.check()?;
+            let v = Client::connect(Service::Photos)?.call(&req)?;
+            println!("{} moved to Trash", v["trashed"].as_u64().unwrap_or(0));
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -581,6 +822,7 @@ fn main() -> ExitCode {
         Some("git") => git(&args[1..]),
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
+        Some("photos") => photos(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match r {
@@ -589,5 +831,39 @@ fn main() -> ExitCode {
             eprintln!("commonty: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a name from a photo's details never leaves the folder, hides, or takes
+    // a name the system keeps
+    #[test]
+    fn names_from_details_are_safe() {
+        assert_eq!(safe_name("IMG_0001.JPG"), "IMG_0001.jpg");
+        assert_eq!(safe_name(".bashrc"), "bashrc.jpg");
+        assert_eq!(safe_name(".."), "photo.jpg");
+        assert_eq!(safe_name("../../etc/passwd"), "passwd.jpg");
+        assert_eq!(safe_name("a\\b\\c.mov"), "c.mov");
+        assert_eq!(safe_name("CON.jpg"), "photo-CON.jpg");
+        assert_eq!(safe_name("com1.png"), "photo-com1.png");
+        assert_eq!(safe_name("shell.sh"), "shell.sh.jpg");
+        assert_eq!(safe_name(""), "photo.jpg");
+        assert_eq!(safe_name("x\u{202e}gpj.exe"), "xgpj.exe.jpg");
+        assert!(!safe_name(&"a".repeat(500)).starts_with('.'));
+    }
+
+    #[test]
+    fn a_file_there_is_never_replaced_unless_asked() {
+        let dir = std::env::temp_dir().join(format!("commonty-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.jpg");
+        std::fs::write(&f, b"mine").unwrap();
+        assert_eq!(create(&f, false).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&f).unwrap(), b"mine");
+        assert!(create(&f, true).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

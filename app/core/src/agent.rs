@@ -11,8 +11,16 @@ pub enum Agent {
     /// asks the PIN (the key store's own check where there is none)
     TurnOn,
     TurnOff,
-    /// the person's Allow or Deny to the question showing
-    Answer { id: u64, allow: bool },
+    /// the person's Allow or Deny to the question showing; for Photos, how
+    /// much: add as well as read, and only these albums
+    Answer {
+        id: u64,
+        allow: bool,
+        #[serde(default)]
+        write: Option<bool>,
+        #[serde(default)]
+        albums: Option<Vec<String>>,
+    },
     /// a program's approval and connections ended
     Stop { key: String },
 }
@@ -23,7 +31,7 @@ impl Agent {
         let a: Agent = serde_json::from_value(v.clone()).map_err(|_| "not a Developer settings action".to_string())?;
         let fields: &[&str] = match a {
             Agent::State | Agent::TurnOn | Agent::TurnOff => &["do"],
-            Agent::Answer { .. } => &["do", "id", "allow"],
+            Agent::Answer { .. } => &["do", "id", "allow", "write", "albums"],
             Agent::Stop { .. } => &["do", "key"],
         };
         let sent = v.as_object().ok_or("not a Developer settings action")?;
@@ -35,6 +43,13 @@ impl Agent {
     }
 
     pub fn check(&self) -> Result<(), String> {
+        if let Agent::Answer { albums: Some(a), write, .. } = self {
+            let ok = write.is_some() && !a.is_empty() && a.len() <= 1000
+                && a.iter().all(|x| x.len() == 32 && x.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+            if !ok {
+                return Err("albums are named by their ids".into());
+            }
+        }
         if let Agent::Stop { key } = self {
             let ok = !key.is_empty() && key.len() <= 48 && key.bytes().all(|b| b.is_ascii_digit() || b == b'-');
             if !ok {
@@ -57,7 +72,7 @@ mod tests {
     #[test]
     fn only_these_and_checked() {
         assert_eq!(parse(json!({ "do": "state" })).unwrap(), Agent::State);
-        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true });
+        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, albums: None });
         assert!(parse(json!({ "do": "stop", "key": "123-456" })).is_ok());
         assert!(parse(json!({ "do": "stop", "key": "../x" })).is_err());
         assert!(parse(json!({ "do": "turnOn", "pin": "123456" })).is_err(), "the PIN never rides in the action");

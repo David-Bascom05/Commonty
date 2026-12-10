@@ -4,7 +4,7 @@
 //! server). The app answers each request itself, with its own client, and
 //! asks the person in its window. Locking ends everything
 use crate::device::Device;
-use commonty_agent::proto::{Request, Risk, Service};
+use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_agent::{install, ipc};
 use commonty_app_core::commands::{Mail, MailFilter};
@@ -24,6 +24,9 @@ const ASK_FOR: Duration = Duration::from_secs(120);
 struct Asking {
     queue: VecDeque<(u64, Question)>,
     answers: BTreeMap<u64, bool>,
+    // what an Allow for Photos chose, by question, then by program
+    chosen: BTreeMap<u64, Grant>,
+    granted: BTreeMap<String, Grant>,
 }
 
 /// The app's agent: the door while it is on, and the questions waiting
@@ -107,9 +110,25 @@ impl Backend for AppBackend {
             a = agent.answered.wait_timeout(a, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         };
         a.queue.retain(|(i, _)| *i != id);
+        if let Some(g) = a.chosen.remove(&id) {
+            a.granted.insert(q.program().key(), g);
+        }
         drop(a);
         tell(&self.app);
         answer
+    }
+
+    fn grant_for(&self, q: &Question) -> Grant {
+        let agent = self.app.state::<Agent>();
+        let mut a = guard(&agent.asking);
+        // allowed again: its count of originals starts again
+        crate::photos_agent::originals().allowed(&q.program().key());
+        a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
+    }
+
+    fn serve_photos(&self, req: Request, program: &commonty_agent::peer::Program, grant: &Grant, input: Option<&Path>,
+        confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        self.app.state::<Device>().photos_agent(req, &program.key(), grant, input, confirm)
     }
 
     fn serve(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
@@ -131,6 +150,7 @@ impl Backend for AppBackend {
             }
             Service::Files => files(&device, req, input),
             Service::Mail => mail(&device, req),
+            Service::Photos => Err("Photos is answered within its grant".into()),
         }
     }
 
@@ -248,8 +268,11 @@ impl Agent {
     pub fn state(&self, device: &Device) -> Value {
         let rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
         let question = guard(&self.asking).queue.front().map(|(id, q)| {
+            let photos = matches!(q, Question::Use { service: Service::Photos, .. });
+            // for Photos the person chooses how much: these albums to choose from
+            let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }) })
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums })
         });
         json!({
             "on": device.settings().developer,
@@ -264,10 +287,13 @@ impl Agent {
         guard(&self.history).clone()
     }
 
-    pub fn answer(&self, id: u64, allow: bool) {
+    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>) {
         let mut a = guard(&self.asking);
         if a.queue.iter().any(|(i, _)| *i == id) {
             a.answers.insert(id, allow);
+            if let (true, Some(g)) = (allow, grant) {
+                a.chosen.insert(id, g);
+            }
         }
         drop(a);
         self.answered.notify_all();

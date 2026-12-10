@@ -376,23 +376,42 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
 
 // Developer settings, made up: on, two programs, a question when asked for
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
+// darktable asking for Photos, and what the person allowed it there
+static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
 
 fn agent(action: &Value) -> Value {
     let mut a = AGENT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ph = AGENT_PHOTOS.lock().unwrap_or_else(|e| e.into_inner());
     match action["do"].as_str() {
         Some("turnOn") => a.0 = true,
         Some("turnOff") => a.0 = false,
+        Some("answer") if ph.0 => {
+            ph.0 = false;
+            if action["allow"] == true {
+                ph.1 = Some(commonty_agent::proto::Grant { write: action["write"] == true,
+                    albums: action["albums"].as_array().map(|x| x.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) });
+            }
+        }
         Some("answer") => a.1 = false,
         Some("stop") => a.2 = false,
         _ => {}
     }
-    let question = a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }));
+    let question = if ph.0 {
+        Some(json!({ "id": 2, "words": "darktable wants to use Photos", "path": "/usr/bin/darktable", "risk": false, "photos": true,
+            "albums": [{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86 }, { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212 }] }))
+    } else {
+        a.1.then(|| json!({ "id": 1, "words": "kitty wants to use Git", "path": "/usr/bin/kitty", "risk": false }))
+    };
+    let mut programs = vec![
+        json!({ "key": "4242-1", "name": "kitty", "path": "/usr/bin/kitty", "services": ["Git", "Files"], "last": now() - 120, "allowed": a.2 }),
+        json!({ "key": "77-9", "name": "code", "path": "/usr/share/code/code", "services": ["Git"], "last": now() - 86400, "allowed": false }),
+    ];
+    if let Some(g) = &ph.1 {
+        programs.insert(0, json!({ "key": "5150-3", "name": "darktable", "path": "/usr/bin/darktable", "services": ["Photos"], "last": now(), "allowed": true, "photos": g.words() }));
+    }
     json!({
         "on": a.0,
-        "programs": [
-            { "key": "4242-1", "name": "kitty", "path": "/usr/bin/kitty", "services": ["Git", "Files"], "last": now() - 120, "allowed": a.2 },
-            { "key": "77-9", "name": "code", "path": "/usr/share/code/code", "services": ["Git"], "last": now() - 86400, "allowed": false },
-        ],
+        "programs": programs,
         "question": question,
         "left": [],
     })
@@ -758,6 +777,14 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
+        if value["agentAskPhotos"].as_bool() == Some(true) {
+            AGENT_PHOTOS.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
+            if let Some(app) = APP.get() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.dispatchEvent(new CustomEvent('commonty-agent'));");
+                }
+            }
+        }
         if value["agentAsk"].as_bool() == Some(true) {
             AGENT.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
             if let Some(app) = APP.get() {
@@ -1005,6 +1032,9 @@ fn desktop() -> Vec<Step> {
         s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),
         s("DeveloperAnswered", "setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1200); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1500)", "=!document.querySelector('#agent-ask')"),
         s("DeveloperStop", "__w.click('.tab.developer c-row.program .act', 'Stop')", "=!document.querySelector('.tab.developer c-row.program .act')"),
+        // Photos is allowed with a scope chosen in the question: read only, one album
+        s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
+        s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),

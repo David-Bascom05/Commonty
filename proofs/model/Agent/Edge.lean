@@ -22,7 +22,7 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 namespace Agent.Edge
 
 inductive Service where
-  | git | files | mail
+  | git | files | mail | photos
   deriving DecidableEq, Repr
 
 /-- The normalized service operations (`proto::Request`). `git.at` validates
@@ -32,6 +32,8 @@ inductive Req where
   | gitPublic | gitPrivate | gitDescribe | gitDelete
   | filesList | filesGet | filesPut | filesDelete
   | mailList | mailRead | mailSend
+  | photosList | photosGet | photosImport | photosExport | photosAlbums
+  | photosAlbumAdd | photosAlbumRemove | photosTrash
   deriving DecidableEq, Repr
 
 def Req.service : Req → Service
@@ -39,11 +41,14 @@ def Req.service : Req → Service
   | .gitPublic | .gitPrivate | .gitDescribe | .gitDelete => .git
   | .filesList | .filesGet | .filesPut | .filesDelete => .files
   | .mailList | .mailRead | .mailSend => .mail
+  | .photosList | .photosGet | .photosImport | .photosExport | .photosAlbums
+  | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => .photos
 
 /-- Asked every time (`Request::risk`); a force-push or a deleted ref inside a push is asked as
-the app finds it, by the same rule (`confirmed`). -/
+the app finds it, by the same rule (`confirmed`), as are exporting the whole library (an export
+with nothing chosen) and each thousand originals more. -/
 def Req.risky : Req → Bool
-  | .gitPublic | .gitDelete | .filesDelete | .mailSend => true
+  | .gitPublic | .gitDelete | .filesDelete | .mailSend | .photosTrash => true
   | _ => false
 
 /-- The wire names, as `Request::name` and serde have them. -/
@@ -54,11 +59,16 @@ def Req.name : Req → String
   | .gitDelete => "git.delete" | .filesList => "files.list" | .filesGet => "files.get"
   | .filesPut => "files.put" | .filesDelete => "files.delete" | .mailList => "mail.list"
   | .mailRead => "mail.read" | .mailSend => "mail.send"
+  | .photosList => "photos.list" | .photosGet => "photos.get" | .photosImport => "photos.import"
+  | .photosExport => "photos.export" | .photosAlbums => "photos.albums"
+  | .photosAlbumAdd => "photos.albumAdd" | .photosAlbumRemove => "photos.albumRemove"
+  | .photosTrash => "photos.trash"
 
 def listed : List Req :=
   [.gitRepos, .gitList, .gitFetch, .gitPush, .gitLfsUpload, .gitLfsDownload, .gitPublic,
    .gitPrivate, .gitDescribe, .gitDelete, .filesList, .filesGet, .filesPut, .filesDelete,
-   .mailList, .mailRead, .mailSend]
+   .mailList, .mailRead, .mailSend, .photosList, .photosGet, .photosImport, .photosExport,
+   .photosAlbums, .photosAlbumAdd, .photosAlbumRemove, .photosTrash]
 
 /-- The allow-list: a name is a request only if it is one of the listed requests' names. -/
 def parse (w : String) : Option Req := listed.find? (fun r => r.name == w)
@@ -230,5 +240,56 @@ theorem scoped_locked_serves_nothing (s : State) (c : Conn) (w : String) (valid 
     (hl : s.session = none) : scopedEdge s c w valid k ≠ .run a := by
   intro h
   exact locked_serves_nothing s c w k a hl (scoped_run_is_inner s c w valid k a h)
+
+
+/-! Photos is scoped (photos.md, Programs and services): an Allow carries what the person chose,
+read or read and add (`Gate::grant`, `Grant::write`); which photos an album grant reaches is the
+app's own query (`photos_agent.rs`), tested there. `grantedEdge` is `edge` within that choice:
+`none` is an Allow with nothing chosen, which runs nothing. -/
+
+/-- Photos requests that add or change (`photos_agent.rs`'s `write_ok`). -/
+def Req.writes : Req → Bool
+  | .photosImport | .photosAlbumAdd | .photosAlbumRemove | .photosTrash => true
+  | _ => false
+
+def grantedEdge (s : State) (c : Conn) (w : String) (write : Option Bool) (confirmed : Bool) : Outcome :=
+  match parse w with
+  | some r =>
+    if r.service = .photos then
+      match write with
+      | none => .refused
+      | some wr => if r.writes && !wr then .refused else edge s c w confirmed
+    else edge s c w confirmed
+  | none => .refused
+
+theorem granted_run_is_edge (s : State) (c : Conn) (w : String) (g : Option Bool) (k : Bool) (a : Action)
+    (h : grantedEdge s c w g k = .run a) : edge s c w k = .run a := by
+  unfold grantedEdge at h
+  split at h
+  · split at h
+    · split at h
+      · exact Outcome.noConfusion h
+      · split at h
+        · exact Outcome.noConfusion h
+        · exact h
+    · exact h
+  · exact Outcome.noConfusion h
+
+/-- A request that adds or changes photos runs only for a program allowed to add. -/
+theorem photos_write_needs_grant (s : State) (c : Conn) (w : String) (k : Bool) (r : Req)
+    (hp : parse w = some r) (hs : r.service = .photos) (hw : r.writes = true) :
+    grantedEdge s c w (some false) k = .refused := by
+  simp [grantedEdge, hp, hs, hw]
+
+/-- Allowed with nothing chosen: no Photos request runs. -/
+theorem photos_ungranted_refused (s : State) (c : Conn) (w : String) (k : Bool) (r : Req)
+    (hp : parse w = some r) (hs : r.service = .photos) :
+    grantedEdge s c w none k = .refused := by
+  simp [grantedEdge, hp, hs]
+
+theorem granted_never_account (s : State) (c : Conn) (w : String) (g : Option Bool) (k : Bool) (a : Account) :
+    grantedEdge s c w g k ≠ .run (.account a) := by
+  intro h
+  exact edge_never_account s c w k a (granted_run_is_edge s c w g k _ h)
 
 end Agent.Edge
