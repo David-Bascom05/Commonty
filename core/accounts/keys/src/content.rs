@@ -39,6 +39,10 @@ struct Chunk {
     piece_len: usize,
     pieces: Vec<String>,
     disks: Vec<Key>,
+    // crypto::key_commit of the key it is sealed under; chunks from before it
+    // have none and are held to their name alone
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<Key>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Manifest {
@@ -240,8 +244,9 @@ impl<'a> Content<'a> {
         let mut sealed = erasure::join(&data, 2, c.sealed);
         let mut plain = Zeroizing::new(vec![0; c.size]);
         let key = self.old_key.as_ref().unwrap_or(&self.key);
-        crypto::open_chunk(key, &id, &mut sealed, &mut plain).map_err(err)?;
-        if crypto::chunk_id(&self.manifest.logical.salt, &plain) != id { return Err("the shared chunk commitment does not match".into()); }
+        if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
+        crypto::open_chunk(key, &self.manifest.logical.salt, &id, &mut sealed, &mut plain)
+            .map_err(|_| "the shared chunk commitment does not match")?;
         Ok(plain)
     }
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -258,7 +263,7 @@ impl<'a> Content<'a> {
             disks.push(b.disk);
         }
         if saved < 2 { return Err("not enough independent boxes accepted the shared data".into()); }
-        Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks })
+        Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&self.key)) })
     }
     fn distinct_boxes(&self) -> Result<Vec<&BoxStore>, String> {
         let mut disks = BTreeSet::new();

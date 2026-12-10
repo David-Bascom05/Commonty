@@ -27,6 +27,13 @@ pub fn chunk_id(key: &Key, data: &[u8]) -> Hash {
     *blake3::keyed_hash(key, data).as_bytes()
 }
 
+// A commitment to a key, recorded beside what it seals: XChaCha20-Poly1305
+// does not commit to its key, so a sealed thing that opens under two keys
+// (an invisible salamander) is told apart by this, never by the tag alone.
+pub fn key_commit(key: &Key) -> Hash {
+    blake3::derive_key("commonty file key commit", key)
+}
+
 pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error> {
     let mut b = [0u8; N];
     getrandom::getrandom(&mut b).map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
@@ -125,8 +132,31 @@ fn unpad(payload: &[u8]) -> Result<(u8, &[u8]), Error> {
 // recorded plain size: decompression never writes more, so a chunk that
 // claims to grow past it (a decompression bomb) is refused. Chunks sealed
 // before codecs existed (no codec byte, the bare name as associated data)
-// still open. `sealed` is decrypted in place.
-pub fn open_chunk(key: &Key, id: &Hash, sealed: &mut [u8], out: &mut [u8]) -> Result<(), Error> {
+// still open. `sealed` is decrypted in place. What opens must hash, keyed
+// with `naming`, to `id` (the name the signed manifest gives it): a tag that
+// verifies proves nothing of which plaintext was meant, since anyone who
+// holds the key could have sealed it.
+pub fn open_chunk(
+    key: &Key,
+    naming: &Key,
+    id: &Hash,
+    sealed: &mut [u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
+    open_chunk_unchecked(key, id, sealed, out)?;
+    if chunk_id(naming, out) != *id {
+        out.fill(0);
+        return Err(Error::Tampered("chunk does not match its name"));
+    }
+    Ok(())
+}
+
+fn open_chunk_unchecked(
+    key: &Key,
+    id: &Hash,
+    sealed: &mut [u8],
+    out: &mut [u8],
+) -> Result<(), Error> {
     if sealed.len() < OVERHEAD || sealed.len() > padded_len(out.len()) + OVERHEAD {
         return Err(Error::Tampered("chunk length"));
     }
@@ -215,7 +245,44 @@ mod tests {
 
     fn open_to(key: &Key, id: &Hash, sealed: &[u8], len: usize) -> Result<Vec<u8>, Error> {
         let mut out = vec![0u8; len];
-        open_chunk(key, id, &mut sealed.to_vec(), &mut out).map(|_| out)
+        open_chunk_unchecked(key, id, &mut sealed.to_vec(), &mut out).map(|_| out)
+    }
+
+    // A chunk sealed under the right key whose plaintext is not the one its
+    // name commits to (a member, or a key that opens it to something else):
+    // refused, and nothing of it is left in `out`.
+    #[test]
+    fn a_chunk_opens_only_to_the_plaintext_its_name_commits_to() {
+        let key = [3u8; 32];
+        let naming = [9u8; 32];
+        let good = noise(5000);
+        let id = chunk_id(&naming, &good);
+        let sealed = seal_chunk(&key, &id, &good).unwrap();
+        let mut out = vec![0u8; good.len()];
+        open_chunk(&key, &naming, &id, &mut sealed.clone(), &mut out).unwrap();
+        assert_eq!(out, good);
+        // the same name, other bytes, sealed by someone holding the key
+        let mut evil = good.clone();
+        evil[17] ^= 1;
+        let forged = seal_chunk(&key, &id, &evil).unwrap();
+        let mut out = vec![0u8; good.len()];
+        assert!(open_chunk(&key, &naming, &id, &mut forged.clone(), &mut out).is_err());
+        assert!(out.iter().all(|&b| b == 0));
+        // a chunk swapped in under another chunk's name
+        let other = noise(4000);
+        let swapped = seal_chunk(&key, &id, &other).unwrap();
+        let mut out = vec![0u8; other.len()];
+        assert!(open_chunk(&key, &naming, &id, &mut swapped.clone(), &mut out).is_err());
+        // the right bytes under another naming key
+        let mut out = vec![0u8; good.len()];
+        assert!(open_chunk(&key, &[1u8; 32], &id, &mut sealed.clone(), &mut out).is_err());
+    }
+
+    #[test]
+    fn key_commitments_differ_per_key_and_from_the_key() {
+        assert_ne!(key_commit(&[1u8; 32]), key_commit(&[2u8; 32]));
+        assert_ne!(key_commit(&[1u8; 32]), [1u8; 32]);
+        assert_eq!(key_commit(&[1u8; 32]), key_commit(&[1u8; 32]));
     }
 
     #[test]

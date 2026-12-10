@@ -885,7 +885,7 @@ impl GatedStore {
         use commonty_storage_net::wire::{Request, Status};
         self.seen.lock().unwrap().push(self.by);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let answer = self.gate.answer(&Request { op, name: name.into(), a, b, to: [0;32], from: self.by, time: now, nonce: [0;16], body: body.to_vec() }, self.disk.as_ref(), now);
+        let answer = self.gate.answer(&Request { op, name: name.into(), a, b, to: [0;32], from: self.by, time: now, nonce: [0;16], disk: 0, body: body.to_vec() }, self.disk.as_ref(), now);
         if answer.status == Status::Ok { Ok(answer.body) }
         else { Err(std::io::Error::new(if answer.status == Status::NotFound { std::io::ErrorKind::NotFound } else { std::io::ErrorKind::PermissionDenied }, String::from_utf8_lossy(&answer.body).to_string())) }
     }
@@ -999,7 +999,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
         let body = serde_json::to_vec(&ticket).unwrap();
         let ticket_path = format!("s/{}/photos/{}/ticket", namespace.record, namespace.thing);
         let ask = |gate: usize, from: Key, op: Op, name: &str, body: &[u8]| b.gates[gate].answer(&Request { op, name: name.into(), a: 0, b: 0,
-            to: [0;32], from, time: now, nonce: [0;16], body: body.to_vec() }, b.disks[gate].as_ref(), now).status;
+            to: [0;32], from, time: now, nonce: [0;16], disk: 0, body: body.to_vec() }, b.disks[gate].as_ref(), now).status;
         // someone who saw it, registering it from their own key or at another box
         assert_eq!(ask(0, [45; 32], Op::Put, &ticket_path, &body), Status::Refused);
         assert_eq!(ask(1, one_off.public(), Op::Put, &ticket_path, &body), Status::Refused);

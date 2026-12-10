@@ -506,6 +506,7 @@ fn a_revoked_device_opens_no_current_file() {
                 let mut out = vec![0u8; r.len as usize];
                 assert!(commonty_storage::crypto::open_chunk(
                     &k.data,
+                    &k.naming,
                     &r.id,
                     &mut sealed.clone(),
                     &mut out
