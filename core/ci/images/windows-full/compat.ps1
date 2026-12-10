@@ -13,7 +13,7 @@ if (-not (Select-String -Quiet -SimpleMatch 'Commonty (compat.ps1)' $install)) {
 # Commonty (compat.ps1): Windows 11 x64 runs the windows-2025 template
 function Test-IsWin25 { (Get-CimInstance -ClassName Win32_OperatingSystem).Caption -match '2025|Windows 11' }
 function Test-IsWin11 { $false }
-'@ | Add-Content -Encoding utf8 $install
+'@ | ForEach-Object { [IO.File]::AppendAllText($install, $_) }
 }
 
 # Community's bootstrapper: aka.ms has `vs/<version>/postGRO-<channel>/`
@@ -21,19 +21,19 @@ function Test-IsWin11 { $false }
 $vs = "$Helpers\VisualStudioHelpers.ps1"
 # VSIXInstaller: per machine and closing what holds Visual Studio's files;
 # with /quiet alone it never finished in the build VM
-(Get-Content -Raw $vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}' `
-    -replace "@\('/quiet', ", "@('/quiet', '/admin', '/shutdownprocesses', " | Set-Content -Encoding utf8 $vs
+$text = [IO.File]::ReadAllText($vs) -replace 'postGRO-\$\{Channel\}', '$${Channel}'
+$text = $text -replace "@\('/quiet', ", "@('/quiet', '/admin', '/shutdownprocesses', "
 # and waited for itself only: Start-Process -Wait waits for every process it
 # leaves behind too, and one of those never ends in the build VM
-$text = Get-Content -Raw $vs
 $at = $text.IndexOf('VSIXInstaller.exe')
 $wait = $text.IndexOf('-Wait -PassThru', [Math]::Max($at, 0))
 if ($at -ge 0 -and $wait -gt $at) {
     $text = $text.Substring(0, $wait) + "-PassThru`r`n            `$process.WaitForExit()" + $text.Substring($wait + '-Wait -PassThru'.Length)
-    Set-Content -Encoding utf8 -NoNewline $vs $text
 }
+# .NET's own writes: the profile GitHub's scripts load can shadow cmdlets' parameters
+[IO.File]::WriteAllText($vs, $text)
 
-$t = Get-Content -Raw $Toolset | ConvertFrom-Json
+$t = [IO.File]::ReadAllText($Toolset) | ConvertFrom-Json
 $t.visualStudio.edition = 'Community'
 # Enterprise's alone
 $enterprise = @('Microsoft.VisualStudio.Component.TestTools.CodedUITest', 'Microsoft.VisualStudio.Component.TestTools.WebLoadTest',
@@ -42,4 +42,4 @@ $enterprise = @('Microsoft.VisualStudio.Component.TestTools.CodedUITest', 'Micro
 $t.visualStudio.workloads = @($t.visualStudio.workloads | Where-Object { $enterprise -notcontains $_ })
 # SSIS's extension: its 537 MB installer (not a VSIX) never finished in the build VM
 $t.visualStudio.vsix = @($t.visualStudio.vsix | Where-Object { $_ -ne 'SSIS.MicrosoftDataToolsIntegrationServices' })
-$t | ConvertTo-Json -Depth 100 | Set-Content -Encoding utf8 $Toolset
+[IO.File]::WriteAllText($Toolset, ($t | ConvertTo-Json -Depth 100))
