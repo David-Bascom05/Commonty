@@ -66,6 +66,12 @@ Deployed 2026-12-07:
   redeemed a grant yet: nothing sends jobs with `id-token: write` until the
   dispatcher exists.
 
+- From main at 308fc1cb (2026-12-10, Movies' family libraries): the users
+  Worker takes the `open` change (a service added after a record was made,
+  Movies, gets its key set). Every binding and secret kept. Box OS release
+  0.31 from the same commit (signed with the spare key): boxes fold records
+  that hold an `open`, and convert Movies under systemd with each
+  conversion its own user id and no capability.
 - From main at d08ea3ce (2026-12-10, Movies' TMDB token): the users Worker
   answers `POST /v1/tmdb` with the secret `TMDB_TOKEN` to a member's way
   (404 until the secret is set: `wrangler secret put TMDB_TOKEN --name
