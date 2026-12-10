@@ -253,10 +253,17 @@ Account creation is David's. Once, in a browser:
      it came under): an owner who never sent this box a job hears no owner
      events from it, and a box that left tells only the owner it was under.
      The agent's unit has the `commonty-storage` group for the socket.
-  4. Measure across NAT: tests/transport's NAT pair VM (`transport-nat`)
-     with a hub on one box and a `Follower` on the other side behind its
-     NAT, the box reached only through a box relay; record the signal
-     time here (target under 2 s).
+  4. DONE (branch `feed-nat`): measured across two NATs in
+     `transport-nat` (2026-12-10, laptop lane). box2, behind one NAT, runs
+     the feed as the storage box does (`BoxGate`, the piece server's
+     hook); on box1, behind the other, `commonty-nat feed` follows the
+     owner's space as the owner's device and writes ten index entries,
+     UDP between the homes blocked so the box relay carries everything.
+     Each write's start to its signal: median 9 ms, worst 10 ms (path
+     relayed through https://20.0.0.1:8443, no Cloudflare frame). The VMs
+     share one host, so a real pair of homes adds its round trips to the
+     relay; the test fails above 2 s. The test's relay admits the owner's
+     device as the relay box admits a member's device by its chain.
 - Found by the app's end-to-end test (2026-12-10) and fixed: a device
   never took its old catalog marks off the boxes (it listed
   `index/<device>.`, which a box refuses: only whole folders are listed),
