@@ -175,14 +175,18 @@ fn oversized_and_endless_requests_are_cut_off() {
 fn a_process_session_refuses_other_processes() {
     let pid = Arc::new(OnceLock::new());
     let s = start("127.0.0.1".parse().unwrap(), 100, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), Peer::Process(pid.clone())).unwrap();
-    // a process that is not this test (its parent, say) owns the session
-    pid.set(1).unwrap();
+    // another process owns the session: a child of this test, which holds
+    // none of this test's sockets
+    let mut other = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+    pid.set(other.id()).unwrap();
     let url = s.url.trim_start_matches("http://");
     let (host, path) = url.split_once('/').unwrap();
     let mut c = std::net::TcpStream::connect(host).unwrap();
     write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
     let mut out = Vec::new();
     let _ = c.read_to_end(&mut out);
+    let _ = other.kill();
+    let _ = other.wait();
     assert!(out.is_empty(), "answered a process outside the session");
     // this test's own process is answered
     let pid2 = Arc::new(OnceLock::new());
