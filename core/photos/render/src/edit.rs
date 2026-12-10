@@ -11,13 +11,9 @@ use image::{imageops, Rgb, RgbImage};
 type Segment = ((f32, f32), (f32, f32));
 
 /// The edited picture as a JPEG, or why it cannot be made here: a file this
-/// device does not draw, or markup with words (drawn only in the app, whose
-/// fonts these are)
+/// device does not draw
 pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     recipe.check()?;
-    if recipe.markup.iter().any(|m| matches!(m, Mark::Text { .. })) {
-        return Err("this photo's edit has words in it, which export only from the app".into());
-    }
     let kind = commonty_photos_core::kept::sniff(original);
     let details = commonty_photos_core::exif::read(original);
     let source: &[u8] = match kind {
@@ -48,7 +44,7 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     adjust(&mut img, recipe);
     let w = img.width() as f32;
     for m in &recipe.markup {
-        draw(&mut img, m, w);
+        draw(&mut img, m, w)?;
     }
     let mut out = Vec::new();
     jpeg_encoder::Encoder::new(&mut out, 92)
@@ -131,8 +127,8 @@ fn colour(c: &str) -> [f32; 3] {
 }
 
 // one mark, as the editor's canvas strokes it: round ends and joins, the
-// highlighter at 45%
-fn draw(img: &mut RgbImage, m: &Mark, w: f32) {
+// highlighter at 45%; words filled in the editor's font (text.rs)
+fn draw(img: &mut RgbImage, m: &Mark, w: f32) -> Result<(), String> {
     let h = img.height() as f32;
     let at = |p: &Point| (p.x * w, p.y * h);
     let (segments, col, width, alpha): (Vec<Segment>, &str, f32, f32) = match m {
@@ -163,9 +159,10 @@ fn draw(img: &mut RgbImage, m: &Mark, w: f32) {
             };
             ((0..n).map(|i| (p(i), p(i + 1))).collect(), color, *width * w, 1.0)
         }
-        Mark::Text { .. } => return,
+        Mark::Text { at: p, text, color, size } => return crate::text::fill(img, text, p.x * w, p.y * h, size * w, colour(color)),
     };
     stroke(img, &segments, colour(col), (width / 2.0).max(0.5), alpha);
+    Ok(())
 }
 
 // every pixel within `r` of a segment, covered once (so a highlighter's
@@ -252,11 +249,50 @@ mod tests {
         assert!(m.get_pixel(100, 100).0[1] < 130, "inside left alone");
     }
 
+    // words in the editor's font: on the baseline at their point, as wide as
+    // the font sets them, in their colour; nowhere else
     #[test]
-    fn words_and_bad_recipes_are_refused() {
+    fn words_are_drawn_where_the_editor_puts_them() {
+        let src = picture(400, 200);
+        let at = |x, y, text: &str| Recipe { markup: vec![Mark::Text { at: Point { x, y }, text: text.into(), color: "#000000".into(), size: 0.1 }], ..Default::default() };
+        let plain = open(&edited(&src, &Recipe::default()).unwrap());
+        let ink = |img: &RgbImage| {
+            let mut b = (u32::MAX, u32::MAX, 0, 0);
+            for (x, y, p) in img.enumerate_pixels() {
+                let q = plain.get_pixel(x, y).0;
+                if (0..3).any(|i| (p.0[i] as i32 - q[i] as i32).abs() > 60) {
+                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                }
+            }
+            b
+        };
+        // 40 px to the em: "Hello" stands on y = 100 from x = 40, its capitals
+        // about 0.72 em high (Public Sans), about 2.6 em wide at weight 700
+        let (x0, y0, x1, y1) = ink(&open(&edited(&src, &at(0.1, 0.5, "Hello")).unwrap()));
+        assert!((40..=44).contains(&x0), "starts at its point: {x0}");
+        assert!((98..=101).contains(&y1), "stands on its baseline: {y1}");
+        assert!((68..=74).contains(&y0), "capitals' height: {y0}");
+        assert!((135..=160).contains(&x1), "its width: {x1}");
+        // a pair the font kerns sits closer than its letters' own advances
+        let w = |t: &str| { let b = ink(&open(&edited(&src, &at(0.1, 0.5, t)).unwrap())); b.2 - b.0 };
+        assert!(w("AV") < w("A") + w("V") + 4, "kerned as the window kerns it");
+        // the same every time, and off the picture's edge only clipped
+        let edge = at(0.95, 0.02, "edge of the picture");
+        assert_eq!(edited(&src, &edge).unwrap(), edited(&src, &edge).unwrap());
+        // a character the font lacks is left out, never a box
+        assert_eq!(ink(&open(&edited(&src, &at(0.1, 0.5, "\u{4f60}")).unwrap())), (u32::MAX, u32::MAX, 0, 0));
+    }
+
+    // the font is the app's own Public Sans, unpacked; any other bytes show here
+    #[test]
+    fn the_font_is_the_pinned_copy() {
+        use sha2::{Digest, Sha256};
+        assert_eq!(hex::encode(Sha256::digest(crate::text::FONT)), "bff1cde2f25f1e4a546de45b8842803be3fb714f22a57a3aae3fc13596db16b0");
+    }
+
+    #[test]
+    fn bad_recipes_are_refused() {
         let src = picture(64, 64);
-        let words = Recipe { markup: vec![Mark::Text { at: Point { x: 0.1, y: 0.1 }, text: "hi".into(), color: "#000000".into(), size: 0.05 }], ..Default::default() };
-        assert!(edited(&src, &words).is_err());
         assert!(edited(&src, &Recipe { turns: 9, ..Default::default() }).is_err());
         assert!(edited(b"not a picture", &Recipe::default()).is_err());
     }

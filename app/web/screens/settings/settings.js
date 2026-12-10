@@ -616,7 +616,8 @@ export const licences = {
     return el("div", { className: "licences" },
       el("h1", { className: "page-title", text: "Licences" }),
       el("div", { className: "licence-picks" }, pick("Notices", "NOTICES.txt"), pick("AGPL 3.0", "AGPL-3.0.txt"),
-        pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt")),
+        pick("LGPL 2.1", "LGPL-2.1.txt"), pick("GPL 2.0", "GPL-2.0.txt"), pick("BSD 3-Clause (mp4box.js)", "mp4box-BSD-3-Clause.txt"),
+        pick("OFL 1.1 (fonts)", "OFL-1.1.txt")),
       text);
   },
 };

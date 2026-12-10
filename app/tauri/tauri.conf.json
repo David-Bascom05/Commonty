@@ -76,7 +76,8 @@
           "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
-          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
         }
       },
       "rpm": {
@@ -95,7 +96,8 @@
           "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
-          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
         }
       },
       "appimage": {
@@ -105,7 +107,8 @@
           "/usr/share/doc/commonty/LGPL-2.1.txt": "../web/licences/LGPL-2.1.txt",
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
-          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt"
+          "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
         }
       }
     }

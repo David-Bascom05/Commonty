@@ -1,0 +1,23 @@
+{
+  "turns": 0,
+  "flip": false,
+  "straighten": 0.0,
+  "crop": null,
+  "brightness": 0.0,
+  "contrast": 0.0,
+  "warmth": 0.0,
+  "saturation": 0.0,
+  "trim": null,
+  "markup": [
+    {
+      "kind": "text",
+      "at": {
+        "x": 0.08,
+        "y": 0.55
+      },
+      "text": "Lake house, AVA 2025",
+      "color": "#E0A21B",
+      "size": 0.05
+    }
+  ]
+}

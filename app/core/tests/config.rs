@@ -141,3 +141,13 @@ fn the_vendored_mp4box_is_the_pinned_copy() {
         assert_eq!(hex::encode(Sha256::digest(fs::read(dir.join(name)).unwrap())), hash, "{name}");
     }
 }
+
+// the editor writes words in this Public Sans; photos-render's export
+// fills them from its TrueType unpacking (core/photos/render/fonts, pinned
+// there too): a changed font here must be unpacked there again
+#[test]
+fn the_editors_font_is_the_one_the_export_unpacks() {
+    use sha2::{Digest, Sha256};
+    let font = place("COMMONTY_APP_WEB", "../web").join("fonts/PublicSans.woff2");
+    assert_eq!(hex::encode(Sha256::digest(fs::read(font).unwrap())), "5b51cd397718e82956721fa3da846367c4bfdf2ed502ed1fd03d07a4e74b9cb3");
+}

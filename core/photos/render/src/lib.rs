@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
 
 mod edit;
+mod text;
 pub use edit::edited;
 
 pub struct Renditions {

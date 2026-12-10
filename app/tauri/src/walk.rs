@@ -906,6 +906,35 @@ fn desktop() -> Vec<Step> {
         s("VideoCannot", "import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'ffff', month: 202512, media: 1 }))", "=[...document.querySelectorAll('.ph-cannot button')].some((b) => b.textContent === 'Download') && document.querySelector('.ph-cannot p').textContent === \"This video can't play here yet.\""),
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
+        // words placed in the editor export as the editor drew them: its own
+        // canvas (over white) against the device's export of the saved recipe
+        // (photos-render's `edited`, on a white picture of the same size)
+        s("PhotoEditText", "(async () => { window.__textDiff = null;\
+            document.querySelector('.ph-edit-panel .ph-input').value = 'Lake house, AVA 2025';\
+            __w.click('.ph-tools .ph-btn', 'Text');\
+            const mark = document.querySelector('.ph-mark'); const r = mark.getBoundingClientRect();\
+            mark.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, bubbles: true }));\
+            const [W, H] = [mark.width, mark.height];\
+            const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
+            const png = (c) => c.toDataURL('image/png').split(',')[1];\
+            const reference = over((g) => g.drawImage(mark, 0, 0));\
+            __w.click('.ph-edit-panel .ph-btn', 'Save');\
+            await new Promise((done) => setTimeout(done, 400));\
+            const got = await window.__TAURI__.core.invoke('photos', { action: { do: 'walkTextExport', original: png(over(() => {})), reference: png(reference) } });\
+            const bytes = Uint8Array.from(atob(got.export), (c) => c.charCodeAt(0));\
+            const made = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));\
+            const exported = over((g) => g.drawImage(made, 0, 0));\
+            const a = reference.getContext('2d').getImageData(0, 0, W, H).data, b = exported.getContext('2d').getImageData(0, 0, W, H).data;\
+            let ink = 0, inkA = 0, inkB = 0, sum = 0, far = 0;\
+            for (let i = 0; i < a.length; i += 4) {\
+              const da = Math.max(255 - a[i], 255 - a[i + 1], 255 - a[i + 2]) > 16, db = Math.max(255 - b[i], 255 - b[i + 1], 255 - b[i + 2]) > 16;\
+              if (!da && !db) continue;\
+              const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));\
+              ink++; inkA += da; inkB += db; sum += d; far += d > 96;\
+            }\
+            window.__textDiff = { ink, inkA, inkB, mean: sum / Math.max(1, ink), far: far / Math.max(1, ink), size: `${W}x${H}` };\
+          })().catch((e) => window.__errors.push('walk: ' + e))",
+          "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 32 && window.__textDiff.far < 0.12"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -1374,6 +1403,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(crate::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
+        // the editor's save, kept for the export below
+        "edit" => {
+            *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
+            Ok(json!({ "ok": true }))
+        }
+        "walkTextExport" => text_export(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
         "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
@@ -1384,6 +1419,27 @@ fn photos(action: &Value) -> Result<Value, String> {
         d if d.starts_with("shared") => shared_album(action),
         _ => Ok(json!({ "ok": true })),
     }
+}
+
+static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
+
+// The last saved recipe, exported by the device onto `original` (a white
+// picture the editor's size), as PhotoEditText compares it with the editor's
+// own canvas. With WALK_TEXT_REFERENCE set to a folder, the editor's canvas
+// and the recipe are kept there: photos-render's fixture (tests/text.rs).
+fn text_export(action: &Value) -> Result<Value, String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let recipe = LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("nothing saved")?;
+    let recipe: commonty_photos_core::recipe::Recipe = serde_json::from_value(recipe).map_err(|e| e.to_string())?;
+    let original = b64.decode(action["original"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    if let Some(dir) = std::env::var_os("WALK_TEXT_REFERENCE") {
+        let dir = std::path::PathBuf::from(dir);
+        let reference = b64.decode(action["reference"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("text-reference.png"), reference).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("text-reference.json"), serde_json::to_vec_pretty(&recipe).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "export": b64.encode(commonty_photos_render::edited(&original, &recipe)?) }))
 }
 
 // The walk's shared album (photos_albums.rs, made up): the family's, with
