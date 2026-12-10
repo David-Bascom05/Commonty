@@ -1,0 +1,232 @@
+// The networks, from what the signed records say (checked before they reach
+// here, `book`): who is a member or a guest now (the users log), each
+// account's devices (its chain's newest link), what each member and
+// organisation runs and on which box (the controller's placements), each
+// organisation's access record, each game server's invite list and the guests
+// ledger. Every node computes the same networks from the same records, and
+// a refresh replaces them whole.
+//
+// - A member's own network: their devices, and everything they run.
+// - An organisation's: everything it runs, and the devices of everyone whose
+//   rung on the ladder is Write or above (members, admins, owners).
+// - A game server's: the server, and the devices of everyone who may join it
+//   (games' `place`: owner, managers, invited members, the guests the ledger
+//   lets reach it), each of whom reaches the server and nobody else.
+
+use crate::addr::{label, valid_name, NetId};
+use crate::rules::{Entry, Kind, Network, Role};
+use commonty_accounts_core::access::{self, Access, Rung, Where};
+use commonty_accounts_guests::{reach, Guests};
+use commonty_games_core::access::{may, place, AccountKind, Action};
+use commonty_transport::NodeKey;
+
+pub type Key = [u8; 32];
+
+#[derive(Clone, Debug)]
+pub struct Person {
+    pub account: Key,
+    pub name: String,
+    pub guest: bool,
+    /// (name, key) from the newest link of the account's chain
+    pub devices: Vec<(String, NodeKey)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostedKind {
+    Computer,
+    Site,
+    Database,
+    GameServer,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hosted {
+    /// a member's account or an organisation's key
+    pub owner: Key,
+    /// `mybox`, `blog`, `db.blog`
+    pub name: String,
+    pub kind: HostedKind,
+    /// the box it runs on now
+    pub carrier: NodeKey,
+    /// a game server's thing, as invites and grants name it
+    pub thing: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Org {
+    pub key: Key,
+    pub name: String,
+    pub access: Access,
+}
+
+/// A game server's record: who manages it and which members it invited.
+#[derive(Clone, Debug, Default)]
+pub struct Server {
+    pub thing: String,
+    pub managers: Vec<Key>,
+    pub invited: Vec<Key>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// the users log's live accounts: members and guests; nobody removed
+    pub people: Vec<Person>,
+    pub orgs: Vec<Org>,
+    pub hosted: Vec<Hosted>,
+    pub servers: Vec<Server>,
+    pub guests: Guests,
+}
+
+/// The rung on an organisation's network.
+pub const ORG_RUNG: Rung = Rung::Write;
+
+fn devices(p: &Person, role: Role) -> impl Iterator<Item = Entry> + '_ {
+    let owner = label(&p.name);
+    p.devices.iter().filter(|(n, _)| !label(n).is_empty()).map(move |(n, k)| Entry {
+        name: label(n),
+        owner: owner.clone(),
+        carrier: *k,
+        role,
+        hosted: false,
+    })
+}
+
+fn hosted(h: &Hosted, owner: &str, role: Role) -> Entry {
+    Entry { name: h.name.clone(), owner: owner.to_string(), carrier: h.carrier, role, hosted: true }
+}
+
+pub fn networks(f: &Facts) -> Vec<Network> {
+    let mut out = vec![];
+    let things: Vec<&Hosted> = f.hosted.iter().filter(|h| valid_name(&h.name)).collect();
+    let owner_label = |k: &Key| -> Option<String> {
+        f.people
+            .iter()
+            .find(|p| &p.account == k && !p.guest)
+            .map(|p| label(&p.name))
+            .or_else(|| f.orgs.iter().find(|o| &o.key == k && !o.access.closed).map(|o| label(&o.name)))
+            .filter(|l| !l.is_empty())
+    };
+    for p in f.people.iter().filter(|p| !p.guest) {
+        let me = label(&p.name);
+        if me.is_empty() {
+            continue;
+        }
+        let mut nodes: Vec<Entry> = devices(p, Role::Full).collect();
+        nodes.extend(things.iter().filter(|h| h.owner == p.account).map(|h| hosted(h, &me, Role::Full)));
+        out.push(Network::new(NetId::of("member", &p.account), Kind::Member, &me, nodes));
+    }
+    for o in f.orgs.iter().filter(|o| !o.access.closed) {
+        let me = label(&o.name);
+        if me.is_empty() {
+            continue;
+        }
+        let mut nodes: Vec<Entry> = things.iter().filter(|h| h.owner == o.key).map(|h| hosted(h, &me, Role::Full)).collect();
+        for p in f.people.iter().filter(|p| !p.guest) {
+            if access::allows(&o.access, &p.account, &Where::Everything, ORG_RUNG) {
+                nodes.extend(devices(p, Role::Full));
+            }
+        }
+        out.push(Network::new(NetId::of("org", &o.key), Kind::Org, &me, nodes));
+    }
+    for h in things.iter().filter(|h| h.kind == HostedKind::GameServer) {
+        let Some(me) = owner_label(&h.owner) else { continue };
+        let empty = Server::default();
+        let s = f.servers.iter().find(|s| s.thing == h.thing).unwrap_or(&empty);
+        let org = f.orgs.iter().find(|o| o.key == h.owner);
+        let mut nodes = vec![hosted(h, &me, Role::Hub)];
+        for p in &f.people {
+            let kind = if p.guest { AccountKind::Guest } else { AccountKind::Person };
+            let is_owner = p.account == h.owner;
+            let manages = s.managers.contains(&p.account)
+                || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Manage));
+            let invited = if p.guest {
+                reach(&f.guests, &p.account, &h.thing)
+            } else {
+                s.invited.contains(&p.account)
+                    || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Read))
+            };
+            if may(place(kind, is_owner, manages, invited), Action::Join) {
+                nodes.extend(devices(p, Role::Spoke));
+            }
+        }
+        out.push(Network::new(NetId::of("game", h.thing.as_bytes()), Kind::Game, &me, nodes));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::may as may_send;
+    use commonty_accounts_guests::{Grant, Guest};
+
+    fn person(n: u8, name: &str, guest: bool) -> Person {
+        Person { account: [n; 32], name: name.into(), guest, devices: vec![("Phone".into(), NodeKey([n + 100; 32]))] }
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            people: vec![person(1, "alice", false), person(2, "bob", false), person(3, "gus", true), person(4, "gil", true)],
+            hosted: vec![
+                Hosted { owner: [1; 32], name: "blog".into(), kind: HostedKind::Site, carrier: NodeKey([50; 32]), thing: String::new() },
+                Hosted { owner: [1; 32], name: "db.blog".into(), kind: HostedKind::Database, carrier: NodeKey([50; 32]), thing: String::new() },
+                Hosted { owner: [1; 32], name: "craft".into(), kind: HostedKind::GameServer, carrier: NodeKey([51; 32]), thing: "game/craft".into() },
+            ],
+            guests: Guests {
+                guests: vec![Guest { key: [3; 32], name: "gus".into(), joined: 0 }, Guest { key: [4; 32], name: "gil".into(), joined: 0 }],
+                grants: vec![Grant { guest: [3; 32], thing: "game/craft".into(), by: [1; 32], at: 0 }],
+                invites: vec![],
+                now: 0,
+            },
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn member_networks_and_the_game_network() {
+        let nets = networks(&facts());
+        let alice = nets.iter().find(|n| n.id == NetId::of("member", &[1; 32])).unwrap();
+        let names: Vec<String> = alice.nodes.iter().map(|n| n.name.clone()).collect();
+        assert!(names.contains(&"phone".into()) && names.contains(&"db.blog".into()) && names.contains(&"craft".into()));
+        assert!(!alice.carries(&NodeKey([102; 32])), "bob's phone is not on alice's network");
+        let game = nets.iter().find(|n| n.kind == Kind::Game).unwrap();
+        // alice and her invited guest gus; not bob, not gil
+        let carriers: Vec<NodeKey> = game.nodes.iter().map(|n| n.carrier).collect();
+        assert!(carriers.contains(&NodeKey([101; 32])) && carriers.contains(&NodeKey([103; 32])));
+        assert!(!carriers.contains(&NodeKey([102; 32])) && !carriers.contains(&NodeKey([104; 32])));
+        let gus = game.nodes.iter().position(|n| n.carrier == NodeKey([103; 32])).unwrap();
+        let al = game.nodes.iter().position(|n| n.carrier == NodeKey([101; 32])).unwrap();
+        let srv = game.nodes.iter().position(|n| n.name == "craft").unwrap();
+        assert!(may_send(game, gus, srv) && !may_send(game, gus, al));
+        // guests have no network of their own
+        assert!(!nets.iter().any(|n| n.id == NetId::of("member", &[3; 32])));
+    }
+
+    #[test]
+    fn removed_and_revoked_are_gone() {
+        let mut f = facts();
+        f.people.retain(|p| p.account != [2; 32]);
+        f.guests.grants.clear();
+        let nets = networks(&f);
+        assert!(!nets.iter().any(|n| n.carries(&NodeKey([102; 32]))));
+        assert!(!nets.iter().any(|n| n.carries(&NodeKey([103; 32]))));
+    }
+
+    #[test]
+    fn org_members_by_the_ladder() {
+        use commonty_accounts_core::access::{act, new_access, Kind as AKind, Op};
+        use commonty_accounts_core::org::Role as ORole;
+        let mut a = new_access([1; 32], AKind::Work, 0);
+        act(&mut a, &[1; 32], &Op::Add([2; 32], ORole::Member), 1, &[]).unwrap();
+        act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
+        let mut f = facts();
+        f.people.push(person(5, "olga", false));
+        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        f.hosted.push(Hosted { owner: [9; 32], name: "ci".into(), kind: HostedKind::Computer, carrier: NodeKey([52; 32]), thing: String::new() });
+        let nets = networks(&f);
+        let org = nets.iter().find(|n| n.kind == Kind::Org).unwrap();
+        assert_eq!(org.label, "acme");
+        assert!(org.carries(&NodeKey([101; 32])) && org.carries(&NodeKey([102; 32])) && org.carries(&NodeKey([52; 32])));
+        assert!(!org.carries(&NodeKey([105; 32])), "an organisation's guest role is under Write");
+    }
+}

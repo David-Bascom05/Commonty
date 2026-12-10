@@ -1,0 +1,45 @@
+# The private network crate (docs/design/compute.md, Networking): its tests, the library, or
+# the VM test's node program (`testing`, tests/network)
+{
+  pkgs,
+  lib,
+  runTests ? false,
+  testing ? false,
+}:
+let
+  rust = import ../rust.nix { inherit pkgs lib; };
+  member =
+    (rust.workspace {
+      commonty-network = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./src
+          ./tests
+        ];
+      };
+    }).workspaceMembers.commonty-network;
+  nat =
+    (rust.workspace {
+      commonty-network-testing = lib.fileset.toSource {
+        root = ./testing;
+        fileset = lib.fileset.unions [
+          ./testing/Cargo.toml
+          ./testing/src
+        ];
+      };
+      commonty-network = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./src
+        ];
+      };
+    }).workspaceMembers.commonty-network-testing.build;
+in
+if testing then
+  nat
+else if runTests then
+  (rust.tested member).test
+else
+  member.build

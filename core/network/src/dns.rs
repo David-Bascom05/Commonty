@@ -1,0 +1,180 @@
+// Names under .internal, answered on each node from the networks it is on
+// (docs/design/compute.md, Networking): `<node>.<owner>.internal` for every
+// node it may reach, and `<node>.internal` for those of its own member's
+// network first, then its organisations'. Nothing else is answered.
+
+use crate::rules::{may, Kind, Network};
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+pub const SUFFIX: &str = "internal";
+const TTL: u32 = 30;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub map: HashMap<String, (Vec<Ipv4Addr>, Vec<Ipv6Addr>)>,
+}
+
+impl Names {
+    /// what a node carried by `me` resolves: names of what its nodes may reach
+    pub fn for_carrier(nets: &[Network], me: &commonty_transport::NodeKey) -> Names {
+        let mut order: Vec<&Network> = nets.iter().collect();
+        order.sort_by_key(|n| match n.kind {
+            Kind::Member => 0,
+            Kind::Org => 1,
+            Kind::Game => 2,
+        });
+        let mut names = Names::default();
+        let mut short: HashMap<String, (Vec<Ipv4Addr>, Vec<Ipv6Addr>)> = HashMap::new();
+        for n in order {
+            let mine: Vec<usize> = (0..n.nodes.len()).filter(|&i| &n.nodes[i].carrier == me).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            for (b, node) in n.nodes.iter().enumerate() {
+                if !mine.iter().any(|&a| a == b || may(n, a, b)) {
+                    continue;
+                }
+                let full = format!("{}.{}.{SUFFIX}", node.name, node.owner);
+                let e = names.map.entry(full).or_default();
+                e.0.extend(node.v4);
+                e.1.push(node.v6);
+                if n.kind != Kind::Game && node.owner == n.label {
+                    let s = format!("{}.{SUFFIX}", node.name);
+                    short.entry(s).or_insert_with(|| (node.v4.into_iter().collect(), vec![node.v6]));
+                }
+            }
+        }
+        for (k, v) in short {
+            names.map.entry(k).or_insert(v);
+        }
+        names
+    }
+
+    pub fn lookup(&self, name: &str) -> Option<&(Vec<Ipv4Addr>, Vec<Ipv6Addr>)> {
+        self.map.get(name.trim_end_matches('.').to_ascii_lowercase().as_str())
+    }
+}
+
+/// A DNS query's answer, or None for what is not a query.
+pub fn answer(names: &Names, q: &[u8]) -> Option<Vec<u8>> {
+    if q.len() < 12 || q[2] & 0x80 != 0 || u16::from_be_bytes([q[4], q[5]]) != 1 {
+        return None;
+    }
+    let mut i = 12;
+    let mut labels = vec![];
+    loop {
+        let l = *q.get(i)? as usize;
+        i += 1;
+        if l == 0 {
+            break;
+        }
+        if l > 63 {
+            return None;
+        }
+        labels.push(String::from_utf8_lossy(q.get(i..i + l)?).to_ascii_lowercase());
+        i += l;
+    }
+    let qtype = u16::from_be_bytes([*q.get(i)?, *q.get(i + 1)?]);
+    let qend = i + 4;
+    q.get(..qend)?;
+    let name = labels.join(".");
+    let ours = labels.last().is_some_and(|l| l == SUFFIX);
+    let found = if ours { names.lookup(&name) } else { None };
+    let rcode = match (ours, found) {
+        (false, _) => 5,
+        (true, None) => 3,
+        (true, Some(_)) => 0,
+    };
+    let mut records: Vec<Vec<u8>> = vec![];
+    if let Some((v4, v6)) = found {
+        let addrs: Vec<IpAddr> = match qtype {
+            1 => v4.iter().map(|a| (*a).into()).collect(),
+            28 => v6.iter().map(|a| (*a).into()).collect(),
+            255 => v4.iter().map(|a| IpAddr::from(*a)).chain(v6.iter().map(|a| IpAddr::from(*a))).collect(),
+            _ => vec![],
+        };
+        for a in addrs {
+            let (t, data) = match a {
+                IpAddr::V4(a) => (1u16, a.octets().to_vec()),
+                IpAddr::V6(a) => (28u16, a.octets().to_vec()),
+            };
+            let mut r = vec![0xc0, 12];
+            r.extend_from_slice(&t.to_be_bytes());
+            r.extend_from_slice(&1u16.to_be_bytes());
+            r.extend_from_slice(&TTL.to_be_bytes());
+            r.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            r.extend_from_slice(&data);
+            records.push(r);
+        }
+    }
+    let mut out = Vec::with_capacity(qend + records.len() * 28);
+    out.extend_from_slice(&q[..2]);
+    // a response, authoritative, recursion desired as asked, available
+    out.push(0x84 | (q[2] & 0x01));
+    out.push(0x80 | rcode);
+    out.extend_from_slice(&[0, 1]);
+    out.extend_from_slice(&(records.len() as u16).to_be_bytes());
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    out.extend_from_slice(&q[12..qend]);
+    for r in records {
+        out.extend_from_slice(&r);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::addr::NetId;
+    use crate::rules::{Entry, Role};
+    use commonty_transport::NodeKey;
+
+    fn query(name: &str, t: u16) -> Vec<u8> {
+        let mut q = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+        for l in name.split('.') {
+            q.push(l.len() as u8);
+            q.extend_from_slice(l.as_bytes());
+        }
+        q.push(0);
+        q.extend_from_slice(&t.to_be_bytes());
+        q.extend_from_slice(&[0, 1]);
+        q
+    }
+
+    fn e(name: &str, owner: &str, k: u8, role: Role) -> Entry {
+        Entry { name: name.into(), owner: owner.into(), carrier: NodeKey([k; 32]), role, hosted: false }
+    }
+
+    #[test]
+    fn answers_from_the_networks() {
+        let member = Network::new(
+            NetId::of("member", &[1; 32]),
+            Kind::Member,
+            "alice",
+            vec![e("phone", "alice", 1, Role::Full), e("db.blog", "alice", 2, Role::Full), e("mybox", "alice", 2, Role::Full)],
+        );
+        let game = Network::new(
+            NetId::of("game", b"g"),
+            Kind::Game,
+            "alice",
+            vec![e("craft", "alice", 3, Role::Hub), e("pc", "gus", 4, Role::Spoke), e("laptop", "gil", 5, Role::Spoke)],
+        );
+        let nets = vec![member.clone(), game.clone()];
+        let alice = Names::for_carrier(&nets, &NodeKey([1; 32]));
+        let a = answer(&alice, &query("db.blog.internal", 28)).unwrap();
+        assert_eq!(a[3] & 15, 0);
+        assert_eq!(u16::from_be_bytes([a[6], a[7]]), 1);
+        assert!(a.ends_with(&member.nodes.iter().find(|n| n.name == "db.blog").unwrap().v6.octets()));
+        assert!(alice.lookup("mybox.internal").is_some());
+        assert!(alice.lookup("mybox.alice.internal").is_some());
+        assert!(alice.lookup("craft.alice.internal").is_none(), "alice's phone is not on the game network");
+        // a guest's device resolves the server and nobody else
+        let gus = Names::for_carrier(&nets, &NodeKey([4; 32]));
+        assert!(gus.lookup("craft.alice.internal").is_some());
+        assert!(gus.lookup("laptop.gil.internal").is_none());
+        assert!(gus.lookup("mybox.internal").is_none());
+        assert_eq!(answer(&gus, &query("mybox.internal", 1)).unwrap()[3] & 15, 3);
+        assert_eq!(answer(&gus, &query("example.com", 1)).unwrap()[3] & 15, 5);
+    }
+}

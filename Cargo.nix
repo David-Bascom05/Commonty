@@ -413,6 +413,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-network" = rec {
+      packageId = "commonty-network";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-network";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-network-testing" = rec {
+      packageId = "commonty-network-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-network-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-codecs" = rec {
       packageId = "commonty-photos-codecs";
       build = internal.buildRustCrateWithFeatures {
@@ -6433,6 +6453,184 @@ rec {
         ];
 
       };
+      "commonty-network" = rec {
+        crateName = "commonty-network";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/network; };
+        libName = "commonty_network";
+        dependencies = [
+          {
+            name = "bytes";
+            packageId = "bytes";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "smoltcp";
+            packageId = "smoltcp";
+            usesDefaultFeatures = false;
+            features = [ "std" "medium-ip" "proto-ipv4" "proto-ipv6" "socket-tcp" "socket-udp" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt" "macros" "net" "sync" "time" "io-util" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+          }
+        ];
+
+      };
+      "commonty-network-testing" = rec {
+        crateName = "commonty-network-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-privnet";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/network/testing; };
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-guests";
+            packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+            features = [ "relay" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "iroh";
+            packageId = "iroh";
+            usesDefaultFeatures = false;
+            features = [ "tls-ring" ];
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            features = [ "env-filter" ];
+          }
+        ];
+
+      };
       "commonty-photos-codecs" = rec {
         crateName = "commonty-photos-codecs";
         version = "0.1.0";
@@ -8727,7 +8925,7 @@ rec {
           "ip_in_core" = [ "defmt10/ip_in_core" ];
           "unstable-test" = [ "defmt10/unstable-test" ];
         };
-        resolvedDefaultFeatures = [ "alloc" ];
+        resolvedDefaultFeatures = [ "alloc" "ip_in_core" ];
       };
       "defmt 1.2.0" = rec {
         crateName = "defmt";
@@ -8751,7 +8949,7 @@ rec {
         features = {
           "unstable-test" = [ "defmt-macros/unstable-test" ];
         };
-        resolvedDefaultFeatures = [ "alloc" ];
+        resolvedDefaultFeatures = [ "alloc" "ip_in_core" ];
       };
       "defmt-macros" = rec {
         crateName = "defmt-macros";
@@ -15530,6 +15728,23 @@ rec {
           "std" = [ "alloc" ];
         };
       };
+      "hash32" = rec {
+        crateName = "hash32";
+        version = "0.3.1";
+        edition = "2015";
+        sha256 = "01h68z8qi5gl9lnr17nz10lay8wjiidyjdyd60kqx8ibj090pmj7";
+        authors = [
+          "Jorge Aparicio <jorge@japaric.io>"
+        ];
+        dependencies = [
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
       "hashbrown 0.12.3" = rec {
         crateName = "hashbrown";
         version = "0.12.3";
@@ -15802,6 +16017,36 @@ rec {
         ];
         features = {
           "schemars" = [ "dep:schemars" ];
+        };
+      };
+      "heapless" = rec {
+        crateName = "heapless";
+        version = "0.8.0";
+        edition = "2021";
+        sha256 = "1b9zpdjv4qkl2511s2c80fz16fx9in4m9qkhbaa8j73032v9xyqb";
+        authors = [
+          "Jorge Aparicio <jorge@japaric.io>"
+          "Per Lindgren <per.lindgren@ltu.se>"
+          "Emil Fresk <emil.fresk@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "hash32";
+            packageId = "hash32";
+          }
+          {
+            name = "stable_deref_trait";
+            packageId = "stable_deref_trait";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "defmt-03" = [ "dep:defmt" ];
+          "portable-atomic" = [ "dep:portable-atomic" ];
+          "portable-atomic-critical-section" = [ "dep:portable-atomic" "portable-atomic" "portable-atomic?/critical-section" ];
+          "portable-atomic-unsafe-assume-single-core" = [ "dep:portable-atomic" "portable-atomic" "portable-atomic?/unsafe-assume-single-core" ];
+          "serde" = [ "dep:serde" ];
+          "ufmt" = [ "dep:ufmt-write" ];
         };
       };
       "heck" = rec {
@@ -20757,6 +21002,19 @@ rec {
           "serde" = [ "dep:serde" ];
         };
         resolvedDefaultFeatures = [ "default" "encoding_rs" "full_encoding" ];
+      };
+      "managed" = rec {
+        crateName = "managed";
+        version = "0.8.0";
+        edition = "2015";
+        sha256 = "13b1j5gpm55jxk24qrbpc25j0ds47bkk9g83d04kp50ab9r8va0c";
+        authors = [
+          "whitequark <whitequark@whitequark.org>"
+        ];
+        features = {
+          "default" = [ "std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "map" "std" ];
       };
       "maplit" = rec {
         crateName = "maplit";
@@ -31927,6 +32185,77 @@ rec {
           }
         ];
 
+      };
+      "smoltcp" = rec {
+        crateName = "smoltcp";
+        version = "0.12.0";
+        edition = "2021";
+        sha256 = "1fzlyrxpxmmv0dnsrvf34cvxsa8k1bbyicfrcv1c2cqmkjc9bl6s";
+        authors = [
+          "whitequark <whitequark@whitequark.org>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 1.3.2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "defmt";
+            packageId = "defmt 0.3.101";
+            optional = true;
+            features = [ "ip_in_core" ];
+          }
+          {
+            name = "heapless";
+            packageId = "heapless";
+          }
+          {
+            name = "managed";
+            packageId = "managed";
+            usesDefaultFeatures = false;
+            features = [ "map" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "managed/alloc" "defmt?/alloc" ];
+          "default" = [ "std" "log" "medium-ethernet" "medium-ip" "medium-ieee802154" "phy-raw_socket" "phy-tuntap_interface" "proto-ipv4" "proto-dhcpv4" "proto-ipv6" "proto-dns" "proto-ipv4-fragmentation" "proto-sixlowpan-fragmentation" "socket-raw" "socket-icmp" "socket-udp" "socket-tcp" "socket-dhcpv4" "socket-dns" "socket-mdns" "packetmeta-id" "async" "multicast" ];
+          "defmt" = [ "dep:defmt" "heapless/defmt-03" ];
+          "libc" = [ "dep:libc" ];
+          "log" = [ "dep:log" ];
+          "medium-ethernet" = [ "socket" ];
+          "medium-ieee802154" = [ "socket" "proto-sixlowpan" ];
+          "medium-ip" = [ "socket" ];
+          "phy-raw_socket" = [ "std" "libc" ];
+          "phy-tuntap_interface" = [ "std" "libc" "medium-ethernet" ];
+          "proto-dhcpv4" = [ "proto-ipv4" ];
+          "proto-ipsec" = [ "proto-ipsec-ah" "proto-ipsec-esp" ];
+          "proto-ipv4-fragmentation" = [ "proto-ipv4" "_proto-fragmentation" ];
+          "proto-ipv6-fragmentation" = [ "proto-ipv6" "_proto-fragmentation" ];
+          "proto-ipv6-hbh" = [ "proto-ipv6" ];
+          "proto-ipv6-routing" = [ "proto-ipv6" ];
+          "proto-rpl" = [ "proto-ipv6-hbh" "proto-ipv6-routing" ];
+          "proto-sixlowpan" = [ "proto-ipv6" ];
+          "proto-sixlowpan-fragmentation" = [ "proto-sixlowpan" "_proto-fragmentation" ];
+          "socket-dhcpv4" = [ "socket" "medium-ethernet" "proto-dhcpv4" ];
+          "socket-dns" = [ "socket" "proto-dns" ];
+          "socket-icmp" = [ "socket" ];
+          "socket-mdns" = [ "socket-dns" ];
+          "socket-raw" = [ "socket" ];
+          "socket-tcp" = [ "socket" ];
+          "socket-udp" = [ "socket" ];
+          "std" = [ "managed/std" "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-udp" "std" ];
       };
       "snow" = rec {
         crateName = "snow";

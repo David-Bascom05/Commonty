@@ -116,6 +116,8 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
+| `network`          | Private networks: rules, names, router, in-app stack |
+| `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

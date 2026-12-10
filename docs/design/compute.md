@@ -322,7 +322,27 @@ says plainly what each protects.
     across homes, the iroh connection is direct, or relayed through our
     boxes, never through Cloudflare.
   - It is built on the transport's interface (a node's key, connect and
-    accept by key, datagrams), as soon as that interface lands.
+    accept by key, datagrams).
+  - Three kinds of network (decided 2026-12-09): a member's own (their
+    devices and everything they run), an organisation's (everything it
+    runs, and the devices of everyone whose rung is Write or above), and a
+    game server's (the server, and the devices of everyone who may join it:
+    owner, managers, invited members, invited guests). On a game server's
+    network each player reaches the server and nobody else; guests have no
+    network of their own (games.md, Guests).
+  - Addresses: each network its own IPv6 ULA /48, and an IPv4 /16 of
+    100.64/10 where it does not clash with another network on the same
+    node (IPv6 always works). A node's addresses come from the network and
+    its name, so they stay put when a computer moves box.
+  - A VM joins through a second virtio-net, QEMU's `stream` socket, whose
+    other end is the box's router: it answers for every other address of
+    the network, so the network is on the VM's link and the VM needs no
+    gateway, and it takes only IP packets. Nothing on that link reaches the
+    box's own network stack, so the box and its LAN stay out of reach as
+    the egress firewall keeps them out of the internet NIC.
+  - On a device: an OS interface (TUN) per network once the member
+    approves it; Android's VpnService; and where neither is available, the
+    app's own network stack, for its own connections and port forwarding.
 - Outbound: Isolation and abuse.
 
 ## Logs and monitoring
@@ -464,9 +484,31 @@ Built:
   vhost-device-vsock daemon's sockets, and the box offers nothing on the
   host-wide vsock (no vhost_vsock, no sshd-vsock).
 
+- The private network's core (`core/network`, `commonty-network`): the
+  networks from the records (`records::networks`: members', organisations'
+  by the ladder, game servers' with guests from the ledger), the admission
+  rule (`rules::admit`: a packet only from the key that carries its source,
+  only to a node it may reach), addresses, `.internal` names answered on
+  the node (`dns`), the router on the transport (`ALPN`
+  `commonty/net/1`, datagrams with a stream for what a path will not take
+  whole; a refresh of the records closes every connection the new ones do
+  not allow), the OS interface (`tun`), a VM's link with its attach socket
+  (`vm`), and the app's own stack with port forwarding (`userspace`,
+  smoltcp). Placements are the controller's signed word
+  (`book::Placement`, `commonty network placement v1`, at most two days).
+  Proved in Lean (`proofs/model/Network/Admission.lean`): nothing from a
+  key that carries no node; the source is always the sender's own node; a
+  player reaches only the server; someone the users log dropped, or a
+  guest whose grant was revoked, is never heard. The `network-vm` test:
+  two homes behind NAT, VM to VM by name, a Postgres standby replicating
+  across homes, a laptop through its TUN and a tablet through the app's
+  stack, a guest held to its server, a stranger refused, a removed member
+  cut off.
+
 Not yet: running VMs on boxes (the service, the firewall loaded, the disk
-chunks into storage, SSH over iroh, the console and forwarding, the private network), the
-app's pages, and everything after remote computers in the order above.
+chunks into storage, SSH over iroh, the console and forwarding), the
+private network on boxes and in the app (see Internal notes), the app's
+pages, and everything after remote computers in the order above.
 
 ## Interfaces for other services
 
@@ -480,8 +522,45 @@ stable, and changes are noted here.
   `chip_in_allowed(may_access, own, given, more)`, `kept`, `pool`.
 - `commonty_compute_core::egress`: `verdict(ip, port, mining_listed)` and
   `nft(table, uid)`, the firewall for the hosting service's user.
+- `commonty_network::vm`, where a VM joins a private network: the compute
+  service connects to the box's attach socket and calls
+  `request(attach, net, node)` (`net` the network's id, `node` its
+  `name.owner`), getting the VM's `Settings` (MAC, `v4` /16 when it has
+  one, `v6` /48, DNS servers, the `internal` domain, MTU 1280) and QEMU's
+  end of the link as a file descriptor, passed to QEMU as
+  `-netdev stream,id=pnN,addr.type=fd,addr.str=<fd>` with
+  `-device virtio-net-pci,netdev=pnN,mac=<mac>`; the guest's cloud-init
+  network config sets the addresses statically, on-link (no gateway), and
+  routes `~internal` to the DNS servers. A node the records do not place on
+  this box is refused; one NIC per network the thing is on (a game server
+  is on its owner's network and its players').
 - `commonty_compute_box::computer::Computer`: the saved settings
   (`check`, `resize`, `needs`); `qemu::Installed` (`make_root`,
   `make_home`, `grow`, `launch(computer, dirs, vsock_cid)`, `memory_max`) and `qemu::Dirs`, and
   `qemu::save_now`. A game server is a `Computer` whose image is the
   game's.
+
+## Internal notes
+
+Private network, built 2026-12-09 on branch `private-network`
+(`core/network`, `tests/network`, `proofs/model/Network`):
+
+- Box side, next: the storage box service owns the box's iroh endpoint, so
+  the router runs there, on the same transport: add `commonty_network::ALPN`
+  to its ALPNs, hand those connections to `Router::take` from
+  `link::serve_with`, and trust a key when `BoxTrust` or the router's
+  `NetTrust` does. The box's `book::Records`: the users log (`RootGate`),
+  the newest chains it holds (`RelayGate`), and, once they reach boxes,
+  organisations' access records, game servers' invite lists and the guests
+  ledger. Placements: the controller signs `book::Placement` for every
+  hosted thing and says them again daily; nothing signs them yet.
+- The attach socket (`vm::serve_attach`) is what the compute service calls
+  (Interfaces for other services); its file belongs to the compute
+  service's group only.
+- App side, next: the app's transport takes `ALPN` too; in-app mode
+  (`userspace::Stack`, port forwarding) needs no permission and is the
+  default; the desktop OS interface is `tun::create` run by a helper the
+  member approves (polkit on Linux), then `tun::open` unprivileged;
+  Android hands VpnService's descriptor to `tun::run` (it is a TUN fd).
+- On a VM: IPv4 only where the network's /16 does not clash on the node
+  (100.64/10 has 64 of them); IPv6 always.
