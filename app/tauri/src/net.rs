@@ -760,6 +760,11 @@ mod tests {
         phone.sync().unwrap();
         *net.reached() = (None, BTreeMap::new());
         net.connect(&mut phone);
+        // the laptop takes in the account that now lists the phone, and the
+        // phone everything the laptop has, before the timed part
+        laptop.sync().unwrap();
+        phone.sync().unwrap();
+        assert_eq!(phone.get("notes/first.txt").unwrap(), b"one", "the phone reads the laptop's files");
         let feed = crate::feed::Feed::default();
         feed.follow(net.feed_transport(), net.feed_boxes(), None, &phone);
         for _ in 0..100 {
