@@ -30,8 +30,9 @@ pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last_ask: Option<u6
             let ok = !deleted && r == Some(*claimed);
             if ok || recent_ask || (!at_follow && deleted) { FeedDecision::Answer(ok) } else { FeedDecision::Ask }
         }
-        Some((r, deleted, _)) if recent_ask => FeedDecision::Answer(!deleted && r == Some(*claimed)),
-        None if recent_ask => FeedDecision::Answer(false),
+        // asked within GATE_FOR and the word is still old or missing: the
+        // ask failed, which is a no until the next ask
+        _ if recent_ask => FeedDecision::Answer(false),
         _ => FeedDecision::Ask,
     }
 }
@@ -345,7 +346,9 @@ mod feed_tests {
         assert_eq!(feed_decision(None, Some(103), 105, &a, true), FeedDecision::Answer(false));
         // an old word is not taken for a signal: ask, as reads do
         assert_eq!(feed_decision(Some((Some(a), false, 100)), None, 100 + GATE_FOR, &a, false), FeedDecision::Ask);
-        assert_eq!(feed_decision(Some((Some(a), false, 100)), Some(100 + GATE_FOR - 1), 100 + GATE_FOR, &a, false), FeedDecision::Answer(true));
+        // an ask that failed leaves an old word: never taken, a no until the next ask
+        assert_eq!(feed_decision(Some((Some(a), false, 100)), Some(100 + GATE_FOR - 1), 100 + GATE_FOR, &a, false), FeedDecision::Answer(false));
+        assert_eq!(feed_decision(Some((Some(a), false, 100)), Some(100 + GATE_FOR - 1), 100 + 2 * GATE_FOR, &a, false), FeedDecision::Ask, "asked again after GATE_FOR");
         assert_eq!(feed_decision(None, None, 5, &a, true), FeedDecision::Ask);
         assert_eq!(feed_decision(Some((Some(a), true, 100)), None, 101, &a, false), FeedDecision::Answer(false), "deleted");
     }
