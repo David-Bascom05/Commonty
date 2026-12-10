@@ -97,8 +97,10 @@ New-Item -ItemType Directory -Force -Path "$Out\results" | Out-Null
 $script:results = @()
 
 # C: to the end of the stage's disk (stage-vm.sh's may be bigger than the
-# stage before's). Setup put WinRE's partition right after C:: WinRE moves
-# onto C: (reagentc /disable takes its image back there), its partition goes
+# stage before's). Setup put WinRE's partition right after C:: WinRE is
+# turned off (reagentc /disable keeps its image in System32\Recovery) and its
+# partition goes; not turned on again, since GitHub's Invoke-Cleanup.ps1
+# deletes C:\Recovery, where it would go
 $c = Get-Partition -DriveLetter C
 if ((Get-Disk -Number $c.DiskNumber).LargestFreeExtent -gt 1GB) {
     $after = @(Get-Partition -DiskNumber $c.DiskNumber | Where-Object { $_.Offset -gt $c.Offset })
@@ -109,10 +111,6 @@ if ((Get-Disk -Number $c.DiskNumber).LargestFreeExtent -gt 1GB) {
         Remove-Partition -DiskNumber $c.DiskNumber -PartitionNumber $after[0].PartitionNumber -Confirm:$false
     }
     Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax
-    if ($after.Count -eq 1) {
-        reagentc /enable | Out-Null
-        if ($LASTEXITCODE -ne 0) { Say 'reagentc /enable failed'; Finish 1 }
-    }
 }
 
 # names: all to the replay server

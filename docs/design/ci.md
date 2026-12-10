@@ -160,7 +160,8 @@ Walls hit so far:
       pip's and OpenSSL's by variable; each tool-cache JDK's `cacerts`;
       MSYS2's, which pacman checks), and each stage takes it away again,
       checked. Stage disks are 256 GiB, as GitHub's runners' are (C: grows
-      to fit; WinRE moves from its partition after C: onto C:). The last stage removes the stage task, its key and the
+      to fit over WinRE's partition, which Setup put after C:; WinRE is
+      turned off, as GitHub's cleanup deletes `C:\Recovery` anyway). The last stage removes the stage task, its key and the
       install user, checked inside and then from outside (`check.sh`).
   - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
     hardware, and Linux on Apple chips (the XNU route) is ARM only.
