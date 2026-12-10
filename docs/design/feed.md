@@ -225,5 +225,7 @@ Account creation is David's. Once, in a browser:
   never took its old catalog marks off the boxes (it listed
   `index/<device>.`, which a box refuses: only whole folders are listed),
   and a reader with two marks for one device kept whichever came last, so
-  a change could be skipped for good. Old marks now go by the `index/`
-  list already read, and a device with more than one mark is read.
+  a change could be skipped for good; a sync also tells twice, and the
+  second tell's list predates the first's mark. Old marks now go by the
+  `index/` list already read and the mark told earlier, and a device with
+  more than one mark is read.
