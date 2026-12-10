@@ -1,6 +1,6 @@
 // The pieces of tests/transport/nat (the VM test across two NATs), one
 // program in four parts, never on a box:
-//   nat relay <listen> <url> <cert.der> <box-seed>...   a relay on a box, self-signed
+//   nat relay <listen> <url> <cert.der> <box-seed|owner>...   a relay on a box, self-signed
 //   nat cf <listen>                                     the Cloudflare relay, counting frames
 //   nat box <seed> <peer-seed> <relay-url> <cert.der> <cf-url> <addr-file>
 //   nat fetch <seed> <box-seed> <addr-file> <relay-url> <cert.der> <cf-url>
@@ -96,8 +96,16 @@ async fn run_relay(listen: &str, url: &str, cert_out: &str, seeds: &[String]) {
         .with_single_cert(vec![cert.cert.der().clone()], key)
         .unwrap();
     let boxes = Roster::new();
+    // "owner": the owner's device, admitted as a member's device is by its
+    // chain (the relay box's own test checks that rule)
     boxes.replace(roster_of(
-        &seeds.iter().map(|s| (format!("box{s}"), public(&box_key(s)))).collect::<Vec<_>>(),
+        &seeds
+            .iter()
+            .map(|s| match s.as_str() {
+                "owner" => ("owner".to_string(), public(&owner_signer(&Keys::from_master(OWNER_MASTER)))),
+                s => (format!("box{s}"), public(&box_key(s))),
+            })
+            .collect::<Vec<_>>(),
     ));
     let listener = std::net::TcpListener::bind(listen).unwrap();
     let qad = std::net::SocketAddr::new(listener.local_addr().unwrap().ip(), 7842);

@@ -19,7 +19,7 @@ for m in (relay, cloud, nat1, nat2, box1, box2):
 box1.fail("ping -c1 -W1 192.168.2.2")
 box1.succeed("ping -c1 -W2 20.0.0.1")
 
-relay.succeed("systemd-run --unit nat-relay -- commonty-nat relay 0.0.0.0:8443 " + relay_url + " /tmp/relay.der 1 2")
+relay.succeed("systemd-run --unit nat-relay -- commonty-nat relay 0.0.0.0:8443 " + relay_url + " /tmp/relay.der 1 2 owner")
 relay.wait_until_succeeds("journalctl -u nat-relay | grep -q 'relay ready'")
 cert = relay.succeed("base64 -w0 /tmp/relay.der")
 cloud.succeed("systemd-run --unit nat-cf -- commonty-nat cf 0.0.0.0:8787")
