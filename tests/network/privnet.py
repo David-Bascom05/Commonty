@@ -116,7 +116,8 @@ with subtest("alice's laptop, through its OS interface"):
     dns = laptop["alice-Member"][3]
     out = outside.succeed(f"dig +short AAAA db.blog.internal @{dns}").strip()
     assert out == db, out
-    outside.succeed(f"dig +short AAAA mybox.internal @{dns} | grep -c . | grep -qx 0")
+    out = outside.succeed(f"dig AAAA mybox.internal @{dns}")
+    assert "NXDOMAIN" in out, out
     outside.wait_until_succeeds(f"ping -c1 -W3 {db}", timeout=90)
     outside.succeed(f"pgx psql -h {db} -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2")
     outside.wait_until_succeeds(f"ping -c1 -W3 {replica}", timeout=60)
