@@ -11,3 +11,7 @@ getrandom = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# what import reads of a real file (probe.rs), against ffmpeg's own files
+commonty-movies-core = { path = "../core" }

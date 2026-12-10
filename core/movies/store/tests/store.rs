@@ -77,3 +77,33 @@ fn add_play_and_progress_stays_personal() {
     assert_eq!(m.purge(&lib, &Mine(&mine), 300 + 31 * 86_400).unwrap(), 2);
     assert!(lib.list("movies/o/").unwrap().is_empty());
 }
+
+// a video added before tracks were read at import: its length read later
+// from the stored original's index, by range, and written alone
+#[test]
+fn an_older_video_has_its_index_read_from_storage() {
+    fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut v = ((8 + body.len()) as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(body);
+        v
+    }
+    let mut mvhd = vec![0u8; 12];
+    mvhd.extend_from_slice(&600u32.to_be_bytes());
+    mvhd.extend_from_slice(&(600 * 95u32).to_be_bytes());
+    mvhd.extend_from_slice(&[0; 80]);
+    let file = [bx(b"ftyp", b"isom"), bx(b"mdat", &bytes(1 << 20, 3)), bx(b"moov", &bx(b"mvhd", &mvhd))].concat();
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { duration_ms: 0, ..adding("Ronin (1998).mp4", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    let found = m.probe_unread(&lib, 10);
+    assert_eq!(found.len(), 1);
+    m.set_probed(&lib, found).unwrap();
+    assert_eq!(m.library().videos[&v].duration_ms, 95_000);
+    assert!(m.probe_unread(&lib, 10).is_empty(), "read once");
+}

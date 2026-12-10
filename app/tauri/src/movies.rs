@@ -146,7 +146,10 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
     json!({ "id": v.id, "title": v.title, "season": v.season, "episode": v.episode, "size": v.size,
         "name": ep.as_ref().map_or(v.parsed.episode_title.as_str(), |e| e.name.as_str()), "file": v.name,
         "overview": ep.as_ref().map_or("", |e| e.overview.as_str()), "runtime": ep.as_ref().and_then(|e| e.runtime),
-        "still": ep.and_then(|e| e.still), "place": place_json(rec.and_then(|r| r.places.get(&v.id))) })
+        "still": ep.and_then(|e| e.still), "place": place_json(rec.and_then(|r| r.places.get(&v.id))),
+        // its length and what MediaSource would be asked for it, as read at import
+        "ms": (v.duration_ms > 0).then_some(v.duration_ms), "container": v.container,
+        "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm") })
 }
 
 /// The library's first screen in one call, from this device alone.
@@ -183,6 +186,9 @@ impl Device {
             "refresh" => {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&b, &mine)?;
                 o.lib.read().unwrap_or_else(|e| e.into_inner()).fetch_art(&b);
+                // videos added before tracks were read at import
+                let found = o.lib.read().unwrap_or_else(|e| e.into_inner()).probe_unread(&b, 20);
+                let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).set_probed(&b, found);
                 let converts = self.movies_converts(true);
                 Ok(home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, converts))
             }
@@ -361,7 +367,9 @@ impl Device {
                 let p = path.clone();
                 let opener = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&p)?))) };
                 let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: vec![], duration_ms: 0 };
+                // its length and tracks, from its index alone (probe.rs)
+                let found = LocalFile::open(&path).and_then(|f| commonty_movies_core::probe::probe(&container, &f)).unwrap_or_default();
+                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms };
                 m.add_file(&b, &opener, adding, &title, now)?;
                 Ok::<_, String>(())
             })();
@@ -469,6 +477,27 @@ impl Device {
 
     fn forget_tmdb_token(&self) {
         let _ = std::fs::remove_file(self.dir.join("movies").join(TMDB_SEALED));
+    }
+}
+
+// a file picked for import, read by range for its index
+struct LocalFile(std::fs::File, u64);
+impl LocalFile {
+    fn open(p: &std::path::Path) -> Option<LocalFile> {
+        let f = std::fs::File::open(p).ok()?;
+        let n = f.metadata().ok()?.len();
+        Some(LocalFile(f, n))
+    }
+}
+impl commonty_movies_core::probe::At for LocalFile {
+    fn size(&self) -> u64 { self.1 }
+    fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = &self.0;
+        f.seek(SeekFrom::Start(at)).ok()?;
+        let mut out = Vec::with_capacity(len.min(1 << 20));
+        f.take(len as u64).read_to_end(&mut out).ok()?;
+        Some(out)
     }
 }
 

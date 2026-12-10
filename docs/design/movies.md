@@ -454,10 +454,27 @@ Built:
   `RefReader::range_keyed`) and hands them by range over a unix socket to
   the converter service (`commonty-movies-convert`, `os/services/movies`):
   its own user, no key, no storage, a read-only system, no home, loopback
-  only, a memory and processor cap, no new privileges. Pieces come back on
+  only, a memory and processor cap, no new privileges; each conversion's
+  ffmpeg runs as a user id of its own (`commonty.movies.uids`, no groups,
+  no way back to privilege), and its session answers only sockets of that
+  id, so one owner's hostile file cannot reach another's conversion. The
+  box takes at most eight orders being read at once (two per connection)
+  and checks an order's head (this box, the connection's own device, a
+  device of the owner named) before it reads the rest. The device asks the
+  storage Worker which boxes are the account's right before it signs an
+  order: a box removed meanwhile gets none. Pieces come back on
   the stream; the device appends them as its own. A box that refuses or
   sends nothing in four seconds is passed over for the next, then this
   computer. Nothing is written to the box's disk.
+- Track details at import (`core/movies/core/src/probe.rs`): the length
+  and each track's kind, codec as MediaSource names it (avc1, hvc1, av01,
+  vp09, mp4a.40.x, ac-3, ec-3, opus, …), language and picture size, read
+  from an MP4's moov wherever it sits or a Matroska file's head up to its
+  first cluster, never the film; every size checked, no panic on any
+  bytes (property tests), and checked against ffmpeg's own files. Videos
+  added before are read from storage by range at the next refresh. The
+  window gets each video's length (the converted bar's length) and its
+  MediaSource type.
 - Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
   file the window cannot play (MKV, an old codec) is converted by ffmpeg,
   contained as above, reading the file by ranges from a session on
@@ -475,8 +492,8 @@ Not yet:
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
-- Track details at import (codecs, length), the still from a film's frames
-  at import (taken a minute into its first playing for now).
+- The still from a film's frames at import (taken a minute into its first
+  playing for now).
 - Subtitles, downloads, casting.
 
 ## Internal notes

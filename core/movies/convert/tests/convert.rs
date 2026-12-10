@@ -303,6 +303,42 @@ fn the_service_converts_what_it_is_given_by_range() {
     assert!(commonty_movies_convert::daemon::serve_one(service, "ffmpeg", Encoder::Software, None).is_err());
 }
 
+// what import reads of files ffmpeg wrote: the length and every track's
+// codec as MediaSource names it
+#[test]
+fn import_reads_what_real_files_hold() {
+    use commonty_movies_core::probe::{mime, probe};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-probe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, extra) in [("a.mp4", vec!["-movflags", "+faststart"]), ("b.mp4", vec![]), ("c.mkv", vec!["-metadata:s:a:0", "language=fre"]), ("d.webm", vec![])] {
+        let out = dir.join(name);
+        let webm = name.ends_with("webm");
+        let (v, a) = if webm { ("libvpx-vp9", "libopus") } else { ("libx264", "aac") };
+        let mut args = vec!["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", v, "-c:a", a, "-shortest"];
+        if !webm { args.extend(["-pix_fmt", "yuv420p", "-profile:v", "high"]); }
+        args.extend(extra.iter().copied());
+        let made = std::process::Command::new("ffmpeg").args(&args).arg(&out).status();
+        if !made.is_ok_and(|s| s.success()) { eprintln!("{name}: this ffmpeg cannot make it: skipped"); continue; }
+        let bytes = std::fs::read(&out).unwrap();
+        let p = probe(name.rsplit('.').next().unwrap(), &bytes).unwrap_or_else(|| panic!("{name} not read"));
+        assert!((2900..=3200).contains(&p.duration_ms), "{name}: {}", p.duration_ms);
+        let video = p.tracks.iter().find(|t| t.kind == "video").unwrap();
+        assert_eq!((video.width, video.height), (320, 240), "{name}");
+        let audio = p.tracks.iter().find(|t| t.kind == "audio").unwrap();
+        if webm {
+            assert!(video.codec.starts_with("vp09") && audio.codec == "opus", "{name}: {:?}", p.tracks);
+        } else {
+            assert!(video.codec.starts_with("avc1.64"), "{name}: {}", video.codec);
+            assert_eq!(audio.codec, "mp4a.40.2", "{name}");
+            assert!(mime(&p.tracks, false).is_some());
+        }
+        if name == "c.mkv" { assert_eq!(audio.language, "fre"); }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // each box conversion has a user id no other running one has, given back
 // when it ends; a session held to a user id answers no other's socket
 #[test]

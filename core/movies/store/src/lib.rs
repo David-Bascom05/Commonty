@@ -41,6 +41,17 @@ pub struct Mine<'a>(pub &'a dyn Blobs);
 
 fn title_name(id: &str) -> String { format!("movies/t/{id}") }
 fn video_name(id: &str) -> String { format!("movies/v/{id}") }
+
+// a stored original by range, past its kept header
+struct StoredFile<'a> { b: &'a dyn Blobs, name: String, size: u64 }
+impl commonty_movies_core::probe::At for StoredFile<'_> {
+    fn size(&self) -> u64 { self.size }
+    fn read_at(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        let len = (len as u64).min(self.size.saturating_sub(at));
+        if len == 0 { return Some(Vec::new()); }
+        self.b.get_range(&self.name, kept::HEAD as u64 + at, len).ok()
+    }
+}
 fn details_name(id: &str) -> String { format!("movies/m/{id}") }
 pub fn art_name(name: &str) -> String { format!("movies/art/{name}") }
 fn original(content: &str) -> String { format!("movies/o/{content}") }
@@ -226,6 +237,33 @@ impl Movies {
         t.id = id.to_string();
         Self::put_json(b, &title_name(id), &t)?;
         self.local.lib.titles.insert(id.to_string(), t);
+        self.save()
+    }
+
+    /// Videos added before their tracks were read at import, read now from
+    /// the stored original's index (by range, never the whole film), at
+    /// most `most`; nothing changed here (`set_probed` keeps them).
+    pub fn probe_unread(&self, b: &dyn Blobs, most: usize) -> Vec<(String, commonty_movies_core::probe::Probe)> {
+        self.local.lib.videos.values()
+            .filter(|v| v.tracks.is_empty() && v.duration_ms == 0 && v.trashed.is_none())
+            .take(most)
+            .filter_map(|v| {
+                let f = StoredFile { b, name: original(&v.content), size: v.size };
+                Some((v.id.clone(), commonty_movies_core::probe::probe(&v.container, &f)?))
+            })
+            .collect()
+    }
+
+    /// What `probe_unread` read, each video written alone.
+    pub fn set_probed(&mut self, b: &dyn Blobs, found: Vec<(String, commonty_movies_core::probe::Probe)>) -> Result<(), String> {
+        Self::writable(b)?;
+        if found.is_empty() { return Ok(()); }
+        for (id, p) in found {
+            let Some(mut v) = self.local.lib.videos.get(&id).cloned() else { continue };
+            (v.tracks, v.duration_ms) = (p.tracks, p.duration_ms);
+            Self::put_json(b, &video_name(&id), &v)?;
+            self.local.lib.videos.insert(id, v);
+        }
         self.save()
     }
 

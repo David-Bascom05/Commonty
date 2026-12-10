@@ -6351,6 +6351,12 @@ rec {
             target = { target, features }: (target."unix" or false);
           }
         ];
+        devDependencies = [
+          {
+            name = "commonty-movies-core";
+            packageId = "commonty-movies-core";
+          }
+        ];
 
       };
       "commonty-movies-core" = rec {

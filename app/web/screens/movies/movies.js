@@ -370,7 +370,8 @@ function convertedStream(video, source, v, from, cannot) {
   const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
   const seeking = () => { if (sb && !here(video.currentTime)) begin(video.currentTime); };
   video.addEventListener("seeking", seeking);
-  const open = () => { if (v.place?.of) source.duration = v.place.of; begin(from); };
+  // the bar in the film's own time: its length as read at import
+  const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
   return () => { stopped = true; video.removeEventListener("seeking", seeking); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
 }
