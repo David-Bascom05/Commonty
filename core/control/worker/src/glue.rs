@@ -410,7 +410,10 @@ impl Controller {
         }
         let loaded = match self.snapshot_read(&store)? {
             Some(l) => Some(l),
-            None => durable::load_manifest(&store).map_err(fault)?,
+            None => {
+                console_log!("woke: the records read (no snapshot of this manifest)");
+                durable::load_manifest(&store).map_err(fault)?
+            }
         };
         let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
         // read again on every wake from hibernation, when the boxes' sockets
