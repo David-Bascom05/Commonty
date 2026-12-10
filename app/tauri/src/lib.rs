@@ -311,6 +311,10 @@ pub fn run() {
                                 off = Default::default();
                             }
                             android::unlocked(device.is_unlocked());
+                            // an FCM ping while unlocked: follow and look again now
+                            if device.is_unlocked() && android::push_woken() {
+                                device.feed.signal(feed::Pending { topics: Default::default(), gap: true });
+                            }
                         }
                         std::thread::sleep(Duration::from_secs(1));
                     }

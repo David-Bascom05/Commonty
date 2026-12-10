@@ -497,6 +497,10 @@ impl Device {
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
         let storage = self.cfg.storage_url.clone();
+        #[cfg(target_os = "android")]
+        if let Some(handle) = crate::feed::push_handle(&self.dir, storage.as_deref(), client.device_key()) {
+            self.feed.set_push(handle);
+        }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);

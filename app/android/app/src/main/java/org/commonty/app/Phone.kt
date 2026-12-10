@@ -213,6 +213,30 @@ object Phone {
     @JvmStatic
     fun pushAddress(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String = Push.address(context).toString()
 
+    // This phone's FCM token for the live change feed (Fcm.kt), `config`
+    // fleet.json's `fcm`; {} without one
+    @JvmStatic
+    fun fcmToken(context: Context, config: String): String {
+        val t = Fcm.token(context, config) ?: return JSONObject().toString()
+        return JSONObject().put("token", t).toString()
+    }
+
+    // An FCM wake the unlocked app has not taken yet; taken by asking
+    @JvmStatic
+    fun pushWoken(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val w = Fcm.woken
+        Fcm.woken = false
+        return JSONObject().put("woken", w).toString()
+    }
+
+    // A wake as FCM gives one, for the emulator test (debuggable builds only)
+    @JvmStatic
+    fun pushTestWake(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return failure("not a test build")
+        Fcm.wake(context)
+        return ok()
+    }
+
     // Whether the app's activity is on the screen (MainActivity tells)
     @Volatile
     var front = false

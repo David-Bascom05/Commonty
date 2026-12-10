@@ -75,6 +75,8 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     // "you have mail" through the phone's push distributor (Push.kt)
     implementation("org.unifiedpush.android:connector:3.3.6")
+    // the live change feed's empty wake-up ping (Fcm.kt, docs/design/feed.md)
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
     // the person checked before what asks again (Presence.kt)
     implementation("androidx.biometric:biometric:1.4.0")
     // the add-a-device QR code read with the camera, on the phone (Scanner.kt)
