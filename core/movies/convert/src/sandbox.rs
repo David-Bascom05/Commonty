@@ -69,6 +69,14 @@ pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
             ok(libc::setgroups(0, std::ptr::null()))?;
             ok(libc::setgid(gid))?;
             ok(libc::setuid(uid))?;
+            // every capability goes: the service's ambient ones (CAP_SETUID,
+            // CAP_SETGID, CAP_KILL) outlive a change between two ids that are
+            // not root, and would let it become root again
+            let z: libc::c_ulong = 0;
+            ok(libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL as libc::c_ulong, z, z, z))?;
+            let head = CapHeader { version: 0x2008_0522, pid: 0 };
+            let none = [CapData::default(); 2];
+            if libc::syscall(libc::SYS_capset, &head as *const CapHeader, none.as_ptr()) != 0 { return Err(std::io::Error::last_os_error()); }
             // no way back: setuid succeeded only if it cannot be undone
             if libc::setuid(0) == 0 { return Err(std::io::Error::other("still privileged")); }
             // prctl is variadic: its arguments are full words, or the
@@ -81,6 +89,22 @@ pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command {
         });
     }
     c
+}
+
+// capset(2)'s header and data, version 3 (two words of each set)
+#[cfg(unix)]
+#[repr(C)]
+struct CapHeader {
+    version: u32,
+    pid: i32,
+}
+#[cfg(unix)]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CapData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
 }
 
 /// User ids a box's conversions run as, one each at a time.

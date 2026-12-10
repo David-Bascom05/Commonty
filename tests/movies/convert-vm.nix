@@ -15,7 +15,7 @@ let
     me=$(id -u)
     url=
     for a in "$@"; do case $a in http://*) url=$a ;; esac; done
-    { echo "uid $me"; echo "groups $(id -G)"; echo "umask $(umask)"; } > $r/$me.info
+    { echo "uid $me"; echo "groups $(id -G)"; echo "umask $(umask)"; grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status; } > $r/$me.info
     echo "$url" > $r/$me.url
     echo $$ > $r/$me.pid
     chmod 644 $r/$me.info $r/$me.url $r/$me.pid

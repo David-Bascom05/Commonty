@@ -22,6 +22,9 @@ with subtest("two conversions at once, each its own user id"):
     for u in uids:
         assert f"groups {u}\n" in infos, infos
     assert infos.count("umask 0077") == 2, infos
+    # no capability left: it can never become root again
+    caps = re.findall(r"^Cap(?:Inh|Prm|Eff|Amb):\s*(\w+)$", infos, re.M)
+    assert len(caps) == 8 and all(int(c, 16) == 0 for c in caps), infos
 
 with subtest("neither reaches the other"):
     for u in uids:

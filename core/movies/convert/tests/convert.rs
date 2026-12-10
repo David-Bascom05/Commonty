@@ -380,10 +380,10 @@ fn a_uid_session_answers_only_that_uid() {
 #[test]
 fn a_box_conversion_runs_as_its_own_user() {
     if unsafe { libc::geteuid() } != 0 { eprintln!("not root here: skipped"); return; }
-    let out = commonty_movies_convert::sandbox::as_user("/bin/sh", &["-c".into(), "id -u; id -G; cat /proc/1/environ >/dev/null 2>&1 && echo read || echo refused".into()], 61555, 61555)
+    let out = commonty_movies_convert::sandbox::as_user("/bin/sh", &["-c".into(), "id -u; id -G; cat /proc/1/environ >/dev/null 2>&1 && echo read || echo refused; grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status | grep -vc ':\\s*0000000000000000$'".into()], 61555, 61555)
         .output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text.lines().collect::<Vec<_>>(), ["61555", "61555", "refused"], "{text}");
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["61555", "61555", "refused", "0"], "{text}");
 }
 
 // a Matroska file the window plays is rewrapped, not encoded again: the
