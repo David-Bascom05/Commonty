@@ -1,0 +1,14 @@
+# Windows' sources whose URLs always give the same bytes (lock.py
+# --immutable): fetched again from there by SHA-256, not bundled
+^https://download\.visualstudio\.microsoft\.com/download/pr/[^/]+/[0-9a-f]{64}/
+^https://download\.microsoft\.com/download/
+^https://dl\.google\.com/android/repository/
+^https://packages\.chocolatey\.org/[^/]+\.\d[^/]*\.nupkg$
+^https://cdn\.powershellgallery\.com/packages/[^/]+\.\d[^/]*\.nupkg$
+^https://devopsgallerystorage\.blob\.core\.windows\.net/packages/[^/]+\.\d[^/]*\.nupkg$
+^https://slproweb\.com/download/Win64OpenSSL-\d
+^https://azcliprod\.blob\.core\.windows\.net/msi/azure-cli-\d
+^https://downloads\.python\.org/pypy/pypy\d
+^https://www\.python\.org/ftp/python/\d
+^https://get\.helm\.sh/helm-v\d
+^https://repo1\.maven\.org/maven2/

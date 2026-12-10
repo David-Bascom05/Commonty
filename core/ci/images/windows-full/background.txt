@@ -14,3 +14,6 @@
 ^https?://settings-win\.data\.microsoft\.com/
 ^https?://[^/]*\.msn\.com/
 ^https?://[^/]*\.bing\.com/
+^https?://definitionupdates\.microsoft\.com/
+^https?://[^/]*\.smartscreen-prod\.microsoft\.com/
+^https?://telemetry\.visualstudio\.microsoft\.com/
