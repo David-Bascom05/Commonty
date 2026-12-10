@@ -1,13 +1,14 @@
 //! Converting on this computer (movies.md, Playing): when the window cannot
-//! play a file and no permitted box is free, ffmpeg here reads it by ranges
-//! from a session on 127.0.0.1 (the file decrypted in memory, part by part,
-//! never written out), converts it to H.264 and AAC in fragmented MP4, and
+//! play a file and no permitted box is free, ffmpeg here, contained
+//! (sandbox.rs), reads it by ranges from a session on 127.0.0.1 that
+//! answers only ffmpeg's own sockets (the file decrypted in memory, part by
+//! part, never written out), converts it to H.264 and AAC in fragmented MP4, and
 //! the window reads the pieces from the `photo:` scheme
 //! ("/<token>/mc/<session>/<n>") and appends them as it does a direct file's.
 use crate::device::Device;
 use commonty_movies_convert::plan::{self, Encoder, Target};
 use commonty_movies_convert::segments::{Piece, Segments};
-use commonty_movies_convert::serve;
+use commonty_movies_convert::{sandbox, serve};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -42,10 +43,11 @@ fn sessions() -> &'static Mutex<HashMap<String, Running>> {
 /// Every conversion ends (the device locked).
 pub(crate) fn forget() { sessions().lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 
-/// Whether this computer can convert: ffmpeg is on its path.
+/// Whether this computer can convert: Linux (where the session checks the
+/// sockets are ffmpeg's own), with ffmpeg on its path.
 pub(crate) fn available() -> bool {
     static A: OnceLock<bool> = OnceLock::new();
-    *A.get_or_init(|| std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()))
+    *A.get_or_init(|| cfg!(target_os = "linux") && std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()))
 }
 
 impl Device {
@@ -56,14 +58,16 @@ impl Device {
         if !available() { return Err("this device cannot convert videos (no ffmpeg)".into()); }
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
-        let total = self.movie_size(&video)?;
+        let (total, container) = self.movie_file(&video)?;
         let handle = app.clone();
         let v2 = video.clone();
         let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
-        let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read).map_err(|e| e.to_string())?;
-        let args = plan::args(&session.url, Encoder::Software, Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32)), from, None, None);
-        let mut child = std::process::Command::new("ffmpeg").args(&args).stdin(std::process::Stdio::null())
+        let pid = Arc::new(OnceLock::new());
+        let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
+        let args = plan::args(&session.url, &container, Encoder::Software, Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32)), from, None, None)?;
+        let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let _ = pid.set(child.id());
         let out = child.stdout.take().ok_or("no output")?;
         let pieces: Arc<(Mutex<Pieces>, Condvar)> = Arc::default();
         let p2 = pieces.clone();

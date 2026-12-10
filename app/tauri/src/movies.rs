@@ -279,9 +279,9 @@ impl Device {
         Ok(crate::photos::Played { bytes, start, total, keep: true })
     }
 
-    /// A video's length in bytes, and a range of it, for converting here.
-    pub(crate) fn movie_size(&self, video: &str) -> Result<u64, String> {
-        opened(self)?.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).map(|v| v.size).ok_or_else(|| "no such video".into())
+    /// A video's length in bytes and container, and a range of it, for converting here.
+    pub(crate) fn movie_file(&self, video: &str) -> Result<(u64, String), String> {
+        opened(self)?.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).map(|v| (v.size, v.container.clone())).ok_or_else(|| "no such video".into())
     }
     pub(crate) fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
         self.movies_unlocked()?;

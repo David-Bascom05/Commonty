@@ -202,6 +202,18 @@ Play direct when the device can; else a box converts on the fly (M3).
   sends the segments sealed to the device's session. Nothing is written to
   its disk; the session ends when the player stops or after ten minutes of
   nothing asked, and the grant with it.
+- ffmpeg is fed untrusted files, so it is contained: it reads only the
+  session's address (`-protocol_whitelist http,tcp`), with its demuxer
+  pinned to the container recorded at import from a list of real video
+  demuxers (never concat, HLS or another playlist); the session answers
+  only sockets held by that ffmpeg (checked by the kernel's socket
+  owners, as its token is visible on its command line), bounds each
+  request's size and time and the connections at once. On a computer
+  ffmpeg runs in bubblewrap where there is one (the system read-only,
+  home, /tmp and run directories hidden), with limits on memory, open
+  files and core dumps; on a box as its own system user under systemd's
+  sandboxing (ProtectSystem, ProtectHome, no new privileges, a memory and
+  CPU cap within the allowance).
 - Allowance (compute.md, Allowance): converting on the viewer's own boxes is
   unlimited; on another permitted box it is metered background work charged
   to the viewer, at most one conversion at once per viewer on others'
@@ -420,12 +432,12 @@ Built:
   fleet's token (`fleet.json` `movies.tmdbToken`); the library, the
   ribbon, the player and Import as drawn on the canvas; the Movies tile on
   Home and in Settings, Apps; the walk's steps with the timing targets.
-- Converting on the device (`app/tauri/src/movies_convert.rs`): a file
-  the window cannot play (MKV, an old codec) is converted by ffmpeg on a
-  computer that has it, reading the file by ranges from a one-address
-  session on 127.0.0.1 (`core/movies/convert/src/serve.rs`, decrypted in
-  memory, never written out); the window appends its pieces and a seek
-  outside them starts it again there.
+- Converting on the device (`app/tauri/src/movies_convert.rs`, Linux): a
+  file the window cannot play (MKV, an old codec) is converted by ffmpeg,
+  contained as above, reading the file by ranges from a session on
+  127.0.0.1 that answers only its sockets (`core/movies/convert`,
+  decrypted in memory, never written out); the window appends its pieces
+  and a seek outside them starts it again there.
 
 Not yet:
 
