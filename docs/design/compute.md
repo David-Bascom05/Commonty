@@ -569,7 +569,9 @@ Private network, built 2026-12-09 on branch `private-network`
   service keeps the records (`network-records.json` beside its key, the
   hub's `Carry`), takes `commonty_network::ALPN` on its transport and hands
   those connections to the router (`link::serve_all`), and trusts a key
-  when `BoxTrust` or the router's `NetTrust` does (`boxside::Either`). The
+  when `BoxTrust` or the router's `NetTrust` does (`boxside::Either`); a key
+  only `NetTrust` lets in is marked (`NET_ONLY`) and refused on every
+  other protocol (storage, the feed, converting). The
   router's networks follow the keeper at once (`boxside::follow_records`).
   Its own records: the users log from where the keeper's ends (every
   `users_every`, at least 30 s), and every account chain its disks hold,

@@ -21,6 +21,16 @@ use tokio::sync::mpsc;
 
 pub const ALPN: &[u8] = b"commonty/net/1";
 
+/// The `owner` of a peer let in only because a network carries it: a node
+/// that serves other protocols takes nothing else from it (`only_network`).
+pub const NET_ONLY: &str = "commonty/net only";
+
+/// Whether a connection must be refused: a peer let in only for the
+/// networks, on any protocol but theirs.
+pub fn only_network(peer: &Peer, alpn: &[u8]) -> bool {
+    peer.owner == NET_ONLY && alpn != ALPN
+}
+
 const QUEUE: usize = 512;
 // packets held for a peer while it is dialed
 const PENDING: usize = 64;
@@ -139,7 +149,7 @@ impl Router {
     /// only while it carries a node one of ours may reach.
     pub fn knows(&self, key: &NodeKey) -> Option<Peer> {
         let v = self.view();
-        rules::peers(&v.nets, &self.me, key).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: String::new() })
+        rules::peers(&v.nets, &self.me, key).then(|| Peer { kind: Kind::Device, name: key.hex()[..16].to_string(), owner: NET_ONLY.to_string() })
     }
 
     /// The port of a node this key carries, replacing any it had.
@@ -353,6 +363,22 @@ impl Router {
 /// The transport's trust for a node that is only on networks: what the
 /// router knows, and nothing else. Made before the transport, told the
 /// router once it exists.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_network_only_peer_takes_no_other_protocol() {
+        let p = Peer { kind: Kind::Device, name: "x".into(), owner: NET_ONLY.into() };
+        for alpn in [&b"commonty/storage/1"[..], b"commonty/feed/1", b"commonty/convert/1", b""] {
+            assert!(only_network(&p, alpn));
+        }
+        assert!(!only_network(&p, ALPN));
+        let device = Peer { kind: Kind::Device, name: "x".into(), owner: String::new() };
+        assert!(!only_network(&device, b"commonty/storage/1"));
+    }
+}
+
 #[derive(Default)]
 pub struct NetTrust(std::sync::OnceLock<std::sync::Weak<Router>>);
 

@@ -116,6 +116,12 @@ pub async fn serve_all(
     network: Option<Arc<commonty_network::Router>>,
 ) {
     while let Some(conn) = transport.accept().await {
+        // a key let in only because a private network carries it takes that
+        // protocol alone: never storage, the feed or converting
+        if commonty_network::only_network(conn.peer(), conn.alpn()) {
+            conn.close("only the private networks for this key");
+            continue;
+        }
         // the private networks' packets (docs/design/compute.md, Networking):
         // the router refuses a key its networks do not carry
         if conn.alpn() == commonty_network::ALPN {
