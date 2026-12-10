@@ -789,4 +789,77 @@ theorem log.is_org_spec (a : log.Account) : log.is_org a ⦃ b => b = true ↔ I
   unfold log.is_org IsOrg
   cases h : a.kind <;> simp
 
+theorem saturating_add_val (x y : U64) :
+    (core.num.U64.saturating_add x y).val = min U64.max (x.val + y.val) := by
+  simp only [core.num.U64.saturating_add, UScalar.saturating_add, UScalar.val]
+  simp [U64.max, U64.numBits]
+
+@[step]
+theorem log.GUEST_WINDOW_spec : log.GUEST_WINDOW ⦃ r => r.val = 30 * 24 * 60 * 60 ⦄ := by
+  unfold log.GUEST_WINDOW
+  step*
+
+/-- Guest accounts by `k` claimed in the 30 days (saturating) before `t`, gone ones included. -/
+def recentIn (l : List log.Account) (k : Key) (t : U64) : ℕ :=
+  (l.filter fun a => kindBy k a.kind && decide (t.val < min U64.max (a.seen.val + 2592000))).length
+
+def recentGuests (s : log.Names) (k : Key) (t : U64) : ℕ := recentIn s.accounts.val k t
+
+@[step]
+theorem log.recent_guests_loop_spec (s : log.Names) (k : Key) (t : U64) (n i : Usize)
+    (hi : i.val ≤ s.accounts.length) (hn : n.val = recentIn (s.accounts.val.take i.val) k t) :
+    log.recent_guests_loop s k t n i ⦃ r => r.val = recentGuests s k t ⦄ := by
+  unfold log.recent_guests_loop
+  simp only []
+  split
+  · step as ⟨ x, hx ⟩
+    have ht : s.accounts.val.take (i.val + 1) = s.accounts.val.take i.val ++ [x] := by
+      rw [hx]; exact List.take_succ_eq_append_getElem (by scalar_tac)
+    have hle : recentIn (s.accounts.val.take i.val) k t ≤ i.val := by
+      unfold recentIn; exact (List.length_filter_le _ _).trans (by simp)
+    step as ⟨ b, hb ⟩
+    split
+    · have hxk : kindBy k x.kind = true := by rw [← hb]; assumption
+      step as ⟨ w, hw ⟩
+      simp only [lift, bind_ok]
+      have hsv := saturating_add_val x.seen w
+      split
+      · have h1 : t.val < (core.num.U64.saturating_add x.seen w).val := by scalar_tac
+        rw [hsv, hw] at h1
+        have hlt : t.val < min U64.max (x.seen.val + 2592000) := by simpa using h1
+        have hA := (lt_min_iff.mp hlt).1
+        have hB := (lt_min_iff.mp hlt).2
+        step as ⟨ n1, hn1 ⟩
+        step as ⟨ i3, hi3 ⟩
+        step
+        all_goals first | scalar_tac |
+          (rw [hi3, ht, hn1, hn]; simp [recentIn, hxk, hA, hB, List.filter_append])
+      · have h1 : ¬ t.val < (core.num.U64.saturating_add x.seen w).val := by scalar_tac
+        rw [hsv, hw] at h1
+        have hlt : ¬ t.val < min U64.max (x.seen.val + 2592000) := by simpa using h1
+        step as ⟨ i3, hi3 ⟩
+        step
+        all_goals first | scalar_tac |
+          (rw [hi3, ht, hn]
+           by_cases hA : t.val < U64.max
+           · have hB : ¬ t.val < x.seen.val + 2592000 := fun hB => hlt (lt_min_iff.mpr ⟨hA, hB⟩)
+             simp [recentIn, hxk, hA, hB, List.filter_append]
+           · simp [recentIn, hxk, hA, List.filter_append])
+    · have hxk : kindBy k x.kind = false := by rw [← hb]; simpa using ‹¬ b = true›
+      step as ⟨ i3, hi3 ⟩
+      step
+      all_goals first | scalar_tac |
+        (rw [hi3, ht, hn]; simp [recentIn, hxk, List.filter_append])
+  · rw [WP.spec_ok, hn]
+    have : s.accounts.val.take i.val = s.accounts.val := by simp; scalar_tac
+    rw [this]; rfl
+termination_by s.accounts.length - i.val
+decreasing_by all_goals scalar_decr_tac
+
+@[step]
+theorem log.recent_guests_spec (s : log.Names) (k : Key) (t : U64) :
+    log.recent_guests s k t ⦃ r => r.val = recentGuests s k t ⦄ := by
+  unfold log.recent_guests
+  exact log.recent_guests_loop_spec s k t 0#usize 0#usize (by simp) (by simp [recentIn])
+
 end AccountsCore

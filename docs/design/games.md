@@ -85,8 +85,10 @@ hack: Git's guests use it later (git.md, Who may post).
   Worker refuses mail to and from a guest's names. The member's invite is
   enough to take one; no admin approves it.
 - A member brings in at most 20 guests at once (live guest accounts their
-  invites made and their open guest invites together), so nobody hoards
-  names through guests. A removed member's open guest invites go with them.
+  invites made and their open guest invites together), and makes at most 20
+  guest accounts in any 30 days, closed and removed ones counted, so
+  inviting, closing and inviting again squats no names either. A removed
+  member's open guest invites go with them.
 - A guest has no storage, no mail, no Files, Photos or Git, and creates
   nothing: no servers, organisations, repositories or sites. A guest cannot
   invite anyone or chip in (Chip in).
@@ -121,7 +123,8 @@ hack: Git's guests use it later (git.md, Who may post).
   a new link to it; every grant was made by a member, to a non-member;
   usernames are one namespace whose names stay with their holder, so a
   member never takes a guest's name; every guest holds one; no admin is
-  asked; a member's live guests stay within the cap; a removed member's
+  asked; a member's live guests stay within the cap, and closing a guest
+  frees no place in the 30-day count; a removed member's
   links grant nothing; and only the guest's own close or an admin's remove
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
@@ -319,8 +322,8 @@ Decided 2026-12-08 (David).
 
 Inferred while writing this page, not yet decided with David:
 
-- Whether the guest cap (20 here) is a fleet setting rather than a
-  constant of the names log.
+- Whether the guest caps (20 live, 20 in 30 days here) are fleet settings
+  rather than constants of the names log.
 - How many guests a member may invite, and whether that is a fleet setting.
 - The auto-stop delay (15 minutes here) and save period (15 minutes here):
   per server, or fleet settings.

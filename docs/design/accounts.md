@@ -93,7 +93,8 @@ Decided with David 2026-12-06; not implemented yet.
   makes, open 7 days and only while the member is one), then the guest's
   own claim. A guest's names are linked to no email: the names table marks
   them, and the mail Worker refuses mail to and from them. A member has at
-  most 20 live guests and open guest invites together. `close` is the
+  most 20 live guests and open guest invites together, and at most 20 guest
+  accounts made in any 30 days, closed and removed ones counted. `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.

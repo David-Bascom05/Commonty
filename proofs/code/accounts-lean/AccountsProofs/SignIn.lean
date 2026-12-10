@@ -1193,10 +1193,6 @@ theorem signin.ROTATION_MOST_spec : signin.ROTATION_MOST ⦃ x => x.val = 172800
 theorem signin.WAIT_spec : signin.WAIT ⦃ x => x.val = 604800 ⦄ := by
   unfold signin.WAIT; step*
 
-theorem saturating_add_val (x y : U64) :
-    (core.num.U64.saturating_add x y).val = min U64.max (x.val + y.val) := by
-  simp only [core.num.U64.saturating_add, UScalar.saturating_add, UScalar.val]
-  simp [U64.max, U64.numBits]
 
 /-- A removal asked at `since` is still waiting at log time `at`: less than a week (604800 s)
 later (`WAIT`, saturating). -/

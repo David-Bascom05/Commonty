@@ -106,10 +106,12 @@ def FoundOK (s : log.Names) (signer : Key) (n : username.Name) (org : Key) : Pro
     (∀ a ∈ s.accounts.val, ¬ Holds a n.bytes.val) ∧ foundedBy s.accounts.val signer < 5
 
 /-- A member's guest invite: no admin; a key the log names nowhere; fewer than 20 live guests
-and open guest invites of theirs together. -/
+and open guest invites of theirs together, and fewer than 20 guests made in the last 30 days
+(gone ones included) and open guest invites together. -/
 def InviteGuestOK (s : log.Names) (signer k : Key) (t : U64) : Prop :=
   Member s signer ∧ ¬ KeyInLog s k ∧ guestsOf s signer < 20 ∧
-    openGuests s.guest_invites.val signer t < 20 - guestsOf s signer
+    openGuests s.guest_invites.val signer t < 20 - guestsOf s signer ∧
+    recentGuests s signer t < 20 ∧ openGuests s.guest_invites.val signer t < 20 - recentGuests s signer t
 
 /-- A guest closes its own account: never the owner, not removed before. -/
 def CloseOK (s : log.Names) (signer : Key) : Prop :=
@@ -872,9 +874,18 @@ theorem log.check_invite_guest_spec (s : log.Names) (signer k : Key) (t : U64) :
         simp only [Vec.deref_val] at ho
         split
         · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-          rintro ⟨-, -, -, h⟩; scalar_tac
-        · simp only [WP.spec_ok, true_iff]
-          exact ⟨hmem, fun h => ‹¬ b1 = true› (hb1.2 h), by scalar_tac, by scalar_tac⟩
+          rintro ⟨-, -, -, h, -⟩; scalar_tac
+        · step as ⟨ r, hr ⟩
+          split
+          · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+            rintro ⟨-, -, -, -, h, -⟩; scalar_tac
+          · step as ⟨ d2, hd2 ⟩
+            split
+            · simp only [WP.spec_ok, reduceCtorEq, false_iff]
+              rintro ⟨-, -, -, -, -, h⟩; scalar_tac
+            · simp only [WP.spec_ok, true_iff]
+              exact ⟨hmem, fun h => ‹¬ b1 = true› (hb1.2 h), by scalar_tac, by scalar_tac,
+                by scalar_tac, by scalar_tac⟩
   · have hnm : ¬ Member s signer := fun h => ‹¬ m = true› (hm.2 h)
     step as ⟨ b0, hb0 ⟩
     split <;> simp only [WP.spec_ok, reduceCtorEq, false_iff] <;>

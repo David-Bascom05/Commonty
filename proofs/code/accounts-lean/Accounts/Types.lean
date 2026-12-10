@@ -359,7 +359,7 @@ inductive hold.HoldRefused where
 | Clock : hold.HoldRefused
 
 /-- [commonty_accounts_core::log::GuestInvite]
-    Source: 'core/accounts/core/src/log.rs', lines 84:0-88:1
+    Source: 'core/accounts/core/src/log.rs', lines 89:0-93:1
     Visibility: public -/
 structure log.GuestInvite where
   «by» : Array Std.U8 32#usize
@@ -367,21 +367,21 @@ structure log.GuestInvite where
   «until» : Std.U64
 
 /-- [commonty_accounts_core::log::Request]
-    Source: 'core/accounts/core/src/log.rs', lines 77:0-80:1
+    Source: 'core/accounts/core/src/log.rs', lines 82:0-85:1
     Visibility: public -/
 structure log.Request where
   «by» : Array Std.U8 32#usize
   key : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::log::Counter]
-    Source: 'core/accounts/core/src/log.rs', lines 70:0-73:1
+    Source: 'core/accounts/core/src/log.rs', lines 75:0-78:1
     Visibility: public -/
 structure log.Counter where
   key : Array Std.U8 32#usize
   last : Std.U64
 
 /-- [commonty_accounts_core::log::Kind]
-    Source: 'core/accounts/core/src/log.rs', lines 46:0-52:1
+    Source: 'core/accounts/core/src/log.rs', lines 51:0-57:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Kind where
@@ -390,7 +390,7 @@ inductive log.Kind where
 | Guest : Array Std.U8 32#usize → log.Kind
 
 /-- [commonty_accounts_core::log::Account]
-    Source: 'core/accounts/core/src/log.rs', lines 55:0-67:1
+    Source: 'core/accounts/core/src/log.rs', lines 60:0-72:1
     Visibility: public -/
 structure log.Account where
   key : Array Std.U8 32#usize
@@ -402,7 +402,7 @@ structure log.Account where
   seen : Std.U64
 
 /-- [commonty_accounts_core::log::Names]
-    Source: 'core/accounts/core/src/log.rs', lines 91:0-107:1
+    Source: 'core/accounts/core/src/log.rs', lines 96:0-112:1
     Visibility: public -/
 structure log.Names where
   owner : Array Std.U8 32#usize
@@ -416,7 +416,7 @@ structure log.Names where
   now : Std.U64
 
 /-- [commonty_accounts_core::log::Action]
-    Source: 'core/accounts/core/src/log.rs', lines 110:0-140:1
+    Source: 'core/accounts/core/src/log.rs', lines 115:0-145:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Action where
@@ -436,7 +436,7 @@ inductive log.Action where
 | Close : log.Action
 
 /-- [commonty_accounts_core::log::Entry]
-    Source: 'core/accounts/core/src/log.rs', lines 143:0-152:1
+    Source: 'core/accounts/core/src/log.rs', lines 148:0-157:1
     Visibility: public -/
 structure log.Entry where
   signer : Array Std.U8 32#usize
@@ -445,7 +445,7 @@ structure log.Entry where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::log::Refused]
-    Source: 'core/accounts/core/src/log.rs', lines 155:0-195:1
+    Source: 'core/accounts/core/src/log.rs', lines 160:0-200:1
     Visibility: public -/
 @[discriminant isize]
 inductive log.Refused where

@@ -181,6 +181,7 @@ open StorageCore
 #print axioms AccountsCore.usage.stored_spec
 #print axioms AccountsCore.log.check_heartbeat_spec
 #print axioms AccountsCore.log.check_invite_guest_spec
+#print axioms AccountsCore.log.recent_guests_spec
 #print axioms AccountsCore.log.check_close_spec
 #print axioms AccountsCore.log.guest_invite_live_spec
 #print axioms AccountsCore.log.check_claim_spec
