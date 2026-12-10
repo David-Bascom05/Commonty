@@ -28,8 +28,10 @@ or a signature cannot be forged) is assumed, as everywhere in these models.
   was written by a way with Write at its position, and opens to its committed
   plaintext.
 - `album_serves_only_references`, `album_unref_refused`,
-  `album_member_removed_refused`: an album's readers get exactly what its
-  entries reference, and nothing once the reference or the member goes.
+  `album_member_removed_refused`, `album_writer_lost_refused`: an album's
+  readers get exactly what its entries reference, and nothing once the
+  reference or the member goes, or once the space's own account loses
+  Write at the album or leaves it.
 - `dedup_in_space`, `dedup_never_loses`: dedup never points at another
   space's chunk, and never loses an original.
 - `cleanup_keeps_referenced`: freeing (per-space packs, album references
@@ -220,6 +222,22 @@ old reader key is refused, whatever it asks for. -/
 theorem album_member_removed_refused {Obj Key : Type} {refs : List Obj} {old new : Key} {o : Obj}
     (moved : old ≠ new) : ¬ Serves refs old new o :=
   fun h => moved h.1
+
+/-- The grant as the Worker gives it: besides the reader key and the
+reference, the account whose space is referenced must be able to write the
+album now (a member, Write at the album, content writes allowed). -/
+def ServesRef {Obj Key : Type} (refs : List Obj) (reader current : Key) (writes : Prop) (o : Obj) : Prop :=
+  reader = current ∧ writes ∧ o ∈ refs
+
+/-- Losing Write at the album, or leaving it, revokes every object one
+referenced, at once, whatever references are still stored. -/
+theorem album_writer_lost_refused {Obj Key : Type} {refs : List Obj} {r c : Key} {o : Obj} {writes : Prop}
+    (lost : ¬ writes) : ¬ ServesRef refs r c writes o :=
+  fun h => lost h.2.1
+
+/-- What is served is referenced, by a writer of now, to the current reader. -/
+theorem album_ref_served_only_by_current_writer {Obj Key : Type} {refs : List Obj} {r c : Key} {o : Obj}
+    {writes : Prop} (h : ServesRef refs r c writes o) : r = c ∧ writes ∧ o ∈ refs := h
 
 end Authenticity
 

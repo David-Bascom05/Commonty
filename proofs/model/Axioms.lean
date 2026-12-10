@@ -54,6 +54,8 @@ import Transport
 #print axioms Storage.KeyHierarchy.album_serves_only_references
 #print axioms Storage.KeyHierarchy.album_unref_refused
 #print axioms Storage.KeyHierarchy.album_member_removed_refused
+#print axioms Storage.KeyHierarchy.album_writer_lost_refused
+#print axioms Storage.KeyHierarchy.album_ref_served_only_by_current_writer
 #print axioms Storage.KeyHierarchy.dedup_in_space
 #print axioms Storage.KeyHierarchy.upload_new_in_space
 #print axioms Storage.KeyHierarchy.dedup_never_loses

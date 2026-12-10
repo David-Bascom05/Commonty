@@ -1102,7 +1102,26 @@ fn an_album_reads_exactly_what_it_references_until_it_stops() {
     assert_eq!(ask(reader, Op::Put, &piece(&photo)).0, Status::Refused, "read only");
     assert_eq!(ask([9; 32], Op::Get, &piece(&photo)).0, Status::Refused, "only the album's reader key");
     // a member's references go into their own space, never the owner's
-    assert!(member.users.content_refs(&album, &ravi, &rw, &[other]).map(|s| s != storage).unwrap_or(true));
+    let mine = [0x41u8; 32];
+    let ravi_storage = member.users.content_refs(&album, &ravi, &rw, &[mine]).unwrap();
+    assert_ne!(ravi_storage, storage);
+    b.disks[0].put(&format!("{}{}", commonty_storage::boxes::owner_prefix(&ravi_storage), piece(&mine)), b"ravi's photo").unwrap();
+    let ask_in = |space: &Key, from: Key, name: &str| {
+        let full = format!("s/{}/photos/{}/ref/{}/{name}", album.record, album.thing, hex::encode(space));
+        b.gates[0].answer(&Request { op: Op::Get, name: full, a: 0, b: 0, to: [0; 32], from, time: now, nonce: [0; 16], disk: 0, body: vec![] }, b.disks[0].as_ref(), now).status
+    };
+    assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Ok);
+    // losing Write ends the grant at once, though the references were posted
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"guest"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Refused, "no Write, no grant");
+    // without Write it may still take references back, never add one
+    assert!(member.users.content_refs(&album, &ravi, &rw, &[mine, [0x42; 32]]).is_err());
+    member.users.content_refs(&album, &ravi, &rw, &[]).unwrap();
+    // given Write again: nothing comes back by itself
+    w.change(json!({"do":"setRole", "key":hex::encode(ravi), "role":"member"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    assert_eq!(ask_in(&ravi_storage, reader, &piece(&mine)), Status::Refused);
     // taken out of the album: refused at once
     owner.users.content_refs(&album, &w.david, &dw, &[other]).unwrap();
     assert_eq!(ask(reader, Op::Get, &piece(&photo)).0, Status::Refused);

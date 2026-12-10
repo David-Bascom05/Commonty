@@ -158,9 +158,14 @@ rules, reviewed as a whole on 2026-12-07:
    pieces or stripe record (`s/<album>/ref/<storage>/<name>`) asks the gate
    with that object, and serves it, read only, to the album's current
    reader key only while the gate says the references name it
-   (`content::granted`); nothing else of that space. Taking a photo out
-   (the writer names the set without it) or a member out (rule 4) ends the
-   read at every box within the 10 seconds it keeps a gate. Other chunks
+   (`content::granted`), and only while the space's own account is a
+   member with Write at the album and content writes allowed; nothing else
+   of that space. Taking a photo out (the writer names the set without it;
+   taking references back needs no Write), a member out (rule 4), or the
+   referencing account losing Write or leaving ends the read at every box
+   within the 10 seconds it keeps a gate; the gate drops such an account's
+   references when it next sees them. Given Write again before that, they
+   grant only what it could post again at once. Other chunks
    in a referenced bundle stay sealed under their own keys. Boxes can see
    that the album and the owner's library share objects; that is accepted.
 9. Bounds: an account asks for at most 1200 tickets and reader namings an

@@ -537,6 +537,15 @@ impl Ticket {
     }
 }
 fn bad() -> Failure { Failure::Malformed(Malformed::Json) }
+// Whether the account whose personal space is `storage` may reference it
+// from the thing now: a member of the names log, Write at the thing, and
+// content writes allowed by account policy.
+fn may_reference(st: &State, ch: &orgs::Held, service: Service, thing: &Key, storage: &Key, now: u64) -> bool {
+    st.signin.accounts.iter().find(|a| &a.storage == storage).is_some_and(|a|
+        commonty_accounts_core::log::is_member(&st.names, &a.account)
+            && access::allows(&ch.access, &a.account, &Where::Thing(service, *thing), Rung::Write)
+            && st.access(&a.account, Purpose::ContentWrite, now))
+}
 // "<storage>/<object>", both hex keys
 fn parse_object(o: &str) -> Result<(Key, Key), Failure> {
     let (s, b) = o.split_once('/').ok_or_else(bad)?;
@@ -677,11 +686,21 @@ impl Store {
         let mut keys = vec![head.clone(), readers.clone()];
         keys.extend(refs.clone());
         if let Some(reply) = self.need(&keys) { return Ok(reply); }
-        // core content::granted: exactly the objects the references name now
+        // core content::granted: exactly the objects the references name now,
+        // and only while the space's account could name them now: a member
+        // with Write at the album and content writes allowed. One that lost
+        // Write or left has its references dropped here; should it be given
+        // Write again first, they grant only what it could post again at once.
+        let mut dropped = None;
         let granted = match (asked, &refs) {
-            (Some((_, object)), Some(key)) => {
+            (Some((storage, object)), Some(key)) => {
                 let held: Vec<Key> = self.index_page(key)?.iter().filter_map(|o| hex32(o).ok()).collect();
-                commonty_accounts_core::content::granted(&held, &object)
+                if may_reference(st, ch, service, &thing, &storage, now) {
+                    commonty_accounts_core::content::granted(&held, &object)
+                } else {
+                    if !held.is_empty() { dropped = Some(key.clone()); }
+                    false
+                }
             }
             _ => false,
         };
@@ -697,7 +716,12 @@ impl Store {
             generation: current.map_or(0, |r| r.generation), keyset, epoch: set.epoch, writers, deleted, at: now, nonce: q.challenge,
             object: q.object, granted, signature: String::new() };
         gate.signature = hex::encode(signer.sign(&gate.bytes(owner)).to_bytes());
-        Ok(Reply::json(json!(gate)))
+        let mut reply = Reply::json(json!(gate));
+        if let Some(key) = dropped {
+            reply.writes.delete.push(key.clone());
+            self.remember(key, None);
+        }
+        Ok(reply)
     }
     // A current writer names the reader key made from the current content
     // key, proving it holds its private half, with its MLS group's ways (who
@@ -762,17 +786,24 @@ impl Store {
         let r: RefsPost = serde_json::from_slice(body).map_err(|_| bad())?;
         verify(&hex32(&r.by).map_err(Failure::Malformed)?, &r.bytes(owner), &r.signature)?;
         let account = speaker(st, holds, &r.account, &r.by, r.at, now)?;
-        if !st.access(&account, Purpose::ContentWrite, now) { return Err(Failure::Access("ContentPolicy".into())); }
         let (record, service, thing) = r.namespace.parsed()?;
         let ch = book.chains.get(&record).filter(|c| !c.quarantined).ok_or_else(|| Failure::Access("NotHolder".into()))?;
-        if !access::allows(&ch.access, &account, &Where::Thing(service, thing), Rung::Write) { return Err(Failure::Access("ContentPermission".into())); }
         let storage = st.signin.accounts.iter().find(|a| a.account == account).map(|a| a.storage).ok_or_else(bad)?;
         if r.objects.len() > MOST_REFS || r.objects.iter().any(|o| hex32(o).is_err()) { return Err(bad()); }
         let mut objects = r.objects.clone();
         objects.sort();
         objects.dedup();
-        self.ask(&account, now)?;
         let key = r.namespace.refs_key(&storage)?;
+        if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
+        // adding needs Write now; taking references back (a smaller set, or
+        // none) is the space's own account's at any time
+        let held = self.index_page(&key)?;
+        let shrinks = objects.iter().all(|o| held.contains(o));
+        if !shrinks {
+            if !st.access(&account, Purpose::ContentWrite, now) { return Err(Failure::Access("ContentPolicy".into())); }
+            if !access::allows(&ch.access, &account, &Where::Thing(service, thing), Rung::Write) { return Err(Failure::Access("ContentPermission".into())); }
+        }
+        self.ask(&account, now)?;
         let value = serde_json::to_string(&objects).map_err(|_| bad())?;
         let mut reply = Reply::json(json!({"ok": true, "storage": hex::encode(storage)}));
         reply.writes.put.insert(key.clone(), value.clone());
