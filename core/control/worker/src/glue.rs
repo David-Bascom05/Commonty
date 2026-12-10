@@ -394,8 +394,13 @@ impl Controller {
         }
         let loaded = durable::load_manifest(&store).map_err(fault)?;
         let mut engine = loaded.as_ref().map(|(e, _)| e.clone());
-        if let Some(e) = engine.as_mut() {
-            e.restarted(Date::now().as_millis() / 1000);
+        // read again on every wake from hibernation, when the boxes' sockets
+        // (and what they kept of each box) are still here; with none, the
+        // object restarted (a deploy drops them all) and the boxes reconnect
+        if self.state.get_websockets().is_empty() {
+            if let Some(e) = engine.as_mut() {
+                e.restarted(Date::now().as_millis() / 1000);
+            }
         }
         *self.kept.borrow_mut() = engine.clone();
         *self.stored.borrow_mut() = loaded;

@@ -1642,7 +1642,7 @@ impl Engine {
         }
         out
     }
-    /// Read from SQLite after a restart: live boxes' last-seen times were
+    /// Read from SQLite after a restart (no box's socket left): live boxes' last-seen times were
     /// kept in memory and on their sockets, both gone, so what is stored can
     /// be an hour old. Every box gets the six minutes it would have to
     /// report before it counts as lost; until 2026-12-10 the first box to
