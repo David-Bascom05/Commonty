@@ -337,6 +337,9 @@ in
               (lib.attrByPath [ "commonty" "ci" "images" "installedDir" ] "/var/lib/commonty-ci-installed" config)
               "/run/commonty-ci"
             ];
+            # the storage box's live change feed socket (/run/commonty-feed,
+            # its group's): CI job states and owner events are told there
+            SupplementaryGroups = lib.optional (config.commonty.storage.enable or false) "commonty-storage";
             PrivateTmp = true;
             PrivateDevices = true;
             NoNewPrivileges = true;
