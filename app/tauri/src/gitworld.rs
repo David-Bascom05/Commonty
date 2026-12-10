@@ -75,7 +75,10 @@ impl World {
         }
         let counter = Counter::world();
         let names_key = counter.key.verifying_key().to_bytes();
-        crate::git::local(&self.root.join("git"), &self.username)
+        // no git site: the walk's and the test's repositories are their own,
+        // and the real site was asked for their talk every few seconds while
+        // a walk sat on a repository (10 Worker requests a minute, 404s)
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
             .with_counter(counter, Some(names_key))
             .run(&mut c, action)
     }
