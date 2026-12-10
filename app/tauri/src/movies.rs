@@ -265,7 +265,7 @@ impl Device {
         if parts.next() != Some(o.token.as_str()) || parts.next() != Some("ma") { return Err("no such picture".into()); }
         let name = parts.next().unwrap_or_default();
         let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        Ok(m.art_local(name).map_or_else(|| m.art(&Store(self), name).map(|a| a.to_vec()), |a| Ok(a.to_vec()))?)
+        m.art_local(name).map_or_else(|| m.art(&Store(self), name).map(|a| a.to_vec()), |a| Ok(a.to_vec()))
     }
 
     pub(crate) fn movie_bytes(&self, path: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
