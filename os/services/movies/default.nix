@@ -20,6 +20,11 @@ in
       type = lib.types.package;
       default = pkgs.callPackage ../../../core/movies/package.nix { converter = true; };
     };
+    ffmpeg = lib.mkOption {
+      type = lib.types.str;
+      default = "${pkgs.ffmpeg-headless}/bin/ffmpeg";
+      description = "The ffmpeg each conversion runs (a test hands it a stand-in).";
+    };
     uids = lib.mkOption {
       type = lib.types.str;
       default = "61500-61563";
@@ -54,7 +59,7 @@ in
       wantedBy = [ "multi-user.target" ];
       before = [ "commonty-storage.service" ];
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} serve --socket ${socket} --uids ${cfg.uids} --ffmpeg ${pkgs.ffmpeg-headless}/bin/ffmpeg --encoder ${cfg.encoder}";
+        ExecStart = "${lib.getExe cfg.package} serve --socket ${socket} --uids ${cfg.uids} --ffmpeg ${cfg.ffmpeg} --encoder ${cfg.encoder}";
         User = "commonty-movies";
         Group = "commonty-movies";
         RuntimeDirectory = "commonty-movies";
@@ -95,7 +100,8 @@ in
         MemoryDenyWriteExecute = true;
         SystemCallArchitectures = "native";
         # ffmpeg's limits are set before it starts (setrlimit, nice: @resources)
-        SystemCallFilter = [ "@system-service" "~@privileged" "@setuid" ];
+        # capset: each conversion drops every capability (it may only drop)
+        SystemCallFilter = [ "@system-service" "~@privileged" "@setuid" "capset" ];
         # ffmpeg reads the video from a session on 127.0.0.1; nothing else
         RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
         IPAddressDeny = "any";

@@ -380,10 +380,10 @@ fn a_uid_session_answers_only_that_uid() {
 #[test]
 fn a_box_conversion_runs_as_its_own_user() {
     if unsafe { libc::geteuid() } != 0 { eprintln!("not root here: skipped"); return; }
-    let out = commonty_movies_convert::sandbox::as_user("/bin/sh", &["-c".into(), "id -u; id -G; cat /proc/1/environ >/dev/null 2>&1 && echo read || echo refused".into()], 61555, 61555)
+    let out = commonty_movies_convert::sandbox::as_user("/bin/sh", &["-c".into(), "id -u; id -G; cat /proc/1/environ >/dev/null 2>&1 && echo read || echo refused; grep -E '^Cap(Inh|Prm|Eff|Amb)' /proc/self/status | grep -vc ':\\s*0000000000000000$'".into()], 61555, 61555)
         .output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text.lines().collect::<Vec<_>>(), ["61555", "61555", "refused"], "{text}");
+    assert_eq!(text.lines().collect::<Vec<_>>(), ["61555", "61555", "refused", "0"], "{text}");
 }
 
 // a Matroska file the window plays is rewrapped, not encoded again: the
@@ -451,4 +451,54 @@ fn import_reads_a_matroska_files_text_tracks() {
         assert_eq!(t.cues[0].end_ms, 2500);
         assert!(vtt(&t.cues).contains("00:00:01.000 --> 00:00:02.500\nFirst line"));
     }
+}
+
+// a real DVD picture subtitle (tests/fixtures/vobsub.sh: spumux, mencoder
+// and mkvmerge made it, never ffmpeg): import names its track a picture
+// one, and a conversion burning it in shows it while it is on, from the
+// start and from a seek into it, and never when it is off
+#[test]
+fn a_picture_subtitle_is_burned_in() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    use commonty_movies_core::probe::probe;
+    use commonty_movies_core::subtitles::is_image;
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vobsub.mkv")).unwrap();
+    let p = probe("mkv", &bytes).expect("the fixture is read");
+    let text: Vec<_> = p.tracks.iter().filter(|t| t.kind == "text").collect();
+    assert_eq!(text.len(), 1, "{:?}", p.tracks);
+    assert_eq!((text[0].codec.as_str(), text[0].language.as_str()), ("S_VOBSUB", "eng"));
+    assert!(is_image(&text[0].codec));
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-burn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // the converted film from `from`, and how bright the subtitle's place is
+    // `at` seconds into what came out
+    let bright = |from: f64, burn: Option<u32>, at: f64| -> usize {
+        let total = bytes.len() as u64;
+        let b2 = bytes.clone();
+        let pid = Arc::new(OnceLock::new());
+        let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+            Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+        let a = args_copying(&s.url, "mkv", Encoder::Software, Target { height: 480, kbps: 1000 }, from, None, burn, Copy::default()).unwrap();
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        pid.set(child.id()).unwrap();
+        let mut out = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+        assert!(child.wait().unwrap().success());
+        let f = dir.join(format!("{from}-{burn:?}.mp4"));
+        std::fs::write(&f, &out).unwrap();
+        // the box's place, cut out, at 1/10 size, as grey
+        let o = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-i"]).arg(&f)
+            .args(["-ss", &format!("{at:.2}"), "-frames:v", "1", "-vf", "scale=720:480,crop=240:60:240:360,scale=24:6", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().unwrap();
+        assert!(o.status.success() && o.stdout.len() == 24 * 6, "{}", String::from_utf8_lossy(&o.stderr));
+        o.stdout.iter().filter(|v| **v > 128).count()
+    };
+    assert!(bright(0.0, Some(0), 1.0) > 100, "shown while it is on");
+    assert_eq!(bright(0.0, Some(0), 1.9), 0, "gone once it is off");
+    assert_eq!(bright(0.0, None, 1.0), 0, "never without burning");
+    // a seek into it: the subtitle that began before is there at once
+    assert!(bright(1.0, Some(0), 0.1) > 100, "shown after a seek into it");
+    assert_eq!(bright(1.0, Some(0), 0.9), 0);
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -102,9 +102,19 @@ pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from:
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into()];
     if enc == Encoder::Vaapi { a.extend(["-vaapi_device".into(), "/dev/dri/renderD128".into()]); }
     a.extend(["-protocol_whitelist".into(), "http,tcp".into(), "-f".into(), demux.into()]);
-    // a seek before the input: from the keyframe before, fast
-    if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
+    // a seek before the input: from the keyframe before, fast. A picture
+    // subtitle burned in is read from a little before, so one already on
+    // screen at the seek point is there at once; the rest is cut after
+    let (before, after) = match burn {
+        Some(_) => {
+            let b = (from - BURN_LEAD).max(0.0);
+            (b, from - b)
+        }
+        None => (from, 0.0),
+    };
+    if before > 0.0 { a.extend(["-ss".into(), format!("{before:.3}")]); }
     a.extend(["-i".into(), input.into()]);
+    if after > 0.0 { a.extend(["-ss".into(), format!("{after:.3}")]); }
     let scale = format!("scale=-2:'min({},ih)'", t.height);
     // a burned-in picture subtitle: the overlay's output, named, is the video
     let filter = match burn {
@@ -158,6 +168,10 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
     a.extend(["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "pipe:1"].map(String::from));
     Ok(a)
 }
+
+/// Seconds read before a seek when a picture subtitle is burned in: longer
+/// than one stays on screen.
+const BURN_LEAD: f64 = 8.0;
 
 /// The MediaSource type of what `args` makes.
 pub const MIME: &str = "video/mp4; codecs=\"avc1.640028, mp4a.40.2\"";
