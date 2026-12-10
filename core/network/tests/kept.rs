@@ -560,7 +560,7 @@ fn an_old_placement_said_again_after_its_tombstone_ran_out_is_stale() {
     {
         let k = Keeper::new(w.signers.clone(), Some(path.clone()));
         k.take(&w.all(), t0);
-        assert!(k.take(&[old.clone()], t0).1.is_empty());
+        assert!(k.take(std::slice::from_ref(&old), t0).1.is_empty());
         // a tombstone with a short life, taken, then run out
         assert!(k.take(&[place_seq(&c, &w.alice.id(), "db2", BOX1, t0 + 10, 6, true)], t0).1.is_empty());
     }
