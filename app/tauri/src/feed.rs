@@ -232,6 +232,7 @@ impl Feed {
     }
 
     /// The phone's push handle: kept, and told to the box followed
+    #[cfg(target_os = "android")]
     pub fn set_push(&self, handle: Vec<u8>) {
         *self.push.lock().unwrap_or_else(|e| e.into_inner()) = handle.clone();
         if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
