@@ -17,6 +17,7 @@ library = []
 [dependencies]
 blake3 = "1"
 commonty-accounts-core = { path = "../core" }
+commonty-accounts-guests = { path = "../guests" }
 # the Git number counter's ticket (numbers.rs)
 commonty-git-core = { path = "../../git/core" }
 ed25519-dalek = "2"

@@ -1,0 +1,386 @@
+// The guests ledger (docs/design/games.md, Guests; compute.md, Networking):
+// the Worker orders guests' steps (commonty-accounts-guests' rules: a
+// member's invite link to a game server they manage, a guest taking it, a
+// revoke, a leave) and signs the ledger whole with the names key after each
+// change, a version that only goes up. Boxes read it (`GET /v1/guests`) and
+// pass it on the live change feed; every box and device checks the names
+// key's signature and keeps only a newer version (commonty-network's
+// `kept::Keeper`), and still lets a grant count only where the inviter may
+// invite to that server by the records it holds itself.
+//
+// Kept under one key, `~guests`, read when first asked for. A step is
+// signed by a device of the account taking it, over fixed bytes
+// (`step_bytes`), never the JSON.
+
+use crate::service::{Failure, Reply, Service, State};
+use crate::wire::{hex32, Malformed};
+use commonty_accounts_core::access::{self, Rung, Where};
+use commonty_accounts_core::log;
+use commonty_accounts_core::signin::{self, DEVICE};
+use commonty_accounts_guests::{self as rules, Action, Grant, Guest, Guests, Invite, Step};
+use ed25519_dalek::Signer;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::BTreeMap;
+
+pub const KEY: &str = "~guests";
+/// what the names key signs: commonty-network's `kept` guests ledger
+pub const LEDGER_DOMAIN: &[u8] = b"commonty network guests v1\0";
+pub const STEP_DOMAIN: &[u8] = b"commonty guests step v1\0";
+// how far a step's time may be from the Worker's
+pub const SKEW: u64 = 300;
+// steps one account may take an hour
+pub const RATE: u32 = 120;
+// guests and grants in the ledger, at most: past them no invite is taken
+pub const MOST: usize = 20_000;
+
+type Key = [u8; 32];
+
+// the ledger as the names key signs it (commonty-network's `kept::Ledger`)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ledger {
+    pub version: u64,
+    pub guests: Vec<LedgerGuest>,
+    pub grants: Vec<LedgerGrant>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerGuest {
+    pub key: String,
+    pub name: String,
+    pub joined: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedgerGrant {
+    pub guest: String,
+    pub thing: String,
+    pub by: String,
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct StoredInvite {
+    token: String,
+    thing: String,
+    by: String,
+    expires: u64,
+}
+
+// what is kept under KEY
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Stored {
+    version: u64,
+    now: u64,
+    guests: Vec<LedgerGuest>,
+    grants: Vec<LedgerGrant>,
+    invites: Vec<StoredInvite>,
+    // the signed ledger as it travels: {"k":"guests","body":..,"sig":..}
+    record: String,
+}
+
+#[derive(Default, Debug)]
+pub struct Book {
+    // None: not read yet; Some(None): nothing stored
+    held: Option<Option<(u64, Guests, String)>>,
+    rate: BTreeMap<Key, (u64, u32)>,
+}
+
+impl Book {
+    pub fn supply(&mut self, key: &str, value: Option<String>) {
+        if key != KEY {
+            return;
+        }
+        let parsed = value.and_then(|v| serde_json::from_str::<Stored>(&v).ok()).and_then(|s| {
+            let g = Guests {
+                guests: s.guests.iter().map(|x| Some(Guest { key: hex32(&x.key).ok()?, name: x.name.clone(), joined: x.joined })).collect::<Option<_>>()?,
+                grants: s
+                    .grants
+                    .iter()
+                    .map(|x| Some(Grant { guest: hex32(&x.guest).ok()?, thing: x.thing.clone(), by: hex32(&x.by).ok()?, at: x.at }))
+                    .collect::<Option<_>>()?,
+                invites: s
+                    .invites
+                    .iter()
+                    .map(|x| Some(Invite { token: hex32(&x.token).ok()?, thing: x.thing.clone(), by: hex32(&x.by).ok()?, expires: x.expires }))
+                    .collect::<Option<_>>()?,
+                now: s.now,
+            };
+            Some((s.version, g, s.record))
+        });
+        self.held = Some(parsed);
+    }
+}
+
+/// One step as a device sends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Act {
+    Invite { thing: String, token: String },
+    Accept { token: String, name: String, proof: String },
+    Revoke { guest: String, thing: String },
+    CancelInvite { token: String },
+    Leave { thing: Option<String> },
+}
+
+#[derive(Deserialize)]
+struct Posted {
+    account: String,
+    by: String,
+    act: Act,
+    time: u64,
+    signature: String,
+}
+
+/// What the device signs: the fleet, the account, the device, the time and
+/// the step, one field a line.
+pub fn step_bytes(fleet: &Key, account: &Key, by: &Key, act: &Act, time: u64) -> Vec<u8> {
+    let mut m = STEP_DOMAIN.to_vec();
+    m.extend_from_slice(fleet);
+    m.extend_from_slice(account);
+    m.extend_from_slice(by);
+    m.extend_from_slice(&time.to_be_bytes());
+    let text = match act {
+        Act::Invite { thing, token } => format!("invite\n{thing}\n{token}"),
+        Act::Accept { token, name, proof } => format!("accept\n{token}\n{name}\n{proof}"),
+        Act::Revoke { guest, thing } => format!("revoke\n{guest}\n{thing}"),
+        Act::CancelInvite { token } => format!("cancel-invite\n{token}"),
+        Act::Leave { thing } => format!("leave\n{}", thing.as_deref().unwrap_or("*")),
+    };
+    m.extend_from_slice(text.as_bytes());
+    m
+}
+
+fn sig64(s: &str) -> Result<[u8; 64], Failure> {
+    let mut sig = [0u8; 64];
+    hex::decode_to_slice(s, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+    Ok(sig)
+}
+
+fn action(a: &Act) -> Result<Action, Failure> {
+    let bad = |_| Failure::Malformed(Malformed::Key);
+    Ok(match a {
+        Act::Invite { thing, token } => Action::Invite { thing: thing.clone(), token: hex32(token).map_err(bad)? },
+        Act::Accept { token, name, proof } => Action::Accept { token: hex32(token).map_err(bad)?, name: name.clone(), proof: sig64(proof)? },
+        Act::Revoke { guest, thing } => Action::Revoke { guest: hex32(guest).map_err(bad)?, thing: thing.clone() },
+        Act::CancelInvite { token } => Action::CancelInvite { token: hex32(token).map_err(bad)? },
+        Act::Leave { thing } => Action::Leave { thing: thing.clone() },
+    })
+}
+
+// the names log's word, and the organisations' access records loaded for
+// the servers they own
+struct Facts<'a> {
+    st: &'a State,
+    orgs: BTreeMap<Key, access::Access>,
+}
+
+impl rules::Facts for Facts<'_> {
+    fn is_member(&self, k: &Key) -> bool {
+        let n = &self.st.names;
+        !log::is_removed(n, k) && log::account_of(&n.accounts, k).is_some_and(|i| log::is_person(&n.accounts[i]))
+    }
+    fn is_guest(&self, k: &Key) -> bool {
+        let n = &self.st.names;
+        !log::is_removed(n, k) && log::account_of(&n.accounts, k).is_some_and(|i| log::is_guest_account(&n.accounts[i]))
+    }
+    // a game server's owner (its thing names it), or one its owning
+    // organisation lets manage everything
+    fn manages(&self, k: &Key, thing: &str) -> bool {
+        let Some(owner) = rules::thing_owner(thing) else { return false };
+        &owner == k || self.orgs.get(&owner).is_some_and(|a| access::allows(a, k, &Where::Everything, Rung::Manage))
+    }
+}
+
+fn ledger(version: u64, g: &Guests) -> Ledger {
+    Ledger {
+        version,
+        guests: g.guests.iter().map(|x| LedgerGuest { key: hex::encode(x.key), name: x.name.clone(), joined: x.joined }).collect(),
+        grants: g.grants.iter().map(|x| LedgerGrant { guest: hex::encode(x.guest), thing: x.thing.clone(), by: hex::encode(x.by), at: x.at }).collect(),
+    }
+}
+
+fn answer(r: Result<Reply, Failure>) -> Reply {
+    r.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
+}
+
+impl Service {
+    fn guest_names_signer(&self) -> Option<ed25519_dalek::SigningKey> {
+        self.mail.as_ref().map(|m| m.names.clone()).or_else(|| self.access.attester.clone())
+    }
+
+    // the organisations owning the things named, loaded (Err: what to read first)
+    fn guest_orgs<'a>(&mut self, things: impl Iterator<Item = &'a str>) -> Result<BTreeMap<Key, access::Access>, Vec<String>> {
+        let mut out = BTreeMap::new();
+        let mut need = vec![];
+        for owner in things.filter_map(rules::thing_owner) {
+            if out.contains_key(&owner) {
+                continue;
+            }
+            let Some(id) = self.access.whose.get(&owner).copied() else { continue };
+            match self.access.ensure(&id) {
+                Ok(()) => {
+                    if let Some(h) = self.access.chains.get(&id).filter(|h| !h.quarantined && !h.access.closed) {
+                        out.insert(owner, h.access.clone());
+                    }
+                }
+                Err(k) => need.push(k),
+            }
+        }
+        if need.is_empty() {
+            Ok(out)
+        } else {
+            Err(need)
+        }
+    }
+
+    // the ledger held, or what to read first
+    fn guests_held(&self) -> Result<Option<(u64, Guests, String)>, Box<Reply>> {
+        match &self.guestbook.held {
+            Some(h) => Ok(h.clone()),
+            None => {
+                let mut r = Reply::error(503, "reading");
+                r.need = vec![KEY.into()];
+                Err(Box::new(r))
+            }
+        }
+    }
+
+    // tidies the ledger by the facts now, and when what it says changed (or
+    // it was never signed), signs the next version; the writes to keep it
+    fn guests_settle(&mut self, version: u64, mut g: Guests, record: String, orgs: BTreeMap<Key, access::Access>, now: u64, force: bool) -> Result<Reply, Failure> {
+        let before = ledger(version, &g);
+        let st = self.state().clone();
+        rules::tidy(&mut g, &Facts { st: &st, orgs }, now);
+        let changed = force || ledger(version, &g) != before || record.is_empty();
+        let (version, record) = if changed {
+            let Some(names) = self.guest_names_signer() else {
+                return Ok(Reply::error(503, "no names key"));
+            };
+            let next = version + 1;
+            let body = serde_json::to_string(&ledger(next, &g)).map_err(|_| Failure::Malformed(Malformed::Json))?;
+            let mut m = LEDGER_DOMAIN.to_vec();
+            m.extend_from_slice(body.as_bytes());
+            let sig = hex::encode(names.sign(&m).to_bytes());
+            (next, json!({ "k": "guests", "body": body, "sig": sig }).to_string())
+        } else {
+            (version, record)
+        };
+        let mut r = Reply::json(serde_json::from_str(&record).unwrap_or_default());
+        if changed {
+            let l = ledger(version, &g);
+            let stored = Stored {
+                version,
+                now: g.now,
+                guests: l.guests,
+                grants: l.grants,
+                invites: g
+                    .invites
+                    .iter()
+                    .map(|i| StoredInvite { token: hex::encode(i.token), thing: i.thing.clone(), by: hex::encode(i.by), expires: i.expires })
+                    .collect(),
+                record: record.clone(),
+            };
+            r.writes.put.insert(KEY.into(), serde_json::to_string(&stored).map_err(|_| Failure::Malformed(Malformed::Json))?);
+            self.guestbook.held = Some(Some((version, g, record)));
+        }
+        Ok(r)
+    }
+
+    // GET /v1/guests: the signed ledger, {"k":"guests","body","sig"}, as the
+    // feed carries it; tidied first (a member who left takes their grants)
+    pub fn guests_read(&mut self, now: u64) -> Reply {
+        let (version, g, record) = match self.guests_held() {
+            Ok(h) => h.unwrap_or((0, Guests::default(), String::new())),
+            Err(r) => return *r,
+        };
+        let things: Vec<String> = g.grants.iter().map(|x| x.thing.clone()).chain(g.invites.iter().map(|x| x.thing.clone())).collect();
+        let orgs = match self.guest_orgs(things.iter().map(String::as_str)) {
+            Ok(o) => o,
+            Err(need) => {
+                let mut r = Reply::error(503, "reading");
+                r.need = need;
+                return r;
+            }
+        };
+        answer(self.guests_settle(version, g, record, orgs, now, false))
+    }
+
+    // POST /v1/guests {account, by, act, time, signature}: one step taken,
+    // answered with the newly signed ledger
+    pub fn guests_step(&mut self, body: &[u8], now: u64) -> Reply {
+        answer(self.guests_step_inner(body, now))
+    }
+
+    fn guests_step_inner(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        let p: Posted = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(&p.account).map_err(Failure::Malformed)?;
+        let by = hex32(&p.by).map_err(Failure::Malformed)?;
+        let sig = sig64(&p.signature)?;
+        if p.time.abs_diff(now) > SKEW {
+            return Ok(Reply::error(400, "the device's clock is more than five minutes from the Worker's"));
+        }
+        if !crate::wire::ed_ok(&by, &step_bytes(&self.owner(), &account, &by, &p.act, p.time), &sig) {
+            return Err(Failure::BadSignature);
+        }
+        let st = self.state().clone();
+        let Some(i) = signin::find(&st.signin, &account) else {
+            return Err(Failure::SignIn(signin::SignInRefused::NotRegistered));
+        };
+        if !st.signin.accounts[i].ways.iter().any(|w| w.key == by && w.kind == DEVICE) {
+            return Err(Failure::SignIn(signin::SignInRefused::NotSpeaker));
+        }
+        self.permits(&st, &account, &by, signin::Power::Use)?;
+        let (version, mut g, record) = match self.guests_held() {
+            Ok(h) => h.unwrap_or((0, Guests::default(), String::new())),
+            Err(r) => return Ok(*r),
+        };
+        let act = action(&p.act)?;
+        let mut things: Vec<String> = g.grants.iter().map(|x| x.thing.clone()).chain(g.invites.iter().map(|x| x.thing.clone())).collect();
+        match &act {
+            Action::Invite { thing, .. } | Action::Revoke { thing, .. } => things.push(thing.clone()),
+            _ => {}
+        }
+        let orgs = match self.guest_orgs(things.iter().map(String::as_str)) {
+            Ok(o) => o,
+            Err(need) => {
+                let mut r = Reply::error(503, "reading");
+                r.need = need;
+                return Ok(r);
+            }
+        };
+        if matches!(act, Action::Invite { .. }) && g.guests.len() + g.grants.len() >= MOST {
+            return Ok(Reply::error(429, "the guests ledger is full"));
+        }
+        let hour = now / 3600;
+        let (h, used) = self.guestbook.rate.get(&account).copied().unwrap_or((hour, 0));
+        let used = if h == hour { used } else { 0 };
+        if used >= RATE {
+            return Ok(Reply::error(429, "too many guest steps this hour: try again later"));
+        }
+        // the Worker's time, never going back
+        let step = Step { signer: account, action: act, at: now.max(g.now) };
+        rules::apply(&mut g, &Facts { st: &st, orgs: orgs.clone() }, &step).map_err(|e| Failure::Access(format!("{e:?}")))?;
+        self.guestbook.rate.insert(account, (hour, used + 1));
+        self.guests_settle(version, g, record, orgs, now, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bytes_a_step_signs_name_every_field() {
+        let a = Act::Revoke { guest: "aa".into(), thing: "game:x".into() };
+        let b = Act::Revoke { guest: "aa".into(), thing: "game:y".into() };
+        assert_ne!(step_bytes(&[1; 32], &[2; 32], &[3; 32], &a, 5), step_bytes(&[1; 32], &[2; 32], &[3; 32], &b, 5));
+        assert_ne!(step_bytes(&[1; 32], &[2; 32], &[3; 32], &a, 5), step_bytes(&[1; 32], &[2; 32], &[3; 32], &a, 6));
+        assert_ne!(step_bytes(&[1; 32], &[2; 32], &[3; 32], &a, 5), step_bytes(&[9; 32], &[2; 32], &[3; 32], &a, 5));
+        let j: Act = serde_json::from_str(r#"{"do":"leave","thing":null}"#).unwrap();
+        assert_eq!(j, Act::Leave { thing: None });
+    }
+}

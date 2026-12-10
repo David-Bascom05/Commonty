@@ -243,3 +243,14 @@ proptest! {
 fn token_seed(t: &Key) -> u8 {
     (100u8..104).find(|n| &lock(*n) == t).unwrap()
 }
+
+#[test]
+fn a_game_servers_thing_names_its_owner() {
+    let t = game_thing(&[0xab; 32], "craft");
+    assert!(valid_thing(&t));
+    assert_eq!(thing_owner(&t), Some([0xab; 32]));
+    assert_eq!(thing_owner("game:abab:craft"), None);
+    assert_eq!(thing_owner(&t.replace("game:", "site:")), None);
+    assert_eq!(thing_owner(&format!("game:{}:", "ab".repeat(32))), None);
+    assert_eq!(thing_owner(&format!("game:{}:Craft", "ab".repeat(32))), None);
+}

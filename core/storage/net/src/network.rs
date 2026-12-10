@@ -53,6 +53,19 @@ pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<
     }
 }
 
+/// How often a box reads the guests ledger itself (workers/budget's row)
+pub const GUESTS_EVERY: Duration = Duration::from_secs(21600);
+
+/// The guests ledger as the users service last signed it, as a record.
+pub fn guests(agent: &ureq::Agent, base: &str) -> Result<Vec<u8>, String> {
+    let url = format!("{}/v1/guests", base.trim_end_matches('/'));
+    let mut r = agent.get(&url).call().map_err(|e| format!("the users service: {e}"))?;
+    if r.status().as_u16() != 200 {
+        return Err(format!("the users service answered {}", r.status()));
+    }
+    r.body_mut().with_config().limit(kept::MOST as u64).read_to_vec().map_err(|e| e.to_string())
+}
+
 /// The account chains this box holds, as records.
 pub fn chains(stores: &[Arc<dyn PieceStore>], owners: &[[u8; 32]]) -> Vec<Vec<u8>> {
     let mut out = vec![];
@@ -85,6 +98,7 @@ pub fn feed_own(
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
         .into();
+    let mut guests_read = None;
     loop {
         match log_from(&agent, &users, keeper.counts().0) {
             Ok(pages) => {
@@ -93,6 +107,18 @@ pub fn feed_own(
             Err(e) => eprintln!("network: the users log, not read: {e}"),
         }
         hub.offer(chains(&stores, &crate::service::spaces(&data)));
+        // the guests ledger, signed by the names key: the keeper checks it.
+        // Every six hours, as a safety net: a step's new ledger reaches the boxes at
+        // once from the device that took it, over the feed
+        if guests_read.is_none_or(|t: std::time::Instant| t.elapsed() >= GUESTS_EVERY) {
+            match guests(&agent, &users) {
+                Ok(r) => {
+                    hub.offer(vec![r]);
+                    guests_read = Some(std::time::Instant::now());
+                }
+                Err(e) => eprintln!("network: the guests ledger, not read: {e}"),
+            }
+        }
         std::thread::sleep(every);
     }
 }

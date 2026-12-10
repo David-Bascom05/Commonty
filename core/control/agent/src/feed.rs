@@ -39,6 +39,42 @@ pub fn tell(socket: &Path, name: &str) {
 #[cfg(not(unix))]
 pub fn tell(_: &Path, _: &str) {}
 
+/// Where the storage box writes the node key the private networks route
+/// this box by (commonty_network::NODE_FILE)
+pub const NODE: &str = "/run/commonty-network/node";
+
+/// The storage box's node key, if it wrote one
+pub fn node_key(file: &Path) -> Option<String> {
+    let s = std::fs::read_to_string(file).ok()?;
+    let s = s.trim();
+    hex64(s).then(|| s.to_string())
+}
+
+/// The controller's signed placements as the feed carries them: each one
+/// record (commonty_network::kept::Rec::Placement), checked by the box's
+/// keeper whoever hands it over
+pub fn placement_records(answer: &commonty_control_worker::network::Answer) -> Vec<Vec<u8>> {
+    answer
+        .placements
+        .iter()
+        .map(|s| serde_json::json!({ "k": "placement", "placement": s.placement, "signature": s.signature }).to_string().into_bytes())
+        .collect()
+}
+
+/// Hands the storage box signed records, one a datagram; never waits
+#[cfg(unix)]
+pub fn tell_records(socket: &Path, recs: &[Vec<u8>]) {
+    if let Ok(s) = std::os::unix::net::UnixDatagram::unbound() {
+        let _ = s.set_nonblocking(true);
+        for r in recs {
+            let _ = s.send_to(r, socket);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn tell_records(_: &Path, _: &[Vec<u8>]) {}
+
 /// The owner's storage space as this box learns it: from the private jobs
 /// its owner sends it (a notice names the space its objects are in), kept
 /// beside the journal with the owner key it came under. The controller
@@ -105,6 +141,28 @@ mod tests {
         let mut buf = [0u8; 256];
         let n = listener.recv(&mut buf).unwrap();
         assert_eq!(&buf[..n], name.as_bytes());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn placements_reach_the_socket_as_records() {
+        use commonty_control_worker::network::{Answer, Signed};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sock");
+        let listener = std::os::unix::net::UnixDatagram::bind(&path).unwrap();
+        listener.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let a = Answer { placements: vec![Signed { placement: "{\"owner\":\"x\"}".into(), signature: "ab".into() }] };
+        tell_records(&path, &placement_records(&a));
+        let mut buf = [0u8; 512];
+        let n = listener.recv(&mut buf).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&buf[..n]).unwrap();
+        assert_eq!(v, serde_json::json!({ "k": "placement", "placement": "{\"owner\":\"x\"}", "signature": "ab" }));
+        let node = dir.path().join("node");
+        assert_eq!(node_key(&node), None);
+        std::fs::write(&node, format!("{}\n", "ab".repeat(32))).unwrap();
+        assert_eq!(node_key(&node), Some("ab".repeat(32)));
+        std::fs::write(&node, "AB").unwrap();
+        assert_eq!(node_key(&node), None);
     }
 
     #[test]

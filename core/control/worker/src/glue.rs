@@ -1470,6 +1470,14 @@ impl DurableObject for Controller {
                 },
             };
             self.save(&engine)?;
+            // boxes whose things moved on the private networks ask again now
+            for box_key in std::mem::take(&mut engine.net.changed) {
+                if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
+                    for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
+                        let _ = socket.send_with_str("net-v2");
+                    }
+                }
+            }
             // the box it concerns hears at once: a job for it waits, or its
             // owner changed (agents poll no more than every ten minutes)
             if let Some((box_key, what)) = hinted {

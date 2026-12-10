@@ -22,3 +22,6 @@ pub const ROWS_PER_CLOSE: u64 = 5;
 /// its records, the metadata, the manifest, the records they replaced and
 /// the snapshot
 pub const ROWS_PER_JOB_CALL: u64 = 11;
+/// A box's ask for its things' placements on the private networks (twice a
+/// day, and on a hint): signed afresh, nothing kept
+pub const ROWS_PER_NET_ASK: u64 = 0;

@@ -175,6 +175,8 @@ fn connect(
             .map_err(|_| "handshake header")?,
     );
     let mut owner_checked = super::now()?;
+    // the private networks' placements: at once, on a hint, and twice a day
+    let mut net_asked = 0_u64;
     // what the owner's devices were last told of this box, kept across
     // reconnects and restarts so a change is told once
     let state_file = path.with_file_name("owner-state.json");
@@ -204,6 +206,8 @@ fn connect(
             Ok(Message::Text(text)) if text == "job-v2" => jobs_due = true,
             // the owner changed (a claim, a pause): look at once
             Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
+            // things placed on this box moved on the private networks
+            Ok(Message::Text(text)) if text == "net-v2" => net_asked = 0,
             Ok(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
                 let want = report_every(super::now()?, slow_until);
@@ -248,6 +252,26 @@ fn connect(
                     }
                 }
                 Err(e) => eprintln!("owner refresh: {e}"),
+            }
+        }
+        // where this box's things run on the private networks, signed by
+        // the controller, handed to the storage box's feed (its keeper
+        // checks each): only on a box whose storage routes the networks
+        if super::now()? >= net_asked.saturating_add(commonty_control_worker::network::ASK_EVERY) {
+            net_asked = super::now()?;
+            use commonty_control_agent::feed;
+            if let Some(carrier) = feed::node_key(Path::new(feed::NODE)) {
+                let ask = serde_json::json!({ "carrier": carrier }).to_string();
+                match super::enrollment::call(config, "net-placements", ask, key)
+                    .and_then(|a| serde_json::from_str::<commonty_control_worker::network::Answer>(&a).map_err(|e| e.to_string()))
+                {
+                    Ok(a) => feed::tell_records(Path::new(feed::SOCKET), &feed::placement_records(&a)),
+                    // asked again within the hour
+                    Err(e) => {
+                        eprintln!("network placements: {e}");
+                        net_asked = net_asked.saturating_sub(commonty_control_worker::network::ASK_EVERY - 3600);
+                    }
+                }
             }
         }
         // jobs the owner sent this box, public ones placed on it, and those

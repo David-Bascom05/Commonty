@@ -8,7 +8,12 @@ feed, from a device, another box or the box's own programs, and the feed is
 only transport. Each record names its kind, its subject and how new it is;
 a node keeps one per kind and subject. It takes a record only when the
 record checks (signed by the kind's own signer, its chain whole) and is newer
-than the one held; anything else is refused and changes nothing.
+than the one held; anything else is refused and changes nothing. How new a
+record is: the log's and an access record's length, a chain's generation,
+the guests ledger's and an invite list's version, and a placement's
+controller count with how long it lasts after it (the same count said again
+lasting longer is newer; a higher count is newer whatever it lasts), each
+read as one number here.
 
 Proved here: a forged record changes nothing; a stale one changes nothing;
 whatever arrives, in whatever order and from whoever sends it, everything a
@@ -25,6 +30,7 @@ inductive Kind where
   | chain
   | access
   | guests
+  | invites
   | placement
   deriving DecidableEq
 

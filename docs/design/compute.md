@@ -558,6 +558,17 @@ stable, and changes are noted here.
   routes `~internal` to the DNS servers. A node the records do not place on
   this box is refused; one NIC per network the thing is on (a game server
   is on its owner's network and its players').
+- `commonty_control_worker::network::Places` (the engine's `net`), where
+  the controller's placer says where a hosted thing runs on the private
+  networks: `place(owner, name, kind, box_key, now)` (kind `computer`,
+  `site`, `database` or `game-server`; `box_key` the box's key at the
+  controller) when it starts or moves, `remove(owner, name, now)` when it
+  stops for good. The box hears at once (`net-v2`).
+- The users Worker's `/v1/guests` (`commonty_accounts_worker::guestbook`;
+  the client's `Users::guest_step` and `guests_ledger`): guest invites to a
+  game server, by `game_thing(owner, name)`.
+- `commonty_network::kept::sign_invites(device, &Invites)`: a game server's
+  invite list, offered on the feed by the owner's device.
 - `commonty_compute_box::computer::Computer`: the saved settings
   (`check`, `resize`, `needs`); `qemu::Installed` (`make_root`,
   `make_home`, `grow`, `launch(computer, dirs, vsock_cid)`, `memory_max`) and `qemu::Dirs`, and
@@ -584,11 +595,47 @@ Private network, built 2026-12-09 on branch `private-network`
   Settings: `control_key` (fleet.json `controlKey`), `network_attach`
   (default `/run/commonty-network/attach.sock`), `network_attach_group`
   (the compute service's group, `commonty.storage.networkAttachGroup`).
-- Not yet: the controller signing `book::Placement` (with `seq`, and a
-  tombstone `gone` when a thing stops or moves) for every hosted thing and
-  saying them again daily, and the control agent passing them to the local
-  socket; the users Worker signing the guests ledger (`kept::sign_guests`,
-  a `version` that only goes up); game servers' invite lists.
+- Signers, built 2026-12-10 (branch `privnet-signers`):
+  - The controller (`core/control/worker`, network.rs) keeps each hosted
+    thing's box and a count (`seq`, never below a thousand a second of the
+    clock, so a lost update never gives one out twice); a move or a removal
+    takes the next count, a removal is a tombstone said for two days. A box
+    asks `net-placements` (twice a day, and at once on the `net-v2` hint
+    sent when its things change), naming its storage node key
+    (`commonty_network::NODE_FILE`, written by the storage box), and is
+    answered its own things' placements and every tombstone, signed afresh
+    to last 36 hours; nothing is written per ask (cost.rs
+    `ROWS_PER_NET_ASK = 0`, measured in `controller_rows_written_a_day`). A
+    box that names another's node key only misroutes the things placed on
+    itself. Things on a box out of placement become tombstones.
+  - The keeper takes the same count said again when it lasts longer (a
+    renewal), and devices are sent the tombstones of their own accounts'
+    and organisations' things, so a removal reaches them at once.
+  - The control agent hands the answer to the feed socket, one record a
+    datagram (`core/control/agent`, feed.rs).
+  - The users Worker orders guests' steps (`/v1/guests`, guestbook.rs:
+    invite, accept, revoke, cancel, leave, each signed by a device of the
+    account over `step_bytes`) with commonty-accounts-guests' rules and
+    signs the ledger whole with the names key after each change (`version`
+    only up), tidied when read. Boxes read it every six hours as a safety
+    net; a step's answer is the new signed ledger, which the device offers
+    its box over the feed, so a revoke reaches the networks at once. A
+    grant counts on a server's network only where its inviter is a member
+    who may invite there by the node's own records (the owner, a manager
+    the invite list names, or the owning organisation's Manage rung).
+  - A game server's thing names its owner (`game:<owner hex>:<name>`,
+    commonty-accounts-guests' `game_thing`); a placement whose thing is
+    another's is nothing.
+  - A game server's invite list (`kept::Invites`: managers and invited
+    members, a version) is signed by a device of its owner, or of an
+    account with Manage over the owning organisation, checked against the
+    chains and access records the node holds; it travels as a record
+    (`Rec::Invites`) from the owner's device over the feed. It is taken only
+    for a server the controller has placed now (else it waits, `Early`),
+    each owner's servers hold at most 64 lists, so one member's flood keeps
+    nobody else's out, and a list goes with its server's placement.
+  - Limits: one record is at most 48 KiB, so the guests ledger signed whole
+    holds about 150 grants before it needs pages.
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.

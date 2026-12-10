@@ -18,6 +18,7 @@ commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-guests = { path = "../../accounts/guests" }
 commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-worker = { path = "../../accounts/worker" }
+commonty-control-worker = { path = "../../control/worker", features = ["library"] }
 commonty-feed = { path = "../../feed" }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 ed25519-dalek = "2"

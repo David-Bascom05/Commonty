@@ -90,6 +90,11 @@ export function rates() {
     controllerAlarm: constant('core/control/worker/src/glue.rs', /async fn arm\(&self\) -> Result<\(\)> \{\s*self\.arm_in\((\d+)\)/, 'the controller alarm'),
     agentTick: constant('core/control/agent/src/v2runtime.rs', /const REPORT_SECONDS: u64 = (\d+);/, 'the agent read timeout'),
     ownerRefresh: constant('core/control/agent/src/v2runtime.rs', /owner_checked\.saturating_add\((\d+)\)/, 'the owner refresh'),
+    // the private networks: each box asks the controller for its things'
+    // placements (twice a day, a hint aside) and reads the guests ledger
+    // itself every six hours (a step's new ledger reaches the boxes over the feed)
+    netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
+    guestsRead: constant('core/storage/net/src/network.rs', /pub const GUESTS_EVERY: Duration = Duration::from_secs\((\d+)\);/, 'the guests ledger read'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
     usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),
@@ -120,6 +125,7 @@ export function rates() {
     rowsClient: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_CLIENT: u64 = (\d+);/, 'the controller\'s rows a client request'),
     rowsRenewal: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_RENEWAL: u64 = (\d+);/, 'the controller\'s rows a names log renewal'),
     rowsClose: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_CLOSE: u64 = (\d+);/, 'the controller\'s rows a socket closing'),
+    rowsNet: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_NET_ASK: u64 = (\d+);/, 'the controller\'s rows a network placements ask'),
     rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
     accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
   };
@@ -158,6 +164,9 @@ export function sources(m, b, unit, r, use = USE) {
     ['controller: names log window renewed', `${r.accountsWindow} s`, { ...zero, writes: r.rowsRenewal * DAY / r.accountsWindow }],
     ['controller: box reconnects', '1 h', { ...zero, workers: b * 24, objects: b * 24, writes: (r.rowsReport + r.rowsClose + 1) * b * 24 }],
     ['controller: box job-take', `${r.agentTick} s`, { ...zero, workers: b * DAY / r.agentTick, objects: b * DAY / r.agentTick, reads: b * (b + 30) * DAY / r.agentTick, writes: (r.rowsClient + 1) * b * DAY / r.agentTick / 2 }],
+    // a challenge and the ask, signed afresh: nothing written (cost.rs)
+    ['controller: box network placements', `${r.netAsk} s`, { ...zero, workers: 2 * b * DAY / r.netAsk, objects: 2 * b * DAY / r.netAsk, writes: r.rowsNet * b * DAY / r.netAsk }],
+    ['users: guests ledger read by boxes', `${r.guestsRead} s`, { ...zero, workers: b * DAY / r.guestsRead, objects: b * DAY / r.guestsRead }],
     ['controller: box owner refresh', `${r.ownerRefresh} s`, { ...zero, workers: b * DAY / r.ownerRefresh, objects: b * DAY / r.ownerRefresh, writes: (r.rowsClient + 1) * b * DAY / r.ownerRefresh / 2 }],
     // the members
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],

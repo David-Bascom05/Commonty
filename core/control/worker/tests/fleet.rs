@@ -947,3 +947,59 @@ fn a_member_hears_which_boxes_serve_public_git() {
     // a key that is no member's device: refused
     assert!(ask(&mut engine, &signer, &key(77), "git-placement", "null".into(), Some((&st, count)), &w.fleet).is_err());
 }
+
+// A box asks for its things' placements on the private networks: signed by
+// the controller's key afresh, its own things and every tombstone; a box out
+// of placement, or a key that is no box, is refused (network.rs).
+#[test]
+fn a_box_is_told_where_its_things_run_on_the_networks() {
+    use commonty_control_worker::network::{Answer, Placement, LIFE};
+    use commonty_control_worker::protocol::ResourceRequest;
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    use ed25519_dalek::Verifier;
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    for (id, life) in [(1u64, Life::Active), (2, Life::Active), (3, Life::Revoked)] {
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: life, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
+        });
+    }
+    let alice = hex::encode([1u8; 32]);
+    engine.net.place(&alice, "db.blog", "database", &hexkey(61), now()).unwrap();
+    engine.net.place(&alice, "craft", "game-server", &hexkey(62), now()).unwrap();
+    engine.net.place(&alice, "old", "computer", &hexkey(62), now()).unwrap();
+    engine.net.remove(&alice, "old", now());
+    let carrier = hex::encode([50u8; 32]);
+    let asked = |engine: &mut Engine, by: u8, carrier: &str| {
+        ask(engine, &signer, &key(by), "net-placements", json!({ "carrier": carrier }).to_string(), None, &w.fleet)
+    };
+    let a: Answer = serde_json::from_str(&asked(&mut engine, 61, &carrier).unwrap()).unwrap();
+    let vk = signer.verifying_key();
+    let got: Vec<Placement> = a
+        .placements
+        .iter()
+        .map(|s| {
+            let mut m = b"commonty network placement v1\0".to_vec();
+            m.extend_from_slice(s.placement.as_bytes());
+            let sig = ed25519_dalek::Signature::from_slice(&hex::decode(&s.signature).unwrap()).unwrap();
+            vk.verify(&m, &sig).expect("the controller's signature");
+            serde_json::from_str(&s.placement).unwrap()
+        })
+        .collect();
+    assert_eq!(got.len(), 2, "its own thing and the tombstone: {got:?}");
+    let db = got.iter().find(|p| p.name == "db.blog").unwrap();
+    assert!(db.carrier == carrier && !db.gone && db.until <= now() + LIFE && db.seq > 0);
+    assert!(got.iter().any(|p| p.name == "old" && p.gone));
+    // the other box is told its game server, under a thing naming its owner
+    let b: Answer = serde_json::from_str(&asked(&mut engine, 62, &carrier).unwrap()).unwrap();
+    assert!(b.placements.iter().any(|s| s.placement.contains(&format!("game:{alice}:craft"))));
+    // a box out of placement and a key that is no box: refused
+    assert!(asked(&mut engine, 63, &carrier).is_err());
+    assert!(asked(&mut engine, 77, &carrier).is_err());
+    assert!(asked(&mut engine, 61, "not a key").is_err());
+}

@@ -22,12 +22,13 @@ use commonty_accounts::transport::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};
-use commonty_accounts_guests::{Grant, Guest, Guests};
 use commonty_accounts_worker::service::Service as Worker;
 use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
 use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub};
-use commonty_network::book::{self, Placement};
-use commonty_network::kept::{self, Keeper, Ledger, Rec, Signers};
+use commonty_accounts_worker::guestbook::Act as GuestAct;
+use commonty_control_worker::engine::{Config as EngineConfig, Engine};
+use commonty_network::book;
+use commonty_network::kept::{self, Keeper, Rec, Signers};
 use commonty_network::records::Key;
 use commonty_network::rules::{Entry as NetEntry, Network, Role};
 use commonty_network::{NetTrust, Router};
@@ -123,19 +124,64 @@ fn names_act(u: &Users, signer: Key, action: Action) -> Act {
     Act::Names(Entry { signer, seq: Users::next_names_seq(&st, &signer), action, at: 0 })
 }
 
-fn place(owner: &Key, name: &str, kind: &str, seed: &str, thing: &str) -> Vec<u8> {
-    let t = now();
-    let p = Placement {
-        owner: hex::encode(owner),
-        name: name.into(),
-        kind: kind.into(),
-        carrier: hex::encode(public(&seed_key(seed))),
-        thing: thing.into(),
-        until: t + 24 * 3600,
-        seq: t,
-        gone: false,
-    };
-    Rec::Placement(book::sign(&SigningKey::from_bytes(&CONTROLLER), &p)).encode()
+// The controller as it runs (core/control/worker's engine): each box's
+// agent asks it for its things' placements (`net-placements`, signed with
+// the box's control key, naming its storage node key) and hands what it
+// signs to the box's feed socket.
+struct Controller {
+    engine: Engine,
+    config: EngineConfig,
+}
+
+// a box's control key at the controller (its agent's), not its node key
+fn control_key(seed: &str) -> SigningKey {
+    SigningKey::from_bytes(&[seed.parse::<u8>().unwrap() + 80; 32])
+}
+
+impl Controller {
+    fn new() -> Controller {
+        use commonty_control_worker::protocol::ResourceRequest;
+        use commonty_control_worker::scheduler::{Lifecycle, Node};
+        let t = now();
+        let mut engine = Engine::new(1, t).unwrap();
+        let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+        for (i, seed) in BOXES.iter().enumerate() {
+            let id = i as u64 + 1;
+            engine.state.nodes.insert(id, Node {
+                id, epoch: 1, key: hex::encode(public(&control_key(seed))), name: format!("box{seed}"), endpoint: None, origins: Default::default(),
+                home: format!("home{seed}"), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+                installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Lifecycle::Active, sequence: 0, seen: t,
+                admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
+            });
+        }
+        let config = EngineConfig { fleet: hex::encode(public(&SigningKey::from_bytes(&FLEET))), controller: hex::encode(public(&SigningKey::from_bytes(&CONTROLLER))), epoch: 1 };
+        Controller { engine, config }
+    }
+
+    fn place(&mut self, owner: &Key, name: &str, kind: &str, seed: &str) {
+        self.engine.net.place(&hex::encode(owner), name, kind, &hex::encode(public(&control_key(seed))), now()).unwrap();
+    }
+
+    // what the box's agent is answered, as records for its feed socket
+    fn ask(&mut self, seed: &str) -> Vec<Vec<u8>> {
+        use commonty_control_worker::authority::{Challenge, ClientRequest};
+        let by = control_key(seed);
+        let signer = SigningKey::from_bytes(&CONTROLLER);
+        let mut nonce = [0u8; 32];
+        nonce[..8].copy_from_slice(&now().to_be_bytes());
+        nonce[8] = seed.parse().unwrap();
+        let req = |op: &str, nonce: String, payload: String, fleet: &str| {
+            let mut r = ClientRequest { subject: hex::encode(public(&by)), nonce, expires: now() + 30, operation: op.into(), payload, signature: String::new() };
+            r.signature = hex::encode(by.sign(&r.bytes(fleet).unwrap()).to_bytes());
+            r
+        };
+        let r = req("challenge", hex::encode(nonce), "null".into(), &self.config.fleet);
+        let c: Challenge = serde_json::from_str(&self.engine.client(&self.config, &r, None, "home", now(), &signer).unwrap().payload).unwrap();
+        let ask = json!({ "carrier": hex::encode(public(&seed_key(seed))) }).to_string();
+        let r = req("net-placements", c.nonce, ask, &self.config.fleet);
+        let a: commonty_control_worker::network::Answer = serde_json::from_str(&self.engine.client(&self.config, &r, None, "home", now(), &signer).unwrap().payload).unwrap();
+        a.placements.into_iter().map(|s| Rec::Placement(book::Signed { placement: s.placement, signature: s.signature }).encode()).collect()
+    }
 }
 
 // The records' sources: the users Worker's logic, members' devices, the
@@ -170,23 +216,27 @@ fn run_issue(a: &[String]) {
     let (_, next) = u.access_state(&record, &a, &dev("21")).unwrap();
     u.access_change(&record, next, &a, &dev("21"), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
     let access = u.access_read(&record, &a, &dev("21")).unwrap().changes;
-    // gus may join alice's game server
-    let ledger = Guests {
-        guests: vec![Guest { key: public(&gus), name: "gus".into(), joined: 0 }],
-        grants: vec![Grant { guest: public(&gus), thing: "game/craft".into(), by: a, at: 0 }],
-        invites: vec![],
-        now: 0,
-    };
+    // gus may join alice's game server: her invite link, which he takes;
+    // the users Worker orders both and signs the ledger with the names key
+    let craft = commonty_accounts_guests::game_thing(&a, "craft");
+    let secret = [44u8; 32];
+    let token = commonty_accounts_guests::link_key(&secret).verifying_key().to_bytes();
+    u.guest_step(&a, &dev("21"), &GuestAct::Invite { thing: craft, token: hex::encode(token) }).unwrap();
+    let proof = commonty_accounts_guests::prove(&secret, &public(&gus));
+    let ledger = u.guest_step(&public(&gus), &dev("23"), &GuestAct::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
+    u.state().unwrap();
     let mut recs = kept::log_pages(&u.records());
     recs.extend(ps.iter().map(|p| kept::chain_record(&p.chain(1))));
     recs.extend(kept::access_pages(&record, &access));
-    recs.push(kept::sign_guests(&SigningKey::from_bytes(&NAMES), &Ledger::of(1, &ledger)).encode());
-    recs.extend([
-        place(&a, "db.blog", "database", "1", ""),
-        place(&a, "replica.blog", "database", "2", ""),
-        place(&a, "craft", "game-server", "2", "game/craft"),
-        place(&acme, "ci", "computer", "1", ""),
-    ]);
+    recs.push(ledger.to_string().into_bytes());
+    // the controller places alice's and acme's things; each box's agent asks
+    let mut ctl = Controller::new();
+    ctl.place(&a, "db.blog", "database", "1");
+    ctl.place(&a, "replica.blog", "database", "2");
+    ctl.place(&a, "craft", "game-server", "2");
+    ctl.place(&acme, "ci", "computer", "1");
+    recs.extend(ctl.ask("1"));
+    recs.extend(ctl.ask("2"));
     let tell = |recs: &[Vec<u8>]| {
         // as the control agent and devices do: each record a datagram
         commonty_feed::local::tell_records(sock, recs);
@@ -203,7 +253,7 @@ fn run_issue(a: &[String]) {
     // told again every few seconds until the box has it (a socket not yet
     // bound drops what is sent)
     let mut said = recs.clone();
-    let (mut revoked, mut removed) = (false, false);
+    let (mut revoked, mut removed, mut unplaced) = (false, false, false);
     println!("issued {}", recs.len());
     loop {
         tell(&said);
@@ -221,6 +271,14 @@ fn run_issue(a: &[String]) {
             said.push(Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode());
             removed = true;
             println!("removed bob");
+        }
+        // the controller takes alice's database off: its tombstone, as box1's
+        // agent is told on the controller's hint
+        if !unplaced && dir.join("unplace").exists() {
+            ctl.engine.net.remove(&hex::encode(a), "db.blog", now());
+            said.extend(ctl.ask("1"));
+            unplaced = true;
+            println!("unplaced db.blog");
         }
         std::thread::sleep(Duration::from_secs(2));
     }

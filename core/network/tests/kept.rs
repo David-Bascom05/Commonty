@@ -210,9 +210,9 @@ fn a_forged_record_is_refused_and_changes_nothing() {
         }),
         ("a guests ledger the names key did not sign", kept::sign_guests(&key(78), &Ledger::of(9, &Guests::default())).encode()),
         ("a guests ledger changed after signing", {
-            let g = Guests { grants: vec![Grant { guest: [7; 32], thing: "game/x".into(), by: w.alice.id(), at: 1 }], ..Guests::default() };
+            let g = Guests { grants: vec![Grant { guest: [7; 32], thing: "game:x".into(), by: w.alice.id(), at: 1 }], ..Guests::default() };
             let Rec::Guests { body, sig } = kept::sign_guests(&key(NAMES), &Ledger::of(9, &g)) else { unreachable!() };
-            Rec::Guests { body: body.replace("game/x", "game/y"), sig }.encode()
+            Rec::Guests { body: body.replace("game:x", "game:y"), sig }.encode()
         }),
         ("a chain at another root", {
             let thief = Keys::from_master([66; 32]);
@@ -335,6 +335,240 @@ fn a_device_is_sent_only_what_makes_its_own_networks() {
     // a key no chain lists gets nothing
     let stranger = k.for_device(&[9; 32], now());
     assert!(stranger.is_empty());
+}
+
+#[test]
+fn a_placement_said_again_lasts_longer_and_a_tombstone_reaches_the_owners_devices() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let t = now();
+    let first = place_seq(&key(CONTROLLER), &w.alice.id(), "web", 52, t + 3600, 5_000, false);
+    assert!(k.take(std::slice::from_ref(&first), t).1.is_empty());
+    // the same decision said again, lasting longer: taken
+    let again = place_seq(&key(CONTROLLER), &w.alice.id(), "web", 52, t + 7200, 5_000, false);
+    assert!(k.take(&[again], t).1.is_empty());
+    // said again lasting no longer: stale
+    assert_eq!(k.take(&[first], t).1, vec![Refused::Stale]);
+    // removed: a tombstone with a higher count, and alice's devices hear it
+    let gone = place_seq(&key(CONTROLLER), &w.alice.id(), "web", 52, t + 7200, 5_001, true);
+    assert!(k.take(&[gone], t).1.is_empty());
+    assert!(!k.networks(t).iter().any(|n| n.carries(&nk(&key(52)))));
+    let told = |d: &SigningKey| {
+        k.for_device(&public(d), t).iter().filter_map(|b| Rec::decode(b)).any(|r| match r {
+            Rec::Placement(s) => serde_json::from_str::<Placement>(&s.placement).unwrap().gone,
+            _ => false,
+        })
+    };
+    assert!(told(w.alice.device()), "the owner's device hears of the tombstone");
+    assert!(!told(w.bob.device()), "bob's does not: it was alice's own");
+    // a device that held the placement drops it at once
+    let d = w.keeper();
+    d.take(&w.all(), t);
+    d.take(&[place_seq(&key(CONTROLLER), &w.alice.id(), "web", 52, t + 3600, 5_000, false)], t);
+    assert!(d.networks(t).iter().any(|n| n.carries(&nk(&key(52)))));
+    d.take(&k.for_device(&public(w.alice.device()), t), t);
+    assert!(!d.networks(t).iter().any(|n| n.carries(&nk(&key(52)))));
+}
+
+// The controller's own code signs them (core/control/worker, network.rs):
+// the keeper takes what it says, a move and a removal included.
+#[test]
+fn the_controllers_placements_are_taken_as_it_signs_them() {
+    use commonty_control_worker::network::{Answer, Places};
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let mut places = Places::default();
+    let (alice, b1, b2) = (hex::encode(w.alice.id()), hex::encode(public(&key(61))), hex::encode(public(&key(62))));
+    let told = |places: &Places, box_key: &str, carrier: u8| -> Vec<Vec<u8>> {
+        let a: Answer = places.answer(box_key, &hex::encode(public(&key(carrier))), now(), &key(CONTROLLER)).unwrap();
+        a.placements.into_iter().map(|s| Rec::Placement(book::Signed { placement: s.placement, signature: s.signature }).encode()).collect()
+    };
+    places.place(&alice, "web", "site", &b1, now()).unwrap();
+    places.place(&alice, "craft", "game-server", &b1, now()).unwrap();
+    let (_, refused) = k.take(&told(&places, &b1, 52), now());
+    assert!(refused.is_empty(), "{refused:?}");
+    let carriers = |k: &Keeper| k.networks(now()).iter().find(|n| n.label == "alice" && n.kind == Kind::Member).unwrap().nodes.iter().filter(|x| x.hosted).map(|x| (x.name.clone(), x.carrier)).collect::<Vec<_>>();
+    assert!(carriers(&k).contains(&("web".into(), nk(&key(52)))));
+    assert!(k.networks(now()).iter().any(|n| n.kind == Kind::Game), "a game server under its owner's thing");
+    // said again half a day on: the same count, lasting longer, taken
+    assert!(k.take(&told(&places, &b1, 52), now() + 1).1.iter().all(|r| *r == Refused::Stale));
+    // moved to another box, then removed
+    places.place(&alice, "web", "site", &b2, now()).unwrap();
+    assert!(k.take(&told(&places, &b2, 53), now()).1.is_empty());
+    assert!(carriers(&k).contains(&("web".into(), nk(&key(53)))) && !carriers(&k).contains(&("web".into(), nk(&key(52)))));
+    places.remove(&alice, "web", now());
+    assert!(k.take(&told(&places, &b2, 53), now()).1.is_empty());
+    assert!(!carriers(&k).iter().any(|(n, _)| n == "web"));
+    // the box it left says its old placement again: stale
+    let mut old = Places { things: places.things.clone(), ..Default::default() };
+    old.things.get_mut(&format!("{alice}/web")).unwrap().gone_until = 0;
+    old.things.get_mut(&format!("{alice}/web")).unwrap().box_key = b2.clone();
+    old.things.get_mut(&format!("{alice}/web")).unwrap().seq -= 2;
+    let again = told(&old, &b2, 53);
+    assert!(k.take(&again, now()).1.contains(&Refused::Stale));
+    assert!(!carriers(&k).iter().any(|(n, _)| n == "web"));
+}
+
+// The users Worker's own logic orders guests' steps and signs the ledger
+// (core/accounts/worker, guestbook.rs): an invite link to alice's server,
+// gus taking it, alice revoking it. A node takes each ledger it signs, and
+// gus is on the server's network exactly while his grant stands.
+#[test]
+fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
+    use commonty_accounts_worker::guestbook::Act as G;
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let gus = Person::new(3, &[("pc", 23)]);
+    let st = w.u.state().unwrap();
+    let a = commonty_accounts_core::log::account_of(&st.names.accounts, &w.alice.id()).map(|i| st.names.accounts[i].key).unwrap();
+    let act = Act::Names(Entry { signer: a, seq: Users::next_names_seq(&st, &a), action: Action::InviteGuest(gus.id()), at: 0 });
+    w.u.submit(vec![w.u.signed(&act, w.alice.device())], json!({})).unwrap();
+    w.u.sign_up(&gus.account, "gus", gus.keys.signer(), gus.device(), None).unwrap();
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    let secret = [44u8; 32];
+    let token = commonty_accounts_guests::link_key(&secret).verifying_key().to_bytes();
+    w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Invite { thing: craft.clone(), token: hex::encode(token) }).unwrap();
+    // a server of bob's is not alice's to invite to
+    let bobs = commonty_accounts_guests::game_thing(&w.bob.id(), "other");
+    assert!(w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Invite { thing: bobs, token: hex::encode([45u8; 32]) }).is_err());
+    let proof = commonty_accounts_guests::prove(&secret, &gus.id());
+    let ledger = w.u.guest_step(&gus.id(), gus.device(), &G::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
+    let rec = ledger.to_string().into_bytes();
+    // the newer log (gus's account) and his chain, then the ledger
+    w.u.state().unwrap();
+    let mut recs = kept::log_pages(&w.u.records());
+    recs.push(kept::chain_record(&gus.chain));
+    recs.push(game_place(&w, &w.alice.id(), "craft", BOX2));
+    recs.push(rec.clone());
+    for r in &recs {
+        let (_, refused) = k.take(std::slice::from_ref(r), now());
+        assert!(refused.iter().all(|r| *r == Refused::Stale), "{refused:?} {}", String::from_utf8_lossy(&r[..80.min(r.len())]));
+    }
+    let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
+    assert!(game(&k).carries(&nk(gus.device())), "gus reaches alice's server");
+    // what the Worker serves is the same ledger, unchanged
+    assert_eq!(w.u.guests_ledger().unwrap(), ledger);
+    assert_eq!(k.take(&[rec], now()).1, vec![Refused::Stale]);
+    // revoked: the next version, and gus is off at once
+    let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft }).unwrap();
+    assert!(k.take(&[after.to_string().into_bytes()], now()).1.is_empty());
+    assert!(!game(&k).carries(&nk(gus.device())));
+}
+
+// One member signing list after list fills only their own servers' room:
+// lists for servers never placed wait, past the cap an owner's are refused,
+// and another member's list for a placed server is still taken. A list goes
+// with its server's placement.
+#[test]
+fn one_members_flood_of_invite_lists_keeps_no_one_elses_out() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let list = |thing: String, v: u64| kept::Invites { thing, version: v, managers: vec![], invited: vec![] };
+    // alice floods lists for servers that were never placed
+    let flood: Vec<Vec<u8>> = (0..500)
+        .map(|i| kept::sign_invites(w.alice.device(), &list(commonty_accounts_guests::game_thing(&w.alice.id(), &format!("s{i}")), 1)).encode())
+        .collect();
+    let (kept, refused) = k.take(&flood, now());
+    assert!(kept.is_empty() && refused.iter().all(|r| *r == Refused::Early));
+    // and for as many placed servers as her room holds, and one more
+    let n = kept::MOST_LISTS_PER_OWNER + 1;
+    let places: Vec<Vec<u8>> = (0..n).map(|i| game_place(&w, &w.alice.id(), &format!("p{i}"), BOX1)).collect();
+    assert!(k.take(&places, now()).1.is_empty());
+    let lists: Vec<Vec<u8>> = (0..n)
+        .map(|i| kept::sign_invites(w.alice.device(), &list(commonty_accounts_guests::game_thing(&w.alice.id(), &format!("p{i}")), 1)).encode())
+        .collect();
+    let (kept, refused) = k.take(&lists, now());
+    assert_eq!(kept.len(), kept::MOST_LISTS_PER_OWNER);
+    assert_eq!(refused, vec![Refused::Stale]);
+    // bob's server is still his to invite to
+    let bobs = commonty_accounts_guests::game_thing(&w.bob.id(), "arena");
+    assert!(k.take(&[game_place(&w, &w.bob.id(), "arena", BOX2)], now()).1.is_empty());
+    assert!(k.take(&[kept::sign_invites(w.bob.device(), &list(bobs.clone(), 1)).encode()], now()).1.is_empty());
+    assert_eq!(k.invite_lists(), kept::MOST_LISTS_PER_OWNER + 1);
+    // bob's server taken off: its list goes with it
+    let t = now();
+    let gone = Placement {
+        owner: hex::encode(w.bob.id()),
+        name: "arena".into(),
+        kind: "game-server".into(),
+        carrier: hex::encode(public(&key(BOX2))),
+        thing: bobs,
+        until: t + 3600,
+        seq: t + 1,
+        gone: true,
+    };
+    assert!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &gone)).encode()], t).1.is_empty());
+    assert_eq!(k.invite_lists(), kept::MOST_LISTS_PER_OWNER);
+}
+
+fn game_place(w: &World, owner: &Key, name: &str, on: u8) -> Vec<u8> {
+    let t = now();
+    let p = Placement {
+        owner: hex::encode(owner),
+        name: name.into(),
+        kind: "game-server".into(),
+        carrier: hex::encode(public(&key(on))),
+        thing: commonty_accounts_guests::game_thing(owner, name),
+        until: t + 3600,
+        seq: t,
+        gone: false,
+    };
+    let _ = w;
+    Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()
+}
+
+#[test]
+fn an_invite_list_is_its_owners_word() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    assert!(k.take(&[game_place(&w, &w.alice.id(), "craft", BOX2)], now()).1.is_empty());
+    // a server's thing must name its owner: one placed under another name is nothing
+    let mut p: Placement = match Rec::decode(&game_place(&w, &w.alice.id(), "mine", BOX2)) {
+        Some(Rec::Placement(s)) => serde_json::from_str(&s.placement).unwrap(),
+        _ => unreachable!(),
+    };
+    p.thing = commonty_accounts_guests::game_thing(&w.bob.id(), "mine");
+    assert!(k.take(&[Rec::Placement(book::sign(&key(CONTROLLER), &p)).encode()], now()).1.is_empty());
+    assert_eq!(k.networks(now()).iter().filter(|n| n.kind == Kind::Game).count(), 1, "a server under another's name is nothing");
+    let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
+    assert!(!game(&k).carries(&nk(w.bob.device())));
+    let list = |v: u64, invited: Vec<Key>| kept::Invites {
+        thing: craft.clone(),
+        version: v,
+        managers: vec![],
+        invited: invited.iter().map(hex::encode).collect(),
+    };
+    // bob's device cannot invite himself to alice's server
+    let by_bob = kept::sign_invites(w.bob.device(), &list(1, vec![w.bob.id()])).encode();
+    assert_eq!(k.take(&[by_bob], now()).1, vec![Refused::Forged]);
+    // nor can a list alice signed be changed on the way
+    let Rec::Invites { body, by, sig } = kept::sign_invites(w.alice.device(), &list(1, vec![])) else { unreachable!() };
+    let changed = Rec::Invites { body: body.replace("\"invited\":[]", &format!("\"invited\":[\"{}\"]", hex::encode(w.bob.id()))), by, sig };
+    assert_eq!(k.take(&[changed.encode()], now()).1, vec![Refused::Forged]);
+    // alice's own device: taken, and bob joins her server
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &list(2, vec![w.bob.id()])).encode()], now()).1.is_empty());
+    assert!(game(&k).carries(&nk(w.bob.device())));
+    assert_eq!(k.take(&[kept::sign_invites(w.alice.device(), &list(2, vec![])).encode()], now()).1, vec![Refused::Stale]);
+    // bob's device is sent the list of the server it is on
+    assert!(k.for_device(&public(w.bob.device()), now()).iter().any(|b| matches!(Rec::decode(b), Some(Rec::Invites { .. }))));
+    // taken off: the next version
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &list(3, vec![])).encode()], now()).1.is_empty());
+    assert!(!game(&k).carries(&nk(w.bob.device())));
+    // acme's server: alice owns acme (Manage), bob is only a member there
+    let acme_craft = commonty_accounts_guests::game_thing(&w.acme, "arena");
+    let acme_list = |v: u64| kept::Invites { thing: acme_craft.clone(), version: v, managers: vec![], invited: vec![] };
+    // not placed yet: the list waits for its server
+    assert_eq!(k.take(&[kept::sign_invites(w.alice.device(), &acme_list(1)).encode()], now()).1, vec![Refused::Early]);
+    assert!(k.take(&[game_place(&w, &w.acme, "arena", BOX1)], now()).1.is_empty());
+    assert_eq!(k.take(&[kept::sign_invites(w.bob.device(), &acme_list(1)).encode()], now()).1, vec![Refused::Forged]);
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &acme_list(1)).encode()], now()).1.is_empty());
+    assert_eq!(k.invite_lists(), 2);
 }
 
 #[test]
