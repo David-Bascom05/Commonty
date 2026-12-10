@@ -86,6 +86,7 @@ def main():
     a.add_argument("--min-size", type=int, default=1 << 20)
     a.add_argument("--drop", help="a file of URL patterns never kept: the OS's own traffic (its device tickets, telemetry)")
     a.add_argument("--immutable", help="a file of more URL patterns that always give the same bytes (another OS's sources)")
+    a.add_argument("--name", default="ubuntu-full", help="the image's name: <name>-bundle.tar.zst")
     o = a.parse_args()
     patterns = lambda f: [re.compile(l.strip()) for l in open(f) if l.strip() and not l.startswith("#")]
     drop = patterns(o.drop) if o.drop else []
@@ -159,7 +160,7 @@ def main():
         f.write("\n]\n}\n")
     # the bundle, packed the same way every time
     subprocess.run(["sh", "-c", 'tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$1" -cf - . '
-                    '| zstd -q -19 -T0 > "$2"', "-", bundle, os.path.join(o.out, "ubuntu-full-bundle.tar.zst")], check=True)
+                    '| zstd -q -19 -T0 > "$2"', "-", bundle, os.path.join(o.out, f"{o.name}-bundle.tar.zst")], check=True)
     total = sum(v[0] for v in fetch.values())
     print(f"{len(fetch)} fetched ({total >> 20} MiB); bundle in {bundle}")
 

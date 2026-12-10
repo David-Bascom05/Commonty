@@ -9,7 +9,8 @@
 { pkgs, lib }:
 let
   source = lib.importJSON ./source.json;
-  # the recording's lock (ubuntu-full/lock.py --drop ./background.txt)
+  # the recording's lock (ubuntu-full/lock.py --name windows-full
+  # --drop ./background.txt --immutable ./immutable.txt)
   lock = if builtins.pathExists ./lock.json then lib.importJSON ./lock.json else null;
   ubuntu = ../ubuntu-full;
   runnerImages = pkgs.fetchFromGitHub {
