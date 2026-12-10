@@ -39,7 +39,7 @@
 // device the names table no longer lists (revoked) is forgotten instead.
 
 import { RelaxedBody, bodyStart, dnsKey, fromOf, parseHead, senderChecks, utf8 } from './arc.js';
-import { NOTIFY_KEY, WAKE, checkSubscription, mailNote, sealNotify, wake } from './push.js';
+import { WAKE, checkSubscription, mailNote, notifyKeyOk, sealNotify, wake } from './push.js';
 
 const SKEW = 120;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -974,7 +974,7 @@ export class Hold {
     } catch (e) {
       return text(400, e.message);
     }
-    if (notify !== undefined && notify !== null && (typeof notify !== 'string' || !NOTIFY_KEY.test(notify))) return text(400, 'not a notify key');
+    if (notify !== undefined && notify !== null && (typeof notify !== 'string' || !(await notifyKeyOk(notify)))) return text(400, 'not a notify key');
     if (notify) sub.notify = notify;
     await this.keep(`push:${key}`, sub);
     return json({ push: true });

@@ -29,7 +29,16 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
 /// those from `shared` (as followed now) first, then those kept before (a
 /// space not followed this run, its key unchanged); never one of a service
 /// turned off
-pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, kept: &Value) -> Value {
+/// What a phone keeps of a shared space for its previews: the space's name
+/// as shown here, and each member's note-signing key (hex) with their name,
+/// as the space's signed entries say (photos_albums.rs)
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub name: String,
+    pub authors: BTreeMap<String, String>,
+}
+
+pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value {
     let public = notify::public(secret).map(hex::encode).unwrap_or_default();
     let services: Vec<&str> = SERVICES.iter().copied().filter(|s| on(s)).collect();
     let mut previews: Vec<Value> = Vec::new();
@@ -40,7 +49,14 @@ pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, sh
         let Some(pp) = notify::public(&p) else { continue };
         let space = hex::encode(crate::feed::space_id(prefix));
         spaces.insert(space.clone());
-        previews.push(json!({ "space": space, "id": hex::encode(notify::key_id(&pp)), "secret": hex::encode(*p), "public": hex::encode(pp), "service": service }));
+        // the names learned this run, else those kept for the space before
+        let before = kept["previews"].as_array().into_iter().flatten().find(|x| x["space"].as_str() == Some(space.as_str()));
+        let (name, authors) = match names.get(prefix) {
+            Some(n) => (json!(n.name), json!(n.authors)),
+            None => (before.map_or(json!(""), |b| b["name"].clone()), before.map_or(json!({}), |b| b["authors"].clone())),
+        };
+        previews.push(json!({ "space": space, "id": hex::encode(notify::key_id(&pp)), "secret": hex::encode(*p), "public": hex::encode(pp),
+            "service": service, "name": name, "authors": authors }));
     }
     if kept["device"].as_str() == Some(hex::encode(device).as_str()) {
         for p in kept["previews"].as_array().into_iter().flatten() {
@@ -69,6 +85,13 @@ mod phone {
 
     // the device key the store was last made for, and the notify key's public half
     static LAST: Mutex<Option<([u8; 32], String)>> = Mutex::new(None);
+    // each shared space's names, as last read (set_names)
+    static NAMES: Mutex<BTreeMap<String, Names>> = Mutex::new(BTreeMap::new());
+
+    /// A space's name and its members' note keys, as an album was just read
+    pub fn set_names(prefix: String, names: Names) {
+        NAMES.lock().unwrap_or_else(|e| e.into_inner()).insert(prefix, names);
+    }
 
     /// The store brought up to date for `device`: a notify key made when
     /// there is none for it, the preview keys of `shared` for the services
@@ -76,7 +99,8 @@ mod phone {
     pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String> {
         let kept = crate::android::notify_read();
         let secret = kept_secret(device, &kept).unwrap_or_else(|| notify::generate().0);
-        let want = store(device, &secret, on, shared, &kept);
+        let names = NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let want = store(device, &secret, on, shared, &names, &kept);
         if want != kept {
             if let Err(e) = crate::android::notify_keep(&want.to_string()) {
                 eprintln!("notify: not kept: {e}");
@@ -112,7 +136,7 @@ mod phone {
 }
 
 #[cfg(target_os = "android")]
-pub use phone::{again, forget, public_for, refresh};
+pub use phone::{again, forget, public_for, refresh, set_names};
 
 #[cfg(test)]
 mod tests {
@@ -125,7 +149,8 @@ mod tests {
         let album = format!("s/{}/photos/{}/", "ab".repeat(32), "cd".repeat(32));
         let files = format!("s/{}/files/{}/", "ab".repeat(32), "ef".repeat(32));
         let shared: BTreeMap<_, _> = [(album.clone(), Zeroizing::new([7u8; 32])), (files, Zeroizing::new([8u8; 32]))].into();
-        let all = store(&device, &secret, &|_| true, &shared, &Value::Null);
+        let names: BTreeMap<_, _> = [(album.clone(), Names { name: "Family".into(), authors: [("04ab".to_string(), "ann".to_string())].into() })].into();
+        let all = store(&device, &secret, &|_| true, &shared, &names, &Value::Null);
         assert_eq!(all["public"], hex::encode(public));
         assert_eq!(all["services"], json!(["mail", "photos"]));
         let previews = all["previews"].as_array().unwrap();
@@ -137,19 +162,22 @@ mod tests {
         assert_eq!(kept_secret(&device, &all).as_deref(), Some(&*secret));
         assert!(kept_secret(&[2u8; 32], &all).is_none(), "a new device key, a new notify key");
         // photos off: no photo keys; a space not followed this run is kept
-        let off = store(&device, &secret, &|s| s != "photos", &shared, &all);
+        let off = store(&device, &secret, &|s| s != "photos", &shared, &names, &all);
         assert_eq!(off["services"], json!(["mail"]));
         assert!(off["previews"].as_array().unwrap().is_empty());
-        let kept = store(&device, &secret, &|_| true, &BTreeMap::new(), &all);
+        let kept = store(&device, &secret, &|_| true, &BTreeMap::new(), &BTreeMap::new(), &all);
         assert_eq!(kept["previews"], all["previews"]);
         // a new epoch's key for the same space takes the old one's place
         let moved: BTreeMap<_, _> = [(album.clone(), Zeroizing::new([9u8; 32]))].into();
-        let next = store(&device, &secret, &|_| true, &moved, &all);
+        let next = store(&device, &secret, &|_| true, &moved, &BTreeMap::new(), &all);
         let previews = next["previews"].as_array().unwrap();
         assert_eq!(previews.len(), 1);
         assert_eq!(previews[0]["secret"], hex::encode(*notify::preview_secret(&[9u8; 32], &album)));
+        // the names stay with the space when nothing new was read of it
+        assert_eq!(previews[0]["name"], "Family");
+        assert_eq!(previews[0]["authors"]["04ab"], "ann");
         // another device's store keeps nothing of the old one
-        let other = store(&[2u8; 32], &secret, &|_| true, &BTreeMap::new(), &all);
+        let other = store(&[2u8; 32], &secret, &|_| true, &BTreeMap::new(), &BTreeMap::new(), &all);
         assert!(other["previews"].as_array().unwrap().is_empty());
     }
 }

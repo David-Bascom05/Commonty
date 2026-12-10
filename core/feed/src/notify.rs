@@ -164,20 +164,22 @@ pub fn preview_secret(reader_seed: &[u8; 32], prefix: &str) -> Zeroizing<[u8; 32
     }
 }
 
-/// What a preview says: a service's few words, put together by the phone
+/// What a preview says: a service's few words, put together by the phone.
+/// For mail, who it is from as the mail service's checks proved it; for a
+/// shared space, nothing of who: the phone names the author from the key
+/// that signed the note and the names it kept of the space's members, and
+/// the space from its own name for it
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Note {
     pub v: u8,
     /// "mail" or "photos"
     pub service: String,
-    /// who did it, as their name is shown
+    /// mail: the checked sender
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub who: String,
     /// photos: how many were added
     #[serde(default, skip_serializing_if = "is_zero")]
     pub count: u32,
-    /// photos: the album's name
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub thing: String,
     /// mail: the subject
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -189,50 +191,80 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-fn cut(s: &str, most: usize) -> String {
-    let s: String = s.chars().filter(|c| !c.is_control()).collect();
-    let s = s.trim();
-    if s.chars().count() <= most {
-        return s.to_string();
-    }
-    s.chars().take(most - 1).collect::<String>() + "…"
-}
-
 impl Note {
-    pub fn photos_added(who: &str, count: u32, album: &str) -> Note {
-        Note { v: 1, service: "photos".into(), who: cut(who, 64), count, thing: cut(album, 64), text: String::new(), at: crate::now() }
+    pub fn photos_added(count: u32) -> Note {
+        Note { v: 1, service: "photos".into(), who: String::new(), count, text: String::new(), at: crate::now() }
     }
 
-    /// The words the phone shows: a title and, for mail, its subject
-    pub fn words(&self) -> (String, String) {
+    /// The words the phone shows, `author` the name it kept for the key that
+    /// signed the note (none: "Someone"), `space` its own name for the space
+    pub fn words(&self, author: Option<&str>, space: &str) -> (String, String) {
         match self.service.as_str() {
             "mail" => (format!("New mail from {}", self.who), self.text.clone()),
             "photos" => {
                 let what = if self.count == 1 { "a photo".to_string() } else { format!("{} photos", self.count) };
-                (format!("{} added {what} to {}", self.who, self.thing), String::new())
+                (format!("{} added {what} to {space}", author.unwrap_or("Someone")), String::new())
             }
             _ => ("Something new".into(), String::new()),
         }
     }
 }
 
-/// A preview of a shared space, sealed to its preview key, with that key's id
-/// in front: what a member's app stores as the space's `notes/<hash>`
-pub fn seal_note(preview_public: &Public, note: &Note) -> Option<Vec<u8>> {
+/// What a device signs once to make its note-signing key: the same
+/// signature every time (Ed25519 is deterministic), so the same key, and only
+/// that device makes it
+pub const AUTHOR_MESSAGE: &[u8] = b"commonty note author v1";
+
+/// The note-signing key made from that signature
+pub fn author_secret(signature: &[u8; 64]) -> Zeroizing<[u8; 32]> {
+    preview_secret(&blake3::derive_key("commonty note author v1", signature), "author")
+}
+
+fn note_message(id: &[u8; ID_LEN], json: &[u8]) -> Vec<u8> {
+    let mut m = b"commonty note v1\n".to_vec();
+    m.extend_from_slice(id);
+    m.extend_from_slice(json);
+    m
+}
+
+/// A preview of a shared space, signed with the author's note key and sealed
+/// to the space's preview key, that key's id in front: what a member's app
+/// stores as the space's `notes/<hash>`. Inside: the author's public key, the
+/// signature's length and DER, then the note
+pub fn seal_note(preview_public: &Public, author: &[u8; 32], note: &Note) -> Option<Vec<u8>> {
+    use p256::ecdsa::{signature::Signer, Signature, SigningKey};
     let json = serde_json::to_vec(note).ok()?;
-    let mut out = key_id(preview_public).to_vec();
-    out.extend_from_slice(&seal(preview_public, Label::Preview, &json)?);
+    let id = key_id(preview_public);
+    let key = SigningKey::from_bytes(FieldBytes::from_slice(author)).ok()?;
+    let sig: Signature = key.sign(&note_message(&id, &json));
+    let der = sig.to_der();
+    let mut plain = public(author)?.to_vec();
+    plain.push(u8::try_from(der.as_bytes().len()).ok()?);
+    plain.extend_from_slice(der.as_bytes());
+    plain.extend_from_slice(&json);
+    let mut out = id.to_vec();
+    out.extend_from_slice(&seal(preview_public, Label::Preview, &plain)?);
     (out.len() <= MOST_NOTE).then_some(out)
 }
 
-/// The other way, with the preview secrets a phone keeps
-pub fn open_note(previews: &[([u8; ID_LEN], Zeroizing<[u8; 32]>)], sealed: &[u8]) -> Option<Note> {
+/// The other way, with the preview secrets a phone keeps: the note and the
+/// public key whose signature over it checked
+pub fn open_note(previews: &[([u8; ID_LEN], Zeroizing<[u8; 32]>)], sealed: &[u8]) -> Option<(Note, Public)> {
+    use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
     if sealed.len() < ID_LEN + OVERHEAD || sealed.len() > MOST_NOTE {
         return None;
     }
     let (id, rest) = sealed.split_at(ID_LEN);
-    let (_, secret) = previews.iter().find(|(i, _)| i == id)?;
-    serde_json::from_slice(&open(secret, Label::Preview, rest)?).ok()
+    let id: [u8; ID_LEN] = id.try_into().ok()?;
+    let (_, secret) = previews.iter().find(|(i, _)| *i == id)?;
+    let plain = open(secret, Label::Preview, rest)?;
+    let author: Public = plain.get(..PUBLIC_LEN)?.try_into().ok()?;
+    let n = *plain.get(PUBLIC_LEN)? as usize;
+    let der = plain.get(PUBLIC_LEN + 1..PUBLIC_LEN + 1 + n)?;
+    let json = plain.get(PUBLIC_LEN + 1 + n..)?;
+    let key = VerifyingKey::from_sec1_bytes(&author).ok()?;
+    key.verify(&note_message(&id, json), &Signature::from_der(der).ok()?).ok()?;
+    Some((serde_json::from_slice(json).ok()?, author))
 }
 
 #[cfg(test)]
@@ -260,12 +292,23 @@ mod tests {
         assert_ne!(*a, *preview_secret(&[2; 32], "s/r/photos/a/"), "a new epoch, a new key");
         assert_ne!(*a, *preview_secret(&[1; 32], "s/r/photos/b/"));
         let public = super::public(&a).unwrap();
-        let note = Note::photos_added("Ann", 3, "Family");
-        let sealed = seal_note(&public, &note).unwrap();
-        assert_eq!(open_note(&[(key_id(&public), a.clone())], &sealed), Some(note.clone()));
-        assert_eq!(note.words().0, "Ann added 3 photos to Family");
+        let author = author_secret(&[5; 64]);
+        let note = Note::photos_added(3);
+        let sealed = seal_note(&public, &author, &note).unwrap();
+        let (opened, by) = open_note(&[(key_id(&public), a.clone())], &sealed).unwrap();
+        assert_eq!(opened, note);
+        assert_eq!(by, super::public(&author).unwrap(), "the key that signed it");
+        assert_eq!(note.words(Some("Ann"), "Family").0, "Ann added 3 photos to Family");
+        assert_eq!(note.words(None, "Family").0, "Someone added 3 photos to Family");
         let old = preview_secret(&[2; 32], "s/r/photos/a/");
         assert!(open_note(&[(key_id(&public), old)], &sealed).is_none(), "an old epoch's key opens nothing newer");
+        // a reader who forges: the signature is over the note and the space's key id
+        let mut plain = open(&a, Label::Preview, &sealed[ID_LEN..]).unwrap().to_vec();
+        let last = plain.len() - 2;
+        plain[last] ^= 1;
+        let mut forged = key_id(&public).to_vec();
+        forged.extend_from_slice(&seal(&public, Label::Preview, &plain).unwrap());
+        assert!(open_note(&[(key_id(&public), a.clone())], &forged).is_none(), "a changed note does not verify");
     }
 
     // what the Workers (JavaScript) and the phone (Kotlin) seal and open the
@@ -280,10 +323,9 @@ mod tests {
     }
 
     #[test]
-    fn long_names_are_cut() {
-        let n = Note::photos_added(&"a".repeat(100), 1, "x\u{7}y");
-        assert_eq!(n.who.chars().count(), 64);
-        assert_eq!(n.thing, "xy");
-        assert!(n.words().0.split(" to ").next().unwrap().ends_with("added a photo"));
+    fn a_device_makes_the_same_author_key_every_time() {
+        assert_eq!(*author_secret(&[1; 64]), *author_secret(&[1; 64]));
+        assert_ne!(*author_secret(&[1; 64]), *author_secret(&[2; 64]));
+        assert!(public(&author_secret(&[1; 64])).is_some());
     }
 }

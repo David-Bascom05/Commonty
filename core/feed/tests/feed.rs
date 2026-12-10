@@ -411,15 +411,15 @@ async fn a_preview_rides_the_wake_of_a_phone_that_reads_the_album() {
     let seed = [9u8; 32];
     let secret = notify::preview_secret(&seed, &album);
     let public = notify::public(&secret).unwrap();
-    let note = notify::seal_note(&public, &notify::Note::photos_added("Ann", 3, "Family")).unwrap();
+    let note = notify::seal_note(&public, &notify::author_secret(&[3; 64]), &notify::Note::photos_added(3)).unwrap();
     b.hub.stored(&format!("{album}notes/{}", blake3::hash(&note).to_hex()), &note);
     b.hub.stored(&format!("{album}manifests/m1"), b"m1");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let items: Vec<_> = b.wakes.batches.lock().unwrap().iter().flatten().cloned().collect();
     assert_eq!(items.len(), 1, "the preview's wake, and none more for the change");
     assert_eq!(items[0].note, note);
-    let opened = notify::open_note(&[(notify::key_id(&public), secret)], &items[0].note).unwrap();
-    assert_eq!(opened.words().0, "Ann added 3 photos to Family");
+    let (opened, _) = notify::open_note(&[(notify::key_id(&public), secret)], &items[0].note).unwrap();
+    assert_eq!(opened.words(Some("Ann"), "Family").0, "Ann added 3 photos to Family");
     // the follower online: one signal, the change's, none for the note
     let mut changes = 0;
     while let Some((_, e)) = next_change(&mut gr, Duration::from_millis(200)).await {

@@ -2646,6 +2646,17 @@ export async function openHandle(env, device, handle) {
 
 // a notify key as a phone gives it: 65 bytes, uncompressed, in hex
 export const NOTIFY_KEY = /^04[0-9a-f]{128}$/;
+// a notify key that is a point of P-256, as the seal will import it
+export async function notifyKeyOk(hexKey) {
+  if (!NOTIFY_KEY.test(hexKey)) return false;
+  try {
+    await crypto.subtle.importKey('raw', unhex(hexKey), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // a shared space's preview as a member's app sealed it (core/feed notify.rs MOST_NOTE)
 export const MOST_NOTE = 768;
 
@@ -2728,7 +2739,7 @@ export async function pushHandle(body, env) {
   // the phone's notify key, signed with the device key above: previews go
   // to it only while the device is the account's
   const notify = msg.notify ?? '';
-  if (typeof notify !== 'string' || (notify && !NOTIFY_KEY.test(notify))) return text(400, 'not a notify key');
+  if (typeof notify !== 'string' || (notify && !(await notifyKeyOk(notify)))) return text(400, 'not a notify key');
   const handle = await sealHandle(env, device, msg.token, notify);
   if (!handle) return text(503, 'push is not set up');
   return json({ handle });
@@ -2753,38 +2764,47 @@ export async function wakes(body, env) {
   const sa = serviceAccount(env);
   const out = { sent: 0, socket: 0, gone: [], skipped: 0 };
   let n = count;
-  for (const item of msg.items) {
-    const { device, push = '', sealed = '', note = '' } = item ?? {};
-    if (!HEX64.test(device ?? '') || typeof push !== 'string' || typeof sealed !== 'string' || sealed.length > 512
-      || typeof note !== 'string' || note.length > 2 * MOST_NOTE || !/^([0-9a-f]{2})*$/.test(note)) {
-      out.skipped += 1;
-      continue;
-    }
-    if (!signers.has(device) || n >= BOX_WAKES || (woken.has(device) && t - woken.get(device) < WAKE_EVERY)) {
-      out.skipped += 1;
-      continue;
-    }
-    n += 1;
-    woken.set(device, t);
-    if (push) {
-      const opened = await openHandle(env, device, push);
-      if (!opened || !sa) {
-        out.gone.push(device);
+  try {
+    for (const item of msg.items) {
+      const { device, push = '', sealed = '', note = '' } = item ?? {};
+      if (!HEX64.test(device ?? '') || typeof push !== 'string' || typeof sealed !== 'string' || sealed.length > 512
+        || typeof note !== 'string' || note.length > 2 * MOST_NOTE || !/^([0-9a-f]{2})*$/.test(note)) {
+        out.skipped += 1;
         continue;
       }
-      // a preview goes only to the notify key the device itself signed for
-      // this handle; this Worker never opens it
-      const sealedNote = note && opened.notify ? await sealNotify(unhex(opened.notify), 'wake', unhex(note)) : null;
-      if (sealedNote) out.previews = (out.previews ?? 0) + 1;
-      const r = await fcmPing(env, sa, opened.token, sealedNote);
-      if (r === 'sent') out.sent += 1;
-      if (r === 'gone') out.gone.push(device);
-    } else if (/^[0-9a-f]+$/.test(sealed)) {
-      const answer = await object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/notify', { method: 'POST', body: unhex(sealed) });
-      if (answer.status === 200) out.socket += 1;
+      if (!signers.has(device) || n >= BOX_WAKES || (woken.has(device) && t - woken.get(device) < WAKE_EVERY)) {
+        out.skipped += 1;
+        continue;
+      }
+      n += 1;
+      woken.set(device, t);
+      // one bad item (a handle or preview that does not seal) fails only itself
+      try {
+        if (push) {
+          const opened = await openHandle(env, device, push);
+          if (!opened || !sa) {
+            out.gone.push(device);
+            continue;
+          }
+          // a preview goes only to the notify key the device itself signed for
+          // this handle; this Worker never opens it
+          const sealedNote = note && opened.notify ? await sealNotify(unhex(opened.notify), 'wake', unhex(note)) : null;
+          if (sealedNote) out.previews = (out.previews ?? 0) + 1;
+          const r = await fcmPing(env, sa, opened.token, sealedNote);
+          if (r === 'sent') out.sent += 1;
+          if (r === 'gone') out.gone.push(device);
+        } else if (/^[0-9a-f]+$/.test(sealed)) {
+          const answer = await object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/notify', { method: 'POST', body: unhex(sealed) });
+          if (answer.status === 200) out.socket += 1;
+        }
+      } catch {
+        out.skipped += 1;
+      }
     }
+  } finally {
+    // counted whatever happened to the batch
+    boxWakes.set(box, { hour, count: n });
   }
-  boxWakes.set(box, { hour, count: n });
   return json(out);
 }
 

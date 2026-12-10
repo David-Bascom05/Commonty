@@ -2283,6 +2283,8 @@ test('a preview goes to FCM sealed to the notify key the phone signed', async ()
   };
   const token = 'fcm-token-'.repeat(8);
   assert.equal((await post(owner, '/feed/handle', { op: 'push-handle', token, notify: 'ab'.repeat(65) }))[0], 400, 'not a point as a key');
+  // shaped right, but off the curve: refused before it is ever sealed to
+  assert.equal((await post(owner, '/feed/handle', { op: 'push-handle', token, notify: `04${'00'.repeat(63)}07` }))[0], 400, 'not on P-256');
   const [s1, { handle }] = await post(owner, '/feed/handle', { op: 'push-handle', token, notify });
   assert.equal(s1, 200);
   assert.ok(!handle.includes(notify), 'the notify key does not show either');
@@ -2318,6 +2320,14 @@ test('a preview goes to FCM sealed to the notify key the phone signed', async ()
     assert.equal(r3.skipped, 1);
     const [, r4] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note: 'xyz' }] });
     assert.equal(r4.skipped, 1);
+    // a send that throws fails that item alone: the batch is answered
+    later(31);
+    const real2 = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).startsWith('https://fcm.googleapis.com/') ? Promise.reject(new Error('down')) : real2(url, init));
+    const [w6, r6] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: owner.pub, push: handle, sealed: '', note }] });
+    globalThis.fetch = real2;
+    assert.equal(w6, 200);
+    assert.equal(r6.skipped, 1);
     // the device dropped from its account: no preview, nothing at all
     const [, r5] = await post(boxA, '/feed/wake', { op: 'wake', items: [{ device: stranger.pub, push: handle, sealed: '', note }] });
     assert.equal(r5.sent, 0);
