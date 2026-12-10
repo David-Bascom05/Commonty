@@ -96,7 +96,18 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
             return Err(e);
         }
     };
-    let mut cmd = match uid { Some(u) => sandbox::as_user(ffmpeg, &args, u, u), None => sandbox::limited(ffmpeg, &args) };
+    let mut cmd = match uid {
+        #[cfg(target_os = "linux")]
+        Some(u) => sandbox::as_user(ffmpeg, &args, u, u),
+        // capabilities and prctl are Linux's: a box's own users are there
+        #[cfg(not(target_os = "linux"))]
+        Some(_) => {
+            let e = "a conversion as its own user runs on a Linux box".to_string();
+            fail(&w, &e);
+            return Err(e);
+        }
+        None => sandbox::limited(ffmpeg, &args),
+    };
     let mut c = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
