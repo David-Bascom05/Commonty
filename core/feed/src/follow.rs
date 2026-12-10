@@ -195,6 +195,7 @@ async fn run(
         let mut run_of = 0u64;
         loop {
             tokio::select! {
+                _ = conn.closed() => break,
                 frame = wire::read(&mut rx_half) => {
                     let Ok(frame) = frame else { break };
                     match frame {

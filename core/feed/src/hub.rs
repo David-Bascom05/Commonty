@@ -228,9 +228,13 @@ impl Hub {
         if !refused.is_empty() || !gone.is_empty() || !woken.is_empty() {
             let mut st = self.st();
             for (id, space) in refused {
-                if let Some(s) = st.subs.get_mut(&id) {
+                let empty = st.subs.get_mut(&id).is_some_and(|s| {
                     s.wants.remove(&space);
-                    if s.wants.is_empty() {
+                    s.wants.is_empty()
+                });
+                if empty {
+                    // nothing it may read here: gone at once, never parked
+                    if let Some(s) = st.subs.remove(&id) {
                         s.conn.close("no longer allowed");
                     }
                 }
@@ -286,11 +290,14 @@ impl Hub {
         let t = now();
         let mut st = self.st();
         for (id, space) in &drop_subs {
-            if let Some(s) = st.subs.get_mut(id) {
+            let empty = st.subs.get_mut(id).is_some_and(|s| {
                 if s.wants.remove(space).is_some() {
                     dropped += 1;
                 }
-                if s.wants.is_empty() {
+                s.wants.is_empty()
+            });
+            if empty {
+                if let Some(s) = st.subs.remove(id) {
                     s.conn.close("no longer allowed");
                 }
             }
@@ -325,6 +332,15 @@ impl Hub {
         let mut spaces: Vec<SpaceId> = spaces.into_iter().collect();
         spaces.sort();
         (spaces, present)
+    }
+
+    /// The box stopping: every follower and link closed (followers move
+    /// to the next box)
+    pub fn close_all(&self) {
+        let st = self.st();
+        for s in st.subs.values() {
+            s.conn.close("the box is stopping");
+        }
     }
 
     /// FCM no longer knows this device's token: it is kept without it
@@ -373,8 +389,14 @@ impl Hub {
         let mut id = None;
         let mut last: Option<(Key, Vec<u8>, Vec<Want>)> = None;
         let mut window = (Instant::now(), 0usize);
-        while let Ok(frame) = wire::read(&mut rx_half).await {
-            let Frame::Follow(f) = frame else {
+        loop {
+            // a connection closed from either side ends here, whatever its
+            // streams do
+            let frame = tokio::select! {
+                f = wire::read(&mut rx_half) => f,
+                _ = conn.closed() => break,
+            };
+            let Ok(Frame::Follow(f)) = frame else {
                 break;
             };
             // a flood of follows ends the connection: each may ask the

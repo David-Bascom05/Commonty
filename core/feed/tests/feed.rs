@@ -306,6 +306,7 @@ async fn a_follower_moves_to_the_next_box_and_looks_once() {
     b1.hub.stored(&format!("{mine}index/a.1"), b"1");
     assert!(next_change(&mut r, Duration::from_secs(1)).await.is_some());
     // the first box goes away
+    b1.hub.close_all();
     b1.transport.close().await;
     let (_, e) = next_change(&mut r, Duration::from_secs(5)).await.expect("followed on the second");
     assert_eq!(e, Event::Gap { prefix: mine.clone() }, "what changed meanwhile is not known");
