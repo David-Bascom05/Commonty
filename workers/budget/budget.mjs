@@ -70,6 +70,14 @@ export const USE = {
   relayFramesPerSync: 4,
   // boxes in a rollout, one day in seven; minutes it waits
   rolloutMinutes: 60,
+  // the live change feed (docs/design/feed.md): share of unlocked device
+  // time no box is reachable (fallback socket, the clock's sync); wakes a
+  // member's phone gets a day while away (a wake a mail, the rest
+  // coalesced: one a device in WAKE_EVERY); push handles a phone asks for
+  // a day (a new FCM token, about weekly)
+  noBox: 0.05,
+  feedWakes: 25,
+  pushHandles: 1 / 7,
 };
 
 // ---- rates from the source
@@ -96,6 +104,12 @@ export function rates() {
       constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
       constant('app/tauri/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
     ),
+    // following a box, the clock's sync (and the CI scan with it) is hourly
+    appScanFollowing: Math.max(
+      constant('app/core/src/sync.rs', /pub const SAFETY_EVERY: u64 = (\d+);/, 'the feed\'s safety sync'),
+      constant('app/tauri/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
+    ),
+    wakeEvery: constant('workers/storage/worker.js', /^export const WAKE_EVERY = (\d+);/m, 'the feed\'s wake floor'),
     appLearn: constant('app/tauri/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
     storagePolicy: constant('workers/storage/worker.js', /^const POLICY_EVERY = (\d+);/m, 'the storage policy read'),
     storageRoots: constant('workers/storage/worker.js', /^const ROOTS_EVERY = (\d+);/m, 'the storage roots read'),
@@ -149,7 +163,21 @@ export function sources(m, b, unit, r, use = USE) {
     ['app: online check (users, storage, mail)', `${r.appOnline} s`, { ...zero, workers: 3 * appSeconds / r.appOnline }],
     // the CI sender reads pull requests and asks the controller only with a
     // sync (control.rs ci_tick's scan), and otherwise only while jobs wait
-    ['app: CI scan with a sync (controller, names log)', `${r.appScan} s`, { ...zero, workers: 2 * appSeconds / r.appScan, objects: 2 * appSeconds / r.appScan }],
+    ['app: CI scan with a sync (controller, names log)', `${r.appScanFollowing} s, ${r.appScan} s with no box`, (() => {
+      const n = 2 * appSeconds * ((1 - use.noBox) / r.appScanFollowing + use.noBox / r.appScan);
+      return { ...zero, workers: n, objects: n };
+    })()],
+    // the live change feed: per change, nothing while boxes are reachable
+    // (signals go box to device and box to box). A phone away is woken
+    // through the storage Worker (FCM, no object); a computer with no box
+    // its sealed signal on its fallback socket (one object request each)
+    ['feed: wakes for devices away', `${use.feedWakes} a member, one a device in ${r.wakeEvery} s`,
+      { ...zero, workers: m * Math.min(use.feedWakes, DAY / r.wakeEvery), objects: m * use.feedWakes * use.noBox }],
+    ['feed: push handles (a new FCM token)', `${Math.round(1 / use.pushHandles)} days a phone`, { ...zero, workers: m * use.pushHandles }],
+    // each a Worker and an object request and the one row a connect writes;
+    // hibernating between signals
+    ['feed: fallback sockets, no box reachable', `${use.noBox * 100}% of app time, hourly`,
+      { ...zero, workers: devices * use.appHours * use.noBox, objects: devices * use.appHours * use.noBox, writes: devices * use.appHours * use.noBox }],
     ['app: the fleet\'s boxes, from the storage Worker', `${r.appLearn} s`, { ...zero, workers: appSeconds / r.appLearn, objects: appSeconds / r.appLearn }],
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],

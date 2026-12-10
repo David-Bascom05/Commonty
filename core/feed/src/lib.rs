@@ -164,7 +164,11 @@ pub fn seal_signal(to: &[u8; 32], space: &SpaceId, seq: u64, topic: Topic) -> Op
 
 /// The other way, with the device's X25519 secret
 pub fn open_signal(secret: &[u8; 32], sealed: &[u8]) -> Option<(SpaceId, u64, Topic)> {
-    let plain = crypto_box::SecretKey::from_bytes(*secret).unseal(sealed).ok()?;
+    parse_signal(&crypto_box::SecretKey::from_bytes(*secret).unseal(sealed).ok()?)
+}
+
+/// A signal opened elsewhere (a device key that unseals for itself)
+pub fn parse_signal(plain: &[u8]) -> Option<(SpaceId, u64, Topic)> {
     if plain.len() != 41 {
         return None;
     }
@@ -172,6 +176,12 @@ pub fn open_signal(secret: &[u8; 32], sealed: &[u8]) -> Option<(SpaceId, u64, To
     space.copy_from_slice(&plain[..32]);
     let seq = u64::from_le_bytes(plain[32..40].try_into().ok()?);
     Some((SpaceId(space), seq, Topic::from(plain[40])?))
+}
+
+/// What a device signs to open its fallback socket at the storage Worker
+/// (`/feed/socket`), when it reaches no box
+pub fn socket_message(device: &[u8; 32], at: u64) -> Vec<u8> {
+    format!("commonty feed socket v1\n{}\n{at}", hex::encode(device)).into_bytes()
 }
 
 pub(crate) fn random<const N: usize>() -> [u8; N] {

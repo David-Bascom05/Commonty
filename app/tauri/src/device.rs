@@ -494,7 +494,8 @@ impl Device {
         self.learn_boxes(client);
         self.net.connect(client);
         // following the boxes as connected now: signals from here on
-        self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), client);
+        let storage = crate::net::relay(client).or_else(|| self.cfg.storage_url.clone());
+        self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
         if client.account().member(&me).is_some() {

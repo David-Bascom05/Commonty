@@ -6,6 +6,7 @@
 use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Topic};
 use commonty_storage::client::Client;
+use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_transport::{NodeAddr, NodeKey};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex};
@@ -55,9 +56,80 @@ impl Pending {
 }
 
 struct Running {
-    follower: Follower,
+    follower: Arc<Follower>,
     // the transport it rides on: a new one (an unlock) starts it again
     endpoint: usize,
+    // the storage Worker, for the fallback socket
+    storage: Arc<Mutex<Option<String>>>,
+    fallback: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.fallback.abort();
+    }
+}
+
+/// how long no box answers before the fallback socket is opened, and how
+/// long between its tries
+const NO_BOX_FOR: Duration = Duration::from_secs(30);
+const SOCKET_AGAIN: Duration = Duration::from_secs(120);
+
+// While the feed follows no box, a hibernating socket at the storage Worker
+// (`/feed/socket`) carries the signals boxes send it there, sealed to this
+// device (docs/design/feed.md, Away and push); closed once a box answers
+async fn fallback(
+    follower: std::sync::Weak<Follower>,
+    storage: Arc<Mutex<Option<String>>>,
+    device: Arc<dyn commonty_storage::keys::DeviceKey>,
+    pending: Arc<(Mutex<Pending>, Condvar)>,
+) {
+    use futures_util::StreamExt;
+    let mut lost_since: Option<std::time::Instant> = None;
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let Some(f) = follower.upgrade() else { return };
+        if f.connected().is_some() {
+            lost_since = None;
+            continue;
+        }
+        let since = *lost_since.get_or_insert_with(std::time::Instant::now);
+        let base = storage.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(base) = base.filter(|_| since.elapsed() >= NO_BOX_FOR) else { continue };
+        let me = device.public();
+        let at = crate::device::now();
+        let sig = device.sign(&commonty_feed::socket_message(&me, at));
+        let url = format!(
+            "{}/feed/socket?device={}&at={at}&sig={}",
+            base.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1),
+            hex::encode(me),
+            hex::encode(sig)
+        );
+        drop(f);
+        let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
+            tokio::time::sleep(SOCKET_AGAIN).await;
+            continue;
+        };
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), ws.next()).await;
+            if follower.upgrade().is_none_or(|f| f.connected().is_some()) {
+                break;
+            }
+            match next {
+                Err(_) => continue,
+                Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b)))) => {
+                    let Some((_, _, topic)) = device.unseal(&b).ok().and_then(|p| commonty_feed::parse_signal(&p)) else { continue };
+                    let (lock, cv) = &*pending;
+                    lock.lock().unwrap_or_else(|e| e.into_inner()).topics.insert(topic as u8);
+                    cv.notify_all();
+                }
+                Ok(Some(Ok(_))) => {}
+                _ => break,
+            }
+        }
+        let _ = ws.close(None).await;
+        tokio::time::sleep(SOCKET_AGAIN).await;
+    }
 }
 
 #[derive(Default)]
@@ -69,7 +141,13 @@ pub struct Feed {
 impl Feed {
     /// Following, on the transport now running, the spaces this device
     /// reads, at the boxes nearest first; started or brought up to date
-    pub fn follow(&self, transport: Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>, boxes: Vec<NodeAddr>, client: &Client) {
+    pub fn follow(
+        &self,
+        transport: Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>,
+        boxes: Vec<NodeAddr>,
+        storage: Option<String>,
+        client: &Client,
+    ) {
         let Some((transport, rt)) = transport else {
             self.stop();
             return;
@@ -80,6 +158,7 @@ impl Feed {
         if let Some(r) = running.as_ref().filter(|r| r.endpoint == endpoint) {
             r.follower.set_boxes(boxes);
             r.follower.set_spaces(spaces);
+            *r.storage.lock().unwrap_or_else(|e| e.into_inner()) = storage;
             return;
         }
         let device = client.device_key();
@@ -104,8 +183,10 @@ impl Feed {
             }
             cv.notify_all();
         });
-        let follower = Follower::start(&rt, transport, boxes, spaces, cfg, on);
-        *running = Some(Running { follower, endpoint });
+        let follower = Arc::new(Follower::start(&rt, transport, boxes, spaces, cfg, on));
+        let storage = Arc::new(Mutex::new(storage));
+        let fallback = rt.spawn(fallback(Arc::downgrade(&follower), storage.clone(), client.device_key(), self.pending.clone()));
+        *running = Some(Running { follower, endpoint, storage, fallback });
     }
 
     /// On lock: the connection goes with the transport and the key
