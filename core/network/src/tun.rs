@@ -142,3 +142,54 @@ pub async fn run(router: Arc<Router>, mut port: Port, fd: OwnedFd) -> io::Result
     out.abort();
     r
 }
+
+/// Carries packets between one interface and several networks' ports (a
+/// phone's one VPN interface for every network): each packet the device
+/// sends goes to the network its source address is in.
+pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io::Result<()> {
+    // SAFETY: the descriptor is ours alone, owned by the AsyncFd until it ends
+    let fd = Arc::new(unsafe { AsyncFd::register(fd) }.map_err(|e| e.into_parts().1)?);
+    let nets: Vec<(NetId, String)> = ports.iter().map(|p| (p.net, p.node.clone())).collect();
+    let mut outs = vec![];
+    for mut port in ports {
+        let w = fd.clone();
+        outs.push(tokio::spawn(async move {
+            while let Some(p) = port.rx.recv().await {
+                loop {
+                    let Ok(mut g) = w.writable().await else { return };
+                    let done = g.try_io(|f| {
+                        let n = unsafe { libc::write(f.as_raw_fd(), p.as_ptr() as *const _, p.len()) };
+                        if n < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+                    });
+                    if done.is_ok() {
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+    let mut buf = vec![0u8; 65536];
+    let r = loop {
+        let mut g = fd.readable().await?;
+        match g.try_io(|f| {
+            let n = unsafe { libc::read(f.as_raw_fd(), buf.as_mut_ptr() as *mut _, buf.len()) };
+            if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n as usize) }
+        }) {
+            Ok(Ok(0)) => break Ok(()),
+            Ok(Ok(n)) if n <= MTU => {
+                let p = &buf[..n];
+                let Some((src, _)) = crate::packet::addrs(p) else { continue };
+                if let Some((net, node)) = nets.iter().find(|(id, _)| id.contains(src)) {
+                    router.send(net, node, Bytes::copy_from_slice(p));
+                }
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => break Err(e),
+            Err(_would_block) => continue,
+        }
+    };
+    for o in outs {
+        o.abort();
+    }
+    r
+}

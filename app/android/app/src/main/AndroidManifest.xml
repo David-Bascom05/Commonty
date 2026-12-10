@@ -54,6 +54,15 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- the private networks through the system (Vpn.kt) -->
+        <service
+            android:name=".PrivnetVpn"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
         <!-- the installer's answer: only the system's PendingIntent reaches it -->
         <receiver android:name=".Phone$InstallResult" android:exported="false" />
         <!-- the scanner's screen, held to the phone's orientation -->

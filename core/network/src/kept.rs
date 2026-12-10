@@ -193,10 +193,15 @@ impl Invites {
 
 /// An invite list signed with one of the owner's (or a manager's) devices.
 pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec {
+    sign_invites_with(device.verifying_key().to_bytes(), |m| device.sign(m).to_bytes(), list)
+}
+
+/// The same, by a device key that signs for itself (a keystore's)
+pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec {
     let body = serde_json::to_string(list).expect("an invite list serialises");
     let mut m = INVITES.to_vec();
     m.extend_from_slice(body.as_bytes());
-    Rec::Invites { body, by: hex::encode(device.verifying_key().to_bytes()), sig: hex::encode(device.sign(&m).to_bytes()) }
+    Rec::Invites { body, by: hex::encode(public), sig: hex::encode(sign(&m)) }
 }
 
 /// The ledger signed with the users Worker's names key.

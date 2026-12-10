@@ -159,6 +159,7 @@ fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 fn close(t: Transport) {
     t.link.clear();
+    t.router.shutdown();
     let endpoint = t.endpoint.clone();
     off_runtime(|| {
         let _ = t.rt.block_on(async move {
@@ -180,6 +181,8 @@ struct Transport {
     shown: Mutex<Option<String>>,
     // our boxes' relays (fleet.json transportRelays)
     via: Vec<String>,
+    // the private networks' router on this transport (privnet.rs)
+    router: Arc<commonty_network::Router>,
 }
 
 /// The transport first, through our relays besides the addresses a box
@@ -269,7 +272,12 @@ impl Net {
             Err(e) => return eprintln!("transport: no runtime: {e}"),
         };
         let boxes = Roster::new();
-        let mut c = TransportConfig::new(*secret, boxes.clone());
+        // the boxes, and the nodes of this device's private networks, which
+        // reach it only on the networks' protocol
+        let net_trust = commonty_network::NetTrust::new();
+        let trust = Arc::new(commonty_network::Either { first: boxes.clone(), net: net_trust.clone() });
+        let mut c = TransportConfig::new(*secret, trust);
+        c.alpns = vec![commonty_network::ALPN.to_vec()];
         c.relays = via.to_vec();
         c.pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let endpoint = match off_runtime(|| rt.block_on(IrohTransport::bind(c))) {
@@ -278,7 +286,10 @@ impl Net {
         };
         let link = Link::new(rt.handle().clone());
         link.set(endpoint.clone());
-        let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec() };
+        let router = commonty_network::Router::new(endpoint.clone());
+        net_trust.set(&router);
+        rt.spawn(router.clone().serve());
+        let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec(), router };
         // held across the whole replace: the old endpoint is always closed,
         // and a lock that came meanwhile closes the new one
         let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
@@ -359,6 +370,14 @@ impl Net {
     }
 
     /// The running transport and its runtime, for the feed
+    /// The private networks' router on the running transport, with its
+    /// runtime and an id that changes with each transport
+    pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)> {
+        self.transport.lock().unwrap_or_else(|e| e.into_inner()).now.as_ref().map(|t| {
+            (t.router.clone(), t.rt.handle().clone(), Arc::as_ptr(&t.endpoint) as *const () as usize)
+        })
+    }
+
     pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
         self.transport
             .lock()

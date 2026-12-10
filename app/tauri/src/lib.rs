@@ -41,6 +41,7 @@ mod online;
 mod oslock;
 mod signin;
 mod feed;
+mod privnet;
 mod frametest;
 mod headless;
 mod smoke;
@@ -100,6 +101,7 @@ fn handler() -> Handler {
         commands::movies,
         commands::apps,
         commands::agent,
+        commands::network,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -169,6 +171,21 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // the private networks' helper, run as root by pkexec once the person
+    // approves an interface (privnet.rs): nothing else of the app starts
+    #[cfg(target_os = "linux")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.get(1).map(String::as_str) == Some("network-helper") {
+            match privnet::helper(&args[2..]) {
+                Ok(()) => std::process::exit(0),
+                Err(e) => {
+                    eprintln!("network-helper: {e}");
+                    std::process::exit(1)
+                }
+            }
+        }
+    }
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     headless::isolate();
     #[cfg(all(target_os = "linux", not(target_os = "android")))]

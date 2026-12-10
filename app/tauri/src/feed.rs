@@ -195,9 +195,29 @@ pub struct Feed {
     // the phone's FCM handle from the storage Worker (empty: none)
     push: Mutex<Vec<u8>>,
     pending: Arc<(Mutex<Pending>, Condvar)>,
+    // the private networks' keeper: every record the box sends goes to it
+    // (privnet.rs), checked there
+    records: Arc<Mutex<Option<Arc<commonty_network::kept::Keeper>>>>,
+    // what this device offers its box, as last set
+    offered: Mutex<Vec<Vec<u8>>>,
 }
 
 impl Feed {
+    /// The keeper the records the box sends go to
+    pub fn set_keeper(&self, k: Option<Arc<commonty_network::kept::Keeper>>) {
+        *self.records.lock().unwrap_or_else(|e| e.into_inner()) = k;
+    }
+
+    /// The signed records this device offers its box (its users log pages,
+    /// its organisations' access records, a guests ledger it was given, its
+    /// servers' invite lists): the box checks each
+    pub fn offer(&self, recs: Vec<Vec<u8>>) {
+        *self.offered.lock().unwrap_or_else(|e| e.into_inner()) = recs.clone();
+        if let Some(r) = self.running.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            r.follower.offer(recs);
+        }
+    }
+
     /// Following, on the transport now running, the spaces this device
     /// reads, at the boxes nearest first; started or brought up to date
     pub fn follow(
@@ -239,6 +259,7 @@ impl Feed {
         };
         let pending = self.pending.clone();
         let refused = self.refused.clone();
+        let records = self.records.clone();
         let on = Arc::new(move |e: Event| {
             let (lock, cv) = &*pending;
             let mut p = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -259,11 +280,23 @@ impl Feed {
                     refused.lock().unwrap_or_else(|e| e.into_inner()).insert(prefix);
                     return;
                 }
-                Event::Connected(_) | Event::Lost | Event::Records(_) => return,
+                Event::Records(r) => {
+                    let k = records.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(k) = k {
+                        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                        k.take(&r, t);
+                    }
+                    return;
+                }
+                Event::Connected(_) | Event::Lost => return,
             }
             cv.notify_all();
         });
         let follower = Arc::new(Follower::start(&rt, transport, boxes, spaces, cfg, on));
+        let offered = self.offered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !offered.is_empty() {
+            follower.offer(offered);
+        }
         let storage = Arc::new(Mutex::new(storage));
         let fallback = rt.spawn(fallback(Arc::downgrade(&follower), storage.clone(), client.device_key(), self.pending.clone()));
         *running = Some(Running { follower, endpoint, storage, fallback });

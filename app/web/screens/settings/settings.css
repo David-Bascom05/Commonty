@@ -65,3 +65,8 @@
 .licences { padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; }
 .licence-picks { display: flex; gap: 8px; flex-wrap: wrap; }
 .licence-text { white-space: pre-wrap; font: 13px/1.5 var(--mono, monospace); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; margin: 0; }
+
+/* Network: the networks side by side, a forward's fields on one line */
+.network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
