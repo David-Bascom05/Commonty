@@ -13,7 +13,7 @@ for m in (outside, bob, guest, nat1, nat2, box1, box2):
 
 box1.fail("ping -c1 -W1 192.168.2.2")
 
-outside.succeed(f"systemd-run --unit relay -- commonty-privnet relay 0.0.0.0:8443 {relay_url} /tmp/relay.der")
+outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit relay -- commonty-privnet relay 0.0.0.0:8443 {relay_url} /tmp/relay.der")
 outside.wait_until_succeeds("journalctl -u relay | grep -q 'relay ready'")
 cert = outside.succeed("base64 -w0 /tmp/relay.der")
 
@@ -33,13 +33,13 @@ for m in (box1, box2, outside, bob, guest):
     m.succeed(f"echo {cert} | base64 -d > /tmp/relay.der")
 
 for seed, b in (("1", box1), ("2", box2)):
-    b.succeed(f"systemd-run --unit privnet -- commonty-privnet box {seed} /tmp/b/book.json {attach} {relay_url} /tmp/relay.der")
+    b.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit privnet -- commonty-privnet box {seed} /tmp/b/book.json {attach} {relay_url} /tmp/relay.der")
     b.wait_until_succeeds("journalctl -u privnet | grep -q 'box ready'")
 
 
 def vm(b, ns, net, node, tap="pn0"):
     b.succeed(f"ip netns list | grep -qw {ns} || ip netns add {ns}")
-    b.succeed(f"systemd-run --unit vm-{ns}-{tap} -- ip netns exec {ns} commonty-privnet vm {attach} {ids[net]} {node} {ns} {tap}")
+    b.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit vm-{ns}-{tap} -- ip netns exec {ns} commonty-privnet vm {attach} {ids[net]} {node} {ns} {tap}")
     b.wait_until_succeeds(f"journalctl -u vm-{ns}-{tap} | grep -q 'vm ready'")
     line = b.succeed(f"journalctl -u vm-{ns}-{tap} | grep 'vm ready' | tail -1")
     return [w for w in line.split() if ":" in w and "/" in w][0].split("/")[0]
@@ -102,7 +102,7 @@ def ever_connected(b, seed):
 
 
 def device(m, seed, unit, extra=""):
-    m.succeed(f"systemd-run --unit {unit} -- commonty-privnet device {seed} /tmp/b/book.json {relay_url} /tmp/relay.der /tmp/{unit}.nets {extra}")
+    m.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit {unit} -- commonty-privnet device {seed} /tmp/b/book.json {relay_url} /tmp/relay.der /tmp/{unit}.nets {extra}")
     m.wait_until_succeeds(f"journalctl -u {unit} | grep -q 'device ready'")
     nets = {}
     for line in m.succeed(f"cat /tmp/{unit}.nets").strip().splitlines():
@@ -122,12 +122,12 @@ with subtest("alice's laptop, through its OS interface"):
     outside.wait_until_succeeds(f"ping -c1 -W3 {replica}", timeout=60)
 
 with subtest("alice's tablet, through the app's own stack, forwarding a port"):
-    outside.succeed(f"systemd-run --unit tablet -- commonty-privnet forward 25 /tmp/b/book.json {relay_url} /tmp/relay.der 127.0.0.1:15432 db.blog.internal 5432")
+    outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit tablet -- commonty-privnet forward 25 /tmp/b/book.json {relay_url} /tmp/relay.der 127.0.0.1:15432 db.blog.internal 5432")
     outside.wait_until_succeeds("journalctl -u tablet | grep -q 'forward ready'")
     outside.wait_until_succeeds("psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2", timeout=90)
 
 with subtest("a guest reaches the game server it was invited to, and nothing else"):
-    box2.succeed("systemd-run --unit craft -- ip netns exec vm-craft python3 -m http.server 25565 --bind ::")
+    box2.succeed("systemd-run --setenv=PATH=/run/current-system/sw/bin --unit craft -- ip netns exec vm-craft python3 -m http.server 25565 --bind ::")
     gus = device(guest, "23", "gus")
     assert list(gus) == ["alice-Game"], gus
     gdns = gus["alice-Game"][3]
