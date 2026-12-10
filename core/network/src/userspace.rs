@@ -82,6 +82,8 @@ struct Open {
 /// The node's stack: connections to addresses on its network.
 pub struct Stack {
     router: Arc<Router>,
+    net: crate::addr::NetId,
+    node: String,
     open: mpsc::Sender<Open>,
 }
 
@@ -89,6 +91,7 @@ impl Stack {
     pub fn start(router: Arc<Router>, mut port: Port) -> Option<Arc<Stack>> {
         let nets = router.networks();
         let x = nets.iter().find(|n| n.id == port.net)?.nodes.iter().find(|x| x.key() == port.node)?.clone();
+        let (net, node) = (port.net, port.node.clone());
         let (open_tx, mut open_rx) = mpsc::channel::<Open>(64);
         let r = router.clone();
         tokio::spawn(async move {
@@ -133,12 +136,12 @@ impl Stack {
                 }
             }
         });
-        Some(Arc::new(Stack { router, open: open_tx }))
+        Some(Arc::new(Stack { router, net, node, open: open_tx }))
     }
 
     /// An address on the network by name, from the records.
     pub fn resolve(&self, name: &str) -> Option<IpAddr> {
-        let names = self.router.names();
+        let names = self.router.names(&self.net, &self.node);
         let (v4, v6) = names.lookup(name)?;
         v6.first().map(|a| IpAddr::from(*a)).or(v4.first().map(|a| IpAddr::from(*a)))
     }

@@ -3,6 +3,7 @@
 // node it may reach, and `<node>.internal` for those of its own member's
 // network first, then its organisations'. Nothing else is answered.
 
+use crate::addr::NetId;
 use crate::rules::{may, Kind, Network};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -16,9 +17,25 @@ pub struct Names {
 }
 
 impl Names {
-    /// what a node carried by `me` resolves: names of what its nodes may reach
-    pub fn for_carrier(nets: &[Network], me: &commonty_transport::NodeKey) -> Names {
-        let mut order: Vec<&Network> = nets.iter().collect();
+    /// What the node `node` (its `name.owner`) of network `net` resolves:
+    /// names of what it may reach. A hosted node (a VM on a box that carries
+    /// other members' too) is answered from its own network only; a device,
+    /// whose key is one person's, from every network it is on.
+    pub fn for_node(nets: &[Network], net: &NetId, node: &str) -> Names {
+        let Some(me) = nets.iter().find(|n| n.id == *net).and_then(|n| n.nodes.iter().find(|x| x.key() == node)) else {
+            return Names::default();
+        };
+        if me.hosted {
+            let only: Vec<&Network> = nets.iter().filter(|n| n.id == *net).collect();
+            Names::build(&only, &|n, x| n.id == *net && x.key() == node)
+        } else {
+            let all: Vec<&Network> = nets.iter().collect();
+            Names::build(&all, &|_, x| x.carrier == me.carrier && !x.hosted)
+        }
+    }
+
+    fn build(nets: &[&Network], mine: &dyn Fn(&Network, &crate::rules::Node) -> bool) -> Names {
+        let mut order: Vec<&Network> = nets.to_vec();
         order.sort_by_key(|n| match n.kind {
             Kind::Member => 0,
             Kind::Org => 1,
@@ -27,7 +44,7 @@ impl Names {
         let mut names = Names::default();
         let mut short: HashMap<String, (Vec<Ipv4Addr>, Vec<Ipv6Addr>)> = HashMap::new();
         for n in order {
-            let mine: Vec<usize> = (0..n.nodes.len()).filter(|&i| &n.nodes[i].carrier == me).collect();
+            let mine: Vec<usize> = (0..n.nodes.len()).filter(|&i| mine(n, &n.nodes[i])).collect();
             if mine.is_empty() {
                 continue;
             }
@@ -126,7 +143,6 @@ pub fn answer(names: &Names, q: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::addr::NetId;
     use crate::rules::{Entry, Role};
     use commonty_transport::NodeKey;
 
@@ -161,7 +177,7 @@ mod tests {
             vec![e("craft", "alice", 3, Role::Hub), e("pc", "gus", 4, Role::Spoke), e("laptop", "gil", 5, Role::Spoke)],
         );
         let nets = vec![member.clone(), game.clone()];
-        let alice = Names::for_carrier(&nets, &NodeKey([1; 32]));
+        let alice = Names::for_node(&nets, &member.id, "phone.alice");
         let a = answer(&alice, &query("db.blog.internal", 28)).unwrap();
         assert_eq!(a[3] & 15, 0);
         assert_eq!(u16::from_be_bytes([a[6], a[7]]), 1);
@@ -170,11 +186,29 @@ mod tests {
         assert!(alice.lookup("mybox.alice.internal").is_some());
         assert!(alice.lookup("craft.alice.internal").is_none(), "alice's phone is not on the game network");
         // a guest's device resolves the server and nobody else
-        let gus = Names::for_carrier(&nets, &NodeKey([4; 32]));
+        let gus = Names::for_node(&nets, &game.id, "pc.gus");
         assert!(gus.lookup("craft.alice.internal").is_some());
         assert!(gus.lookup("laptop.gil.internal").is_none());
         assert!(gus.lookup("mybox.internal").is_none());
         assert_eq!(answer(&gus, &query("mybox.internal", 1)).unwrap()[3] & 15, 3);
         assert_eq!(answer(&gus, &query("example.com", 1)).unwrap()[3] & 15, 5);
+    }
+
+    #[test]
+    fn a_vm_resolves_only_its_own_network() {
+        // one box carries alice's database and bob's computer
+        let alice = Network::new(NetId::of("member", &[1; 32]), Kind::Member, "alice", vec![e("db", "alice", 9, Role::Full), e("phone", "alice", 1, Role::Full)]);
+        let bob = Network::new(NetId::of("member", &[2; 32]), Kind::Member, "bob", vec![e("secret", "bob", 9, Role::Full)]);
+        let mut nets = vec![alice.clone(), bob.clone()];
+        for n in nets.iter_mut() {
+            for x in n.nodes.iter_mut().filter(|x| x.carrier == NodeKey([9; 32])) {
+                x.hosted = true;
+            }
+        }
+        let db = Names::for_node(&nets, &alice.id, "db.alice");
+        assert!(db.lookup("phone.alice.internal").is_some());
+        assert!(db.lookup("secret.internal").is_none() && db.lookup("secret.bob.internal").is_none());
+        let secret = Names::for_node(&nets, &bob.id, "secret.bob");
+        assert!(secret.lookup("db.internal").is_none() && secret.lookup("phone.alice.internal").is_none());
     }
 }

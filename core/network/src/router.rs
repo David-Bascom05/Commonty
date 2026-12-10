@@ -30,7 +30,8 @@ const DIAL: Duration = Duration::from_secs(15);
 struct View {
     nets: Vec<Network>,
     by_tag: HashMap<Tag, usize>,
-    names: Names,
+    // each local node's own: what its network(s) let it resolve
+    names: HashMap<(Tag, String), Names>,
 }
 
 /// A local node's end: packets for it come out of `rx`; it sends with `Router::send`.
@@ -95,8 +96,9 @@ impl Router {
         self.view().nets.clone()
     }
 
-    pub fn names(&self) -> Names {
-        self.view().names.clone()
+    /// What a local node resolves.
+    pub fn names(&self, net: &NetId, node: &str) -> Names {
+        self.view().names.get(&(net.tag(), node.to_string())).cloned().unwrap_or_default()
     }
 
     /// The networks as the records say now, replacing the last: every
@@ -104,7 +106,11 @@ impl Router {
     /// closed, and every local port whose node is gone or moved ends.
     pub fn set(&self, nets: Vec<Network>) {
         let by_tag = nets.iter().enumerate().map(|(i, n)| (n.id.tag(), i)).collect();
-        let names = Names::for_carrier(&nets, &self.me);
+        let names = nets
+            .iter()
+            .flat_map(|n| n.nodes.iter().filter(|x| x.carrier == self.me).map(move |x| (n.id, x.key())))
+            .map(|(id, k)| ((id.tag(), k.clone()), Names::for_node(&nets, &id, &k)))
+            .collect();
         let v = Arc::new(View { nets, by_tag, names });
         *self.view.write().unwrap_or_else(|e| e.into_inner()) = v.clone();
         let gone: Vec<Arc<Link>> = {
@@ -175,7 +181,8 @@ impl Router {
         if dst == IpAddr::V6(n.id.dns6()) || dst == IpAddr::V4(n.id.dns4()) {
             if n.nodes[a].has(src) {
                 if let Some((sport, 53, q)) = packet::udp(&p) {
-                    if let Some(r) = dns::answer(&v.names, q).and_then(|a| packet::make_udp(dst, 53, src, sport, &a)) {
+                    let names = v.names.get(&(tag, node.to_string())).cloned().unwrap_or_default();
+                    if let Some(r) = dns::answer(&names, q).and_then(|a| packet::make_udp(dst, 53, src, sport, &a)) {
                         self.deliver(&tag, node, r.into());
                     }
                 }
