@@ -559,10 +559,22 @@ impl Controller {
         *self.stored.borrow_mut() = Some((persisted, manifest));
         // records left unnamed by an earlier version or a failed write go
         // once a day: the scan reads every row
+        // (when it last ran is kept in a row: kept in memory only, every
+        // object woken from hibernation ran it again, ~210 rows a save)
         let now = Date::now().as_millis() / 1000;
+        let sql = self.state.storage().sql();
+        if self.collected.get() == 0 {
+            sql.exec("CREATE TABLE IF NOT EXISTS collected(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)", None)?;
+            let at = sql.exec("SELECT value FROM collected WHERE id=1", None)?.to_array::<TextRow>()?;
+            self.collected.set(at.first().and_then(|r| r.value.parse().ok()).unwrap_or(1));
+        }
         if now >= self.collected.get().saturating_add(86_400) && self.slow_until.get() <= now {
             self.collected.set(now);
             store.gc()?;
+            sql.exec(
+                "INSERT INTO collected(id,value) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
+                Some(vec![now.to_string().into()]),
+            )?;
         }
         Ok(())
     }
