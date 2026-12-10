@@ -8,3 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

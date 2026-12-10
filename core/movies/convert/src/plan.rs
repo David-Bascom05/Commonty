@@ -1,5 +1,10 @@
 //! What ffmpeg is asked to do: H.264 and AAC in fragmented MP4, from a
 //! point in the film, on the machine's hardware encoder where it has one.
+//! The file is untrusted: ffmpeg reads it only over the session's address
+//! (`-protocol_whitelist http,tcp`, no file, playlist or data protocols),
+//! with its demuxer pinned to the container recorded at import from a list
+//! of real video demuxers (never concat, HLS or another playlist), and runs
+//! in a sandbox (sandbox.rs).
 
 /// A hardware encoder the machine has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,13 +43,34 @@ impl Target {
 /// Seconds a segment holds, about.
 pub const SEGMENT_SECONDS: u32 = 2;
 
-/// ffmpeg's arguments: the original read from `input` (a session's
-/// address, `serve`, so ffmpeg seeks by ranges) from `from` seconds in, the
-/// first audio track (or `audio`), stereo AAC; `burn`: an image subtitle
-/// track to burn into the picture.
-pub fn args(input: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Vec<String> {
+/// ffmpeg's demuxer for a container recorded at import ("mkv", "mp4"), from
+/// real video demuxers only; anything else is not converted.
+pub fn demuxer(container: &str) -> Option<&'static str> {
+    Some(match container.to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" | "mov" => "mov",
+        "mkv" | "webm" => "matroska",
+        "avi" => "avi",
+        "ts" | "m2ts" => "mpegts",
+        "mpg" | "mpeg" => "mpeg",
+        "wmv" => "asf",
+        "flv" => "flv",
+        "ogv" => "ogg",
+        _ => return None,
+    })
+}
+
+/// ffmpeg's arguments: the original read from `input` (the session's
+/// address), its container `container`, from `from` seconds in, the first
+/// audio track (or `audio`), stereo AAC; `burn`: an image subtitle track to
+/// burn into the picture.
+pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String> {
+    let demux = demuxer(container).ok_or_else(|| format!("not a video container ffmpeg is trusted with: {container}"))?;
+    if !input.starts_with("http://127.0.0.1:") && !input.starts_with("http://[::1]:") {
+        return Err("ffmpeg reads only from this device's session".into());
+    }
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into()];
     if enc == Encoder::Vaapi { a.extend(["-vaapi_device".into(), "/dev/dri/renderD128".into()]); }
+    a.extend(["-protocol_whitelist".into(), "http,tcp".into(), "-f".into(), demux.into()]);
     // a seek before the input: from the keyframe before, fast
     if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
     a.extend(["-i".into(), input.into()]);
@@ -74,7 +100,7 @@ pub fn args(input: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>,
     a.extend(["-c:a".into(), "aac".into(), "-ac".into(), "2".into(), "-b:a".into(), "160k".into()]);
     a.extend(["-f".into(), "mp4".into(), "-movflags".into(), "frag_keyframe+empty_moov+default_base_moof".into(),
         "-frag_duration".into(), format!("{}", u64::from(SEGMENT_SECONDS) * 1_000_000), "pipe:1".into()]);
-    a
+    Ok(a)
 }
 
 /// The MediaSource type of what `args` makes.

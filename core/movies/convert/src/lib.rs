@@ -6,4 +6,5 @@
 //! the player appends to a MediaSource as it does a direct file's.
 pub mod plan;
 pub mod segments;
+pub mod sandbox;
 pub mod serve;

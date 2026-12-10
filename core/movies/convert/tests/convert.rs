@@ -1,5 +1,25 @@
 use commonty_movies_convert::plan::{args, Encoder, Target};
 use commonty_movies_convert::segments::{Piece, Segments};
+use commonty_movies_convert::serve::{start, Peer};
+use std::io::{Read, Write};
+use std::sync::{Arc, OnceLock};
+
+// a session answering only the ffmpeg it starts, contained as the app runs it
+fn convert(bytes: Vec<u8>, container: &str) -> (commonty_movies_convert::serve::Session, std::process::Child) {
+    let total = bytes.len() as u64;
+    let pid = Arc::new(OnceLock::new());
+    let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+        Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+    let a = args(&s.url, container, Encoder::Software, Target::for_link(2000), 0.0, None, None).unwrap();
+    let child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    pid.set(child.id()).unwrap();
+    (s, child)
+}
+
+fn have_ffmpeg() -> bool {
+    std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
 
 fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut v = ((8 + body.len()) as u32).to_be_bytes().to_vec();
@@ -33,13 +53,14 @@ fn plans_for_link_and_hardware() {
     assert_eq!(Target::for_link(20_000).height, 1080);
     assert_eq!(Target::for_link(3000).height, 720);
     assert_eq!(Target::for_link(1000), Target { height: 480, kbps: 608 });
-    let a = args("pipe:0", Encoder::Software, Target::COPY, 61.5, None, None);
+    let url = "http://127.0.0.1:9/abc/v";
+    let a = args(url, "mkv", Encoder::Software, Target::COPY, 61.5, None, None).unwrap();
     let s = a.join(" ");
-    assert!(s.contains("-ss 61.500 -i pipe:0"));
+    assert!(s.contains("-protocol_whitelist http,tcp -f matroska -ss 61.500 -i http://127.0.0.1:9/abc/v"));
     assert!(s.contains("-c:v libx264"));
     assert!(s.contains("frag_keyframe+empty_moov+default_base_moof"));
     assert!(s.ends_with("pipe:1"));
-    let v = args("pipe:0", Encoder::Vaapi, Target::COPY, 0.0, Some(1), Some(0)).join(" ");
+    let v = args(url, "mp4", Encoder::Vaapi, Target::COPY, 0.0, Some(1), Some(0)).unwrap().join(" ");
     assert!(v.contains("-vaapi_device") && v.contains("h264_vaapi") && v.contains("overlay") && v.contains("0:a:1?") && !v.contains("-ss"));
 }
 
@@ -48,21 +69,19 @@ fn plans_for_link_and_hardware() {
 #[test]
 fn ffmpeg_output_cuts_into_segments() {
     let src = std::env::temp_dir().join(format!("movies-convert-{}.mkv", std::process::id()));
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
     let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=6",
         "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "mpeg2video", "-c:a", "ac3", "-shortest"]).arg(&src).status();
     if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
     // read by ranges from a session, as a converting device or box reads it
     let bytes = std::fs::read(&src).unwrap();
-    let total = bytes.len() as u64;
-    let s = commonty_movies_convert::serve::start("127.0.0.1".parse().unwrap(), total, "video/x-matroska",
-        std::sync::Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec()))).unwrap();
-    let mut child = std::process::Command::new("ffmpeg").args(args(&s.url, Encoder::Software, Target::for_link(2000), 0.0, None, None))
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::fs::remove_file(&src).ok();
+    let (session, mut child) = convert(bytes, "mkv");
+    let _keep = session;
     let mut s = Segments::new(child.stdout.take().unwrap());
     let mut kinds = Vec::new();
     while let Some(p) = s.next_piece().unwrap() { kinds.push(matches!(p, Piece::Init(_))); }
     assert!(child.wait().unwrap().success());
-    std::fs::remove_file(&src).ok();
     assert!(kinds[0] && kinds[1..].iter().all(|k| !k), "init first, then media");
     assert!(kinds.len() >= 3, "six seconds in two-second segments: {kinds:?}");
 }
@@ -80,11 +99,9 @@ fn ranges_clamp() {
 
 #[test]
 fn serves_one_address_to_one_client() {
-    use commonty_movies_convert::serve::start;
-    use std::io::{Read, Write};
     let data: Vec<u8> = (0..10_000u32).map(|i| i as u8).collect();
     let d = data.clone();
-    let s = start("127.0.0.1".parse().unwrap(), data.len() as u64, "video/mp4", std::sync::Arc::new(move |at, len| Ok(d[at as usize..(at + len) as usize].to_vec()))).unwrap();
+    let s = start("127.0.0.1".parse().unwrap(), data.len() as u64, "video/mp4", Arc::new(move |at, len| Ok(d[at as usize..(at + len) as usize].to_vec())), Peer::FirstAddress).unwrap();
     let url = s.url.trim_start_matches("http://");
     let (host, path) = url.split_once('/').unwrap();
     let get = |p: &str, range: &str| {
@@ -100,4 +117,82 @@ fn serves_one_address_to_one_client() {
     assert_eq!(&ok[ok.len() - 100..], &data[100..200]);
     assert!(String::from_utf8_lossy(&get("/wrong/v", "bytes=0-1")).starts_with("HTTP/1.1 404"));
     s.stop();
+}
+
+#[test]
+fn ffmpeg_is_held_to_real_video_from_the_session() {
+    let url = "http://127.0.0.1:9/abc/v";
+    for bad in ["m3u8", "hls", "concat", "ffconcat", "txt", "", "image2", "data"] {
+        assert!(args(url, bad, Encoder::Software, Target::COPY, 0.0, None, None).is_err(), "{bad}");
+    }
+    for bad in ["file:///etc/passwd", "pipe:0", "http://example.com/v", "concat:/a|/b", "http://127.0.0.10:9/v"] {
+        assert!(args(bad, "mkv", Encoder::Software, Target::COPY, 0.0, None, None).is_err(), "{bad}");
+    }
+}
+
+// a hostile file named as a film: a playlist and a concat list that point at
+// local files; with the demuxer pinned and only http and tcp allowed,
+// ffmpeg reads neither and makes nothing
+#[test]
+fn hostile_playlists_read_nothing() {
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let hls = b"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile:///etc/hostname\n#EXT-X-ENDLIST\n".to_vec();
+    let concat = b"ffconcat version 1.0\nfile /etc/hostname\n".to_vec();
+    for (bytes, as_) in [(hls.clone(), "mkv"), (hls, "mp4"), (concat.clone(), "avi"), (concat, "mpg")] {
+        let (session, mut child) = convert(bytes, as_);
+        let mut out = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
+        assert!(!child.wait().unwrap().success(), "a playlist named {as_} was converted");
+        assert!(!out.windows(4).any(|w| w == b"mdat"), "media came out of a playlist named {as_}");
+        drop(session);
+    }
+}
+
+#[test]
+fn oversized_and_endless_requests_are_cut_off() {
+    let s = start("127.0.0.1".parse().unwrap(), 100, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), Peer::FirstAddress).unwrap();
+    let url = s.url.trim_start_matches("http://");
+    let (host, path) = url.split_once('/').unwrap();
+    let send = |req: Vec<u8>| {
+        let mut c = std::net::TcpStream::connect(host).unwrap();
+        let _ = c.write_all(&req);
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).to_string()
+    };
+    let long = format!("GET /{path}?{} HTTP/1.1\r\n\r\n", "a".repeat(9000));
+    assert!(!send(long.into_bytes()).contains("206"));
+    let many = format!("GET /{path} HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(100));
+    assert!(!send(many.into_bytes()).contains("206"));
+    let big_header = format!("GET /{path} HTTP/1.1\r\nX-A: {}\r\n\r\n", "b".repeat(9000));
+    assert!(!send(big_header.into_bytes()).contains("206"));
+    // and a fair request still works
+    assert!(send(format!("GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n").into_bytes()).starts_with("HTTP/1.1 206"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_session_refuses_other_processes() {
+    let pid = Arc::new(OnceLock::new());
+    let s = start("127.0.0.1".parse().unwrap(), 100, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), Peer::Process(pid.clone())).unwrap();
+    // a process that is not this test (its parent, say) owns the session
+    pid.set(1).unwrap();
+    let url = s.url.trim_start_matches("http://");
+    let (host, path) = url.split_once('/').unwrap();
+    let mut c = std::net::TcpStream::connect(host).unwrap();
+    write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    assert!(out.is_empty(), "answered a process outside the session");
+    // this test's own process is answered
+    let pid2 = Arc::new(OnceLock::new());
+    let s2 = start("127.0.0.1".parse().unwrap(), 100, "video/mp4", Arc::new(|_, len| Ok(vec![0; len as usize])), Peer::Process(pid2.clone())).unwrap();
+    pid2.set(std::process::id()).unwrap();
+    let url = s2.url.trim_start_matches("http://");
+    let (host, path) = url.split_once('/').unwrap();
+    let mut c = std::net::TcpStream::connect(host).unwrap();
+    write!(c, "GET /{path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+    let mut out = Vec::new();
+    c.read_to_end(&mut out).unwrap();
+    assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 206"));
 }

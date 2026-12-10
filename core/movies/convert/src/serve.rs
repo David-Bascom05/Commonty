@@ -1,21 +1,43 @@
 //! One video over plain HTTP, for one session (movies.md, Casting and
 //! Playing): a TV fetching what is cast, or ffmpeg reading what it
 //! converts. It answers exactly one address, `/<token>/v`, with a random
-//! 128-bit token; after the first fetch only that client's address; only
-//! while the session lasts, and it stops by itself after IDLE with nothing
-//! asked. Ranges are answered from the caller's reader, which decrypts.
-use std::io::{BufRead, BufReader, Write};
+//! 128-bit token, and only to the one peer the session names: the first
+//! client's address (a TV), or connections held by one process tree (the
+//! ffmpeg this device started; there the token is no secret, as a
+//! process's command line is readable by other local users, so the
+//! connection's owner is checked instead). Requests are bounded (line and
+//! header sizes, header count, a deadline each, connections at once), and
+//! the session stops by itself after IDLE with nothing asked. Ranges are
+//! answered from the caller's reader, which decrypts, in parts.
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const IDLE: Duration = Duration::from_secs(600);
 /// The most read from storage at once; a long answer is sent in such parts.
 pub const PART: u64 = 4 << 20;
+/// A request line or header longer than this ends the connection.
+pub const MAX_LINE: u64 = 8 << 10;
+pub const MAX_HEADERS: usize = 64;
+/// The time a request's line and headers may take to arrive.
+pub const DEADLINE: Duration = Duration::from_secs(10);
+/// Connections served at once.
+pub const MAX_CONN: usize = 8;
 
 /// Reads `len` bytes of the video from `at` (fewer at its end).
 pub type Ranges = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>;
+
+/// Whom a session answers.
+#[derive(Clone)]
+pub enum Peer {
+    /// the first client's address, and only it after (a TV on the LAN)
+    FirstAddress,
+    /// loopback sockets held by this process or one under it, its id set
+    /// once it is spawned (Linux: elsewhere nothing is answered)
+    Process(Arc<OnceLock<u32>>),
+}
 
 pub struct Session {
     pub url: String,
@@ -35,9 +57,20 @@ fn token() -> std::io::Result<String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+struct Shared {
+    path: String,
+    total: u64,
+    kind: &'static str,
+    read: Ranges,
+    peer: Peer,
+    first: Mutex<Option<IpAddr>>,
+    last: Mutex<Instant>,
+    open: AtomicUsize,
+}
+
 /// Serve `total` bytes of `kind` ("video/mp4") on `bind` (127.0.0.1 for
 /// ffmpeg, the LAN address for a TV), port chosen by the system.
-pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges) -> std::io::Result<Session> {
+pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: Peer) -> std::io::Result<Session> {
     let listener = TcpListener::bind(SocketAddr::new(bind, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
@@ -45,16 +78,23 @@ pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges) -> std:
     let host = match bind { IpAddr::V6(a) => format!("[{a}]"), IpAddr::V4(a) => a.to_string() };
     let url = format!("http://{host}:{port}/{tok}/v");
     let stop = Arc::new(AtomicBool::new(false));
-    let (s2, path) = (stop.clone(), format!("/{tok}/v"));
-    let client: Arc<Mutex<Option<IpAddr>>> = Arc::default();
-    let last = Arc::new(Mutex::new(Instant::now()));
+    let s2 = stop.clone();
+    let shared = Arc::new(Shared { path: format!("/{tok}/v"), total, kind, read, peer, first: Mutex::new(None), last: Mutex::new(Instant::now()), open: AtomicUsize::new(0) });
     std::thread::spawn(move || {
         while !s2.load(Ordering::SeqCst) {
-            if last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
+            if shared.last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
             match listener.accept() {
                 Ok((conn, from)) => {
-                    let (path, read, client, last) = (path.clone(), read.clone(), client.clone(), last.clone());
-                    std::thread::spawn(move || { let _ = answer(conn, from.ip(), &path, total, kind, &read, &client, &last); });
+                    // over the limit: closed at once
+                    if shared.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONN {
+                        shared.open.fetch_sub(1, Ordering::SeqCst);
+                        continue;
+                    }
+                    let sh = shared.clone();
+                    std::thread::spawn(move || {
+                        let _ = answer(conn, from, port, &sh);
+                        sh.open.fetch_sub(1, Ordering::SeqCst);
+                    });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
                 Err(_) => break,
@@ -82,56 +122,132 @@ pub fn range(header: Option<&str>, total: u64) -> Option<(u64, u64)> {
     Some((start, end - start + 1))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn answer(conn: TcpStream, from: IpAddr, path: &str, total: u64, kind: &str, read: &Ranges, client: &Mutex<Option<IpAddr>>, last: &Mutex<Instant>) -> std::io::Result<()> {
+/// One line of at most MAX_LINE bytes; None at the end, an error past it.
+pub fn line(r: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let n = r.by_ref().take(MAX_LINE + 1).read_until(b'\n', &mut buf)?;
+    if n == 0 { return Ok(None); }
+    if buf.last() != Some(&b'\n') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a line too long or cut short"));
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).trim_end().to_string()))
+}
+
+/// What a request asks: its method, target, Range and whether to close.
+pub type Asked = (String, String, Option<String>, bool);
+
+/// A request's line and headers, bounded in size, count and time.
+pub fn request(r: &mut impl BufRead, deadline: Instant) -> std::io::Result<Option<Asked>> {
+    let Some(first) = line(r)? else { return Ok(None) };
+    let mut parts = first.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+    let (mut asked, mut close) = (None, false);
+    let mut n = 0;
+    loop {
+        n += 1;
+        if n > MAX_HEADERS || Instant::now() > deadline {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "too many headers, or too slow"));
+        }
+        let Some(h) = line(r)? else { return Ok(None) };
+        if h.is_empty() { break; }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("range") { asked = Some(v.trim().to_string()); }
+            if k.eq_ignore_ascii_case("connection") && v.trim().eq_ignore_ascii_case("close") { close = true; }
+        }
+    }
+    Ok(Some((method, target, asked, close)))
+}
+
+fn allowed(sh: &Shared, from: SocketAddr, port: u16) -> bool {
+    match &sh.peer {
+        Peer::FirstAddress => sh.first.lock().map(|mut f| *f.get_or_insert(from.ip()) == from.ip()).unwrap_or(false),
+        Peer::Process(pid) => {
+            // the process may connect a moment before its id is set
+            let until = Instant::now() + Duration::from_secs(2);
+            let pid = loop {
+                if let Some(p) = pid.get() { break *p; }
+                if Instant::now() > until { return false; }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            from.ip().is_loopback() && owned_by(pid, from.port(), port)
+        }
+    }
+}
+
+fn answer(conn: TcpStream, from: SocketAddr, port: u16, sh: &Shared) -> std::io::Result<()> {
     conn.set_nonblocking(false)?;
-    conn.set_read_timeout(Some(Duration::from_secs(10)))?;
+    conn.set_read_timeout(Some(DEADLINE))?;
+    conn.set_write_timeout(Some(Duration::from_secs(30)))?;
+    // the peer first, before a byte of the request is read
+    if !allowed(sh, from, port) { return Ok(()); }
     let mut r = BufReader::new(conn.try_clone()?);
     let mut w = conn;
     loop {
-        let mut line = String::new();
-        if r.read_line(&mut line)? == 0 { return Ok(()); }
-        let mut parts = line.split_whitespace();
-        let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-        let mut asked = None;
-        let mut close = false;
-        loop {
-            let mut h = String::new();
-            if r.read_line(&mut h)? == 0 { return Ok(()); }
-            let h = h.trim_end();
-            if h.is_empty() { break; }
-            if let Some((k, v)) = h.split_once(':') {
-                if k.eq_ignore_ascii_case("range") { asked = Some(v.trim().to_string()); }
-                if k.eq_ignore_ascii_case("connection") && v.trim().eq_ignore_ascii_case("close") { close = true; }
-            }
-        }
-        // the session's one address, and after its first fetch, one client
-        let allowed = target == path && (method == "GET" || method == "HEAD") && {
-            let mut c = client.lock().map_err(|_| std::io::Error::other("lock"))?;
-            *c.get_or_insert(from) == from
-        };
-        if !allowed {
+        let Some((method, target, asked, close)) = request(&mut r, Instant::now() + DEADLINE)? else { return Ok(()) };
+        if target != sh.path || (method != "GET" && method != "HEAD") {
             w.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
             return Ok(());
         }
-        if let Ok(mut l) = last.lock() { *l = Instant::now(); }
+        if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
+        let total = sh.total;
         let Some((start, len)) = range(asked.as_deref(), total) else {
             write!(w, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         };
-        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {kind}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n\r\n", start + len - 1)?;
+        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n\r\n", sh.kind, start + len - 1)?;
         if method == "GET" {
             // in parts, so a long answer never sits whole in memory; a
             // client that goes away ends it
             let mut at = start;
             while at < start + len {
-                let part = read(at, PART.min(start + len - at)).map_err(std::io::Error::other)?;
+                let part = (sh.read)(at, PART.min(start + len - at)).map_err(std::io::Error::other)?;
                 if part.is_empty() { return Ok(()); }
                 w.write_all(&part)?;
                 at += part.len() as u64;
-                if let Ok(mut l) = last.lock() { *l = Instant::now(); }
+                if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
             }
         }
         if close { return Ok(()); }
     }
+}
+
+/// Whether the loopback connection from `peer_port` to `our_port` is held
+/// by `pid` or a process under it (Linux: /proc).
+#[cfg(target_os = "linux")]
+pub fn owned_by(pid: u32, peer_port: u16, our_port: u16) -> bool {
+    let port = |a: &str| a.rsplit(':').next().and_then(|p| u16::from_str_radix(p, 16).ok());
+    let inode = ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|t| {
+        t.lines().skip(1).find_map(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            (c.len() > 9 && port(c[1]) == Some(peer_port) && port(c[2]) == Some(our_port)).then(|| c[9].to_string())
+        })
+    });
+    let Some(inode) = inode else { return false };
+    let want = format!("socket:[{inode}]");
+    tree(pid).into_iter().any(|p| {
+        std::fs::read_dir(format!("/proc/{p}/fd")).map(|d| d.flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l.to_string_lossy() == want))).unwrap_or(false)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn owned_by(_pid: u32, _peer_port: u16, _our_port: u16) -> bool { false }
+
+// a process and every process under it
+#[cfg(target_os = "linux")]
+fn tree(root: u32) -> Vec<u32> {
+    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc").map(|d| d.flatten().filter_map(|e| {
+        let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // the parent is the second field after the name, which ends at the last ')'
+        let ppid = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?;
+        Some((pid, ppid))
+    }).collect()).unwrap_or_default();
+    let mut out = vec![root];
+    let mut i = 0;
+    while i < out.len() {
+        let p = out[i];
+        out.extend(parents.iter().filter(|(_, pp)| *pp == p).map(|(c, _)| *c));
+        i += 1;
+    }
+    out
 }
