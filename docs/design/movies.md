@@ -466,6 +466,9 @@ Built:
   the stream; the device appends them as its own. A box that refuses or
   sends nothing in four seconds is passed over for the next, then this
   computer. Nothing is written to the box's disk.
+- A still from a film's own frames at import, on a computer with ffmpeg
+  (a tenth of the way in, not past five minutes), for a title with no
+  picture; elsewhere a frame a minute into its first playing, as before.
 - Track details at import (`core/movies/core/src/probe.rs`): the length
   and each track's kind, codec as MediaSource names it (avc1, hvc1, av01,
   vp09, mp4a.40.x, ac-3, ec-3, opus, …), language and picture size, read
@@ -518,8 +521,6 @@ Not yet:
   library, its members' boxes: they need the box to know whose it is,
   which it does not, and the metered allowance); the phone-friendly copy;
   hardware encoders on a computer (a box takes `commonty.movies.encoder`).
-- The still from a film's frames at import (taken a minute into its first
-  playing for now).
 - MP4 timed text (tx3g) tracks; OpenSubtitles search (off by default,
   needs the person's own account in Settings); the subtitle size and
   language in Settings, Movies (they are set from the player now).
@@ -548,6 +549,21 @@ Not yet:
 - Converting on boxes reaches boxes with the next box OS release
   (`commonty.movies.enable`, on every storing box unless its facts say
   `"movies": false`).
-- Handoff, next in order: the still from frames at import;
-  shared libraries in organisations' spaces; casting last,
-  reusing `serve.rs` with `Peer::FirstAddress` on the LAN address.
+- Handoff, next in order:
+  - Shared libraries in organisations' spaces: the access rules know
+    Files, Git and Photos only (`core/accounts/core/src/access.rs`
+    `Service`, `SERVICES = 3`, in the Lean-extracted core); Movies needs
+    its own service there (proofs regenerated), then a `Blobs` over
+    `Device::with_shared` (shared.rs, as Photos' albums), the space
+    switcher choosing the library, and converting on the library owner's
+    and members' boxes (`placement::choose` with their facts, which needs
+    a way for a box's owner to be known to a member's device).
+  - Casting last: mDNS for Cast and AirPlay receivers, the Cast V2
+    protocol (TLS, protobuf) and AirPlay's HTTP, serving through
+    `serve.rs` with `Peer::FirstAddress` on the LAN address.
+  - A VM test that a box's converter service gives each conversion its
+    own user id under systemd (the root-only unit test
+    `a_box_conversion_runs_as_its_own_user` skips without root).
+  - The Movies settings (posters and details, subtitle size and language,
+    downloads) in Settings, Movies; they are in the player and the
+    Downloads dialog now.

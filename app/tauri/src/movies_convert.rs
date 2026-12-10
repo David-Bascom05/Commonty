@@ -304,6 +304,32 @@ impl Device {
     }
 }
 
+/// One frame of a file being imported, as a JPEG at the size posters are
+/// drawn: a tenth of the way in and not past five minutes, by ffmpeg here,
+/// contained as a conversion, reading the file by ranges (movies.md,
+/// Metadata). None where this computer cannot.
+pub(crate) fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>> {
+    use commonty_movies_core::probe::At;
+    use std::io::Read;
+    if !available() { return None; }
+    let demux = plan::demuxer(container)?;
+    let at = (duration_ms / 10).min(300_000) as f64 / 1000.0;
+    let file = Arc::new(std::sync::Mutex::new(f.try_clone()?));
+    let total = f.size();
+    let read: serve::Ranges = Arc::new(move |at, len| file.lock().unwrap_or_else(|e| e.into_inner()).read_at(at, len as usize).ok_or_else(|| "unreadable".to_string()));
+    let pid = Arc::new(OnceLock::new());
+    let session = serve::start([127, 0, 0, 1].into(), total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).ok()?;
+    let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux, "-ss", &format!("{at:.3}"), "-i", &session.url,
+        "-frames:v", "1", "-vf", "scale=780:-2", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"].map(String::from).to_vec();
+    let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let _ = pid.set(child.id());
+    let mut out = Vec::new();
+    child.stdout.take()?.take(4 << 20).read_to_end(&mut out).ok()?;
+    let ok = child.wait().ok()?.success();
+    drop(session);
+    (ok && out.len() > 3 && out[..3] == [0xFF, 0xD8, 0xFF]).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

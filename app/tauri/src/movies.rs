@@ -439,7 +439,17 @@ impl Device {
                     }
                 }
                 let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles };
+                let ms = adding.duration_ms;
                 m.add_file(&b, &opener, adding, &title, now)?;
+                // a still from its own frames, for a title with no picture yet
+                // (a tenth of the way in, not past five minutes), where this
+                // computer can decode it; else a minute into its first playing
+                if m.library().titles.get(&title).is_some_and(|t| t.still.is_none()) {
+                    if let Some(jpeg) = local.as_ref().and_then(|f| crate::movies_convert::still_of(f, &container_of(&file), ms)) {
+                        let name = m.put_art(&b, &format!("still {title}"), &jpeg)?;
+                        m.change_title(&b, &title, |t| t.still = Some(name))?;
+                    }
+                }
                 Ok::<_, String>(())
             })();
             self.movies_import_note(|st| {
@@ -595,6 +605,8 @@ impl Device {
     }
 }
 
+fn container_of(file: &str) -> String { file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default() }
+
 // the subtitle files beside a video ("Film.en.srt", "Film.vtt"), as WebVTT
 fn sidecars(video: &std::path::Path) -> Vec<(String, String)> {
     let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().map(|s| s.to_string_lossy().to_string())) else { return Vec::new() };
@@ -614,13 +626,14 @@ fn sidecars(video: &std::path::Path) -> Vec<(String, String)> {
 }
 
 // a file picked for import, read by range for its index
-struct LocalFile(std::fs::File, u64);
+pub(crate) struct LocalFile(std::fs::File, u64);
 impl LocalFile {
     fn open(p: &std::path::Path) -> Option<LocalFile> {
         let f = std::fs::File::open(p).ok()?;
         let n = f.metadata().ok()?.len();
         Some(LocalFile(f, n))
     }
+    pub(crate) fn try_clone(&self) -> Option<LocalFile> { Some(LocalFile(self.0.try_clone().ok()?, self.1)) }
 }
 impl commonty_movies_core::probe::At for LocalFile {
     fn size(&self) -> u64 { self.1 }
