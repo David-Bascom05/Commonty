@@ -640,6 +640,8 @@ Private network, built 2026-12-09 on branch `private-network`
     nobody else's out, and a list goes with its server's placement; its
     version stays as a high-water mark (on disk too), so an old list is
     stale when the server is placed again.
+  - Shipped 2026-12-10: #205 merged (e0f4f69); the users Worker and the
+    controller deployed from it; box OS release 0.33 carries the box side.
   - Limits: one record is at most 48 KiB, so the guests ledger signed whole
     holds about 150 grants before it needs pages.
 - The attach socket (`vm::serve_attach`) is what the compute service calls
