@@ -1,0 +1,198 @@
+# Live change feed and phone push
+
+Decided by David on 2026-12-10, before more services lean on polling:
+
+- F1: a live change feed over iroh. A device holds one connection to a
+  nearby box; the box sends a tiny signal when it stores a change in a
+  space the device follows; the device fetches only what changed.
+  Cloudflare only wakes a device no box can reach.
+- F2: phone push the normal way: FCM on Android, APNs on iPhone later,
+  carrying an empty wake-up ping. The app fetches and decrypts the real
+  notification itself (as Signal does). UnifiedPush maybe later.
+
+Both sit on the transport (transport.md) and on the read gate storage
+already has (storage.md, Key hierarchy; shared-content.md). Nothing here
+grants anything new.
+
+## What a signal is
+
+- A space is what storage.md calls one: an account's personal storage
+  (`o/<owner>/`) or one shared-content namespace (`s/<record>/<service>/
+  <thing>/`). Its feed id is `BLAKE3-derive_key("commonty feed space v1",
+  prefix)`, 32 bytes.
+- A signal is `(space, seq, topic)`. `seq` counts that box's changes in
+  that space since the box started (its run, a random 64-bit number said
+  with it): a device keeps a cursor per box and run. `topic` says which
+  service should look: files (the catalog marks, `index/`), mail (`mail/`),
+  git (`git/`, `repos/`), ci (`ci/`), shared (a namespace's heads), account
+  (the chain), notice (a controller event for the owner). Pieces and stripe
+  records make no signal: they always come before the index entry that
+  names them.
+- A box keeps the last 256 signals of each space in memory, nothing on
+  disk. A device that follows again with a cursor the box still has gets
+  what it missed; an older cursor, another run or another box gets `gap`,
+  and the device does one change-aware sync of that space (app.md: one
+  list of the marks, only moved catalogs read).
+- Who can read one: signals travel only on iroh connections whose other
+  end proved its key and was let in by the gate below, or sealed to one
+  device's X25519 key (the `seal` key its account link names) when they go
+  through Cloudflare. Relays, Cloudflare and Google see neither the space
+  nor the sequence.
+
+## Following
+
+- ALPN `commonty/feed/1`. A device opens one connection to one box and one
+  long stream on it. It sends `follow`: the spaces it wants with its cursor
+  for each, the box it is for, the time, a nonce, its seal key and, on a
+  phone, its push handle; signed by the device key, and the key must be the
+  one the connection proved.
+- The box checks each space as it checks a read (`Op::Get`, Purpose
+  ReadExisting): a personal space only for a device the newest account
+  link lists, a shared namespace only by the shared gate's Read rule. A
+  space it refuses is answered `refused` and never sent; the rest are
+  answered `followed` with the box's run and seq, then what was missed.
+- The box looks again before every signal it sends (in memory: the signers
+  and grants it already keeps), on every newer account chain or access
+  record it stores, and every two seconds. A device it no longer lets read
+  a space is sent nothing more for it; a device no longer in its account is
+  closed (403) and loses its push registration.
+- Which box: the nearest of the signed boxes list (the app's `Net` already
+  measures them), all boxes serving every member's personal space and
+  every namespace. One connection carries every space the device follows.
+  When it drops, the next nearest is tried (1 s, doubling to 30 s), and on
+  a new network all of them again.
+- Steady state: no polling. The connection's QUIC keepalive is the only
+  traffic while nothing changes. The app keeps a safety resync every hour
+  (`sync::SAFETY_EVERY`), at once on a new network, and one catch-up after
+  each `gap`.
+
+## Between boxes
+
+- A change stored on box X reaches devices that follow box Z through a box
+  to box signal on the same ALPN. A box with followers of a space tells the
+  fleet's other boxes it is interested (`interest`, the space ids only);
+  X sends `origin` (space prefix, topic, change id) to the boxes interested
+  in that space, nobody else, and Z, which must itself serve that space,
+  makes a signal of its own. A box never passes on what another sent it, so
+  nothing loops; a change written to several boxes is one signal (the
+  change id, a hash of the name and body, is kept a minute).
+- A box takes nothing from another on its word: `origin` only makes Z tell
+  its own followers to look, and they read from storage as always.
+- Other programs on a box (mail, git, CI, the control agent) tell the
+  storage box of their changes on a local socket (`/run/commonty-feed/
+  sock`, owner-only). The storage box's own puts go straight to the feed.
+
+## Away and push
+
+- A device that drops its connection is kept as parked on the box it last
+  followed, with what it followed, its seal key and push handle (on the
+  box's own disk, `feed/parked`, never in a space). It is dropped when it
+  follows any box again (boxes say who follows them in `interest`), when
+  its account drops it, or after 30 days.
+- A change to a space a parked device followed is a wake for it: at most
+  one a device every 30 seconds, and none while it follows any box.
+- Wakes go to the storage Worker in batches: one signed request a box at
+  most every 2 seconds (`POST /v1/wake`), each item a device's opaque
+  handle and the signal sealed to that device's seal key.
+- The Worker, for each item: a push handle becomes one FCM send with an
+  empty data message (collapse key, high priority, no text); a device that
+  has the fallback socket open gets the sealed signal on it. Rate-limited
+  per handle (one in 30 s) and per box (600 an hour).
+- The fallback socket: a device that reaches no box keeps a hibernating
+  WebSocket to its account's object in the storage Worker
+  (`/v1/feed/socket`, admitted by its account chain as the relay is). It
+  syncs through the Cloudflare relay when a sealed signal comes.
+
+## Push handles
+
+- FCM is sent by the storage Worker: it already checks every box's signed
+  request against the boxes list, and its JavaScript signs the OAuth token
+  (RS256, WebCrypto) without a new dependency. The service account is its
+  secret `FCM_SERVICE_ACCOUNT`; boxes never hold Google credentials, and
+  nothing about pushes is stored in the Worker.
+- A phone gets its FCM token, sends it signed to the Worker
+  (`POST /v1/push/handle`, its account chain beside it as for the relay),
+  and gets back its handle: the token sealed under a key the Worker derives
+  from its secret (AES-256-GCM, the device key in the associated data). The
+  handle goes in the device's `follow`, and so is kept per device by the
+  box it parks on. The Worker unseals a handle only to send, and a handle
+  shown for another device does not open.
+- A revoked device: every box drops its parked entry and handle as soon as
+  it stores the newer chain, and the Worker checks the handle's device
+  against the newest chain it holds before sending. A new secret makes
+  every handle useless; phones get a new one at their next unlock.
+
+## Waking up
+
+- The ping is empty: Google learns only that this phone was woken.
+- Unlocked (the app in the background, within its idle window): the app
+  follows again, fetches what changed, decrypts it and shows the real
+  notification (who wrote, which repository, which job).
+- Locked: the device key needs the person (app.md), so nothing can be
+  opened. The app shows the topic alone, as "New mail" is shown today
+  ("New mail", "Files changed", "A CI job finished"), from the sealed
+  signal it is given on the fallback socket or, with only a ping, after
+  the next unlock. Whether a phone should keep a notify-only key so a
+  locked app can say more is a question for David (Open, below).
+
+## Budget
+
+Per change, while boxes are reachable: zero Cloudflare requests (signals
+go box to device and box to box). Cloudflare is used for:
+
+```
+feed: wakes for parked devices   batched a box every 2 s   1 Worker + <=1 DO request a batch
+feed: push handle                 one a phone an unlock     1 Worker request
+feed: fallback socket             only with no box          hibernating; 1/20 a message in
+```
+
+`workers/budget` models them (budget.mjs `feed` rows); the test stays green
+at 100 members and 40 boxes.
+
+## What it must show
+
+- A change on one device on another's screen in under a second on one
+  network and under two across homes (the test measures the signal and the
+  sync behind it).
+- A device that does not follow a space gets nothing of it, and a device
+  that may not read it is refused.
+- A revoked device gets no further signal and no push, at once.
+- Zero Cloudflare requests per change while boxes are reachable (counted).
+- A wake reaching an Android emulator.
+- Lean (`proofs/model/Feed`): a device learns signals only for spaces it
+  can read; revocation stops signals.
+
+## Open
+
+- A notify-only key on phones, so a locked app can show who and what
+  instead of the topic alone: kept in the keystore without the person,
+  vouched for by the device key, and reading only sealed notification
+  summaries the boxes make. David to decide.
+- APNs: with the iPhone app.
+
+## Setting up FCM (David)
+
+Account creation is David's. Once, in a browser:
+
+1. console.firebase.google.com, Add project, name it `commonty`, Google
+   Analytics off.
+2. In the project, Add app, Android, package name `org.commonty.app`,
+   nickname Commonty; skip the SDK steps. In Project settings, General,
+   note the project ID, the app's App ID (`1:...:android:...`), the Web API
+   key and, under Cloud Messaging, the Sender ID. None of these is secret;
+   they go in the app's build.
+3. console.cloud.google.com, the same project, APIs and services: make sure
+   "Firebase Cloud Messaging API" (V1) is enabled.
+4. IAM and admin, Service accounts, Create service account `commonty-push`,
+   role "Firebase Cloud Messaging API Admin" only. Its Keys tab, Add key,
+   JSON: a file downloads.
+5. `npx wrangler secret put FCM_SERVICE_ACCOUNT --name <the storage Worker>`
+   and paste the file's contents, then delete the file.
+
+## Internal notes
+
+- Order: this page; `core/feed` (signals, the hub, following, between
+  boxes, parked devices and the wake batcher, tests on `mem` and iroh);
+  the storage box and the other services; the app; the Worker's wake and
+  handle routes with the budget rows; Android's FCM receiver; the Lean
+  model.
