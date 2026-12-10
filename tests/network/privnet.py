@@ -2,10 +2,12 @@
 # Networking): VM to VM across homes by .internal names, a Postgres standby
 # replicating from its primary in the other home, alice's laptop through its
 # OS interface and her tablet through the app's own stack, a guest reaching
-# her game server and nothing else, a stranger refused, and a member the
-# users log drops cut off at once.
+# her game server and nothing else, a stranger refused, a revoked device and
+# a member the users log drops cut off at once. No record is placed by hand:
+# they reach box1 on its feed socket, box2 and every device over the feed.
 relay_url = "https://20.0.0.1:8443"
 attach = "/run/privnet.sock"
+feed = "/run/privnet-feed.sock"
 
 start_all()
 for m in (outside, bob, guest, nat1, nat2, box1, box2):
@@ -17,24 +19,22 @@ outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit re
 outside.wait_until_succeeds("journalctl -u relay | grep -q 'relay ready'")
 cert = outside.succeed("base64 -w0 /tmp/relay.der")
 
-box1.succeed("mkdir -p /tmp/b && commonty-privnet book /tmp/b")
-
-
-def share_book():
-    book = box1.succeed("base64 -w0 /tmp/b/book.json")
-    for m in (box2, outside, bob, guest):
-        m.succeed(f"mkdir -p /tmp/b && echo {book} | base64 -d > /tmp/b/book.json.tmp && mv /tmp/b/book.json.tmp /tmp/b/book.json")
-
-
-share_book()
-ids = dict(line.split() for line in box1.succeed("cat /tmp/b/ids").strip().splitlines())
-print(ids)
 for m in (box1, box2, outside, bob, guest):
     m.succeed(f"echo {cert} | base64 -d > /tmp/relay.der")
 
 for seed, b in (("1", box1), ("2", box2)):
-    b.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit privnet -- commonty-privnet box {seed} /tmp/b/book.json {attach} {relay_url} /tmp/relay.der")
+    b.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit privnet -- commonty-privnet box {seed} {attach} {feed} {relay_url} /tmp/relay.der")
     b.wait_until_succeeds("journalctl -u privnet | grep -q 'box ready'")
+
+# the records' sources (the users Worker, alice's devices, the controller)
+# tell box1, as the control agent does; box2 has them only over the feed
+box1.succeed(f"mkdir -p /tmp/b && systemd-run --setenv=PATH=/run/current-system/sw/bin --unit issue -- commonty-privnet issue {feed} /tmp/b")
+box1.wait_until_succeeds("test -s /tmp/b/ids")
+ids = dict(line.split() for line in box1.succeed("cat /tmp/b/ids").strip().splitlines())
+print(ids)
+for b in (box1, box2):
+    b.wait_until_succeeds("journalctl -u privnet -o cat | grep -q 'records log .* placements 4'", timeout=120)
+box2.fail("test -e /tmp/b")
 
 
 def vm(b, ns, net, node, tap="pn0"):
@@ -102,7 +102,7 @@ def ever_connected(b, seed):
 
 
 def device(m, seed, unit, extra=""):
-    m.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit {unit} -- commonty-privnet device {seed} /tmp/b/book.json {relay_url} /tmp/relay.der /tmp/{unit}.nets {extra}")
+    m.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit {unit} -- commonty-privnet device {seed} {relay_url} /tmp/relay.der /tmp/{unit}.nets {extra}")
     m.wait_until_succeeds(f"journalctl -u {unit} | grep -q 'device ready'")
     nets = {}
     for line in m.succeed(f"cat /tmp/{unit}.nets").strip().splitlines():
@@ -123,7 +123,7 @@ with subtest("alice's laptop, through its OS interface"):
     outside.wait_until_succeeds(f"ping -c1 -W3 {replica}", timeout=60)
 
 with subtest("alice's tablet, through the app's own stack, forwarding a port"):
-    outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit tablet -- commonty-privnet forward 25 /tmp/b/book.json {relay_url} /tmp/relay.der 127.0.0.1:15432 db.blog.internal 5432")
+    outside.succeed(f"systemd-run --setenv=PATH=/run/current-system/sw/bin --unit tablet -- commonty-privnet forward 25 {relay_url} /tmp/relay.der 127.0.0.1:15432 db.blog.internal 5432")
     outside.wait_until_succeeds("journalctl -u tablet | grep -q 'forward ready'")
     outside.wait_until_succeeds("pgx psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select count(*) from t' | grep -qx 2", timeout=90)
 
@@ -163,9 +163,16 @@ with subtest("a member the users log drops is cut off at once"):
     box1.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -qE '[[,]22[],]'")
     # bob is not on alice's own network
     bob.fail(f"ping -c1 -W2 {db}")
-    box1.succeed("commonty-privnet book /tmp/b without-bob")
-    share_book()
+    box1.succeed("touch /tmp/b/remove")
     box1.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -vqE '[[,]22[],]'", timeout=10)
     bob.fail(f"ping -c3 -W2 {ci}")
     # alice is still on her organisation's network
     outside.wait_until_succeeds(f"ping -c1 -W3 {ci}", timeout=30)
+
+with subtest("a device alice revokes is cut off at once, her other device stays"):
+    outside.succeed("pgx psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select 1'")
+    box1.succeed("touch /tmp/b/revoke")
+    box1.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -vqE '[[,]25[],]'", timeout=10)
+    box2.wait_until_succeeds("journalctl -u privnet -o cat | grep '^connected \\[' | tail -1 | grep -vqE '[[,]25[],]'", timeout=10)
+    outside.fail("timeout 10 pgx psql -h 127.0.0.1 -p 15432 -U pg -d postgres -tAc 'select 1'")
+    outside.succeed(f"ping -c1 -W3 {db}")

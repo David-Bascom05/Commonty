@@ -100,6 +100,17 @@ pub struct BoxConfig {
     // converts videos for owners' devices on the transport (convert.rs)
     #[serde(default)]
     pub convert_socket: Option<PathBuf>,
+    // The private networks (network.rs): the controller's key that signs
+    // placements (fleet.json's controlKey), and the attach socket the
+    // compute service asks for a VM's link on, with its group. With the
+    // users settings and users_names_key, the box keeps the networks'
+    // records and runs their router.
+    #[serde(default)]
+    pub control_key: Option<String>,
+    #[serde(default)]
+    pub network_attach: Option<PathBuf>,
+    #[serde(default)]
+    pub network_attach_group: Option<String>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]

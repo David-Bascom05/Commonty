@@ -6591,12 +6591,24 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
           }
           {
             name = "commonty-accounts-guests";
             packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-feed";
+            packageId = "commonty-feed";
           }
           {
             name = "commonty-network";
@@ -6653,6 +6665,12 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
           }
           {
             name = "tokio";
@@ -7052,6 +7070,10 @@ rec {
           {
             name = "commonty-movies-convert";
             packageId = "commonty-movies-convert";
+          }
+          {
+            name = "commonty-network";
+            packageId = "commonty-network";
           }
           {
             name = "commonty-storage";

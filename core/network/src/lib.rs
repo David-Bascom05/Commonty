@@ -8,6 +8,8 @@
 
 pub mod addr;
 pub mod book;
+#[cfg(unix)]
+pub mod boxside;
 pub mod dns;
 pub mod kept;
 pub mod packet;
@@ -20,4 +22,4 @@ pub mod userspace;
 #[cfg(unix)]
 pub mod vm;
 
-pub use router::{NetTrust, Port, Router, ALPN};
+pub use router::{only_network, NetTrust, Port, Router, ALPN, NET_ONLY};

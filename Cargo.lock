@@ -1820,8 +1820,11 @@ name = "commonty-network-testing"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-feed",
  "commonty-network",
  "commonty-storage",
  "commonty-transport",
@@ -1834,6 +1837,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "ssh-key",
  "tokio",
  "tracing-subscriber",
 ]
@@ -1949,6 +1953,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-feed",
  "commonty-movies-convert",
+ "commonty-network",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-transport",

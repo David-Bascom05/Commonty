@@ -1,40 +1,51 @@
 // The pieces of tests/network (a member's private network across two homes),
 // one program, never on a box:
-//   privnet relay <listen> <url> <cert.der>                a relay that serves anyone
-//   privnet book <dir> [without-bob]                       the signed records
-//   privnet box <seed> <book> <attach.sock> <relay-url> <cert.der>
-//   privnet device <seed> <book> <relay-url> <cert.der> <out> [claim]
-//   privnet forward <seed> <book> <relay-url> <cert.der> <listen> <name> <port>
+//   privnet relay <listen> <url> <cert.der>              a relay that serves anyone
+//   privnet issue <feed.sock> <dir>                      the records' sources, told to a box
+//   privnet box <seed> <attach.sock> <feed.sock> <relay-url> <cert.der>
+//   privnet device <seed> <relay-url> <cert.der> <out> [claim]
+//   privnet forward <seed> <relay-url> <cert.der> <listen> <name> <port>
 //   privnet vm <attach.sock> <network-hex> <node> <netns> <tap>  inside the VM's netns
-// The book is what the signed records say: the users log (an admin's
-// signature stands in for the Worker's), each account's chain, the
-// controller's placements. Boxes and devices check it, build the networks
-// from it and take it again whenever the file changes. `claim` is a node
-// that adds itself to alice's network, as a stranger would; `vm` is QEMU's
-// side of a VM's link, a TAP device in a network namespace.
-use base64::Engine;
-use commonty_accounts_core::access::{act, new_access, Kind as AccessKind, Op};
-use commonty_accounts_core::org::Role as OrgRole;
+// Nothing is placed by hand: `issue` is what the users Worker, members'
+// devices and the controller say (a real users log, account chains and an
+// access record from the Worker's own logic, the guests ledger under the
+// names key, placements under the controller's key), handed to box1 on its
+// feed socket as the control agent hands it placements. The boxes keep and
+// check them as the storage service does (`kept::Keeper` on the feed's hub,
+// the router following it), pass them to each other over the feed, and
+// devices take them from the box they follow. `issue` goes on: a file
+// `revoke` in its dir revokes alice's tablet (her newer chain), `remove`
+// has an admin remove bob (the log's next page). `claim` is a node that
+// adds itself to alice's network, as a stranger would; `vm` is QEMU's side
+// of a VM's link, a TAP device in a network namespace.
+use commonty_accounts::transport::Local;
+use commonty_accounts::Users;
+use commonty_accounts_core::access::Kind as AccessKind;
+use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_guests::{Grant, Guest, Guests};
-use commonty_network::book::{self, Placement, Records, Signed};
-use commonty_network::records::{networks, Key, Org, Server};
-use commonty_network::rules::{Entry, Network, Role};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub};
+use commonty_network::book::{self, Placement};
+use commonty_network::kept::{self, Keeper, Ledger, Rec, Signers};
+use commonty_network::records::Key;
+use commonty_network::rules::{Entry as NetEntry, Network, Role};
 use commonty_network::{NetTrust, Router};
 use commonty_storage::account::{Account, Member};
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::iroh::{Config, IrohTransport};
-use commonty_transport::{NodeKey, Transport};
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use commonty_transport::{Kind, NodeAddr, NodeKey, Peer, Transport, Trust};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::json;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CONTROLLER: [u8; 32] = [77; 32];
-const ADMIN: [u8; 32] = [78; 32];
-const LOG: &[u8] = b"commonty test users log\0";
+const NAMES: [u8; 32] = [78; 32];
+const FLEET: [u8; 32] = [79; 32];
+const BOXES: [&str; 2] = ["1", "2"];
 
 fn seed_key(seed: &str) -> SigningKey {
     let n: u8 = seed.parse().expect("a seed is a small number");
@@ -49,235 +60,209 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-struct PersonRec {
-    account: String,
-    name: String,
-    guest: bool,
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-struct OrgRec {
-    key: String,
-    name: String,
-    owner: String,
-    members: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct ServerRec {
-    thing: String,
-    invited: Vec<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-struct Log {
-    people: Vec<PersonRec>,
-    orgs: Vec<OrgRec>,
-    servers: Vec<ServerRec>,
-    // (guest account, thing, inviter)
-    grants: Vec<(String, String, String)>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Book {
-    log: String,
-    sig: String,
-    chains: Vec<String>,
-    placements: Vec<Signed>,
-}
-
-fn key(s: &str) -> Key {
-    let mut k = [0; 32];
-    hex::decode_to_slice(s, &mut k).expect("a hex key");
-    k
+fn signers() -> Signers {
+    Signers {
+        owner: public(&SigningKey::from_bytes(&FLEET)),
+        admins: vec![admin().public_key().to_openssh().unwrap()],
+        names: public(&SigningKey::from_bytes(&NAMES)),
+        controller: public(&SigningKey::from_bytes(&CONTROLLER)),
+    }
 }
 
 struct Person {
     master: u8,
-    name: &'static str,
-    guest: bool,
-    devices: &'static [(&'static str, &'static str)],
+    devices: Vec<(&'static str, &'static str)>,
 }
 
-const PEOPLE: &[Person] = &[
-    Person { master: 11, name: "alice", guest: false, devices: &[("laptop", "21"), ("tablet", "25")] },
-    Person { master: 12, name: "bob", guest: false, devices: &[("laptop", "22")] },
-    Person { master: 13, name: "gus", guest: true, devices: &[("pc", "23")] },
-];
-
-fn account(master: u8) -> Key {
-    Keys::from_master([master; 32]).owner()
+impl Person {
+    fn account(&self) -> SigningKey {
+        SigningKey::from_bytes(&[self.master + 100; 32])
+    }
+    fn keys(&self) -> Keys {
+        Keys::from_master([self.master; 32])
+    }
+    fn chain(&self, gen: u64) -> Account {
+        let keys = self.keys();
+        let mut a = Account::new(keys.owner());
+        let mut g = 1;
+        let mut all: Vec<(&str, &str)> = PEOPLE_ALL.iter().find(|p| p.0 == self.master).map(|p| p.1.to_vec()).unwrap_or_default();
+        loop {
+            let devices: Vec<Member> = all
+                .iter()
+                .enumerate()
+                .map(|(i, (name, seed))| Member { id: i as u64 + 1, name: name.to_string(), sign: public(&seed_key(seed)), seal: [5; 32] })
+                .collect();
+            a.append(keys.signer(), g, keys.recovery_public(), devices, &GenKeys::from_secret([self.master; 32], &[g as u8; 32]), None, &[])
+                .expect("a chain");
+            if g >= gen {
+                return a;
+            }
+            g += 1;
+            all.retain(|(_, s)| self.devices.iter().any(|(_, d)| d == s));
+        }
+    }
 }
 
-fn chain(p: &Person) -> Account {
-    let keys = Keys::from_master([p.master; 32]);
-    let mut a = Account::new(keys.owner());
-    let gen = GenKeys::from_secret([p.master; 32], &[2; 32]);
-    let devices = p
-        .devices
+// everyone's devices at first: alice's tablet goes at `revoke`
+const PEOPLE_ALL: &[(u8, &[(&str, &str)])] =
+    &[(11, &[("laptop", "21"), ("tablet", "25")]), (12, &[("laptop", "22")]), (13, &[("pc", "23")])];
+
+fn people() -> Vec<Person> {
+    PEOPLE_ALL
         .iter()
-        .enumerate()
-        .map(|(i, (name, seed))| Member { id: i as u64 + 1, name: name.to_string(), sign: public(&seed_key(seed)), seal: [5; 32] })
-        .collect();
-    a.append(keys.signer(), 1, keys.recovery_public(), devices, &gen, None, &[]).expect("a chain");
-    a
+        .map(|(m, d)| Person { master: *m, devices: d.to_vec() })
+        .collect()
 }
 
-fn make_book(dir: &str, without_bob: bool) {
-    let alice = hex::encode(account(11));
-    let org = hex::encode([30u8; 32]);
-    let log = Log {
-        people: PEOPLE
-            .iter()
-            .filter(|p| !(without_bob && p.name == "bob"))
-            .map(|p| PersonRec { account: hex::encode(account(p.master)), name: p.name.into(), guest: p.guest })
-            .collect(),
-        orgs: vec![OrgRec { key: org.clone(), name: "acme".into(), owner: alice.clone(), members: vec![hex::encode(account(12))] }],
-        servers: vec![ServerRec { thing: "game/craft".into(), invited: vec![] }],
-        grants: vec![(hex::encode(account(13)), "game/craft".into(), alice.clone())],
+fn names_act(u: &Users, signer: Key, action: Action) -> Act {
+    let st = u.state().unwrap();
+    Act::Names(Entry { signer, seq: Users::next_names_seq(&st, &signer), action, at: 0 })
+}
+
+fn place(owner: &Key, name: &str, kind: &str, seed: &str, thing: &str) -> Vec<u8> {
+    let t = now();
+    let p = Placement {
+        owner: hex::encode(owner),
+        name: name.into(),
+        kind: kind.into(),
+        carrier: hex::encode(public(&seed_key(seed))),
+        thing: thing.into(),
+        until: t + 24 * 3600,
+        seq: t,
+        gone: false,
     };
-    let log = serde_json::to_string(&log).unwrap();
-    let mut m = LOG.to_vec();
-    m.extend_from_slice(log.as_bytes());
-    let sig = hex::encode(SigningKey::from_bytes(&ADMIN).sign(&m).to_bytes());
-    let controller = SigningKey::from_bytes(&CONTROLLER);
-    let place = |owner: &str, name: &str, kind: &str, seed: &str, thing: &str| {
-        book::sign(
-            &controller,
-            &Placement {
-                owner: owner.into(),
-                name: name.into(),
-                kind: kind.into(),
-                carrier: hex::encode(public(&seed_key(seed))),
-                thing: thing.into(),
-                until: now() + 24 * 3600,
-                seq: now(),
-                gone: false,
-            },
-        )
+    Rec::Placement(book::sign(&SigningKey::from_bytes(&CONTROLLER), &p)).encode()
+}
+
+// The records' sources: the users Worker's logic, members' devices, the
+// controller. Tells box1's feed socket everything, then each change.
+fn run_issue(a: &[String]) {
+    let (sock, dir) = (std::path::Path::new(&a[0]), std::path::Path::new(&a[1]));
+    let fleet = public(&SigningKey::from_bytes(&FLEET));
+    let admins = signers().admins;
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = now();
+    local.service.lock().unwrap().set_names_key(SigningKey::from_bytes(&NAMES));
+    let u = Users::new(Box::new(local.clone()), fleet, admins);
+    u.set_names_key(Some(public(&SigningKey::from_bytes(&NAMES))));
+    let mut ps = people();
+    let (alice, bob, gus) = (ps[0].account(), ps[1].account(), ps[2].account());
+    let _ = &mut ps;
+    let dev = |seed: &str| seed_key(seed);
+    // the admin invites alice, the fleet's first member; alice invites bob,
+    // and invites gus as a guest (a member's link, no admin)
+    let act = names_act(&u, fleet, Action::Invite(public(&alice)));
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let a = u.sign_up(&alice, "alice", ps[0].keys().signer(), &dev("21"), None).unwrap();
+    u.invite(&a, &dev("21"), &public(&bob), None, None).unwrap();
+    u.sign_up(&bob, "bob", ps[1].keys().signer(), &dev("22"), None).unwrap();
+    let g = names_act(&u, a, Action::InviteGuest(public(&gus)));
+    u.submit(vec![u.signed(&g, &dev("21"))], json!({})).unwrap();
+    u.sign_up(&gus, "gus", ps[2].keys().signer(), &dev("23"), None).unwrap();
+    // acme, alice's organisation, with bob a member
+    let acme = u.found(&a, &dev("21"), "acme").unwrap();
+    let record = u.access_create(&a, &dev("21"), &acme, AccessKind::Work).unwrap();
+    let (_, next) = u.access_state(&record, &a, &dev("21")).unwrap();
+    u.access_change(&record, next, &a, &dev("21"), &json!({"do": "add", "key": hex::encode(public(&bob)), "role": "member"})).unwrap();
+    let access = u.access_read(&record, &a, &dev("21")).unwrap().changes;
+    // gus may join alice's game server
+    let ledger = Guests {
+        guests: vec![Guest { key: public(&gus), name: "gus".into(), joined: 0 }],
+        grants: vec![Grant { guest: public(&gus), thing: "game/craft".into(), by: a, at: 0 }],
+        invites: vec![],
+        now: 0,
     };
-    let b = Book {
-        log,
-        sig,
-        chains: PEOPLE.iter().map(|p| base64::engine::general_purpose::STANDARD.encode(chain(p).encode())).collect(),
-        placements: vec![
-            place(&alice, "db.blog", "database", "1", ""),
-            place(&alice, "replica.blog", "database", "2", ""),
-            place(&alice, "craft", "game-server", "2", "game/craft"),
-            place(&org, "ci", "computer", "1", ""),
-        ],
+    let mut recs = kept::log_pages(&u.records());
+    recs.extend(ps.iter().map(|p| kept::chain_record(&p.chain(1))));
+    recs.extend(kept::access_pages(&record, &access));
+    recs.push(kept::sign_guests(&SigningKey::from_bytes(&NAMES), &Ledger::of(1, &ledger)).encode());
+    recs.extend([
+        place(&a, "db.blog", "database", "1", ""),
+        place(&a, "replica.blog", "database", "2", ""),
+        place(&a, "craft", "game-server", "2", "game/craft"),
+        place(&acme, "ci", "computer", "1", ""),
+    ]);
+    let tell = |recs: &[Vec<u8>]| {
+        // as the control agent and devices do: each record a datagram
+        commonty_feed::local::tell_records(sock, recs);
+        std::thread::sleep(Duration::from_millis(50));
     };
-    let tmp = format!("{dir}/book.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&b).unwrap()).unwrap();
-    std::fs::rename(tmp, format!("{dir}/book.json")).unwrap();
-    let nets = networks(&book::facts(&TestRecords::check(&b).unwrap(), &controller.verifying_key(), &b.placements, now()));
+    // the networks' ids, as the test names them
+    let k = Keeper::new(signers(), None);
+    k.take(&recs, now());
     let mut ids = String::new();
-    for n in &nets {
+    for n in k.networks(now()) {
         ids += &format!("{}-{:?} {}\n", n.label, n.kind, hex::encode(n.id.0));
     }
-    std::fs::write(format!("{dir}/ids"), ids).unwrap();
-}
-
-struct TestRecords {
-    log: Log,
-    devices: HashMap<Key, Vec<(String, NodeKey)>>,
-}
-
-impl TestRecords {
-    fn check(b: &Book) -> Option<TestRecords> {
-        let mut m = LOG.to_vec();
-        m.extend_from_slice(b.log.as_bytes());
-        let mut sig = [0u8; 64];
-        hex::decode_to_slice(&b.sig, &mut sig).ok()?;
-        VerifyingKey::from_bytes(&public(&SigningKey::from_bytes(&ADMIN))).ok()?.verify_strict(&m, &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
-        let log: Log = serde_json::from_str(&b.log).ok()?;
-        let mut devices = HashMap::new();
-        for c in &b.chains {
-            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(c) else { continue };
-            let Ok(a) = Account::decode(&bytes) else { continue };
-            if a.valid() {
-                devices.insert(a.owner, a.devices().iter().map(|d| (d.name.clone(), NodeKey(d.sign))).collect());
-            }
+    std::fs::write(dir.join("ids"), ids).unwrap();
+    // told again every few seconds until the box has it (a socket not yet
+    // bound drops what is sent)
+    let mut said = recs.clone();
+    let (mut revoked, mut removed) = (false, false);
+    println!("issued {}", recs.len());
+    loop {
+        tell(&said);
+        if !revoked && dir.join("revoke").exists() {
+            ps[0].devices.retain(|(n, _)| *n != "tablet");
+            said.push(kept::chain_record(&ps[0].chain(2)));
+            revoked = true;
+            println!("revoked alice's tablet");
         }
-        Some(TestRecords { log, devices })
-    }
-}
-
-impl Records for TestRecords {
-    fn people(&self) -> Vec<(Key, String, bool)> {
-        self.log.people.iter().map(|p| (key(&p.account), p.name.clone(), p.guest)).collect()
-    }
-    fn devices(&self, account: &Key) -> Vec<(String, NodeKey)> {
-        self.devices.get(account).cloned().unwrap_or_default()
-    }
-    fn orgs(&self) -> Vec<Org> {
-        let live: Vec<Key> = self.people().iter().map(|p| p.0).collect();
-        self.log
-            .orgs
-            .iter()
-            .map(|o| {
-                let owner = key(&o.owner);
-                let mut a = new_access(owner, AccessKind::Work, 0);
-                for m in o.members.iter().map(|m| key(m)).filter(|m| live.contains(m)) {
-                    let _ = act(&mut a, &owner, &Op::Add(m, OrgRole::Member), 1, &[]);
-                }
-                Org { key: key(&o.key), name: o.name.clone(), access: a }
-            })
-            .collect()
-    }
-    fn servers(&self) -> Vec<Server> {
-        self.log.servers.iter().map(|s| Server { thing: s.thing.clone(), managers: vec![], invited: s.invited.iter().map(|k| key(k)).collect() }).collect()
-    }
-    fn guests(&self) -> Guests {
-        let people = self.log.people.iter().filter(|p| p.guest);
-        Guests {
-            guests: people.map(|p| Guest { key: key(&p.account), name: p.name.clone(), joined: 0 }).collect(),
-            grants: self.log.grants.iter().map(|(g, t, by)| Grant { guest: key(g), thing: t.clone(), by: key(by), at: 0 }).collect(),
-            invites: vec![],
-            now: now(),
+        if !removed && dir.join("remove").exists() {
+            let held = u.records().len();
+            u.remove_member(&a, &dev("21"), &public(&bob)).unwrap();
+            u.state().unwrap();
+            let log = u.records();
+            said.push(Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode());
+            removed = true;
+            println!("removed bob");
         }
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
-fn load(path: &str) -> Option<Vec<Network>> {
-    let b: Book = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let r = TestRecords::check(&b)?;
-    let c = SigningKey::from_bytes(&CONTROLLER).verifying_key();
-    Some(networks(&book::facts(&r, &c, &b.placements, now())))
+// Lets every key in: the boxes as boxes, anyone else as a device. The
+// router takes a packet only from a key its networks carry, so this is the
+// test's stand-in for the storage service's BoxTrust.
+struct Open;
+impl Trust for Open {
+    fn check<'a>(&'a self, key: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<Peer>> {
+        let kind = if BOXES.iter().any(|s| NodeKey(public(&seed_key(s))) == *key) { Kind::Box } else { Kind::Device };
+        Box::pin(async move { Some(Peer { kind, name: key.hex()[..8].to_string(), owner: String::new() }) })
+    }
 }
 
-// a node that puts itself on alice's network, as no record says
-fn claim(mut nets: Vec<Network>, me: NodeKey) -> Vec<Network> {
-    let alice = commonty_network::addr::NetId::of("member", &account(11));
-    for n in nets.iter_mut().filter(|n| n.id == alice) {
-        let mut entries: Vec<Entry> = n.nodes.iter().map(|x| Entry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
-        entries.push(Entry { name: "intruder".into(), owner: "alice".into(), carrier: me, role: Role::Full, hosted: false });
-        *n = Network::new(n.id, n.kind, &n.label, entries);
+struct Anyone;
+impl Gate for Anyone {
+    fn may_read(&self, _: &Key, _: &str, _: Option<&Key>) -> bool {
+        true
     }
-    if !nets.iter().any(|n| n.id == alice) {
-        nets.push(Network::new(alice, commonty_network::rules::Kind::Member, "alice", vec![Entry { name: "intruder".into(), owner: "alice".into(), carrier: me, role: Role::Full, hosted: false }]));
+    fn serves(&self, _: &str) -> bool {
+        true
     }
-    nets
 }
 
-// takes the book again whenever it changes
-fn watch(router: Arc<Router>, path: String, claiming: bool) {
+async fn transport(seed: &str, relay_url: &str, cert: &str, alpns: Vec<Vec<u8>>, trust: Arc<dyn Trust>) -> Arc<IrohTransport> {
+    let mut c = Config::new(seed_key(seed).to_bytes(), trust);
+    c.alpns = alpns;
+    c.relays = vec![relay_url.to_string()];
+    c.relay_roots = vec![std::fs::read(cert).unwrap()];
+    c.bind = vec![([0, 0, 0, 0], 0).into(), (std::net::Ipv6Addr::UNSPECIFIED, 0).into()];
+    let t = IrohTransport::bind(c).await.unwrap();
+    let online = t.online(Duration::from_secs(10)).await;
+    eprintln!("node {} online {online}", t.key());
+    t
+}
+
+fn log_refused(router: Arc<Router>) {
     tokio::spawn(async move {
-        let mut last = None;
         let mut said = String::new();
         loop {
-            let m = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            if m != last {
-                last = m;
-                if let Some(mut nets) = load(&path) {
-                    if claiming {
-                        nets = claim(nets, router.key());
-                    }
-                    router.set(nets);
-                    eprintln!("book taken");
-                }
-            }
             let s = format!("refused {}", router.refused.load(std::sync::atomic::Ordering::Relaxed));
             if s != said {
                 eprintln!("{s}");
@@ -288,19 +273,177 @@ fn watch(router: Arc<Router>, path: String, claiming: bool) {
     });
 }
 
-async fn node(seed: &str, relay_url: &str, cert: &str) -> (Arc<Router>, Arc<IrohTransport>) {
+fn log_networks(keeper: Arc<Keeper>) {
+    tokio::spawn(async move {
+        let mut said = String::new();
+        loop {
+            let (l, c, ac, g, p) = keeper.counts();
+            let s = format!("records log {l} chains {c} access {ac} guests {g} placements {p}");
+            if s != said {
+                eprintln!("{s}");
+                said = s;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
+}
+
+async fn run_box(a: &[String]) {
+    let (seed, attach, feed_sock, relay_url, cert) = (&a[0], &a[1], &a[2], &a[3], &a[4]);
+    let t = transport(seed, relay_url, cert, vec![commonty_network::ALPN.to_vec(), commonty_feed::ALPN.to_vec()], Arc::new(Open)).await;
+    let me = NodeKey(public(&seed_key(seed)));
+    let keeper = Arc::new(Keeper::new(signers(), Some(format!("/tmp/network-records-{seed}.json").into())));
+    let hub = Hub::new(me, Arc::new(Anyone), None, None);
+    hub.set_carry(keeper.clone());
+    let router = Router::new(t.clone());
+    tokio::spawn(commonty_network::boxside::follow_records(keeper.clone(), router.clone()));
+    let others: Vec<NodeAddr> = BOXES.iter().filter(|s| *s != seed).map(|s| NodeAddr::new(NodeKey(public(&seed_key(s))))).collect();
+    tokio::spawn(hub.clone().keep_links(t.clone(), Arc::new(move || others.clone())));
+    tokio::spawn(hub.clone().sweep());
+    let (h, sock) = (hub.clone(), feed_sock.clone());
+    tokio::spawn(async move { commonty_feed::local::listen(std::path::Path::new(&sock), h).await });
+    let (h, r, t2) = (hub.clone(), router.clone(), t.clone());
+    tokio::spawn(async move {
+        while let Some(c) = t2.accept().await {
+            if c.alpn() == commonty_network::ALPN {
+                r.take(c);
+            } else if c.alpn() == commonty_feed::ALPN {
+                tokio::spawn(h.clone().handle(c));
+            } else {
+                c.close("no such protocol");
+            }
+        }
+    });
+    log_refused(router.clone());
+    log_networks(keeper);
+    let l = commonty_network::boxside::attach_socket(std::path::Path::new(attach), None).unwrap();
+    println!("box ready");
+    let r = router.clone();
+    tokio::spawn(async move {
+        let mut said = String::new();
+        loop {
+            let s: Vec<String> = ["21", "22", "23", "24", "25"].iter().filter(|s| r.connected(&NodeKey(public(&seed_key(s))))).map(|s| s.to_string()).collect();
+            let s = format!("connected [{}]", s.join(","));
+            if s != said {
+                eprintln!("{s}");
+                said = s;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
+    commonty_network::vm::serve_attach(router, l).await;
+}
+
+// a node that puts itself on alice's network, as no record says
+fn claim(mut nets: Vec<Network>, me: NodeKey) -> Vec<Network> {
+    let alice = commonty_network::addr::NetId::of("member", &public(&people()[0].account()));
+    let me_entry = NetEntry { name: "intruder".into(), owner: "alice".into(), carrier: me, role: Role::Full, hosted: false };
+    for n in nets.iter_mut().filter(|n| n.id == alice) {
+        let mut entries: Vec<NetEntry> = n.nodes.iter().map(|x| NetEntry { name: x.name.clone(), owner: x.owner.clone(), carrier: x.carrier, role: x.role, hosted: x.hosted }).collect();
+        entries.push(me_entry.clone());
+        *n = Network::new(n.id, n.kind, &n.label, entries);
+    }
+    if !nets.iter().any(|n| n.id == alice) {
+        nets.push(Network::new(alice, commonty_network::rules::Kind::Member, "alice", vec![me_entry]));
+    }
+    nets
+}
+
+// A device: its records from the box it follows over the feed, its router
+// following them; once they place it on a network, `ready` runs
+async fn device_node(seed: &str, relay_url: &str, cert: &str, claiming: bool) -> (Arc<Router>, Arc<Keeper>, Follower) {
     let trust = NetTrust::new();
-    let mut c = Config::new(seed_key(seed).to_bytes(), trust.clone());
-    c.alpns = vec![commonty_network::ALPN.to_vec()];
-    c.relays = vec![relay_url.to_string()];
-    c.relay_roots = vec![std::fs::read(cert).unwrap()];
-    c.bind = vec![([0, 0, 0, 0], 0).into(), (std::net::Ipv6Addr::UNSPECIFIED, 0).into()];
-    let t = IrohTransport::bind(c).await.unwrap();
+    struct Boxes(Arc<NetTrust>);
+    impl Trust for Boxes {
+        fn check<'a>(&'a self, key: &'a NodeKey) -> futures_util::future::BoxFuture<'a, Option<Peer>> {
+            if BOXES.iter().any(|s| NodeKey(public(&seed_key(s))) == *key) {
+                return Box::pin(async move { Some(Peer { kind: Kind::Box, name: "box".into(), owner: String::new() }) });
+            }
+            self.0.check(key)
+        }
+    }
+    let t = transport(seed, relay_url, cert, vec![commonty_network::ALPN.to_vec()], Arc::new(Boxes(trust.clone()))).await;
     let router = Router::new(t.clone());
     trust.set(&router);
-    let online = t.online(Duration::from_secs(10)).await;
-    eprintln!("node {} online {online}", t.key());
-    (router, t)
+    let keeper = Arc::new(Keeper::new(signers(), None));
+    if claiming {
+        let (k, r) = (keeper.clone(), router.clone());
+        tokio::spawn(async move {
+            loop {
+                r.set(claim(k.networks(now()), r.key()));
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        });
+    } else {
+        tokio::spawn(commonty_network::boxside::follow_records(keeper.clone(), router.clone()));
+    }
+    let d = seed_key(seed);
+    let cfg = FollowerConfig {
+        me: public(&d),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| Signer::sign(&d, m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let k = keeper.clone();
+    let boxes = BOXES.iter().map(|s| NodeAddr::new(NodeKey(public(&seed_key(s))))).collect();
+    let space = vec![commonty_feed::follow::Space { prefix: format!("o/{}/", hex::encode(public(&seed_key(seed)))), reader: None }];
+    let f = Follower::start(&tokio::runtime::Handle::current(), t.clone(), boxes, space, cfg, Arc::new(move |e| {
+        if let Event::Records(r) = e {
+            let (kept, _) = k.take(&r, now());
+            if !kept.is_empty() {
+                eprintln!("records taken {}", kept.len());
+            }
+        }
+    }));
+    tokio::spawn(router.clone().serve());
+    log_refused(router.clone());
+    log_networks(keeper.clone());
+    // on a network once the records say so (a stranger: never, but it claims)
+    for _ in 0..600 {
+        if !router.local_nodes().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    (router, keeper, f)
+}
+
+async fn run_device(a: &[String]) {
+    let (seed, relay_url, cert, out) = (&a[0], &a[1], &a[2], &a[3]);
+    let claiming = a.get(4).is_some_and(|s| s == "claim");
+    let (router, _keeper, _f) = device_node(seed, relay_url, cert, claiming).await;
+    let nets = router.networks();
+    let mut lines = String::new();
+    for (i, (id, node)) in router.local_nodes().into_iter().enumerate() {
+        let name = format!("pn{seed}x{i}");
+        let n = nets.iter().find(|n| n.id == id).unwrap();
+        commonty_network::tun::create(&name, None, n, &node).unwrap();
+        let fd = commonty_network::tun::open(&name).unwrap();
+        let port = router.attach(&id, &node).unwrap();
+        let x = n.nodes.iter().find(|x| x.key() == node).unwrap();
+        lines += &format!("{}-{:?} {name} {} {} {}\n", n.label, n.kind, x.v6, x.v4.map(|a| a.to_string()).unwrap_or("-".into()), id.dns6());
+        let r = router.clone();
+        tokio::spawn(async move {
+            let e = commonty_network::tun::run(r, port, fd).await;
+            eprintln!("{name} ended: {e:?}");
+        });
+    }
+    std::fs::write(out, lines).unwrap();
+    println!("device ready");
+    std::future::pending::<()>().await;
+}
+
+async fn run_forward(a: &[String]) {
+    let (seed, relay_url, cert, listen, name, port) = (&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
+    let (router, _keeper, _f) = device_node(seed, relay_url, cert, false).await;
+    let alice = commonty_network::addr::NetId::of("member", &public(&people()[0].account()));
+    let (id, node) = router.local_nodes().into_iter().find(|(id, _)| *id == alice).expect("on alice's network");
+    let stack = commonty_network::userspace::Stack::start(router.clone(), router.attach(&id, &node).unwrap()).unwrap();
+    let ip = stack.resolve(name).expect("the name resolves");
+    let l = tokio::net::TcpListener::bind(listen.as_str()).await.unwrap();
+    println!("forward ready {name} {ip}");
+    stack.forward(l, (ip, port.parse().unwrap()).into()).await;
 }
 
 struct OpenAll;
@@ -327,75 +470,6 @@ async fn run_relay(listen: &str, url: &str, cert_out: &str) {
     let _relay = commonty_transport::relay::Relay::spawn_tls(listener, tls, Some(qad), url, Arc::new(OpenAll), 0).await.unwrap();
     println!("relay ready");
     std::future::pending::<()>().await;
-}
-
-async fn run_box(a: &[String]) {
-    let (seed, book, attach, relay_url, cert) = (&a[0], &a[1], &a[2], &a[3], &a[4]);
-    let (router, _t) = node(seed, relay_url, cert).await;
-    watch(router.clone(), book.clone(), false);
-    tokio::spawn(router.clone().serve());
-    let _ = std::fs::remove_file(attach);
-    let l = tokio::net::UnixListener::bind(attach).unwrap();
-    println!("box ready");
-    let r = router.clone();
-    tokio::spawn(async move {
-        let mut said = String::new();
-        loop {
-            let s: Vec<String> = ["21", "22", "23", "24", "25"].iter().filter(|s| r.connected(&NodeKey(public(&seed_key(s))))).map(|s| s.to_string()).collect();
-            let s = format!("connected [{}]", s.join(","));
-            if s != said {
-                eprintln!("{s}");
-                said = s;
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-    });
-    commonty_network::vm::serve_attach(router, l).await;
-}
-
-async fn run_device(a: &[String]) {
-    let (seed, book, relay_url, cert, out) = (&a[0], &a[1], &a[2], &a[3], &a[4]);
-    let claiming = a.get(5).is_some_and(|s| s == "claim");
-    let (router, _t) = node(seed, relay_url, cert).await;
-    let mut nets = load(book).expect("a book");
-    if claiming {
-        nets = claim(nets, router.key());
-    }
-    router.set(nets.clone());
-    watch(router.clone(), book.clone(), claiming);
-    tokio::spawn(router.clone().serve());
-    let mut lines = String::new();
-    for (i, (id, node)) in router.local_nodes().into_iter().enumerate() {
-        let name = format!("pn{seed}x{i}");
-        let n = nets.iter().find(|n| n.id == id).unwrap();
-        commonty_network::tun::create(&name, None, n, &node).unwrap();
-        let fd = commonty_network::tun::open(&name).unwrap();
-        let port = router.attach(&id, &node).unwrap();
-        let x = n.nodes.iter().find(|x| x.key() == node).unwrap();
-        lines += &format!("{}-{:?} {name} {} {} {}\n", n.label, n.kind, x.v6, x.v4.map(|a| a.to_string()).unwrap_or("-".into()), id.dns6());
-        let r = router.clone();
-        tokio::spawn(async move {
-            let e = commonty_network::tun::run(r, port, fd).await;
-            eprintln!("{name} ended: {e:?}");
-        });
-    }
-    std::fs::write(out, lines).unwrap();
-    println!("device ready");
-    std::future::pending::<()>().await;
-}
-
-async fn run_forward(a: &[String]) {
-    let (seed, book, relay_url, cert, listen, name, port) = (&a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6]);
-    let (router, _t) = node(seed, relay_url, cert).await;
-    router.set(load(book).expect("a book"));
-    watch(router.clone(), book.clone(), false);
-    tokio::spawn(router.clone().serve());
-    let (id, node) = router.local_nodes().into_iter().find(|(id, _)| *id == commonty_network::addr::NetId::of("member", &account(11))).expect("on alice's network");
-    let stack = commonty_network::userspace::Stack::start(router.clone(), router.attach(&id, &node).unwrap()).unwrap();
-    let ip = stack.resolve(name).expect("the name resolves");
-    let l = tokio::net::TcpListener::bind(listen.as_str()).await.unwrap();
-    println!("forward ready {name} {ip}");
-    stack.forward(l, (ip, port.parse().unwrap()).into()).await;
 }
 
 // QEMU's side of the link, on a TAP device in this network namespace
@@ -461,16 +535,17 @@ fn main() {
     let _ = Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("vm") {
-        return run_vm(&args[1..]);
+    match args.first().map(String::as_str) {
+        Some("vm") => return run_vm(&args[1..]),
+        Some("issue") => return run_issue(&args[1..]),
+        _ => {}
     }
     let rt = tokio::runtime::Runtime::new().unwrap();
     match args.first().map(String::as_str) {
         Some("relay") => rt.block_on(run_relay(&args[1], &args[2], &args[3])),
-        Some("book") => make_book(&args[1], args.get(2).is_some_and(|a| a == "without-bob")),
         Some("box") => rt.block_on(run_box(&args[1..])),
         Some("device") => rt.block_on(run_device(&args[1..])),
         Some("forward") => rt.block_on(run_forward(&args[1..])),
-        _ => eprintln!("privnet relay|book|box|device|forward|vm ..."),
+        _ => eprintln!("privnet relay|issue|box|device|forward|vm ..."),
     }
 }
