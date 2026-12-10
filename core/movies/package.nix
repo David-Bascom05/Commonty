@@ -30,7 +30,12 @@ if runTests then
   pkgs.linkFarm "commonty-movies-tests" (
     lib.mapAttrsToList (name: m: {
       inherit name;
-      path = (rust.tested m).test;
+      # the converter's tests drive a real ffmpeg (tests/convert.rs)
+      path =
+        if name == "commonty-movies-convert" then
+          ((rust.tested m).override { testInputs = [ pkgs.ffmpeg-headless ]; }).test
+        else
+          (rust.tested m).test;
     }) members
   )
 else
