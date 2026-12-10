@@ -357,7 +357,8 @@ M6, built last:
   relays the segments.
 - Accepted: anyone on the home network who can see the traffic sees that
   film while it is cast. The video leaves the app only to the receiver.
-- Built (2026-12-10, `app/tauri/src/movies_cast.rs`): one mDNS question
+- Built, and turned off until receivers prove what they are (Internal
+  notes, handoff) (2026-12-10, `app/tauri/src/movies_cast.rs`): one mDNS question
   for `_googlecast._tcp` and `_airplay._tcp`, its answers read by hand
   (names compressed, any bytes taken without a panic); the player's TV
   button lists what answered. Cast: TLS to port 8009 and CastMessages
@@ -605,8 +606,64 @@ Not yet:
     (`placement::choose` with the owner's and members' facts, and handing a
     box a shared file's chunks). The users Worker was deployed with the
     `open` change from main at 308fc1cb (2026-12-10).
-  - Casting is built and tested against fake receivers (unit tests); it
-    has not been tried on a real TV yet.
+  - Casting is OFF (2026-12-10, `VERIFIED_RECEIVERS = false` in
+    `movies_cast.rs`, the TV button hidden by `CASTING = false` in
+    movies.js): decided with the coordinator that no receiver gets a
+    film's link until it proves what it is. The discovery, Cast V2 and
+    AirPlay code stays, with its tests. To turn it on, build both checks
+    below, then set both flags true:
+    - Chromecast, Cast device authentication, before LAUNCH: on namespace
+      `urn:x-cast:com.google.cast.tp.deviceauth` send a binary
+      CastMessage (payload_type 1, field 7 `payload_binary`) holding a
+      DeviceAuthMessage `{ challenge: AuthChallenge { signature_algorithm
+      RSASSA_PKCS1v15, sender_nonce (16 random bytes), hash_algorithm
+      SHA256 } }`. The answer's AuthResponse has `signature`,
+      `client_auth_certificate` (DER), `intermediate_certificate`
+      (repeated), `signature_algorithm`, `sender_nonce`,
+      `hash_algorithm`, `crl`. Accept only if: the chain
+      client cert <- intermediates verifies to one of Google's pinned
+      Cast root CAs (copy them from Chromium
+      `components/cast_certificate/cast_root_ca_cert_der-inc.h` and
+      `eureka_root_ca_der-inc.h`, BSD licence, with a note of their
+      origin; compare by full DER), every certificate in its validity
+      window, the leaf's key signs (RSASSA-PKCS1-v1_5 SHA-256) the
+      exact bytes `sender_nonce || DER of the TLS peer certificate`,
+      and sender_nonce echoes ours. Any failure: drop the connection,
+      the window says the TV could not prove it is a Chromecast.
+      Rust: hand-written protobuf like `frame`/`unframe` (fields:
+      DeviceAuthMessage 1 challenge, 2 response, 3 error; AuthResponse
+      1 signature, 2 client_auth_certificate, 3 intermediate_certificate,
+      4 signature_algorithm, 5 sender_nonce, 6 hash_algorithm, 7 crl;
+      check against Chromium `components/cast_channel/proto/
+      cast_channel.proto` before writing), chain checks with
+      `rustls-webpki` (already in Cargo.lock under rustls: add it
+      directly and run `nix run .#cargo-nix`), the TLS peer certificate
+      from `ClientConnection::peer_certificates()` (the `AnyCert`
+      verifier then stays only for the TLS layer). Test: a fake receiver
+      (`a_cast_launches_loads_and_takes_orders` style) that answers the
+      challenge with a chain from a test root (generated in the test
+      with `rcgen` as a dev-dependency, so no key is committed) which
+      must be refused under the real pins and accepted only when the
+      test pins its own root through a `#[cfg(test)]` pin list; and
+      cases for a wrong nonce, an expired leaf, a signature over another
+      certificate, a chain to no pin. Refused means no LOAD is ever sent
+      (assert the fake saw no LOAD and no URL).
+    - AirPlay, HomeKit-style pairing before `/play`: first time,
+      `POST /pair-pin-start`, the TV shows a 4-digit PIN, the window asks
+      for it; `/pair-setup` is SRP-6a (3072-bit group, SHA-512, user
+      "Pair-Setup") in TLV8 messages M1-M6, then Ed25519 long-term
+      keys exchanged and stored sealed on this device per TV identifier
+      (`movies/tvs.sealed`). Every later cast: `/pair-verify` (X25519
+      ephemeral, HKDF-SHA-512 "Pair-Verify-Encrypt-Salt"/"Info",
+      ChaCha20-Poly1305 nonce "PV-Msg02"/"PV-Msg03", the TV's Ed25519
+      signature checked against the stored key). A TV whose key does not
+      match is refused, never re-paired silently. New crates needed
+      (srp, x25519-dalek, chacha20poly1305, hkdf; ed25519-dalek is
+      there): check each is current and maintained first. Test: a fake
+      AirPlay receiver doing pair-verify with a wrong long-term key must
+      get no `/play`. Note receivers that answer only AirPlay 2's
+      encrypted control channel will still refuse `/play` after
+      pairing; say so in the window.
   - The VM test (`movies-convert-vm`) is the gate for the converter
     service; run it on the laptop (`lapbuild <worktree> movies-convert-vm`),
     as GitHub's AMD runners only advise on VM tests.

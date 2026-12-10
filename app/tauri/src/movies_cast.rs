@@ -393,6 +393,10 @@ pub(crate) fn airplay_session(addr: SocketAddr, url: &str, from: f64, total_secs
     }
 }
 
+/// Receivers prove what they are before they get a link: not built yet, so
+/// every cast is refused (the protocol code below is kept and tested).
+const VERIFIED_RECEIVERS: bool = false;
+
 // ---- the device's one cast at a time
 
 struct Casting {
@@ -444,6 +448,10 @@ impl crate::device::Device {
                 Ok(json!({ "receivers": list.iter().map(|r| json!({ "id": r.id(), "name": r.name, "kind": if r.kind == Kind::Cast { "cast" } else { "airplay" } })).collect::<Vec<_>>() }))
             }
             "castStart" => {
+                // no receiver is handed a film's link until it has proved what it
+                // is: Cast device authentication, AirPlay pair-verify (movies.md,
+                // Casting, handoff). Until then nothing is cast.
+                if !VERIFIED_RECEIVERS { return Err("casting is off until a TV can prove what it is".into()); }
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
                 let receiver = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id).cloned().ok_or("that TV is not here now")?;
                 let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
