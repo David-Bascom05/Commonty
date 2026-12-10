@@ -41,7 +41,7 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     let public = *secret.public_key().as_bytes();
     let now = u.state().unwrap();
     let published = ownership::sign_admin_key(&fleet, &d, &david_dev, &public, 1);
-    assert_eq!(ownership::current_admin_keys(&[published.clone()], &now, &fleet), vec![public]);
+    assert_eq!(ownership::current_admin_keys(std::slice::from_ref(&published), &now, &fleet), vec![public]);
     // ravi is not an admin: his key is not taken
     let other = ownership::sign_admin_key(&fleet, &r, &ravi_dev, &[8; 32], 1);
     assert_eq!(ownership::current_admin_keys(&[published.clone(), other], &now, &fleet), vec![public]);
@@ -50,9 +50,9 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     // lists is exactly what the names log backs; a key it slipped in, or one
     // a non-admin signed, stops the sealing
     let listed = vec![hex::encode(public)];
-    assert_eq!(ownership::seal_targets(&[published.clone()], &listed, &now, &fleet).unwrap(), vec![public]);
+    assert_eq!(ownership::seal_targets(std::slice::from_ref(&published), &listed, &now, &fleet).unwrap(), vec![public]);
     let forged = vec![hex::encode(public), hex::encode([7u8; 32])];
-    assert!(ownership::seal_targets(&[published.clone()], &forged, &now, &fleet).is_err());
+    assert!(ownership::seal_targets(std::slice::from_ref(&published), &forged, &now, &fleet).is_err());
     let theirs = ownership::sign_admin_key(&fleet, &r, &ravi_dev, &[7; 32], 2);
     assert!(ownership::seal_targets(&[published.clone(), theirs], &forged, &now, &fleet).is_err());
     assert!(ownership::seal_targets(&[], &[], &now, &fleet).is_err());

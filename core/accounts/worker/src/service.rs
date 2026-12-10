@@ -462,6 +462,9 @@ pub struct Service {
     pub(crate) dir_published_at: u64,
     pub(crate) dir_refused: Option<u16>,
     pub(crate) mail: Option<crate::mailside::MailSide>,
+    // the fleet's TMDB read token (the secret TMDB_TOKEN), handed to a
+    // member's ways; never stored with the object (movies.md, Metadata)
+    tmdb: Option<String>,
     // removals put on hold from email (held.rs), by when they were held
     pub(crate) held: BTreeMap<u64, crate::held::Held>,
     pub(crate) next_held: u64,
@@ -530,6 +533,7 @@ impl Service {
             dir_published_at: 0,
             dir_refused: None,
             mail: None,
+            tmdb: None,
             held: BTreeMap::new(),
             next_held: 0,
             prev_emails: BTreeMap::new(),
@@ -1738,6 +1742,45 @@ impl Service {
         Ok(reply)
     }
 
+    pub fn set_tmdb(&mut self, token: Option<String>) {
+        self.tmdb = token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    }
+
+    // POST /v1/tmdb {account, by, at, signature}: the TMDB read token, to one
+    // of a member's ways, now. The device asks TMDB itself, so no Worker or
+    // box learns a title
+    fn tmdb(&self, body: &[u8], now: u64) -> Result<Reply, Failure> {
+        #[derive(Deserialize)]
+        struct Req {
+            account: String,
+            by: String,
+            at: u64,
+            signature: String,
+        }
+        let r: Req = serde_json::from_slice(body).map_err(|_| Failure::Malformed(Malformed::Json))?;
+        let account = hex32(&r.account).map_err(Failure::Malformed)?;
+        let by = hex32(&r.by).map_err(Failure::Malformed)?;
+        let mut sig = [0u8; 64];
+        hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
+        if !crate::wire::ed_ok(&by, &crate::wire::tmdb_bytes(&self.owner, &account, &by, r.at), &sig) {
+            return Err(Failure::BadSignature);
+        }
+        if r.at.abs_diff(now) > 300 {
+            return Err(Failure::SignIn(SignInRefused::Replayed));
+        }
+        if signin::find(&self.state.signin, &account).is_none()
+            || !log::is_member(&self.state.names, &account)
+            || !signin::speaker_ok(&self.state.signin, &self.state.names, &account, &by)
+        {
+            return Err(Failure::SignIn(SignInRefused::NotSpeaker));
+        }
+        self.permits(&self.state, &account, &by, signin::Power::Use)?;
+        Ok(match &self.tmdb {
+            Some(t) => Reply::json(json!({ "token": t })),
+            None => Reply::error(404, "no TMDB token is set"),
+        })
+    }
+
     // one event handed over; any before it stay until handed over too
     pub fn ack_one(&mut self, n: u64) -> Writes {
         let mut w = Writes::default();
@@ -1800,6 +1843,7 @@ impl Service {
             }
             "email" if post => got(self.email(body, now)),
             "invites" if post => got(self.invites(body, now)),
+            "tmdb" if post => got(self.tmdb(body, now)),
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),

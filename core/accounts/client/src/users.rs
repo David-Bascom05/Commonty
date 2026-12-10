@@ -617,6 +617,25 @@ impl Users {
             .collect()
     }
 
+    // the fleet's TMDB read token, handed to this way of a member now; none
+    // when the Worker has none (movies.md, Metadata)
+    pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String> {
+        let sig = by.sign(&commonty_accounts_worker::wire::tmdb_bytes(&self.owner, account, &by.public(), now));
+        let body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": now,
+                           "signature": hex::encode(sig) })
+            .to_string();
+        let r = self.t.call("POST", "/v1/tmdb", body.as_bytes())?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        let v = answer(r)?;
+        let t = v["token"].as_str().unwrap_or_default();
+        if t.is_empty() || t.len() > 4096 || !t.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("the users service's TMDB token is not one".into());
+        }
+        Ok(Some(t.to_string()))
+    }
+
     // the account's outside address, changed on its own; the old one is told
     pub fn change_email(&self, account: &Key, by: &dyn Speaker, seq: u64, email: &str) -> Result<(), String> {
         let sig = by.sign(&commonty_accounts_worker::wire::email_bytes(

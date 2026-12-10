@@ -1153,6 +1153,40 @@ fn open_invites(w: &mut World, account: u8, by: u8, at: u64) -> Result<Value, (u
         "at": at, "signature": hex::encode(sig.to_bytes()) }))
 }
 
+fn tmdb(w: &mut World, account: u8, by: u8, at: u64) -> Result<Value, (u16, String)> {
+    let sig = signing(by).sign(&commonty_accounts_worker::wire::tmdb_bytes(&fleet(), &public(account), &public(by), at));
+    w.post("/v1/tmdb", json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)),
+        "at": at, "signature": hex::encode(sig.to_bytes()) }))
+}
+
+#[test]
+fn the_tmdb_token_goes_only_to_a_members_ways_now() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    let now = w.now;
+    // none set: said so, never an empty token
+    refused(tmdb(&mut w, 2, 61, now), "no TMDB token");
+    w.s.set_tmdb(Some(" eyJ.read \n".into()));
+    assert_eq!(tmdb(&mut w, 2, 61, now).unwrap()["token"], "eyJ.read");
+    assert_eq!(tmdb(&mut w, OWNER, 50, now).unwrap()["token"], "eyJ.read");
+    // not ann's way, not now, not signed by the way it names, not an account
+    refused(tmdb(&mut w, 2, 50, now), "NotSpeaker");
+    refused(tmdb(&mut w, 2, 61, now - 400), "Replayed");
+    refused(tmdb(&mut w, 9, 9, now), "NotSpeaker");
+    let sig = signing(62).sign(&commonty_accounts_worker::wire::tmdb_bytes(&fleet(), &public(2), &public(61), now));
+    assert!(w.post("/v1/tmdb", json!({ "account": hex::encode(public(2)), "by": hex::encode(public(61)),
+        "at": now, "signature": hex::encode(sig.to_bytes()) })).is_err());
+    // a revoked device is given nothing; nothing of it is stored
+    w.one(add_way(OWNER, 50, 2, 51, DEVICE)).unwrap();
+    assert!(tmdb(&mut w, OWNER, 51, now).is_ok());
+    revoke(&mut w, OWNER, 50, 3, 51);
+    w.now += 86400;
+    let now = w.now;
+    refused(tmdb(&mut w, OWNER, 51, now), "NotSpeaker");
+    assert!(w.store.0.values().all(|v| !v.contains("eyJ.read")));
+}
+
 // ann (key 2) invited by the owner with her address, then signed up with
 // device 61 and root 60
 fn ann_in(w: &mut World) {

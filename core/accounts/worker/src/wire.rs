@@ -668,6 +668,7 @@ pub fn register_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, request: &
 
 pub const EMAIL_DOMAIN: &[u8] = b"commonty-accounts-email/v1\0";
 pub const INVITES_DOMAIN: &[u8] = b"commonty-accounts-invites/v1\0";
+pub const TMDB_DOMAIN: &[u8] = b"commonty-accounts-tmdb/v1\0";
 
 // what a way signs to change its account's outside address
 pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) -> Vec<u8> {
@@ -683,6 +684,16 @@ pub fn email_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, email: &str) 
 // what an admin's way signs to read the open invites, at a time near now
 pub fn invites_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8> {
     let mut b = INVITES_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(&at.to_be_bytes());
+    b
+}
+
+// what a way signs to be given the fleet's TMDB read token, at a time near now
+pub fn tmdb_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8> {
+    let mut b = TMDB_DOMAIN.to_vec();
     b.extend_from_slice(owner);
     b.extend_from_slice(account);
     b.extend_from_slice(by);

@@ -375,17 +375,23 @@ impl Device {
     }
 
     /// Ask TMDB about every title due (movies.md, Metadata): the title and
-    /// year only, from this device, with the fleet's read token. Pictures
+    /// year only, from this device, with the fleet's read token (from the
+    /// users Worker). Pictures
     /// are kept in the library. Nothing is asked without a token.
     pub(crate) fn movies_lookup(&self) {
-        let Some(key) = tmdb_key() else { return };
+        let Some(key) = self.tmdb_token() else { return };
         let Ok(o) = opened(self) else { return };
         let b = Store(self);
         let now = crate::device::now() as i64;
         let due: Vec<(String, Kind, String, Option<u32>)> = o.lib.read().unwrap_or_else(|e| e.into_inner()).due(now).iter().map(|t| (t.id.clone(), t.kind, t.name.clone(), t.year)).collect();
         for (id, kind, name, year) in due {
             if self.movies_unlocked().is_err() { return; }
-            let Ok(body) = get_json(&meta::search(kind, &name, year), &key) else { continue };
+            let body = match get_json(&meta::search(kind, &name, year), &key) {
+                Ok(b) => b,
+                // the token was changed at the users Worker: asked again next time
+                Err(e) if e == REFUSED => { self.forget_tmdb_token(); return; }
+                Err(_) => continue,
+            };
             let mut d = Details { looked: now, found: None };
             if let Some(hit) = meta::first_hit(kind, &body, year) {
                 let mut f = hit.found;
@@ -430,9 +436,34 @@ fn walk(base: &std::path::Path, p: &std::path::Path, depth: usize, files: &mut V
     files.push((p.to_path_buf(), Incoming { folders, name }));
 }
 
-fn tmdb_key() -> Option<String> {
-    let f: Value = serde_json::from_str(crate::signin::FLEET).ok()?;
-    f["movies"]["tmdbToken"].as_str().filter(|k| !k.is_empty()).map(str::to_string)
+const TMDB_SEALED: &str = "tmdb.sealed";
+const REFUSED: &str = "TMDB refused the token";
+
+impl Device {
+    /// The fleet's TMDB read token: the users Worker hands it to a signed-in
+    /// device (movies.md, Metadata), which keeps it sealed to its own key and
+    /// asks TMDB itself, so no Worker or box sees a title.
+    fn tmdb_token(&self) -> Option<String> {
+        let dir = self.dir.join("movies");
+        let key = self.with_client(|c| Ok(c.device_key())).ok()?;
+        if let Some(t) = std::fs::read(dir.join(TMDB_SEALED)).ok().and_then(|b| key.unseal(&b).ok()).and_then(|t| String::from_utf8(t).ok()) {
+            return Some(t);
+        }
+        let b = self.bound().filter(|b| !b.joining)?;
+        let account = b.key()?;
+        let t = match self.users().and_then(|u| u.tmdb_token(&account, &crate::signin::Speak(key.as_ref()), crate::device::now())) {
+            Ok(t) => t?,
+            Err(e) => { eprintln!("movies: no TMDB token from the users service: {e}"); return None; }
+        };
+        let sealed = commonty_storage::keys::seal_to(&key.seal_public(), t.as_bytes()).ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        commonty_storage::boxes::atomic_write(&dir, TMDB_SEALED, &sealed, None).ok()?;
+        Some(t)
+    }
+
+    fn forget_tmdb_token(&self) {
+        let _ = std::fs::remove_file(self.dir.join("movies").join(TMDB_SEALED));
+    }
 }
 
 fn agent() -> ureq::Agent {
@@ -443,7 +474,7 @@ fn get_json(url: &str, key: &str) -> Result<Value, String> {
     let (url, auth) = meta::with_key(url, key);
     let mut req = agent().get(&url);
     if let Some(a) = auth { req = req.header("authorization", &a); }
-    let b = req.call().map_err(|e| e.to_string())?.body_mut().with_config().limit(2 << 20).read_to_vec().map_err(|e| e.to_string())?;
+    let b = req.call().map_err(|e| match e { ureq::Error::StatusCode(401) => REFUSED.to_string(), e => e.to_string() })?.body_mut().with_config().limit(2 << 20).read_to_vec().map_err(|e| e.to_string())?;
     serde_json::from_slice(&b).map_err(|e| e.to_string())
 }
 
