@@ -48,7 +48,11 @@ function Finish([int]$code) {
 function Trust-Off {
     $ErrorActionPreference = 'Continue'
     Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' } | Remove-Item -ErrorAction SilentlyContinue
-    foreach ($name in $caVariables + 'JAVA_TOOL_OPTIONS') { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
+    foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, $null, 'Machine') }
+    foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
+        $keytool = Join-Path $store.Directory.Parent.Parent.FullName 'bin\keytool.exe'
+        & $keytool -delete -alias commonty-stage -storepass changeit -keystore $store.FullName *> $null
+    }
     if ($script:dns) { Stop-Process -Id $script:dns.Id -Force -ErrorAction SilentlyContinue }
     Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     Clear-DnsClientCache
@@ -56,7 +60,12 @@ function Trust-Off {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     $left = @()
     if (Get-ChildItem Cert:\LocalMachine -Recurse | Where-Object { $_.Subject -like '*Commonty image build*' }) { $left += 'the CA' }
-    foreach ($name in $caVariables + 'JAVA_TOOL_OPTIONS') { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
+    foreach ($name in $caVariables) { if ([Environment]::GetEnvironmentVariable($name, 'Machine')) { $left += $name } }
+    foreach ($store in Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts') {
+        $keytool = Join-Path $store.Directory.Parent.Parent.FullName 'bin\keytool.exe'
+        & $keytool -list -alias commonty-stage -storepass changeit -keystore $store.FullName *> $null
+        if ($LASTEXITCODE -eq 0) { $left += "the CA in $($store.FullName)" }
+    }
     if (Test-Path $work) { $left += $work }
     if (Get-ScheduledTask -TaskName 'commonty-stage-*' -ErrorAction SilentlyContinue) { $left += 'a script task' }
     $left -join ', '
@@ -82,8 +91,14 @@ Import-Certificate -FilePath "$P\ca.crt" -CertStoreLocation Cert:\LocalMachine\R
 # pip, OpenSSL's): every connection of the stage is the replay server's, so
 # its CA alone
 foreach ($name in $caVariables) { [Environment]::SetEnvironmentVariable($name, "$work\ca.crt", 'Machine') }
-# Java's: the machine's own store, where the CA is (sdkmanager, Gradle, Maven)
-[Environment]::SetEnvironmentVariable('JAVA_TOOL_OPTIONS', '-Djavax.net.ssl.trustStoreType=Windows-ROOT', 'Machine')
+# Java's own stores (sdkmanager, Gradle, Maven): the CA in every JDK GitHub's
+# scripts put in the tool cache, under an alias of its own, taken out again
+# at the end (an environment variable would print itself before `java -version`)
+function Jdk-Stores { Get-ChildItem -ErrorAction SilentlyContinue 'C:\hostedtoolcache\windows\Java_*\*\x64\lib\security\cacerts' }
+foreach ($store in Jdk-Stores) {
+    $keytool = Join-Path $store.Directory.Parent.Parent.FullName 'bin\keytool.exe'
+    & $keytool -importcert -noprompt -alias commonty-stage -storepass changeit -keystore $store.FullName -file "$P\ca.crt" *> $null
+}
 Copy-Item "$P\ca.crt" "$work\ca.crt"
 
 # Packer's install user: an administrator; a new password each stage, kept
@@ -121,7 +136,7 @@ Set-Location `$env:USERPROFILE; [Environment]::CurrentDirectory = `$env:USERPROF
 # the machine's PATH as it is now, as Packer's new session for each script has it
 `$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $envs
-`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'; `$env:JAVA_TOOL_OPTIONS = '-Djavax.net.ssl.trustStoreType=Windows-ROOT'
+`$env:NODE_EXTRA_CA_CERTS = '$work\ca.crt'; `$env:REQUESTS_CA_BUNDLE = '$work\ca.crt'; `$env:SSL_CERT_FILE = '$work\ca.crt'; `$env:PIP_CERT = '$work\ca.crt'
 try {
 $body
 `$c = `$LASTEXITCODE; if (`$null -eq `$c) { `$c = 0 }
