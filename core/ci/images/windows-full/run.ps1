@@ -124,7 +124,10 @@ Set-Content -Encoding ascii '$code' `$c
     Say "provisioner: $name"
     # with the install user's profile, as Packer's runs are: GitHub's scripts
     # put what later ones need there (Configure-PowerShell.ps1: PowerHTML)
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-ExecutionPolicy Unrestricted -Command `"& '$path' *> '$out'`""
+    # output caught by the process, not by PowerShell: PowerShell's own
+    # redirection turns what a program writes to stderr (pip's warnings) into
+    # errors, which Packer's runs never see
+    $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c powershell.exe -ExecutionPolicy Unrestricted -File `"$path`" > `"$out`" 2>&1"
     $task = "commonty-stage-$($script:n)"
     Register-ScheduledTask -TaskName $task -Action $action -User installer -Password $password -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask -TaskName $task
