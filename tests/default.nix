@@ -618,6 +618,8 @@ in
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
+  # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
+  movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image
   ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
   # the Ubuntu image's root and engine wrapper, on a plain machine
