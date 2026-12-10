@@ -6,7 +6,8 @@
 # checked from box2's home and becomes a relay: its address discovery tells
 # box2 its NAT's address, pieces go through it when punching is blocked, a
 # stranger is not served, a guest is by its pass, and a member's device is
-# closed when the users log drops the member.
+# closed when the users log drops the member. With punching blocked, the
+# live change feed is timed across both NATs through the box relay.
 relay_url = "https://20.0.0.1:8443"
 cf = "http://20.0.0.2:8787"
 
@@ -18,7 +19,7 @@ for m in (relay, cloud, nat1, nat2, box1, box2):
 box1.fail("ping -c1 -W1 192.168.2.2")
 box1.succeed("ping -c1 -W2 20.0.0.1")
 
-relay.succeed("systemd-run --unit nat-relay -- commonty-nat relay 0.0.0.0:8443 " + relay_url + " /tmp/relay.der 1 2")
+relay.succeed("systemd-run --unit nat-relay -- commonty-nat relay 0.0.0.0:8443 " + relay_url + " /tmp/relay.der 1 2 owner")
 relay.wait_until_succeeds("journalctl -u nat-relay | grep -q 'relay ready'")
 cert = relay.succeed("base64 -w0 /tmp/relay.der")
 cloud.succeed("systemd-run --unit nat-cf -- commonty-nat cf 0.0.0.0:8787")
@@ -59,6 +60,17 @@ with subtest("through the box relay when punching is blocked"):
     out = fetch()
     print(out)
     assert "path relayed https://20.0.0.1:8443" in out, out
+    assert frames() == 0, "a frame went through Cloudflare beside a box relay"
+
+with subtest("the live change feed across both NATs, through the box relay"):
+    # box2 keeps the owner's space; on box1, the owner's device follows it
+    # there and writes: each write's signal, timed from the write's start
+    # (docs/design/feed.md, What it must show: under two seconds across homes)
+    out = box1.succeed(f"commonty-nat feed 2 /tmp/addr {relay_url} /tmp/relay.der {cf} 10 2>&1")
+    print(out)
+    assert "feed path relayed https://20.0.0.1:8443" in out, out
+    worst = int(out.split("feed median ")[1].split(" worst ")[1].split(" ms")[0])
+    assert worst < 2000, f"a signal took {worst} ms"
     assert frames() == 0, "a frame went through Cloudflare beside a box relay"
 
 with subtest("through Cloudflare when no box relays"):

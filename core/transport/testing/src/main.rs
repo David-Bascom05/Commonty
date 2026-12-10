@@ -1,6 +1,6 @@
 // The pieces of tests/transport/nat (the VM test across two NATs), one
 // program in four parts, never on a box:
-//   nat relay <listen> <url> <cert.der> <box-seed>...   a relay on a box, self-signed
+//   nat relay <listen> <url> <cert.der> <box-seed|owner>...   a relay on a box, self-signed
 //   nat cf <listen>                                     the Cloudflare relay, counting frames
 //   nat box <seed> <peer-seed> <relay-url> <cert.der> <cf-url> <addr-file>
 //   nat fetch <seed> <box-seed> <addr-file> <relay-url> <cert.der> <cf-url>
@@ -8,6 +8,7 @@
 //   nat check <seed> <box-seed> <spec-file>
 //   nat fetchp <seed> <box-seed> <addr-file> <spec-file> <cf-url>
 //   nat stranger|member|guest <spec-file>
+//   nat feed <box-seed> <addr-file> <relay-url> <cert.der> <cf-url> <rounds>
 // The relay box (docs/design/transport.md, Members-only relay addresses)
 // asks its router to map the relay's ports, offers the relay it got, and
 // serves the fleet's boxes, members' devices by their chain (the users log
@@ -19,11 +20,13 @@
 // Cloudflare stand-in; fetch, on the other box, writes and reads a blob there
 // as the owner (its node key is its own box key, checked against the other
 // box's records) and prints how the bytes went and how many frames the
-// Cloudflare stand-in carried.
+// Cloudflare stand-in carried. feed, on the other box as the owner's
+// device, follows the owner's space on the box's live change feed and
+// writes there: how long from each write's start to its signal.
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::keys::Keys;
 use commonty_storage_net::config::owner_signer;
-use commonty_storage_net::link::{roster_of, serve, BoxTrust, Link, ALPN, PORT};
+use commonty_storage_net::link::{roster_of, BoxTrust, Link, ALPN, PORT};
 use commonty_storage_net::relay_gate::RelayGate;
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::server::PieceServer;
@@ -64,6 +67,7 @@ fn main() {
         Some("cf") => rt.block_on(run_cf(&args[1])),
         Some("box") => run_box(&rt, &args[1..]),
         Some("fetch") => fetch(&rt, &args[1..]),
+        Some("feed") => feed(&rt, &args[1..]),
         Some("relaybox") => relay_box(&rt, &args[1..]),
         Some("check") => check(&rt, &args[1..]),
         Some("fetchp") => fetch_pinned(&rt, &args[1..]),
@@ -92,8 +96,16 @@ async fn run_relay(listen: &str, url: &str, cert_out: &str, seeds: &[String]) {
         .with_single_cert(vec![cert.cert.der().clone()], key)
         .unwrap();
     let boxes = Roster::new();
+    // "owner": the owner's device, admitted as a member's device is by its
+    // chain (the relay box's own test checks that rule)
     boxes.replace(roster_of(
-        &seeds.iter().map(|s| (format!("box{s}"), public(&box_key(s)))).collect::<Vec<_>>(),
+        &seeds
+            .iter()
+            .map(|s| match s.as_str() {
+                "owner" => ("owner".to_string(), public(&owner_signer(&Keys::from_master(OWNER_MASTER)))),
+                s => (format!("box{s}"), public(&box_key(s))),
+            })
+            .collect::<Vec<_>>(),
     ));
     let listener = std::net::TcpListener::bind(listen).unwrap();
     let qad = std::net::SocketAddr::new(listener.local_addr().unwrap().ip(), 7842);
@@ -198,7 +210,7 @@ async fn run_cf(listen: &str) {
 fn node(rt: &tokio::runtime::Runtime, key: &SigningKey, trust: Arc<dyn commonty_transport::Trust>, relay_url: &str, cert: &str, serving: bool) -> Arc<IrohTransport> {
     let mut c = Config::new(key.to_bytes(), trust);
     if serving {
-        c.alpns = vec![ALPN.to_vec()];
+        c.alpns = vec![ALPN.to_vec(), commonty_feed::ALPN.to_vec()];
     }
     c.relays = vec![relay_url.to_string()];
     c.relay_roots = vec![std::fs::read(cert).unwrap()];
@@ -225,8 +237,15 @@ fn run_box(rt: &tokio::runtime::Runtime, a: &[String]) {
     let server = Arc::new(PieceServer::new(store, key.clone(), &[keys.owner()], &[peer_key], &[], 1 << 30));
     let boxes = Roster::new();
     boxes.replace(roster_of(&[(format!("box{peer}"), peer_key)]));
+    // the live change feed, as the storage box runs it: told of each change
+    // stored, devices let follow by the box's own read rule
+    let hub = {
+        let _in = rt.enter();
+        commonty_feed::Hub::new(NodeKey(public(&key)), Arc::new(commonty_storage_net::feed::BoxGate { servers: vec![server.clone()] }), None, None)
+    };
+    server.set_feed(hub.clone());
     let t = node(rt, &key, Arc::new(BoxTrust { boxes, servers: vec![server.clone()] }), relay_url, cert, true);
-    rt.spawn(serve(t.clone(), server.clone()));
+    rt.spawn(commonty_storage_net::link::serve_with(t.clone(), server.clone(), None, Some(hub)));
     rt.spawn(relay(server, key.clone(), cf.clone()));
     let addr = t.addr();
     std::fs::write(addr_file, addr.spec()).unwrap();
@@ -276,6 +295,78 @@ fn fetch(rt: &tokio::runtime::Runtime, a: &[String]) {
         other => format!("unknown {other:?}"),
     };
     println!("fetched {} bytes, path {path}", data.len());
+}
+
+// The owner's device on the other side of both NATs follows the owner's
+// space at the box (by the owner's key, which the box's read rule lets
+// follow) and writes `rounds` small index entries there; each write's
+// signal is timed from the write's start, so the time holds the write's way
+// there, the box storing it and the signal's way back
+fn feed(rt: &tokio::runtime::Runtime, a: &[String]) {
+    use commonty_feed::follow::Space;
+    use commonty_feed::{Event, Follower, FollowerConfig};
+    let (target, addr_file, relay_url, cert, cf, rounds) = (&a[0], &a[1], &a[2], &a[3], &a[4], a[5].parse::<usize>().unwrap());
+    let target_key = public(&box_key(target));
+    let keys = Keys::from_master(OWNER_MASTER);
+    let owner = owner_signer(&keys);
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&[(format!("box{target}"), target_key)]));
+    let t = node(rt, &owner, boxes, relay_url, cert, false);
+    let link = Link::new(rt.handle().clone());
+    link.set(t.clone());
+    let spec = std::fs::read_to_string(addr_file).unwrap();
+    let mut to = NodeAddr::parse(NodeKey(target_key), spec.trim()).unwrap();
+    to.relays = vec![relay_url.clone()];
+    let remote = Arc::new(
+        RemoteStore::new(target_key, Arc::new(owner.clone()), vec![Route::Net(to.clone()), Route::Relay(cf.clone())]).with_link(link.clone()),
+    );
+    let space = Scoped::new(remote.clone() as Arc<dyn PieceStore>, &keys.owner());
+    let prefix = format!("o/{}/", hex::encode(keys.owner()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let signer = owner.clone();
+    let cfg = FollowerConfig {
+        me: public(&owner),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| ed25519_dalek::Signer::sign(&signer, m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let follower = Follower::start(rt.handle(), t, vec![to], vec![Space { prefix: prefix.clone(), reader: None }], cfg, Arc::new(move |e| {
+        let _ = tx.send((std::time::Instant::now(), e));
+    }));
+    let started = std::time::Instant::now();
+    while follower.connected().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(60), "never followed the box");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // one write first, so the path has settled before the timed ones
+    space.put("index/feed-warm", b"warm").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    while rx.try_recv().is_ok() {}
+    let mut times = Vec::new();
+    for i in 0..rounds {
+        let t0 = std::time::Instant::now();
+        space.put(&format!("index/feed-{i}"), b"x").unwrap();
+        let put = t0.elapsed();
+        let signal = loop {
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok((at, Event::Changed { prefix: p, .. })) if p == prefix => break at.duration_since(t0),
+                Ok(_) => continue,
+                Err(_) => panic!("no signal for write {i} within 5 s"),
+            }
+        };
+        println!("feed write {i}: stored in {} ms, signalled {} ms after it began", put.as_millis(), signal.as_millis());
+        times.push(signal);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    times.sort();
+    let path = match link.path(&NodeKey(target_key)) {
+        Some(commonty_transport::Path::Direct(a)) => format!("direct {a}"),
+        Some(commonty_transport::Path::Relayed(u)) => format!("relayed {u}"),
+        other => format!("unknown {other:?}"),
+    };
+    println!("feed path {path}");
+    println!("feed median {} ms worst {} ms over {rounds}", times[times.len() / 2].as_millis(), times[times.len() - 1].as_millis());
 }
 
 // the users log as a file the test edits: "owner root" a line

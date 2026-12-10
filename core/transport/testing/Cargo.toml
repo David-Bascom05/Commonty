@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
+commonty-feed = { path = "../../feed" }
 # the relay box's users log stand-in, and a guest's pass
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-guests = { path = "../../accounts/guests" }
