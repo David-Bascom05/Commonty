@@ -274,6 +274,7 @@ open StorageCore
 #print axioms AccountsCore.access.act_grant
 #print axioms AccountsCore.access.act_join
 #print axioms AccountsCore.access.act_closed
+#print axioms AccountsCore.access.act_open
 #print axioms ControlCore.reserve_spec
 #print axioms ControlCore.successor_spec
 #print axioms ControlCore.issue_spec

@@ -42,16 +42,17 @@ inductive org.Role where
 | Guest : org.Role
 
 /-- [commonty_accounts_core::access::Service]
-    Source: 'core/accounts/core/src/access.rs', lines 52:0-56:1
+    Source: 'core/accounts/core/src/access.rs', lines 52:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Service where
 | Files : access.Service
 | Git : access.Service
 | Photos : access.Service
+| Movies : access.Service
 
 /-- [commonty_accounts_core::access::Where]
-    Source: 'core/accounts/core/src/access.rs', lines 81:0-85:1
+    Source: 'core/accounts/core/src/access.rs', lines 88:0-92:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Where where
@@ -60,7 +61,7 @@ inductive access.Where where
 | Thing : access.Service → Array Std.U8 32#usize → access.Where
 
 /-- [commonty_accounts_core::access::Who]
-    Source: 'core/accounts/core/src/access.rs', lines 108:0-111:1
+    Source: 'core/accounts/core/src/access.rs', lines 115:0-118:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Who where
@@ -68,7 +69,7 @@ inductive access.Who where
 | Team : Std.U64 → access.Who
 
 /-- [commonty_accounts_core::access::Grant]
-    Source: 'core/accounts/core/src/access.rs', lines 122:0-126:1
+    Source: 'core/accounts/core/src/access.rs', lines 129:0-133:1
     Visibility: public -/
 structure access.Grant where
   who : access.Who
@@ -76,7 +77,7 @@ structure access.Grant where
   «at» : access.Where
 
 /-- [commonty_accounts_core::access::Team]
-    Source: 'core/accounts/core/src/access.rs', lines 129:0-134:1
+    Source: 'core/accounts/core/src/access.rs', lines 136:0-141:1
     Visibility: public -/
 structure access.Team where
   id : Std.U64
@@ -84,14 +85,14 @@ structure access.Team where
   people : alloc.vec.Vec (Array Std.U8 32#usize)
 
 /-- [commonty_accounts_core::access::KeySet]
-    Source: 'core/accounts/core/src/access.rs', lines 140:0-143:1
+    Source: 'core/accounts/core/src/access.rs', lines 147:0-150:1
     Visibility: public -/
 structure access.KeySet where
   «at» : access.Where
   epoch : Std.U64
 
 /-- [commonty_accounts_core::access::Made]
-    Source: 'core/accounts/core/src/access.rs', lines 147:0-151:1
+    Source: 'core/accounts/core/src/access.rs', lines 154:0-158:1
     Visibility: public -/
 structure access.Made where
   «by» : Array Std.U8 32#usize
@@ -99,7 +100,7 @@ structure access.Made where
   sets : Std.U64
 
 /-- [commonty_accounts_core::access::Kind]
-    Source: 'core/accounts/core/src/access.rs', lines 154:0-159:1
+    Source: 'core/accounts/core/src/access.rs', lines 161:0-166:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Kind where
@@ -157,7 +158,7 @@ structure org.Org where
   settings : org.Settings
 
 /-- [commonty_accounts_core::access::Access]
-    Source: 'core/accounts/core/src/access.rs', lines 162:0-176:1
+    Source: 'core/accounts/core/src/access.rs', lines 169:0-183:1
     Visibility: public -/
 structure access.Access where
   kind : access.Kind
@@ -172,7 +173,7 @@ structure access.Access where
   closed : Bool
 
 /-- [commonty_accounts_core::access::Op]
-    Source: 'core/accounts/core/src/access.rs', lines 197:0-219:1
+    Source: 'core/accounts/core/src/access.rs', lines 204:0-229:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Op where
@@ -190,6 +191,7 @@ inductive access.Op where
 | Part : Std.U64 → Array Std.U8 32#usize → access.Op
 | Succeed : access.Op
 | Close : access.Op
+| Open : access.Service → access.Op
 
 /-- [commonty_accounts_core::org::Refused]
     Source: 'core/accounts/core/src/org.rs', lines 102:0-112:1
@@ -204,7 +206,7 @@ inductive org.Refused where
 | NoSuccessor : org.Refused
 
 /-- [commonty_accounts_core::access::Refused]
-    Source: 'core/accounts/core/src/access.rs', lines 222:0-238:1
+    Source: 'core/accounts/core/src/access.rs', lines 232:0-250:1
     Visibility: public -/
 @[discriminant isize]
 inductive access.Refused where
@@ -220,10 +222,11 @@ inductive access.Refused where
 | Full : access.Refused
 | Exhausted : access.Refused
 | NoSuccessor : access.Refused
+| Opened : access.Refused
 | Org : org.Refused → access.Refused
 
 /-- [commonty_accounts_core::access::ThingReach]
-    Source: 'core/accounts/core/src/access.rs', lines 481:0-485:1
+    Source: 'core/accounts/core/src/access.rs', lines 493:0-497:1
     Visibility: public -/
 structure access.ThingReach where
   svc : Std.U8
@@ -231,11 +234,11 @@ structure access.ThingReach where
   level : Std.U8
 
 /-- [commonty_accounts_core::access::Reach]
-    Source: 'core/accounts/core/src/access.rs', lines 488:0-493:1
+    Source: 'core/accounts/core/src/access.rs', lines 500:0-505:1
     Visibility: public -/
 structure access.Reach where
   ever : Std.U8
-  svc : Array Std.U8 3#usize
+  svc : Array Std.U8 4#usize
   things : alloc.vec.Vec access.ThingReach
 
 /-- [commonty_accounts_core::org::Op]
@@ -252,7 +255,7 @@ inductive org.Op where
 | Delete : org.Op
 
 /-- [commonty_accounts_core::access::Undo]
-    Source: 'core/accounts/core/src/access.rs', lines 1371:0-1376:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1396:0-1401:1 -/
 @[discriminant isize]
 inductive access.Undo where
 | Nothing : access.Undo
