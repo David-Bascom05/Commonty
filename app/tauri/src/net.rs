@@ -713,6 +713,84 @@ mod tests {
         assert!(link.transport().is_none());
     }
 
+    // The live change feed end to end (docs/design/feed.md): a phone
+    // follows its box over iroh; a file the laptop saves is on the phone
+    // well under a second later, with no Cloudflare and no timer
+    #[test]
+    fn a_change_on_one_device_is_on_another_within_a_second() {
+        use commonty_storage_net::link::{serve_with, BoxTrust, ALPN};
+        use commonty_transport::iroh::{Config, IrohTransport};
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut laptop, recovery) = Client::init(&tmp.path().join("laptop"), "laptop").unwrap();
+        let key = SigningKey::from_bytes(&[13; 32]);
+        let disk = Arc::new(DirStore::create(&tmp.path().join("box")).unwrap());
+        let server = Arc::new(PieceServer::new(disk, key.clone(), &[laptop.owner()], &[], &[], 1 << 30));
+        let me = NodeKey(key.verifying_key().to_bytes());
+        let hub = commonty_feed::Hub::new(me, Arc::new(commonty_storage_net::feed::BoxGate { servers: vec![server.clone()] }), None, None);
+        server.set_feed(hub.clone());
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let house = listener.local_addr().unwrap();
+        rt.spawn(direct(listener, server.clone(), key.clone()));
+        let mut c = Config::new(key.to_bytes(), Arc::new(BoxTrust { boxes: Roster::new(), servers: vec![server.clone()] }));
+        c.alpns = vec![ALPN.to_vec(), commonty_feed::ALPN.to_vec()];
+        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        let on_box = rt.block_on(IrohTransport::bind(c)).unwrap();
+        rt.spawn(serve_with(on_box.clone(), server, None, Some(hub.clone())));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let spec = spec(&me.0, &[Route::Net(commonty_transport::Transport::addr(on_box.as_ref())), Route::Direct(format!("http://{house}"))]);
+        add(&mut laptop, &spec);
+        let lnet = Net::default();
+        assert_eq!(lnet.connect(&mut laptop), 1);
+        laptop.put("notes/first.txt", b"one").unwrap();
+        laptop.sync().unwrap();
+
+        // the phone: its own key, its transport, following the box
+        let app_dir = tmp.path().join("phone");
+        let mut old = Client::create(&app_dir, "phone", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        add(&mut old, &spec);
+        drop(old);
+        let held = HeldKey::load(&FileStore::new(tmp.path().join("keys")), Some("123456")).unwrap();
+        let secret = held.transport_secret();
+        let device: Arc<dyn DeviceKey> = Arc::new(held);
+        let mut phone = Client::open_with(&app_dir, device).unwrap();
+        let net = Net::default();
+        net.start_transport(&secret, &[], 0);
+        net.connect(&mut phone);
+        phone.sync().unwrap();
+        *net.reached() = (None, BTreeMap::new());
+        net.connect(&mut phone);
+        let feed = crate::feed::Feed::default();
+        feed.follow(net.feed_transport(), net.feed_boxes(), None, &phone);
+        for _ in 0..100 {
+            if feed.following().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(feed.following(), Some(me), "following its box");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = feed.wait(std::time::Duration::from_millis(10));
+
+        let mut worst = std::time::Duration::ZERO;
+        for i in 0..5 {
+            let name = format!("notes/{i}.txt");
+            laptop.put(&name, b"from the laptop").unwrap();
+            let t0 = std::time::Instant::now();
+            laptop.sync().unwrap();
+            let p = feed.wait(std::time::Duration::from_secs(2));
+            assert!(p.has(commonty_feed::Topic::Files), "signalled: {p:?}");
+            phone.sync().unwrap();
+            assert_eq!(phone.get(&name).unwrap(), b"from the laptop");
+            worst = worst.max(t0.elapsed());
+        }
+        eprintln!("a change on the phone's screen within {worst:?}");
+        assert!(worst < std::time::Duration::from_secs(1), "{worst:?}");
+        // the box asked nothing of any Worker, the phone nothing on a clock
+        assert_eq!(hub.followers(), 1);
+        net.stop_transport(1);
+    }
+
     // A lock racing an unlock: whichever finishes first, no transport (and
     // so no copy of the device key) is left once the lock has come
     #[test]
