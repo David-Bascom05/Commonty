@@ -268,7 +268,8 @@ export const photos = {
           // the decoded picture itself, not a copy that would decode again
           img.alt = "";
           b.prepend(img);
-          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); }
+          // drawn: now the rest of what is near, and the screen's pictures and videos ahead
+          if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; requestAnimationFrame(draw); setTimeout(onScreen, 0); }
           if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); videoAhead(videoUrl(e.id)); }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
@@ -363,7 +364,6 @@ export const photos = {
       ro.observe(scroller);
       build();
       if (p.at) scroller.scrollTop = p.at;
-      setTimeout(onScreen, 0);
     }, fail);
     photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
