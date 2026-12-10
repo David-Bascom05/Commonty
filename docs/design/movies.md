@@ -123,8 +123,10 @@ As the old system (M2):
 - The details and pictures are kept sealed in the library by whoever first
   looks them up with Write. Someone who only reads a shared library looks
   up what is missing on their own device and keeps it there.
-- The TMDB read token is a fleet setting (the admin-signed config); the
-  device sends it with no account and no cookie. Settings, Movies has
+- The TMDB read token is kept out of the repository (not in
+  `fleet.json`). Where it lives is open (Internal notes): a box must not
+  do the look-ups, since it would then learn every title. The device
+  sends it with no account and no cookie. Settings, Movies has
   "Look up posters and details" (on); off, nothing is asked of TMDB and
   every title shows its own still.
 - TMDB learns, from the device's address, the titles and years it asks
@@ -459,11 +461,19 @@ Not yet:
 - Canvas (David's to look at before the screens are final):
   https://claude.ai/artifact/LAETr3zRTMPZ1STWWYotL6 (Library, a show in
   the ribbon, Player, Import).
-- Pull requests: #173 this page (merged 2026-12-10), #178 `movies-core`
-  (rules, proofs, store, converter), #182 `movies-app` (screens, device
-  conversion; stacked on #178). Worktree `~/projects/Commonty-movies`.
-- Checks: `ghbuild <worktree> movies` (the crates' tests; ffmpeg tests
-  skip inside the Nix sandbox, they run where ffmpeg is on the path);
+- Pull requests, all merged 2026-12-10: #173 this page, #178 the rules,
+  proofs, store and converter, #182 the screens and converting on the
+  device. Worktree `~/projects/Commonty-movies`.
+- The TMDB token, open: the app still reads `fleet.json`
+  `movies.tmdbToken`, which is empty and must stay so (the repository is
+  public). Putting it in a box's sops secrets would mean a box does the
+  look-ups and learns every title. Proposed instead: a Worker secret
+  (`wrangler secret put TMDB_TOKEN` on the users Worker) handed to
+  signed-in devices with their session, kept sealed on the device; the
+  device still asks TMDB itself. Waiting on that decision.
+- Checks: `ghbuild <worktree> movies` (the crates' tests, the
+  converter's against a real ffmpeg given to the check, failing without
+  it);
   the Lean builds standalone with lake (no Mathlib); clippy 1.100 and the
   walk through the scratchpad's `movies-walk/run.sh clippy|walk` (dev
   shell from `devenv.sh`, rustup 1.100 for clippy in its own target).

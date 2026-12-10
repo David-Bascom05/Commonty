@@ -17,8 +17,12 @@ fn convert(bytes: Vec<u8>, container: &str) -> (commonty_movies_convert::serve::
     (s, child)
 }
 
+// ffmpeg is required where the check builds (Nix gives it to the tests);
+// elsewhere a machine without it skips them
 fn have_ffmpeg() -> bool {
-    std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    let ok = std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    assert!(ok || std::env::var_os("NIX_BUILD_TOP").is_none(), "the check must run the ffmpeg tests: no ffmpeg on the path");
+    ok
 }
 
 fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
