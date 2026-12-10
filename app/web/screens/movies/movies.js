@@ -227,10 +227,19 @@ async function openTitle(id, at) {
     el("section", { className: `mv-ribbon${show ? " show" : ""}`, role: "dialog", ariaModal: "true", ariaLabel: t.name },
       close, el("div", { className: "mv-r-open" }, picture(t, "poster", "mv-r-poster"), body, actions)));
   document.querySelector(".mv-page")?.append(ribbon);
+  // the library behind is out of reach of Tab, screen readers and the
+  // pointer while the ribbon is open, and not drawn under it
+  under(true);
   ribbon.querySelector(".mv-r-actions .primary")?.focus({ preventScroll: true });
   if (next) warm([next]);
 }
-function closeRibbon() { ribbon?.remove(); ribbon = null; }
+function closeRibbon() { ribbon?.remove(); ribbon = null; under(false); }
+function under(on) {
+  const m = document.querySelector(".mv-page .mv-main");
+  if (!m) return;
+  m.inert = on;
+  m.classList.toggle("under", on);
+}
 
 async function remove(t) {
   try {
