@@ -503,7 +503,11 @@ Built:
   two homes behind NAT, VM to VM by name, a Postgres standby replicating
   across homes, a laptop through its TUN and a tablet through the app's
   stack, a guest held to its server, a stranger refused, a removed member
-  cut off.
+  and a revoked device cut off at once. Nothing in it is placed by hand:
+  the records' sources (`privnet issue`: a real users log, chains and an
+  access record from the users Worker's logic, the guests ledger under the
+  names key, placements under the controller's key) tell box1's feed
+  socket; box2 and every device get them over the feed and check them.
 - The records' delivery (`core/network`, kept): the signed records reach
   boxes and devices over the live change feed (feed.md, a `Records` frame
   either way), and the feed only carries them. Each is checked on arrival
@@ -588,7 +592,17 @@ Private network, built 2026-12-09 on branch `private-network`
 - The attach socket (`vm::serve_attach`) is what the compute service calls
   (Interfaces for other services); its file belongs to the compute
   service's group only.
-- App side, next: the app's transport takes `ALPN` too; in-app mode
+- App side, handoff 2026-12-10 (not started): the app keeps a
+  `kept::Keeper` (signers from fleet.json: usersOwner, adminKeys,
+  usersNamesKey, controlKey; file beside its other state), feeds it every
+  `Event::Records` its `Follower` gets (app/tauri/src/feed.rs, today
+  ignored), and offers the box the records it reads itself: its users log
+  pages (`kept::log_pages(users.records())`) and its organisations' access
+  records (`kept::access_pages`) with `Follower::offer`. A router on the
+  app's transport (net.rs: add `commonty_network::ALPN`, trust its box
+  roster or the router's `NetTrust`) follows the keeper
+  (`boxside::follow_records` is unix-only by module; the loop is plain).
+  In-app mode
   (`userspace::Stack`, port forwarding) needs no permission and is the
   default; the desktop OS interface is `tun::create` run by a helper the
   member approves (polkit on Linux), then `tun::open` unprivileged;
