@@ -816,6 +816,12 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   album references in the model (`Storage/KeyHierarchy.lean`), and the
   chain walk, anti-rollback, sealing under the current epoch and an
   album's grant on the code (`AccountsProofs/Epochs.lean`).
+- The key hierarchy for personal storage: chunks sealed under random keys
+  of their own, kept in the sealed catalog; older chunks move over when
+  cleanup repacks them; a revoke, a hand-over and a take-back re-encrypt
+  nothing (`Client::reencrypt` only on request); a file's chunks handed to
+  whoever it is shared with by reference (`Client::shared_chunks`,
+  `crypto::open_chunk_hashed`). Model: `Generations.lazy_revoke_safe`.
 - Albums' references at the box gate: a writer names the bundles of its own
   space an album points at (`Users::content_refs`, the users Worker's
   `content/refs`), and boxes serve exactly those to the album's current
@@ -828,8 +834,6 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 
 Not yet:
 
-- The key hierarchy for personal storage (chunk keys of their own, no
-  bundle rewrite on a revoke).
 - Albums in Photos on top of the references (photos.md, Sharing).
 - The revised download-only ban, extendable deadline and safe expiry
   protocol; immediate fleet departure of a banned member's boxes.
