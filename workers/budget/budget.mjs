@@ -121,7 +121,7 @@ export function rates() {
     rowsRenewal: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_RENEWAL: u64 = (\d+);/, 'the controller\'s rows a names log renewal'),
     rowsClose: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_CLOSE: u64 = (\d+);/, 'the controller\'s rows a socket closing'),
     rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
-    accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_WINDOW: u64 = (\d+) \* 60;/, 'the names log window') * 60,
+    accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
   };
 }
 

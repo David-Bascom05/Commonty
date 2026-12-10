@@ -3,7 +3,9 @@
 //! the daily budget (workers/budget/budget.mjs) counts for the controller.
 //! `controller_rows_written_a_day` (tests/scheduling.rs) measures each on
 //! the engine and storage as they are, at 100 members and 40 boxes, and
-//! fails when one is above its number here. A setAlarm is a row besides.
+//! fails when one is above its number here. A setAlarm is a row besides,
+//! and so is the one-row snapshot each save that writes anything adds
+//! (glue.rs), counted in the numbers below.
 /// An alarm over a fleet with nothing new (the clock written hourly)
 pub const ROWS_PER_ALARM: u64 = 1;
 /// A box's report with nothing new (a heartbeat, or a stop already taken)
@@ -12,10 +14,11 @@ pub const ROWS_PER_REPORT: u64 = 0;
 /// nothing waiting, an allowance read)
 pub const ROWS_PER_CLIENT: u64 = 0;
 /// The names log's window renewed (every ten minutes): the metadata record,
-/// the manifest and the record it replaced
-pub const ROWS_PER_RENEWAL: u64 = 3;
+/// the manifest, the record it replaced and the snapshot
+pub const ROWS_PER_RENEWAL: u64 = 4;
 /// A box's socket closing: its seen and sequence written
-pub const ROWS_PER_CLOSE: u64 = 4;
+pub const ROWS_PER_CLOSE: u64 = 5;
 /// A CI job's call that changes it (submitted, placed, started, reported):
-/// its records, the metadata, the manifest and the records they replaced
-pub const ROWS_PER_JOB_CALL: u64 = 10;
+/// its records, the metadata, the manifest, the records they replaced and
+/// the snapshot
+pub const ROWS_PER_JOB_CALL: u64 = 11;
