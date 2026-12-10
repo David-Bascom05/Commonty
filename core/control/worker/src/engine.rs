@@ -1157,12 +1157,17 @@ impl Engine {
     fn settle_retired(&mut self) -> Result<(), String> {
         // These destinations are the durable state itself: route reads and
         // verified result inspection observe the same published manifest.
+        // An alert has no recipient that acknowledges it; an Assign or Stop for a box
+        // no longer in the fleet has none at all. Unacknowledged, either kept
+        // the alarm busy and the outbox growing for good.
+        let nodes = &self.state.nodes;
         for event in &mut self.state.outbox {
-            if matches!(
-                event.kind,
-                crate::scheduler::EventKind::Route { .. }
-                    | crate::scheduler::EventKind::Result { .. }
-            ) {
+            let settled = match &event.kind {
+                crate::scheduler::EventKind::Route { .. } | crate::scheduler::EventKind::Result { .. } => true,
+                crate::scheduler::EventKind::Alert { .. } => true,
+                crate::scheduler::EventKind::Assign { box_id, .. } | crate::scheduler::EventKind::Stop { box_id, .. } => !nodes.contains_key(box_id),
+            };
+            if settled {
                 event.acknowledged = true;
             }
         }
@@ -1590,7 +1595,7 @@ impl Engine {
     pub fn busy_reason(&self, now: u64) -> Option<&'static str> {
         if self.state.jobs.values().any(|j| j.status == JobStatus::Queued) {
             Some("a job queued")
-        } else if self.state.outbox.iter().any(|e| !e.acknowledged) {
+        } else if self.state.outbox.iter().any(|e| !e.acknowledged && self.can_hear(e, now)) {
             Some("an event unacknowledged")
         } else if self.state.assignments.values().any(|a| a.desired && !a.applied) {
             Some("an assignment not applied")
@@ -1604,6 +1609,20 @@ impl Engine {
             Some("the names log window")
         } else {
             None
+        }
+    }
+    /// Whether an unacknowledged event's box can take it now: an Assign or
+    /// Stop waits for its box's next report, so only a box heard in the last
+    /// five minutes keeps the alarm busy. A box away hears it when it comes
+    /// back (its report arms the alarm); counted, one box down kept the alarm
+    /// at 30 s for as long as it was down.
+    fn can_hear(&self, e: &crate::scheduler::Event, now: u64) -> bool {
+        use crate::scheduler::EventKind as K;
+        match e.kind {
+            K::Assign { box_id, .. } | K::Stop { box_id, .. } => self.state.nodes.get(&box_id).is_some_and(|n| {
+                n.lifecycle == crate::scheduler::Lifecycle::Active && n.seen > 0 && now.saturating_sub(n.seen) < 300
+            }),
+            _ => true,
         }
     }
     /// The unacknowledged events, for the alarm's log: id, kind, box

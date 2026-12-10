@@ -222,9 +222,12 @@ rows read, 13,000 GB-s of duration. What the controller spends, for a fleet
 of N boxes on hibernated sockets:
 
 Since 2026-12-09 (the quota outage) the alarm comes back in 30 seconds only
-while there is work (jobs waiting, plans unacknowledged, assignments not yet
-applied, a box between suspect and lost, a recovery window, the names log's
-window nearly over), else in 10 to 15 minutes; a socket closing brings it
+while there is work (jobs waiting, plans unacknowledged by a box heard in
+the last five minutes, assignments not yet applied, a box between suspect
+and lost, a recovery window, the names log's window nearly over), else in 10
+to 15 minutes; a box away hears its plan when it reports again, and alerts
+and events for a box no longer in the fleet are settled at once (until
+2026-12-10 either kept the alarm at 30 s for good); a socket closing brings it
 back in 150 seconds to see whether the box is lost. Its readiness probes and
 the names log are awaited first; the state is then read, changed and saved
 with nothing awaited in between, and the KV snapshot written after. (Until

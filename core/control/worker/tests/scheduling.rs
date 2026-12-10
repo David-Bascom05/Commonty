@@ -4,7 +4,7 @@ use commonty_control_worker::{
     durable::{self, Store},
     engine::{Config, Engine},
     protocol::*,
-    scheduler::{JobStatus, Lifecycle, Node, Service},
+    scheduler::{Event, EventKind, JobStatus, Lifecycle, Node, Service},
     wire::digest,
 };
 use ed25519_dalek::{Signer, SigningKey};
@@ -1951,6 +1951,39 @@ fn a_quiet_fleet_is_not_busy_and_work_or_a_going_box_is() {
     submit(&mut f, &c, 70, 110);
     f.state.jobs.get_mut(&hash(70)).unwrap().status = JobStatus::Queued;
     assert!(f.busy(110));
+}
+
+// An event only the box it is for can acknowledge keeps the alarm busy while
+// that box is heard; a box away, gone, or an alert nobody acknowledges does
+// not (live 2026-12-10: one box's stop kept the alarm at 30 s)
+#[test]
+fn an_event_for_a_box_away_does_not_keep_the_alarm_busy() {
+    let (mut e, _c) = setup();
+    e.reconcile(100).unwrap();
+    for a in e.state.assignments.values_mut() {
+        a.applied = true;
+    }
+    for ev in e.state.outbox.iter_mut() {
+        ev.acknowledged = true;
+    }
+    e.state.recovery_until = 0;
+    let id = *e.state.nodes.keys().next().unwrap();
+    let a = e.state.assignments.values().find(|a| a.box_id == id && a.desired).unwrap().id;
+    e.state.assignments.get_mut(&a).unwrap().desired = false;
+    e.state.outbox.push(Event { id: 9_000, kind: EventKind::Stop { assignment: a, box_id: id, reason: "test".into() }, acknowledged: false });
+    // heard a moment ago: soon, so it hears its stop
+    assert_eq!(e.busy_reason(110), Some("an event unacknowledged"));
+    // away for an hour, the others away too: nothing to come back for soon
+    for n in e.state.nodes.values_mut() {
+        n.seen = 100;
+    }
+    e.state.authority_until = u64::MAX;
+    assert_eq!(e.busy_reason(3_700), None);
+    // gone from the fleet, and an alert: both settled by the next reconcile
+    e.state.outbox.push(Event { id: 9_001, kind: EventKind::Alert { box_id: id, cause: "test".into() }, acknowledged: false });
+    e.state.outbox.push(Event { id: 9_002, kind: EventKind::Stop { assignment: 1 << 40, box_id: 1 << 40, reason: "test".into() }, acknowledged: false });
+    e.reconcile(3_700).unwrap();
+    assert!(e.state.outbox.iter().filter(|ev| ev.id == 9_001 || ev.id == 9_002).all(|ev| ev.acknowledged));
 }
 
 // A state that went back (an update lost between a read and its save) must
