@@ -95,9 +95,23 @@ New-Item -ItemType Directory -Force -Path "$Out\results" | Out-Null
 $script:results = @()
 
 # C: to the end of the stage's disk (stage-vm.sh's may be bigger than the
-# stage before's)
-$max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
-if ($max -gt (Get-Partition -DriveLetter C).Size + 1GB) { Resize-Partition -DriveLetter C -Size $max }
+# stage before's). Setup put WinRE's partition right after C:: WinRE moves
+# onto C: (reagentc /disable takes its image back there), its partition goes
+$c = Get-Partition -DriveLetter C
+if ((Get-Disk -Number $c.DiskNumber).LargestFreeExtent -gt 1GB) {
+    $after = @(Get-Partition -DiskNumber $c.DiskNumber | Where-Object { $_.Offset -gt $c.Offset })
+    if ($after.Count -gt 1 -or ($after.Count -eq 1 -and $after[0].Type -ne 'Recovery')) { Say "a partition other than WinRE's after C:"; Finish 1 }
+    if ($after.Count -eq 1) {
+        reagentc /disable | Out-Null
+        if ($LASTEXITCODE -ne 0) { Say 'reagentc /disable failed'; Finish 1 }
+        Remove-Partition -DiskNumber $c.DiskNumber -PartitionNumber $after[0].PartitionNumber -Confirm:$false
+    }
+    Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax
+    if ($after.Count -eq 1) {
+        reagentc /enable | Out-Null
+        if ($LASTEXITCODE -ne 0) { Say 'reagentc /enable failed'; Finish 1 }
+    }
+}
 
 # names: all to the replay server
 $script:dns = Start-Process -PassThru -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$P\dns.ps1", '127.0.0.1', '10.0.2.100'
