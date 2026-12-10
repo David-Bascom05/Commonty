@@ -19,6 +19,7 @@ pub mod piece;
 pub mod pipeline;
 pub mod reader;
 pub mod repair;
+pub mod shared;
 pub mod spot;
 pub mod stripe;
 

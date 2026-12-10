@@ -23,6 +23,12 @@ impl Device {
     }
     pub(crate) fn with_shared_device<T>(&self, namespace: Namespace, writing: bool,
         run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
+        self.with_shared_client(namespace, writing, |content, _, device| run(content, device))
+    }
+    /// The same with this account's own storage beside it (an album that
+    /// points at its adder's copy reads that copy's chunk keys from it).
+    pub(crate) fn with_shared_client<T>(&self, namespace: Namespace, writing: bool,
+        run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
         self.with_client_mut(|client| {
@@ -86,7 +92,7 @@ impl Device {
                 let backed_up = save_archive(client, account, &device.public(), &ring.export_keys());
                 if writing { backed_up?; }
             }
-            let result = opened.and_then(|mut content| run(&mut content, &device));
+            let result = opened.and_then(|mut content| run(&mut content, client, &device));
             atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             result
         })

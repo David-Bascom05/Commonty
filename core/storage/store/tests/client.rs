@@ -689,6 +689,115 @@ fn chunks_sealed_before_codecs_still_read() {
     assert_eq!(r.get("old.bin").unwrap(), body);
 }
 
+// A file shared by reference as its reader reads it: from the boxes alone,
+// with the chunk keys and hashes the owner handed over (no owner keys, no
+// cache), with a box gone, and never with a chunk that is not the one named,
+// a stripe the owner did not sign, or another owner's file.
+#[test]
+fn a_shared_file_reads_from_the_boxes_with_its_chunk_keys() {
+    use commonty_storage::shared::{bundles, decode, encode, RefReader};
+    let mut w = world(3);
+    let body = data(9_000_000, 13);
+    w.c.put("video.mp4", &body).unwrap();
+    w.c.sync().unwrap();
+    let shared = decode(&encode(&w.c.shared_file("video.mp4").unwrap())).unwrap();
+    assert!(shared.chunks.len() > 1);
+    assert!(!bundles(&shared.chunks).is_empty());
+    let stores = || w.boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect();
+    let reader = RefReader::new(w.c.owner(), stores());
+    assert_eq!(reader.read(&shared).unwrap(), body);
+    // one box down: rebuilt from the other two
+    w.boxes[0].offline.store(true, Ordering::SeqCst);
+    assert_eq!(reader.read(&shared).unwrap(), body);
+    w.boxes[0].offline.store(false, Ordering::SeqCst);
+    let mut wrong = shared.clone();
+    wrong.chunks[0].hash = [0; 32];
+    assert!(reader.read(&wrong).is_err(), "held to the named hash");
+    let mut other = shared.clone();
+    other.chunks[0].key = [7; 32];
+    assert!(reader.read(&other).is_err());
+    assert!(RefReader::new([9; 32], stores()).read(&shared).is_err(), "another owner's file");
+    let mut unsigned = shared.clone();
+    unsigned.chunks[0].stripe.signature = [0; 64];
+    assert!(reader.read(&unsigned).is_err(), "a stripe the owner did not sign");
+    let mut stranger = shared.clone();
+    stranger.signers.root = Some([5; 32]);
+    stranger.signers.devices.clear();
+    assert!(reader.read(&stranger).is_err(), "signed by keys that are not the owner's");
+    assert!(decode(b"commonty shared file v1 and then nothing").is_err());
+}
+
+// Hostile shared files and stripes (another member wrote the entry, a box
+// gave the holders): any field at any value, any byte changed or cut. Never
+// a panic or a huge allocation, and nothing read but the true bytes.
+#[test]
+fn a_hostile_shared_file_reads_nothing_else() {
+    use commonty_storage::shared::{check_stripe, decode, encode, RefReader, SharedFile};
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+    let mut w = world(3);
+    let body = data(600_000, 14);
+    w.c.put("photo.jpg", &body).unwrap();
+    w.c.sync().unwrap();
+    let good = w.c.shared_file("photo.jpg").unwrap();
+    let stores: std::collections::HashMap<u64, Arc<dyn PieceStore>> =
+        w.boxes.iter().enumerate().map(|(i, b)| (100 + i as u64, b.clone() as Arc<dyn PieceStore>)).collect();
+    let reader = RefReader::new(w.c.owner(), stores);
+    let bytes = encode(&good);
+    let read = |f: &SharedFile| {
+        if let Ok(got) = reader.read(f) {
+            assert_eq!(got, body, "only the true bytes");
+        }
+    };
+    let mut runner = TestRunner::new(Config { cases: 96, ..Config::default() });
+    runner
+        .run(
+            &(any::<u32>(), any::<u32>(), any::<u64>(), any::<u64>(), any::<u64>(), any::<u32>(), any::<u64>(), 0usize..12, 0u8..8),
+            |(k, m, piece_len, len, offset, sealed, clen, prints, which)| {
+                let mut f = good.clone();
+                let c = &mut f.chunks[0];
+                match which {
+                    0 => c.stripe.k = k,
+                    1 => c.stripe.m = m,
+                    2 => c.stripe.piece_len = piece_len,
+                    3 => c.stripe.len = len,
+                    4 => c.offset = offset,
+                    5 => c.sealed = sealed,
+                    6 => c.len = clen,
+                    _ => c.stripe.fingerprints.truncate(prints),
+                }
+                let _ = check_stripe(&c.stripe);
+                read(&f);
+                // and as bytes: decoding checks the same before anything is sized by it
+                if let Ok(back) = decode(&encode(&f)) {
+                    read(&back);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    // holders are the boxes' word, unsigned: any of them, anywhere
+    runner
+        .run(&proptest::collection::vec((0u64..6, 95u64..110, any::<u64>()), 0..12), |hs| {
+            let mut f = good.clone();
+            f.chunks[0].stripe.holders = hs.into_iter().map(|(piece, place, gen)| commonty_storage_core::durable::Holder { piece, place, gen }).collect();
+            read(&f);
+            Ok(())
+        })
+        .unwrap();
+    // any byte changed, or the bytes cut short
+    runner
+        .run(&(0..bytes.len(), any::<u8>(), any::<bool>()), |(at, to, cut)| {
+            let mut b = bytes.clone();
+            if cut { b.truncate(at) } else { b[at] = to }
+            if let Ok(f) = decode(&b) {
+                read(&f);
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
 // A file shared by reference (an album pointing at the owner's copy): every
 // chunk comes with a key of its own, never a generation's; a chunk from
 // before chunk keys is moved under one first, and still reads the same.
@@ -716,7 +825,7 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     assert_eq!(shared.len(), 1);
     assert_ne!(shared[0].key, gen, "never a generation's key");
     let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();
-    let mut sealed = bundle[shared[0].offset as usize..(shared[0].offset + shared[0].sealed as u64) as usize].to_vec();
+    let sealed = bundle[shared[0].offset as usize..(shared[0].offset + shared[0].sealed as u64) as usize].to_vec();
     let mut out = vec![0u8; shared[0].len as usize];
     // as the album's reader opens it: no naming key, held to the hash
     commonty_storage::crypto::open_chunk_hashed(&shared[0].key, &id, &shared[0].hash, &mut sealed.clone(), &mut out).unwrap();

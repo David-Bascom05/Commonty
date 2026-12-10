@@ -361,6 +361,19 @@ impl<'a> Content<'a> {
             sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write })
     }
 
+    /// Who wrote a file: its signed entry's account, once checked against
+    /// the access record (Write at the entry's ordered position). None for a
+    /// file from before entries, whose author nothing says.
+    pub fn author(&self, name: &str) -> Result<Option<Key>, String> {
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        match self.manifest.entries.get(name) {
+            Some(entry) => {
+                self.check_author(name, file, entry)?;
+                Ok(Some(entry.author.account))
+            }
+            None => Ok(None),
+        }
+    }
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
@@ -376,6 +389,8 @@ impl<'a> Content<'a> {
     /// the epoch chain; no chunk is touched (storage.md, Key hierarchy).
     pub fn needs_reseal(&self) -> bool { self.sealed_under.as_ref().is_some_and(|u| *u != self.current) }
     pub fn namespace(&self) -> &Namespace { &self.namespace }
+    /// The boxes this namespace was opened with (its reader key's stores).
+    pub fn boxes(&self) -> &[BoxStore] { self.boxes }
     pub fn owner(&self) -> Key { self.owner }
     pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
