@@ -23,7 +23,7 @@ let
       (rust.workspace {
         commonty-photos-core = crate ./core [ ./core/tests ];
         commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
-        commonty-photos-render = crate ./render [ ./render/tests ];
+        commonty-photos-render = crate ./render [ ./render/tests ./render/fonts ];
         commonty-photos-store = crate ./store [ ];
       }).workspaceMembers;
 in
