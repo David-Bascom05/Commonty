@@ -1,0 +1,405 @@
+# Movies
+
+Status: designed 2026-12-10 (David's decisions M1 to M8, in conversation,
+and the defaults below). What is built is listed at the end.
+
+This page covers Movies: a member's films and TV shows, kept in their
+storage, looked up, watched on any of their devices or a TV, and shared
+with their family. It replaces the old system's Movies & TV page. It sits on
+storage (storage.md) for the bytes and keys, shared content
+(shared-content.md) and accounts (accounts.md, organisations and grants) for
+shared libraries, Photos (photos.md) for the way a video plays, compute
+(compute.md) for the boxes that convert, and the app (app.md) for the
+screens. Music is a separate app, later.
+
+## Goals
+
+- Everything is instant (David's rule, as in Photos): the library, a title,
+  playing, seeking. No lag, and no cheap tricks: no placeholder posters, no
+  blurry picture swapped for a sharp one, no spinner standing in for work
+  that could have been done ahead.
+- No box sees a title, a poster, a file name or who watched what, except a
+  box converting a video, and only boxes whose owners can already see that
+  library convert.
+- Films and shows look and behave like the old Movies & TV page: poster
+  rows, a hero, a title opened in a ribbon, seasons and episodes, resume
+  and next episode.
+- A family shares one library; what each person has watched stays their
+  own.
+
+## Shape
+
+- One Movies app (M1) for films and TV shows: shows have seasons and
+  episodes, resume, and the next episode. It is its own app on Home and in
+  the space switcher, separate from Files and Photos, on the same storage,
+  keys, sharing and quota.
+- A library belongs to a space (M5): the person's own, or an organisation's
+  (the family library), chosen with the space switcher (app.md, Spaces).
+- Movies has a tile on Home and a switch in Settings, Apps (app.md, Apps),
+  like every app.
+- Adding happens in Movies itself (M4): an Import screen in the app picks
+  files and folders, parses their names, matches them and adds them. Files
+  dropped into Files do not become films.
+
+## The library
+
+What a library holds, under `movies/` in its space's storage. Every object
+is sealed by storage like any other (storage.md, Key hierarchy); a box sees
+only opaque, padded objects.
+
+- A video entry per file (`movies/v/<id>`, a random id): the original's
+  content name, its size, length, container and tracks (codecs, sizes,
+  languages), what its name said (title, year, season, episode, episode
+  title), which title it belongs to, and when it was added. Every entry is
+  its own object, written only when that entry changes, as in Photos
+  (photos.md, Duplicates): no device writes another's entries from a stale
+  view.
+- A title per film or show (`movies/t/<id>`): what the person or the match
+  settled on (its name and year, film or show, its TMDB id when matched).
+  An episode is a video entry naming its show, season and episode; a show
+  is its title and the episodes that name it. A film may have more than
+  one file (a director's cut); the first added plays unless another is
+  chosen.
+- The looked-up details per title (`movies/m/<title>`): TMDB's name, year,
+  overview, poster, backdrop, and each season's episode names, overviews,
+  lengths and stills, with when they were looked up (Metadata). Kept apart
+  from the title so a refresh writes only them.
+- Pictures (`movies/art/<name>`): posters, backdrops, episode stills, and
+  stills from a film's own frames, already at the sizes they are drawn.
+- Originals (`movies/o/<content>`): the file as it came, byte for byte.
+  MP4 and MOV are kept streamable (the index first) in Photos' kept form,
+  rebuilt to the original on export (`mp4.rs`); everything else as it is.
+  Duplicates follow Photos' rule: the same bytes are stored once, after a
+  byte-for-byte check, and nothing is ever deleted or merged for it.
+- Phone-friendly copies (`movies/c/<id>`), when made (Playing).
+- Subtitles (`movies/s/<id>/<n>`): sidecar files that came with a video,
+  and ones found later (Subtitles).
+- Trash: removing a title or a file moves it to Movies' Trash, kept for the
+  same time as Photos' (30 days by default), then gone. The bytes are freed
+  by the same freeing pass as Photos (marks, a week's grace, references
+  counted again just before).
+
+Kept on the device, sealed under its own key as Photos does: the library's
+index, every title's details, every poster and backdrop at the sizes drawn,
+and the opening seconds of the videos most likely to be played next
+(Instant).
+
+## Names
+
+Copied from the old system's `shelf.js` (M2), and tested on the same names:
+
+- A film: "Title (Year).ext", "Title.Year.1080p.BluRay.x264.mkv": the title
+  is what comes before the year, the episode mark or the first release tag
+  (2160p, 1080p, 720p, 480p, BluRay, WEB-DL, WEBRip, HDTV, DVDRip, x264,
+  x265, HEVC, H.264), with dots and underscores read as spaces.
+- An episode: "Show.S01E04.Episode Title.1080p.mkv" or "Show 1x04": its
+  season and number, and the episode title from what follows the mark up to
+  the first release tag.
+- Folders help: "Show/Season 2/…" gives the show and the season when the
+  file's own name does not. A file with no season in a show is season 1.
+- Whatever the parse says, the Import screen shows it and the person can
+  change it before adding, and later from the title's ribbon.
+
+## Metadata
+
+As the old system (M2):
+
+- TMDB is asked from the device, never from a box, with the title and year
+  alone: `/search/movie` or `/search/tv`, the first result. Its poster
+  (w500) and backdrop (w780) are fetched at once, made into the sizes drawn,
+  and kept. A show's season (episode names, overviews, lengths, stills at
+  w300) is asked the first time the season is shown or imported.
+- Once per title: what TMDB said, or that it found nothing, is kept, and not
+  asked again until it is five months old. Past six months, TMDB's terms,
+  nothing of theirs is shown: the title shows only what is ours (its parsed
+  name and a still from its own frames) until it has been looked up again.
+- A title TMDB does not know gets a still from its own frames: a tenth of
+  the way in and not past five minutes, taken on the device at import from
+  the file it is adding; if the device cannot decode it then, a frame a
+  minute into its first playing.
+- TMDB's credit is shown, with its logo, on any screen showing something of
+  theirs: "This product uses the TMDB API but is not endorsed or certified
+  by TMDB."
+- The details and pictures are kept sealed in the library by whoever first
+  looks them up with Write. Someone who only reads a shared library looks
+  up what is missing on their own device and keeps it there.
+- The TMDB read token is a fleet setting (the admin-signed config); the
+  device sends it with no account and no cookie. Settings, Movies has
+  "Look up posters and details" (on); off, nothing is asked of TMDB and
+  every title shows its own still.
+- TMDB learns, from the device's address, the titles and years it asks
+  about. Nothing else leaves.
+
+## Instant
+
+David's rule (2026-12-10, as for Photos): no lag, no cheap tricks. Met by
+doing the work ahead, as Photos does:
+
+- The library's first screen is drawn from the device's own copy: its
+  index, details and posters, read in one call. No network on the way to
+  the first paint, offline too. Target: first paint under 100 ms.
+- Posters and backdrops are kept at the sizes they are drawn (and twice
+  that for hi-dpi screens), all of them, on every device: a library of a
+  thousand titles is about 100 MB. Decoded off the main thread, around the
+  viewport, as Photos' grid. A poster not decoded by the time it is on
+  screen is a bug, never something to mask.
+- Warm players (photos.md, Browsing): the hero's title, the first of
+  Continue watching, the title open in the ribbon and the episode Play
+  would start are held as paused players, their opening range read and
+  their first picture decoded, so Play only starts them. Target: play
+  starts under 300 ms.
+- The opening seconds (about the first four, at full quality, and from the
+  resume point for a title part-way watched) of the titles in Continue
+  watching, each show's next episode and the newest additions are kept on
+  the device, so a start never waits on the network.
+- Seeks read from the keyframe before them by ranges, in parallel. Target:
+  a seek inside a directly played file shows its picture under 100 ms.
+- A converted stream (Playing) is started when the ribbon opens, not when
+  Play is pressed, as the old page did: by the time Play is pressed the
+  first segments are here. The converting box keeps converting ahead of
+  the player and keeps what it made behind, so a seek inside that window
+  is as quick as a direct one; a seek outside it starts the box again at
+  the keyframe before, and the walk holds that to 500 ms.
+- The walk holds these as failing targets, headless, on a slow, high
+  latency fake network (Tests).
+
+## Playing
+
+Play direct when the device can; else a box converts on the fly (M3).
+
+- Direct: the Photos path, unchanged (photos.md, Browsing): the page reads
+  the file by ranges from the app's own address, mp4box.js fragments it, a
+  MediaSource plays it, nothing re-encoded. For MP4 and MOV.
+- Rewrapped on the device: a Matroska (MKV) or WebM file whose codecs the
+  window plays is rewrapped into fragments by the app as it reads the file
+  (no re-encoding, a few percent of one core), and the page appends them.
+  This is how most films play: H.264, HEVC and AV1 with AAC, Opus, AC-3 and
+  E-AC-3 where the window decodes them.
+- Converted: when the window cannot play a track (an old codec, a sound
+  format it lacks, an image subtitle to burn in) or the link is too slow
+  for the file, a box converts it on the fly: ffmpeg on the box's own
+  hardware (VA-API, NVENC or Quick Sync where the box has them, else
+  software), to H.264 and AAC in fragmented MP4 segments of about two
+  seconds, sent to the device over the box connection the app already has
+  (transport.md), never through Cloudflare. The page appends them as it
+  does the others. The player measures the link: a file whose rate is more
+  than four fifths of what arrives plays converted at a rate that fits.
+- Which boxes convert (the default set for M3, 2026-12-10): a converting
+  box sees the video, so only boxes whose owners can already see that
+  library: for a personal library, the person's own boxes; for an
+  organisation's library, the organisation's boxes and the boxes of its
+  members who have Read on the library. Never a box of anyone else, and
+  never one whose owner has opted out of hosting for others (compute.md,
+  The box owner's view) unless it is the viewer's own. The viewer's own
+  boxes come first, then the library owner's, then the other permitted
+  boxes, each by measured speed and spare CPU. With no permitted box free,
+  the device converts itself when it can (a computer); a phone says it
+  cannot play this here, and offers to make a phone-friendly copy.
+- The box gets only what one file needs: a reference grant for exactly that
+  file's stored objects (storage.md, Key hierarchy; the album mechanism),
+  and the file's chunk keys, sealed to the box's key, for this session. It
+  reads the chunks from storage, decrypts them in memory, converts, and
+  sends the segments sealed to the device's session. Nothing is written to
+  its disk; the session ends when the player stops or after ten minutes of
+  nothing asked, and the grant with it.
+- Allowance (compute.md, Allowance): converting on the viewer's own boxes is
+  unlimited; on another permitted box it is metered background work charged
+  to the viewer, at most one conversion at once per viewer on others'
+  boxes.
+- Phone-friendly copy (optional, M3): from a title's ribbon, "Make a
+  phone-friendly copy" stores a 1080p H.264 and AAC copy (about 4 Mbit/s)
+  beside the original, made by the same permitted boxes or the device. It
+  plays direct on every device and over slow links. It counts against
+  storage. Off by default; a library-wide setting can make one for
+  everything added.
+- The player: Space or K plays and pauses, the arrows go back and on ten
+  seconds, F is the whole screen, M mutes; the bar counts in the film's
+  own time, whatever is converted.
+
+## Progress, ratings and Continue watching
+
+Always per person (M5), never shared, even in a shared library:
+
+- Where a person stopped in each video, its length, when, on which device,
+  and whether it is watched (past 95%, or under two minutes left, as the
+  old page), with their rating of a title (one to five stars) and their own
+  list ("My list"). Kept in the person's own storage
+  (`movies/p/<space>/<title>`), sealed with their keys, whichever library
+  the title is in: no one else in a family, and no box, reads it.
+- Saved on pause, on close, every two minutes while playing, and kept on
+  the device at once; the later of two devices' records wins per video.
+- Continue watching: titles part-way watched, newest first; a show stands
+  for its newest episode part-way watched, else the one after the last
+  watched. Play on a show plays its next episode; the end of an episode
+  offers the next, which is held warm from its last minute.
+- "Stopped 42 minutes in, on the app on Linux": the device's own name.
+
+## Shared libraries
+
+- A family library is a library in a family organisation's space
+  (accounts.md, Organisations): everyone with Read on its Movies thing sees
+  it, as a family library in Photos. Guests do not.
+- Adding to it and fixing matches needs Write. Removing a title needs
+  Write; emptying its Trash needs Owner, as deleting any shared content.
+- Who reads and writes is hidden from boxes as for all shared content
+  (shared-content.md, Who reads and writes).
+- Removing someone from the family ends their reads (a new epoch they never
+  get; the boxes refuse them within 10 seconds) and their place on its
+  converting boxes, at once.
+- What each person watched stays in their own storage (Progress): leaving
+  a family keeps it, and joining one reads none of anyone else's.
+
+## Import
+
+The Import screen (M4):
+
+- "Add films" and "Add a show" pick files or folders in the system's dialog
+  (from Rust, as Photos' import; the window names no path).
+- Each file is parsed (Names), grouped (episodes under their show and
+  season), and matched (Metadata) on the device while the screen shows it:
+  a row per title with its poster, name, year and kind, and per show its
+  seasons and episodes found. A match can be changed by searching TMDB by
+  name, or turned to "No match".
+- Sidecar subtitles beside a file ("Film.en.srt", "Film.srt") come with it.
+- Add stores the originals, streamed (files are large: never held whole,
+  as Photos' `add_big`), takes the stills it needs, and keeps the details.
+  The screen shows progress per file; closing it does not stop the upload;
+  a stopped upload resumes where it stopped and nothing is half kept.
+- A file already in the library (the same bytes) is added as a second
+  entry for its title without storing it again.
+
+## Subtitles
+
+M7:
+
+- Embedded text tracks (MP4 timed text, Matroska SRT, ASS and WebVTT) are
+  read by the device and shown by the page as WebVTT cues; ASS's styling is
+  dropped, its text kept.
+- Sidecar .srt and .vtt files are kept with the video and listed by their
+  language.
+- Image subtitles (PGS, VobSub) are shown by having them burned in by a
+  converting box or device, for that viewing only.
+- Optional OpenSubtitles search, off by default (Settings, Movies): the
+  device asks with the title, year, season, episode and language, never
+  the file or its hash, and keeps the chosen file with the video. It needs
+  the person's own OpenSubtitles account (entered in Settings, kept sealed
+  in their storage) for downloads.
+- The subtitle language and size are remembered per person.
+
+## Downloads
+
+M7:
+
+- "Download" on a film, an episode or a season keeps it on the device,
+  sealed under the device's own key (as Photos' cache), for watching
+  offline. Downloads play by the same paths, from the device.
+- The phone-friendly copy is downloaded when there is one and the device is
+  a phone; else the original.
+- Optional auto-remove (Settings, Movies, off by default): a download is
+  removed once watched to the end, and a show's next episodes are
+  downloaded in its place, up to a number of episodes the person sets.
+- A space limit per device (default a quarter of the free space), and the
+  oldest watched downloads go first when it is reached.
+- Downloads go when the device locks out the account or is removed, with
+  the rest of its sealed data.
+
+## Casting
+
+M6, built last:
+
+- Google Cast and AirPlay from the app: a cast button in the player and
+  the ribbon lists the receivers on the network (mDNS); a phone or computer
+  is the remote.
+- A receiver fetches over plain HTTP and plays itself, so the casting device
+  serves the decrypted stream to the TV: on a random port of its LAN
+  address, at a URL with a random 128-bit token, for that session only. The
+  server answers only that URL, only to the receiver's address once it has
+  first fetched it, and only while the session lasts; it stops when the
+  cast stops, the app locks, or after ten minutes with nothing asked.
+- What the receiver can play (Cast's default receiver: MP4 with H.264 or
+  HEVC and AAC; AirPlay: the same and HLS) is served direct; anything else
+  goes through the same converting boxes or device, and the casting device
+  relays the segments.
+- Accepted: anyone on the home network who can see the traffic sees that
+  film while it is cast. The video leaves the app only to the receiver.
+- Later, kept open: an Android TV app. The library, metadata, progress and
+  players are the app's own code, so an Android TV build is the same app
+  with a layout for a remote control; nothing in the library or the
+  storage depends on casting.
+
+## The screens
+
+M8: the old Movies & TV look, redrawn in the app's style as Games was,
+drawn first on a canvas for David:
+
+- Header and space switcher as every app (app.md).
+- The library: a hero (the title to continue, else the newest: its backdrop,
+  a standing poster, the title, year, length, what is left, Resume and
+  Start over), then rows of posters: Continue watching (wide, with
+  progress), Recently added, Shows, Films, My list. Tabs All, Films, Shows;
+  Import at the right. TMDB's credit at the foot.
+- A title opens in the ribbon over the library, as Games: the big poster
+  standing proud of the band, the title, year, length, overview, and Play or
+  Resume, Start over, Download, phone-friendly copy, Remove. A show adds its
+  season buttons and an episode list (a still, the number, the name, a
+  line, the time left or its length), opened on the episode it goes on
+  with.
+- The player covers the window: the title, the bar in the film's time,
+  ten seconds back and on, sound, subtitles, cast, the whole screen.
+- Import (above) and Settings, Movies (posters and details, subtitle search
+  and account, downloads, auto-remove, phone-friendly copies).
+
+## Rules that matter, and their proofs
+
+In `proofs/model/Movies/`:
+
+- Who can see a library: a person's own library is read only by their
+  devices; a shared library only by accounts with Read on it now, and
+  never by a guest or someone removed.
+- Progress is private: a progress record is written to, and read from, its
+  person's own storage only; no read of a shared library, by anyone,
+  returns another person's progress.
+- Converting only on permitted boxes: every box chosen to convert a video
+  of a library is owned by someone who can see that library, so no box
+  sees a video its owner could not open.
+
+## Tests
+
+- The pure rules (names, grouping, next episode, Continue watching, the
+  five- and six-month rules, progress merging, placement) as unit and
+  property tests in `core/movies/core`.
+- The walk, headless only (xvfb-run with `env -u WAYLAND_DISPLAY
+  GDK_BACKEND=x11`, muted, never on a person's screen), with failing
+  targets on a slow, high-latency fake network: library first paint under
+  100 ms, play start under 300 ms, seek under 100 ms, a converted start
+  under 1 s and a converted seek outside the converted window under 500 ms.
+- The converter against real samples (H.264, HEVC, MPEG-2 and AC-3 in
+  MKV), and a box test that a box whose owner cannot see a library is never
+  asked to convert it.
+
+## Order
+
+1. This page; the canvas.
+2. The core: names, the library, metadata rules, progress, placement; the
+   proofs.
+3. The library in the app: storage, the Import screen, TMDB, the screens,
+   direct play, the walk.
+4. Rewrapping on the device; converting on boxes and on the device; the
+   phone-friendly copy.
+5. Subtitles; downloads.
+6. Casting.
+
+## Open
+
+- An Android TV app: later.
+- Music: a separate app, later.
+- Whether "Recently added" and "My list" stay as rows or become tabs: with
+  the canvas.
+
+## Built and not yet
+
+Not yet: everything.
+
+## Internal notes
+
+- Branch `movies-design` (worktree `Commonty-movies`) holds this page.
