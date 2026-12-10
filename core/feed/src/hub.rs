@@ -14,6 +14,10 @@ use tokio::sync::mpsc;
 
 /// signals kept per space for devices that come back
 pub const RING: usize = 256;
+/// spaces one follow may name; follows a connection may send in a minute
+/// (each is checked off the async threads, one at a time a connection)
+pub const MOST_WANTS: usize = 64;
+pub const FOLLOWS_A_MINUTE: usize = 10;
 /// a change told twice (written to several boxes) within this is one signal
 pub const SEEN_FOR: Duration = Duration::from_secs(60);
 /// how long a device away is kept, with a push handle, and without one
@@ -34,6 +38,11 @@ pub trait Gate: Send + Sync + 'static {
     /// (the shared gate asks the users Worker), where `may_read` goes by
     /// what is kept
     fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.may_read(device, prefix, reader)
+    }
+    /// the two-second sweep: what is kept only, never a question elsewhere
+    /// (a signal is checked with `may_read` before it goes)
+    fn may_keep(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
         self.may_read(device, prefix, reader)
     }
     /// this box keeps the space itself: another box's word on it counts only then
@@ -258,14 +267,14 @@ impl Hub {
         let mut drop_subs = vec![];
         for (id, device, wants) in subs {
             for (space, w) in wants {
-                if !self.gate.may_read(&device, &w.prefix, w.reader.as_ref()) {
+                if !self.gate.may_keep(&device, &w.prefix, w.reader.as_ref()) {
                     drop_subs.push((id, space));
                 }
             }
         }
         let mut drop_parked = vec![];
         for (device, wants) in parked {
-            let keep: Vec<Want> = wants.iter().filter(|w| self.gate.may_read(&device, &w.prefix, w.reader.as_ref())).cloned().collect();
+            let keep: Vec<Want> = wants.iter().filter(|w| self.gate.may_keep(&device, &w.prefix, w.reader.as_ref())).cloned().collect();
             if keep.len() != wants.len() {
                 dropped += wants.len() - keep.len();
                 drop_parked.push((device, keep));
@@ -360,10 +369,20 @@ impl Hub {
         });
         let mut id = None;
         let mut last: Option<(Key, Vec<u8>, Vec<Want>)> = None;
+        let mut window = (Instant::now(), 0usize);
         while let Ok(frame) = wire::read(&mut rx_half).await {
             let Frame::Follow(f) = frame else {
                 break;
             };
+            // a flood of follows ends the connection: each may ask the
+            // records' source, so they are few, small and one at a time
+            if window.0.elapsed() >= Duration::from_secs(60) {
+                window = (Instant::now(), 0);
+            }
+            window.1 += 1;
+            if window.1 > FOLLOWS_A_MINUTE || f.wants.len() > MOST_WANTS {
+                break;
+            }
             // the records may be read from disk, or asked of the users Worker
             let (hub, c, t) = (self.clone(), conn.clone(), tx.clone());
             let taken = tokio::task::spawn_blocking(move || hub.take_follow(&c, f, &t, id)).await.ok().flatten();

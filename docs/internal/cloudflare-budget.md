@@ -133,7 +133,7 @@ app: online check (users, storage, mail)   1 h                24 / 0 / 0        
 app: CI scan with a sync (controller, log) 1 h (30 min, no box) 17 / 17 / 0             1,680 / 1,680 / 0 / 0
 feed: wakes for devices away               25 a member        25 / 1 / 0                2,500 / 125 / 0 / 0
 feed: push handles (a new FCM token)       7 days a phone     0 / 0 / 0                 14 / 0 / 0 / 0
-feed: fallback sockets, no box reachable   5% of app time     0 / 0 / 0                 40 / 40 / 0 / 40
+feed: fallback sockets, no box reachable   5% of app time     0 / 0 / 0                 80 / 40 / 0 / 40
 app: the fleet's boxes (storage Worker)    1 h                8 / 8 / 0                 800 / 800 / 0 / 0
 app: relay, away from the boxes            25% of app time    48 / 50 / 0               4,800 / 5,040 / 0 / 0
 git: through git.<domain>                  10 ops a member    30 / 0 / 0                3,000 / 0 / 0 / 0
@@ -160,7 +160,7 @@ As the code is (the controller and relay as they are today):
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
 1        3       7.9%        10.2%    0.4%      1.6%       9.2%          0.2%      0.3%
 10       6       14.2%       16.3%    0.6%      3.4%       13.8%         0.4%      0.6%
-100      40      81.2%       76.8%    3.0%      42.7%      62.4%         2.9%      4.0%
+100      40      81.3%       76.8%    3.0%      42.7%      62.4%         2.9%      4.0%
 250      100     196.6%      173.9%   6.7%      193.1%     145.7%        7.2%      10.0%
 ```
 
@@ -174,7 +174,7 @@ With the controller and relay at the targets below:
 members  boxes   Worker req  DO req   duration  rows read  rows written  KV reads  KV writes
 1        3       3.3%        5.6%     0.2%      0.2%       3.1%          0.2%      0.3%
 10       6       7.3%        9.4%     0.4%      0.5%       6.7%          0.4%      0.6%
-100      40      48.9%       44.4%    1.7%      5.1%       44.7%         2.9%      4.0%
+100      40      49.0%       44.4%    1.7%      5.1%       44.7%         2.9%      4.0%
 250      100     119.8%      96.8%    3.7%      18.4%      109.4%        7.2%      10.0%
 ```
 

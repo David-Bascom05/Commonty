@@ -201,6 +201,17 @@ fn with_relays(routes: &mut Vec<Route>, key: &Key, via: &[String]) {
     }
 }
 
+/// A box's transport address for the live change feed, with our relays as
+/// the storage routes take them; None for a box not on the transport
+fn feed_addr(routes: &[Route], key: &Key, via: &[String]) -> Option<commonty_transport::NodeAddr> {
+    let mut routes = routes.to_vec();
+    with_relays(&mut routes, key, via);
+    routes.into_iter().find_map(|r| match r {
+        Route::Net(a) => Some(a),
+        _ => None,
+    })
+}
+
 /// how often a device that knows boxes asks for the fleet's again
 const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -287,6 +298,7 @@ impl Net {
     /// On lock (`epoch` the lock's after it): the endpoint closed and every
     /// handle to the key let go, and no unlock from before it starts one
     pub fn stop_transport(&self, epoch: u64) {
+        self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
         state.epoch = state.epoch.max(epoch);
         if let Some(t) = state.now.take() {
@@ -379,6 +391,10 @@ impl Net {
             *reached = (Some(me), BTreeMap::new());
         }
         let mut n = 0;
+        // the feed's boxes, made anew from the catalog each time: a box taken
+        // off it is followed no more
+        let mut feed = BTreeMap::new();
+        let via = self.via();
         for b in c.cat.boxes.clone() {
             let Some((key, routes)) = parse_spec(&b.path) else {
                 continue;
@@ -388,6 +404,11 @@ impl Net {
                 continue;
             }
             n += 1;
+            if via.is_some() {
+                if let Some(addr) = feed_addr(&routes, &key, via.as_deref().unwrap_or_default()) {
+                    feed.insert(b.place, addr);
+                }
+            }
             if let Some(r) = reached.1.get(&b.place) {
                 if c.store(b.place).is_none() {
                     c.attach(b.place, &b.region, &b.home, &b.name, r.clone());
@@ -414,12 +435,6 @@ impl Net {
             if let Some(via) = self.via() {
                 with_relays(&mut routes, &key, &via);
             }
-            if let Some(addr) = routes.iter().find_map(|r| match r {
-                Route::Net(a) => Some(a.clone()),
-                _ => None,
-            }) {
-                self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()).insert(b.place, addr);
-            }
             let mut remote = RemoteStore::new(key, access.signer.clone(), routes);
             if let Some((link, boxes)) = self.link() {
                 boxes.set(NodeKey(key), Peer { kind: Kind::Box, name: b.name.clone(), owner: String::new() });
@@ -435,6 +450,7 @@ impl Net {
             c.attach(b.place, &b.region, &b.home, &b.name, reach);
         }
         c.ranker = self.nearest.clone();
+        *self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()) = feed;
         n
     }
 
@@ -677,14 +693,22 @@ mod tests {
         *net.reached() = (None, BTreeMap::new());
         net.connect(&mut c);
         assert_eq!(c.get("letters/two.txt").unwrap(), b"over iroh");
+        assert_eq!(net.feed_boxes().iter().map(|a| a.key).collect::<Vec<_>>(), vec![NodeKey(box_key)], "the feed follows it");
+        // a catalog without the box: the feed's list is made anew, empty
+        let kept = std::mem::take(&mut c.cat.boxes);
+        net.connect(&mut c);
+        assert!(net.feed_boxes().is_empty(), "a box taken off is followed no more");
+        c.cat.boxes = kept;
+        net.connect(&mut c);
         let (link, _) = net.link().unwrap();
         assert!(
             matches!(link.path(&NodeKey(box_key)), Some(commonty_transport::Path::Direct(_))),
             "{:?}",
             link.path(&NodeKey(box_key))
         );
-        // locked: the key and the endpoint go
+        // locked: the key and the endpoint go, and the feed's boxes
         net.stop_transport(1);
+        assert!(net.feed_boxes().is_empty());
         assert!(net.link().is_none());
         assert!(link.transport().is_none());
     }

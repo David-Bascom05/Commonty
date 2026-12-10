@@ -5,7 +5,8 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 pub const BATCH_EVERY: Duration = Duration::from_secs(2);
 pub const DEVICE_EVERY: Duration = Duration::from_secs(30);

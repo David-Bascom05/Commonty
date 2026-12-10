@@ -96,15 +96,29 @@ async fn fallback(
         let since = *lost_since.get_or_insert_with(std::time::Instant::now);
         let base = storage.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(base) = base.filter(|_| since.elapsed() >= NO_BOX_FOR) else { continue };
+        // only the configured storage Worker, only over TLS
+        let Some(host) = base.strip_prefix("https://").map(|h| h.trim_end_matches('/').to_string()).filter(|h| !h.is_empty() && !h.contains('/')) else {
+            continue;
+        };
+        let origin = format!("https://{host}");
+        let challenge = {
+            let origin = origin.clone();
+            tokio::task::spawn_blocking(move || -> Option<String> {
+                let text = ureq::get(&format!("{origin}/feed/challenge")).call().ok()?.body_mut().read_to_string().ok()?;
+                let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+                v["challenge"].as_str().map(str::to_string)
+            })
+            .await
+            .ok()
+            .flatten()
+        };
+        let Some(challenge) = challenge.filter(|c| c.len() < 200 && c.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.')) else {
+            tokio::time::sleep(SOCKET_AGAIN).await;
+            continue;
+        };
         let me = device.public();
-        let at = crate::device::now();
-        let sig = device.sign(&commonty_feed::socket_message(&me, at));
-        let url = format!(
-            "{}/feed/socket?device={}&at={at}&sig={}",
-            base.trim_end_matches('/').replacen("https://", "wss://", 1).replacen("http://", "ws://", 1),
-            hex::encode(me),
-            hex::encode(sig)
-        );
+        let sig = device.sign(&commonty_feed::socket_message(&origin, &me, &challenge));
+        let url = format!("wss://{host}/feed/socket?device={}&challenge={challenge}&sig={}", hex::encode(me), hex::encode(sig));
         drop(f);
         let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
             tokio::time::sleep(SOCKET_AGAIN).await;

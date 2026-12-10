@@ -15,6 +15,10 @@ pub struct BoxGate {
 
 impl BoxGate {
     fn check(&self, device: &Key, prefix: &str, reader: Option<&Key>, at_follow: bool) -> bool {
+        self.check_as(device, prefix, reader, if at_follow { Mode::Follow } else { Mode::Signal })
+    }
+
+    fn check_as(&self, device: &Key, prefix: &str, reader: Option<&Key>, mode: Mode) -> bool {
         if let Some((owner, "")) = owner_parts(prefix) {
             return self.servers.iter().any(|s| s.may_read(&owner, device));
         }
@@ -24,8 +28,18 @@ impl BoxGate {
                 .servers
                 .iter()
                 .find_map(|s| s.shared_gate())
-                .is_some_and(|g| g.feed_reads(prefix, reader, crate::wire::now(), at_follow))
+                .is_some_and(|g| match mode {
+                    Mode::Keep => g.feed_keeps(prefix, reader),
+                    m => g.feed_reads(prefix, reader, crate::wire::now(), m == Mode::Follow),
+                })
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Follow,
+    Signal,
+    Keep,
 }
 
 impl Gate for BoxGate {
@@ -34,6 +48,9 @@ impl Gate for BoxGate {
     }
     fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
         self.check(device, prefix, reader, true)
+    }
+    fn may_keep(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.check_as(device, prefix, reader, Mode::Keep)
     }
     fn serves(&self, prefix: &str) -> bool {
         match owner_parts(prefix) {

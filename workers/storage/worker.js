@@ -2743,14 +2743,39 @@ export async function wakes(body, env) {
   return json(out);
 }
 
-// a device that reaches no box: its fallback socket, signed by its device key
+// A device that reaches no box opens its fallback socket with a challenge
+// this Worker issued a minute before (stateless: a MAC under a key from
+// WORKER_SEED) and its device key's signature over this Worker's origin, the
+// device and the challenge: a captured signature opens nothing elsewhere,
+// and nothing here after the minute or twice (the object takes each
+// challenge's time once)
+export const CHALLENGE_FOR = 60;
+async function challengeKey(env) {
+  return crypto.subtle.importKey('raw', encoder.encode(`commonty feed challenge v1\n${env.WORKER_SEED ?? ''}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+}
+async function challengeMac(env, at, r) {
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', await challengeKey(env), encoder.encode(`${at}.${r}`))));
+}
+export async function feedChallenge(env) {
+  const at = now();
+  const r = hex(crypto.getRandomValues(new Uint8Array(16)));
+  return `${at}.${r}.${await challengeMac(env, at, r)}`;
+}
+export const feedSocketMessage = (origin, device, challenge) => `${FEED_SOCKET_CONTEXT}${origin}\n${device}\n${challenge}`;
+
+// the device, and the challenge's time, or null
 export async function feedConnecting(url, env) {
   const device = url.searchParams.get('device') ?? '';
-  const at = Number(url.searchParams.get('at'));
+  const challenge = url.searchParams.get('challenge') ?? '';
   const sig = url.searchParams.get('sig') ?? '';
-  if (!HEX64.test(device) || !Number.isSafeInteger(at) || Math.abs(now() - at) > SKEW || !/^[0-9a-f]{128}$/.test(sig)) return null;
+  const m = /^(\d{1,12})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(challenge);
+  if (!HEX64.test(device) || !m || !/^[0-9a-f]{128}$/.test(sig)) return null;
+  const at = Number(m[1]);
+  if (now() - at > CHALLENGE_FOR || at > now() + 5) return null;
+  if ((await challengeMac(env, at, m[2])) !== m[3]) return null;
   if (!(await fleetSigners(env, device)).has(device)) return null;
-  return (await verify(unhex(device), encoder.encode(`${FEED_SOCKET_CONTEXT}${device}\n${at}`), unhex(sig))) ? device : null;
+  const origin = `https://${url.host}`;
+  return (await verify(unhex(device), encoder.encode(feedSocketMessage(origin, device, challenge)), unhex(sig))) ? { device, at } : null;
 }
 
 const object = (space, name) => space.get(space.idFromName(name));
@@ -2775,12 +2800,14 @@ export default {
       }
       if (path === '/feed/socket') {
         if (request.headers.get('upgrade') !== 'websocket') return text(426, 'a WebSocket');
-        const device = await feedConnecting(url, env);
-        if (!device) return text(403, 'not a device of the fleet');
+        const got = await feedConnecting(url, env);
+        if (!got) return text(403, 'not a device of the fleet');
+        const { device, at } = got;
         const headers = new Headers(request.headers);
-        headers.set('x-commonty-at', url.searchParams.get('at'));
+        headers.set('x-commonty-at', String(at));
         return object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/connect', new Request(request, { headers }));
       }
+      if (path === '/feed/challenge' && request.method === 'GET') return json({ challenge: await feedChallenge(env) });
       if (request.method !== 'POST') return text(404, 'not here');
       if (path === '/feed/wake' || path === '/feed/handle') {
         if (Number(request.headers.get('content-length') ?? 0) > 400_000) return text(413, 'too long');

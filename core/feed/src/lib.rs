@@ -94,7 +94,7 @@ fn segment_ok(s: &str) -> bool {
 /// own storage, "s/<record>/<service>/<thing>/" for a shared namespace
 pub fn split(name: &str) -> Option<(&str, &str)> {
     if let Some(rest) = name.strip_prefix("o/") {
-        let (owner, inner) = rest.split_once('/')?;
+        let (owner, _) = rest.split_once('/')?;
         return hex64(owner).then(|| name.split_at(2 + owner.len() + 1));
     }
     if name.starts_with("s/") {
@@ -179,9 +179,10 @@ pub fn parse_signal(plain: &[u8]) -> Option<(SpaceId, u64, Topic)> {
 }
 
 /// What a device signs to open its fallback socket at the storage Worker
-/// (`/feed/socket`), when it reaches no box
-pub fn socket_message(device: &[u8; 32], at: u64) -> Vec<u8> {
-    format!("commonty feed socket v1\n{}\n{at}", hex::encode(device)).into_bytes()
+/// (`/feed/socket`), when it reaches no box: bound to that Worker's origin
+/// and to a challenge it issued (`/feed/challenge`, good for a minute)
+pub fn socket_message(origin: &str, device: &[u8; 32], challenge: &str) -> Vec<u8> {
+    format!("commonty feed socket v1\n{origin}\n{}\n{challenge}", hex::encode(device)).into_bytes()
 }
 
 pub(crate) fn random<const N: usize>() -> [u8; N] {

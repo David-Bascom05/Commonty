@@ -174,10 +174,10 @@ export function sources(m, b, unit, r, use = USE) {
     ['feed: wakes for devices away', `${use.feedWakes} a member, one a device in ${r.wakeEvery} s`,
       { ...zero, workers: m * Math.min(use.feedWakes, DAY / r.wakeEvery), objects: m * use.feedWakes * use.noBox }],
     ['feed: push handles (a new FCM token)', `${Math.round(1 / use.pushHandles)} days a phone`, { ...zero, workers: m * use.pushHandles }],
-    // each a Worker and an object request and the one row a connect writes;
-    // hibernating between signals
+    // each its challenge and the connect (two Worker requests), an object
+    // request and the one row a connect writes; hibernating between signals
     ['feed: fallback sockets, no box reachable', `${use.noBox * 100}% of app time, hourly`,
-      { ...zero, workers: devices * use.appHours * use.noBox, objects: devices * use.appHours * use.noBox, writes: devices * use.appHours * use.noBox }],
+      { ...zero, workers: 2 * devices * use.appHours * use.noBox, objects: devices * use.appHours * use.noBox, writes: devices * use.appHours * use.noBox }],
     ['app: the fleet\'s boxes, from the storage Worker', `${r.appLearn} s`, { ...zero, workers: appSeconds / r.appLearn, objects: appSeconds / r.appLearn }],
     ['app: relay, away from the boxes', `${use.away * 100}% of app time`, times(unit.relayFrame, use.away * appSeconds / r.appSync * use.relayFramesPerSync)],
     ['git: pushes and fetches through git.<domain>', `${use.gitOps} a member`, { ...zero, workers: m * use.gitOps * use.gitRequests }],

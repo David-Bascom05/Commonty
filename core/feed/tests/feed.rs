@@ -20,6 +20,8 @@ struct Rules {
     reads: Mutex<HashSet<(Key, String)>>,
     // a shared space's current reader key
     readers: Mutex<Vec<(String, Key)>>,
+    // how many follow checks were asked
+    follows: std::sync::atomic::AtomicUsize,
 }
 
 impl Gate for Rules {
@@ -28,6 +30,10 @@ impl Gate for Rules {
             return reader.is_some_and(|r| self.readers.lock().unwrap().iter().any(|(p, k)| p == prefix && k == r));
         }
         self.reads.lock().unwrap().contains(&(*device, prefix.to_string()))
+    }
+    fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.follows.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.may_read(device, prefix, reader)
     }
     fn serves(&self, _: &str) -> bool {
         true
@@ -392,4 +398,52 @@ async fn over_iroh_a_signal_takes_milliseconds() {
     }
     eprintln!("worst signal over iroh on loopback: {worst:?}");
     assert!(worst < Duration::from_millis(250), "{worst:?}");
+}
+
+// A device that floods follows (each may ask the users Worker for a shared
+// space) is cut off: at most FOLLOWS_A_MINUTE a connection a minute, at most
+// MOST_WANTS spaces each, checked one at a time
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flood_of_follows_is_cut_off() {
+    use commonty_feed::hub::{FOLLOWS_A_MINUTE, MOST_WANTS};
+    use commonty_feed::wire::{self, Follow, Frame, Want};
+    let w = World::new();
+    let b = w.boxed(&key(1), vec![]);
+    let eve = key(12);
+    let t = w.device(&eve);
+    let follow = |n: usize| {
+        let mut f = Follow {
+            to: b.key.verifying_key().to_bytes(),
+            device: eve.verifying_key().to_bytes(),
+            seal: [0; 32],
+            time: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+            nonce: [0; 16],
+            push: vec![],
+            wants: (0..n).map(|i| Want { prefix: format!("s/r/files/t{i}/"), run: 0, seq: 0, proof: Some(([3; 32], [0; 64])) }).collect(),
+            sig: [0; 64],
+        };
+        let e = eve.clone();
+        f.sign(&move |m| e.sign(m).to_bytes(), &|_, _| Some([0; 64]));
+        Frame::Follow(f)
+    };
+    let c = t.dial(&NodeAddr::new(nk(&b.key)), ALPN).await.unwrap();
+    let mut s = c.open().await.unwrap();
+    for _ in 0..FOLLOWS_A_MINUTE + 5 {
+        if wire::write(&mut s.send, &follow(1)).await.is_err() {
+            break;
+        }
+    }
+    // everything answered is read until the box ends it
+    let ended = tokio::time::timeout(Duration::from_secs(3), async { while wire::read(&mut s.recv).await.is_ok() {} }).await;
+    assert!(ended.is_ok(), "the connection was ended");
+    let asked = w.rules.follows.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(asked <= FOLLOWS_A_MINUTE, "{asked} checks");
+    // one follow naming too many spaces is refused before any check
+    let before = w.rules.follows.load(std::sync::atomic::Ordering::SeqCst);
+    let c = t.dial(&NodeAddr::new(nk(&b.key)), ALPN).await.unwrap();
+    let mut s = c.open().await.unwrap();
+    wire::write(&mut s.send, &follow(MOST_WANTS + 1)).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(3), async { while wire::read(&mut s.recv).await.is_ok() {} }).await;
+    assert!(ended.is_ok());
+    assert_eq!(w.rules.follows.load(std::sync::atomic::Ordering::SeqCst), before);
 }

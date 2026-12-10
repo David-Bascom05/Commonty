@@ -3,6 +3,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as s
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
+import { feedChallenge, feedConnecting, feedSocketMessage } from './worker.js';
 import worker, {
   Storage,
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
@@ -2243,4 +2244,25 @@ test('a feed wake is one empty FCM ping to a device the accounts list', async ()
   } finally {
     globalThis.fetch = real;
   }
+});
+
+// The fallback socket opens only with a fresh challenge this Worker issued,
+// signed for this Worker's origin by a device of the fleet
+test('a feed socket needs a fresh challenge signed for this origin', async () => {
+  const { env } = await service();
+  const open = async (who, origin, tweak = (c) => c) => {
+    const challenge = tweak(await feedChallenge(env));
+    const sig = await who.sign(new TextEncoder().encode(feedSocketMessage(origin, who.pub, challenge)));
+    const url = new URL(`wss://storage.example/feed/socket?device=${who.pub}&challenge=${challenge}&sig=${hex(sig)}`);
+    return feedConnecting(url, env);
+  };
+  assert.equal((await open(owner, 'https://storage.example'))?.device, owner.pub);
+  assert.equal(await open(owner, 'https://elsewhere.example'), null, 'signed for another Worker');
+  assert.equal(await open(stranger, 'https://storage.example'), null, 'not a device of the fleet');
+  assert.equal(await open(owner, 'https://storage.example', (c) => c.replace(/.$/, (x) => (x === '0' ? '1' : '0'))), null, 'a challenge it did not issue');
+  const challenge = await feedChallenge(env);
+  const sig = await owner.sign(new TextEncoder().encode(feedSocketMessage('https://storage.example', owner.pub, challenge)));
+  later(61);
+  const url = new URL(`wss://storage.example/feed/socket?device=${owner.pub}&challenge=${challenge}&sig=${hex(sig)}`);
+  assert.equal(await feedConnecting(url, env), null, 'a minute old');
 });

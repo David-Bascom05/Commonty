@@ -15,8 +15,26 @@ use std::{collections::BTreeMap, io, sync::{Arc, Mutex}};
 // how long a box trusts the Worker's answer for a namespace: a removed
 // member's reader key stops working at most this long after the key moves on
 pub const GATE_FOR: u64 = 10;
-/// how long the feed goes by a kept word on a shared space
-pub const FEED_GATE_FOR: u64 = 300;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FeedDecision { Answer(bool), Ask }
+
+// What the feed does with a namespace's kept word `kept` (its reader, whether
+// deleted, when asked) and when it last asked the Worker itself: answer from
+// the kept word while it is fresh (GATE_FOR) and names the claimed key the
+// same way a follow would; otherwise ask, but never twice within GATE_FOR
+pub fn feed_decision(kept: Option<(Option<Key>, bool, u64)>, last_ask: Option<u64>, now: u64, claimed: &Key, at_follow: bool) -> FeedDecision {
+    let recent_ask = last_ask.is_some_and(|t| now >= t && now - t < GATE_FOR);
+    match kept {
+        Some((r, deleted, when)) if now >= when && now - when < GATE_FOR => {
+            let ok = !deleted && r == Some(*claimed);
+            if ok || recent_ask || (!at_follow && deleted) { FeedDecision::Answer(ok) } else { FeedDecision::Ask }
+        }
+        Some((r, deleted, _)) if recent_ask => FeedDecision::Answer(!deleted && r == Some(*claimed)),
+        None if recent_ask => FeedDecision::Answer(false),
+        _ => FeedDecision::Ask,
+    }
+}
 // per namespace, the tickets a box keeps registered and the nonces it
 // remembers, the soonest to expire dropped first; and the namespaces it
 // keeps any of this for, the least recent dropped first. A ticket is bound
@@ -36,6 +54,8 @@ pub struct SharedGate {
     // each, and the nonces registered (until each ticket expires)
     tickets: Mutex<BTreeMap<String, Registered>>,
     gate_for: u64,
+    // when the feed last asked the Worker of each namespace itself
+    feed_asked: Mutex<BTreeMap<String, u64>>,
 }
 #[derive(Default)]
 struct Registered {
@@ -59,7 +79,7 @@ fn parts(name: &str) -> Option<(Namespace, &str)> {
 impl SharedGate {
     pub fn new(me: Key, owner: Key, names_key: Key, transport: Arc<dyn Transport>) -> Self {
         Self { me, owner, names_key, transport, gates: Mutex::new(BTreeMap::new()), tickets: Mutex::new(BTreeMap::new()),
-            gate_for: GATE_FOR }
+            gate_for: GATE_FOR, feed_asked: Mutex::new(BTreeMap::new()) }
     }
     /// How long the Worker's answer is kept (tests: 0, asked every time).
     pub fn remembering_for(mut self, seconds: u64) -> Self {
@@ -94,19 +114,36 @@ impl SharedGate {
         Ok(gate)
     }
     // The feed's rule for a shared space (docs/design/feed.md, Following):
-    // `reader` is its current reader key. A follow is checked against the
-    // Worker's word asked now; after that the feed goes by the word kept
-    // here, which any read refreshes, and asks again at most every
-    // FEED_GATE_FOR seconds, so signals cost the Worker nothing per change.
+    // `reader` must be its current reader key. The Worker's word is taken as
+    // reads take it, for GATE_FOR seconds; a follow, or a reader key the kept
+    // word does not name (a rotated key: the access record changed), asks
+    // afresh, but each namespace at most once in GATE_FOR, so a flood of
+    // follows costs the Worker nothing more.
     pub fn feed_reads(&self, prefix_: &str, reader: &Key, now: u64, at_follow: bool) -> bool {
         let Some((n, _)) = parts(&format!("{prefix_}x")) else { return false };
         if prefix(&n) != prefix_ { return false; }
-        let kept = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(prefix_).cloned();
-        let gate = match kept {
-            Some((g, when)) if !at_follow && now >= when && now - when < FEED_GATE_FOR => g,
-            _ => match self.gate(&n, now, at_follow) { Ok(g) => g, Err(_) => return false },
-        };
-        !gate.deleted && gate.reader() == Some(*reader)
+        let kept = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(prefix_).map(|(g, when)| (g.reader(), g.deleted, *when));
+        let last = self.feed_asked.lock().unwrap_or_else(|e| e.into_inner()).get(prefix_).copied();
+        match feed_decision(kept, last, now, reader, at_follow) {
+            FeedDecision::Answer(ok) => ok,
+            FeedDecision::Ask => {
+                {
+                    let mut asked = self.feed_asked.lock().unwrap_or_else(|e| e.into_inner());
+                    if asked.len() >= MOST_NAMESPACES { asked.clear(); }
+                    asked.insert(prefix_.to_string(), now);
+                }
+                match self.gate(&n, now, true) { Ok(g) => !g.deleted && g.reader() == Some(*reader), Err(_) => false }
+            }
+        }
+    }
+    // The two-second sweep: the kept word only, never the Worker (a signal
+    // is checked with feed_reads before it goes); an unknown namespace is
+    // kept until a signal asks
+    pub fn feed_keeps(&self, prefix_: &str, reader: &Key) -> bool {
+        match self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(prefix_) {
+            Some((g, _)) => !g.deleted && g.reader() == Some(*reader),
+            None => true,
+        }
     }
     fn register(&self, namespace: &Namespace, from: &Key, body: &[u8], now: u64) -> io::Result<()> {
         let ticket: Ticket = serde_json::from_slice(body).map_err(denied)?;
@@ -289,4 +326,27 @@ impl PieceStore for SharedStore {
     fn delete(&self, name: &str) -> io::Result<()> { self.write(name, true, |s| s.delete(name)) }
     fn list(&self, _: &str) -> io::Result<Vec<String>> { Err(denied("shared names are in the encrypted manifest")) }
     fn free(&self) -> io::Result<u64> { self.reads.free() }
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    #[test]
+    fn the_feed_asks_the_worker_at_most_once_a_namespace_in_gate_for() {
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        // a fresh word naming the key: no question
+        assert_eq!(feed_decision(Some((Some(a), false, 100)), None, 105, &a, true), FeedDecision::Answer(true));
+        // a fresh word naming another key: the record may have changed, ask
+        assert_eq!(feed_decision(Some((Some(b), false, 100)), None, 105, &a, true), FeedDecision::Ask);
+        assert_eq!(feed_decision(Some((Some(b), false, 100)), None, 105, &a, false), FeedDecision::Ask, "a rotated key ends it at once");
+        // asked within GATE_FOR: a flood of follows asks nothing more
+        assert_eq!(feed_decision(Some((Some(b), false, 100)), Some(103), 105, &a, true), FeedDecision::Answer(false));
+        assert_eq!(feed_decision(None, Some(103), 105, &a, true), FeedDecision::Answer(false));
+        // an old word is not taken for a signal: ask, as reads do
+        assert_eq!(feed_decision(Some((Some(a), false, 100)), None, 100 + GATE_FOR, &a, false), FeedDecision::Ask);
+        assert_eq!(feed_decision(Some((Some(a), false, 100)), Some(100 + GATE_FOR - 1), 100 + GATE_FOR, &a, false), FeedDecision::Answer(true));
+        assert_eq!(feed_decision(None, None, 5, &a, true), FeedDecision::Ask);
+        assert_eq!(feed_decision(Some((Some(a), true, 100)), None, 101, &a, false), FeedDecision::Answer(false), "deleted");
+    }
 }
