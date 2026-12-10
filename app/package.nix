@@ -65,7 +65,7 @@ let
     }).workspaceMembers;
 
   # the workspace, the window's build script, configuration and icons, its
-  # pages and isolation frame, and fleet.json
+  # pages and isolation frame, fleet.json and the export renderer's font
   src = rust.cargoSource [
     ./tauri/build.rs
     ./tauri/tauri.conf.json
@@ -74,6 +74,8 @@ let
     ./web
     ./isolation
     ../fleet/fleet.json
+    # the export renderer's font, compiled in (photos-render text.rs)
+    ../core/photos/render/fonts
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";
