@@ -107,6 +107,11 @@ pub struct Privnet {
     joined: JoinedMap,
     // the forwards listening now, by local port
     listening: Arc<Mutex<BTreeMap<u16, tokio::task::JoinHandle<()>>>>,
+    // each forward's port, bound when it was made (or at start) and held
+    // until its task takes it: never let go and bound again by number
+    held: Arc<Mutex<BTreeMap<u16, std::net::TcpListener>>>,
+    // forwards that could not take their port, and why
+    down: Arc<Mutex<BTreeMap<u16, String>>>,
     // the person's choices (the same as on disk)
     settings: Arc<Mutex<Settings>>,
     dir: Mutex<Option<PathBuf>>,
@@ -134,7 +139,12 @@ impl Privnet {
         if k.is_none() {
             let s = signers?;
             *k = Some(Arc::new(Keeper::new(s, Some(dir.join(RECORDS_FILE)))));
-            *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = Settings::read(dir);
+            let s = Settings::read(dir);
+            // the saved forwards' ports, taken now
+            for f in &s.forwards {
+                self.take_port(f.local);
+            }
+            *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = s;
             *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
         }
         k.clone()
@@ -235,9 +245,10 @@ impl Privnet {
         self.listening.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let follow = rt.spawn(commonty_network::follow_records(keeper, router.clone()));
         let (joined, listening, settings) = (self.joined.clone(), self.listening.clone(), self.settings.clone());
+        let ports = Ports { held: self.held.clone(), down: self.down.clone() };
         let join = rt.spawn(async move {
             loop {
-                keep_joined(&router, &joined, &listening, &settings).await;
+                keep_joined(&router, &joined, &listening, &settings, &ports).await;
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
@@ -247,6 +258,19 @@ impl Privnet {
     /// On lock: the networks are left with the transport
     pub fn stop(&self) {
         self.run(None);
+    }
+
+    // binds a saved forward's port and holds it; one that cannot is down
+    fn take_port(&self, local: u16) {
+        match std::net::TcpListener::bind(("127.0.0.1", local)) {
+            Ok(l) => {
+                self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(local, l);
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
+            }
+            Err(e) => {
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(local, e.to_string());
+            }
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -273,10 +297,12 @@ impl Privnet {
         if s.forwards.len() >= MOST_FORWARDS {
             return Err("too many forwards".into());
         }
-        let local = std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+        let local = l.local_addr().map_err(|e| e.to_string())?.port();
         let f = Forward { name: name.into(), port, local };
         s.forwards.push(f.clone());
         self.save(s)?;
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).insert(local, l);
         Ok(f)
     }
 
@@ -286,6 +312,8 @@ impl Privnet {
         if let Some(h) = self.listening.lock().unwrap_or_else(|e| e.into_inner()).remove(&local) {
             h.abort();
         }
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
+        self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
         self.save(s)
     }
 
@@ -329,13 +357,56 @@ impl Privnet {
                     .collect()
             })
             .unwrap_or_default();
-        json!({ "networks": nets, "forwards": s.forwards, "system": s.system, "systemOffered": system_offered() })
+        let down = self.down.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let up: Vec<u16> = self.listening.lock().unwrap_or_else(|e| e.into_inner()).keys().copied().collect();
+        let forwards: Vec<Value> = s
+            .forwards
+            .iter()
+            .map(|f| {
+                let state = match down.get(&f.local) {
+                    Some(e) => json!({ "down": e }),
+                    None if up.contains(&f.local) => json!("up"),
+                    None => json!("waiting"),
+                };
+                json!({ "name": f.name, "port": f.port, "local": f.local, "state": state })
+            })
+            .collect();
+        json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered() })
     }
 }
 
 /// Whether this device can join through the system
 pub fn system_offered() -> bool {
     cfg!(any(target_os = "linux", target_os = "android"))
+}
+
+// the forwards' held ports, and those down
+struct Ports {
+    held: Arc<Mutex<BTreeMap<u16, std::net::TcpListener>>>,
+    down: Arc<Mutex<BTreeMap<u16, String>>>,
+}
+
+impl Ports {
+    // the port held for a forward; one whose task ended is bound again, and
+    // a port it cannot have is down with why
+    fn take(&self, local: u16) -> Option<tokio::net::TcpListener> {
+        let held = self.held.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
+        let l = match held {
+            Some(l) => Ok(l),
+            None => std::net::TcpListener::bind(("127.0.0.1", local)),
+        };
+        let l = l.and_then(|l| l.set_nonblocking(true).map(|_| l)).and_then(tokio::net::TcpListener::from_std);
+        match l {
+            Ok(l) => {
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).remove(&local);
+                Some(l)
+            }
+            Err(e) => {
+                self.down.lock().unwrap_or_else(|e| e.into_inner()).insert(local, e.to_string());
+                None
+            }
+        }
+    }
 }
 
 // each network this device is on joined (and those it left let go), and
@@ -345,6 +416,7 @@ async fn keep_joined(
     joined: &JoinedMap,
     listening: &Arc<Mutex<BTreeMap<u16, tokio::task::JoinHandle<()>>>>,
     settings: &Arc<Mutex<Settings>>,
+    ports: &Ports,
 ) {
     let s = settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let local: Vec<(NetId, String)> = router.local_nodes();
@@ -381,7 +453,7 @@ async fn keep_joined(
         }
         let host = f.name.trim_end_matches(".internal");
         let Some((stack, ip)) = stacks.iter().find_map(|st| st.resolve(host).map(|ip| (st.clone(), ip))) else { continue };
-        let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", f.local)).await else { continue };
+        let Some(l) = ports.take(f.local) else { continue };
         let h = tokio::spawn(stack.forward(l, (ip, f.port).into()));
         listening.lock().unwrap_or_else(|e| e.into_inner()).insert(f.local, h);
     }
@@ -391,9 +463,9 @@ async fn keep_joined(
 mod system {
     use super::*;
 
-    /// The interface's name for a network: `cmty` and the network's first bytes
+    /// The interface's name for a network, from a hash of its whole id
     pub fn iface(id: &NetId) -> String {
-        format!("cmty{}", &hex::encode(id.0)[..8])
+        commonty_network::tun::iface_name(id)
     }
 
     // the interface made by the helper, approved by the person (pkexec asks
@@ -403,9 +475,12 @@ mod system {
         let n = nets.iter().find(|n| n.id == *id)?;
         let me = n.nodes.iter().find(|x| x.key() == node)?;
         let name = iface(id);
-        let fd = match commonty_network::tun::open(&name) {
-            Ok(fd) => fd,
-            Err(_) => {
+        // an interface of that name is taken only when it was made for this
+        // network and carries this node's address; anything else is made anew
+        let reuse = commonty_network::tun::ours(&name, id) == Some(true) && commonty_network::tun::has_addr(&name, me.v6);
+        let fd = match reuse.then(|| commonty_network::tun::open(&name)) {
+            Some(Ok(fd)) => fd,
+            _ => {
                 let exe = std::env::current_exe().ok()?;
                 let v4 = me.v4.map(|a| a.to_string()).unwrap_or_else(|| "-".into());
                 let args = ["network-helper".to_string(), "create".into(), name.clone(), hex::encode(id.0), me.v6.to_string(), v4];
@@ -535,5 +610,39 @@ mod tests {
         assert!(back.system && back.forwards == vec![f.clone()]);
         p.unforward(f.local).unwrap();
         assert!(Settings::read(dir.path()).forwards.is_empty());
+    }
+
+    #[test]
+    fn a_forwards_port_is_held_from_the_start_and_one_taken_is_shown_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Privnet::default();
+        *p.dir.lock().unwrap() = Some(dir.path().to_path_buf());
+        let f = p.forward("db.blog.internal", 5432).unwrap();
+        // held: nobody else binds it between the forward and its task
+        assert!(std::net::TcpListener::bind(("127.0.0.1", f.local)).is_err());
+        let ports = Ports { held: p.held.clone(), down: p.down.clone() };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let l = rt.block_on(async { ports.take(f.local) }).expect("the very listener held");
+        assert_eq!(l.local_addr().unwrap().port(), f.local);
+        drop(l);
+        // saved, and its port taken by another program before the app starts
+        let squatter = std::net::TcpListener::bind(("127.0.0.1", f.local)).unwrap();
+        let again = Privnet::default();
+        let signers = Signers { owner: [1; 32], admins: vec!["k".into()], names: [2; 32], controller: [3; 32] };
+        again.keeper(dir.path(), Some(signers)).unwrap();
+        let st = again.status(None);
+        let shown = &st["forwards"][0];
+        assert_eq!(shown["local"].as_u64(), Some(f.local as u64));
+        assert!(shown["state"]["down"].as_str().is_some_and(|e| !e.is_empty()), "{st}");
+        drop(squatter);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_interface_name_is_the_whole_ids() {
+        let a = NetId([9; 32]);
+        let mut b = [9u8; 32];
+        b[20] = 1;
+        assert_ne!(system::iface(&a), system::iface(&NetId(b)));
     }
 }

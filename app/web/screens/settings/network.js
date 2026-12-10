@@ -64,7 +64,8 @@ export function networkTab() {
   const draw = () => ask({ do: "status" }).then((s) => {
     const nets = s.networks.length ? s.networks.map(networkCard) : [el("div", { className: "empty", text: "No networks yet" })];
     const fwds = el("div", { className: "card rows" }, ...s.forwards.map((f) => {
-      const r = el("c-row", { icon: "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}`, action: "Remove", danger: true, confirm: "Stop this forward?" });
+      const state = f.state?.down ? `Down: ${f.state.down}` : f.state === "up" ? "" : " · Waiting for the name";
+      const r = el("c-row", { icon: f.state?.down ? "warn" : "globe", title: `localhost:${f.local}`, meta: `${f.name}:${f.port}${f.state?.down ? ` · ${state}` : state}`, action: "Remove", danger: true, confirm: "Stop this forward?" });
       r.onaction = async () => { try { await ask({ do: "unforward", local: f.local }); draw(); } catch (e) { fail(e); } };
       return r;
     }));
