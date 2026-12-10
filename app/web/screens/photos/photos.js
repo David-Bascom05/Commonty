@@ -734,17 +734,27 @@ export const photoShared = {
         el("span", { className: "who", text: x.me ? `${x.username} (you)` : x.username }),
         el("span", { className: "what", text: rungWord(x.rung) }),
         el("span", { className: "how", text: x.invited ? "Added to this album" : `Everyone in ${v?.orgName ?? "the organisation"}` }),
-        x.canRemove ? act("Remove", async () => {
-          try { m = await invoke("photos", { action: { do: "sharedUninvite", album, person: x.key, pin: status.needsPin ? take("again") : null } }); paint(); } catch (e) { fail(e); }
-        }) : el("span"));
+        x.canRemove ? removeCell(x) : el("span"));
+      // taking someone out asks for the PIN in its own row when the device needs it
+      const removeCell = (x) => {
+        const cell = el("span", { className: "act" });
+        const remove = async (pin) => {
+          try { m = await invoke("photos", { action: { do: "sharedUninvite", album, person: x.key, pin } }); paint(); } catch (e) { fail(e); }
+        };
+        cell.append(act("Remove", () => {
+          if (!status.needsPin) { remove(null); return; }
+          cell.replaceChildren(el("c-pin", { id: "album-pin-remove", label: "Device PIN" }), act("Confirm", () => remove(take("album-pin-remove")), true));
+        }));
+        return cell;
+      };
       const invite = () => {
         if (!m.canManage || !m.others.length) return null;
         const who = el("select", { className: "ph-select", ariaLabel: "Person" }, ...m.others.map((o) => el("option", { value: o.key, text: o.username })));
         const rung = el("select", { className: "ph-select", ariaLabel: "What they may do" }, el("option", { value: "read", text: "Can view" }), el("option", { value: "write", text: "Can add photos" }));
         return el("div", { className: "ph-invite" }, el("h2", { text: "Add someone" }), el("div", { className: "ph-line" }, who, rung,
-          ...(status.needsPin ? [el("c-pin", { id: "again", label: "Device PIN" })] : []),
+          ...(status.needsPin ? [el("c-pin", { id: "album-pin", label: "Device PIN" })] : []),
           act("Add", async () => {
-            try { m = await invoke("photos", { action: { do: "sharedInvite", album, person: who.value, rung: rung.value, pin: status.needsPin ? take("again") : null } }); paint(); } catch (e) { fail(e); }
+            try { m = await invoke("photos", { action: { do: "sharedInvite", album, person: who.value, rung: rung.value, pin: status.needsPin ? take("album-pin") : null } }); paint(); } catch (e) { fail(e); }
           }, true)));
       };
       const paint = () => list.replaceChildren(...[el("h2", { text: `${m.members.length} ${m.members.length === 1 ? "person sees" : "people see"} this album` }), ...m.members.map(row), invite()].filter(Boolean));

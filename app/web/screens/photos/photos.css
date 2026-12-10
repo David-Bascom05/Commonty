@@ -95,7 +95,15 @@
 .ph-shared-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ph-next svg { transform: scaleX(-1); }
 .ph-people { display: flex; flex-direction: column; gap: 6px; }
-.ph-person { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(120px, 1fr) minmax(160px, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ph-person { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ph-person > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-person .act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; overflow: visible; white-space: normal; }
+.ph-invite .ph-line { flex-wrap: wrap; }
+@media (max-width: 720px) {
+  .ph-person { grid-template-columns: minmax(0, 1fr) auto; }
+  .ph-person .what, .ph-person .how { grid-column: 1; }
+  .ph-person .act, .ph-person > span:last-child { grid-column: 2; grid-row: 1 / span 3; }
+}
 .ph-person .who { font-weight: 600; }
 .ph-person .what, .ph-person .how { color: var(--ink-4); font-size: 14px; }
 .ph-invite { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; }
