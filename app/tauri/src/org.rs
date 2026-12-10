@@ -425,7 +425,8 @@ pub(crate) fn change(
         | Org::Part { id, .. }
         | Org::EditTeam { id, .. }
         | Org::Configure { id, .. }
-        | Org::Hide { id, .. } => hex_key(id)?,
+        | Org::Hide { id, .. }
+        | Org::Open { id, .. } => hex_key(id)?,
     };
     // every change to who reaches what asks again, before anything is sent
     // (core's org.rs says which); the window cannot leave the PIN out
@@ -535,6 +536,9 @@ pub(crate) fn change(
         }
         Org::Hide { apps, .. } => {
             one(json!({ "do": "hide", "apps": apps }))?;
+        }
+        Org::Open { service, .. } => {
+            one(json!({ "do": "open", "service": service }))?;
         }
     }
     Ok(id)

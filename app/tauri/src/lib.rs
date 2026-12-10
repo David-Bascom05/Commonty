@@ -19,6 +19,7 @@ mod photos_agent;
 mod photos_albums;
 mod movies;
 mod movies_convert;
+mod movies_cast;
 mod photos_fit;
 mod photos_import;
 mod photos_backup;

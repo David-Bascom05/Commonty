@@ -138,6 +138,9 @@ pub enum Org {
     /// the apps hidden in the organisation's space, all of them (Settings,
     /// Apps; docs/design/app.md, Apps)
     Hide { id: String, apps: Vec<String> },
+    /// a service added after the organisation was made gets its keys (its
+    /// first library: Movies), by anyone who may write there
+    Open { id: String, service: String },
 }
 
 /// Most people a team is made with at once (accounts-core's MAX_TEAM_PEOPLE)
@@ -172,7 +175,7 @@ pub fn rung_ok(s: &str) -> bool {
 
 /// The apps an organisation may hide in its space (the users Worker's
 /// orgs.rs HIDEABLE): its services and the others shared there, never Mail
-pub const HIDEABLE: [&str; 6] = ["files", "photos", "git", "games", "computers", "sites"];
+pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
 
 pub fn service_ok(s: &str) -> bool {
     matches!(s, "files" | "git" | "photos")
@@ -285,6 +288,11 @@ impl Org {
                 }
                 Ok(())
             }
+            Org::Open { id: i, service } => {
+                id(i)?;
+                if service != "movies" { return Err("not a service an organisation opens".into()); }
+                Ok(())
+            }
             Org::Hide { id: i, apps } => {
                 id(i)?;
                 if apps.len() > HIDEABLE.len() || !apps.iter().all(|a| HIDEABLE.contains(&a.as_str())) {
@@ -300,7 +308,7 @@ impl Org {
     /// grant), handing over ownership, or taking any of it back. Only the
     /// organisation's settings, leaving it oneself and founding one do not
     pub fn asks_again(&self) -> bool {
-        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Leave { .. })
+        !matches!(self, Org::List | Org::Spaces | Org::Read { .. } | Org::Found { .. } | Org::Configure { .. } | Org::Hide { .. } | Org::Open { .. } | Org::Leave { .. })
     }
 
     /// The device PIN the window sent with a change that asks again

@@ -471,7 +471,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // the opening bytes of what Play would start, off the window's call
         Some("warm") => { device.movies_unlocked()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
-        Some("lookup") => { device.movies_unlocked()?; later(|d, _| d.movies_lookup(), action); Ok(serde_json::json!({ "ok": true })) }
+        Some("lookup") => { device.movies_unlocked()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
         // keeping videos on this device for watching offline
         Some("download") => { device.movies_unlocked()?; later(|d, a| d.movies_download(a), action); Ok(serde_json::json!({ "ok": true })) }
         // the person picks files or folders in the system's dialog, here
@@ -487,6 +487,8 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         }
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),
+        // a TV on the home network (movies_cast.rs)
+        Some("castFind" | "castStart" | "castControl" | "castStop" | "castState") => device.movies_cast(&app, &action),
         Some("convertStop") => { device.movie_convert_stop(&action); Ok(serde_json::json!({ "ok": true })) }
         Some("importRun") => {
             device.movies_unlocked()?;
