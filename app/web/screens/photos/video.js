@@ -42,10 +42,57 @@ export function ahead(url) {
 /// file's picture is turned and this window does not turn it itself (some
 /// engines ignore the matrix in a MediaSource). Returns a stop function.
 export function play(video, source, url, cannot, turned = () => {}) {
+  return player(video, source, url).start(cannot, turned);
+}
+
+// The video tile a tap is most likely to open, made ready to play before it
+// (photos.md, Browsing: what is near the screen is decoded ahead): its
+// opening range read into a paused player whose window has its first picture
+// decoded, so a tap only starts it. Starting the window's media engine and
+// decoder from cold is most of a video's start; a held one has done it.
+const held = new Map();
+const MOST_HELD = 2;
+
+const drop = (h) => { h.p.stop(); h.video.remove(); URL.revokeObjectURL(h.video.src); };
+
+/// Hold `url`, paused, until `takeHeld` or newer holds, in the `{ video, source }`
+/// `make()` gives (the video with the source's address and in the page, so
+/// the window readies its picture).
+export function hold(url, make) {
+  if (held.has(url)) return;
+  const { video, source } = make();
+  held.set(url, { video, source, p: player(video, source, url) });
+  while (held.size > MOST_HELD) {
+    const [old, h] = held.entries().next().value;
+    held.delete(old);
+    drop(h);
+  }
+}
+
+/// Every held player and early range let go (a lock: none of it shows now).
+export function letGo() {
+  for (const h of held.values()) drop(h);
+  held.clear();
+  early.clear();
+}
+
+/// The held player of `url`, if there is one, no longer held: its `video`
+/// and `source`, and `start(cannot, turned)` that plays it, as `play` does.
+export function takeHeld(url) {
+  const h = held.get(url);
+  if (!h) return null;
+  held.delete(url);
+  return { video: h.video, source: h.source, start: h.p.start };
+}
+
+function player(video, source, url) {
+  // until start: what the file said, told once there is someone to tell
+  let waiting = true, cannot = null, turned = null, why = null, turnedBy = 0;
   const file = createFile();
   const buffers = [];
   let next = 0, total = Infinity, fetching = false, stopped = false, ready = false, failed = false;
-  const fail = (why) => { if (failed || stopped) return; failed = true; stop(); cannot(why); };
+  const fail = (w) => { if (failed || stopped) return; failed = true; stop(); if (waiting) why = w; else cannot(w); };
+  const tellTurned = (d) => { if (waiting) turnedBy = d; else turned(d); };
 
   // each track's SourceBuffer takes its segments one after another
   const feed = (sb) => {
@@ -70,6 +117,8 @@ export function play(video, source, url, cannot, turned = () => {}) {
 
   async function pump() {
     if (fetching || stopped || failed || next >= total) return;
+    // held: its opening range only
+    if (waiting && next > 0) return;
     if (ready && ahead() > AHEAD && !video.seeking) return;
     fetching = true;
     const at = next;
@@ -107,7 +156,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
   };
   // when each step of starting happened, for the walk's note
   const t0 = performance.now();
-  const phases = (window.__videoPhases = {});
+  const phases = {};
   const phase = (name) => { phases[name] ??= Math.round(performance.now() - t0); };
   video.addEventListener("playing", () => phase("playing"), { once: true });
 
@@ -126,7 +175,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
         const quarter = deg === 90 || deg === 270;
         // a quarter turn the window made shows as swapped sides
         const done = quarter && wide(video.videoWidth, video.videoHeight) !== wide(videoTrack.track_width ?? videoTrack.video?.width, videoTrack.track_height ?? videoTrack.video?.height);
-        if (!done) turned(deg);
+        if (!done) tellTurned(deg);
         return true;
       };
       if (!check()) {
@@ -155,7 +204,7 @@ export function play(video, source, url, cannot, turned = () => {}) {
     } catch (e) { fail(String(e)); return; }
     ready = true;
     file.start();
-    video.play?.().catch(() => {});
+    if (!waiting) video.play?.().catch(() => {});
   };
   file.onSegment = (id, sb, buffer, sampleNumber) => {
     sb.queue.push(buffer);
@@ -194,5 +243,17 @@ export function play(video, source, url, cannot, turned = () => {}) {
   source.addEventListener("sourceopen", () => phase("open"), { once: true });
   if (source.readyState === "open") pump();
   else source.addEventListener("sourceopen", pump, { once: true });
-  return stop;
+  const start = (c, t = () => {}) => {
+    cannot = c;
+    turned = t;
+    waiting = false;
+    phase("start");
+    window.__videoPhases = phases;
+    if (why) { cannot(why); return stop; }
+    if (turnedBy) turned(turnedBy);
+    if (ready) video.play?.().catch(() => {});
+    pump();
+    return stop;
+  };
+  return { start, stop };
 }

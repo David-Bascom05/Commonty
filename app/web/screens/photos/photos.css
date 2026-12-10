@@ -24,6 +24,7 @@
 .ph-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8px 16px 20px; }
 .ph-stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .ph-video { max-width: 100%; max-height: 100%; display: block; background: #000; }
+.ph-shelf { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .ph-cannot { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 16px; }
 .ph-cannot .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .ph-info { width: 340px; flex-shrink: 0; background: var(--paper); color: var(--ink); padding: 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }

@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
-import { play as playVideo, ahead as videoAhead } from "./video.js";
+import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -22,13 +22,31 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 const videoUrl = (id) => `${base}m/${id}`;
+// The videos on screen when the grid stops, readied to play before a tap
+// (video.js, hold): each a paused player in the page, out of sight, that
+// the viewer takes over.
+const HELD_ON_SCREEN = 2;
+let shelf = null;
+function readyVideos(ids) {
+  if (!base) return;
+  if (!shelf?.isConnected) { shelf = el("div", { className: "ph-shelf", ariaHidden: "true" }); document.body.append(shelf); }
+  if (!window.MediaSource) return;
+  for (const id of ids.slice(0, HELD_ON_SCREEN).reverse()) {
+    holdVideo(videoUrl(id), () => {
+      const source = new MediaSource();
+      const video = el("video", { className: "ph-video", playsInline: true, preload: "auto", src: URL.createObjectURL(source), dataset: { id } });
+      shelf.append(video);
+      return { video, source };
+    });
+  }
+}
 
 // What opening a photo shows: the screen picture fitted to the viewer's
 // stage in device pixels (photos.css, .ph-stage), made by the device as a
@@ -279,13 +297,13 @@ export const photos = {
         rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + cols).forEach((e, c) => {
           const y = r.top + tile / 2, x = c * (tile + GAP) + tile / 2;
           const seen = y + tile / 2 > top && y - tile / 2 < top + h;
-          list.push({ id: e.id, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
+          list.push({ id: e.id, video: seen && e.media === 1, d: (seen ? 0 : 1e9) + Math.hypot(y - mid, x - scroller.clientWidth / 2) });
         }));
         list.sort((a, b) => a.d - b.d);
-        then(list.map((x) => x.id));
+        then(list.map((x) => x.id), list.filter((x) => x.video).map((x) => x.id));
       });
     }
-    const onScreen = () => near((ids) => { fitAhead(ids); ahead(ids); });
+    const onScreen = () => near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
     scroller.addEventListener("scroll", () => {
       requestAnimationFrame(draw);
       if (performance.now() - told > 100) { told = performance.now(); near(fitAhead); }
@@ -344,9 +362,13 @@ export const photo = {
     const play = (e) => {
       stopVideo?.();
       wrap.querySelector(".ph-controls")?.remove();
-      const source = window.MediaSource ? new MediaSource() : null;
-      const address = source ? URL.createObjectURL(source) : "";
-      const v = el("video", { className: "ph-video", controls: true, autoplay: true, playsInline: true, src: address, ariaLabel: "Video", dataset: { id: e.id } });
+      // readied from the grid when it was on screen, else made now
+      const got = takeVideo(videoUrl(e.id));
+      const source = got ? got.source : window.MediaSource ? new MediaSource() : null;
+      const address = got ? got.video.src : source ? URL.createObjectURL(source) : "";
+      const v = got?.video ?? el("video", { className: "ph-video", autoplay: true, playsInline: true, src: address, dataset: { id: e.id } });
+      v.controls = true;
+      v.ariaLabel = "Video";
       v.addEventListener("playing", () => { if (window.__videoStarted < 0) window.__videoStarted = performance.now() - opened; }, { once: true });
       stage.replaceChildren(v);
       const cannot = (why) => {
@@ -382,7 +404,7 @@ export const photo = {
         v.addEventListener("pause", () => shows("play"));
         stage.after(el("div", { className: "ph-controls" }, toggle, bar, time));
       };
-      stopVideo = playVideo(v, source, videoUrl(e.id), cannot, turned);
+      stopVideo = got ? got.start(cannot, turned) : playVideo(v, source, videoUrl(e.id), cannot, turned);
     };
     const show = (i) => {
       at = i;
