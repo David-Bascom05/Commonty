@@ -1290,6 +1290,7 @@ dependencies = [
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-feed",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
@@ -1543,6 +1544,22 @@ dependencies = [
  "ssh-key",
  "wasm-bindgen",
  "worker",
+]
+
+[[package]]
+name = "commonty-feed"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "bytes",
+ "commonty-transport",
+ "crypto_box",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1817,6 +1834,7 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
+ "commonty-feed",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-transport",

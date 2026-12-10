@@ -82,6 +82,8 @@ pub struct Device {
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
     back: std::sync::Condvar,
+    /// the live change feed: signals from the box followed (feed.rs)
+    pub(crate) feed: crate::feed::Feed,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
@@ -168,6 +170,7 @@ impl Device {
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
+            feed: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
         }
@@ -490,6 +493,8 @@ impl Device {
         // device's own key once listed
         self.learn_boxes(client);
         self.net.connect(client);
+        // following the boxes as connected now: signals from here on
+        self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
         if client.account().member(&me).is_some() {
@@ -517,7 +522,8 @@ impl Device {
             // a different wait after each sync, so devices do not sync together
             let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
             let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
-            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter).sync {
+            let following = self.feed.following().is_some();
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following).sync {
                 return false;
             }
             changed
@@ -550,6 +556,35 @@ impl Device {
         true
     }
 
+    /// A signal from the box followed (feed.rs): what changed synced at
+    /// once, mail taken in, the window told. Only while unlocked; a sync
+    /// already under way is waited for, and covers it. True when it synced
+    pub fn sync_on_signal(&self, p: &crate::feed::Pending) -> bool {
+        if !p.any() || !self.is_unlocked_now() {
+            return false;
+        }
+        let Some(result) = self.with_client_away(|client| client.sync().map(|_| ())) else {
+            return false;
+        };
+        if let Err(e) = result {
+            eprintln!("sync on a signal: {e}");
+        }
+        // the account moved: everything a full sync does; a device the
+        // account dropped locks at once
+        if p.has(commonty_feed::Topic::Account) {
+            if let Some(Err(e)) = self.with_client_away(|client| self.sync_client(client)) {
+                eprintln!("{e}");
+                self.lock(Why::Asked);
+            }
+        }
+        true
+    }
+
+    fn is_unlocked_now(&self) -> bool {
+        let inner = self.inner();
+        inner.client.is_some() && inner.lock.is_unlocked()
+    }
+
     /// Settings, This device: the device key kept under a new PIN, while
     /// unlocked; the key and everything it opens stay as they are
     pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String> {
@@ -563,6 +598,7 @@ impl Device {
         let locked = why.is_some();
         inner.locked(why);
         if locked {
+            self.feed.stop();
             self.net.stop_transport(inner.lock.epoch());
         }
     }
@@ -579,6 +615,7 @@ impl Device {
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
+        self.feed.stop();
         self.net.stop_transport(epoch);
         crate::photos::forget(self);
         // the users service's way for git held this device's key

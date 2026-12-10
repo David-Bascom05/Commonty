@@ -30,6 +30,12 @@ pub trait Gate: Send + Sync + 'static {
     /// lists; a shared one ("s/...") to a holder of its current reader key,
     /// `reader`, whose signature over the follow was checked already
     fn may_read(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool;
+    /// the same when a device follows: may ask the records' source afresh
+    /// (the shared gate asks the users Worker), where `may_read` goes by
+    /// what is kept
+    fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool {
+        self.may_read(device, prefix, reader)
+    }
     /// this box keeps the space itself: another box's word on it counts only then
     fn serves(&self, prefix: &str) -> bool;
 }
@@ -309,6 +315,14 @@ impl Hub {
         (spaces, present)
     }
 
+    /// FCM no longer knows this device's token: it is kept without it
+    pub fn push_gone(&self, device: &Key) {
+        let changed = self.st().parked.get_mut(device).map(|p| std::mem::take(&mut p.push)).is_some_and(|p| !p.is_empty());
+        if changed {
+            self.save_parked();
+        }
+    }
+
     pub fn followers(&self) -> usize {
         self.st().subs.len()
     }
@@ -350,7 +364,10 @@ impl Hub {
             let Frame::Follow(f) = frame else {
                 break;
             };
-            match self.take_follow(&conn, f, &tx, id) {
+            // the records may be read from disk, or asked of the users Worker
+            let (hub, c, t) = (self.clone(), conn.clone(), tx.clone());
+            let taken = tokio::task::spawn_blocking(move || hub.take_follow(&c, f, &t, id)).await.ok().flatten();
+            match taken {
                 Some((sub, seal, push, wants)) => {
                     id = Some(sub);
                     last = Some((seal, push, wants));
@@ -389,7 +406,7 @@ impl Hub {
         for w in &f.wants {
             let space = SpaceId::of(&w.prefix);
             let reader = w.proof.map(|(k, _)| k);
-            let ok = prefix_ok(&w.prefix) && self.gate.may_read(&f.device, &w.prefix, reader.as_ref());
+            let ok = prefix_ok(&w.prefix) && self.gate.may_follow(&f.device, &w.prefix, reader.as_ref());
             if ok {
                 let want = Want { prefix: w.prefix.clone(), reader };
                 wants.insert(space, want.clone());
@@ -499,7 +516,8 @@ impl Hub {
                     }
                 }
                 Frame::Origin { prefix, topic, change } => {
-                    self.origin(&prefix, topic, change);
+                    let hub = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || hub.origin(&prefix, topic, change)).await;
                 }
                 _ => break,
             }

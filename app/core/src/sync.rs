@@ -1,10 +1,14 @@
 //! Syncing while unlocked: how often, and how long a box that did not answer
 //! is left alone, so a box that is away costs one short try, not one per call
 
-/// seconds between syncs while unlocked and in front, at the least: an idle
-/// device reads storage at most this often (2026-12-09: a 30-second loop of
-/// one idle desktop made about 23,000 Cloudflare requests a day)
+/// seconds between syncs while unlocked and in front, at the least, while
+/// the live change feed follows no box: an idle device reads storage at most
+/// this often (2026-12-09: a 30-second loop of one idle desktop made about
+/// 23,000 Cloudflare requests a day)
 pub const SYNC_EVERY: u64 = 600;
+/// while a box is followed (docs/design/feed.md) signals bring changes, and
+/// a sync on the clock is only the safety net
+pub const SAFETY_EVERY: u64 = 3600;
 /// and up to this much more, different each time, so devices do not sync
 /// together
 pub const SYNC_JITTER: u64 = 300;
@@ -16,7 +20,11 @@ pub const AWAY_MOST: u64 = 300;
 /// A sync is due when the last is older than SYNC_EVERY and this time's
 /// `jitter` (below SYNC_JITTER), or the network changed
 pub fn sync_due(last: u64, now: u64, network_changed: bool, jitter: u64) -> bool {
-    network_changed || now < last || now - last >= SYNC_EVERY + jitter % SYNC_JITTER
+    due_every(SYNC_EVERY, last, now, network_changed, jitter)
+}
+
+fn due_every(every: u64, last: u64, now: u64, network_changed: bool, jitter: u64) -> bool {
+    network_changed || now < last || now - last >= every + jitter % SYNC_JITTER
 }
 
 /// What the loop behind the window does on one of its turns: storage is
@@ -28,8 +36,11 @@ pub struct Turn {
     pub sync: bool,
 }
 
-pub fn turn(last: u64, now: u64, unlocked: bool, in_front: bool, network_changed: bool, jitter: u64) -> Turn {
-    Turn { sync: unlocked && in_front && sync_due(last, now, network_changed, jitter) }
+/// `following`: the live change feed follows a box, so changes come as
+/// signals and the clock's sync is the hourly safety net only
+pub fn turn(last: u64, now: u64, unlocked: bool, in_front: bool, network_changed: bool, jitter: u64, following: bool) -> Turn {
+    let every = if following { SAFETY_EVERY } else { SYNC_EVERY };
+    Turn { sync: unlocked && in_front && due_every(every, last, now, network_changed, jitter) }
 }
 
 /// How long to leave a box alone after it did not answer, given the last wait
@@ -69,15 +80,32 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            if turn(last, now, true, true, false, seed).sync {
+            if turn(last, now, true, true, false, seed, false).sync {
                 syncs.push(now);
                 last = now;
             }
         }
         assert!(syncs.windows(2).all(|w| w[1] - w[0] >= 300), "{syncs:?}");
         assert!(syncs.len() <= 24 * 3600 / SYNC_EVERY as usize + 1);
-        assert!(!turn(0, 10_000_000, true, false, false, 0).sync, "behind other windows");
-        assert!(!turn(0, 10_000_000, false, true, true, 0).sync, "locked");
+        assert!(!turn(0, 10_000_000, true, false, false, 0, false).sync, "behind other windows");
+        assert!(!turn(0, 10_000_000, false, true, true, 0, false).sync, "locked");
+    }
+
+    // Following a box: a day of the loop syncs on the clock once an hour at
+    // most (signals bring the rest), and at once on a new network
+    #[test]
+    fn following_a_box_the_clock_syncs_hourly() {
+        let mut last = 0;
+        let mut n = 0;
+        for i in 0..(24 * 3600 / 15) {
+            let now = 1_000_000 + i * 15;
+            if turn(last, now, true, true, false, i, true).sync {
+                n += 1;
+                last = now;
+            }
+        }
+        assert!(n <= 25, "{n}");
+        assert!(turn(1_000_000, 1_000_015, true, true, true, 0, true).sync, "a new network");
     }
 
     #[test]

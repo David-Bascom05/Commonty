@@ -42,7 +42,12 @@ impl Worker {
         }
     }
 
-    pub fn call(&self, op: &str, mut fields: Value) -> Result<Value, String> {
+    pub fn call(&self, op: &str, fields: Value) -> Result<Value, String> {
+        self.post(&format!("storage/{op}"), op, fields)
+    }
+
+    // the same signed message to another of the Worker's paths
+    pub fn post(&self, path: &str, op: &str, mut fields: Value) -> Result<Value, String> {
         let mut nonce = [0u8; 16];
         getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
         fields["op"] = json!(op);
@@ -60,7 +65,7 @@ impl Worker {
         .to_string();
         let mut resp = self
             .agent
-            .post(&format!("{}/storage/{op}", self.base))
+            .post(&format!("{}/{path}", self.base))
             .header("content-type", "application/json")
             .send(body.as_bytes())
             .map_err(|e| e.to_string())?;

@@ -136,6 +136,8 @@ pub struct Net {
     // our boxes' relays that passed their check from outside, as their
     // boxes signed them in the list (members only: never public DNS)
     pinned: Mutex<Vec<commonty_transport::RelaySpec>>,
+    // each box's place and transport address, for the live change feed
+    feed_boxes: Mutex<BTreeMap<u64, commonty_transport::NodeAddr>>,
 }
 
 #[derive(Default)]
@@ -334,6 +336,26 @@ impl Net {
         }
     }
 
+    /// The boxes on the transport, nearest first by measured round trips:
+    /// where the live change feed follows (feed.rs)
+    pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr> {
+        use commonty_storage::client::Ranker;
+        let mut all: Vec<(u64, commonty_transport::NodeAddr)> =
+            self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(p, a)| (*p, a.clone())).collect();
+        all.sort_by_key(|(p, _)| self.nearest.distance(*p));
+        all.into_iter().map(|(_, a)| a).collect()
+    }
+
+    /// The running transport and its runtime, for the feed
+    pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
+        self.transport
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .now
+            .as_ref()
+            .map(|t| (t.endpoint.clone() as Arc<dyn commonty_transport::Transport>, t.rt.handle().clone()))
+    }
+
     fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {
         self.transport
             .lock()
@@ -391,6 +413,12 @@ impl Net {
             let mut routes = routes;
             if let Some(via) = self.via() {
                 with_relays(&mut routes, &key, &via);
+            }
+            if let Some(addr) = routes.iter().find_map(|r| match r {
+                Route::Net(a) => Some(a.clone()),
+                _ => None,
+            }) {
+                self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()).insert(b.place, addr);
             }
             let mut remote = RemoteStore::new(key, access.signer.clone(), routes);
             if let Some((link, boxes)) = self.link() {

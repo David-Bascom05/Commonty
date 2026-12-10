@@ -265,6 +265,40 @@ fn run(cli: Cli) -> Result<(), Error> {
             let relays = Arc::new(commonty_storage_net::relay_check::RelaySet::default());
             let first = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
             let me = commonty_transport::NodeKey(key.verifying_key().to_bytes());
+            // the live change feed (docs/design/feed.md): told of every change
+            // the disks store, and by the box's other programs on a local
+            // socket; devices away are woken through the storage Worker
+            let wake = cfg.worker.as_ref().map(|base| {
+                Arc::new(commonty_storage_net::feed::WorkerWake {
+                    worker: commonty_storage_net::arbiter::Worker::new(base, Arc::new(key.clone())),
+                    hub: std::sync::OnceLock::new(),
+                })
+            });
+            let batcher = wake.clone().map(|w| commonty_feed::wake::Batcher::new(w));
+            let feed = commonty_feed::Hub::new(
+                me,
+                Arc::new(commonty_storage_net::feed::BoxGate { servers: disk_servers.clone() }),
+                batcher.clone(),
+                cfg.key_file.parent().map(|d| d.join("feed-parked")),
+            );
+            if let Some(w) = &wake {
+                let _ = w.hub.set(Arc::downgrade(&feed));
+            }
+            for s in &disk_servers {
+                s.set_feed(feed.clone());
+            }
+            if let Some(b) = batcher {
+                rt.spawn(b.run());
+            }
+            rt.spawn(feed.clone().sweep());
+            {
+                let feed = feed.clone();
+                rt.spawn(async move {
+                    if let Err(e) = commonty_feed::local::listen(std::path::Path::new(commonty_feed::local::SOCKET), feed).await {
+                        eprintln!("feed: the local socket: {e}");
+                    }
+                });
+            }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
                 let (boxes, named, relay_gate) = (boxes.clone(), named.clone(), relay_gate.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
@@ -368,7 +402,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             if let Some(link) = &link {
                 let trust = Arc::new(commonty_storage_net::link::BoxTrust { boxes: boxes.clone(), servers: disk_servers.clone() });
                 let mut c = commonty_transport::iroh::Config::new(key.to_bytes(), trust);
-                c.alpns = vec![commonty_storage_net::link::ALPN.to_vec(), commonty_storage_net::relay_check::CHECK_ALPN.to_vec()];
+                c.alpns = vec![
+                    commonty_storage_net::link::ALPN.to_vec(),
+                    commonty_storage_net::relay_check::CHECK_ALPN.to_vec(),
+                    commonty_feed::ALPN.to_vec(),
+                ];
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
                 c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
@@ -378,6 +416,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                 eprintln!("transport on udp {port}");
                 link.set(t.clone());
                 let _ = transport.set(t.clone());
+                // links to the fleet's other boxes for the spaces followed here
+                let fleet = boxes.clone();
+                rt.spawn(feed.clone().keep_links(
+                    t.clone(),
+                    Arc::new(move || fleet.boxes().into_iter().map(commonty_transport::NodeAddr::new).collect()),
+                ));
                 // its own relay on the internet, when it can be reached there
                 let role = match (cfg.relay_public, relay_gate.get(), &first) {
                     (true, Some(gate), Some(first)) => {
@@ -443,7 +487,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_with(t, server.clone(), role));
+                rt.spawn(commonty_storage_net::link::serve_with(t, server.clone(), role, Some(feed.clone())));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

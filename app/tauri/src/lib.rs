@@ -34,6 +34,7 @@ mod net;
 mod online;
 mod oslock;
 mod signin;
+mod feed;
 mod frametest;
 mod headless;
 mod smoke;
@@ -316,6 +317,26 @@ pub fn run() {
                 });
             }
             testexit::set(app.handle());
+            // the live change feed: a signal syncs what changed at once and
+            // tells the window (feed.rs); nothing runs while nothing changes
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let device = handle.state::<Device>();
+                let p = device.feed.wait(Duration::from_secs(3600));
+                if testexit::stopping() {
+                    return;
+                }
+                if device.sync_on_signal(&p) {
+                    if p.has(commonty_feed::Topic::Mail) {
+                        new_mail(&handle, &device);
+                        #[cfg(not(target_os = "android"))]
+                        if let Err(e) = device.take_in_mail() {
+                            eprintln!("mail not taken in: {e}");
+                        }
+                    }
+                    feed::tell(&handle, &p);
+                }
+            });
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_secs(15));

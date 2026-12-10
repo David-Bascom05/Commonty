@@ -15,6 +15,8 @@ use std::{collections::BTreeMap, io, sync::{Arc, Mutex}};
 // how long a box trusts the Worker's answer for a namespace: a removed
 // member's reader key stops working at most this long after the key moves on
 pub const GATE_FOR: u64 = 10;
+/// how long the feed goes by a kept word on a shared space
+pub const FEED_GATE_FOR: u64 = 300;
 // per namespace, the tickets a box keeps registered and the nonces it
 // remembers, the soonest to expire dropped first; and the namespaces it
 // keeps any of this for, the least recent dropped first. A ticket is bound
@@ -90,6 +92,21 @@ impl SharedGate {
         }
         gates.insert(key, (gate.clone(), now));
         Ok(gate)
+    }
+    // The feed's rule for a shared space (docs/design/feed.md, Following):
+    // `reader` is its current reader key. A follow is checked against the
+    // Worker's word asked now; after that the feed goes by the word kept
+    // here, which any read refreshes, and asks again at most every
+    // FEED_GATE_FOR seconds, so signals cost the Worker nothing per change.
+    pub fn feed_reads(&self, prefix_: &str, reader: &Key, now: u64, at_follow: bool) -> bool {
+        let Some((n, _)) = parts(&format!("{prefix_}x")) else { return false };
+        if prefix(&n) != prefix_ { return false; }
+        let kept = self.gates.lock().unwrap_or_else(|e| e.into_inner()).get(prefix_).cloned();
+        let gate = match kept {
+            Some((g, when)) if !at_follow && now >= when && now - when < FEED_GATE_FOR => g,
+            _ => match self.gate(&n, now, at_follow) { Ok(g) => g, Err(_) => return false },
+        };
+        !gate.deleted && gate.reader() == Some(*reader)
     }
     fn register(&self, namespace: &Namespace, from: &Key, body: &[u8], now: u64) -> io::Result<()> {
         let ticket: Ticket = serde_json::from_slice(body).map_err(denied)?;

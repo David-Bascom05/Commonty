@@ -230,6 +230,17 @@ impl Roster {
         *self.keys.write().unwrap_or_else(|e| e.into_inner()) = all;
     }
 
+    /// every key it names as a box
+    pub fn boxes(&self) -> Vec<NodeKey> {
+        self.keys
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, p)| p.kind == Kind::Box)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
     pub fn get(&self, key: &NodeKey) -> Option<Peer> {
         self.keys
             .read()
