@@ -173,3 +173,5 @@
 /* the TVs found, to pick one */
 .mv-cast { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .mv-cast .mv-btn { height: 34px; }
+.mv-cast > span { align-self: center; }
+.mv-pin { width: 76px; height: 34px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .25); border-radius: var(--r-sm); background: rgba(255, 255, 255, .08); color: #fff; font: 600 16px var(--sans); letter-spacing: .2em; }

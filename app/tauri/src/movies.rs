@@ -92,7 +92,7 @@ fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
 /// Forget the open library and what Import held (the device locked).
 pub(crate) fn forget(device: &Device) {
     crate::movies_convert::forget();
-    crate::movies_cast::stop();
+    crate::movies_cast::locked();
     open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
     files().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
     rights().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);

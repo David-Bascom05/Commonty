@@ -20,6 +20,8 @@ mod photos_albums;
 mod movies;
 mod movies_convert;
 mod movies_cast;
+mod movies_cast_auth;
+mod movies_airplay;
 mod photos_fit;
 mod photos_import;
 mod photos_backup;

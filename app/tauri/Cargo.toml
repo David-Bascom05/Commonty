@@ -43,6 +43,10 @@ commonty-mail-box = { path = "../../core/mail/box" }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # casting: a Cast receiver speaks TLS on the home network (movies_cast.rs)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# casting: a Chromecast's device certificate chain, AirPlay pairing (movies_cast.rs)
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+ring = "0.17"
+num-bigint = "0.5"
 # the join code as a QR code, drawn by the window
 qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }
@@ -130,6 +134,9 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# a fake Chromecast's certificates, made in the test (movies_cast.rs)
+rcgen = "0.14"
+rsa = "0.10"
 # a box on the loopback network, for the app's connections
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
 ed25519-dalek = "2"

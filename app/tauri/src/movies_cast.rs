@@ -9,8 +9,13 @@
 //! network who can see the traffic sees that film while it is cast.
 //!
 //! Cast speaks protobuf CastMessages over TLS to port 8009 (written here by
-//! hand: six fields), launching the Default Media Receiver; AirPlay is its
-//! HTTP (`/play`, `/rate`, `/scrub`, `/stop`).
+//! hand), launching the Default Media Receiver; AirPlay is its HTTP (`/play`,
+//! `/rate`, `/scrub`, `/stop`). No receiver gets a film's link before it has
+//! proved what it is: a Chromecast its Google device certificate
+//! (movies_cast_auth.rs), an AirPlay TV the key paired here (movies_airplay.rs).
+//! The types say so: the link goes only over a `Proven` connection.
+use crate::movies_airplay as airplay;
+use crate::movies_cast_auth::{self as auth, field_bytes, Pb};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
@@ -37,6 +42,8 @@ pub(crate) struct Receiver {
     pub name: String,
     pub kind: Kind,
     pub addr: SocketAddr,
+    /// The TV's own id (AirPlay's `deviceid`, Cast's `id`), which a pairing is kept by.
+    pub tv: String,
 }
 
 impl Receiver {
@@ -140,12 +147,14 @@ pub(crate) fn receivers(answers: &[(String, Rdata)]) -> Vec<Receiver> {
         let inst = instance.to_ascii_lowercase();
         let Some((target, port)) = answers.iter().find_map(|(o, r)| match r { Rdata::Srv(t, p) if *o == inst => Some((t.to_ascii_lowercase(), *p)), _ => None }) else { continue };
         let Some(ip) = answers.iter().find_map(|(o, r)| match r { Rdata::A(ip) if *o == target => Some(*ip), _ => None }) else { continue };
-        let friendly = answers.iter().find_map(|(o, r)| match r {
-            Rdata::Txt(items) if *o == inst => items.iter().find_map(|i| i.strip_prefix("fn=").map(str::to_string)),
+        let txt = |key: &str| answers.iter().find_map(|(o, r)| match r {
+            Rdata::Txt(items) if *o == inst => items.iter().find_map(|i| i.strip_prefix(key).map(str::to_string)),
             _ => None,
         });
-        let name = friendly.unwrap_or_else(|| instance.split('.').next().unwrap_or_default().to_string());
-        let r = Receiver { name, kind, addr: SocketAddr::new(IpAddr::V4(ip), port) };
+        let short = instance.split('.').next().unwrap_or_default().to_string();
+        let name = txt("fn=").unwrap_or_else(|| short.clone());
+        let tv = txt("deviceid=").or_else(|| txt("id=")).unwrap_or(short);
+        let r = Receiver { name, kind, addr: SocketAddr::new(IpAddr::V4(ip), port), tv };
         if !out.contains(&r) { out.push(r); }
     }
     out
@@ -169,60 +178,42 @@ pub(crate) fn discover(wait: Duration) -> Vec<Receiver> {
 
 // ---- Cast: CastMessage (protobuf) frames
 
-fn varint(out: &mut Vec<u8>, mut v: u64) {
-    while v >= 0x80 { out.push((v as u8) | 0x80); v >>= 7; }
-    out.push(v as u8);
-}
-fn field_str(out: &mut Vec<u8>, n: u8, s: &str) {
-    out.push(n << 3 | 2);
-    varint(out, s.len() as u64);
-    out.extend_from_slice(s.as_bytes());
-}
-
-/// One CastMessage, with its four-byte length before it.
-pub(crate) fn frame(source: &str, dest: &str, ns: &str, payload: &str) -> Vec<u8> {
+/// One CastMessage, with its four-byte length before it: a text payload, or
+/// with `binary` a binary one (device authentication's).
+pub(crate) fn frame_with(source: &str, dest: &str, ns: &str, payload: &[u8], binary: bool) -> Vec<u8> {
     let mut m = vec![0x08, 0x00];
-    field_str(&mut m, 2, source);
-    field_str(&mut m, 3, dest);
-    field_str(&mut m, 4, ns);
-    m.extend_from_slice(&[0x28, 0x00]);
-    field_str(&mut m, 6, payload);
+    field_bytes(&mut m, 2, source.as_bytes());
+    field_bytes(&mut m, 3, dest.as_bytes());
+    field_bytes(&mut m, 4, ns.as_bytes());
+    m.extend_from_slice(&[0x28, u8::from(binary)]);
+    field_bytes(&mut m, if binary { 7 } else { 6 }, payload);
     let mut out = (m.len() as u32).to_be_bytes().to_vec();
     out.extend(m);
     out
 }
 
-/// A CastMessage's namespace, source and text payload.
-pub(crate) fn unframe(m: &[u8]) -> Option<(String, String, String)> {
-    let (mut at, mut ns, mut src, mut text) = (0usize, String::new(), String::new(), String::new());
-    while at < m.len() {
-        let key = m[at];
-        at += 1;
-        let mut v = 0u64;
-        let mut shift = 0;
-        loop {
-            let b = *m.get(at)?;
-            at += 1;
-            v |= u64::from(b & 0x7F) << shift;
-            if b < 0x80 { break; }
-            shift += 7;
-            if shift > 63 { return None; }
-        }
-        match key & 7 {
-            0 => {}
-            2 => {
-                let end = at.checked_add(usize::try_from(v).ok()?).filter(|e| *e <= m.len())?;
-                let s = String::from_utf8_lossy(&m[at..end]).into_owned();
-                match key >> 3 { 2 => src = s, 4 => ns = s, 6 => text = s, _ => {} }
-                at = end;
-            }
-            _ => return None,
-        }
-    }
-    Some((ns, src, text))
+pub(crate) fn frame(source: &str, dest: &str, ns: &str, payload: &str) -> Vec<u8> { frame_with(source, dest, ns, payload.as_bytes(), false) }
+
+/// A CastMessage read: its namespace, source, and text or binary payload.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Msg {
+    pub ns: String,
+    pub src: String,
+    pub text: String,
+    pub bin: Vec<u8>,
 }
 
-fn read_message(r: &mut impl Read) -> std::io::Result<(String, String, String)> {
+pub(crate) fn unframe(m: &[u8]) -> Option<Msg> {
+    let mut out = Msg::default();
+    for (n, v) in auth::fields(m)? {
+        let Pb::Bytes(b) = v else { continue };
+        let s = || String::from_utf8_lossy(b).into_owned();
+        match n { 2 => out.src = s(), 4 => out.ns = s(), 6 => out.text = s(), 7 => out.bin = b.to_vec(), _ => {} }
+    }
+    Some(out)
+}
+
+fn read_message(r: &mut impl Read) -> std::io::Result<Msg> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
     let n = u32::from_be_bytes(len) as usize;
@@ -250,10 +241,41 @@ pub(crate) struct State {
     pub error: Option<String>,
 }
 
-/// One cast on a Cast receiver, over `stream` (TLS to the TV; a plain
-/// stream in tests): launch the Default Media Receiver, load the URL, then
-/// take orders until Stop, answering the receiver's pings.
-pub(crate) fn cast_session(mut stream: impl Read + Write, url: &str, mime: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
+/// A connection whose far end proved what it is (device_auth): the only kind
+/// a film's link is sent over.
+pub(crate) struct Proven<S>(S);
+
+fn waiting(e: &std::io::Error) -> bool { matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) }
+
+fn unix_now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
+
+/// Cast device authentication, first on the connection: a fresh nonce, and
+/// the answer checked against `roots` and `tls_cert`, the certificate the TLS
+/// connection under `stream` was made with (movies_cast_auth.rs).
+pub(crate) fn device_auth<S: Read + Write>(mut stream: S, tls_cert: &[u8], roots: &[&[u8]]) -> Result<Proven<S>, String> {
+    let nonce = commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?;
+    stream.write_all(&frame_with("sender-0", "receiver-0", auth::NS_DEVICEAUTH, &auth::challenge(&nonce), true)).and_then(|_| stream.flush()).map_err(|e| e.to_string())?;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match read_message(&mut stream) {
+            Ok(m) if m.ns == auth::NS_DEVICEAUTH => {
+                return match auth::check(&m.bin, &nonce, tls_cert, roots, unix_now()) {
+                    Ok(()) => Ok(Proven(stream)),
+                    Err(why) => Err(format!("the TV could not prove it is a Chromecast: {why}")),
+                };
+            }
+            Ok(_) => {}
+            Err(e) if waiting(&e) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if Instant::now() > until { return Err("the TV could not prove it is a Chromecast: it never answered".into()); }
+    }
+}
+
+/// One cast on a Chromecast that proved itself: launch the Default Media
+/// Receiver, load the URL, then take orders until Stop, answering its pings.
+pub(crate) fn cast_play(stream: Proven<impl Read + Write>, url: &str, mime: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
+    let Proven(mut stream) = stream;
     let io = |e: std::io::Error| e.to_string();
     let send = |s: &mut dyn Write, dest: &str, ns: &str, v: Value| s.write_all(&frame("sender-0", dest, ns, &v.to_string())).and_then(|_| s.flush());
     send(&mut stream, "receiver-0", NS_CONNECTION, json!({ "type": "CONNECT" })).map_err(io)?;
@@ -282,9 +304,9 @@ pub(crate) fn cast_session(mut stream: impl Read + Write, url: &str, mime: &str,
         } else if matches!(orders.try_recv(), Ok(Order::Stop)) {
             return Ok(());
         }
-        let (ns, src, text) = match read_message(&mut stream) {
+        let Msg { ns, src, text, .. } = match read_message(&mut stream) {
             Ok(m) => m,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            Err(e) if waiting(&e) => {
                 if idle.elapsed() > Duration::from_secs(5) {
                     send(&mut stream, "receiver-0", NS_HEARTBEAT, json!({ "type": "PING" })).map_err(io)?;
                     idle = Instant::now();
@@ -327,8 +349,9 @@ pub(crate) fn cast_session(mut stream: impl Read + Write, url: &str, mime: &str,
     }
 }
 
-// a receiver's certificate is its own device's, not a web one: taken as
-// it is (the link is the home network), its handshake signatures checked
+// the TLS certificate is the receiver's own, made on the device, not a web
+// one: taken here with its handshake signatures checked, and proved by
+// device authentication, which signs it
 #[derive(Debug)]
 struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
 impl rustls::client::danger::ServerCertVerifier for AnyCert {
@@ -345,46 +368,55 @@ impl rustls::client::danger::ServerCertVerifier for AnyCert {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { self.0.signature_verification_algorithms.supported_schemes() }
 }
 
-fn tls_to(addr: SocketAddr) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, String> {
+fn tls_to(addr: SocketAddr) -> Result<(rustls::StreamOwned<rustls::ClientConnection, TcpStream>, Vec<u8>), String> {
     // ring is the build's provider; a TV offers no post-quantum exchange anyway
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions().map_err(|e| e.to_string())?
         .dangerous().with_custom_certificate_verifier(Arc::new(AnyCert(provider))).with_no_client_auth();
     let name = rustls::pki_types::ServerName::IpAddress(addr.ip().into());
-    let conn = rustls::ClientConnection::new(Arc::new(cfg), name).map_err(|e| e.to_string())?;
-    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
+    let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).map_err(|e| e.to_string())?;
+    let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
     tcp.set_read_timeout(Some(Duration::from_millis(500))).map_err(|e| e.to_string())?;
-    Ok(rustls::StreamOwned::new(conn, tcp))
+    let until = Instant::now() + Duration::from_secs(6);
+    while conn.is_handshaking() {
+        match conn.complete_io(&mut tcp) {
+            Ok(_) => {}
+            Err(e) if waiting(&e) && Instant::now() < until => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let cert = conn.peer_certificates().and_then(|c| c.first()).map(|c| c.to_vec()).ok_or("the TV showed no certificate")?;
+    Ok((rustls::StreamOwned::new(conn, tcp), cert))
 }
 
-// ---- AirPlay: its HTTP
+// ---- AirPlay: its HTTP, over the connection the TV proved itself on
 
-fn airplay(addr: SocketAddr, session: &str, path: &str, body: &str) -> Result<(), String> {
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| e.to_string())?;
-    s.set_read_timeout(Some(Duration::from_secs(4))).map_err(|e| e.to_string())?;
-    let req = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nUser-Agent: MediaControl/1.0\r\nX-Apple-Session-ID: {session}\r\nContent-Type: text/parameters\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-    let mut head = [0u8; 12];
-    s.read_exact(&mut head).map_err(|e| e.to_string())?;
-    match &head[9..12] {
-        b"200" | b"204" => Ok(()),
-        code => Err(format!("the TV said {}", String::from_utf8_lossy(code))),
+fn airplay(tv: &mut airplay::Proven, session: &str, path: &str, body: &str) -> Result<(), String> {
+    match tv.0.post(path, &[("X-Apple-Session-ID", session), ("Content-Type", "text/parameters")], body.as_bytes())?.0 {
+        200 | 204 => Ok(()),
+        code => Err(format!("the TV said {code}")),
     }
 }
 
-pub(crate) fn airplay_session(addr: SocketAddr, url: &str, from: f64, total_secs: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
-    let session = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+/// Start the film on a TV that proved its key: `/play` with the URL and where
+/// to start. A TV that takes the proof but plays only over AirPlay 2 refuses.
+pub(crate) fn airplay_play(tv: &mut airplay::Proven, session: &str, url: &str, from: f64, total_secs: f64) -> Result<(), String> {
     let start = if total_secs > 0.0 { (from / total_secs).clamp(0.0, 1.0) } else { 0.0 };
-    airplay(addr, &session, "/play", &format!("Content-Location: {url}\nStart-Position: {start:.6}\n"))?;
+    airplay(tv, session, "/play", &format!("Content-Location: {url}\nStart-Position: {start:.6}\n"))
+        .map_err(|e| format!("{e}: this TV may play only over AirPlay 2, which casting does not speak yet"))
+}
+
+/// The orders for a film playing on an AirPlay TV, until Stop.
+pub(crate) fn airplay_session(mut tv: airplay::Proven, session: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String> {
     state.lock().unwrap_or_else(|e| e.into_inner()).playing = true;
     let mut began = (Instant::now(), from);
     loop {
         match orders.recv_timeout(Duration::from_millis(500)) {
-            Ok(Order::Play) => { airplay(addr, &session, "/rate?value=1.000000", "")?; began = (Instant::now(), state.lock().unwrap_or_else(|e| e.into_inner()).at); state.lock().unwrap_or_else(|e| e.into_inner()).playing = true; }
-            Ok(Order::Pause) => { airplay(addr, &session, "/rate?value=0.000000", "")?; state.lock().unwrap_or_else(|e| e.into_inner()).playing = false; }
-            Ok(Order::Seek(s)) => { airplay(addr, &session, &format!("/scrub?position={s:.3}"), "")?; began = (Instant::now(), s); state.lock().unwrap_or_else(|e| e.into_inner()).at = s; }
-            Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => { let _ = airplay(addr, &session, "/stop", ""); return Ok(()); }
+            Ok(Order::Play) => { airplay(&mut tv, session, "/rate?value=1.000000", "")?; began = (Instant::now(), state.lock().unwrap_or_else(|e| e.into_inner()).at); state.lock().unwrap_or_else(|e| e.into_inner()).playing = true; }
+            Ok(Order::Pause) => { airplay(&mut tv, session, "/rate?value=0.000000", "")?; state.lock().unwrap_or_else(|e| e.into_inner()).playing = false; }
+            Ok(Order::Seek(s)) => { airplay(&mut tv, session, &format!("/scrub?position={s:.3}"), "")?; began = (Instant::now(), s); state.lock().unwrap_or_else(|e| e.into_inner()).at = s; }
+            Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => { let _ = airplay(&mut tv, session, "/stop", ""); return Ok(()); }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         // AirPlay answers no status here: the time is kept from the orders
@@ -392,10 +424,6 @@ pub(crate) fn airplay_session(addr: SocketAddr, url: &str, from: f64, total_secs
         if st.playing { st.at = began.1 + began.0.elapsed().as_secs_f64(); }
     }
 }
-
-/// Receivers prove what they are before they get a link: not built yet, so
-/// every cast is refused (the protocol code below is kept and tested).
-const VERIFIED_RECEIVERS: bool = false;
 
 // ---- the device's one cast at a time
 
@@ -416,10 +444,30 @@ fn found() -> &'static Mutex<Vec<Receiver>> {
     F.get_or_init(Default::default)
 }
 
+// an AirPlay TV showing a PIN: the connection its pairing goes on, for two minutes
+fn pairing() -> &'static Mutex<Option<(String, airplay::Http, Instant)>> {
+    static P: OnceLock<Mutex<Option<(String, airplay::Http, Instant)>>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
 /// Stop any cast (the app locked, or the person stopped it).
 pub(crate) fn stop() {
     if let Some(c) = casting().lock().unwrap_or_else(|e| e.into_inner()).take() { let _ = c.orders.send(Order::Stop); }
 }
+
+/// The app locked: no cast, and no pairing left half done.
+pub(crate) fn locked() {
+    stop();
+    pairing().lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+// a receiver that proved what it is, ready for the film's link
+enum Ready {
+    Cast(Box<Proven<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>>),
+    AirPlay(airplay::Proven),
+}
+
+const TVS: &str = "tvs.sealed";
 
 // this device's address on the receiver's network: the one a connection to it leaves from
 fn lan_address(to: SocketAddr) -> Result<IpAddr, String> {
@@ -437,8 +485,51 @@ pub(crate) fn casts_direct(container: &str, mime: Option<&str>) -> bool {
 }
 
 impl crate::device::Device {
-    /// The window's cast requests: `castFind`, `castStart`, `castControl`,
-    /// `castStop`, `castState`.
+    // the AirPlay TVs paired here, by their own id, sealed to this device's key
+    fn paired_tvs(&self) -> Result<std::collections::BTreeMap<String, airplay::Paired>, String> {
+        let key = self.with_client(|c| Ok(c.device_key()))?;
+        match std::fs::read(self.dir.join("movies").join(TVS)) {
+            Ok(b) => serde_json::from_slice(&key.unseal(&b).map_err(|e| e.to_string())?).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn keep_tvs(&self, tvs: &std::collections::BTreeMap<String, airplay::Paired>) -> Result<(), String> {
+        let key = self.with_client(|c| Ok(c.device_key()))?;
+        let sealed = commonty_storage::keys::seal_to(&key.seal_public(), &serde_json::to_vec(tvs).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let dir = self.dir.join("movies");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&dir, TVS, &sealed, None).map_err(|e| e.to_string())
+    }
+
+    // an AirPlay TV's proof: paired already (or now, with the PIN it shows), then pair-verify
+    fn airplay_proven(&self, receiver: &Receiver, pin: Option<&str>) -> Result<Option<airplay::Proven>, String> {
+        let mut tvs = self.paired_tvs()?;
+        let paired = match (tvs.get(&receiver.tv), pin) {
+            (Some(p), _) => p.clone(),
+            (None, None) => {
+                let h = airplay::pin_start(receiver.addr)?;
+                *pairing().lock().unwrap_or_else(|e| e.into_inner()) = Some((receiver.id(), h, Instant::now()));
+                return Ok(None);
+            }
+            (None, Some(pin)) => {
+                let held = pairing().lock().unwrap_or_else(|e| e.into_inner()).take();
+                let Some((_, mut h, _)) = held.filter(|(id, _, at)| *id == receiver.id() && at.elapsed() < Duration::from_secs(120)) else {
+                    return Err("that PIN has run out; choose the TV again for a new one".into());
+                };
+                let p = airplay::pair_setup(&mut h, pin)?;
+                tvs.insert(receiver.tv.clone(), p.clone());
+                self.keep_tvs(&tvs)?;
+                p
+            }
+        };
+        airplay::pair_verify(airplay::Http::connect(receiver.addr)?, &paired).map(Some)
+    }
+
+    /// The window's cast requests: `castFind`, `castStart` (an AirPlay TV not
+    /// paired yet answers `pin`, then takes `pin`; one whose key changed
+    /// answers `changed`), `castForget`, `castControl`, `castStop`, `castState`.
     pub(crate) fn movies_cast(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.movies_unlocked()?;
         match action["do"].as_str().unwrap_or_default() {
@@ -448,10 +539,6 @@ impl crate::device::Device {
                 Ok(json!({ "receivers": list.iter().map(|r| json!({ "id": r.id(), "name": r.name, "kind": if r.kind == Kind::Cast { "cast" } else { "airplay" } })).collect::<Vec<_>>() }))
             }
             "castStart" => {
-                // no receiver is handed a film's link until it has proved what it
-                // is: Cast device authentication, AirPlay pair-verify (movies.md,
-                // Casting, handoff). Until then nothing is cast.
-                if !VERIFIED_RECEIVERS { return Err("casting is off until a TV can prove what it is".into()); }
                 let id = action["receiver"].as_str().ok_or("say which TV")?;
                 let receiver = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id).cloned().ok_or("that TV is not here now")?;
                 let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
@@ -461,6 +548,19 @@ impl crate::device::Device {
                     return Err("this film needs converting, which casting does not do yet; play it here".into());
                 }
                 stop();
+                // the TV proves what it is before anything of the film is served or sent
+                let mut ready = match receiver.kind {
+                    Kind::Cast => {
+                        let (s, cert) = tls_to(receiver.addr)?;
+                        Ready::Cast(Box::new(device_auth(s, &cert, auth::CAST_ROOTS)?))
+                    }
+                    Kind::AirPlay => match self.airplay_proven(&receiver, action["pin"].as_str().filter(|p| p.len() == 4 && p.bytes().all(|b| b.is_ascii_digit()))) {
+                        Ok(Some(tv)) => Ready::AirPlay(tv),
+                        Ok(None) => return Ok(json!({ "pin": true })),
+                        Err(e) if e == airplay::KEY_CHANGED => return Ok(json!({ "changed": true })),
+                        Err(e) => return Err(e),
+                    },
+                };
                 // the film, decrypted here, served on this device's LAN address to the TV alone
                 let (h, v2) = (app.clone(), video.clone());
                 let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| tauri::Manager::state::<crate::device::Device>(&h).movie_range(&v2, at, len));
@@ -469,11 +569,16 @@ impl crate::device::Device {
                 let url = serving.url.clone();
                 let (tx, rx) = mpsc::channel();
                 let state = Arc::new(Mutex::new(State { at: from, ..Default::default() }));
-                let (st, r, m) = (state.clone(), receiver.clone(), mime.unwrap_or_default());
+                let (st, m) = (state.clone(), mime.unwrap_or_default());
+                let mut session = String::new();
+                if let Ready::AirPlay(tv) = &mut ready {
+                    session = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+                    airplay_play(tv, &session, &url, from, secs)?;
+                }
                 std::thread::spawn(move || {
-                    let res = match r.kind {
-                        Kind::Cast => tls_to(r.addr).and_then(|s| cast_session(s, &url, m.split(';').next().unwrap_or("video/mp4"), from, rx, st.clone())),
-                        Kind::AirPlay => airplay_session(r.addr, &url, from, secs, rx, st.clone()),
+                    let res = match ready {
+                        Ready::Cast(s) => cast_play(*s, &url, m.split(';').next().unwrap_or("video/mp4"), from, rx, st.clone()),
+                        Ready::AirPlay(tv) => airplay_session(tv, &session, from, rx, st.clone()),
                     };
                     if let Err(e) = res { st.lock().unwrap_or_else(|e| e.into_inner()).error.get_or_insert(e); }
                 });
@@ -492,6 +597,14 @@ impl crate::device::Device {
                 Ok(json!({ "ok": true }))
             }
             "castStop" => { stop(); Ok(json!({ "ok": true })) }
+            "castForget" => {
+                // the person's choice, after a TV's key changed: pair it again from scratch
+                let id = action["receiver"].as_str().ok_or("say which TV")?;
+                let receiver = found().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.id() == id).cloned().ok_or("that TV is not here now")?;
+                let mut tvs = self.paired_tvs()?;
+                if tvs.remove(&receiver.tv).is_some() { self.keep_tvs(&tvs)?; }
+                Ok(json!({ "ok": true }))
+            }
             "castState" => {
                 let c = casting().lock().unwrap_or_else(|e| e.into_inner());
                 Ok(match c.as_ref() {
@@ -549,8 +662,8 @@ mod tests {
         all.extend(records(&answer(AIRPLAY, "Bedroom", "bed.local", 7000, [192, 168, 1, 41], None)));
         let r = receivers(&all);
         assert_eq!(r, vec![
-            Receiver { name: "Living Room TV".into(), kind: Kind::Cast, addr: "192.168.1.40:8009".parse().unwrap() },
-            Receiver { name: "Bedroom".into(), kind: Kind::AirPlay, addr: "192.168.1.41:7000".parse().unwrap() },
+            Receiver { name: "Living Room TV".into(), kind: Kind::Cast, addr: "192.168.1.40:8009".parse().unwrap(), tv: "1".into() },
+            Receiver { name: "Bedroom".into(), kind: Kind::AirPlay, addr: "192.168.1.41:7000".parse().unwrap(), tv: "1".into() },
         ]);
         // damaged packets give nothing, never a panic
         let good = answer(CAST, "x", "y.local", 1, [1, 2, 3, 4], None);
@@ -565,10 +678,12 @@ mod tests {
     fn cast_messages_round_trip() {
         let f = frame("sender-0", "receiver-0", NS_RECEIVER, "{\"type\":\"LAUNCH\"}");
         assert_eq!(u32::from_be_bytes(f[..4].try_into().unwrap()) as usize, f.len() - 4);
-        assert_eq!(unframe(&f[4..]), Some((NS_RECEIVER.into(), "sender-0".into(), "{\"type\":\"LAUNCH\"}".into())));
+        assert_eq!(unframe(&f[4..]), Some(Msg { ns: NS_RECEIVER.into(), src: "sender-0".into(), text: "{\"type\":\"LAUNCH\"}".into(), bin: vec![] }));
         let long = "x".repeat(300);
-        assert_eq!(unframe(&frame("a", "b", "c", &long)[4..]).unwrap().2, long);
+        assert_eq!(unframe(&frame("a", "b", "c", &long)[4..]).unwrap().text, long);
         assert_eq!(unframe(&[0x32, 0x05, b'a']), None);
+        let b = frame_with("a", "b", auth::NS_DEVICEAUTH, &[0, 255, 7], true);
+        assert_eq!(unframe(&b[4..]).unwrap().bin, [0, 255, 7]);
     }
 
     #[test]
@@ -581,81 +696,216 @@ mod tests {
         assert!(!casts_direct("mp4", None));
     }
 
-    // a fake Cast receiver over a plain socket: it answers the launch, takes
-    // the load, pings, and reports status; the session answers every ping,
-    // loads the URL, and sends pause, seek and stop
-    #[test]
-    fn a_cast_launches_loads_and_takes_orders() {
+    const URL: &str = "http://192.168.1.2:5000/tok";
+
+    // a fake Chromecast over a plain socket: it answers device authentication
+    // with `answer(nonce)`, then the launch, the load, pings and status; it
+    // keeps every message it got (namespace, type, and "+url" if it carried the URL)
+    fn fake_cast(answer: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) -> (SocketAddr, std::thread::JoinHandle<Vec<String>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
         let tv = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
             let mut seen = Vec::new();
+            let mut answer = Some(answer);
             let send = |s: &mut TcpStream, ns: &str, v: Value| s.write_all(&frame("receiver-0", "sender-0", ns, &v.to_string())).unwrap();
-            while let Ok((ns, _, text)) = read_message(&mut s) {
-                let v: Value = serde_json::from_str(&text).unwrap();
-                let t = v["type"].as_str().unwrap().to_string();
-                seen.push(format!("{ns} {t}"));
+            while let Ok(m) = read_message(&mut s) {
+                let url = if m.text.contains(URL) || String::from_utf8_lossy(&m.bin).contains(URL) { " +url" } else { "" };
+                if m.ns == auth::NS_DEVICEAUTH {
+                    seen.push(format!("{} CHALLENGE{url}", m.ns));
+                    let challenge = auth::fields(&m.bin).unwrap().into_iter().find_map(|(n, v)| match v { auth::Pb::Bytes(b) if n == 1 => Some(b.to_vec()), _ => None }).unwrap();
+                    let nonce = auth::fields(&challenge).unwrap().into_iter().find_map(|(n, v)| match v { auth::Pb::Bytes(b) if n == 2 => Some(b.to_vec()), _ => None }).unwrap();
+                    if let Some(a) = answer.take() { s.write_all(&frame_with("receiver-0", "sender-0", auth::NS_DEVICEAUTH, &a(&nonce), true)).unwrap(); }
+                    continue;
+                }
+                let v: Value = serde_json::from_str(&m.text).unwrap_or(Value::Null);
+                let t = v["type"].as_str().unwrap_or_default().to_string();
+                seen.push(format!("{} {t}{url}", m.ns));
                 match t.as_str() {
                     "LAUNCH" => {
                         send(&mut s, NS_HEARTBEAT, json!({ "type": "PING" }));
                         send(&mut s, NS_RECEIVER, json!({ "type": "RECEIVER_STATUS", "status": { "applications": [{ "appId": DEFAULT_RECEIVER, "transportId": "web-7" }] } }));
                     }
                     "LOAD" => {
-                        assert_eq!(v["media"]["contentId"], "http://192.168.1.2:5000/tok");
                         assert_eq!(v["currentTime"], 42.0);
                         send(&mut s, NS_MEDIA, json!({ "type": "MEDIA_STATUS", "status": [{ "mediaSessionId": 3, "currentTime": 42.5, "playerState": "PLAYING" }] }));
                     }
                     "SEEK" => assert_eq!((v["mediaSessionId"].as_i64(), v["currentTime"].as_f64()), (Some(3), Some(90.0))),
-                    "STOP" if ns == NS_RECEIVER => break,
+                    "STOP" if m.ns == NS_RECEIVER => break,
                     _ => {}
                 }
             }
             seen
         });
+        (addr, tv)
+    }
+
+    fn connect(addr: SocketAddr) -> TcpStream {
         let s = TcpStream::connect(addr).unwrap();
         s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        s
+    }
+
+    // a device's answer: its signature, certificate and chain, and the nonce it echoes
+    fn auth_reply(sig: &[u8], leaf: &[u8], chain: &[&[u8]], nonce: &[u8]) -> Vec<u8> {
+        let mut r = Vec::new();
+        field_bytes(&mut r, 1, sig);
+        field_bytes(&mut r, 2, leaf);
+        for c in chain { field_bytes(&mut r, 3, c); }
+        r.extend_from_slice(&[0x20, 0x01]);
+        field_bytes(&mut r, 5, nonce);
+        r.extend_from_slice(&[0x30, 0x01]);
+        let mut m = Vec::new();
+        field_bytes(&mut m, 2, &r);
+        m
+    }
+
+    // a test Cast PKI, made here so no key is kept: a root, an intermediate,
+    // a device certificate on an RSA key, and two TLS certificates for today
+    struct Pki {
+        root: Vec<u8>,
+        ica: Vec<u8>,
+        leaf: Vec<u8>,
+        tls: Vec<u8>,
+        other_tls: Vec<u8>,
+    }
+
+    fn rsa_key() -> &'static [u8] {
+        static K: OnceLock<Vec<u8>> = OnceLock::new();
+        K.get_or_init(|| {
+            use rsa::pkcs8::EncodePrivateKey;
+            <rsa::PrivateKey as rsa::Generate>::generate().to_pkcs8_der().unwrap().as_bytes().to_vec()
+        })
+    }
+
+    fn pki(leaf_from: (i32, u8, u8), leaf_to: (i32, u8, u8)) -> Pki {
+        use rcgen::{BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair, KeyUsagePurpose};
+        let params = |cn: &str, ca: bool, from: (i32, u8, u8), to: (i32, u8, u8)| {
+            let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+            p.distinguished_name = DistinguishedName::new();
+            p.distinguished_name.push(DnType::CommonName, cn);
+            if ca { p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained); }
+            p.key_usages = if ca { vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature] } else { vec![KeyUsagePurpose::DigitalSignature] };
+            p.not_before = rcgen::date_time_ymd(from.0, from.1, from.2);
+            p.not_after = rcgen::date_time_ymd(to.0, to.1, to.2);
+            p
+        };
+        let (root_p, root_k) = (params("Test Cast Root", true, (2020, 1, 1), (2060, 1, 1)), KeyPair::generate().unwrap());
+        let root = root_p.self_signed(&root_k).unwrap().der().to_vec();
+        let root_i = Issuer::new(root_p, root_k);
+        let (ica_p, ica_k) = (params("Test Cast ICA", true, (2020, 1, 1), (2060, 1, 1)), KeyPair::generate().unwrap());
+        let ica = ica_p.signed_by(&ica_k, &root_i).unwrap().der().to_vec();
+        let ica_i = Issuer::new(ica_p, ica_k);
+        let leaf_k = KeyPair::from_pkcs8_der_and_sign_algo(&rsa_key().into(), &rcgen::PKCS_RSA_SHA256).unwrap();
+        let leaf = params("Test Chromecast", false, leaf_from, leaf_to).signed_by(&leaf_k, &ica_i).unwrap().der().to_vec();
+        let today = |d: i64| {
+            let days = unix_now().div_euclid(86400) + d;
+            // civil from days (Howard Hinnant)
+            let z = days + 719468;
+            let era = z.div_euclid(146097);
+            let doe = z - era * 146097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let dd = (doy - (153 * mp + 2) / 5 + 1) as u8;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+            ((yoe + era * 400 + i64::from(m <= 2)) as i32, m, dd)
+        };
+        let tls = || params("tv", false, today(-1), today(1)).self_signed(&KeyPair::generate().unwrap()).unwrap().der().to_vec();
+        Pki { root, ica, leaf, tls: tls(), other_tls: tls() }
+    }
+
+    fn sign(msg: &[u8]) -> Vec<u8> {
+        let k = ring::signature::RsaKeyPair::from_pkcs8(rsa_key()).unwrap();
+        let mut sig = vec![0u8; k.public().modulus_len()];
+        k.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), msg, &mut sig).unwrap();
+        sig
+    }
+
+    // a Chromecast whose chain reaches the test root, answering honestly
+    #[test]
+    fn a_cast_launches_loads_and_takes_orders() {
+        let p = pki((2020, 1, 1), (2060, 1, 1));
+        let (leaf, ica, tls) = (p.leaf.clone(), p.ica.clone(), p.tls.clone());
+        let (addr, tv) = fake_cast(move |nonce| auth_reply(&sign(&[nonce, &tls].concat()), &leaf, &[&ica], nonce));
+        let proven = device_auth(connect(addr), &p.tls, &[&p.root]).unwrap();
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::default()));
         let st = state.clone();
-        let sender = std::thread::spawn(move || cast_session(s, "http://192.168.1.2:5000/tok", "video/mp4", 42.0, rx, st));
+        let sender = std::thread::spawn(move || cast_play(proven, URL, "video/mp4", 42.0, rx, st));
         let until = Instant::now() + Duration::from_secs(5);
         while !state.lock().unwrap().playing { assert!(Instant::now() < until, "never playing"); std::thread::sleep(Duration::from_millis(20)); }
         assert_eq!(state.lock().unwrap().at, 42.5);
         for o in [Order::Pause, Order::Seek(90.0), Order::Stop] { tx.send(o).unwrap(); }
         sender.join().unwrap().unwrap();
-        let seen = tv.join().unwrap();
-        assert_eq!(seen, [
+        assert_eq!(tv.join().unwrap(), [
+            format!("{} CHALLENGE", auth::NS_DEVICEAUTH),
             format!("{NS_CONNECTION} CONNECT"), format!("{NS_RECEIVER} LAUNCH"), format!("{NS_HEARTBEAT} PONG"),
-            format!("{NS_CONNECTION} CONNECT"), format!("{NS_MEDIA} LOAD"), format!("{NS_MEDIA} PAUSE"), format!("{NS_MEDIA} SEEK"),
+            format!("{NS_CONNECTION} CONNECT"), format!("{NS_MEDIA} LOAD +url"), format!("{NS_MEDIA} PAUSE"), format!("{NS_MEDIA} SEEK"),
             format!("{NS_MEDIA} STOP"), format!("{NS_RECEIVER} STOP"),
         ]);
     }
 
-    // a fake AirPlay receiver: /play with the URL and where to start, then
-    // /rate, /scrub and /stop, each with the session's id
+    // every way of failing the proof ends with the receiver told nothing but
+    // the challenge: no launch, no load, no URL
+    #[test]
+    fn only_a_proven_chromecast_gets_the_link() {
+        let p = pki((2020, 1, 1), (2060, 1, 1));
+        let expired = pki((2020, 1, 1), (2020, 1, 2));
+        let stranger = pki((2020, 1, 1), (2060, 1, 1));
+        type Answer = Box<dyn FnOnce(&[u8]) -> Vec<u8> + Send>;
+        fn boxed(f: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static) -> Answer { Box::new(f) }
+        let honest = |p: &Pki| -> Answer { let (l, i, t) = (p.leaf.clone(), p.ica.clone(), p.tls.clone()); boxed(move |n: &[u8]| auth_reply(&sign(&[n, &t].concat()), &l, &[&i], n)) };
+        let cases: Vec<(&str, Answer, Vec<&[u8]>, &str)> = vec![
+            ("Google's pins", honest(&p), auth::CAST_ROOTS.to_vec(), "its chain reaches no Cast root"),
+            // a root of the same name, not the pinned one
+            ("a chain to a look-alike of the pin", honest(&p), vec![&stranger.root], "its chain does not verify"),
+            ("a wrong nonce", { let (l, i, t) = (p.leaf.clone(), p.ica.clone(), p.tls.clone()); boxed(move |n: &[u8]| { let w = [n[0] ^ 1].iter().chain(&n[1..]).copied().collect::<Vec<_>>(); auth_reply(&sign(&[&w[..], &t].concat()), &l, &[&i], &w) }) }, vec![&p.root], "it did not answer our nonce"),
+            ("an expired leaf", { let (l, i, t) = (expired.leaf.clone(), expired.ica.clone(), p.tls.clone()); boxed(move |n: &[u8]| auth_reply(&sign(&[n, &t].concat()), &l, &[&i], n)) }, vec![&expired.root], "a certificate in its chain is out of date"),
+            ("a signature over another certificate", { let (l, i, o) = (p.leaf.clone(), p.ica.clone(), p.other_tls.clone()); boxed(move |n: &[u8]| auth_reply(&sign(&[n, &o].concat()), &l, &[&i], n)) }, vec![&p.root], "its signature is not over this connection"),
+            ("no intermediate", { let (l, t) = (p.leaf.clone(), p.tls.clone()); boxed(move |n: &[u8]| auth_reply(&sign(&[n, &t].concat()), &l, &[], n)) }, vec![&p.root], "its chain reaches no Cast root"),
+            ("an error", boxed(|_: &[u8]| { let mut m = Vec::new(); field_bytes(&mut m, 3, &[0x08, 0x00]); m }), vec![&p.root], "it answered with an error"),
+        ];
+        for (name, answer, pins, why) in cases {
+            let (addr, tv) = fake_cast(answer);
+            let err = device_auth(connect(addr), &p.tls, &pins).err().unwrap_or_else(|| panic!("{name}: accepted"));
+            assert_eq!(err, format!("the TV could not prove it is a Chromecast: {why}"), "{name}");
+            assert_eq!(tv.join().unwrap(), [format!("{} CHALLENGE", auth::NS_DEVICEAUTH)], "{name}");
+        }
+    }
+
+    // an AirPlay TV that proves the key paired here: /play with the URL and
+    // where to start, then /rate, /scrub and /stop, all on that connection
     #[test]
     fn airplay_plays_and_takes_orders() {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = l.local_addr().unwrap();
-        let tv = std::thread::spawn(move || {
-            let mut asked = Vec::new();
-            for _ in 0..4 {
-                let (mut s, _) = l.accept().unwrap();
-                let mut buf = vec![0u8; 4096];
-                let n = s.read(&mut buf).unwrap();
-                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                assert!(text.contains("X-Apple-Session-ID: "), "{text}");
-                asked.push(text.lines().next().unwrap().to_string() + if text.contains("Content-Location: http://lan/tok\nStart-Position: 0.250000") { " +url" } else { "" });
-                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
-            }
-            asked
-        });
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "1234".into(), id: b"tv".to_vec(), key: [9; 32], watch: "Content-Location: http://lan/tok\nStart-Position: 0.250000".into() }.serve(l, 1);
+        let paired = airplay::Paired { tv: b"tv".to_vec(), tv_key: tv_key([9; 32]), me: b"ME".to_vec(), seed: [1; 32] };
+        let mut proven = airplay::pair_verify(airplay::Http::connect(addr).unwrap(), &paired).unwrap();
+        airplay_play(&mut proven, "s1", "http://lan/tok", 25.0, 100.0).unwrap();
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(State::default()));
         for o in [Order::Pause, Order::Seek(30.0), Order::Stop] { tx.send(o).unwrap(); }
-        airplay_session(addr, "http://lan/tok", 25.0, 100.0, rx, state.clone()).unwrap();
-        assert_eq!(tv.join().unwrap(), ["POST /play HTTP/1.1 +url", "POST /rate?value=0.000000 HTTP/1.1", "POST /scrub?position=30.000 HTTP/1.1", "POST /stop HTTP/1.1"]);
+        airplay_session(proven, "s1", 25.0, rx, state.clone()).unwrap();
+        assert_eq!(tv.join().unwrap(), ["POST /pair-verify HTTP/1.1", "POST /pair-verify HTTP/1.1", "POST /play HTTP/1.1 +url",
+            "POST /rate?value=0.000000 HTTP/1.1", "POST /scrub?position=30.000 HTTP/1.1", "POST /stop HTTP/1.1"]);
         assert_eq!(state.lock().unwrap().at, 30.0);
+    }
+
+    fn tv_key(seed: [u8; 32]) -> [u8; 32] {
+        ring::signature::KeyPair::public_key(&ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed).unwrap()).as_ref().try_into().unwrap()
+    }
+
+    // a TV proving another long-term key than the one paired here (reset, or
+    // not the TV at all) is refused before anything of the film is sent
+    #[test]
+    fn an_airplay_tv_with_another_key_gets_no_link() {
+        let (l, addr) = airplay::tests::listener();
+        let tv = airplay::tests::FakeTv { pin: "1234".into(), id: b"tv".to_vec(), key: [8; 32], watch: "http://lan/tok".into() }.serve(l, 1);
+        let paired = airplay::Paired { tv: b"tv".to_vec(), tv_key: tv_key([9; 32]), me: b"ME".to_vec(), seed: [1; 32] };
+        assert_eq!(airplay::pair_verify(airplay::Http::connect(addr).unwrap(), &paired).err().as_deref(), Some(airplay::KEY_CHANGED));
+        let seen = tv.join().unwrap();
+        assert_eq!(seen, ["POST /pair-verify HTTP/1.1"]);
+        assert!(!seen.iter().any(|r| r.contains("/play") || r.contains("+url")));
     }
 }
