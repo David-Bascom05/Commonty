@@ -13,7 +13,10 @@
 #   - TESTSIGNING is not set (Secure Boot forbids it);
 #   - Windows Update is left out: its client checks Microsoft's own
 #     certificates, so it cannot be recorded, and the media is dated;
+#   - Visual Studio's extensions in stage 5, VSIXInstaller run per machine and
+#     (compat.ps1); no SSIS (its own installer never finished);
 #   - no Sysprep: the image keeps the box's activation.
+#   - GitHub's tests (stage 6) skip what is left out (tests.ps1).
 $IV = @{ IMAGE_FOLDER = $IF; TEMP_DIR = $TEMP; IMAGE_VERSION = (Get-Content "$P\image-version"); IMAGE_OS = 'win25';
     AGENT_TOOLSDIRECTORY = 'C:\hostedtoolcache\windows'; IMAGEDATA_FILE = 'C:\imagedata.json' }
 
@@ -51,10 +54,14 @@ switch ($stage) {
         Scripts $VARS @('Install-VisualStudio.ps1', 'Install-KubernetesTools.ps1') @(0, 3010)
     }
     4 {
-        Scripts $VARS @('Install-Wix.ps1', 'Install-VSExtensions.ps1', 'Install-AzureCli.ps1', 'Install-AzureDevOpsCli.ps1',
+        Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json'")
+        Scripts $VARS @('Install-Wix.ps1', 'Install-AzureCli.ps1', 'Install-AzureDevOpsCli.ps1',
             'Install-ChocolateyPackages.ps1', 'Install-JavaTools.ps1', 'Install-Kotlin.ps1', 'Install-OpenSSL.ps1')
     }
     5 {
+        # after Visual Studio, with compat.ps1's VSIXInstaller arguments
+        Inline @("& '$P\compat.ps1' '$HS\ImageHelpers' '$IF\toolset.json' '$SRC\scripts\build'")
+        Scripts $VARS @('Install-VSExtensions.ps1')
         Scripts $VARS @('Install-ActionsCache.ps1', 'Install-Ruby.ps1', 'Install-PyPy.ps1', 'Install-Toolset.ps1',
             'Configure-Toolset.ps1', 'Install-NodeJS.ps1', 'Install-AndroidSDK.ps1', 'Install-PowershellAzModules.ps1',
             'Install-Pipx.ps1', 'Install-Git.ps1', 'Install-GitHub-CLI.ps1', 'Install-PHP.ps1', 'Install-Rust.ps1',
@@ -70,6 +77,7 @@ switch ($stage) {
     }
     6 {
         Scripts $VARS @('Invoke-Cleanup.ps1')
+        Inline @("& '$P\tests.ps1' '$IF\tests' '$IF\toolset.json'")
         Invoke-AsInstaller 'RunAll-Tests.ps1' "& '$IF\tests\RunAll-Tests.ps1'" $VARS
         Inline @("if (-not (Test-Path $IF\tests\testResults.xml)) { throw '$IF\tests\testResults.xml not found' }")
         Inline @("pwsh -File '$IF\SoftwareReport\Generate-SoftwareReport.ps1'") @{ IMAGE_VERSION = $IV.IMAGE_VERSION; IMAGE_FOLDER = $IF }
@@ -78,20 +86,6 @@ switch ($stage) {
             'Post-Build-Validation.ps1')
     }
     7 {
-        # ours: nothing of the build may stay that runs as SYSTEM or an
-        # administrator from a disk a job could bring: the stage task, its
-        # script, the build key, the stage's copy, the install user and its
-        # profile; checked gone, or the image fails
-        Unregister-ScheduledTask -TaskName 'Commonty image stage' -Confirm:$false -ErrorAction SilentlyContinue
-        Remove-Item -Force 'C:\ProgramData\Commonty\ci\stage.ps1', 'C:\ProgramData\Commonty\ci\stage.key' -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force 'C:\ProgramData\Commonty\ci\stage' -ErrorAction SilentlyContinue
-        $sid = (Get-LocalUser installer -ErrorAction SilentlyContinue).SID
-        Remove-LocalUser installer -ErrorAction SilentlyContinue
-        if ($sid) { Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid.Value | Remove-CimInstance -ErrorAction SilentlyContinue }
-        $left = @()
-        if (Get-ScheduledTask -TaskName 'Commonty image stage' -ErrorAction SilentlyContinue) { $left += 'the stage task' }
-        foreach ($f in 'stage.ps1', 'stage.key', 'stage') { if (Test-Path "C:\ProgramData\Commonty\ci\$f") { $left += $f } }
-        if (Get-LocalUser installer -ErrorAction SilentlyContinue) { $left += 'the installer account' }
-        if ($left) { Say "left in the image: $($left -join ', ')"; Finish 92 }
+        Seal
     }
 }

@@ -137,7 +137,23 @@ Walls hit so far:
       (`ahci_commit_buf` on a command already reset, once Windows, slowed
       down by the nesting, reset the port), and once on the busy laptop
       too, so Windows is installed on and given NVMe disks instead.
-    - GitHub's tool set (`core/ci/images/windows-full`, being recorded):
+    - `windows-latest` and `windows-2025` (David's decision, 2026-12-10:
+      lean first): what Commonty's own Windows jobs use
+      (`core/ci/images/windows-lean`): Visual Studio 2022 Build Tools'
+      C++ workload, rustup (stable, MSVC, clippy, rustfmt, in `C:\rust`,
+      read-only to jobs: each job gets a `RUSTUP_HOME` of its own seeded
+      from it, small files copied and the rest hard-linked, and its own
+      `CARGO_HOME`), Node LTS, Python 3 and 7-Zip, with the
+      base's Git, Git Bash and PowerShell 7; the newest of each when
+      recorded, pinned by the lock. Recorded and replayed as below, two
+      stages (install; after a restart, every tool checked and a crate
+      built with MSVC, then sealed). The image's machine PATH and variables
+      go into `guest.json` (`path`, `env`, `homes`) at the seal, and the
+      executor gives them to every step; the seal fails if a directory on
+      that PATH, or a file in one, is writable by the job user or its
+      groups.
+    - GitHub's whole tool set (`core/ci/images/windows-full`), a later
+      option built on no box (the recipe and its fixes kept):
       runner-images' windows-2025 template on the box's own Windows, its
       network recorded and replayed as the full Ubuntu image's is
       (`replay.py`), one stage per restart of the template, each a qcow2
@@ -147,11 +163,21 @@ Walls hit so far:
       decision: Build Tools' and Community's components); the client's
       optional features instead of Server's; no Docker, Service Fabric,
       TESTSIGNING (Secure Boot), Windows Update (its client checks
-      Microsoft's own certificates, so it cannot be recorded) or Sysprep
+      Microsoft's own certificates, so it cannot be recorded), .NET 3.5
+      (Windows Update only), Visual Studio's SSIS extension (its own
+      installer never finished in the build VM; the other extensions go in
+      with VSIXInstaller's `/admin /shutdownprocesses`, waited for by itself:
+      GitHub's helper's `Start-Process -Wait` also waits for a process it
+      leaves running) or Sysprep
       (the image keeps the box's activation). A stage runs only from a
       disk whose manifest carries the build's own key's MAC, from a copy
-      only SYSTEM reaches (`windows/stage.ps1`); each stage takes its CA
-      away again, and the last removes the stage task, its key and the
+      only SYSTEM reaches (`windows/stage.ps1`). The stage's CA goes into
+      the machine's store and into the programs' own (Node's, Python's,
+      pip's and OpenSSL's by variable; each tool-cache JDK's `cacerts`;
+      MSYS2's, which pacman checks), and each stage takes it away again,
+      checked. Stage disks are 256 GiB, as GitHub's runners' are (C: grows
+      to fit over WinRE's partition, which Setup put after C:; WinRE is
+      turned off, as GitHub's cleanup deletes `C:\Recovery` anyway). The last stage removes the stage task, its key and the
       install user, checked inside and then from outside (`check.sh`).
   - macOS: members' Macs only. Apple's licence lets macOS run only on Apple
     hardware, and Linux on Apple chips (the XNU route) is ARM only.

@@ -6,7 +6,6 @@
 ^https?://login\.live\.com/
 ^https?://res\.cdn\.office\.net/
 ^https?://[^/]*\.update\.microsoft\.com/
-^https?://[^/]*\.windowsupdate\.com/
 ^https?://[^/]*\.do\.dsp\.mp\.microsoft\.com/
 ^https?://[^/]*\.delivery\.mp\.microsoft\.com/
 ^https?://[^/]*bigcatalog[^/]*\.microsoft\.com/
@@ -14,3 +13,6 @@
 ^https?://settings-win\.data\.microsoft\.com/
 ^https?://[^/]*\.msn\.com/
 ^https?://[^/]*\.bing\.com/
+^https?://definitionupdates\.microsoft\.com/
+^https?://[^/]*\.smartscreen-prod\.microsoft\.com/
+^https?://telemetry\.visualstudio\.microsoft\.com/

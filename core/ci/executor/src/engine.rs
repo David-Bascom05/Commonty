@@ -21,6 +21,15 @@ pub struct Tools {
     pub path: String,
     pub exporter: PathBuf,
     pub artifacts: PathBuf,
+    /// the image's own variables for the steps (its tools' homes), written
+    /// by the image's build (windows-full/run.ps1's Seal); none on Linux
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// variables naming a home of the job's own (`<root>/homes/<name>`),
+    /// seeded from the image's where one is given (guest::seed_home): the
+    /// image's own stays read-only to the job
+    #[serde(default)]
+    pub homes: BTreeMap<String, Option<PathBuf>>,
 }
 
 /// Engine plans are inspected before running. This rejects upstream's silent
@@ -248,6 +257,8 @@ fn base(
     };
     command
         .env_clear()
+        .envs(&tools.env)
+        .envs(tools.homes.keys().map(|name| (name, crate::guest::homes(workspace).join(name))))
         .envs(crate::guest::system_env())
         .env("PATH", &tools.path)
         .env("HOME", workspace.join(".ci-home"))
@@ -545,6 +556,10 @@ mod tests {
             path: "/bin".into(),
             exporter: "/bin/true".into(),
             artifacts: "/tmp".into(),
+            // the image's own variables reach the steps; the executor's own
+            // names win over them
+            env: BTreeMap::from([("RUSTUP_HOME".into(), "/rust".into()), ("PATH".into(), "/image".into())]),
+            homes: BTreeMap::from([("CARGO_HOME".into(), None)]),
         };
         let command = base(&tools, Path::new("/tmp"), &BTreeMap::new(), &input);
         let env: BTreeMap<_, _> = command
@@ -552,6 +567,9 @@ mod tests {
             .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
             .collect();
         assert_eq!(env["GITHUB_EVENT_PULL_REQUEST_TITLE"], "${{ secrets.X }}");
+        assert_eq!(env["RUSTUP_HOME"], "/rust");
+        assert_eq!(env["CARGO_HOME"], "/homes/CARGO_HOME");
+        assert_eq!(env["PATH"], "/bin");
     }
 
     #[test]

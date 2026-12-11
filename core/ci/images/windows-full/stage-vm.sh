@@ -17,7 +17,8 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'kill $replay $swtpm ${tailer:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
-"$QEMU_DIR/qemu-img" create -q -f qcow2 -F qcow2 -b "$BASE" "$WORK"
+# GitHub's runner disk, 256 GiB (the base installs to 128); run.ps1 grows C:
+"$QEMU_DIR/qemu-img" create -q -f qcow2 -F qcow2 -b "$BASE" "$WORK" 256G
 cp "$VARS" "$WORK_VARS"
 chmod u+w "$WORK_VARS"
 

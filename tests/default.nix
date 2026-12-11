@@ -658,7 +658,15 @@ in
   ci-windows-builder = (pkgs.callPackage ../core/ci/images/windows { }).build;
   # the search that keeps the box's product key out of its Windows image
   ci-windows-scan = (pkgs.callPackage ../core/ci/images/windows { }).scanTest;
-  # GitHub's Windows tool set: its recorder (core/ci/images/windows-full)
+  # the lean Windows image (core/ci/images/windows-lean): its recorder, and
+  # the box's builder (os/services/ci/images.nix, image `windows-lean`),
+  # there once the lock is
+  ci-windows-lean-record = (pkgs.callPackage ../core/ci/images/windows-lean { }).record;
+  ci-windows-lean-builder =
+    let lean = pkgs.callPackage ../core/ci/images/windows-lean { };
+    in if lean.build == null then pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out" else lean.build;
+  # GitHub's whole Windows tool set, a later option built on no box: its
+  # recorder (core/ci/images/windows-full)
   ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;

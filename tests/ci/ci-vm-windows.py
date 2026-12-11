@@ -10,7 +10,7 @@ workflow = """name: windows
 on: push
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: windows
     steps:
       - shell: powershell
         run: |
