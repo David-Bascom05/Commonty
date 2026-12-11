@@ -281,6 +281,8 @@ export const photos = {
         }
       }
       sizer.style.height = `${y}px`;
+      // where each month starts, for the walk
+      window.__photos.months = layout.filter((r) => r.kind === "head").map((r) => r.top);
       for (const r of rows.values()) r.remove();
       rows.clear();
       draw();
