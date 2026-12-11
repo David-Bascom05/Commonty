@@ -39,10 +39,9 @@ let
   owner = "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c";
 in {
   nodes.box = { config, ... }: {
-    imports = [ ../../os/services/ci ];
+    imports = [ ../../os/services/ci ./zfs-spool.nix ];
     virtualisation.memorySize = if memoryMiB > 2048 then memoryMiB + 2048 else 4096;
     virtualisation.cores = 2;
-    virtualisation.diskSize = 65536;
     virtualisation.qemu.options = [ "-cpu host" ];
     boot.kernelModules = [ "kvm-intel" "kvm-amd" ];
     environment.systemPackages = [ executor fixture pkgs.git pkgs.python3 pkgs.jq pkgs.curl ];

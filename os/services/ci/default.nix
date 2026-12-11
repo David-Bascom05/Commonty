@@ -11,6 +11,9 @@ let
     executable = lib.getExe cfg.package;
     user = "commonty-ci";
     installed_dir = cfg.images.installedDir;
+    # each attempt's disks on a dataset of its own, its quota the job's
+    # scratch (core/ci/executor/src/disks.rs): the spool must be on ZFS
+    zfs = lib.getExe' config.boot.zfs.package "zfs";
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";

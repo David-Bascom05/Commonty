@@ -33,8 +33,11 @@ box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
 # a job given 4 GiB (about 1.9 GiB for its disk) writing 3 GiB is stopped,
 # says why, and leaves nothing behind
 root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
+# its disks on a dataset of their own, the job's scratch its quota: the hard cap
+box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}\s4294967296$'", timeout=120)
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"unknown\"'", timeout=360)
 box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than its scratch allows'")
 box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
+box.fail("zfs list -H -o name -r tank/data | grep /ci-")
 box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
 box.fail("pgrep -f qemu-system-x86_64")

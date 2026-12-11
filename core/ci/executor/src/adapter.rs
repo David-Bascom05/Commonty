@@ -59,6 +59,9 @@ pub struct Config {
     /// made ready (`images.json`, see `Catalog`)
     #[serde(default)]
     pub installed_dir: Option<PathBuf>,
+    /// ZFS, for each attempt's dataset (disks.rs); none: no job runs
+    #[serde(default)]
+    pub zfs: Option<PathBuf>,
 }
 
 /// Where a ready image came from: built on this box from the release's
@@ -367,6 +370,14 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
             if owner.is_some() {
                 run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
             }
+            // the attempt's own dataset, its quota the job's scratch, made
+            // before and destroyed after as root (disks.rs)
+            run.arg(format!(
+                "--property=ExecStartPre=+{} attempt-disk-create {id} {}",
+                config.executable.display(),
+                a.requirements.scratch_bytes
+            ))
+            .arg(format!("--property=ExecStopPost=+{} attempt-disk-destroy {id}", config.executable.display()));
             let status = run
                 .args(["--quiet", "--collect", "--unit", &unit])
                 .arg(format!("--property=User={}", config.user))

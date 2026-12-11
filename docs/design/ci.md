@@ -191,11 +191,16 @@ Walls hit so far:
 - Its disk is a thin overlay on the shared, read-only image (David's
   decision, 2026-12-11): nothing is reserved for the image's virtual size,
   and the guest sees at least that size. The job's scratch caps what it
-  writes: the overlay's real size, checked while the VM runs. Over it, the VM
-  is stopped and the attempt ends with that reason (`host.rs`, `Watch`).
-  A box gives a job its scratch only while a quarter of the pool stays free,
-  counting what the jobs running beside it may still write (`admit`); one
-  job may write 64 GiB at most on any box (`os/services/ci/capability.nix`).
+  writes: each attempt's disks live on a ZFS dataset of its own whose quota
+  is the job's scratch, made as root before the attempt and destroyed after
+  (`disks.rs`, the unit's `ExecStartPre=+` and `ExecStopPost=+`), so the cap
+  holds however fast the job writes. A watch stops the VM once the overlay
+  passes its share, or cannot be measured, so the attempt ends saying why
+  (`host.rs`, `Watch`). A box admits a job only while a quarter of the pool
+  stays free, counting what the jobs running beside it may still write;
+  admission and its record are one step under one lock. One job may write
+  64 GiB at most on any box (`os/services/ci/capability.nix`); a box whose
+  spool is not on ZFS runs no job.
 - The job holds one token, good for that job alone and only while it runs.
 - A job reaches the network outward only: never the box's own services or
   another job.

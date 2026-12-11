@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::{fs::MetadataExt, net::UnixStream},
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -41,29 +41,34 @@ impl Drop for Machine {
     }
 }
 
-/// The bytes a file takes on disk (a thin overlay's real size)
-fn written(path: &Path) -> u64 {
-    fs::metadata(path).map_or(0, |m| m.blocks().saturating_mul(512))
-}
-
-/// A job's disk is a thin overlay on the shared image: what it writes, the
-/// overlay's real size, stays under its cap. Checked while the VM runs; over
-/// it, the VM is stopped and the attempt ends with that reason.
+/// A job's disk is a thin overlay on the shared image, on a dataset whose
+/// quota is the job's scratch (disks.rs): that is the hard cap. This watch
+/// stops the VM once the overlay's real size passes the disk's share of it,
+/// or its size cannot be read, so the attempt ends saying why.
 struct Watch {
     over: Arc<AtomicBool>,
+    unreadable: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Watch {
     fn start(disk: PathBuf, cap: u64, machine: &Machine) -> Self {
         let over = Arc::new(AtomicBool::new(false));
+        let unreadable = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
         let child = Arc::clone(&machine.0);
         let thread = {
-            let (over, done) = (Arc::clone(&over), Arc::clone(&done));
+            let (over, unreadable, done) = (Arc::clone(&over), Arc::clone(&unreadable), Arc::clone(&done));
             std::thread::spawn(move || {
                 while !done.load(Ordering::SeqCst) {
-                    if written(&disk) > cap {
+                    let stop = match crate::disks::written(&disk) {
+                        Ok(n) => n > cap,
+                        Err(_) => {
+                            unreadable.store(true, Ordering::SeqCst);
+                            true
+                        }
+                    };
+                    if stop {
                         over.store(true, Ordering::SeqCst);
                         if let Ok(mut child) = child.lock() {
                             let _ = child.kill();
@@ -74,10 +79,13 @@ impl Watch {
                 }
             })
         };
-        Self { over, done, thread: Some(thread) }
+        Self { over, unreadable, done, thread: Some(thread) }
     }
     /// The job's error, or why it was stopped instead
     fn reason<T>(&self, result: Result<T, String>, cap: u64) -> Result<T, String> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err("stopped: the job's disk could not be measured".into());
+        }
         if self.over.load(Ordering::SeqCst) {
             return Err(format!("stopped: the job wrote more than its scratch allows ({} MiB)", cap >> 20));
         }
@@ -93,38 +101,6 @@ impl Drop for Watch {
     }
 }
 
-/// What a job may write is promised only while a quarter of the pool stays
-/// free, counting what the jobs running beside it may still write
-pub fn admit(disks: &Path, id: &str, scratch: u64) -> Result<(), String> {
-    let total = fs2::total_space(disks).map_err(|e| e.to_string())?;
-    let available = fs2::available_space(disks).map_err(|e| e.to_string())?;
-    if !fits(total, available, promised(disks, id), scratch) {
-        return Err("the pool cannot give this job its scratch and keep a quarter free".into());
-    }
-    Ok(())
-}
-
-fn fits(total: u64, available: u64, promised: u64, scratch: u64) -> bool {
-    available.saturating_sub(promised) >= scratch.saturating_add(total / 4)
-}
-
-/// What the other attempts may still write: each one's directory holds its
-/// promise in `scratch`, less what it wrote already
-fn promised(disks: &Path, id: &str) -> u64 {
-    let mut promised = 0u64;
-    for entry in fs::read_dir(disks).into_iter().flatten().flatten() {
-        if entry.file_name().to_str() == Some(id) {
-            continue;
-        }
-        let dir = entry.path();
-        let Some(cap) = fs::read_to_string(dir.join("scratch")).ok().and_then(|s| s.trim().parse::<u64>().ok()) else {
-            continue;
-        };
-        let used: u64 = fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| written(&f.path())).sum();
-        promised = promised.saturating_add(cap.saturating_sub(used));
-    }
-    promised
-}
 struct Ephemeral {
     paths: Vec<PathBuf>,
 }
@@ -233,13 +209,13 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     let write_cap = (remaining / 2) / (1024 * 1024) * (1024 * 1024);
     let output_capacity = remaining / 4;
     fs::create_dir_all(runtime).map_err(|e| e.to_string())?;
-    let disks = config.spool.join("disks");
-    fs::create_dir_all(&disks).map_err(|e| e.to_string())?;
-    admit(&disks, id, input.requirements.scratch_bytes)?;
-    let attempt_data = disks.join(id);
-    fs::create_dir_all(&attempt_data).map_err(|e| e.to_string())?;
-    let promise = attempt_data.join("scratch");
-    atomic_write(&promise, input.requirements.scratch_bytes.to_string().as_bytes())?;
+    // the attempt's own dataset, admitted and made before it started
+    // (disks.rs, ExecStartPre)
+    let attempt_data = config.spool.join("disks").join(id);
+    let promised = fs::read_to_string(attempt_data.join("scratch")).ok().and_then(|s| s.trim().parse::<u64>().ok());
+    if promised != Some(input.requirements.scratch_bytes) {
+        return Err("the attempt has no disk space made for it".into());
+    }
     let disk = attempt_data.join("guest.qcow2");
     let source_disk = attempt_data.join("source.raw");
     let key = runtime.join("disk.key");
@@ -252,7 +228,6 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             socket.clone(),
             disk.clone(),
             source_disk.clone(),
-            promise.clone(),
         ],
     };
     let mut random = Zeroizing::new([0u8; 32]);
@@ -532,21 +507,46 @@ mod tests {
         assert_eq!(watch.reason(Ok(7), 64 << 20), Ok(7));
     }
 
-    // the pool keeps a quarter free, and what running jobs may still write
-    // is promised to them
+    // a disk that cannot be measured counts as over its cap
     #[test]
-    fn the_pool_keeps_a_quarter_free() {
-        let g = 1u64 << 30;
-        assert!(fits(100 * g, 60 * g, 0, 35 * g));
-        assert!(!fits(100 * g, 60 * g, 0, 36 * g));
-        assert!(!fits(100 * g, 60 * g, 10 * g, 30 * g));
+    fn an_unreadable_disk_stops_the_job() {
         let dir = tempfile::tempdir().unwrap();
-        fs::create_dir(dir.path().join("b")).unwrap();
-        fs::write(dir.path().join("b/scratch"), (8 << 20).to_string()).unwrap();
-        fs::write(dir.path().join("b/guest.qcow2"), vec![1u8; 2 << 20]).unwrap();
-        // another job's promise less what it wrote; its own never counts
-        let left = promised(dir.path(), "a");
-        assert!(((5 << 20)..=(6 << 20)).contains(&left), "{left}");
-        assert_eq!(promised(dir.path(), "b"), 0);
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(dir.path().join("gone.qcow2"), 64 << 20, &machine);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !machine.exited().unwrap() {
+            assert!(Instant::now() < deadline, "not stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let error = watch.reason(Ok(()), 64 << 20).unwrap_err();
+        assert!(error.contains("could not be measured"), "{error}");
+    }
+
+    // a writer going as fast as it can is stopped soon after its cap
+    #[test]
+    fn a_fast_writer_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("guest.qcow2");
+        fs::write(&disk, b"").unwrap();
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(disk.clone(), 8 << 20, &machine);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (disk, stop) = (disk.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut f = File::options().append(true).open(&disk).unwrap();
+                while !stop.load(Ordering::SeqCst) {
+                    f.write_all(&[1u8; 1 << 16]).unwrap();
+                }
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !machine.exited().unwrap() {
+            assert!(Instant::now() < deadline, "not stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        writer.join().unwrap();
+        assert!(watch.reason(Ok(()), 8 << 20).unwrap_err().contains("wrote more than"));
     }
 }
