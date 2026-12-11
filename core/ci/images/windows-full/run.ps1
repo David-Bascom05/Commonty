@@ -220,14 +220,32 @@ function Results([string[]]$paths) { $script:results += $paths }
 # an administrator from a disk a job could bring: the stage task, its
 # script, the build key, the stage's copy, the install user and its
 # profile; checked gone, or the image fails
-function Seal {
+function Seal([string[]]$Path = @(), [Collections.IDictionary]$Homes = @{}) {
     $guest = 'C:\ProgramData\Commonty\ci\guest.json'
     $g = [IO.File]::ReadAllText($guest) | ConvertFrom-Json
     $have = @($g.path -split ';')
-    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' |
+    $machine = @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') + $Path |
         ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') } |
         Where-Object { $_ -and ($have -notcontains $_) } | Select-Object -Unique
     $g.path = (@($have) + @($machine)) -join ';'
+    # no directory a step's PATH searches, nor a file in one, may be
+    # writable by the job user (runner) or a group it is in: a program
+    # planted there could run as SYSTEM, which runs programs from them too
+    $sids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-4', 'S-1-5-3', 'S-1-5-2', 'S-1-2-0', 'S-1-2-1',
+        (Get-LocalUser runner).SID.Value)
+    $write = 0x2 -bor 0x4 -bor 0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000
+    $writable = @()
+    foreach ($dir in ($g.path -split ';' | Where-Object { Test-Path -PathType Container $_ })) {
+        foreach ($item in @(Get-Item -Force $dir) + @(Get-ChildItem -Force -File $dir -ErrorAction SilentlyContinue)) {
+            $acl = Get-Acl -LiteralPath $item.FullName
+            foreach ($ace in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                if ($ace.AccessControlType -eq 'Allow' -and $sids -contains $ace.IdentityReference.Value -and
+                    ([int]$ace.FileSystemRights -band $write)) { $writable += "$($item.FullName) ($($ace.IdentityReference.Value))"; break }
+            }
+        }
+    }
+    if ($writable) { Say "writable by jobs on the steps' PATH: $(($writable | Select-Object -First 20) -join ', ')"; Finish 93 }
+    $g | Add-Member -Force -NotePropertyName homes -NotePropertyValue ([pscustomobject]$Homes)
     # the system's own names the executor passes itself, and the stage's
     $skip = @('Path', 'USERNAME', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT', 'OS', 'windir', 'DriverData',
         'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',

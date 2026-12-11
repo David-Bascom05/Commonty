@@ -10,10 +10,8 @@ switch ($stage) {
         # after a restart, as a job would find them: every tool answers, and
         # cargo builds and links with MSVC
         Inline @("& '$P\check.ps1'")
-        # the job user's: rustup and cargo write their homes (a toolchain the
-        # job asks for, the registry); the VM is the job's alone
-        icacls C:\rust /grant 'runner:(OI)(CI)M' /T /C /Q | Out-Null
-        if ($LASTEXITCODE) { Say 'C:\rust not given to runner'; Finish 1 }
-        Seal
+        # Rust for the steps: C:\rust\cargo\bin on their PATH, a RUSTUP_HOME of
+        # each job's own seeded from the image's, an empty CARGO_HOME
+        Seal -Path @('C:\rust\cargo\bin') -Homes ([ordered]@{ RUSTUP_HOME = 'C:\rust\rustup'; CARGO_HOME = $null })
     }
 }

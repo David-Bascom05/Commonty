@@ -4,8 +4,10 @@
 # PowerShell 7 come with the base (core/ci/images/windows).
 #   Visual Studio 2022 Build Tools, the C++ workload with its recommended
 #     components (MSVC, the Windows SDK; GitHub's windows-2025 has 2022)
-#   Rust: rustup in C:\rust (RUSTUP_HOME, CARGO_HOME), stable, MSVC host,
-#     clippy and rustfmt
+#   Rust: rustup in C:\rust, stable, MSVC host, clippy and rustfmt; C:\rust
+#     is read-only to jobs (not C:\'s inherited rights, which let Users
+#     create files); a job gets its own RUSTUP_HOME seeded from it and its
+#     own CARGO_HOME, and C:\rust\cargo\bin on its PATH (plan.ps1, Seal)
 #   Node.js, the newest LTS; Python 3, the newest release; 7-Zip
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -40,13 +42,13 @@ $vs = Get-File 'https://aka.ms/vs/17/release/vs_buildtools.exe' 'vs_buildtools.e
 Invoke-Installer $vs @('--quiet', '--wait', '--norestart', '--nocache',
     '--add', 'Microsoft.VisualStudio.Workload.VCTools', '--includeRecommended')
 
+New-Item -ItemType Directory -Force 'C:\rust' | Out-Null
+icacls C:\rust /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+if ($LASTEXITCODE) { throw 'C:\rust not made read-only' }
 $env:RUSTUP_HOME = 'C:\rust\rustup'; $env:CARGO_HOME = 'C:\rust\cargo'
 $rustup = Get-File 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' 'rustup-init.exe'
 Invoke-Installer $rustup @('-y', '--no-modify-path', '--profile', 'minimal', '--default-toolchain', 'stable',
     '--default-host', 'x86_64-pc-windows-msvc', '-c', 'clippy', '-c', 'rustfmt')
-[Environment]::SetEnvironmentVariable('RUSTUP_HOME', $env:RUSTUP_HOME, 'Machine')
-[Environment]::SetEnvironmentVariable('CARGO_HOME', $env:CARGO_HOME, 'Machine')
-Add-MachinePath 'C:\rust\cargo\bin'
 
 $lts = (Invoke-RestMethod -UseBasicParsing 'https://nodejs.org/dist/index.json') | Where-Object { $_.lts } | Select-Object -First 1
 $node = Get-File "https://nodejs.org/dist/$($lts.version)/node-$($lts.version)-x64.msi" 'node.msi'

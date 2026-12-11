@@ -61,6 +61,35 @@ pub fn system_env() -> Vec<(String, String)> {
     }
 }
 
+/// Where a job's own homes are (Tools::homes): beside its workspace
+pub fn homes(workspace: &Path) -> std::path::PathBuf {
+    workspace.parent().unwrap_or(workspace).join("homes")
+}
+
+/// A job's home seeded from the image's (a toolchain manager's, which
+/// updates in place): small files copied, the job's to rewrite; the rest
+/// hard-linked, read-only to the job as the image's files are, so that
+/// replacing one leaves the image's. Before any step runs; links in the
+/// image's tree are refused.
+pub fn seed_home(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let target = to.join(entry.file_name());
+        if kind.is_symlink() {
+            return Err(format!("{}: a link in the image's home", entry.path().display()));
+        } else if kind.is_dir() {
+            seed_home(&entry.path(), &target)?;
+        } else if entry.metadata().map_err(|e| e.to_string())?.len() < 1 << 20 {
+            fs::copy(entry.path(), &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        } else {
+            fs::hard_link(entry.path(), &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn stream_hash(mut reader: impl Read) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -220,8 +249,16 @@ pub fn execute(
     fs::create_dir(&workspace).map_err(|e| e.to_string())?;
     let artifacts = root.join("artifacts");
     fs::create_dir(&artifacts).map_err(|e| e.to_string())?;
+    let homes = homes(&workspace);
+    fs::create_dir(&homes).map_err(|e| e.to_string())?;
     // Windows: runner's, while they are still empty (runas.rs)
-    crate::runas::prepare(&[&workspace, &artifacts])?;
+    crate::runas::prepare(&[&workspace, &artifacts, &homes])?;
+    for (name, seed) in &tools.homes {
+        match seed {
+            Some(seed) => seed_home(seed, &homes.join(name))?,
+            None => fs::create_dir(homes.join(name)).map_err(|e| e.to_string())?,
+        }
+    }
     git(tools, &workspace, &["init", "--quiet"])?;
     git(
         tools,
@@ -512,5 +549,40 @@ pub mod windows {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_home_seeded_from_the_image_leaves_the_image_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("image");
+        fs::create_dir_all(image.join("toolchains/stable")).unwrap();
+        fs::write(image.join("settings.toml"), "default = \"stable\"").unwrap();
+        fs::write(image.join("toolchains/stable/big.dll"), vec![7u8; 2 << 20]).unwrap();
+        let home = dir.path().join("homes/RUSTUP_HOME");
+        fs::create_dir(dir.path().join("homes")).unwrap();
+        seed_home(&image, &home).unwrap();
+        // the small file is the job's own: rewriting it leaves the image's
+        fs::write(home.join("settings.toml"), "changed").unwrap();
+        assert_eq!(fs::read_to_string(image.join("settings.toml")).unwrap(), "default = \"stable\"");
+        // the large one is shared; replacing it (remove, write) leaves the image's
+        assert_eq!(fs::read(home.join("toolchains/stable/big.dll")).unwrap().len(), 2 << 20);
+        fs::remove_file(home.join("toolchains/stable/big.dll")).unwrap();
+        fs::write(home.join("toolchains/stable/big.dll"), "new").unwrap();
+        assert_eq!(fs::read(image.join("toolchains/stable/big.dll")).unwrap().len(), 2 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_image_home_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("image");
+        fs::create_dir(&image).unwrap();
+        std::os::unix::fs::symlink("/etc", image.join("out")).unwrap();
+        assert!(seed_home(&image, &dir.path().join("home")).is_err());
     }
 }

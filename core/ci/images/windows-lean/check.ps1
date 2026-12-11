@@ -1,6 +1,9 @@
 # The lean image's tools after a restart, as a job finds them (plan.ps1,
 # stage 2): each answers, and cargo builds and links a crate with MSVC
 $ErrorActionPreference = 'Stop'
+# Rust as a job has it: the image's toolchains, a cargo home of its own
+$env:Path += ';C:\rust\cargo\bin'; $env:RUSTUP_HOME = 'C:\rust\rustup'
+$env:CARGO_HOME = 'C:\Windows\Temp\commonty-check-cargo'
 function Check([string]$exe, [string[]]$arguments) {
     & $exe @arguments
     if ($LASTEXITCODE) { throw "$exe $arguments exited $LASTEXITCODE" }
@@ -17,4 +20,4 @@ Check 'cargo' @('new', '--vcs', 'none', 'commonty-check')
 Set-Location commonty-check
 Check 'cargo' @('build')
 Set-Location ..
-Remove-Item -Recurse -Force commonty-check
+Remove-Item -Recurse -Force commonty-check, $env:CARGO_HOME
