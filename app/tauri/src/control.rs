@@ -508,6 +508,45 @@ impl Device {
         })
     }
 
+    /// After unlocking: each box this device added before boxes got their
+    /// own copy of whose they are (`to_box`) gets one now. The record is
+    /// signed again as at joining (same device, same log position: Ed25519
+    /// signs alike), so its digest is the one the controller keeps; any
+    /// other is refused there. Returns the boxes sealed to
+    pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String> {
+        let added = self.added()?;
+        if added.is_empty() {
+            return Ok(vec![]);
+        }
+        let control = Control::from_fleet()?;
+        let account = self.account_key()?;
+        let fleet = commonty_accounts::users::hex32(&control.fleet)?;
+        let (me, _) = self.device_signer()?;
+        let mut sealed = Vec::new();
+        for a in &added {
+            let status: serde_json::Value = match self.owner_call(&control, a, "box-status", serde_json::to_string(&a.box_key).map_err(|e| e.to_string())?)
+                .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("box {}…: {e}", &a.box_key[..12]);
+                    continue;
+                }
+            };
+            let (Some(false), Some(count)) = (status["sealed_to_box"].as_bool(), status["names_count"].as_u64()) else { continue };
+            let box_key = commonty_accounts::users::hex32(&a.box_key)?;
+            let record = ownership::sign_record(&fleet, &box_key, &account, &Speak(me.as_ref()), count);
+            let to_box = self.to_box(&record, me.as_ref())?;
+            let body = serde_json::to_string(&commonty_control_worker::boxowner::Backfill { box_key: a.box_key.clone(), record, to_box })
+                .map_err(|e| e.to_string())?;
+            match self.owner_call(&control, a, "box-seal", body) {
+                Ok(_) => sealed.push(a.box_key.clone()),
+                Err(e) => eprintln!("box {}… not sealed to: {e}", &a.box_key[..12]),
+            }
+        }
+        Ok(sealed)
+    }
+
     /// The boxes this device added, each as the controller has it now
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;

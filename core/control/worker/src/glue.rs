@@ -1441,13 +1441,13 @@ impl DurableObject for Controller {
             let accounts = if matches!(
                 request.operation.as_str(),
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
-                    | "box-status" | "box-owner" | "job-send" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
+                    | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
                     | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
                     // an admin order is refused for it in words (503), not as a fault
-                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "job-send" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement") => None,
+                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement") => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -1735,7 +1735,7 @@ fn hint_target(request: &ClientRequest) -> Option<(String, &'static str)> {
     match request.operation.as_str() {
         "job-send" => body(&v).as_ref().and_then(key).map(|k| (k, "job-v2")),
         "job-public" => key(&v).map(|k| (k, "job-v2")),
-        "box-owner" => body(&v).as_ref().and_then(key).map(|k| (k, "owner-v2")),
+        "box-owner" | "box-seal" => body(&v).as_ref().and_then(key).map(|k| (k, "owner-v2")),
         "pin-claim" | "ticket-claim" => key(&v).map(|k| (k, "owner-v2")),
         _ => None,
     }

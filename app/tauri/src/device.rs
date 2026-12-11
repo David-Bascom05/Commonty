@@ -402,6 +402,12 @@ impl Device {
             Ok(_) => {}
             Err(e) => eprintln!("boxes from install sticks not added yet: {e}"),
         }
+        // boxes that joined before they got their own copy of whose they are
+        match self.seal_to_old_boxes() {
+            Ok(sealed) if !sealed.is_empty() => eprintln!("sealed their owner's copy to {} boxes", sealed.len()),
+            Ok(_) => {}
+            Err(e) => eprintln!("old boxes not sealed to yet: {e}"),
+        }
         if crate::org::ORGANISATIONS {
             if let Err(error) = self.shared_maintenance() { eprintln!("shared sync: {error}"); }
         }

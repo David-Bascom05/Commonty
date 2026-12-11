@@ -301,6 +301,26 @@ impl Registry {
         Ok(())
     }
 
+    /// The copy for a box that joined without one, from its owner's per-box
+    /// key: only for the record it joined under, and only once
+    pub fn seal_to_box(&mut self, seal: &crate::boxowner::Backfill, owner_key: &str) -> Result<(), String> {
+        let j = self.boxes.get_mut(&seal.box_key).filter(|j| j.owner_key == owner_key).ok_or("no such box of yours")?;
+        if seal.record.box_key != seal.box_key || record_digest(&seal.record)? != j.record_digest {
+            return Err("not the record this box joined under".into());
+        }
+        if seal.to_box.is_empty() || seal.to_box.len() > crate::boxowner::MOST {
+            return Err("the owner's copy for the box bounds".into());
+        }
+        match &j.to_box {
+            Some(t) if *t == seal.to_box => Ok(()),
+            Some(_) => Err("this box has its copy already".into()),
+            None => {
+                j.to_box = Some(seal.to_box.clone());
+                Ok(())
+            }
+        }
+    }
+
     /// The boxes `account` has, and those it added in the last day whatever
     /// became of them (what BOXES_PER_ACCOUNT counts)
     pub fn boxes_of(&self, account: &Key, now: u64, tag: &Tagger) -> usize {

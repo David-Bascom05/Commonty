@@ -266,9 +266,14 @@ Account creation is David's. Once, in a browser:
      under. The box takes the space only when the copy opens with its key,
      is about this box, matches that digest and both signatures are the
      device's (`feed::sealed_space`), and keeps it as `owner-space.json`
-     with the owner key it came under. Boxes that joined before the copy
-     still learn the space from their owner's private jobs, as before; a
-     box that left tells only the owner it was under. Test:
+     with the owner key it came under. A box that joined before the copy
+     gets one when the app that added it next unlocks
+     (`seal_to_old_boxes`): `box-status` gives the log position its record
+     names, the device signs that record again (Ed25519 signs alike, so the
+     digest is the controller's) and sends it with the copy as an owner
+     request, `box-seal`, taken only for that digest and only once. Until
+     then the space comes from private jobs, as before; a box that left
+     tells only the owner it was under. Test:
      `a_fresh_box_tells_its_first_owner_event_to_the_space_sealed_to_it_with_no_job`
      (agent) and `a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining`
      (controller, through `pair-claim` and `pair-status`).

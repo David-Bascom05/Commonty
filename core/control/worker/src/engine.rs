@@ -536,7 +536,25 @@ impl Engine {
                             "release": node.map_or(0, |n| n.release_counter),
                             "placed": engine.state.assignments.values()
                                 .filter(|a| a.desired && node.is_some_and(|n| n.id == a.box_id)).count(),
+                            // for a box joined before the copy sealed to it:
+                            // the log position its record names, so the
+                            // owner's device can sign that record again
+                            "names_count": joined.names_count,
+                            "sealed_to_box": joined.to_box.is_some(),
                         })).map_err(|e| e.to_string())?
+                    }
+                    // a box that joined before boxowner.rs gets its copy
+                    // from its owner's app: taken only for the record the
+                    // box joined under (its digest)
+                    "box-seal" => {
+                        use crate::admin::refuse;
+                        let (proof, body) = proven(&req.payload)?;
+                        let seal: crate::boxowner::Backfill = serde_json::from_str(&body)
+                            .map_err(|_| refuse(400, "bad-request", "the copy does not read"))?;
+                        engine.owner_check(&config.fleet, &seal.box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::ReadExisting, now, &tagger(signer))?;
+                        engine.fleet.seal_to_box(&seal, &req.subject).map_err(|e| refuse(409, "not-sealed", &e))?;
+                        "\"sealed\"".into()
                     }
                     // "is this runner owned by this author": a member's device
                     // or a fleet box asks; the answer is signed and computed
