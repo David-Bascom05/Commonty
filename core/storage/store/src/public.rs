@@ -624,8 +624,9 @@ impl Reader {
     }
 }
 
-// the disk cache back within its cap, the chunks used longest ago going first
-fn trim(dir: &Path, cap: u64) {
+/// A Disk cache's folder back within `cap` bytes, the chunks used longest
+/// ago going first (also when the person lowers the cap).
+pub fn trim(dir: &Path, cap: u64) {
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter_map(|e| { let m = e.metadata().ok()?; m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path())) })
         .collect();

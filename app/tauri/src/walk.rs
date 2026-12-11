@@ -139,7 +139,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -844,7 +844,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         return Ok(json!({}));
     }
-    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15 }))
+    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200 }))
 }
 
 // the longest a step's check waits to hold

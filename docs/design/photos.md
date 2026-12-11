@@ -207,8 +207,10 @@ way.
 - The device reads only the parts it draws: the PMTiles directories, then
   the tiles, each a range of 4 MiB chunks fetched from the boxes, checked
   against the signed record, and kept in a cache on the device sealed with
-  its own key (2 GiB on computers, 512 MiB on phones), so the places looked
-  at are not readable from its disk.
+  its own key, so the places looked at are not readable from its disk. The
+  tiles and glyphs share one cache within the device's recently viewed cap
+  (Settings, Keep recently viewed: 200 MB unless the person changes it),
+  least recently used first; nothing more of the map is kept.
 - `photo:` serves the tiles to the page (`app/tauri/src/map.rs`,
   `core/photos/store/src/pmtiles.rs`); MapLibre GL JS, vendored and pinned,
   draws them with a Protomaps style in the app's palette, with no sprite
@@ -225,8 +227,9 @@ way.
 - Map is its own place in Photos' list. Photos with places show as
   clusters, a green bubble with the count (the canvas); a tap zooms in or,
   once they no longer split, opens the photos there.
-- Quarterly, a device or box with room downloads the new planet and
-  stages it with no key; the Map page on the admin's computer offers it,
+- Quarterly, one of the admin's boxes with room (never a phone or laptop,
+  unless the admin names its devices as stagers) downloads the new planet
+  and stages it with no key; the Map page on the admin's computer offers it,
   checks it is Protomaps' build of that date by Protomaps' own list, reads
   every chunk back, checks it and signs it. Weekly, any computer
   checks the published file and puts back what a box lost (storage.md,

@@ -796,8 +796,10 @@ public data the service itself ships, today the map's planet file
   path, the admin's signature over content the admin's own device has read
   back (coordinator's decision, 2026-12-09):
   - Only a stager an admin named may stage: the admin signs a list of keys
-    (`public stagers`, its own namespace) with its account's devices and the
-    boxes it owns, for 90 days at most a year; boxes and devices both check
+    (`public stagers`, its own namespace) with the boxes it owns that have
+    room for the planet (100+ GB), for 90 days at most a year; its
+    account's devices are named only when it asks (`--devices`), since a
+    device keeps no large data (David, 2026-12-10); boxes and devices both check
     stagings against it. A newer list replaces an older, and each box keeps
     the highest version it took, never deleted, so a box that lost its list
     is not given an older one; a list past its time counts as none. (A
@@ -838,7 +840,11 @@ public data the service itself ships, today the map's planet file
     names.
 - Readers take the newest record any box holds. Chunks are read from the
   two data pieces, the parity piece only when one fails, and kept in a cache
-  on the device sealed with a key of its own and named by a keyed hash.
+  on the device sealed with a key of its own and named by a keyed hash. The
+  cache is the device's recently viewed cache: within the person's cap
+  (Settings, Keep recently viewed, 200 MB unless changed), the least
+  recently used chunks going first. A device never downloads or keeps the
+  whole file.
 
 ## Later
 

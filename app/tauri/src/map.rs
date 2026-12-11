@@ -19,12 +19,11 @@ pub const GLYPHS: &str = "glyphs.pack";
 /// Where the map's "© OpenStreetMap" goes (ODbL): the one address the Map
 /// page can open, and only by asking for this one
 pub const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
-// what each file's cache may hold on this device
-#[cfg(not(mobile))]
-const CACHE: u64 = 2 << 30;
-#[cfg(mobile)]
-const CACHE: u64 = 512 << 20;
-const GLYPH_CACHE: u64 = 64 << 20;
+// the one folder both files' chunks are kept in, so together they stay
+// within the device's recently viewed cap (Settings, cacheMb)
+const CACHE_DIR: &str = "cache";
+
+fn cap(device: &Device) -> u64 { device.settings().cache_mb.saturating_mul(1 << 20) }
 
 struct Src(Arc<Reader>);
 
@@ -58,7 +57,7 @@ fn boxes_of(c: &commonty_storage::client::Client) -> Vec<(String, Arc<dyn PieceS
 }
 
 // a public file, read from the boxes through a cache sealed to this device
-fn reader(device: &Device, file: &str, cap: u64) -> Result<Arc<Reader>, String> {
+fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
     let dir = device.dir.join("map");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let (boxes, key) = device.with_client(|c| {
@@ -94,14 +93,14 @@ fn reader(device: &Device, file: &str, cap: u64) -> Result<Arc<Reader>, String> 
         (Some(k), Err(_)) => k.1,
         (None, Err(e)) => return Err(format!("{file} is not on this fleet yet: {e}")),
     };
-    Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(file), cap, key }))))
+    Ok(Arc::new(Reader::new(record, &boxes, Some(Disk { dir: dir.join(CACHE_DIR), cap: cap(device), key }))))
 }
 
 fn tiles(device: &Device) -> Result<Arc<PmTiles<Src>>, String> {
     if let Some(t) = maps().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).and_then(|o| o.tiles.clone()) {
         return Ok(t);
     }
-    let t = Arc::new(PmTiles::open(Src(reader(device, FILE, CACHE)?))?);
+    let t = Arc::new(PmTiles::open(Src(reader(device, FILE)?))?);
     maps().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_default().tiles = Some(t.clone());
     Ok(t)
 }
@@ -110,7 +109,7 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
     if let Some(g) = maps().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).and_then(|o| o.glyphs.clone()) {
         return Ok(g);
     }
-    let r = reader(device, GLYPHS, GLYPH_CACHE)?;
+    let r = reader(device, GLYPHS)?;
     let g = Arc::new((r.clone(), Pack::open(&r)?));
     maps().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_default().glyphs = Some(g.clone());
     Ok(g)
@@ -119,6 +118,13 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
 /// Forgets the open map, as at a lock.
 pub(crate) fn forget(device: &Device) {
     maps().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+}
+
+/// The person changed how much is kept: the cache trimmed to it now, and
+/// the map opened again with it.
+pub(crate) fn recap(device: &Device) {
+    forget(device);
+    public::trim(&device.dir.join("map").join(CACHE_DIR), cap(device));
 }
 
 /// "<z>/<x>/<y>": that vector tile, empty where the map has none.

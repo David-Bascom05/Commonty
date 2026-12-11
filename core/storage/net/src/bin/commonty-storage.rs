@@ -85,8 +85,9 @@ fn fleet(args: &[String]) -> Result<(), String> {
 // only, over content the admin's own device has read back; nothing else
 // needs it.
 //   public put <file> --name <n> --version <v> --key <admin.pub>: plan, sign, upload
-//   public stagers --key <admin.pub> [--box <key>]...: who may stage, signed
-//       by the admin for 90 days: this account's devices and the admin's own boxes
+//   public stagers --key <admin.pub> --box <key>... [--devices]: who may
+//       stage, signed by the admin for 90 days: the admin's own boxes with
+//       room; this account's devices only with --devices
 //   public stage <file> --version <YYYYMMDD>: the planet's pieces and record,
 //       signed by this device, left for an admin, with no admin key
 //   public sign planet.pmtiles --key <admin.pub>: what is staged, with each
@@ -95,10 +96,12 @@ fn fleet(args: &[String]) -> Result<(), String> {
 //   public pack <dir> <out>: many small files (the map's glyphs) as one
 //   public check <name> [--full]: the weekly check, putting back what a box lost
 //   public refresh <url ending YYYYMMDD.pmtiles> --into <dir> [--key ..]: a
-//       newer planet fetched and staged (or, with a key, put up)
+//       newer planet fetched and staged (or, with a key, put up): run on a
+//       box with room, as only boxes are stagers by default
 fn public(args: &[String]) -> Result<(), String> {
     use commonty_storage::public as p;
     let (mut name, mut version, mut key, mut fleet_file, mut into, mut full) = (None, None, None, None, None, false);
+    let mut devices = false;
     let mut named_boxes: Vec<String> = Vec::new();
     let mut digest: Option<String> = None;
     let mut dir = std::env::var_os("COMMONTY_STORAGE_DIR").map(PathBuf::from);
@@ -114,6 +117,7 @@ fn public(args: &[String]) -> Result<(), String> {
             "--into" => into = Some(PathBuf::from(value()?)),
             "--dir" => dir = Some(PathBuf::from(value()?)),
             "--full" => full = true,
+            "--devices" => devices = true,
             "--box" => named_boxes.push(value()?),
             "--digest" => digest = Some(value()?),
             _ => rest.push(a.clone()),
@@ -171,9 +175,11 @@ fn public(args: &[String]) -> Result<(), String> {
             put(Path::new(file), &name.ok_or("--name <n>")?, version.ok_or("--version <v>")?, &key.ok_or("--key <admin key.pub>")?)
         }
         Some("stagers") => {
-            // who may stage: this account's devices, and the boxes named (the admin's own)
-            let key = key.ok_or("public stagers --key <admin key.pub> [--box <its key, hex>]...")?;
-            let mut keys: Vec<[u8; 32]> = c.account().devices().iter().map(|d| d.sign).collect();
+            // who may stage: the boxes named (the admin's own, with room for
+            // the 100+ GB planet); this account's devices only when asked,
+            // as a device keeps nothing that large by default
+            let key = key.ok_or("public stagers --key <admin key.pub> --box <its key, hex>... [--devices]")?;
+            let mut keys: Vec<[u8; 32]> = if devices { c.account().devices().iter().map(|d| d.sign).collect() } else { Vec::new() };
             for b in &named_boxes {
                 keys.push(commonty_storage::stripe::unhex(b).ok_or("--box takes a box's key, 64 hex digits")?);
             }
@@ -187,6 +193,7 @@ fn public(args: &[String]) -> Result<(), String> {
                 if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
                 String::from_utf8(out.stdout).map_err(|e| e.to_string())
             };
+            if keys.is_empty() { return Err("name the boxes that stage: --box <its key, hex>".into()); }
             p::put_stagers(&keys, version, now + p::STAGERS_LIFE, &boxes, &sign_list)?;
             println!("{} keys may stage for 90 days (list version {version}); run this again before then", keys.len());
             Ok(())

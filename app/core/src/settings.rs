@@ -23,6 +23,10 @@ pub struct Settings {
     /// Home's order of the apps (apps.rs), this device's copy of the
     /// account's; changed by the `apps` command, never by `set`
     pub home_order: crate::apps::Order,
+    /// the most this device keeps of what was viewed recently and is held
+    /// on the boxes (the map's tiles and glyphs), in MB, the least recently
+    /// used going first; nothing large is kept on a device beyond it
+    pub cache_mb: u64,
 }
 
 impl Default for Settings {
@@ -35,11 +39,15 @@ impl Default for Settings {
             developer: false,
             apps: Default::default(),
             home_order: Default::default(),
+            cache_mb: DEFAULT_CACHE_MB,
         }
     }
 }
 
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
+pub const DEFAULT_CACHE_MB: u64 = 200;
+pub const LEAST_CACHE_MB: u64 = 50;
+pub const MOST_CACHE_MB: u64 = 100_000;
 
 impl Settings {
     /// A damaged file is the defaults, not a failure to start
@@ -58,6 +66,13 @@ impl Settings {
                     return Err(format!("between 1 and {MOST_IDLE_MINUTES} minutes"));
                 }
                 self.idle_minutes = m;
+            }
+            "cacheMb" => {
+                let mb = value.as_u64().ok_or("megabytes are a whole number")?;
+                if !(LEAST_CACHE_MB..=MOST_CACHE_MB).contains(&mb) {
+                    return Err(format!("between {LEAST_CACHE_MB} and {MOST_CACHE_MB} MB"));
+                }
+                self.cache_mb = mb;
             }
             "space" => {
                 self.space = match value {
@@ -85,6 +100,8 @@ mod tests {
     fn defaults_and_damage() {
         let d = Settings::default();
         assert!(d.background && d.autostart && d.idle_minutes == 30 && !d.developer);
+        assert_eq!(d.cache_mb, 200);
+        assert_eq!(Settings::parse(br#"{"background":false}"#).cache_mb, 200);
         assert_eq!(Settings::parse(b"not json"), d);
         assert!(!Settings::parse(br#"{"background":false}"#).background);
         assert_eq!(Settings::parse(br#"{"background":false}"#).idle_minutes, 30);
@@ -104,6 +121,12 @@ mod tests {
         assert!(!s.developer);
         assert!(s.set("apps", &json!({ "git": { "on": false, "at": 1 } })).is_err(), "only by the apps command");
         assert_eq!(s.idle_minutes, 5);
+        s.set("cacheMb", &json!(1000)).unwrap();
+        assert_eq!(s.cache_mb, 1000);
+        for bad in [json!(LEAST_CACHE_MB - 1), json!(MOST_CACHE_MB + 1), json!("big"), json!(-5)] {
+            assert!(s.set("cacheMb", &bad).is_err(), "{bad}");
+        }
+        assert_eq!(s.cache_mb, 1000);
         let k = "ab".repeat(32);
         s.set("space", &json!(k)).unwrap();
         assert_eq!(s.space.as_deref(), Some(k.as_str()));

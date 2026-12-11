@@ -109,6 +109,7 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
+    if name == "cacheMb" { crate::map::recap(&device); }
     Ok(settings)
 }
 
