@@ -158,3 +158,149 @@ fn a_failing_bundle_is_passed_over() {
     c.finish_upload(p).unwrap();
     assert_eq!(c.take_upload().unwrap().bundle(), second, "the one sent is not offered again");
 }
+
+// the bundle files in a device's cache
+fn cached(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir.join("dev/cache")).map_or(0, |d| d.count())
+}
+
+// the upload steps for one bundle, as the app's uploader runs them
+fn send(c: &mut Client, job: commonty_storage::client::Upload) {
+    let p = job.prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    p.send().unwrap();
+    c.finish_upload(p).unwrap();
+}
+
+// A file sent straight from its source (photos.md, Import): sealed in
+// memory a bundle at a time, every bundle Stored on the boxes as it fills,
+// nothing in this device's cache; another device reads it from the boxes,
+// and a part it shares with a file already stored is not sent again
+#[test]
+fn a_file_goes_straight_to_the_boxes_with_no_cached_copy() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let root = Keys::from_recovery(&recovery).unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        let s: Arc<dyn PieceStore> = b.clone();
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    c.upload_elsewhere = true;
+    let big = data(40_000_000, 3);
+    let mut d = c.direct_begin().unwrap();
+    c.direct_file(&mut d, "photos/o/film", big.len() as u64).unwrap();
+    let mut went = 0;
+    for part in big.chunks(8 << 20) {
+        if let Some(job) = c.direct_add(&mut d, part).unwrap() {
+            send(&mut c, job);
+            went += 1;
+        }
+    }
+    if let Some(job) = c.direct_last(&mut d) {
+        send(&mut c, job);
+        went += 1;
+    }
+    c.direct_commit(d).unwrap();
+    assert!(went >= 2, "{went} bundles");
+    assert_eq!(cached(dir.path()), 0, "no copy in the cache");
+    assert!(c.take_upload().is_none(), "nothing left waiting");
+    assert_eq!(c.get("photos/o/film").unwrap(), big, "read back from the boxes");
+    // the same bytes again: nothing new to send
+    // two small files after it share one bundle
+    let mut d = c.direct_begin().unwrap();
+    c.direct_file(&mut d, "photos/o/again", big.len() as u64).unwrap();
+    for part in big.chunks(8 << 20) {
+        assert!(c.direct_add(&mut d, part).unwrap().is_none(), "every chunk was stored already");
+    }
+    let small: Vec<Vec<u8>> = (0..2).map(|i| data(300_000, 20 + i)).collect();
+    for (i, s) in small.iter().enumerate() {
+        c.direct_file(&mut d, &format!("photos/s/{i}"), s.len() as u64).unwrap();
+        assert!(c.direct_add(&mut d, s).unwrap().is_none());
+    }
+    let job = c.direct_last(&mut d).expect("the small files' bundle");
+    send(&mut c, job);
+    assert_eq!(c.direct_commit(d).unwrap().len(), 3);
+    assert_eq!(cached(dir.path()), 0);
+    c.upload_elsewhere = false;
+    c.sync().unwrap();
+    let rdir = TempDir::new().unwrap();
+    let mut r = Client::create(&rdir.path().join("dev"), "reader", Keys::from_master(*root.master())).unwrap();
+    r.clock = Some(1_000_000);
+    for (i, b) in boxes.iter().enumerate() {
+        r.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    r.sync().unwrap();
+    assert_eq!(r.get("photos/o/film").unwrap(), big);
+    assert_eq!(r.get("photos/o/again").unwrap(), big);
+    assert_eq!(r.get("photos/s/1").unwrap(), small[1]);
+}
+
+// A direct save whose boxes have no room is given up: nothing names it,
+// and its file is not there
+#[test]
+fn a_direct_save_the_boxes_cannot_take_leaves_nothing() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    for i in 0..3 {
+        let s: Arc<dyn PieceStore> = Arc::new(MemStore::new(1 << 10));
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    let big = data(20_000_000, 4);
+    let mut d = c.direct_begin().unwrap();
+    c.direct_file(&mut d, "photos/o/x", big.len() as u64).unwrap();
+    let job = c.direct_add(&mut d, &big).unwrap().expect("a full bundle");
+    assert!(job.prepare().is_err(), "no room");
+    c.direct_abort(d);
+    assert!(c.get("photos/o/x").is_err());
+    assert_eq!(cached(dir.path()), 0);
+}
+
+// Stored bundles leave the cache once every piece is checked on the boxes,
+// and every file still reads from the boxes alone; a bundle not yet Stored
+// keeps its only copy
+#[test]
+fn stored_bundles_leave_the_cache_and_read_from_the_boxes() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        let s: Arc<dyn PieceStore> = b.clone();
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    c.upload_elsewhere = true;
+    let files: Vec<Vec<u8>> = (0..3).map(|i| data(17_000_000, 10 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        c.put(&format!("f{i}"), f).unwrap();
+    }
+    // one bundle up, the rest still only here
+    let job = c.take_upload().unwrap();
+    send(&mut c, job);
+    let before = cached(dir.path());
+    assert_eq!(c.reclaim_cache(), 1);
+    assert_eq!(cached(dir.path()), before - 1, "only the Stored bundle left");
+    while let Some(job) = c.take_upload() {
+        send(&mut c, job);
+    }
+    // a piece missing from its box: that bundle keeps its copy
+    let held = c.cached_stored();
+    let first = held.first().unwrap().bundle;
+    for b in &boxes {
+        for name in b.list("pieces/").unwrap_or_default() {
+            if name.contains(&commonty_storage::stripe::hex(&first)) {
+                b.delete(&name).unwrap();
+            }
+        }
+    }
+    let n = held.len();
+    assert_eq!(c.reclaim_cache(), n - 1, "the bundle with a piece gone stays");
+    assert_eq!(cached(dir.path()), 1);
+    for (i, f) in files.iter().enumerate().skip(1) {
+        if c.get(&format!("f{i}")).ok().as_ref() != Some(f) {
+            panic!("f{i} did not read back from the boxes");
+        }
+    }
+}

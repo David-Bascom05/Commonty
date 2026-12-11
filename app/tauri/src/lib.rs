@@ -53,6 +53,8 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_movies;
@@ -192,6 +194,10 @@ pub fn run() {
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
     let context = tauri::generate_context!();
+    // WebKit's own caches kept small, before the window starts (webdata.rs);
+    // never for the walk's or a test's isolated folders' sake alone
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    webdata::tidy(&context.config().identifier);
     if std::env::args().any(|a| a == "--audit") {
         let problems = smoke::audit(context.config());
         for p in &problems {
@@ -253,7 +259,8 @@ pub fn run() {
                             .header("content-type", "video/mp4")
                             .header("accept-ranges", "bytes")
                             .header("content-range", format!("bytes {}-{}/{}", p.start, p.start + p.bytes.len() as u64 - 1, p.total))
-                            .header("cache-control", if p.keep { "private, max-age=31536000, immutable" } else { "no-store" })
+                            // the app's own capped caches hold these: WebKit keeps none
+                            .header("cache-control", "no-store")
                             .body(p.bytes),
                         Err(_) => cors(tauri::http::Response::builder()).status(416).body(Vec::new()),
                     };
@@ -265,12 +272,12 @@ pub fn run() {
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 let answer = match found {
-                    Ok((bytes, kind, keep)) => tauri::http::Response::builder()
+                    Ok((bytes, kind, _)) => tauri::http::Response::builder()
                         .header("content-type", kind)
-                        // a picture's address is a random id under this
-                        // opening's token and never changes; hidden ones are
-                        // never kept
-                        .header("cache-control", if keep { "private, max-age=31536000, immutable" } else { "no-store" })
+                        // the app's own capped caches hold every picture (the
+                        // recent cache, memory, the map's): WebKit keeps none
+                        // on its disk too (webdata.rs)
+                        .header("cache-control", "no-store")
                         .body(bytes),
                     Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
                 };
@@ -290,12 +297,15 @@ pub fn run() {
             app.manage(agent::Agent::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
-            // unlocked (photos_backup.rs); not during the walk or tests
+            // unlocked (photos_backup.rs), and an import that did not finish
+            // gone on with (photos_import.rs); not during the walk or tests
             if !walk::on() && !agenttest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
-                    handle.state::<Device>().photos_backup_pass(device::now() as i64);
+                    let device = handle.state::<Device>();
+                    device.photos_backup_pass(device::now() as i64);
+                    device.photos_resume();
                 });
             }
 

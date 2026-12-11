@@ -1,7 +1,8 @@
 //! Photos on a device (docs/design/photos.md). The library lives in the
-//! account's storage under "photos/"; this device keeps a sealed copy of it
-//! and of the renditions on its own disk, and the ones near the screen in
-//! memory, so browsing never waits on the network (Browsing).
+//! account's storage under "photos/"; this device keeps a sealed copy of its
+//! small records, the pictures viewed lately within a cap (cache.rs,
+//! Recent), and the ones near the screen in memory (Browsing). No copy of
+//! the library: what is looked at is fetched then.
 //!
 //! In storage:
 //!   photos/lib/<month>     that month's entries (library::Item, JSON)

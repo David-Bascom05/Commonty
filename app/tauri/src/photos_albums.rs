@@ -3,9 +3,11 @@
 //! an organisation the person is in: "photos", a random thing. Its entries
 //! point at each adder's own copy; its tiles are its own small files.
 //!
-//! Instant by construction: every list, every album's entries and every
-//! tile shown once is kept in Photos' sealed disk cache, answered from there
-//! at once, and read again from the boxes behind it ("sharedSync").
+//! Instant by construction: every list and every album's entries are kept
+//! in Photos' sealed disk cache (small records), answered from there at
+//! once, and read again from the boxes behind it ("sharedSync"). Tiles,
+//! screen pictures and videos' opening seconds are held in memory and in
+//! Photos' recent cache, within the person's cap; one let go is read again.
 //! Members are the record's grants on the album (Settings' own rules and
 //! PIN); a person added or taken out reaches the boxes through the key.
 use crate::device::Device;
@@ -80,6 +82,13 @@ fn readers() -> &'static Mutex<HashMap<String, Readers>> {
     static R: OnceLock<Mutex<HashMap<String, Readers>>> = OnceLock::new();
     R.get_or_init(Default::default)
 }
+// shared albums' tiles near the screen, in memory: an album's grid draws
+// from here even with nothing kept on disk
+fn shared_tiles() -> &'static commonty_photos_store::cache::Memory {
+    static T: OnceLock<commonty_photos_store::cache::Memory> = OnceLock::new();
+    T.get_or_init(|| commonty_photos_store::cache::Memory::new(32 << 20))
+}
+
 fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
     let prefix = format!("s/{}/{}/{}/ref/{}/", ns.record, ns.service, ns.thing, hex::encode(storage));
     RefReader::new(*storage, boxes.iter().map(|b| (commonty_storage_net::config::place_id(&b.disk),
@@ -317,17 +326,20 @@ impl Device {
         Ok(json!({ "members": members, "others": others, "canManage": manage }))
     }
 
-    // a tile kept here, by its entry and hash (tile_key)
+    // a tile held here, by its entry and hash (tile_key): in memory, else
+    // in Photos' recent cache, within the person's cap
     fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>> {
+        let name = format!("photos/sa/t/{album}/{key}");
+        if let Some(t) = shared_tiles().get(&name) { return Some(t.to_vec()); }
         let p = crate::photos::library_of(self).ok()?;
-        let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        lib.local(&format!("shared/t/{album}/{key}"))
+        let t = p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&name)?;
+        shared_tiles().put(&name, Arc::new(t.clone()));
+        Some(t)
     }
     fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8]) {
-        if let Ok(p) = crate::photos::library_of(self) {
-            let lib = p.read().unwrap_or_else(|e| e.into_inner());
-            let _ = lib.put_local(&format!("shared/t/{album}/{key}"), bytes);
-        }
+        let name = format!("photos/sa/t/{album}/{key}");
+        shared_tiles().put(&name, Arc::new(bytes.to_vec()));
+        self.shared_tile_keep_named(&name, bytes);
     }
 
     /// A shared album's picture for the `photo:` scheme: "<album>/t/<id>"
@@ -343,14 +355,17 @@ impl Device {
             let (i, h) = id.split_once('-').ok_or("no such picture")?;
             let ok = commonty_photos_core::fingerprint::parse(i).is_some() && h.len() == 16 && h.bytes().all(|c| c.is_ascii_hexdigit());
             if !ok { return Err("no such picture".into()); }
+            if let Some(t) = self.shared_tile_local(&album, id) { return Ok(t); }
+            // let go since (the recent cache's cap): the album read again
+            self.shared_sync(&ns)?;
             return self.shared_tile_local(&album, id).ok_or_else(|| "no such picture".into());
         }
         let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
         match kind {
             "s" | "o" => {
-                let local = format!("shared/{kind}/{album}/{}", hex::encode(id));
+                let local = format!("photos/sa/{kind}/{album}/{}", hex::encode(id));
                 if kind == "s" {
-                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(&local)) { return Ok(p); }
+                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local)) { return Ok(p); }
                 }
                 let (e, boxes) = self.shared_entry(&ns, &id)?;
                 let bytes = album::read(&e, if kind == "s" { Which::Screen } else { Which::Original }, &reader_of(&boxes, &ns, &e.storage))?;
@@ -391,9 +406,9 @@ impl Device {
             Some(v) => v,
             None => {
                 let video = album::video(&e, &reader)?;
-                let local = format!("shared/m/{album}/{}", hex::encode(id));
+                let local = format!("photos/sa/m/{album}/{}", hex::encode(id));
                 let opening = commonty_photos_store::library::head_len(video.total, u64::from(e.duration_ms));
-                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(&local))
+                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local))
                     .filter(|h| h.len() as u64 == opening);
                 let head = match kept {
                     Some(h) => h,
@@ -419,7 +434,7 @@ impl Device {
             None => video.range(&reader, start, len)?,
         };
         if bytes.is_empty() { return Err("nothing there".into()); }
-        Ok(crate::photos::Played { bytes, start, total: video.total, keep: true })
+        Ok(crate::photos::Played { bytes, start, total: video.total })
     }
 
     /// A shared album's original, as its adder took it (a video this window
@@ -434,9 +449,10 @@ impl Device {
         Ok((format!("{}.{}", hex::encode(&id[..6]), extension(&bytes)), bytes))
     }
 
+    // kept in Photos' recent cache, within the person's cap
     fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]) {
         if let Ok(p) = crate::photos::library_of(self) {
-            let _ = p.read().unwrap_or_else(|e| e.into_inner()).put_local(name, bytes);
+            p.read().unwrap_or_else(|e| e.into_inner()).recent_put(name, bytes);
         }
     }
 }

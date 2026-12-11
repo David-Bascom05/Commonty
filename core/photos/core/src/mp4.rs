@@ -85,6 +85,12 @@ pub fn streamable(b: &[u8]) -> bool {
 /// wherever its index sits; None for a file without one.
 pub fn duration_ms(b: &[u8]) -> Option<u64> {
     let (_, at, len) = boxes(b)?.into_iter().find(|x| &x.0 == b"moov")?;
+    moov_duration_ms(b.get(at..at + len)?)
+}
+
+/// The same from the moov box alone.
+pub fn moov_duration_ms(b: &[u8]) -> Option<u64> {
+    let (at, len) = (0usize, b.len());
     // the moov's own header is 8 bytes unless its size is in 64 bits
     let head = if u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?) == 1 { 16 } else { 8 };
     let moov = b.get(at + head..at + len)?;
@@ -110,6 +116,72 @@ pub fn duration_ms(b: &[u8]) -> Option<u64> {
 /// Where a kept video's playable file starts inside its kept form's body:
 /// a streamable kept form carries the original moov's place first.
 pub fn playable_at(codec: u8) -> u64 { if codec == ID { 8 } else { 0 } }
+
+/// A video too large to hold whole, kept streamable as `Faststart` keeps
+/// one: where its index and media sit, found by reading only the boxes'
+/// headers and the index, and the index moved first. Its kept body is the
+/// index's old place (8 bytes), the file up to its media, this index, the
+/// file from its media to the old index, and what followed the index.
+pub struct Streamed {
+    /// Where the moov was, how long it is, where the mdat starts.
+    pub ms: u64,
+    pub ml: u64,
+    pub ds: u64,
+    /// The moov with its chunk offsets moved by its own length.
+    pub moov: Vec<u8>,
+    pub duration_ms: Option<u64>,
+}
+
+/// The plan to keep a seekable file of `len` bytes streamable; None when
+/// it already is, is not an MP4 or MOV this can move, or anything is off
+/// (it is then kept as it came, which is never a loss).
+pub fn streamed(r: &mut (impl std::io::Read + std::io::Seek), len: u64) -> Option<Streamed> {
+    use std::io::SeekFrom;
+    let mut found: Vec<([u8; 4], u64, u64)> = Vec::new();
+    let mut at = 0u64;
+    while at < len {
+        if found.len() >= MOST_BOXES { return None; }
+        r.seek(SeekFrom::Start(at)).ok()?;
+        let mut h = [0u8; 16];
+        r.read_exact(&mut h[..8]).ok()?;
+        let size32 = u32::from_be_bytes(h[..4].try_into().ok()?);
+        let kind: [u8; 4] = h[4..8].try_into().ok()?;
+        let n = match size32 {
+            // a box to the file's end: moving another past it would change it
+            0 => return None,
+            1 => { r.read_exact(&mut h[8..16]).ok()?; u64::from_be_bytes(h[8..16].try_into().ok()?) }
+            n => u64::from(n),
+        };
+        if n < 8 || at.checked_add(n)? > len { return None; }
+        found.push((kind, at, n));
+        at += n;
+    }
+    let mi = found.iter().position(|x| &x.0 == b"moov")?;
+    let di = found.iter().position(|x| &x.0 == b"mdat")?;
+    if found.iter().filter(|x| &x.0 == b"moov").count() != 1 || mi < di { return None; }
+    let (_, ms, ml) = found[mi];
+    let (_, ds, _) = found[di];
+    // the index is read whole: a crafted size never sizes more than this
+    if ml > 256 << 20 { return None; }
+    let mut moov = vec![0u8; usize::try_from(ml).ok()?];
+    r.seek(SeekFrom::Start(ms)).ok()?;
+    r.read_exact(&mut moov).ok()?;
+    if u64::from(u32::from_be_bytes(moov[..4].try_into().ok()?)) != ml { return None; }
+    let duration_ms = moov_duration_ms(&moov);
+    let before = moov.clone();
+    shift(&mut moov, i64::try_from(ml).ok()?)?;
+    // the rebuild gives the index back exactly, or nothing is moved
+    let mut back = moov.clone();
+    shift(&mut back, -i64::try_from(ml).ok()?)?;
+    if back != before { return None; }
+    Some(Streamed { ms, ml, ds, moov, duration_ms })
+}
+
+/// A moved index put back (`Streamed::moov` by its length `ml`): false when
+/// it does not walk.
+pub fn unshift(moov: &mut [u8], ml: u64) -> bool {
+    i64::try_from(ml).ok().and_then(|d| shift(moov, -d)).is_some()
+}
 
 pub struct Faststart;
 
@@ -154,6 +226,24 @@ impl Codec for Faststart {
 pub(crate) mod tests {
     use super::*;
     use crate::kept::{head, restore};
+
+    // A video kept streamed, read in parts, is the kept form `keep_streamable`
+    // makes whole, byte for byte, and rebuilds the original
+    #[test]
+    fn a_streamed_video_is_kept_as_a_whole_one_is() {
+        let v = sample();
+        let s = streamed(&mut std::io::Cursor::new(&v), v.len() as u64).expect("a moov after its mdat");
+        let (ms, ml, ds) = (s.ms as usize, s.ml as usize, s.ds as usize);
+        let body = [&s.ms.to_be_bytes()[..], &v[..ds], &s.moov, &v[ds..ms], &v[ms + ml..]].concat();
+        let whole = crate::kept::keep_streamable(&v, &Faststart);
+        assert_eq!(&whole[crate::kept::HEAD..], &body[..]);
+        assert_eq!(restore(&whole, &[&Faststart]).unwrap(), v);
+        assert_eq!(s.duration_ms, duration_ms(&v));
+        // one already streamable, or cut short, is kept as it came
+        let fast = Faststart.shrink(&v).unwrap();
+        assert!(streamed(&mut std::io::Cursor::new(&fast[8..]), (fast.len() - 8) as u64).is_none());
+        assert!(streamed(&mut std::io::Cursor::new(&v), v.len() as u64 + 3).is_none());
+    }
 
     fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         [&((body.len() + 8) as u32).to_be_bytes()[..], kind, body].concat()

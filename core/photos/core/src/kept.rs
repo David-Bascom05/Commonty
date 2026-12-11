@@ -99,6 +99,14 @@ pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8> {
     out
 }
 
+/// The same for a kept form a codec made while the original was streamed
+/// (`mp4::streamed`): its body follows.
+pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8> {
+    let mut out = stored_head(len, hash);
+    out[4] = codec;
+    out
+}
+
 /// The codec a kept form uses, and the original's length.
 pub fn head(kept: &[u8]) -> Result<(u8, u64), String> {
     if kept.len() < HEAD || &kept[..4] != MAGIC { return Err("not a kept photo".into()); }

@@ -19,7 +19,7 @@ use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::name::Parsed;
 use commonty_movies_core::progress::{self, Place, Record, Records};
 use commonty_photos_core::{fingerprint, kept};
-use commonty_photos_store::cache::{Disk, Memory};
+use commonty_photos_store::cache::{Disk, Memory, Recent};
 pub use commonty_photos_store::Blobs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -130,9 +130,15 @@ impl Default for Prefs {
 }
 
 const PREFS: &str = "movies/prefs";
+/// What the recent cache keeps by default (Settings, Keep recently viewed).
+pub const RECENT: u64 = 200 << 20;
 
 pub struct Movies {
     disk: Disk,
+    // pictures and videos' opening bytes viewed lately, within the person's
+    // cap (Settings, Keep recently viewed); downloads, which the person
+    // chose to keep, are the library's own (`disk`)
+    recent: Recent,
     art: Memory,
     heads: Memory,
     fp_key: [u8; 32],
@@ -158,12 +164,21 @@ pub struct Adding {
 }
 
 impl Movies {
-    pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String> {
+    pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String> { Movies::open_with(dir, key, fp_key, space, RECENT) }
+
+    /// Opened with the recent cache's cap, in bytes (0 keeps none).
+    pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str, recent: u64) -> Result<Movies, String> {
         if !ok_name(space) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Movies { disk, art: Memory::new(256 << 20), heads: Memory::new(256 << 20), fp_key, space: space.to_string(), local })
+        let recent = Recent::new(dir, key, recent, &["movies/art/", "movies/h/"])?;
+        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local })
     }
+
+    /// The recent cache's cap changed: what is past it goes now.
+    pub fn set_recent(&self, bytes: u64) { self.recent.set_cap(bytes); }
+    /// What the recent cache holds on disk now, in bytes.
+    pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 
     fn save(&self) -> Result<(), String> {
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
@@ -364,18 +379,18 @@ impl Movies {
     pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String> {
         let name = hex_of(&blake3::keyed_hash(&self.fp_key, format!("movies art {what}").as_bytes()).as_bytes()[..12]);
         b.put(&art_name(&name), jpeg)?;
-        self.disk.put(&art_name(&name), jpeg)?;
+        self.recent.put(&art_name(&name), jpeg);
         self.art.put(&art_name(&name), Arc::new(jpeg.to_vec()));
         Ok(name)
     }
 
-    /// A picture: from memory, else this device's copy, else storage (and
-    /// kept here after).
+    /// A picture: from memory, else the recent cache, else storage (and
+    /// kept there after, within its cap).
     pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
         if !ok_name(name) { return Err("no such picture".into()); }
         let n = art_name(name);
         if let Some(hit) = self.art.get(&n) { return Ok(hit); }
-        let bytes = match self.disk.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.disk.put(&n, &got)?; got } };
+        let bytes = match self.recent.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.recent.put(&n, &got); got } };
         let a = Arc::new(bytes);
         self.art.put(&n, a.clone());
         Ok(a)
@@ -383,18 +398,20 @@ impl Movies {
     /// Only what this device holds already (the first paint never waits).
     pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>> {
         let n = art_name(name);
-        self.art.get(&n).or_else(|| { let a = Arc::new(self.disk.get(&n)?); self.art.put(&n, a.clone()); Some(a) })
+        self.art.get(&n).or_else(|| { let a = Arc::new(self.recent.get(&n)?); self.art.put(&n, a.clone()); Some(a) })
     }
 
-    /// Every picture the screens draw, fetched to this device now (after an
-    /// import or a sync), so no poster is ever waited for.
+    /// The posters the first screen draws, fetched to this device now (after
+    /// an import or a sync), while they fit the recent cache's cap: the rest
+    /// is fetched when it is looked at.
     pub fn fetch_art(&self, b: &dyn Blobs) {
         for d in self.local.details.values() {
             let Some(f) = &d.found else { continue };
-            for a in [&f.poster, &f.backdrop].into_iter().flatten() { if self.disk.get(&art_name(a)).is_none() { let _ = self.art(b, a); } }
-            for s in f.seasons.values().flat_map(|s| s.values()).filter_map(|e| e.still.as_ref()) { if !self.disk.has(&art_name(s)) { let _ = self.art(b, s); } }
+            for a in f.poster.iter() {
+                if self.recent.bytes() >= self.recent.cap() / 2 { return; }
+                if !self.recent.has(&art_name(a)) { let _ = self.art(b, a); }
+            }
         }
-        for t in self.local.lib.titles.values().filter_map(|t| t.still.as_ref()) { if !self.disk.has(&art_name(t)) { let _ = self.art(b, t); } }
     }
 
     /// Opening bytes of a video from `from` (its start, or where the person
@@ -404,11 +421,11 @@ impl Movies {
         let from = from - from % (1 << 20);
         let name = head_name(video, from);
         if let Some(h) = self.heads.get(&name) { return Ok(h); }
-        let bytes = match self.disk.get(&name) {
+        let bytes = match self.recent.get(&name) {
             Some(h) => h,
             None => {
                 let h = b.get_range(&original(&v.content), kept::HEAD as u64 + from, OPENING.min(v.size.saturating_sub(from)))?;
-                self.disk.put(&name, &h)?;
+                self.recent.put(&name, &h);
                 h
             }
         };
@@ -435,7 +452,7 @@ impl Movies {
         let base = start - start % (1 << 20);
         for from in [base, 0] {
             let name = head_name(video, from);
-            let held = self.heads.get(&name).or_else(|| { let h = Arc::new(self.disk.get(&name)?); self.heads.put(&name, h.clone()); Some(h) });
+            let held = self.heads.get(&name).or_else(|| { let h = Arc::new(self.recent.get(&name)?); self.heads.put(&name, h.clone()); Some(h) });
             if let Some(h) = held {
                 let (s, e) = (start - from, start - from + len);
                 if e <= h.len() as u64 { return Ok((h[s as usize..e as usize].to_vec(), total)); }

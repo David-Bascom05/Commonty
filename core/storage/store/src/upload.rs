@@ -157,16 +157,26 @@ pub(super) fn put_keep(stores: &HashMap<u64, Arc<dyn PieceStore>>, device: &dyn 
     wrote
 }
 
+// where a bundle's sealed bytes are: this device's cache, or memory for a
+// file sent straight from its source (direct.rs)
+pub(super) enum Source {
+    Cache(PathBuf),
+    Memory(Arc<Vec<u8>>),
+}
+
 /// A sealed bundle to go up, as the client said it: nothing of the client
 /// is held.
 pub struct Upload {
-    rec: BundleRec,
-    target: (u64, u64),
-    cache: PathBuf,
-    device: Arc<dyn DeviceKey>,
-    signers: Signers,
-    view: PlaceView,
-    large: bool,
+    pub(super) rec: BundleRec,
+    pub(super) target: (u64, u64),
+    pub(super) source: Source,
+    pub(super) device: Arc<dyn DeviceKey>,
+    pub(super) signers: Signers,
+    pub(super) view: PlaceView,
+    pub(super) large: bool,
+    // a bundle sent straight from its source: its chunks, recorded only
+    // once it is Stored (direct.rs)
+    pub(super) direct: Option<Vec<(Hash, ChunkLoc)>>,
 }
 
 /// An upload with its pieces cut and signed and its places chosen.
@@ -181,6 +191,7 @@ pub struct Prepared {
     device: Arc<dyn DeviceKey>,
     signers: Signers,
     warnings: Vec<String>,
+    direct: Option<Vec<(Hash, ChunkLoc)>>,
 }
 
 impl Client {
@@ -248,7 +259,8 @@ impl Client {
         let target = self.wanted_for(&rec.id).unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         Some(Upload {
             large: self.own_home.is_some() && self.holds_large_file(&rec),
-            cache: self.cache_path(&rec.id),
+            source: Source::Cache(self.cache_path(&rec.id)),
+            direct: None,
             target,
             rec,
             device: self.device.clone(),
@@ -260,7 +272,7 @@ impl Client {
     /// Where this attempt writes, kept on disk before it writes; false when
     /// the bundle is no longer waiting to go up (taken meanwhile).
     pub fn start_upload(&mut self, p: &Prepared) -> Result<bool, Error> {
-        if !self.still_sealed(&p.rec) {
+        if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(false);
         }
         for (i, &place) in p.chosen.iter().enumerate() {
@@ -273,16 +285,31 @@ impl Client {
     /// The pieces are where they belong: the stripe recorded, the bundle
     /// stored. Its warnings, as a flush gives them.
     pub fn finish_upload(&mut self, p: Prepared) -> Result<Vec<String>, Error> {
-        if !self.still_sealed(&p.rec) {
+        if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(Vec::new());
         }
         let (id, k, m) = (p.rec.id, p.k as u32, p.m as u32);
         self.cat
             .strays
             .retain(|x| !(x.bundle == id && x.k == k && x.m == m && p.chosen.get(x.piece as usize) == Some(&x.place)));
-        if let Some(r) = self.cat.bundles.get_mut(&id) {
-            r.stripe = Some(p.st);
-            r.state = BundleState::Stored;
+        match p.direct {
+            // sent straight from its source: its chunks are known from now on,
+            // where they are on the boxes and nowhere else
+            Some(chunks) => {
+                let mut rec = p.rec;
+                rec.stripe = Some(p.st);
+                rec.state = BundleState::Stored;
+                for (cid, loc) in chunks {
+                    self.cat.chunks.insert(cid, loc);
+                }
+                self.cat.bundles.insert(id, rec);
+            }
+            None => {
+                if let Some(r) = self.cat.bundles.get_mut(&id) {
+                    r.stripe = Some(p.st);
+                    r.state = BundleState::Stored;
+                }
+            }
         }
         self.save()?;
         Ok(p.warnings)
@@ -314,9 +341,13 @@ impl Upload {
             warnings.push(shortfall(eff, self.target));
         }
         let (k, m) = eff;
-        let bytes = match fs::read(&self.cache) {
-            Ok(b) if b.len() as u64 >= rec.len => b,
-            _ => return Err(Error::Corrupt("bundle missing from the cache")),
+        let bytes = match &self.source {
+            Source::Cache(path) => match fs::read(path) {
+                Ok(b) if b.len() as u64 >= rec.len => Arc::new(b),
+                _ => return Err(Error::Corrupt("bundle missing from the cache")),
+            },
+            Source::Memory(b) if b.len() as u64 >= rec.len => b.clone(),
+            Source::Memory(_) => return Err(Error::Corrupt("a bundle shorter than said")),
         };
         let (plen, files) = pipeline::pieces(&rec.id, &bytes[..rec.len as usize], k as usize, m as usize)?;
         drop(bytes);
@@ -345,7 +376,7 @@ impl Upload {
         }
         st.holders = chosen.iter().enumerate().map(|(i, &place)| Holder { piece: i as u64, place, gen: 0 }).collect();
         warnings.extend(spread_warnings(&places, &chosen, m));
-        Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings })
+        Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
     }
 }
 

@@ -60,6 +60,21 @@ pub fn table(pack: &[u8]) -> Result<Table, String> {
     }).collect()
 }
 
+/// How many bytes a pack's table takes, from its first 8: what is read of
+/// a pack to know which pictures it holds, without its pictures.
+pub fn table_len(first: &[u8]) -> Result<usize, String> {
+    if first.get(..4) != Some(MAGIC) { return Err("not a thumbnail pack".into()); }
+    let n = u32::from_be_bytes(first.get(4..8).ok_or("short")?.try_into().map_err(|_| "short")?) as usize;
+    8usize.checked_add(n.checked_mul(ROW).ok_or("too many")?).ok_or_else(|| "too many".into())
+}
+
+/// The entry ids a pack holds, from its table alone (`table_len` bytes).
+pub fn ids(head: &[u8]) -> Result<Vec<[u8; 32]>, String> {
+    let body = table_len(head)?;
+    if head.len() < body { return Err("a damaged thumbnail pack".into()); }
+    Ok(head[8..body].chunks_exact(ROW).map(|r| r[..32].try_into().unwrap_or_default()).collect())
+}
+
 /// Which packs a month's thumbnails go in, newest first as the timeline is:
 /// a new pack whenever the size's budget would be passed. Each is named
 /// "photos/packs/<size>/<month>-<n>".
@@ -75,6 +90,20 @@ pub fn plan(month: u32, size: Size, thumbs: &[([u8; 32], usize)]) -> Vec<(String
         if let Some(p) = packs.last_mut() { p.1.push(*id); }
     }
     packs
+}
+
+#[cfg(test)]
+mod tests_ids {
+    use super::*;
+
+    #[test]
+    fn a_tables_ids_read_from_its_head_alone() {
+        let p = build(&[([1; 32], b"abc"), ([2; 32], b"de")]);
+        let n = table_len(&p[..8]).unwrap();
+        assert_eq!(ids(&p[..n]).unwrap(), vec![[1; 32], [2; 32]]);
+        assert!(ids(&p[..n - 1]).is_err());
+        assert!(table_len(b"nope0000").is_err());
+    }
 }
 
 #[cfg(test)]

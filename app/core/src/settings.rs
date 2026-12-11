@@ -46,7 +46,6 @@ impl Default for Settings {
 
 pub const MOST_IDLE_MINUTES: u64 = 24 * 60;
 pub const DEFAULT_CACHE_MB: u64 = 200;
-pub const LEAST_CACHE_MB: u64 = 50;
 pub const MOST_CACHE_MB: u64 = 100_000;
 
 impl Settings {
@@ -69,8 +68,9 @@ impl Settings {
             }
             "cacheMb" => {
                 let mb = value.as_u64().ok_or("megabytes are a whole number")?;
-                if !(LEAST_CACHE_MB..=MOST_CACHE_MB).contains(&mb) {
-                    return Err(format!("between {LEAST_CACHE_MB} and {MOST_CACHE_MB} MB"));
+                // 0 keeps nothing viewed on this device
+                if mb > MOST_CACHE_MB {
+                    return Err(format!("at most {MOST_CACHE_MB} MB"));
                 }
                 self.cache_mb = mb;
             }
@@ -123,7 +123,11 @@ mod tests {
         assert_eq!(s.idle_minutes, 5);
         s.set("cacheMb", &json!(1000)).unwrap();
         assert_eq!(s.cache_mb, 1000);
-        for bad in [json!(LEAST_CACHE_MB - 1), json!(MOST_CACHE_MB + 1), json!("big"), json!(-5)] {
+        // 0 keeps nothing viewed on this device
+        s.set("cacheMb", &json!(0)).unwrap();
+        assert_eq!(s.cache_mb, 0);
+        s.set("cacheMb", &json!(1000)).unwrap();
+        for bad in [json!(MOST_CACHE_MB + 1), json!("big"), json!(-5), json!(1.5)] {
             assert!(s.set("cacheMb", &bad).is_err(), "{bad}");
         }
         assert_eq!(s.cache_mb, 1000);

@@ -1,0 +1,231 @@
+//! Files sealed straight from their source and sent to the boxes, with no
+//! copy in this device's cache (photos.md, Import): their chunks are sealed
+//! into a bundle held in memory, each full bundle goes up through the
+//! upload steps (upload.rs) and is recorded Stored, and the files' versions
+//! are committed once every bundle is. For files already on this device: a
+//! second, encrypted copy of them here would only fill the disk.
+//!
+//! And the other way: a bundle Stored on the boxes leaves this device's
+//! cache once its pieces are checked there (`Cached`), so the cache holds
+//! only what has no other copy.
+//!
+//! The client is held only while a part is sealed and while a step is
+//! recorded, never while pieces travel. A crash leaves only strays
+//! (`clean_strays`) and pins that run out: nothing names a chunk that is
+//! not on the boxes.
+use super::*;
+
+// one file of a direct save: its chunks in order, its size, its pins
+struct DirectFile {
+    path: String,
+    refs: Vec<ChunkRef>,
+    size: u64,
+    pinned: Vec<Hash>,
+}
+
+/// Files being saved straight to the boxes, together: their chunks share
+/// bundles, so many small files make few bundles. Versions are committed
+/// once every bundle went up (`direct_commit`).
+pub struct Direct {
+    files: Vec<DirectFile>,
+    size_hint: u64,
+    // the bundle being filled, in memory: its id and generation, sealed
+    // bytes, chunks
+    bundle: Option<(Hash, u64)>,
+    bytes: Vec<u8>,
+    chunks: Vec<(Hash, ChunkLoc)>,
+    seen: HashSet<Hash>,
+}
+
+impl Direct {
+    /// Bytes of the file being taken so far.
+    pub fn size(&self) -> u64 {
+        self.files.last().map_or(0, |f| f.size)
+    }
+}
+
+impl Client {
+    /// Whether files can go straight to the boxes: this device is in the
+    /// account and knows boxes. With none (an account before its first
+    /// box) a file stays in this device's cache, as every save does.
+    pub fn direct_possible(&self) -> bool {
+        self.account.member(&self.device.public()).is_some() && !self.cat.boxes.is_empty()
+    }
+
+    /// A direct save, with no file in it yet.
+    pub fn direct_begin(&self) -> Result<Direct, Error> {
+        if !self.direct_possible() {
+            return Err(Error::Refused("no boxes to save to yet".into()));
+        }
+        Ok(Direct { files: Vec::new(), size_hint: 0, bundle: None, bytes: Vec::new(), chunks: Vec::new(), seen: HashSet::new() })
+    }
+
+    /// The next file of a direct save: its parts follow (`direct_add`).
+    /// `size_hint` is how large it is said to be (where its pieces go: a
+    /// large file keeps one at home).
+    pub fn direct_file(&self, d: &mut Direct, path: &str, size_hint: u64) -> Result<(), Error> {
+        d.files.push(DirectFile { path: clean_path(path)?, refs: Vec::new(), size: 0, pinned: Vec::new() });
+        d.size_hint = d.size_hint.max(size_hint);
+        Ok(())
+    }
+
+    /// The next part of the current file, sealed into the bundle in memory;
+    /// a full bundle comes back, to go up (`Upload::prepare`, `start_upload`,
+    /// `Prepared::send`, `finish_upload`) before the next part is given.
+    pub fn direct_add(&mut self, d: &mut Direct, data: &[u8]) -> Result<Option<Upload>, Error> {
+        if data.is_empty() {
+            return Ok(None);
+        }
+        let Some(file) = d.files.last_mut() else {
+            return Err(Error::Corrupt("a part with no file"));
+        };
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+        // pinned before the dedup check, as `put` does
+        self.pin(&ids);
+        file.pinned.extend_from_slice(&ids);
+        let prepared = {
+            let seen = &d.seen;
+            let known = |id: &Hash| self.has_chunk(id) || seen.contains(id);
+            pipeline::prepare(data, &cuts, &ids, &known)?
+        };
+        file.size += data.len() as u64;
+        let gen = self.ring.current().0;
+        for p in prepared {
+            file.refs.push(ChunkRef { id: p.id, len: p.len as u64 });
+            let Some(sealed) = p.sealed else { continue };
+            let bundle = match d.bundle {
+                Some((b, _)) => b,
+                None => {
+                    let b: Hash = random_bytes()?;
+                    d.bundle = Some((b, gen));
+                    b
+                }
+            };
+            d.seen.insert(p.id);
+            d.chunks.push((
+                p.id,
+                ChunkLoc { bundle, offset: d.bytes.len() as u64, sealed: sealed.len() as u32, plain: p.len as u32, key: p.key },
+            ));
+            d.bytes.extend_from_slice(&sealed);
+        }
+        if d.bytes.len() as u64 >= BUNDLE_TARGET {
+            return Ok(Some(self.direct_upload(d)));
+        }
+        Ok(None)
+    }
+
+    /// What is left in memory once every file is taken, to go up last.
+    pub fn direct_last(&mut self, d: &mut Direct) -> Option<Upload> {
+        (!d.bytes.is_empty() && d.bundle.is_some()).then(|| self.direct_upload(d))
+    }
+
+    fn direct_upload(&self, d: &mut Direct) -> Upload {
+        let (id, gen) = d.bundle.take().unwrap_or(([0; 32], self.ring.current().0));
+        let bytes = std::mem::take(&mut d.bytes);
+        let chunks = std::mem::take(&mut d.chunks);
+        d.seen.clear();
+        let rec = BundleRec {
+            id,
+            len: bytes.len() as u64,
+            state: BundleState::Sealed,
+            chunks: chunks.iter().map(|(id, loc)| ChunkRef { id: *id, len: loc.sealed as u64 }).collect(),
+            stripe: None,
+            old: None,
+            gen,
+        };
+        // the strongest ratio its files ask for
+        let rules = self.cat.rules();
+        let target = d.files.iter().map(|f| ratio_for(&rules, f.path.as_bytes())).reduce(stronger).unwrap_or_else(|| ratio_for(&rules, b""));
+        Upload {
+            large: self.own_home.is_some() && d.size_hint.max(d.size()) >= LOCAL_FILE,
+            source: upload::Source::Memory(Arc::new(bytes)),
+            target,
+            rec,
+            device: self.device.clone(),
+            signers: self.signers(),
+            view: self.place_view(),
+            direct: Some(chunks),
+        }
+    }
+
+    /// Every bundle is Stored: each file's version, committed.
+    pub fn direct_commit(&mut self, d: Direct) -> Result<Vec<VersionId>, Error> {
+        let pinned: Vec<Hash> = d.files.iter().flat_map(|f| f.pinned.iter().copied()).collect();
+        let out = (|| {
+            if !d.bytes.is_empty() {
+                return Err(Error::Corrupt("a part of the files never went up"));
+            }
+            // every chunk they name is stored (now, or before they began)
+            if let Some(r) = d.files.iter().flat_map(|f| &f.refs).find(|r| !self.has_chunk(&r.id)) {
+                return Err(Error::NotUploaded(hex(&r.id)[..12].to_string()));
+            }
+            d.files.into_iter().map(|f| self.commit(&f.path, f.refs, f.size, false)).collect()
+        })();
+        self.unpin(&pinned);
+        out
+    }
+
+    /// A save given up part way: its pins go. Bundles that went up and are
+    /// named by no version are cleaned like any other (gc).
+    pub fn direct_abort(&mut self, d: Direct) {
+        let pinned: Vec<Hash> = d.files.iter().flat_map(|f| f.pinned.iter().copied()).collect();
+        self.unpin(&pinned);
+    }
+}
+
+/// A bundle Stored on the boxes whose bytes are still in this device's
+/// cache, and what checking it there needs: nothing of the client.
+pub struct Cached {
+    pub bundle: Hash,
+    stripe: Stripe,
+    stores: HashMap<u64, Arc<dyn PieceStore>>,
+}
+
+impl Cached {
+    /// Every piece of its stripe is on a box that holds it now. Slow (one
+    /// question to a box per piece) and with no client.
+    pub fn stored_safely(&self) -> bool {
+        (0..self.stripe.n() as u64).all(|piece| {
+            self.stripe.holders.iter().filter(|h| h.piece == piece).any(|h| {
+                self.stores
+                    .get(&h.place)
+                    .is_some_and(|s| s.exists(&piece_name(&self.stripe.bundle, self.stripe.k, self.stripe.m, piece as u32)).unwrap_or(false))
+            })
+        })
+    }
+}
+
+impl Client {
+    /// Bundles in this device's cache that are Stored on the boxes: the
+    /// cache keeps no copy of them once each is checked there
+    /// (`Cached::stored_safely`, then `drop_cached`). Quick.
+    pub fn cached_stored(&self) -> Vec<Cached> {
+        let Ok(dir) = fs::read_dir(self.dir.join("cache")) else { return Vec::new() };
+        let on_disk: HashSet<String> = dir.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        self.cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Stored && on_disk.contains(&hex(&b.id)))
+            .filter_map(|b| Some(Cached { bundle: b.id, stripe: b.stripe.clone()?, stores: self.stores.clone() }))
+            .collect()
+    }
+
+    /// The cached copy of a bundle checked as stored, gone: only while the
+    /// bundle is still Stored under that same stripe. Reads go to the boxes
+    /// from then on (`read_sealed`).
+    pub fn drop_cached(&self, c: &Cached) -> bool {
+        let same = self.cat.bundles.get(&c.bundle).is_some_and(|b| {
+            b.state == BundleState::Stored
+                && b.stripe.as_ref().is_some_and(|s| (s.k, s.m, s.len, &s.fingerprints) == (c.stripe.k, c.stripe.m, c.stripe.len, &c.stripe.fingerprints))
+        });
+        same && fs::remove_file(self.cache_path(&c.bundle)).is_ok()
+    }
+
+    /// Every Stored bundle's cached copy that is checked on the boxes, gone,
+    /// with the client held throughout (the command line, tests); the app
+    /// checks with no client (its uploader). How many went.
+    pub fn reclaim_cache(&mut self) -> usize {
+        self.cached_stored().iter().filter(|c| c.stored_safely() && self.drop_cached(c)).count()
+    }
+}

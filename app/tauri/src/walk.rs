@@ -806,6 +806,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
+        if let Some(on) = value["photosCold"].as_bool() {
+            let mut c = PHOTOS_COLD.lock().unwrap_or_else(|e| e.into_inner());
+            c.0 = on;
+            c.1.clear();
+        }
         if value["agentAskPhotos"].as_bool() == Some(true) {
             AGENT_PHOTOS.lock().unwrap_or_else(|e| e.into_inner()).0 = true;
             if let Some(app) = APP.get() {
@@ -993,7 +998,10 @@ fn desktop() -> Vec<Step> {
         // photos): Photos still paints its first screen under 100 ms, says
         // how far the import is, and shows the photos it brings with no
         // empty places between months
-        s("PhotosImportPaint", "__w.world({ photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
+        // nothing kept on this device: the first screen's packs read from
+        // the boxes as they are drawn, the visible screen first
+        s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
+        s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
         s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
         s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile img').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile img').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
@@ -1150,6 +1158,8 @@ fn desktop() -> Vec<Step> {
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
+        // nothing viewed need be kept on this device (photos.md, Browsing)
+        s("SettingsKeepNothing", "", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
@@ -1529,14 +1539,20 @@ fn photos(action: &Value) -> Result<Value, String> {
 static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
 
 // A large import running beside the walk's Photos steps: the real library
-// (commonty-photos-store) adding 12-megapixel photos four at a time into
-// storage held in memory, with the work an import does (renditions, the
-// lossless JPEG form) on the import's own threads, as on a device; the
-// newest month grows as photos arrive
+// (commonty-photos-store) adding 12-megapixel photos one at a time, as an
+// import holds one file at a time, into storage held in memory, with the
+// work an import does (renditions, the lossless JPEG form) on the import's
+// own threads, as on a device; the newest month grows as photos arrive
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
+// A device that keeps nothing (photos.md, Browsing): each month's pack of
+// tiles read from the boxes the first time it is drawn, PACK_FETCH each, as
+// a device on the home network reads one; one read per pack, packs at once,
+// every tile of a pack waiting for its read
+static PHOTOS_COLD: Mutex<(bool, std::collections::BTreeMap<String, std::time::Instant>)> = Mutex::new((false, std::collections::BTreeMap::new()));
+const PACK_FETCH: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 struct MemBlobs(Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
@@ -1575,16 +1591,14 @@ fn walk_import(on: bool) {
             let _ = std::fs::remove_dir_all(&dir);
             let Ok(mut lib) = commonty_photos_store::Photos::open(&dir, [7; 32], [9; 32]) else { return };
             let blobs = MemBlobs::default();
-            for _ in 0..10 {
+            for k in 0..40 {
                 if !IMPORTING.load(Ordering::SeqCst) { break; }
-                let ups = photos.iter().map(|p| {
-                    n += 1;
-                    // each file its own bytes, as an import's are
-                    let mut bytes = p.clone();
-                    bytes.extend_from_slice(&n.to_be_bytes());
-                    commonty_photos_store::library::Upload { name: format!("IMG_{n:05}.jpg"), bytes, from: Some("walk".into()), modified: 1_764_000_000, given: Default::default() }
-                }).collect();
-                if let Err(e) = lib.add(&blobs, ups, 1_764_000_000) { eprintln!("walk: import: {e}"); }
+                n += 1;
+                // each file its own bytes, as an import's are
+                let mut bytes = photos[k % photos.len()].clone();
+                bytes.extend_from_slice(&n.to_be_bytes());
+                let up = commonty_photos_store::library::Upload { name: format!("IMG_{n:05}.jpg"), bytes, from: Some("walk".into()), modified: 1_764_000_000, given: Default::default() };
+                if let Err(e) = lib.add(&blobs, vec![up], 1_764_000_000) { eprintln!("walk: import: {e}"); }
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -1671,7 +1685,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, 
         let at = (start as usize).min(junk.len());
         let to = at.saturating_add(len.min(1 << 20) as usize).min(junk.len());
         if at >= to { return Err("past the video's end".into()); }
-        return Ok(crate::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64, keep: true });
+        return Ok(crate::photos::Played { bytes: junk[at..to].to_vec(), start, total: junk.len() as u64 });
     }
     // an iPhone's HEVC video, for ids ending "eeee"; a Pixel's H.264 for the rest
     let file = if path.ends_with("eeee") { &HEVC } else { &FILE }
@@ -1683,7 +1697,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<crate::photos::Played, 
     let opening = commonty_photos_store::library::head_len(total, commonty_photos_core::mp4::duration_ms(file).unwrap_or(0));
     if start + len > opening { std::thread::sleep(Duration::from_millis(250)); }
     let at = start as usize;
-    Ok(crate::photos::Played { bytes: file[at..at + len as usize].to_vec(), start, total, keep: true })
+    Ok(crate::photos::Played { bytes: file[at..at + len as usize].to_vec(), start, total })
 }
 
 fn walk_screen(size: commonty_photos_core::pack::Size) -> &'static Vec<u8> {
@@ -1727,6 +1741,13 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
+            let ready = {
+                // the pack's month: the id's first half (photo_id)
+                let mut c = PHOTOS_COLD.lock().unwrap_or_else(|e| e.into_inner());
+                let pack = format!("{size}/{}", id.get(..32).unwrap_or(id));
+                if c.0 { Some(*c.1.entry(pack).or_insert_with(|| std::time::Instant::now() + PACK_FETCH)) } else { None }
+            };
+            if let Some(at) = ready { std::thread::sleep(at.saturating_duration_since(std::time::Instant::now())); }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }

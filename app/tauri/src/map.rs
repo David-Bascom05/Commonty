@@ -23,7 +23,16 @@ pub const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 // within the device's recently viewed cap (Settings, cacheMb)
 const CACHE_DIR: &str = "cache";
 
-fn cap(device: &Device) -> u64 { device.settings().cache_mb.saturating_mul(1 << 20) }
+// one budget with Photos' and Movies' recent pictures: what they hold is
+// the map's less
+fn cap(device: &Device) -> u64 {
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::movies::recent_held(device))
+}
+
+/// What the map's cache holds on this device, in bytes.
+pub(crate) fn held(device: &Device) -> u64 {
+    std::fs::read_dir(device.dir.join("map").join(CACHE_DIR)).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
+}
 
 struct Src(Arc<Reader>);
 
