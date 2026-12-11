@@ -512,6 +512,32 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // the window cannot name a file to read
     assert!(ask(serde_json::json!({ "do": "add", "paths": ["/etc/passwd"] })).is_err());
 
+    // a sync holding the client (2026-12-10: it uploaded a 21 GB import
+    // inside one sync and Photos stayed blank throughout): Photos opens,
+    // for the first time since the unlock too, and shows from this
+    // device's copies without waiting for it
+    crate::photos::close_library(&laptop);
+    let waited = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let laptop = &laptop;
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }));
+        rx.recv().unwrap();
+        let t = std::time::Instant::now();
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
+        let token = o["token"].as_str().unwrap().to_string();
+        assert_eq!(o["summary"][0]["count"], 2);
+        assert!(laptop.photo_bytes(&format!("/{token}/g/{id}")).is_ok());
+        let waited = t.elapsed();
+        away.join().unwrap();
+        waited
+    });
+    assert!(waited < std::time::Duration::from_millis(100), "Photos waited {waited:?} for a sync");
+    let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
+
     // Hidden: with it closed, every action is walked and nothing of the
     // hidden photo leaks: no id, no count, no byte
     ask(serde_json::json!({ "do": "albumNew", "album": "a".repeat(32), "name": "Both" })).unwrap();

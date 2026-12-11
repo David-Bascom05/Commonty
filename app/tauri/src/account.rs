@@ -631,9 +631,15 @@ impl Device {
         if !inner.lock.finish_unlock(ticket, now()) {
             return Err("locked again while signing in".into());
         }
+        crate::photos::keep_keys(&self.dir, &client);
+        // a sync never holds the client long for uploads: the uploader
+        // takes them (upload_loop), this only if a sync comes first
+        client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         inner.client = Some(client);
         inner.synced = now();
         drop(inner);
+        // the sitting known at once: reads that never wait go by it
+        let _ = self.session();
         let _ = self.fresh_state();
         Ok(())
     }

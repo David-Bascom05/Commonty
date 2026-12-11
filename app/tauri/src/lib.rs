@@ -395,6 +395,11 @@ pub fn run() {
                 }
                 let device = handle.state::<Device>();
                 device.tick();
+                // the uploader, after a sign-in too (one runs at a time)
+                if device.with_client(|_| Ok(())).is_ok() && !Device::uploading() {
+                    let h = handle.clone();
+                    std::thread::spawn(move || h.state::<Device>().upload_loop());
+                }
                 // a sync every ten minutes or so while in front, and at
                 // once on a new network (core::sync)
                 let synced = device.sync_if_due(net::network_now());

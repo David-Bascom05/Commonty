@@ -131,13 +131,26 @@ function oneForOne(img) {
   return img;
 }
 
-const months = new Map(); // view/month -> entries
-async function month(view, m) {
+// view/month -> { count, p }: a month read again when the summary counts
+// it differently (photos added or taken away meanwhile, an import under
+// way), so its rows never show empty places
+const months = new Map();
+function month(view, m, count) {
   const key = `${view}/${m}`;
-  if (!months.has(key)) months.set(key, invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } }));
-  return months.get(key);
+  const had = months.get(key);
+  if (had && (count === undefined || had.count === count)) return had.p;
+  const p = invoke("photos", { action: { do: "month", view, month: m, dpr: devicePixelRatio } });
+  // a month that could not be read is asked again next time
+  const kept = { count, p: p.catch((e) => { if (months.get(key) === kept) months.delete(key); throw e; }) };
+  months.set(key, kept);
+  return kept.p;
 }
-export function forgetMonths() { months.clear(); }
+export function forgetMonths() { months.clear(); opens.clear(); }
+// the last answer to "open", by view: the grid is drawn from it at once
+// while the device answers again
+const opens = new Map();
+// what an "open" waits before the page says the device is busy
+const SLOW_OPEN = 1500;
 
 // Home readies the timeline's first screen of tiles, decoded, so Photos
 // opens drawn from pictures already here (at most once a minute)
@@ -233,7 +246,11 @@ export const photos = {
     } }) : null;
     const count = el("span", { className: "ph-count" });
     const head = el("div", { className: "ph-head" }, el("h1", { text: title }), count, el("span", { className: "grow" }), empty, view === "timeline" ? add : null);
-    const page = el("div", { className: "ph-page" }, side(view), el("main", { className: "ph-main" }, head, scroller));
+    // quiet word on the page when the device is slow or could not answer:
+    // the grid stays as it was
+    const note = el("span", { className: "ph-note", role: "status" });
+    head.insertBefore(note, head.querySelector(".grow"));
+    const page = el("div", { className: "ph-page ph-timeline" }, side(view), el("main", { className: "ph-main" }, head, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
     let tile = 0, cols = 1;
@@ -250,7 +267,7 @@ export const photos = {
     let lastTop = 0, lastT = performance.now(), speed = 0;
 
     function build() {
-      const w = scroller.clientWidth - 8;
+      const w = sizer.clientWidth;
       cols = Math.max(3, Math.floor(w / (phoneish() ? 110 : 180)));
       tile = Math.floor((w - GAP * (cols - 1)) / cols);
       layout = [];
@@ -259,7 +276,7 @@ export const photos = {
         layout.push({ top: y, height: HEAD, kind: "head", month: m.month, label: monthName(m.month) });
         y += HEAD;
         for (let i = 0; i < m.count; i += cols) {
-          layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, start: i });
+          layout.push({ top: y, height: tile + GAP, kind: "row", month: m.month, count: m.count, start: i });
           y += tile + GAP;
         }
       }
@@ -277,7 +294,8 @@ export const photos = {
     }
 
     async function fill(rowEl, r) {
-      const entries = await month(view, r.month);
+      let entries;
+      try { entries = await month(view, r.month, r.count); } catch { return; }
       const part = entries.slice(r.start, r.start + cols);
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
@@ -340,7 +358,7 @@ export const photos = {
       for (let i = lo; i <= hiRow; i++) {
         const r = layout[i];
         if (r.kind !== "row") continue;
-        month(view, r.month).then((entries) => { for (const e of entries.slice(r.start, r.start + cols)) decoded(tileUrl(e.id)); });
+        month(view, r.month, r.count).then((entries) => { for (const e of entries.slice(r.start, r.start + cols)) decoded(tileUrl(e.id)); }, () => {});
       }
     }
 
@@ -352,7 +370,7 @@ export const photos = {
       const top = scroller.scrollTop, h = scroller.clientHeight, mid = top + h / 2;
       const from = find(Math.max(0, top - tile)), to = find(top + h + tile);
       const rowsNear = layout.slice(from, to + 1).filter((r) => r.kind === "row");
-      Promise.all(rowsNear.map((r) => month(view, r.month))).then((all) => {
+      Promise.all(rowsNear.map((r) => month(view, r.month, r.count))).then((all) => {
         const list = [];
         rowsNear.forEach((r, k) => all[k].slice(r.start, r.start + cols).forEach((e, c) => {
           const y = r.top + tile / 2, x = c * (tile + GAP) + tile / 2;
@@ -375,23 +393,69 @@ export const photos = {
       settle = setTimeout(onScreen, speed > 0.3 ? 80 : 16);
     }, { passive: true });
     const ro = new ResizeObserver(() => build());
-    // one call: this opening's token, the months, and the newest month's
-    // photos, so the first screen waits on a single round trip
-    invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+    // what the grid shows: the summary as last read, drawn now, and again
+    // whenever the device answers with another
+    let shown = "";
+    const show = (o) => {
       if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
-      if (o.first) months.set(`${view}/${o.first.month}`, Promise.resolve(o.first.entries));
-      return o.summary;
-    }).then((s) => {
-      window.__photos.opened = performance.now() - began;
-      summary = s;
-      const total = s.reduce((n, m) => n + m.count, 0);
+      const key = JSON.stringify(o.summary);
+      if (key === shown) return;
+      shown = key;
+      if (o.first) {
+        const c = o.summary.find((m) => m.month === o.first.month)?.count;
+        months.set(`${view}/${o.first.month}`, { count: c, p: Promise.resolve(o.first.entries) });
+      }
+      if (window.__photos.opened < 0) window.__photos.opened = performance.now() - began;
+      summary = o.summary;
+      const total = summary.reduce((n, m) => n + m.count, 0);
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
-      if (!total) { scroller.replaceChildren(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      if (!total) { sizer.replaceChildren(); layout = []; rows.clear(); sizer.append(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
+      sizer.querySelector(".empty")?.remove();
+      const first = !layout.length;
       ro.observe(scroller);
       build();
-      if (p.at) scroller.scrollTop = p.at;
-    }, fail);
-    photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+      if (first && p.at) scroller.scrollTop = p.at;
+    };
+    const kept = opens.get(view);
+    if (kept) show(kept);
+    // one call: this opening's token, the months, and the newest month's
+    // photos, so the first screen waits on a single round trip. Slow or
+    // failing, the page keeps what it shows and says so quietly; it asks
+    // again while it is open
+    let asking = 0, again = 0, left = false;
+    const open = () => {
+      if (left) return;
+      const n = ++asking;
+      const slow = setTimeout(() => { if (n === asking) note.textContent = "Waiting for this device"; }, SLOW_OPEN);
+      invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+        clearTimeout(slow);
+        if (n !== asking) return;
+        if (!/^Importing/.test(note.textContent)) note.textContent = "";
+        opens.set(view, o);
+        show(o);
+      }, (e) => {
+        clearTimeout(slow);
+        if (n !== asking) return;
+        note.textContent = shown ? "Not up to date" : "Photos could not be read just now";
+        console.info("photos: open", e);
+        clearTimeout(again);
+        again = setTimeout(open, 3000);
+      });
+    };
+    open();
+    // an import under way: its progress in the head, and the grid read
+    // again as photos arrive
+    let watching = 0;
+    const progress = () => invoke("photos", { action: { do: "importState" } }).then((st) => {
+      if (left) return;
+      const running = st.running || st.stage === "Reading files";
+      if (running) note.textContent = st.total ? `Importing ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.done ? `Importing, ${st.done.toLocaleString()} so far` : "Importing";
+      else if (/^Importing/.test(note.textContent)) note.textContent = "";
+      if (running) open();
+      watching = setTimeout(progress, running ? 2000 : 10000);
+    }, () => { if (!left) watching = setTimeout(progress, 10000); });
+    if (view === "timeline") watching = setTimeout(progress, 0);
+    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

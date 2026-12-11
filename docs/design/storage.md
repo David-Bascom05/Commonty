@@ -657,6 +657,7 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Reading from boxes elsewhere | What their upload allows, nearest pieces first |
 | A movie starting | Under a second, anywhere |
 | Saving | Done on the device at once; uploading follows |
+| Reading or saving while an upload runs | Never waits on it: the app's uploader holds the client only between its steps (`core/storage/store/src/upload.rs`), and a sync uploads at most 10 s |
 | Listing 10,000 files | Under 100 ms, from the local index |
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |

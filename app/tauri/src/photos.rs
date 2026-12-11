@@ -39,8 +39,29 @@ fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     OPEN.get_or_init(Default::default)
 }
 
+// the device key and the fingerprint key, taken when the client is made
+// at an unlock, so opening Photos never waits for the client
+type Keys = (Arc<dyn commonty_storage::keys::DeviceKey>, [u8; 32]);
+fn keys() -> &'static Mutex<HashMap<PathBuf, Keys>> {
+    static K: OnceLock<Mutex<HashMap<PathBuf, Keys>>> = OnceLock::new();
+    K.get_or_init(Default::default)
+}
+pub(crate) fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client) {
+    if let Ok(gen0) = c.ring().gen(0) {
+        let k = (c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data));
+        keys().lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), k);
+    }
+}
+
+/// The library closed as at a restart, its keys kept as an unlock keeps them.
+#[cfg(test)]
+pub(crate) fn close_library(device: &Device) {
+    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+}
+
 /// Forget the open library (the device locked).
 pub(crate) fn forget(device: &Device) {
+    keys().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     crate::photos_albums::forget();
     crate::photos_agent::forget();
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
@@ -97,10 +118,15 @@ fn opened(device: &Device) -> Result<Opened, String> {
     // the client only for the device key and the fingerprint key: the file
     // and the unsealing (a TPM's, on some devices) wait outside the device's
     // state, which the status reads (2026-12-10: 237 ms behind an unlock)
-    let (device_key, fp_key) = device.with_client(|c| {
-        let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-        Ok((c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data)))
-    })?;
+    // kept from the unlock: a sync holding the client never holds Photos up
+    let kept = keys().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).cloned();
+    let (device_key, fp_key) = match kept {
+        Some(k) => k,
+        None => device.with_client(|c| {
+            let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+            Ok((c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data)))
+        })?,
+    };
     let sealed = dir.join("key.sealed");
     let key: [u8; 32] = match std::fs::read(&sealed) {
         Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged photos key")?,
@@ -141,7 +167,9 @@ fn entry(e: &index::Entry) -> Value {
 
 impl Device {
     /// Every Photos call first: refused while the device is locked.
-    pub(crate) fn photos_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
+    /// Never waits on a client out on the network (a sync): Photos reads
+    /// from this device's copies, and a change waits for the client itself
+    pub(crate) fn photos_unlocked(&self) -> Result<(), String> { self.unlocked_here() }
 
     fn hidden_open(&self) -> bool {
         hidden_until().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|t| crate::device::now() < *t)

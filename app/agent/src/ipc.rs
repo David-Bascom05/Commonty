@@ -160,7 +160,28 @@ mod unix {
         }
     }
 
+    /// Whether the other end has gone, asked from another thread while
+    /// its request is served: a program that stopped has its work stopped
+    pub struct Watcher(Option<UnixStream>);
+
+    impl Watcher {
+        pub fn gone(&self) -> bool {
+            let Some(s) = &self.0 else { return false };
+            let mut b = [0u8; 1];
+            // a look, taking nothing: 0 is the other end closed
+            let n = unsafe { libc::recv(s.as_raw_fd(), b.as_mut_ptr().cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+            match n {
+                0 => true,
+                n if n > 0 => false,
+                _ => !matches!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
+            }
+        }
+    }
+
     impl Stream {
+        pub fn watcher(&self) -> Watcher {
+            Watcher(self.0.try_clone().ok())
+        }
         pub fn closer(&self) -> Closer {
             Closer(self.0.try_clone().ok())
         }
@@ -270,7 +291,7 @@ mod win {
     };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-        GetNamedPipeServerProcessId, WaitNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        GetNamedPipeServerProcessId, PeekNamedPipe, WaitNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
         PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
     use windows::Win32::System::Threading::{
@@ -374,7 +395,22 @@ mod win {
         }
     }
 
+    /// Whether the other end has gone, asked from another thread while
+    /// its request is served: a program that stopped has its work stopped
+    pub struct Watcher(isize);
+
+    impl Watcher {
+        pub fn gone(&self) -> bool {
+            let mut avail = 0u32;
+            // a look, taking nothing: a pipe whose other end closed fails it
+            unsafe { PeekNamedPipe(HANDLE(self.0 as *mut _), None, 0, None, Some(&mut avail), None).is_err() }
+        }
+    }
+
     impl Stream {
+        pub fn watcher(&self) -> Watcher {
+            Watcher(self.0.as_raw_handle() as isize)
+        }
         pub fn closer(&self) -> Closer {
             Closer(self.0.as_raw_handle() as isize, true)
         }
@@ -530,6 +566,38 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A program killed while its request is served: the app sees it gone
+    // (its work is stopped, server.rs), and not before
+    #[test]
+    fn the_app_sees_a_program_go() {
+        let _tmp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let path = _tmp.path().join("agent").join("agent.sock");
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\commonty-agent-gone-{}", std::process::id()));
+        let l = Listener::bind(&path).unwrap();
+        let p2 = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || {
+            let mut s = connect(&p2).unwrap();
+            s.write_all(b"req").unwrap();
+            rx.recv().unwrap();
+            drop(s);
+        });
+        let (mut s, _) = l.accept().unwrap();
+        let mut b = [0u8; 3];
+        s.read_exact(&mut b).unwrap();
+        let w = s.watcher();
+        assert!(!w.gone(), "still there while it waits for its answer");
+        tx.send(()).unwrap();
+        t.join().unwrap();
+        let t0 = std::time::Instant::now();
+        while !w.gone() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(2), "the program's end was not seen");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn this_user_connects_and_both_ends_are_checked() {
