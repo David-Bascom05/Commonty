@@ -1,4 +1,4 @@
-# Windows runner: state (2026-12-09)
+# Windows runner: state (2026-12-11)
 
 Branch `ci-windows`, PR #126. Design: docs/design/ci.md (Windows).
 
@@ -20,21 +20,29 @@ Branch `ci-windows`, PR #126. Design: docs/design/ci.md (Windows).
   slow Windows resets the port), and once on the busy laptop too. With NVMe
   it is worth one more try.
 
-## GitHub's tool set (`core/ci/images/windows-full`), in progress
-- windows-2025 template staged at its restarts (`plan.ps1`), run by
-  `run.ps1` from a stage disk the base checks (`windows/stage.ps1`: a copy
-  only SYSTEM reaches, manifest MACed with the build's own key), network
-  recorded through `ubuntu-full/replay.py`, progress on the serial port.
-- Stage 1 recorded (PowerShell modules, WSL, Chocolatey, base config).
-  Stages 1-3 being re-recorded on an NVMe base:
-  `/home/david-bascom/data/windows-full/rec3` (base `base2`, its stage key
-  beside it). Visual Studio is stage 3: Community with GitHub's component
-  list less Enterprise's own (`compat.ps1`).
-- Left: stages 4-7; `lock.py --drop core/ci/images/windows-full/background.txt`
-  (Windows' own traffic carries the VM's device tickets: never in the
-  bundle) plus Windows' immutable URL patterns; publish the bundle; a replay
-  builder the box runs after its base (`os/services/ci/images.nix`, a
-  `windows-full` image needing ~150 GB); check the result on a box.
+## The lean image (`core/ci/images/windows-lean`): `windows-latest`
+- David's decision (2026-12-10): lean first. MSVC Build Tools (C++),
+  rustup (stable, MSVC, clippy, rustfmt), Node LTS, Python 3, 7-Zip, over
+  the base's Git, Git Bash and PowerShell 7. Two stages: install; restart,
+  check every tool and build a crate with MSVC, seal.
+- Recorded 2026-12-11 (rustc 1.100.1, Node 26.15.0, Python 3.15.3, 7-Zip
+  26.06, Git 2.56.1); 21.1 GiB flattened. Lock in `lock.json`, bundle
+  (72 MB) in the `ci-inputs-windows-lean-20261211` prerelease; 1.9 GB of
+  downloads fetched again by hash.
+- Jobs get the image's PATH and variables from `guest.json` (`path`,
+  `env`), written at the seal, and per-job `RUSTUP_HOME` (seeded from
+  `C:\rust\rustup`) and `CARGO_HOME` (`homes`). `C:\rust` is read-only to
+  jobs; the seal fails if anything on the steps' PATH is writable by them.
+- Next: build it on a box (`windows-lean` in the box's image list) and run
+  app.yml's Windows job on it.
+
+## GitHub's whole tool set (`core/ci/images/windows-full`): later
+- runner-images' windows-2025 template staged at its restarts
+  (`plan.ps1`), built on no box. Stages 1-4 recorded and stage 5's scripts
+  proven in a debug run up to LLVM; stages 6-7 (GitHub's tests,
+  `tests.ps1`, and the seal) not yet. Fixes found on the way are in
+  `run.ps1` and `compat.ps1` (MSYS2 and Java trust, curl revocation, C:
+  growth over WinRE, provisioners without our exception handler).
 - Not carried from GitHub's template (plan.ps1 says why): Server features,
   Docker and Compose, Service Fabric, TESTSIGNING, Windows Update, .NET 3.5,
   Sysprep.
