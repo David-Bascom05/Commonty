@@ -13,6 +13,23 @@ use std::sync::Mutex;
 // beside the list, and outside every name a request reaches
 const STAGERS_HIGH: &str = "public/stagers-high";
 
+/// Protomaps' build list (public::UPSTREAM), fetched by this device itself
+/// over HTTPS, for an admin's check before signing a staged planet
+pub fn upstream_builds() -> Result<Vec<u8>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .https_only(true)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+    let mut resp = agent.get(public::UPSTREAM).call().map_err(|e| format!("Protomaps' build list: {e}"))?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(format!("Protomaps' build list: HTTP {status}"));
+    }
+    resp.body_mut().with_config().limit(public::MOST_UPSTREAM).read_to_vec().map_err(|e| format!("Protomaps' build list: {e}"))
+}
+
 pub struct PublicGate {
     admins: Vec<String>,
     // every piece hash the records here name; rebuilt from them when needed

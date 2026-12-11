@@ -375,9 +375,43 @@ pub fn verify(record: &Record, boxes: &Boxes, progress: &(dyn Fn(u64, u64) + Syn
     Ok(())
 }
 
+/// Where Protomaps lists its dated planet builds, each with its size and
+/// BLAKE3 (`b3sum`): what a staged planet must be before an admin signs it.
+pub const UPSTREAM: &str = "https://build-metadata.protomaps.dev/builds.json";
+/// The most the build list may be (it is tens of kilobytes).
+pub const MOST_UPSTREAM: u64 = 4 << 20;
+
+/// The staged planet is exactly Protomaps' build of its date: the build list
+/// (`builds`, fetched by the admin's own device from UPSTREAM) names
+/// `<version>.pmtiles` with the record's size and whole-file BLAKE3. A build
+/// the list does not name, or names without a BLAKE3, is never signed.
+pub fn upstream_matches(record: &Record, builds: &[u8]) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Build { key: String, size: u64, b3sum: Option<String> }
+    if record.name != STAGEABLE { return Err("only the planet has an upstream build".into()); }
+    let list: Vec<Build> = serde_json::from_slice(builds).map_err(|e| format!("Protomaps' build list does not read: {e}"))?;
+    let key = format!("{}.pmtiles", record.version);
+    let b = list.iter().find(|b| b.key == key).ok_or_else(|| format!("Protomaps lists no build {key}"))?;
+    let b3 = b.b3sum.as_deref().ok_or_else(|| format!("Protomaps gives no BLAKE3 for {key}"))?;
+    if b.size != record.size || !b3.eq_ignore_ascii_case(&record.blake3) {
+        return Err(format!("the staged planet is not Protomaps' build {key}"));
+    }
+    Ok(())
+}
+
+/// What an admin's device does with a staged planet: it must be Protomaps'
+/// build of its date (upstream_matches, `builds` fetched by this device),
+/// then every chunk is read back from the boxes and checked (verify), and
+/// only then is it signed and published.
+pub fn check_and_sign(record: &Record, boxes: &Boxes, builds: &[u8], progress: &(dyn Fn(u64, u64) + Sync), sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
+    upstream_matches(record, builds)?;
+    verify(record, boxes, progress)?;
+    sign_verified(record, boxes, sign)
+}
+
 /// The admin's signature over a record its device has verified, and the
 /// record published: every piece is already in place.
-pub fn sign_verified(record: &Record, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
+fn sign_verified(record: &Record, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
     let text = serde_json::to_string(record).map_err(|e| e.to_string())?;
     let signed = Signed { signature: sign(text.as_bytes())?, record: text };
     put_all(boxes, &record_name(&record.name), &serde_json::to_vec(&signed).map_err(|e| e.to_string())?)?;
@@ -809,7 +843,24 @@ mod tests {
         let fine = stage(&path, STAGEABLE, 20261203, &mine, &boxes, &|_, _, _| {}).unwrap();
         mems[at(1)].put(&piece_name(&c.pieces[1]), &split(&data[CHUNK as usize..]).unwrap()[1].1).unwrap();
         verify(&fine, &boxes, &|_, _| {}).unwrap();
-        sign_verified(&fine, &boxes, &sign).unwrap();
+        // a staging that is not Protomaps' build of its date is never signed:
+        // another hash, another size, a date not listed, a build without a BLAKE3
+        let build = |key: &str, size: u64, b3: Option<&str>| serde_json::to_vec(&serde_json::json!([
+            { "key": "20261202.pmtiles", "size": 1, "md5sum": "x" },
+            { "key": key, "size": size, "b3sum": b3, "md5sum": "x", "uploaded": "2026-12-03T09:00:00Z", "version": "4.15.2" },
+        ])).unwrap();
+        let other_hash = "ab".repeat(32);
+        for builds in [
+            build("20261203.pmtiles", fine.size, Some(&other_hash)),
+            build("20261203.pmtiles", fine.size + 1, Some(&fine.blake3)),
+            build("20261204.pmtiles", fine.size, Some(&fine.blake3)),
+            build("20261203.pmtiles", fine.size, None),
+            b"not json".to_vec(),
+        ] {
+            assert!(check_and_sign(&fine, &boxes, &builds, &|_, _| {}, &sign).is_err());
+            assert!(newest(STAGEABLE, &admins, &boxes).is_err(), "nothing signed");
+        }
+        check_and_sign(&fine, &boxes, &build("20261203.pmtiles", fine.size, Some(&fine.blake3.to_uppercase())), &|_, _| {}, &sign).unwrap();
         let (_, got) = newest(STAGEABLE, &admins, &boxes).unwrap();
         assert_eq!(Reader::new(got, &boxes, None).read(0, CHUNK + 777).unwrap(), data);
         // what is staged no newer than the signed version is no longer offered

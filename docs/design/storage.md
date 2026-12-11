@@ -818,7 +818,11 @@ public data the service itself ships, today the map's planet file
     lengths first.
   - The admin's device (the app's Map page on the admin's computer, or
     `public sign`) shows the staged version and its record's digest, then
-    reads every chunk of exactly that record back from the boxes, checks
+    fetches Protomaps' own list of its builds over HTTPS
+    (build-metadata.protomaps.dev/builds.json) and refuses unless the list
+    names the build of that date with the record's size and whole-file
+    BLAKE3 (its `b3sum`), so a stager can only ever stage Protomaps' file;
+    it then reads every chunk of exactly that record back from the boxes, checks
     each piece and chunk, the whole file's BLAKE3 and its PMTiles header,
     and only then signs that record with the admin key and publishes it.
   - Staged pieces that are not signed, and their records, are dropped after

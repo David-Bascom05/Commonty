@@ -249,8 +249,9 @@ pub(crate) fn status(device: &Device) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "check": check, "sign": sign, "verifying": verifying }))
 }
 
-/// The admin's device reads every chunk of exactly the staged record the
-/// admin was shown (`shown`, its digest) back from the boxes and checks it,
+/// The admin's device checks the staged record the admin was shown
+/// (`shown`, its digest) is Protomaps' build of its date by Protomaps' own
+/// list, reads every chunk of it back from the boxes and checks it,
 /// then signs it with the key in this computer's ssh agent and publishes
 /// it. Runs off the window; status() tells how far it is.
 pub(crate) fn sign(device: &Device, file: &str, shown: &str) -> Result<serde_json::Value, String> {
@@ -283,7 +284,10 @@ pub(crate) fn sign(device: &Device, file: &str, shown: &str) -> Result<serde_jso
             if !out.status.success() { return Err("the ssh agent did not sign".into()); }
             String::from_utf8(out.stdout).map_err(|e| e.to_string())
         };
-        let end = public::verify(&st.record, &boxes, &progress).and_then(|()| public::sign_verified(&st.record, &boxes, &signer).map(|_| ()));
+        // Protomaps' own list of its builds, fetched here: the staging must be
+        // exactly the build of its date before anything is read or signed
+        let end = commonty_storage_net::public::upstream_builds()
+            .and_then(|builds| public::check_and_sign(&st.record, &boxes, &builds, &progress, &signer).map(|_| ()));
         if let Some(s) = signing().lock().unwrap_or_else(|e| e.into_inner()).as_mut() { s.end = Some(end); }
     });
     Ok(serde_json::json!({ "name": FILE, "version": version }))

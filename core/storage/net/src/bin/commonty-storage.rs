@@ -211,10 +211,10 @@ fn public(args: &[String]) -> Result<(), String> {
                 // then: exactly that record, every chunk read back and checked here, then signed
                 Some(d) => {
                     let st = found.iter().find(|st| p::digest(&st.record) == *d).ok_or("nothing staged has that digest")?;
-                    p::verify(&st.record, &boxes, &|done, of| progress("checking", done, of))?;
+                    let builds = commonty_storage_net::public::upstream_builds()?;
+                    p::check_and_sign(&st.record, &boxes, &builds, &|done, of| progress("checking", done, of), &sign(&key))?;
                     eprintln!();
-                    p::sign_verified(&st.record, &boxes, &sign(&key))?;
-                    println!("{name} version {}: every chunk read back and checked; signed and published", st.record.version);
+                    println!("{name} version {}: Protomaps' build of that date, every chunk read back and checked; signed and published", st.record.version);
                     Ok(())
                 }
             }

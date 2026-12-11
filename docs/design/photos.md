@@ -227,7 +227,8 @@ way.
   once they no longer split, opens the photos there.
 - Quarterly, a device or box with room downloads the new planet and
   stages it with no key; the Map page on the admin's computer offers it,
-  reads every chunk back, checks it and signs it. Weekly, any computer
+  checks it is Protomaps' build of that date by Protomaps' own list, reads
+  every chunk back, checks it and signs it. Weekly, any computer
   checks the published file and puts back what a box lost (storage.md,
   Public fleet files).
 

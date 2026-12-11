@@ -132,13 +132,18 @@ fn inflate(c: Compression, b: Vec<u8>, most: u64) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The most entries one directory may hold (a planet's leaves hold a few thousand).
+pub const MOST_ENTRIES: u64 = 1 << 20;
+
 pub fn parse_directory(b: &[u8]) -> Result<Vec<Entry>, String> {
     let mut at = 0;
-    let n = varint(b, &mut at)? as usize;
-    // each entry takes at least four bytes
-    if n > b.len() {
-        return Err("a PMTiles directory with more entries than bytes".into());
+    let n = varint(b, &mut at)?;
+    // each entry takes at least four bytes (one varint per field), and no
+    // directory of a real planet comes near MOST_ENTRIES
+    if n > MOST_ENTRIES || n.saturating_mul(4) > (b.len() - at) as u64 {
+        return Err("a PMTiles directory with more entries than its bytes or the cap allow".into());
     }
+    let n = n as usize;
     let mut e = vec![Entry { tile_id: 0, offset: 0, length: 0, run_length: 0 }; n];
     let mut last = 0u64;
     for x in e.iter_mut() {
@@ -418,6 +423,22 @@ mod tests {
                     let _ = p.tile(z, x, y);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_directory_claiming_more_entries_than_it_holds_is_refused() {
+        let e = vec![Entry { tile_id: 1, offset: 0, length: 10, run_length: 1 }; 3];
+        assert_eq!(parse_directory(&write::directory(&e)).unwrap(), e);
+        // a count past its bytes (four per entry), past the cap, or a varint's worth of entries in a few bytes
+        for n in [4u64, 1000, MOST_ENTRIES + 1, u64::MAX >> 1] {
+            let mut b = Vec::new();
+            let mut v = n;
+            while v >= 0x80 { b.push((v as u8) | 0x80); v >>= 7; }
+            b.push(v as u8);
+            // the one past the cap has all the bytes it would need
+            b.extend(vec![0u8; if n == MOST_ENTRIES + 1 { (n * 4) as usize } else { 12 }]);
+            assert!(parse_directory(&b).is_err(), "{n}");
         }
     }
 }
