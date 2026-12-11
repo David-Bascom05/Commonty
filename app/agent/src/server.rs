@@ -580,7 +580,7 @@ mod tests {
 
     fn server() -> (Arc<Server>, Arc<TestBackend>, Program, Permit) {
         let backend = Arc::new(TestBackend(AtomicU64::new(1)));
-        let program = Program { pid: 1, start: 1, path: "test-program".into() };
+        let program = Program { path: "test-program".into(), digest: "ab".repeat(32), process: None };
         let mut gate = Gate::default();
         gate.session(Some(1));
         gate.answer(&program, Service::Git, true);
