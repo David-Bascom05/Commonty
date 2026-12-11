@@ -24,7 +24,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -138,6 +138,20 @@ async function month(view, m) {
   return months.get(key);
 }
 export function forgetMonths() { months.clear(); }
+
+// Home readies the timeline's first screen of tiles, decoded, so Photos
+// opens drawn from pictures already here (at most once a minute)
+let warmedAt = -Infinity;
+export function warm() {
+  if (performance.now() - warmedAt < 60_000) return;
+  warmedAt = performance.now();
+  invoke("photos", { action: { do: "open", view: "timeline", dpr: devicePixelRatio } }).then((o) => {
+    if (!base) { base = `${scheme}${o.token}/`; session = Promise.resolve(); }
+    const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
+    const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
+    for (const e of (o.first?.entries ?? []).slice(0, cols * rows)) decoded(tileUrl(e.id));
+  }, () => { warmedAt = -Infinity; });
+}
 
 const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
