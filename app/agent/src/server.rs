@@ -212,6 +212,7 @@ impl Server {
         std::thread::spawn(move || s.accept_loop(listener));
         let s = Arc::downgrade(&server);
         std::thread::spawn(move || {
+            let mut ticks = 0u64;
             while let Some(s) = s.upgrade() {
                 if s.stopped.load(Ordering::SeqCst) {
                     return;
@@ -225,6 +226,10 @@ impl Server {
                 s.cut(|c| s.backend.session() != Some(c.epoch));
                 if is.is_some() {
                     *guard(&s.raised) = None;
+                }
+                ticks += 1;
+                if ticks % 50 == 0 {
+                    guard(&s.gate).forget_ended(peer::alive);
                 }
                 drop(s);
                 std::thread::sleep(Duration::from_millis(200));
@@ -575,7 +580,7 @@ mod tests {
 
     fn server() -> (Arc<Server>, Arc<TestBackend>, Program, Permit) {
         let backend = Arc::new(TestBackend(AtomicU64::new(1)));
-        let program = Program { path: "test-program".into(), digest: "ab".repeat(32) };
+        let program = Program { path: "test-program".into(), digest: "ab".repeat(32), process: None };
         let mut gate = Gate::default();
         gate.session(Some(1));
         gate.answer(&program, Service::Git, true);

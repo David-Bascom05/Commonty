@@ -194,6 +194,14 @@ impl Gate {
         Some(p)
     }
 
+    /// A program known by its process whose process ended keeps its row,
+    /// not its approval
+    pub fn forget_ended(&mut self, alive: impl Fn(&Program) -> bool) {
+        self.allowed.retain(|p, _| alive(p));
+        self.denied.retain(|p, _| alive(p));
+        self.grants.retain(|p, _| alive(p));
+    }
+
     pub fn used(&mut self, p: &Program, s: Service, now: u64) {
         let u = self.used.entry(p.clone()).or_default();
         u.services.insert(s);
@@ -238,7 +246,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn prog(n: u32) -> Program {
-        Program { path: PathBuf::from(format!("/usr/bin/prog{n}")), digest: "d1".repeat(32) }
+        Program { path: PathBuf::from(format!("/usr/bin/prog{n}")), digest: "d1".repeat(32), process: None }
     }
 
     // Photos only within what the person chose: no grant chosen is nothing,
@@ -305,7 +313,7 @@ mod tests {
         assert!(g.begin_ask(&a, 150).is_err(), "quiet for a minute after");
         g.begin_ask(&a, 200).unwrap();
         // the same file, other bytes: still the same file asking
-        let again = Program { path: a.path.clone(), digest: "e2".repeat(32) };
+        let again = Program { path: a.path.clone(), digest: "e2".repeat(32), process: None };
         g.begin_ask(&again, 201).unwrap_err();
         g.end_ask(&a, true);
         for i in 10..10 + MOST_WAITING as u32 {
@@ -350,7 +358,7 @@ mod tests {
         assert_eq!(g.decide(&again, Service::Photos), Decision::Allowed);
         assert_eq!(g.grant_of(&again, Service::Photos), Some(Grant { write: true, albums: None }));
         assert_eq!(g.decide(&prog(2), Service::Photos), Decision::Ask, "another file");
-        let swapped = Program { path: a.path.clone(), digest: "e2".repeat(32) };
+        let swapped = Program { path: a.path.clone(), digest: "e2".repeat(32), process: None };
         assert_eq!(g.decide(&swapped, Service::Photos), Decision::Ask, "other bytes at its path");
         assert_ne!(swapped.key(), a.key());
         // revoked in Developer settings: asked again

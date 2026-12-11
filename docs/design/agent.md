@@ -172,9 +172,20 @@ read), never its process. Run again, it is the same program and is not
 asked again; another file with the same bytes, or other bytes put at the
 same path, is another program, asked about on its own. A file is hashed
 once while unchanged (its inode and ctime, which this user cannot set
-back). On Mac and Windows the hash is read from the path after the process
-started; Windows will not let a running program's file be replaced, a Mac
-will. A program not installed where programs are
+back). Two kinds are known by their process instead (pid and start time),
+as before, and asked about on each run:
+
+- Interpreters and hosts (`python`, `node`, `perl`, `ruby`, `java`,
+  `osascript`, `wscript`, the dynamic loader, …): what they run is a
+  script, so allowing the file would allow every script, and the script
+  named in argv is what the process itself says.
+- On Mac and Windows, where the bytes can only be read by path after the
+  process started, a file this user could replace (anything outside the
+  install folders, or writable by this user): a file put at the path since
+  would answer for it. Files only an administrator can write are hashed and
+  remembered, their times not this user's to set.
+
+A program not installed where programs are
 (system folders, Nix's store, Program Files and System32 on Windows, none
 of them writable by this user) is named in its question with
 where it is, "kitty (from /home/d/.cache/x)", since any file can name

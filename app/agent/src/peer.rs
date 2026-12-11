@@ -23,13 +23,25 @@ pub fn shown(s: &str) -> String {
 }
 
 /// A program as approvals know it: its file and that file's bytes (SHA-256),
-/// never its process, so the same program run again is the same program,
-/// and another file, or other bytes at the same path, is another
+/// so the same program run again is the same program, and another file, or
+/// other bytes at the same path, is another. An interpreter, or a file whose
+/// bytes cannot be read from the kernel's own handle on it, is its process
+/// instead (see [`remembered`])
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct Program {
     pub path: PathBuf,
-    /// the executable's SHA-256, hex, read from the file the process runs
+    /// the executable's SHA-256, hex, read from the file the process runs;
+    /// empty for a program known by its process
     pub digest: String,
+    /// Some: this process alone, not every run of the file
+    pub process: Option<Process>,
+}
+
+/// One process: a reused pid is another
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Process {
+    pub pid: u32,
+    pub start: u64,
 }
 
 impl Program {
@@ -57,26 +69,7 @@ impl Program {
     /// store, Program Files. A file anywhere else may have named itself
     /// after another program, so its question says where it is
     pub fn installed(&self) -> bool {
-        let Some(c) = canon(&self.path) else { return false };
-        let roots: Vec<PathBuf> = if cfg!(windows) {
-            let mut r = Vec::new();
-            for v in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
-                if let Some(d) = std::env::var_os(v) {
-                    r.push(PathBuf::from(d));
-                }
-            }
-            if let Some(w) = std::env::var_os("SystemRoot").map(PathBuf::from) {
-                r.push(w.join("System32"));
-                r.push(w.join("SysWOW64"));
-            }
-            r
-        } else {
-            ["/usr", "/bin", "/sbin", "/opt", "/nix/store", "/snap", "/Applications", "/System", "/Library", "/run/current-system"]
-                .iter()
-                .map(PathBuf::from)
-                .collect()
-        };
-        roots.iter().filter_map(|r| canon(r)).any(|r| c.starts_with(&r)) && !writable(&c)
+        installed(&self.path)
     }
 
     /// The program as a question names it: its name, and where it is when
@@ -91,15 +84,43 @@ impl Program {
         }
     }
 
-    /// Developer settings' name for it: its path and bytes, hashed
+    /// Developer settings' name for it: its path and bytes (or process), hashed
     pub fn key(&self) -> String {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
         h.update(self.path.to_string_lossy().as_bytes());
         h.update([0]);
         h.update(self.digest.as_bytes());
+        if let Some(p) = self.process {
+            h.update(format!("\0{}-{}", p.pid, p.start).as_bytes());
+        }
         h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
     }
+}
+
+/// Installed where programs are installed: system folders, Nix's store,
+/// Program Files, and not writable by this user
+pub fn installed(path: &Path) -> bool {
+    let Some(c) = canon(path) else { return false };
+    let roots: Vec<PathBuf> = if cfg!(windows) {
+        let mut r = Vec::new();
+        for v in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+            if let Some(d) = std::env::var_os(v) {
+                r.push(PathBuf::from(d));
+            }
+        }
+        if let Some(w) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+            r.push(w.join("System32"));
+            r.push(w.join("SysWOW64"));
+        }
+        r
+    } else {
+        ["/usr", "/bin", "/sbin", "/opt", "/nix/store", "/snap", "/Applications", "/System", "/Library", "/run/current-system"]
+            .iter()
+            .map(PathBuf::from)
+            .collect()
+    };
+    roots.iter().filter_map(|r| canon(r)).any(|r| c.starts_with(&r)) && !writable(&c)
 }
 
 // the file's name, by either system's separator: a path read on one system
@@ -373,11 +394,49 @@ pub fn program(pid: u32) -> Option<Program> {
     let k = known();
     let i = choose(&c, &|p| k.plumbing(p))?;
     let p = &c[i];
+    if !remembered(&p.exe, KERNEL_HANDLE) {
+        return Some(Program { path: p.exe.clone(), digest: String::new(), process: Some(Process { pid: p.pid, start: p.start }) });
+    }
     let digest = digest(p)?;
     // the same process running the same file after the bytes were read: not
     // a pid reused, nor a program that became another meanwhile
     read(p.pid).filter(|q| q.start == p.start && q.exe == p.exe)?;
-    Some(Program { path: p.exe.clone(), digest })
+    Some(Program { path: p.exe.clone(), digest, process: None })
+}
+
+/// Whether the process still runs, for a program known by its process; a
+/// program known by its file is always there
+pub fn alive(p: &Program) -> bool {
+    p.process.is_none_or(|q| read(q.pid).is_some_and(|r| r.start == q.start))
+}
+
+// Linux reads a process's bytes through the kernel's own handle on the file
+// it runs; elsewhere only by its path, which a file put there since answers
+const KERNEL_HANDLE: bool = cfg!(any(target_os = "linux", target_os = "android"));
+
+// interpreters and hosts: what they run is a script, not this file, so
+// allowing the file would allow every script. argv names the script, but the
+// process writes its own argv
+fn interpreter(name: &str) -> bool {
+    let n = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == 'w' || c == 'm');
+    matches!(
+        n,
+        "python" | "pypy" | "node" | "nodejs" | "deno" | "bun" | "ruby" | "jruby" | "perl" | "php" | "lua" | "luajit"
+            | "java" | "javaw" | "rscript" | "r" | "julia" | "osascript" | "wscript" | "cscript" | "mshta"
+            | "rundll" | "regsvr" | "tclsh" | "wish" | "guile" | "racket" | "sbcl" | "clisp" | "runghc" | "ghci"
+            | "elixir" | "erl" | "escript" | "dotnet" | "mono" | "awk" | "gawk" | "mawk" | "sed" | "expect"
+            | "electron" | "qemu" | "valgrind" | "gdb" | "lldb" | "strace" | "ltrace" | "ld" | "ld.so"
+    ) || name.starts_with("ld-linux") || name.starts_with("ld-musl") || name.starts_with("qemu-") || name.starts_with("python")
+}
+
+/// Whether an approval for the file at `path` holds for every run of it.
+/// Not for an interpreter (each process is its own program), nor, where the
+/// bytes are read by path, for a file this user could replace while it runs
+pub fn remembered(path: &Path, kernel_handle: bool) -> bool {
+    let n = last_part(path).to_ascii_lowercase();
+    let n = n.strip_suffix(" (deleted)").unwrap_or(&n);
+    let n = n.strip_suffix(".exe").unwrap_or(n);
+    !interpreter(n) && (kernel_handle || installed(path))
 }
 
 // the file a process runs: on Linux the kernel's own handle on it, so a
@@ -414,7 +473,9 @@ const MOST_DIGESTS: usize = 256;
 static DIGESTS: std::sync::Mutex<Option<std::collections::HashMap<Stamp, String>>> = std::sync::Mutex::new(None);
 
 /// The SHA-256 of the file `p` runs, hex; read once while the file is
-/// unchanged. None when it cannot be read whole, or changed while read
+/// unchanged. None when it cannot be read whole, or changed while read.
+/// Only for files [`remembered`]: off Linux those are files only an
+/// administrator can write, so their times are not this user's to set
 pub fn digest(p: &Proc) -> Option<String> {
     use sha2::{Digest, Sha256};
     let file = exe_file(p);
@@ -657,14 +718,14 @@ mod tests {
         let name_ok = plumbing_name(&base(&Proc { exe: link.with_file_name("git"), ..p.clone() }));
         assert!(writable(&link), "a link in /tmp is writable");
         assert!(!k.plumbing(&p));
-        assert!(!Program { path: link.clone(), digest: String::new() }.installed());
+        assert!(!Program { path: link.clone(), digest: String::new(), process: None }.installed());
         assert!(name_ok);
         let _ = std::fs::remove_file(&link);
     }
 
     #[test]
     fn names_shown_drop_exe_and_deleted() {
-        let n = |s: &str| Program { path: PathBuf::from(s), digest: String::new() }.name();
+        let n = |s: &str| Program { path: PathBuf::from(s), digest: String::new(), process: None }.name();
         assert_eq!(n("/usr/bin/kitty"), "kitty");
         assert_eq!(n(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
         assert_eq!(n("/usr/bin/python3 (deleted)"), "python3");
@@ -672,13 +733,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let fake = tmp.path().join("kitty");
         std::fs::write(&fake, b"x").unwrap();
-        let l = Program { path: fake.clone(), digest: String::new() }.label();
+        let l = Program { path: fake.clone(), digest: String::new(), process: None }.label();
         assert!(l.starts_with("kitty (from ") && l.ends_with(")"), "{l}");
         let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|d| d.join(if cfg!(windows) { "cmd.exe" } else { "sh" }))
             .find(|p| p.is_file() && !writable(p));
         if let Some(r) = real {
-            let p = Program { path: std::fs::canonicalize(&r).unwrap(), digest: String::new() };
+            let p = Program { path: std::fs::canonicalize(&r).unwrap(), digest: String::new(), process: None };
             if p.installed() {
                 assert_eq!(p.label(), p.name());
             }
@@ -725,12 +786,17 @@ mod tests {
             f
         };
         let run = |f: &Path| -> (Child, Program) {
-            let c = Command::new(f).arg("30").spawn().unwrap();
+            let c = (0..50)
+                .find_map(|_| Command::new(f).arg("30").spawn().ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                }))
+                .expect("spawned");
             // the walk ends at this process's file; `sleep` itself is asked about
             let p = (0..100)
                 .find_map(|_| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
-                    read(c.id()).filter(|q| q.exe != std::env::current_exe().unwrap()).and_then(|q| digest(&q).map(|d| Program { path: q.exe, digest: d }))
+                    read(c.id()).filter(|q| q.exe != std::env::current_exe().unwrap()).and_then(|q| digest(&q).map(|d| Program { path: q.exe, digest: d, process: None }))
                 })
                 .expect("the child read");
             (c, p)
@@ -749,6 +815,73 @@ mod tests {
         assert_ne!(changed, first, "other bytes at the same path: another program");
         assert_ne!(changed.key(), first.key());
         for c in [&mut c1, &mut c2, &mut c3, &mut c4] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    // an interpreter's file runs any script: each process is its own
+    // program, and so is a file read by path that this user could replace
+    #[test]
+    fn interpreters_and_replaceable_files_are_their_process() {
+        for n in ["/usr/bin/python3", "/usr/bin/python3.12", "/usr/bin/node", "/usr/bin/perl5.38", "/usr/bin/ruby3.2",
+            r"C:\Program Files\nodejs\node.exe", r"C:\Python312\pythonw.exe", "/lib64/ld-linux-x86-64.so.2",
+            "/usr/bin/osascript", "/usr/bin/java"] {
+            assert!(!remembered(Path::new(n), true), "{n}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("tool");
+        std::fs::write(&tool, b"x").unwrap();
+        assert!(remembered(&tool, true), "read through the kernel's handle: remembered");
+        assert!(!remembered(&tool, false), "read by a path this user can write: per process");
+        let cli = tmp.path().join(if cfg!(windows) { "commonty.exe" } else { "commonty" });
+        std::fs::write(&cli, b"x").unwrap();
+        assert!(remembered(&cli, true), "the commonty command is remembered");
+        let sys = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|d| d.join(if cfg!(windows) { "cmd.exe" } else { "sh" }))
+            .find(|p| p.is_file() && installed(p));
+        if let Some(sys) = sys {
+            assert!(remembered(&sys, false), "a file only an administrator can write");
+        }
+        // per process: two runs are two programs, and an ended one goes
+        let a = Program { path: tool.clone(), digest: String::new(), process: Some(Process { pid: 1, start: 1 }) };
+        let b = Program { process: Some(Process { pid: 2, start: 2 }), ..a.clone() };
+        assert_ne!(a, b);
+        assert_ne!(a.key(), b.key());
+        assert!(!alive(&Program { process: Some(Process { pid: std::process::id(), start: u64::MAX }), ..a.clone() }));
+        assert!(alive(&Program { process: None, ..a }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_host_run_again_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join("python3");
+        std::fs::copy(std::fs::canonicalize(&real).unwrap(), &py).unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut kids = Vec::new();
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            // another test's fork may hold the new file open for writing a moment
+            let c = (0..50)
+                .find_map(|_| Command::new(&py).arg("30").spawn().ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                }))
+                .expect("spawned");
+            let p = (0..100).find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                program(c.id()).filter(|p| p.path.ends_with("python3"))
+            });
+            kids.push(c);
+            seen.push(p.expect("the child read"));
+        }
+        assert!(seen[0].process.is_some() && seen[0].digest.is_empty());
+        assert_ne!(seen[0], seen[1], "each run of an interpreter is asked about");
+        for mut c in kids {
             let _ = c.kill();
             let _ = c.wait();
         }

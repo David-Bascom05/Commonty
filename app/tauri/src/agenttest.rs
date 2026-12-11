@@ -191,7 +191,7 @@ impl T {
     // how questions name a program at `path`
     fn label(path: &Path) -> String {
         let path = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
-        commonty_agent::peer::Program { path, digest: String::new() }.label()
+        commonty_agent::peer::Program { path, digest: String::new(), process: None }.label()
     }
 
     fn term(&self) -> String {
