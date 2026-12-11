@@ -516,6 +516,9 @@ impl Server {
             if !self.still(program, service, permit) {
                 return;
             }
+            // a program gone (killed, its terminal closed) ends its work
+            // at the next step, as a withdrawal does
+            let watch = s.watcher();
             let r = {
                 let mut confirm = |risk: Risk| self.confirmed(program, service, permit, || {
                     self.ask(s, Question::Risk { program: program.clone(), risk }, permit)
@@ -525,7 +528,7 @@ impl Server {
                 let asking = program.clone();
                 let server = self.clone();
                 let program = program.clone();
-                let check: Authorization = Arc::new(move || server.still(&program, service, permit));
+                let check: Authorization = Arc::new(move || server.still(&program, service, permit) && !watch.gone());
                 let input = input.as_ref().map(|i| i.0.as_path());
                 if service == Service::Photos {
                     match grant {

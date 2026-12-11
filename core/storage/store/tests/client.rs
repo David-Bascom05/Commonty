@@ -926,3 +926,34 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     assert!(commonty_storage::crypto::open_chunk_hashed(&shared[0].key, &id, &[0; 32], &mut sealed.clone(), &mut out).is_err());
     assert_eq!(w.c.get("photo.jpg").unwrap(), body);
 }
+
+// A flush with a budget stops between bundles and says there is more, at
+// least one bundle each time; flushing again until it says no more uploads
+// everything, readable from the boxes alone (the app's client goes back to
+// the window between turns)
+#[test]
+fn a_budgeted_flush_goes_a_bundle_at_a_time() {
+    let mut w = world(3);
+    let files: Vec<Vec<u8>> = (0..3).map(|i| data(17_000_000, 40 + i)).collect();
+    for (i, f) in files.iter().enumerate() {
+        w.c.put(&format!("big/{i}"), f).unwrap();
+    }
+    w.c.flush_budget = Some(std::time::Duration::ZERO);
+    let mut turns = 0;
+    loop {
+        let r = w.c.flush().unwrap();
+        turns += 1;
+        assert!(r.uploaded + r.migrated <= 1, "one bundle a turn with no time to spare");
+        if !r.more {
+            break;
+        }
+        assert!(turns < 20, "a budgeted flush always goes forward");
+    }
+    assert!(turns >= 3, "more than one turn: {turns}");
+    w.c.flush_budget = None;
+    let (_d, r) = fresh_reader(&mut w);
+    for (i, f) in files.iter().enumerate() {
+        assert_eq!(&r.get(&format!("big/{i}")).unwrap(), f);
+    }
+}
+

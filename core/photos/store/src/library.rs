@@ -158,6 +158,17 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
 }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
+/// The threads an upload's work (renditions, the lossless JPEG form) runs
+/// on: a quarter of the machine, so an import never takes it from the
+/// window.
+fn import_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).max(1);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("photos-import-{i}")).build()
+            .unwrap_or_else(|_| rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("one thread"))
+    })
+}
 pub(crate) const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
 
 impl Photos {
@@ -257,7 +268,7 @@ impl Photos {
     pub fn add(&mut self, b: &dyn Blobs, files: Vec<Upload>, now: i64) -> Result<Vec<Added>, String> {
         Self::writable(b)?;
         struct Made { up: Upload, fp: [u8; 32], kept: Vec<u8>, renditions: Option<commonty_photos_render::Renditions>, details: exif::Details, kind: Kind }
-        let made: Vec<Made> = files.into_par_iter().map(|up| {
+        let made: Vec<Made> = import_pool().install(|| files.into_par_iter().map(|up| {
             let kind = kept::sniff(&up.bytes);
             let fp = fingerprint::of(&self.fp_key, &up.bytes);
             let kept = match kind {
@@ -266,7 +277,7 @@ impl Photos {
                 _ => kept::keep(&up.bytes, &[]),
             };
             Made { renditions: commonty_photos_render::make(&up.bytes).ok(), details: exif::read(&up.bytes), up, fp, kept, kind }
-        }).collect();
+        }).collect());
         let mut out = Vec::new();
         let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
         for m in made {

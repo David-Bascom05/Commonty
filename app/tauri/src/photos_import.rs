@@ -23,7 +23,10 @@ struct Draft {
     takeout: Option<PathBuf>,
 }
 #[derive(Clone, Default)]
-struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String }
+struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String, by_program: Option<std::time::Instant> }
+// a program's import (photos.import, one file a request) counts as running
+// this long after its last file
+const PROGRAM_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
 
 fn draft() -> &'static Mutex<BTreeMap<PathBuf, Draft>> { static D: OnceLock<Mutex<BTreeMap<PathBuf, Draft>>> = OnceLock::new(); D.get_or_init(Default::default) }
 fn progress() -> &'static Mutex<BTreeMap<PathBuf, Progress>> { static P: OnceLock<Mutex<BTreeMap<PathBuf, Progress>>> = OnceLock::new(); P.get_or_init(Default::default) }
@@ -34,7 +37,8 @@ impl Device {
     /// What is picked so far, by name only, and the import's progress.
     pub(crate) fn photos_import_state(&self) -> Value {
         let d = draft().lock().unwrap_or_else(|e| e.into_inner());
-        let p = progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        let mut p = progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        if p.by_program.is_some_and(|t| t.elapsed() > PROGRAM_QUIET) { p.running = false; p.stage = "Done".into(); }
         let d = d.get(&self.dir);
         json!({
             "folders": d.map(|d| names(&d.folders)).unwrap_or_default(),
@@ -65,6 +69,21 @@ impl Device {
     pub(crate) fn photos_import_clear(&self) -> Value {
         draft().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
         self.photos_import_state()
+    }
+
+    /// A file a program imported (photos_agent.rs): counted where Photos
+    /// shows an import's progress, unless the import screen's is running.
+    pub(crate) fn photos_program_imported(&self, failed: Option<String>) {
+        let mut all = progress().lock().unwrap_or_else(|e| e.into_inner());
+        let p = all.entry(self.dir.clone()).or_default();
+        if p.running && p.by_program.is_none() { return; }
+        if !p.by_program.is_some_and(|t| t.elapsed() <= PROGRAM_QUIET) {
+            *p = Progress { stage: "Importing".into(), ..Progress::default() };
+        }
+        p.running = true;
+        p.by_program = Some(std::time::Instant::now());
+        p.done += 1;
+        if let Some(e) = failed { p.failed.push(e); }
     }
 
     /// An import that could not start, said where its progress is read.

@@ -188,8 +188,19 @@ impl Device {
         lib.albums_shown(false).into_iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len() })).collect()
     }
 
-    /// A Photos request from a program, within `grant`
+    /// A Photos request from a program, within `grant`; an import counted
+    /// where Photos shows an import's progress
     pub(crate) fn photos_agent(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
+        confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+        let importing = matches!(req, Request::PhotosImport { .. });
+        let r = self.photos_agent_served(req, program, grant, input, confirm);
+        if importing {
+            self.photos_program_imported(r.as_ref().err().cloned());
+        }
+        r
+    }
+
+    fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
         confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.photos_unlocked()?;
         let p = library_of(self)?;

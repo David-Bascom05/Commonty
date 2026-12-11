@@ -10,6 +10,14 @@
 .ph-btn.primary { border: 0; background: var(--green); color: #fff; }
 .ph-scroll { position: relative; flex: 1; min-height: 0; height: calc(100vh - var(--header) - 90px); overflow-y: auto; overscroll-behavior: contain; contain: strict; }
 .ph-sizer { position: relative; width: 100%; }
+/* the timeline fills the window: its scroll bar is the window's right edge,
+   the photos keep their margin inside it */
+.ph-page.ph-timeline { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
+.ph-timeline .ph-main { height: 100%; padding-right: 0; }
+.ph-timeline .ph-head { padding-right: 28px; }
+.ph-timeline .ph-scroll { height: auto; }
+.ph-timeline .ph-sizer { width: auto; margin-right: 20px; }
+.ph-note { color: var(--ink-4); font-size: 14px; }
 .ph-month { position: absolute; left: 0; right: 0; display: flex; align-items: center; font-weight: 700; font-size: 17px; }
 .ph-row { position: absolute; left: 0; right: 0; display: flex; gap: 4px; contain: layout paint; }
 .ph-tile { position: relative; flex: none; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: transparent; cursor: pointer; }
@@ -61,6 +69,11 @@
 @media (max-width: 720px) {
   .ph-nav { flex-basis: 100%; padding: 8px; border-right: 0; }
   .ph-main { padding: 12px 4px 0; }
+  .ph-page.ph-timeline { height: auto; overflow: visible; }
+  .ph-timeline .ph-main { height: auto; padding-right: 4px; }
+  .ph-timeline .ph-head { padding-right: 0; }
+  .ph-timeline .ph-scroll { height: calc(100vh - var(--header) - 90px); }
+  .ph-timeline .ph-sizer { margin-right: 0; }
   .ph-viewer, .ph-edit { flex-direction: column; }
   /* the photo fills the screen; its details are below it */
   .ph-viewer { overflow-y: auto; }

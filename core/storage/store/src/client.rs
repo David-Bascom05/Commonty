@@ -1,3 +1,6 @@
+#[path = "upload.rs"]
+mod upload;
+pub use upload::{Prepared, Upload};
 use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
@@ -77,6 +80,8 @@ pub struct FlushReport {
     // pieces earlier attempts left behind, now deleted
     pub strays: usize,
     pub warnings: Vec<String>,
+    // stopped at `flush_budget` with bundles still to upload: flush again
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,6 +89,8 @@ pub struct SyncReport {
     pub devices: usize,
     pub published: usize,
     pub flush: Option<String>,
+    // the flush stopped at its budget with bundles still to upload
+    pub more: bool,
     // the account was taken back with the recovery key: records were signed
     // again (nothing is re-encrypted)
     pub resynced: bool,
@@ -231,6 +238,13 @@ pub struct Client {
     // the storage Worker's copy of the account (the relay's): read with the
     // boxes', and told of a newer one at once
     pub account_service: Option<Arc<dyn AccountService>>,
+    // the most one flush spends uploading before it stops between bundles
+    // and says there is more (the app's client goes back to the window
+    // between turns); None uploads everything
+    pub flush_budget: Option<std::time::Duration>,
+    // sealed bundles go up by `take_upload` and its steps (the app's
+    // uploader), never inside a flush, so a sync holds the client briefly
+    pub upload_elsewhere: bool,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -656,6 +670,8 @@ impl Client {
             own_home: None,
             drained: BTreeMap::new(),
             account_service: None,
+            flush_budget: None,
+            upload_elsewhere: false,
         }
     }
 
@@ -2128,36 +2144,7 @@ impl Client {
 
     // the places, and each one's total bytes (0 when its box does not say)
     fn places_and_totals(&self) -> (Vec<Place>, Vec<u64>) {
-        let located = self.located();
-        // each box's place, then its other disks' as the box's
-        let all: Vec<(u64, &BoxRec)> = self
-            .cat
-            .boxes
-            .iter()
-            .map(|b| (b.place, b))
-            .chain(self.disk_places.iter().filter_map(|(p, base)| {
-                self.cat.boxes.iter().find(|b| b.place == *base).map(|b| (*p, b))
-            }))
-            .collect();
-        all.par_iter()
-            .map(|&(id, b)| {
-                let space = self.stores.get(&id).map(|s| s.space());
-                let (region, home) = &located[&b.place];
-                let (free, total) = match &space {
-                    Some(Ok(ft)) => *ft,
-                    _ => (0, 0),
-                };
-                let p = Place {
-                    id,
-                    region: hash64(region),
-                    home: hash64(&format!("{region}\n{home}")),
-                    box_id: hash64(&format!("{region}\n{home}\n{}", b.name)),
-                    free,
-                    up: matches!(space, Some(Ok(_))),
-                };
-                (p, total)
-            })
-            .unzip()
+        self.place_view().places_and_totals()
     }
 
     // names the owner's own home by one of its boxes; None forgets it
@@ -2223,13 +2210,8 @@ impl Client {
     // the places as placement sees them: a drained box takes nothing new
     // (no room: every piece has a header), and is still read while its
     // pieces move off
-    fn without_drained(&self, mut places: Vec<Place>) -> Vec<Place> {
-        for p in &mut places {
-            if self.drained.contains_key(&p.id) {
-                p.free = 0;
-            }
-        }
-        places
+    fn without_drained(&self, places: Vec<Place>) -> Vec<Place> {
+        upload::without_drained(&self.drained, places)
     }
 
     // What this owner's pieces take on the boxes, spares included
@@ -2444,32 +2426,7 @@ impl Client {
     // piece: up, and neither past the fill limit nor fuller than the boxes
     // on average (core::place::may_take_local).
     fn local_places(&self, places: &[Place], totals: &[u64]) -> Vec<u64> {
-        let Some(name) = &self.own_home else {
-            return vec![];
-        };
-        let Some(own) = self.cat.boxes.iter().find(|b| &b.name == name) else {
-            return vec![];
-        };
-        let Some(home) = places.iter().find(|p| p.id == own.place).map(|p| p.home) else {
-            return vec![];
-        };
-        let (mut used, mut total) = (0u64, 0u64);
-        for (p, &t) in places.iter().zip(totals) {
-            if p.up && t > 0 {
-                used = used.saturating_add(t.saturating_sub(p.free));
-                total = total.saturating_add(t);
-            }
-        }
-        places
-            .iter()
-            .zip(totals)
-            .filter(|(p, &t)| {
-                p.up && p.home == home
-                    && !self.drained.contains_key(&p.id)
-                    && may_take_local(t.saturating_sub(p.free), t, used, total)
-            })
-            .map(|(p, _)| p.id)
-            .collect()
+        self.place_view().local_places(places, totals)
     }
 
     // whether a bundle holds part of a file of LOCAL_FILE bytes or more
@@ -3453,20 +3410,7 @@ impl Client {
         target: (u64, u64),
         len: u64,
     ) -> Option<(u64, u64)> {
-        let mut disks = places.iter().filter(|p| p.up).count() as u64;
-        loop {
-            let (k, m) = effective_ratio(target.0, target.1, disks)?;
-            let plen = ratio::piece_len(len, k)?;
-            let size = piece::header_size_for(plen) as u64 + plen;
-            let roomy = roomy_disks(places, size);
-            if roomy >= k + m {
-                return Some((k, m));
-            }
-            if roomy >= disks {
-                return None;
-            }
-            disks = roomy;
-        }
+        upload::effective_for(places, target, len)
     }
 
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
@@ -3493,7 +3437,17 @@ impl Client {
             .filter(|b| b.state == BundleState::Sealed)
             .map(|b| b.id)
             .collect();
+        // the app's uploader takes sealed bundles (upload.rs): this flush
+        // only seals and migrates
+        let sealed = if self.upload_elsewhere { Vec::new() } else { sealed };
+        let began = std::time::Instant::now();
+        // at least one bundle a flush, so a small budget still goes forward
+        let spent = |b: &Option<std::time::Duration>, r: &FlushReport| r.uploaded + r.migrated > 0 && b.is_some_and(|b| began.elapsed() >= b);
         for id in sealed {
+            if spent(&self.flush_budget, &report) {
+                report.more = true;
+                return Ok(report);
+            }
             let target = wanted.get(&id).copied().unwrap_or(default);
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
             let eff = self
@@ -3517,6 +3471,10 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in stored {
+            if spent(&self.flush_budget, &report) {
+                report.more = true;
+                return Ok(report);
+            }
             let Some(rec) = self.cat.bundles.get(&id) else {
                 continue;
             };
@@ -3684,51 +3642,13 @@ impl Client {
     }
 
     fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
-        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
-        let bytes = st.encode();
-        for p in places {
-            if let Some(s) = self.stores.get(&p) {
-                s.put(&stripe_name(&st.bundle, st.k, st.m), &bytes)?;
-            }
-        }
-        Ok(())
+        upload::put_stripe_records(&self.stores, st)
     }
 
     // The owner's record of where each piece is kept, signed, on every listed
     // box that does not have this list already; whether any took it
     fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
-        let mut keep = Keep {
-            bundle: st.bundle,
-            k: st.k,
-            m: st.m,
-            rev,
-            seen,
-            kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
-            signer: [0; 32],
-            signature: [0; 64],
-        };
-        keep.sign(self.device.as_ref());
-        let signers = self.signers();
-        let name = keep_name(&st.bundle, st.k, st.m);
-        let bytes = keep.encode();
-        let places: BTreeSet<u64> = st.holders.iter().chain(kept).map(|h| h.place).collect();
-        let mut wrote = false;
-        for p in places {
-            let Some(s) = self.stores.get(&p) else {
-                continue;
-            };
-            let same = s
-                .get(&name)
-                .ok()
-                .and_then(|b| Keep::decode(&b).ok())
-                .is_some_and(|old| {
-                    old.valid(&signers) && old.kept == keep.kept && old.seen == keep.seen
-                });
-            if !same && s.put(&name, &bytes).is_ok() {
-                wrote = true;
-            }
-        }
-        wrote
+        upload::put_keep(&self.stores, self.device.as_ref(), &self.signers(), st, kept, rev, seen)
     }
 
     // The newest keep record for a stripe on the boxes that list it
@@ -3931,14 +3851,7 @@ impl Client {
     }
 
     fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
-        let s = spread(places, chosen, m);
-        let mut w = Vec::new();
-        if m > 0 && s.box_failures == 0 {
-            w.push("losing a single box can lose files: add boxes".into());
-        } else if m > 0 && s.home_failures == 0 {
-            w.push("every piece is in one home: a fire or theft there loses files".into());
-        }
-        w
+        upload::spread_warnings(places, chosen, m)
     }
 
     // Devices
@@ -3967,8 +3880,9 @@ impl Client {
             self.save()?;
             fs::remove_file(self.dir.join("resync"))?;
         }
-        if let Err(e) = self.flush() {
-            report.flush = Some(e.to_string());
+        match self.flush() {
+            Ok(f) => report.more = f.more,
+            Err(e) => report.flush = Some(e.to_string()),
         }
         let mine = format!("index/{:016x}", self.cat.device);
         // What each place holds of the devices' catalogs and their marks

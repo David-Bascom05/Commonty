@@ -1,0 +1,360 @@
+//! Sealed bundles going up to the boxes in steps, so the client is held only
+//! between them: `take_upload` (which bundle, where things are), `prepare`
+//! (the boxes' room asked, pieces cut and signed, with no client), `start_upload`
+//! (where this attempt writes, on disk before it writes), `send` (pieces,
+//! stripe and keep records, with no client) and `finish_upload` (the stripe
+//! recorded). Reads and saves go on between the steps: an upload never holds
+//! them up (the app's uploader, upload_elsewhere). The same order as
+//! `write_stripe`: a crash anywhere leaves only strays that clean_strays finds.
+use super::*;
+use crate::keys::DeviceKey;
+use crate::pipeline::PieceFile;
+
+// what placement reads of the client: copied, so it runs with no client
+pub(super) struct PlaceView {
+    all: Vec<(u64, BoxRec)>,
+    located: HashMap<u64, (String, String)>,
+    stores: HashMap<u64, Arc<dyn PieceStore>>,
+    drained: BTreeMap<u64, u64>,
+    own: Option<u64>,
+}
+
+impl PlaceView {
+    // the places, and each one's total bytes (0 when its box does not say)
+    pub(super) fn places_and_totals(&self) -> (Vec<Place>, Vec<u64>) {
+        self.all
+            .par_iter()
+            .map(|(id, b)| {
+                let space = self.stores.get(id).map(|s| s.space());
+                let unknown = (locate::UNKNOWN.to_string(), locate::UNKNOWN.to_string());
+                let (region, home) = self.located.get(&b.place).unwrap_or(&unknown);
+                let (free, total) = match &space {
+                    Some(Ok(ft)) => *ft,
+                    _ => (0, 0),
+                };
+                let p = Place {
+                    id: *id,
+                    region: hash64(region),
+                    home: hash64(&format!("{region}\n{home}")),
+                    box_id: hash64(&format!("{region}\n{home}\n{}", b.name)),
+                    free,
+                    up: matches!(space, Some(Ok(_))),
+                };
+                (p, total)
+            })
+            .unzip()
+    }
+
+    pub(super) fn local_places(&self, places: &[Place], totals: &[u64]) -> Vec<u64> {
+        let Some(own) = self.own else {
+            return vec![];
+        };
+        let Some(home) = places.iter().find(|p| p.id == own).map(|p| p.home) else {
+            return vec![];
+        };
+        let (mut used, mut total) = (0u64, 0u64);
+        for (p, &t) in places.iter().zip(totals) {
+            if p.up && t > 0 {
+                used = used.saturating_add(t.saturating_sub(p.free));
+                total = total.saturating_add(t);
+            }
+        }
+        places
+            .iter()
+            .zip(totals)
+            .filter(|(p, &t)| {
+                p.up && p.home == home
+                    && !self.drained.contains_key(&p.id)
+                    && may_take_local(t.saturating_sub(p.free), t, used, total)
+            })
+            .map(|(p, _)| p.id)
+            .collect()
+    }
+}
+
+pub(super) fn without_drained(drained: &BTreeMap<u64, u64>, mut places: Vec<Place>) -> Vec<Place> {
+    for p in &mut places {
+        if drained.contains_key(&p.id) {
+            p.free = 0;
+        }
+    }
+    places
+}
+
+// The ratio a bundle of `len` bytes can have now: its target, or less when
+// there are fewer disks with room than pieces (one piece per disk, ever).
+pub(super) fn effective_for(places: &[Place], target: (u64, u64), len: u64) -> Option<(u64, u64)> {
+    let mut disks = places.iter().filter(|p| p.up).count() as u64;
+    loop {
+        let (k, m) = effective_ratio(target.0, target.1, disks)?;
+        let plen = ratio::piece_len(len, k)?;
+        let size = piece::header_size_for(plen) as u64 + plen;
+        let roomy = roomy_disks(places, size);
+        if roomy >= k + m {
+            return Some((k, m));
+        }
+        if roomy >= disks {
+            return None;
+        }
+        disks = roomy;
+    }
+}
+
+pub(super) fn spread_warnings(places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
+    let s = spread(places, chosen, m);
+    let mut w = Vec::new();
+    if m > 0 && s.box_failures == 0 {
+        w.push("losing a single box can lose files: add boxes".into());
+    } else if m > 0 && s.home_failures == 0 {
+        w.push("every piece is in one home: a fire or theft there loses files".into());
+    }
+    w
+}
+
+pub(super) fn put_stripe_records(stores: &HashMap<u64, Arc<dyn PieceStore>>, st: &Stripe) -> Result<(), Error> {
+    let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+    let bytes = st.encode();
+    for p in places {
+        if let Some(s) = stores.get(&p) {
+            s.put(&stripe_name(&st.bundle, st.k, st.m), &bytes)?;
+        }
+    }
+    Ok(())
+}
+
+// The owner's record of where each piece is kept, signed, on every listed
+// box that does not have this list already; whether any took it
+pub(super) fn put_keep(stores: &HashMap<u64, Arc<dyn PieceStore>>, device: &dyn DeviceKey, signers: &Signers,
+    st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
+    let mut keep = Keep {
+        bundle: st.bundle,
+        k: st.k,
+        m: st.m,
+        rev,
+        seen,
+        kept: kept.iter().map(|h| Holder { gen: 0, ..*h }).collect(),
+        signer: [0; 32],
+        signature: [0; 64],
+    };
+    keep.sign(device);
+    let name = keep_name(&st.bundle, st.k, st.m);
+    let bytes = keep.encode();
+    let places: BTreeSet<u64> = st.holders.iter().chain(kept).map(|h| h.place).collect();
+    let mut wrote = false;
+    for p in places {
+        let Some(s) = stores.get(&p) else {
+            continue;
+        };
+        let same = s
+            .get(&name)
+            .ok()
+            .and_then(|b| Keep::decode(&b).ok())
+            .is_some_and(|old| old.valid(signers) && old.kept == keep.kept && old.seen == keep.seen);
+        if !same && s.put(&name, &bytes).is_ok() {
+            wrote = true;
+        }
+    }
+    wrote
+}
+
+/// A sealed bundle to go up, as the client said it: nothing of the client
+/// is held.
+pub struct Upload {
+    rec: BundleRec,
+    target: (u64, u64),
+    cache: PathBuf,
+    device: Arc<dyn DeviceKey>,
+    signers: Signers,
+    view: PlaceView,
+    large: bool,
+}
+
+/// An upload with its pieces cut and signed and its places chosen.
+pub struct Prepared {
+    rec: BundleRec,
+    k: u64,
+    m: u64,
+    st: Stripe,
+    chosen: Vec<u64>,
+    files: Vec<PieceFile>,
+    stores: HashMap<u64, Arc<dyn PieceStore>>,
+    device: Arc<dyn DeviceKey>,
+    signers: Signers,
+    warnings: Vec<String>,
+}
+
+impl Client {
+    pub(super) fn place_view(&self) -> PlaceView {
+        let all = self
+            .cat
+            .boxes
+            .iter()
+            .map(|b| (b.place, b.clone()))
+            .chain(self.disk_places.iter().filter_map(|(p, base)| {
+                self.cat.boxes.iter().find(|b| b.place == *base).map(|b| (*p, b.clone()))
+            }))
+            .collect();
+        PlaceView {
+            all,
+            located: self.located(),
+            stores: self.stores.clone(),
+            drained: self.drained.clone(),
+            own: self
+                .own_home
+                .as_ref()
+                .and_then(|n| self.cat.boxes.iter().find(|b| &b.name == n))
+                .map(|b| b.place),
+        }
+    }
+
+    // the ratio this bundle's files ask for: the strongest of them
+    fn wanted_for(&self, id: &Hash) -> Option<(u64, u64)> {
+        let rules = self.cat.rules();
+        let mut out: Option<(u64, u64)> = None;
+        for v in &self.cat.index.versions {
+            if contains_id(&self.cat.index.forgotten, &v.id) {
+                continue;
+            }
+            let Some(refs) = self.cat.manifests.get(&v.content) else { continue };
+            if refs.iter().any(|c| self.cat.chunks.get(&c.id).is_some_and(|l| l.bundle == *id)) {
+                let r = ratio_for(&rules, &v.path);
+                out = Some(out.map_or(r, |o| stronger(o, r)));
+            }
+        }
+        out
+    }
+
+    /// The next sealed bundle to go up, if there is one and this device is
+    /// in the account. Quick: what it reads is in memory.
+    pub fn take_upload(&self) -> Option<Upload> {
+        self.account.member(&self.device.public())?;
+        let rec = self
+            .cat
+            .bundles
+            .values()
+            .filter(|b| b.state == BundleState::Sealed)
+            .min_by_key(|b| b.id)?
+            .clone();
+        let target = self.wanted_for(&rec.id).unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
+        Some(Upload {
+            large: self.own_home.is_some() && self.holds_large_file(&rec),
+            cache: self.cache_path(&rec.id),
+            target,
+            rec,
+            device: self.device.clone(),
+            signers: self.signers(),
+            view: self.place_view(),
+        })
+    }
+
+    /// Where this attempt writes, kept on disk before it writes; false when
+    /// the bundle is no longer waiting to go up (taken meanwhile).
+    pub fn start_upload(&mut self, p: &Prepared) -> Result<bool, Error> {
+        if !self.still_sealed(&p.rec) {
+            return Ok(false);
+        }
+        for (i, &place) in p.chosen.iter().enumerate() {
+            self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// The pieces are where they belong: the stripe recorded, the bundle
+    /// stored. Its warnings, as a flush gives them.
+    pub fn finish_upload(&mut self, p: Prepared) -> Result<Vec<String>, Error> {
+        if !self.still_sealed(&p.rec) {
+            return Ok(Vec::new());
+        }
+        let (id, k, m) = (p.rec.id, p.k as u32, p.m as u32);
+        self.cat
+            .strays
+            .retain(|x| !(x.bundle == id && x.k == k && x.m == m && p.chosen.get(x.piece as usize) == Some(&x.place)));
+        if let Some(r) = self.cat.bundles.get_mut(&id) {
+            r.stripe = Some(p.st);
+            r.state = BundleState::Stored;
+        }
+        self.save()?;
+        Ok(p.warnings)
+    }
+
+    fn still_sealed(&self, rec: &BundleRec) -> bool {
+        self.cat
+            .bundles
+            .get(&rec.id)
+            .is_some_and(|b| b.state == BundleState::Sealed && b.len == rec.len && b.stripe.is_none())
+    }
+}
+
+impl Upload {
+    /// The boxes' room asked, the ratio settled, the pieces cut and signed,
+    /// their places chosen: slow, and with no client.
+    pub fn prepare(self) -> Result<Prepared, Error> {
+        let (places, totals) = self.view.places_and_totals();
+        let places = without_drained(&self.view.drained, places);
+        let rec = self.rec;
+        let eff = effective_for(&places, self.target, rec.len).ok_or(Error::NoRoom { pieces: self.target.0 + self.target.1 })?;
+        let mut warnings = Vec::new();
+        if eff != self.target {
+            warnings.push(shortfall(eff, self.target));
+        }
+        let (k, m) = eff;
+        let bytes = match fs::read(&self.cache) {
+            Ok(b) if b.len() as u64 >= rec.len => b,
+            _ => return Err(Error::Corrupt("bundle missing from the cache")),
+        };
+        let (plen, files) = pipeline::pieces(&rec.id, &bytes[..rec.len as usize], k as usize, m as usize)?;
+        drop(bytes);
+        let mut st = Stripe {
+            bundle: rec.id,
+            k: k as u32,
+            m: m as u32,
+            piece_len: plen,
+            len: rec.len,
+            fingerprints: files.iter().map(|f| f.fingerprint).collect(),
+            roots: files.iter().map(|f| f.root).collect(),
+            signer: [0; 32],
+            signature: [0; 64],
+            rev: 1,
+            holders: vec![],
+        };
+        st.sign(self.device.as_ref());
+        let size = files.first().map_or(0, |f| f.file.len() as u64);
+        let mut chosen = choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
+        // a large file keeps a data piece at home, when the spread allows it
+        if self.large {
+            let local = self.view.local_places(&places, &totals);
+            if !local.is_empty() {
+                chosen = local_first(&places, &[], &chosen, k, m, size, &local);
+            }
+        }
+        st.holders = chosen.iter().enumerate().map(|(i, &place)| Holder { piece: i as u64, place, gen: 0 }).collect();
+        warnings.extend(spread_warnings(&places, &chosen, m));
+        Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings })
+    }
+}
+
+impl Prepared {
+    /// The pieces, the stripe record and the keep record written to the
+    /// boxes: slow, and with no client.
+    pub fn send(&self) -> Result<(), Error> {
+        let (k, m) = (self.k as u32, self.m as u32);
+        self.files
+            .par_iter()
+            .zip(self.chosen.par_iter())
+            .enumerate()
+            .try_for_each(|(i, (f, place))| -> Result<(), Error> {
+                let store = self.stores.get(place).ok_or(Error::Corrupt("place without a store"))?;
+                store.put(&piece_name(&self.rec.id, k, m, i as u32), &f.file)?;
+                Ok(())
+            })?;
+        put_stripe_records(&self.stores, &self.st)?;
+        put_keep(&self.stores, self.device.as_ref(), &self.signers, &self.st, &self.st.holders, 1, vec![0; self.st.n() as usize]);
+        Ok(())
+    }
+
+    /// The bundle this goes up for.
+    pub fn bundle(&self) -> Hash {
+        self.rec.id
+    }
+}

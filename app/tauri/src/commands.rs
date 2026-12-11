@@ -57,7 +57,10 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
     };
     device.unlock_now(pin.as_ref().map(|p| p.as_str()), &standing)?;
     // the boxes, behind Home
+    let uploader = app.clone();
     std::thread::spawn(move || app.state::<Device>().after_unlock());
+    // uploads on their own, never in the way of reads (Device::upload_loop)
+    std::thread::spawn(move || uploader.state::<Device>().upload_loop());
     Ok(())
 }
 
