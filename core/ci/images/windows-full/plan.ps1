@@ -86,20 +86,6 @@ switch ($stage) {
             'Post-Build-Validation.ps1')
     }
     7 {
-        # ours: nothing of the build may stay that runs as SYSTEM or an
-        # administrator from a disk a job could bring: the stage task, its
-        # script, the build key, the stage's copy, the install user and its
-        # profile; checked gone, or the image fails
-        Unregister-ScheduledTask -TaskName 'Commonty image stage' -Confirm:$false -ErrorAction SilentlyContinue
-        Remove-Item -Force 'C:\ProgramData\Commonty\ci\stage.ps1', 'C:\ProgramData\Commonty\ci\stage.key' -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force 'C:\ProgramData\Commonty\ci\stage' -ErrorAction SilentlyContinue
-        $sid = (Get-LocalUser installer -ErrorAction SilentlyContinue).SID
-        Remove-LocalUser installer -ErrorAction SilentlyContinue
-        if ($sid) { Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid.Value | Remove-CimInstance -ErrorAction SilentlyContinue }
-        $left = @()
-        if (Get-ScheduledTask -TaskName 'Commonty image stage' -ErrorAction SilentlyContinue) { $left += 'the stage task' }
-        foreach ($f in 'stage.ps1', 'stage.key', 'stage') { if (Test-Path "C:\ProgramData\Commonty\ci\$f") { $left += $f } }
-        if (Get-LocalUser installer -ErrorAction SilentlyContinue) { $left += 'the installer account' }
-        if ($left) { Say "left in the image: $($left -join ', ')"; Finish 92 }
+        Seal
     }
 }

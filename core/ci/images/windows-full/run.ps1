@@ -214,6 +214,45 @@ function Inline([string[]]$lines, [hashtable]$vars = @{}) {
 }
 function Results([string[]]$paths) { $script:results += $paths }
 
+# the image's last stage (plan.ps1): the jobs' environment (its machine PATH
+# and variables) into guest.json, which the executor gives every step (it
+# clears its own); then nothing of the build may stay that runs as SYSTEM or
+# an administrator from a disk a job could bring: the stage task, its
+# script, the build key, the stage's copy, the install user and its
+# profile; checked gone, or the image fails
+function Seal {
+    $guest = 'C:\ProgramData\Commonty\ci\guest.json'
+    $g = [IO.File]::ReadAllText($guest) | ConvertFrom-Json
+    $have = @($g.path -split ';')
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' |
+        ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') } |
+        Where-Object { $_ -and ($have -notcontains $_) } | Select-Object -Unique
+    $g.path = (@($have) + @($machine)) -join ';'
+    # the system's own names the executor passes itself, and the stage's
+    $skip = @('Path', 'USERNAME', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT', 'OS', 'windir', 'DriverData',
+        'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
+        'PROCESSOR_REVISION') + $stageVariables
+    $vars = [Environment]::GetEnvironmentVariables('Machine')
+    $jobEnv = [ordered]@{}
+    foreach ($k in ($vars.Keys | Sort-Object)) {
+        if ($skip -notcontains $k) { $jobEnv[$k] = [Environment]::ExpandEnvironmentVariables($vars[$k]) }
+    }
+    $g | Add-Member -Force -NotePropertyName env -NotePropertyValue ([pscustomobject]$jobEnv)
+    [IO.File]::WriteAllText($guest, ($g | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+
+    Unregister-ScheduledTask -TaskName 'Commonty image stage' -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -Force 'C:\ProgramData\Commonty\ci\stage.ps1', 'C:\ProgramData\Commonty\ci\stage.key' -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force 'C:\ProgramData\Commonty\ci\stage' -ErrorAction SilentlyContinue
+    $sid = (Get-LocalUser installer -ErrorAction SilentlyContinue).SID
+    Remove-LocalUser installer -ErrorAction SilentlyContinue
+    if ($sid) { Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid.Value | Remove-CimInstance -ErrorAction SilentlyContinue }
+    $left = @()
+    if (Get-ScheduledTask -TaskName 'Commonty image stage' -ErrorAction SilentlyContinue) { $left += 'the stage task' }
+    foreach ($f in 'stage.ps1', 'stage.key', 'stage') { if (Test-Path "C:\ProgramData\Commonty\ci\$f") { $left += $f } }
+    if (Get-LocalUser installer -ErrorAction SilentlyContinue) { $left += 'the installer account' }
+    if ($left) { Say "left in the image: $($left -join ', ')"; Finish 92 }
+}
+
 . "$P\plan.ps1"
 if ($null -ne $script:ended) { exit $script:ended }
 Finish 0

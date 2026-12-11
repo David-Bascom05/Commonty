@@ -67,10 +67,12 @@ pub fn builtin() -> Vec<Image> {
         i("ubuntu-full", Os::Linux, &["ubuntu-latest", "ubuntu-24.04", "ubuntu-full"], "core/ci/images/ubuntu-full", UBUNTU_FULL_SCRATCH_GIB, false, false, false),
         i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 40, false, false, false),
         i("android-device", Os::Android, &["android-device", "phone"], "", 0, false, true, false),
-        // a 128 GiB disk, half the job's scratch (as ubuntu-full's); GitHub's
-        // windows-2025 tool set on it is windows-latest (core/ci/images/windows-full)
+        // a 128 GiB disk, half the job's scratch (as ubuntu-full's); what
+        // Commonty's own Windows jobs use on it is windows-latest
+        // (core/ci/images/windows-lean; GitHub's whole tool set,
+        // core/ci/images/windows-full, is a later option)
         i("windows", Os::Windows, &["windows"], "core/ci/images/windows", 272, true, false, false),
-        i("windows-full", Os::Windows, &["windows-latest", "windows-2025", "windows-full"], "core/ci/images/windows-full", 272, true, false, false),
+        i("windows-lean", Os::Windows, &["windows-latest", "windows-2025", "windows-lean"], "core/ci/images/windows-lean", 272, true, false, false),
         i("macos", Os::MacOs, &["macos-latest", "macos"], "", 0, false, true, false),
     ]
 }
@@ -119,8 +121,8 @@ mod tests {
         assert_eq!(scratch_bytes(full, 32 << 30), 176 << 30);
         assert_eq!(scratch_bytes(pick(&all, &labels(&["nixos"])).unwrap(), 32 << 30), 32 << 30);
         assert_eq!(pick(&all, &labels(&["self-hosted", "linux"])).unwrap().name, "nixos");
-        assert_eq!(pick(&all, &labels(&["windows-latest"])).unwrap().name, "windows-full");
-        assert_eq!(pick(&all, &labels(&["windows-2025"])).unwrap().name, "windows-full");
+        assert_eq!(pick(&all, &labels(&["windows-latest"])).unwrap().name, "windows-lean");
+        assert_eq!(pick(&all, &labels(&["windows-2025"])).unwrap().name, "windows-lean");
         assert_eq!(pick(&all, &labels(&["windows"])).unwrap().name, "windows");
         assert_eq!(pick(&all, &labels(&["commonty"])).unwrap().name, "commonty");
         assert!(pick(&all, &labels(&["no-such"])).is_none());
