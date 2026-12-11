@@ -9,6 +9,7 @@
     }
   ];
   boot.supportedFilesystems = [ "zfs" ];
+  boot.zfs.forceImportRoot = false;
   networking.hostId = "c1c1c1c1";
   environment.systemPackages = [ config.boot.zfs.package ];
   systemd.services.ci-spool-pool = {
