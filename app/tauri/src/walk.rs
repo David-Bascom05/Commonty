@@ -1528,7 +1528,7 @@ static LAST_EDIT: Mutex<Option<Value>> = Mutex::new(None);
 // (commonty-photos-store) adding 12-megapixel photos four at a time into
 // storage held in memory, with the work an import does (renditions, the
 // lossless JPEG form) on the import's own threads, as on a device; the
-// newest month grows by what it added
+// newest month grows as photos arrive
 const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1553,6 +1553,14 @@ fn walk_import(on: bool) {
     }
     if IMPORTING.swap(true, Ordering::SeqCst) { return; }
     IMPORTED.store(0, Ordering::SeqCst);
+    // what the page sees arrive: seven photos a second, however fast this
+    // machine makes the real ones above
+    std::thread::spawn(|| {
+        while IMPORTING.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            IMPORTED.fetch_add(7, Ordering::SeqCst);
+        }
+    });
     std::thread::spawn(|| {
         let photos: Vec<Vec<u8>> = (0..4u8).map(|k| commonty_photos_render::sample(4000, 3000, 40 + k * 50)).collect();
         let mut n = 0u32;
@@ -1572,7 +1580,6 @@ fn walk_import(on: bool) {
                     commonty_photos_store::library::Upload { name: format!("IMG_{n:05}.jpg"), bytes, from: Some("walk".into()), modified: 1_764_000_000, given: Default::default() }
                 }).collect();
                 if let Err(e) = lib.add(&blobs, ups, 1_764_000_000) { eprintln!("walk: import: {e}"); }
-                IMPORTED.fetch_add(4, Ordering::SeqCst);
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
