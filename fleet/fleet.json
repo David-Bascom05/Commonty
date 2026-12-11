@@ -22,6 +22,7 @@
   "mailUrl": "https://mail.commonty.org",
   "mailWorkerKey": "3f1e72e89724880c453fffb21573d2e15538e2a14d0bef5bf5c40b5bd7b9c90d",
   "mailPushVapid": "BG6GnjVq7CqeF3-VxvDv1t1kZUJQgLaZPJDEF4qo6VCMsg0KditsasGjPD579MHq07IuDxdCxkHK7kDa52dwg_Q",
+  "fcm": { "projectId": "commonty-9e1c6", "appId": "1:864955129467:android:a598c7fa96ebcb0a3e0cde", "apiKey": "AIzaSyBRq6xW8PUL9r58E2xu6ljvQrWl4wtJx8A", "senderId": "864955129467" },
   "usersUrl": "https://users.commonty.org",
   "gitUrl": "https://git.commonty.org",
   "controlUrl": "https://controller.commonty.org",

@@ -33,3 +33,8 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^core/games/core/src/catalogue\.json$''']
 regexes = ['''DedicatedServerClientSecret=''']
+
+[[allowlists]]
+description = "the Android app's Firebase API key in fleet.json (docs/design/feed.md, Setting up FCM): Google treats it as public, the app carries it"
+regexTarget = "match"
+regexes = ['''AIzaSyBRq6xW8PUL9r58E2xu6ljvQrWl4wtJx8A''']
