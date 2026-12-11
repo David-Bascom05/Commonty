@@ -16,6 +16,49 @@ const WEIGHT: f32 = 700.0;
 /// starting at (`x`, `y`). A character the font lacks is left out (the
 /// window would take it from another font).
 pub(crate) fn fill(img: &mut RgbImage, text: &str, x: f32, y: f32, px: f32, col: [f32; 3]) -> Result<(), String> {
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    cover(text, x, y, px, |px, py, c| {
+        if px < 0 || py < 0 || px >= iw || py >= ih {
+            return;
+        }
+        let p = img.get_pixel_mut(px as u32, py as u32);
+        for (v, k) in p.0.iter_mut().zip(col) {
+            *v = (*v as f32 * (1.0 - c) + k * c).round().clamp(0.0, 255.0) as u8;
+        }
+    })
+}
+
+/// The words alone, as `fill` draws them on a picture, for the editor to lay
+/// over its canvas: how much of each pixel they cover (0..255) in the
+/// smallest box that holds them, the box's top left in the picture's pixels
+pub struct Layer {
+    pub left: i64,
+    pub top: i64,
+    pub width: u32,
+    pub height: u32,
+    pub cover: Vec<u8>,
+}
+
+pub fn layer(text: &str, x: f32, y: f32, px: f32) -> Result<Layer, String> {
+    let mut dots = Vec::new();
+    cover(text, x, y, px, |px, py, c| dots.push((px, py, c)))?;
+    let (Some(left), Some(top)) = (dots.iter().map(|d| d.0).min(), dots.iter().map(|d| d.1).min()) else {
+        return Ok(Layer { left: 0, top: 0, width: 0, height: 0, cover: Vec::new() });
+    };
+    let width = dots.iter().map(|d| d.0).max().unwrap_or(left) - left + 1;
+    let height = dots.iter().map(|d| d.1).max().unwrap_or(top) - top + 1;
+    // glyphs that overlap cover as `fill` paints them, one over the other
+    let mut a = vec![0f32; (width * height) as usize];
+    for (px, py, c) in dots {
+        let i = ((py - top) * width + (px - left)) as usize;
+        a[i] = 1.0 - (1.0 - a[i]) * (1.0 - c);
+    }
+    let cover = a.iter().map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8).collect();
+    Ok(Layer { left, top, width: width as u32, height: height as u32, cover })
+}
+
+// each pixel the words cover and by how much (0..1], glyph after glyph
+fn cover(text: &str, x: f32, y: f32, px: f32, mut dot: impl FnMut(i64, i64, f32)) -> Result<(), String> {
     let mut face = rustybuzz::Face::from_slice(FONT, 0).ok_or("the font does not read")?;
     face.set_variations(&[rustybuzz::Variation { tag: rustybuzz::ttf_parser::Tag::from_bytes(b"wght"), value: WEIGHT }]);
     let mut font = FontRef::try_from_slice(FONT).map_err(|e| e.to_string())?;
@@ -27,7 +70,6 @@ pub(crate) fn fill(img: &mut RgbImage, text: &str, x: f32, y: f32, px: f32, col:
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
     let shaped = rustybuzz::shape(&face, &[], buffer);
-    let (iw, ih) = (img.width() as i64, img.height() as i64);
     // as the window's engine sets them (measured against its canvas, the
     // walk's PhotoEditText): the baseline on a whole pixel, each glyph's own
     // advance in whole pixels, the font's kerning added as it is
@@ -43,15 +85,9 @@ pub(crate) fn fill(img: &mut RgbImage, text: &str, x: f32, y: f32, px: f32, col:
         }
         let Some(outline) = font.outline_glyph(GlyphId(id).with_scale_and_position(scale, at)) else { continue };
         let b = outline.px_bounds();
-        outline.draw(|gx, gy, cover| {
-            let (px, py) = (b.min.x as i64 + gx as i64, b.min.y as i64 + gy as i64);
-            if px < 0 || py < 0 || px >= iw || py >= ih || cover <= 0.0 {
-                return;
-            }
-            let c = cover.min(1.0);
-            let p = img.get_pixel_mut(px as u32, py as u32);
-            for (v, k) in p.0.iter_mut().zip(col) {
-                *v = (*v as f32 * (1.0 - c) + k * c).round().clamp(0.0, 255.0) as u8;
+        outline.draw(|gx, gy, c| {
+            if c > 0.0 {
+                dot(b.min.x as i64 + gx as i64, b.min.y as i64 + gy as i64, c.min(1.0));
             }
         });
     }

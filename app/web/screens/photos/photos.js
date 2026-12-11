@@ -166,6 +166,38 @@ export function warm() {
   }, () => { warmedAt = -Infinity; });
 }
 
+// Words on a photo drawn by this device's renderer (photos-render, layer),
+// the one its export uses, so the editor shows exactly what saving makes on
+// every window engine: the words alone, laid over the editor's canvas. A
+// layer not made yet is asked for and `then` called once it is
+const layers = new Map(); // what and where -> { canvas, left, top } | null | "asked"
+const MOST_LAYERS = 32;
+function wordsLayer(text, x, y, px, color, then) {
+  const key = JSON.stringify([text, x, y, px, color]);
+  const had = layers.get(key);
+  if (had !== undefined) return had === "asked" ? null : had;
+  layers.set(key, "asked");
+  while (layers.size > MOST_LAYERS) layers.delete(layers.keys().next().value);
+  window.__wordsAsked = (window.__wordsAsked ?? 0) + 1;
+  const asked = performance.now();
+  invoke("photos", { action: { do: "textLayer", text, x, y, px } }).then((l) => {
+    window.__wordsMs = performance.now() - asked;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    const cover = Uint8Array.from(atob(l.cover), (c) => c.charCodeAt(0));
+    let made = null;
+    if (l.width && l.height) {
+      const d = new ImageData(l.width, l.height);
+      for (let i = 0; i < cover.length; i++) { d.data[4 * i] = r; d.data[4 * i + 1] = g; d.data[4 * i + 2] = b; d.data[4 * i + 3] = cover[i]; }
+      const canvas = el("canvas", { width: l.width, height: l.height });
+      canvas.getContext("2d").putImageData(d, 0, 0);
+      made = { canvas, left: l.left, top: l.top };
+    }
+    layers.set(key, made);
+    then();
+  }).catch((e) => { layers.delete(key); fail(e); }).finally(() => { window.__wordsDrawn = (window.__wordsDrawn ?? 0) + 1; });
+  return null;
+}
+
 const monthName = (m) => new Date(Math.floor(m / 100), (m % 100) - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
 const VIEWS = [
@@ -653,7 +685,11 @@ export const photoEdit = {
           g.stroke();
         } else if (m.kind === "rect") { g.strokeRect(m.rect.x * W, m.rect.y * H, m.rect.w * W, m.rect.h * H); }
         else if (m.kind === "ellipse") { g.ellipse((m.rect.x + m.rect.w / 2) * W, (m.rect.y + m.rect.h / 2) * H, m.rect.w * W / 2, m.rect.h * H / 2, 0, 0, 2 * Math.PI); g.stroke(); }
-        else { g.font = `700 ${m.size * W}px "Public Sans", sans-serif`; g.fillText(m.text, m.at.x * W, m.at.y * H); }
+        else {
+          // drawn by this device as its export draws them, laid on when ready
+          const l = wordsLayer(m.text, m.at.x * W, m.at.y * H, m.size * W, m.color, drawMarks);
+          if (l) g.drawImage(l.canvas, l.left, l.top);
+        }
       }
       g.globalAlpha = 1;
     };

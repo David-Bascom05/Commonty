@@ -980,12 +980,14 @@ fn desktop() -> Vec<Step> {
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
         // words placed in the editor export as the editor drew them: its own
         // canvas (over white) against the device's export of the saved recipe
-        // (photos-render's `edited`, on a white picture of the same size)
+        // (photos-render's `edited`, on a white picture of the same size).
+        // Both are the device's renderer, so only the export's JPEG differs
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
             document.querySelector('.ph-edit-panel .ph-input').value = 'Lake house, AVA 2025';\
             __w.click('.ph-tools .ph-btn', 'Text');\
             const mark = document.querySelector('.ph-mark'); const r = mark.getBoundingClientRect();\
             mark.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, bubbles: true }));\
+            for (let i = 0; i < 200 && (window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0); i++) await new Promise((done) => setTimeout(done, 10));\
             const [W, H] = [mark.width, mark.height];\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
             const png = (c) => c.toDataURL('image/png').split(',')[1];\
@@ -1006,7 +1008,7 @@ fn desktop() -> Vec<Step> {
             }\
             window.__textDiff = { ink, inkA, inkB, mean: sum / Math.max(1, ink), far: far / Math.max(1, ink), size: `${W}x${H}` };\
           })().catch((e) => window.__errors.push('walk: ' + e))",
-          "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 32 && window.__textDiff.far < 0.12"),
+          "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}, words drawn by the device in ${Math.round(window.__wordsMs)} ms`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 12 && window.__textDiff.far < 0.01 && window.__wordsMs < 16"),
         // A large import running (the real library adding 12-megapixel
         // photos): Photos still paints its first screen under 100 ms, says
         // how far the import is, and shows the photos it brings with no
@@ -1530,6 +1532,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "walkTextExport" => text_export(action),
+        "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
         "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
