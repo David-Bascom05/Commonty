@@ -46,6 +46,8 @@ export const home = {
     });
     // the games library is part of the app: read while Home is up, so Games opens drawn
     if (shown.some((a) => a.key === "games")) import("./games/games.js").then((g) => g.loadLibrary()).catch(() => {});
+    // and Photos' first screen, so it opens drawn (photos.js, warm)
+    if (shown.some((a) => a.key === "photos")) import("./photos/photos.js").then((p) => p.warm()).catch(() => {});
     if (shown.some((a) => a.key === "mail")) {
       invoke("mail", { action: { do: "list", filter: { unread: true } } })
         .then((l) => { count.textContent = String(l.unread); count.hidden = l.unread === 0; })
