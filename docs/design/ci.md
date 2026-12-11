@@ -141,13 +141,17 @@ Walls hit so far:
       lean first): what Commonty's own Windows jobs use
       (`core/ci/images/windows-lean`): Visual Studio 2022 Build Tools'
       C++ workload, rustup (stable, MSVC, clippy, rustfmt, in `C:\rust`,
-      writable by the job user), Node LTS, Python 3 and 7-Zip, with the
+      read-only to jobs: each job gets a `RUSTUP_HOME` of its own seeded
+      from it, small files copied and the rest hard-linked, and its own
+      `CARGO_HOME`), Node LTS, Python 3 and 7-Zip, with the
       base's Git, Git Bash and PowerShell 7; the newest of each when
       recorded, pinned by the lock. Recorded and replayed as below, two
       stages (install; after a restart, every tool checked and a crate
       built with MSVC, then sealed). The image's machine PATH and variables
-      go into `guest.json` (`path`, `env`) at the seal, and the executor
-      gives them to every step.
+      go into `guest.json` (`path`, `env`, `homes`) at the seal, and the
+      executor gives them to every step; the seal fails if a directory on
+      that PATH, or a file in one, is writable by the job user or its
+      groups.
     - GitHub's whole tool set (`core/ci/images/windows-full`), a later
       option built on no box (the recipe and its fixes kept):
       runner-images' windows-2025 template on the box's own Windows, its
