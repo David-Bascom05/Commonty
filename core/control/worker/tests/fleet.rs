@@ -427,6 +427,63 @@ fn a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining() {
 }
 
 #[test]
+fn a_box_joined_before_its_copy_gets_one_from_its_owners_app_for_its_own_record_only() {
+    // app 0.12 claimed box 75 without a copy sealed to it; app 0.13, on
+    // unlock (seal_to_old_boxes), reads the log position from box-status,
+    // signs the record again (Ed25519 signs alike) and seals it to the box
+    use base64::Engine as _;
+    use commonty_control_worker::boxowner::{Backfill, ToBox};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 71, &signer);
+    let (code, _) = engine.fleet.code_for(&hexkey(75), "src-75", "net-r", now(), &[75; 8]).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let admins = vec![*w.admin_secret.public_key().as_bytes()];
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(75)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(75), owner_key: hexkey(60 + 75), sealed: ownership::seal(&record, &admins).unwrap(), record, to_box: None };
+    ask(&mut engine, &signer, &key(4), "pair-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 75), "box-status",
+        serde_json::to_string(&hexkey(75)).unwrap(), &w).unwrap()).unwrap();
+    assert_eq!(status["sealed_to_box"], false);
+    let at = status["names_count"].as_u64().unwrap();
+    let space = hex::encode(st.signin.accounts.iter().find(|a| a.account == w.ravi).unwrap().storage);
+    let seal = |r: &ownership::Record| {
+        let copy = ToBox::new(r.clone(), &space, |m| Speaker::sign(&key(4), m));
+        let x = key(75).verifying_key().to_montgomery().to_bytes();
+        base64::engine::general_purpose::STANDARD
+            .encode(crypto_box::PublicKey::from(x).seal(&mut crypto_box::aead::OsRng, &serde_json::to_vec(&copy).unwrap()).unwrap())
+    };
+    let ask_seal = |engine: &mut Engine, by: u8, r: ownership::Record| {
+        let to_box = seal(&r);
+        let body = serde_json::to_string(&Backfill { box_key: hexkey(75), record: r, to_box: to_box.clone() }).unwrap();
+        own(engine, &signer, &key(by), "box-seal", body, &w).map(|_| to_box)
+    };
+    // another record (another log position) for the same box: refused
+    let other = ownership::sign_record(&w.fleet, &Speaker::public(&key(75)), &w.ravi, &key(4), at + 1);
+    assert!(ask_seal(&mut engine, 60 + 75, other).is_err());
+    // another box's owner key: refused
+    let again = ownership::sign_record(&w.fleet, &Speaker::public(&key(75)), &w.ravi, &key(4), at);
+    assert!(ask_seal(&mut engine, 60 + 71, again.clone()).is_err());
+    // the record it joined under, signed again: taken, and handed to the box
+    let to_box = ask_seal(&mut engine, 60 + 75, again.clone()).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 75), "box-status",
+        serde_json::to_string(&hexkey(75)).unwrap(), &w).unwrap()).unwrap();
+    assert_eq!(status["sealed_to_box"], true);
+    let paired: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(75), "pair-status", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(paired["to_box"], to_box);
+    let opened = crypto_box::SecretKey::from_bytes(key(75).to_scalar_bytes())
+        .unseal(&base64::engine::general_purpose::STANDARD.decode(&to_box).unwrap()).unwrap();
+    let got: ToBox = serde_json::from_slice(&opened).unwrap();
+    assert_eq!(got.check(&hex::encode(w.fleet), &hexkey(75), paired["record_digest"].as_str().unwrap()).unwrap(), space);
+    // once only: another copy afterwards is refused, the same one is no change
+    assert!(ask_seal(&mut engine, 60 + 75, again).is_err());
+    let body = serde_json::to_string(&Backfill { box_key: hexkey(75), record: got.record, to_box: to_box.clone() }).unwrap();
+    own(&mut engine, &signer, &key(60 + 75), "box-seal", body, &w).unwrap();
+}
+
+#[test]
 fn a_box_that_leaves_loses_its_tunnel_and_its_name() {
     use commonty_control_worker::enrollment::{stale_box_resources, tunnel_keep};
     let w = world();

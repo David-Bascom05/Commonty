@@ -73,3 +73,14 @@ impl ToBox {
         Ok(self.space.clone())
     }
 }
+
+/// A box that joined before its copy: the owner's per-box key asks (an owner
+/// request, engine.rs `box-seal`) with the record again, which the
+/// controller compares with the digest it keeps and drops, and the copy
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backfill {
+    pub box_key: String,
+    pub record: Record,
+    pub to_box: String,
+}
