@@ -104,13 +104,14 @@ pub(crate) fn forget_keys(dir: &std::path::Path) {
     k.1 += 1;
 }
 
-#[cfg(test)]
+// for the end-to-end tests (e2e.rs)
+#[cfg(all(test, unix))]
 pub(crate) fn keys_kept(dir: &std::path::Path) -> bool {
     kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
 }
 
 /// The library closed as at a restart, its keys kept as an unlock keeps them.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn close_library(device: &Device) {
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
