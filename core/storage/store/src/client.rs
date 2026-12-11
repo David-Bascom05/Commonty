@@ -1901,8 +1901,12 @@ impl Client {
         })
     }
 
-    // The whole catalog written anew, and an empty log begun after it. Saves in
-    // between only append to the log (`commit_log`).
+    // The whole catalog written anew and flushed: the save's one flush. Then
+    // an empty log begun after it in place, not flushed: until the next
+    // record's flush the log on disk may still be the old one, cut, or empty,
+    // and each of those reads as no log for this catalog (its header names
+    // another snapshot), so opening saves again from the catalog, which
+    // holds everything. Saves in between only append to the log (`commit_log`).
     pub fn save(&mut self) -> Result<(), Error> {
         self.pending.clear();
         self.cat.snapshot += 1;
@@ -1911,9 +1915,30 @@ impl Client {
             Some(k) => [&LOCAL_MAGIC[..], &seal(k, CATALOG_AAD, &plain)?].concat(),
             None => plain,
         };
+        // a log begun part way is not appended to: the next commit saves again
+        self.log_len = 0;
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
         let head = log_header(self.cat.snapshot);
-        atomic_write(&self.dir, "log", &head, self.faults.as_deref())?;
+        let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
+        let path = self.dir.join("log");
+        let new = !path.exists();
+        step(self.faults.as_deref())?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut f = options.open(&path)?;
+        step(self.faults.as_deref())?;
+        f.write_all(&head)?;
+        step(self.faults.as_deref())?;
+        // a log made here for the first time: its name on the disk before a
+        // record's flush relies on it
+        #[cfg(unix)]
+        if new {
+            File::open(&self.dir)?.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        let _ = new;
         self.log_len = head.len() as u64;
         Ok(())
     }

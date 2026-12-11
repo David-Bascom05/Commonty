@@ -235,3 +235,87 @@ fn a_torn_log_record_is_dropped_whole() {
         assert_eq!(std::fs::metadata(dev.join("log")).unwrap().len(), before);
     }
 }
+
+// A save flushes the catalog alone and begins the log after it unflushed:
+// a crash at each step of a save and the save after it, and every state the
+// unflushed log can be found in (the old one, none, empty, its new header
+// cut anywhere), loses nothing a save or commit reported done.
+#[test]
+fn a_save_flushes_once_and_loses_nothing_at_any_step() {
+    let mut steps = 0;
+    loop {
+        let tmp = TempDir::new().unwrap();
+        let dev = tmp.path().join("dev");
+        let faults = Arc::new(Faults::default());
+        let (mut c, _) = init_client(&dev, "laptop");
+        c.faults = Some(faults.clone());
+        c.put("before", b"saved").unwrap();
+        faults.crash_after(steps);
+        let saved = c.save();
+        let during = c.put("during", b"committed after the save");
+        let crashed = faults.crashed();
+        drop(c);
+        faults.disarm();
+        let mut c = Client::open(&dev).unwrap();
+        assert_eq!(c.get("before").unwrap(), b"saved", "crash after {steps} steps");
+        match c.get("during") {
+            Ok(b) => assert_eq!(b, b"committed after the save"),
+            Err(_) => assert!(during.is_err(), "a commit reported done is missing (crash after {steps})"),
+        }
+        c.put("after", b"later").unwrap();
+        assert_eq!(Client::open(&dev).unwrap().get("after").unwrap(), b"later");
+        if !crashed {
+            assert!(saved.is_ok() && during.is_ok());
+            break;
+        }
+        steps += 1;
+        assert!(steps < 100, "the save never finished");
+    }
+    assert!(steps >= 9, "only {steps} write steps: the save's are not counted");
+
+    let tmp = TempDir::new().unwrap();
+    let dev = tmp.path().join("dev");
+    let (mut c, _) = init_client(&dev, "laptop");
+    c.put("one", b"first").unwrap();
+    c.put("two", b"second").unwrap();
+    let old = std::fs::read(dev.join("log")).unwrap();
+    c.save().unwrap();
+    drop(c);
+    let head = std::fs::read(dev.join("log")).unwrap();
+    let catalog = std::fs::read(dev.join("catalog")).unwrap();
+    let mut states: Vec<Option<Vec<u8>>> = vec![None, Some(old)];
+    states.extend((0..=head.len()).map(|cut| Some(head[..cut].to_vec())));
+    for state in states {
+        std::fs::write(dev.join("catalog"), &catalog).unwrap();
+        match &state {
+            Some(b) => std::fs::write(dev.join("log"), b).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(dev.join("log"));
+            }
+        }
+        let mut c = Client::open(&dev).unwrap();
+        assert_eq!(c.get("one").unwrap(), b"first", "log found as {state:?}");
+        assert_eq!(c.get("two").unwrap(), b"second", "log found as {state:?}");
+        c.put("three", b"third").unwrap();
+        let c = Client::open(&dev).unwrap();
+        assert_eq!(c.get("three").unwrap(), b"third", "log found as {state:?}");
+    }
+}
+
+// What a box keeps without flushing: the health record and catalog marks
+// only; every other name (a catalog, pieces, records) is flushed
+#[test]
+fn a_box_flushes_all_but_health_and_marks() {
+    let tmp = TempDir::new().unwrap();
+    let b = DirStore::create(&tmp.path().join("box")).unwrap();
+    for name in ["health", "o/ab/health", "index/0123456789abcdef.k3y", "o/ab/index/0123456789abcdef.k3y"] {
+        b.put(name, b"1").unwrap();
+        assert_eq!(b.get(name).unwrap(), b"1");
+    }
+    assert!(commonty_storage::boxes::flushes("index/0123456789abcdef"));
+    assert!(commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef"));
+    assert!(commonty_storage::boxes::flushes("index/xyz.k3y"));
+    assert!(commonty_storage::boxes::flushes("pieces/ab/health.0"));
+    assert!(!commonty_storage::boxes::flushes("o/ab/health"));
+    assert!(!commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef.k3y"));
+}
