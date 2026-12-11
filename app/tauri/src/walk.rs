@@ -999,7 +999,7 @@ fn desktop() -> Vec<Step> {
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
-        s("PhotoMap", "__w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
+        s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),

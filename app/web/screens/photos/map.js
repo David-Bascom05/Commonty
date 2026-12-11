@@ -11,7 +11,8 @@ import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url).href;
-const EMPTY = new ArrayBuffer(0);
+// a fresh one each time: MapLibre hands the data to its worker, which leaves a shared one detached
+const empty = () => new ArrayBuffer(0);
 
 let lib = null;
 function maplibre() {
@@ -25,10 +26,10 @@ function maplibre() {
         try { const r = await fetch(url, { signal: abort.signal }); return r.ok ? await r.arrayBuffer() : null; }
         catch (e) { if (abort.signal.aborted) throw e; return null; }
       };
-      if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? EMPTY };
+      if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? empty() };
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
       const font = path.slice(7);
-      return { data: (await get(`${VENDOR}protomaps/fonts/${font}`)) ?? (await get(`${tileBase()}f/${font}`)) ?? EMPTY };
+      return { data: (await get(`${VENDOR}protomaps/fonts/${font}`)) ?? (await get(`${tileBase()}f/${font}`)) ?? empty() };
     });
     return m;
   }, (e) => { lib = null; throw e; });
