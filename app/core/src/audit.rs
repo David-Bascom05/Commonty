@@ -230,6 +230,75 @@ fn tags<'a>(page: &'a str, name: &str) -> Vec<&'a str> {
 /// the frame's window it may make
 pub const FRAME_SENDER: &str = "!e.source || e.source !== frame.contentWindow";
 
+/// Words the page's code never uses, its own or a vendored file's: making a
+/// frame (by any quote, or by the kit's `el`), loosening a sandbox, reaching
+/// into a frame's document, writing markup into the page or opening windows
+const NEVER: &[&str] = &[
+    "createElement(\"iframe", "createElement('iframe", "createElement(`iframe",
+    "createElement(\"frame", "createElement('frame", "createElement(`frame",
+    "createElement(\"object", "createElement('object", "createElement(`object",
+    "createElement(\"embed", "createElement('embed", "createElement(`embed",
+    "\"iframe\"", "'iframe'", "`iframe`", "\"frame\"", "'frame'", "`frame`", "\"frameset\"", "\"embed\"", "'embed'",
+    "`embed`", "\"portal\"", "\"fencedframe\"",
+    "sandbox", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "contentDocument",
+    "window.open",
+];
+
+/// Words the app's own code never uses either; a pinned vendored file may,
+/// exactly as often as its review found (VENDORED)
+const REVIEWED: &[&str] = &["allow-", "innerHTML", "DOMParser", "setAttribute", "postMessage", ".src =", ".src="];
+
+/// A vendored script let use the REVIEWED words: its bytes pinned, each
+/// word's count as reviewed. Any other byte, or any count changed, fails;
+/// NEVER, `contentWindow` and `srcdoc` stay banned in it outright
+pub struct Vendored {
+    pub name: &'static str,
+    pub sha256: &'static str,
+    pub words: &'static [(&'static str, usize)],
+}
+
+/// MapLibre GL JS 6.22.0 (app/web/vendor/maplibre/VENDOR), reviewed
+/// 2026-12-10: `allow-` only in the style's `*-allow-overlap` keys;
+/// `setAttribute` and `.src=` on its own elements (aria, role, tabindex,
+/// images); `postMessage` to its own workers and a MessageChannel;
+/// `innerHTML` in Popup.setHTML, which the app never calls; `DOMParser` in
+/// its attribution control, which the app turns off. Its blob-worker and
+/// `eval` fallbacks are refused by the content policy (script-src 'self')
+pub const VENDORED: &[Vendored] = &[
+    Vendored {
+        name: "vendor/maplibre/maplibre-gl.mjs",
+        sha256: "69aabd76b8f12c0ea23ad7baa1aa2450bf03779260c27cec184c17db25468dbc",
+        words: &[("allow-", 14), ("innerHTML", 1), ("DOMParser", 1), ("setAttribute", 36), ("postMessage", 4), (".src=", 5)],
+    },
+    Vendored {
+        name: "vendor/maplibre/maplibre-gl-worker.mjs",
+        sha256: "14531afed0d916ee11ae33d6be255a0ed815e705f4215cf7bf742c871290f850",
+        words: &[("allow-", 10), ("postMessage", 4)],
+    },
+];
+
+fn vendored(v: &Vendored, text: &str) -> Vec<String> {
+    use sha2::{Digest, Sha256};
+    let mut bad = Vec::new();
+    let sum: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    if sum != v.sha256 {
+        bad.push(format!("{} is not the reviewed file (sha256 {sum})", v.name));
+    }
+    for word in NEVER.iter().chain(&["contentWindow", "srcdoc"]) {
+        if text.contains(word) {
+            bad.push(format!("{} uses {word}", v.name));
+        }
+    }
+    for word in REVIEWED {
+        let reviewed = v.words.iter().find(|(w, _)| w == word).map_or(0, |(_, n)| *n);
+        let found = text.matches(word).count();
+        if found != reviewed {
+            bad.push(format!("{} uses {word} {found} times, reviewed {reviewed}", v.name));
+        }
+    }
+    bad
+}
+
 /// The window's page held to the mail frame's rules (docs/design/email.md,
 /// Reading): one frame, `mail-html`, sandboxed with scripts alone allowed
 /// (the app's one script, by the frame's policy; no same origin, no forms,
@@ -237,8 +306,9 @@ pub const FRAME_SENDER: &str = "!e.source || e.source !== frame.contentWindow";
 /// never a source); no other frame, object or embed; and the page's code
 /// never makes a frame, loosens the sandbox, reaches into the frame (its
 /// window only compared with a message's sender), posts to it or writes
-/// markup
-pub fn audit_page(html: &str, js: &str) -> Vec<String> {
+/// markup. `scripts` are every script of the page by its path under the
+/// page's folder; a VENDORED one is held to its review instead
+pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String> {
     let mut bad = Vec::new();
     let mut no = |cond: bool, why: String| {
         if cond {
@@ -266,12 +336,17 @@ pub fn audit_page(html: &str, js: &str) -> Vec<String> {
     for t in ["frame", "frameset", "object", "embed", "portal", "fencedframe"] {
         no(!tags(html, t).is_empty(), format!("the page has <{t}>"));
     }
-    for word in [
-        "createElement(\"iframe", "createElement('iframe", "createElement(\"frame", "createElement(\"object",
-        "createElement(\"embed", "sandbox", "allow-", "innerHTML", "outerHTML", "insertAdjacentHTML",
-        "document.write", "DOMParser", "createContextualFragment", "contentDocument",
-        "setAttribute", "postMessage", ".src =", ".src=", "window.open",
-    ] {
+    let mut js = String::new();
+    for (name, text) in scripts {
+        match VENDORED.iter().find(|v| v.name == *name) {
+            Some(v) => vendored(v, text).into_iter().for_each(|why| no(true, why)),
+            None => {
+                js.push_str(text);
+                js.push('\n');
+            }
+        }
+    }
+    for word in NEVER.iter().chain(REVIEWED) {
         no(js.contains(word), format!("the page's code uses {word}"));
     }
     // the frame's window, only to know a message came from it
@@ -406,7 +481,7 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
 
     #[test]
     fn the_mail_frame_holds() {
-        assert_eq!(audit_page(PAGE, CODE), Vec::<String>::new());
+        assert_eq!(audit_page(PAGE, &[("app.js", CODE)]), Vec::<String>::new());
     }
 
     #[test]
@@ -435,9 +510,9 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
             format!("{PAGE}<frame src=x>"),
             PAGE.replace("<iframe", "<span").replace("</iframe>", "</span>"),
         ] {
-            assert!(!audit_page(&page, CODE).is_empty(), "{page}");
+            assert!(!audit_page(&page, &[("app.js", CODE)]).is_empty(), "{page}");
         }
-        assert!(audit_page(&format!("{PAGE}<iframely>"), CODE).is_empty(), "only frames are frames");
+        assert!(audit_page(&format!("{PAGE}<iframely>"), &[("app.js", CODE)]).is_empty(), "only frames are frames");
     }
 
     #[test]
@@ -456,8 +531,47 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
             r#"x.insertAdjacentHTML("beforeend", m.html);"#,
             r#"window.open(url);"#,
         ] {
-            assert!(!audit_page(PAGE, &format!("{CODE}\n{code}")).is_empty(), "{code}");
+            assert!(!audit_page(PAGE, &[("app.js", CODE), ("other.js", code)]).is_empty(), "{code}");
         }
+    }
+
+    #[test]
+    fn the_kit_making_a_frame_fails() {
+        for code in [r#"el("iframe", { srcdoc: x })"#, "document.createElement(`iframe`)", r#"el('embed')"#] {
+            assert!(!audit_page(PAGE, &[("app.js", CODE), ("other.js", code)]).is_empty(), "{code}");
+        }
+    }
+
+    fn pin(text: &str, words: &'static [(&'static str, usize)]) -> Vendored {
+        use sha2::{Digest, Sha256};
+        let sum: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        Vendored { name: "vendor/x.mjs", sha256: Box::leak(sum.into_boxed_str()), words }
+    }
+
+    #[test]
+    fn a_vendored_file_is_held_to_its_review() {
+        const TEXT: &str = "a.setAttribute(`role`,`region`);w.postMessage(m);";
+        const WORDS: &[(&str, usize)] = &[("setAttribute", 1), ("postMessage", 1)];
+        let v = pin(TEXT, WORDS);
+        assert_eq!(vendored(&v, TEXT), Vec::<String>::new());
+        // one byte more; a count not as reviewed
+        assert!(!vendored(&v, &format!("{TEXT} ")).is_empty());
+        assert!(!vendored(&Vendored { words: &[("setAttribute", 1)], ..pin(TEXT, WORDS) }, TEXT).is_empty());
+        // banned outright even in the pinned bytes
+        for word in ["document.createElement(`iframe`)", "f.contentWindow", "f.srcdoc=x", "window.open(u)", "x.outerHTML=y"] {
+            let text = format!("{TEXT}{word}");
+            assert!(!vendored(&pin(&text, WORDS), &text).is_empty(), "{word}");
+        }
+    }
+
+    #[test]
+    fn only_a_pinned_path_is_let_off() {
+        let mut maplibre = VENDORED[0].name.to_string();
+        // the same words anywhere else are the page's own
+        maplibre.insert(0, '_');
+        assert!(!audit_page(PAGE, &[("app.js", CODE), (&maplibre, "a.setAttribute(`x`,1)")]).is_empty());
+        // at the pinned path, other bytes fail
+        assert!(!audit_page(PAGE, &[("app.js", CODE), (VENDORED[0].name, "a.setAttribute(`x`,1)")]).is_empty());
     }
 
     #[test]

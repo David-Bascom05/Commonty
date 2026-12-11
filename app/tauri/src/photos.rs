@@ -45,6 +45,7 @@ pub(crate) fn forget(device: &Device) {
     crate::photos_agent::forget();
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
     hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    crate::map::forget(device);
 }
 
 pub(crate) struct Store<'a>(pub(crate) &'a Device);
@@ -251,7 +252,7 @@ impl Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
@@ -278,6 +279,8 @@ impl Device {
                     Ok(json!(lib.month(v, month, shown).iter().map(entry).collect::<Vec<_>>()))
                 }
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
+                // [id, lat, lon, taken] each, for the map's clusters
+                "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),
                     "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
             };
@@ -342,6 +345,9 @@ impl Device {
         let rest = parts.next().unwrap_or_default();
         // a shared album's: never hidden, kept like any shown photo's
         if kind == "a" { return Ok((self.photo_shared_bytes(rest)?, "image/jpeg", true)); }
+        // the map's vector tiles: public data, kept by the window
+        if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),
             "g2" => (Size::Grid2x, None, rest),

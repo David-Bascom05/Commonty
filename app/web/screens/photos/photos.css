@@ -112,3 +112,12 @@
 .ph-invite { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; }
 .ph-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; }
 .ph-ask h2 { font-size: 18px; }
+
+/* the map: the whole main area, the clusters drawn by MapLibre (map.js) */
+.ph-main-map { display: flex; flex-direction: column; }
+.ph-map { flex: 1; min-height: 420px; border-radius: var(--r-lg); border: 1px solid var(--line); overflow: hidden; background: #EEF1F5; }
+.ph-map-wrap { flex: 1; display: flex; flex-direction: column; position: relative; min-height: 420px; }
+.ph-map-credit { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border: 0; border-radius: var(--r-sm); background: rgba(255, 255, 255, .85); color: var(--ink-2); font: 12px var(--sans); cursor: pointer; }
+.ph-map-credit:hover { text-decoration: underline; }
+.ph-map-warn { padding: 6px 10px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 14px; }
+.ph-map-sign { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-3); }

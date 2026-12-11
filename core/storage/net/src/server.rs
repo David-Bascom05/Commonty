@@ -59,6 +59,8 @@ pub struct PieceServer {
     removed: Arc<crate::removed::Removed>,
     roots: Option<Arc<crate::removed::RootGate>>,
     shared: Option<Arc<crate::shared::SharedGate>>,
+    // the fleet's public files (public.rs)
+    public: Option<Arc<crate::public::PublicGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
     signers: Mutex<HashMap<Key, Signers>>,
     // the hash of each owner's chain this box stored after checking it
@@ -180,6 +182,7 @@ impl PieceServer {
             removed: Arc::new(crate::removed::Removed::none()),
             roots: None,
             shared: None,
+            public: None,
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
@@ -242,6 +245,12 @@ impl PieceServer {
     // members the owners served
     pub fn with_roots(mut self, roots: Arc<crate::removed::RootGate>) -> PieceServer {
         self.roots = Some(roots);
+        self
+    }
+
+    // the fleet's public files, their records checked against these admin keys
+    pub fn with_public(mut self, admins: Vec<String>) -> PieceServer {
+        self.public = Some(Arc::new(crate::public::PublicGate::new(admins)));
         self
     }
 
@@ -459,6 +468,19 @@ impl PieceServer {
             return match &self.shared {
                 Some(gate) => gate.answer(req, self.store.as_ref(), now()),
                 None => Answer::status(Status::Refused, "shared content authorization is not configured"),
+            };
+        }
+        // the fleet's public files: their own rules, never the owners' (public.rs)
+        if top(&req.name) == "public" {
+            if !shape_ok(req) {
+                return Answer::status(Status::Stale, "invalid public request");
+            }
+            if let Some(why) = self.fresh(req) {
+                return Answer::status(Status::Stale, &why);
+            }
+            return match &self.public {
+                Some(gate) => gate.answer(req, self.role(&req.from, None), self.store.as_ref()),
+                None => Answer::status(Status::Refused, "public files are not set up on this box"),
             };
         }
         let space = owner_parts(&req.name);
@@ -911,6 +933,11 @@ impl PieceServer {
                     .sum()
             })
             .unwrap_or(0)
+    }
+
+    // public pieces no record keeps any more (public.rs)
+    pub fn sweep_public(&self) -> usize {
+        self.public.as_ref().map_or(0, |g| g.sweep(&self.store, crate::wire::now()))
     }
 
     // pieces that waited a day for a record that never came

@@ -17,6 +17,7 @@ pub mod locate;
 pub mod mine;
 pub mod piece;
 pub mod pipeline;
+pub mod public;
 pub mod reader;
 pub mod repair;
 pub mod shared;

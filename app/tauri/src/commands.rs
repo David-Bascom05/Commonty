@@ -364,6 +364,15 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_warm_videos(&action));
             r
         }
+        // the map's own state: the weekly check, and a version for the admin to sign
+        Some("mapStatus") => { device.photos_unlocked()?; crate::map::status(&device) }
+        Some("mapSign") => { device.photos_unlocked()?; crate::map::sign(&device, action["name"].as_str().unwrap_or_default(), action["digest"].as_str().unwrap_or_default()) }
+        // the map's "© OpenStreetMap": its one link, fixed here, never one the window names
+        Some("mapCopyright") => {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener().open_url(crate::map::COPYRIGHT, None::<&str>).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         // the person picks files in the system's dialog, here: the window
         // never names a file to read
         #[cfg(not(target_os = "android"))]

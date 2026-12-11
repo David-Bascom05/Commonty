@@ -40,8 +40,8 @@ fn scripts() -> Vec<(String, String)> {
         for p in entries {
             if p.is_dir() {
                 walk(&p, base, out);
-            } else if p.extension().is_some_and(|e| e == "js") {
-                let name = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            } else if p.extension().is_some_and(|e| e == "js" || e == "mjs") {
+                let name = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
                 out.push((name, fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))));
             }
         }
@@ -63,7 +63,9 @@ fn all_scripts() -> String {
 fn the_mail_frame_holds() {
     let web = place("COMMONTY_APP_WEB", "../web");
     let html = fs::read_to_string(web.join("index.html")).expect("index.html");
-    assert_eq!(commonty_app_core::audit::audit_page(&html, &all_scripts()), Vec::<String>::new());
+    let all = scripts();
+    let all: Vec<(&str, &str)> = all.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    assert_eq!(commonty_app_core::audit::audit_page(&html, &all), Vec::<String>::new());
     fn pages(dir: &PathBuf, out: &mut Vec<PathBuf>) {
         for p in fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
             if p.is_dir() {
@@ -139,6 +141,33 @@ fn the_vendored_mp4box_is_the_pinned_copy() {
     assert_eq!(files, named, "every vendored script is pinned, and only those");
     for (hash, name) in pinned {
         assert_eq!(hex::encode(Sha256::digest(fs::read(dir.join(name)).unwrap())), hash, "{name}");
+    }
+}
+
+// the vendored MapLibre is the release its VENDOR file names, byte for byte,
+// and its scripts are the ones the page audit holds to their review
+#[test]
+fn the_vendored_maplibre_is_the_pinned_copy() {
+    use sha2::{Digest, Sha256};
+    let dir = place("COMMONTY_APP_WEB", "../web").join("vendor/maplibre");
+    let vendor = fs::read_to_string(dir.join("VENDOR")).expect("VENDOR");
+    let pinned: Vec<(&str, &str)> = vendor.lines().filter_map(|l| l.split_once("  ")).filter(|(h, _)| h.len() == 64).collect();
+    let mut files: Vec<String> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "VENDOR").collect();
+    files.sort();
+    let mut named: Vec<String> = pinned.iter().map(|(_, n)| n.to_string()).collect();
+    named.sort();
+    assert_eq!(files, named, "every vendored file is pinned, and only those");
+    for (hash, name) in &pinned {
+        assert_eq!(hex::encode(Sha256::digest(fs::read(dir.join(name)).unwrap())), *hash, "{name}");
+    }
+    let mut scripts: Vec<String> = pinned.iter().filter(|(_, n)| n.ends_with(".mjs")).map(|(_, n)| format!("vendor/maplibre/{n}")).collect();
+    scripts.sort();
+    let mut held: Vec<String> = commonty_app_core::audit::VENDORED.iter().map(|v| v.name.to_string()).collect();
+    held.sort();
+    assert_eq!(scripts, held, "the audit holds exactly these");
+    for v in commonty_app_core::audit::VENDORED {
+        let name = v.name.rsplit('/').next().unwrap();
+        assert!(pinned.contains(&(v.sha256, name)), "{name}: the audit's pin is VENDOR's");
     }
 }
 

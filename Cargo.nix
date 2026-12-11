@@ -5027,6 +5027,10 @@ rec {
             packageId = "serde_json";
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "zeroize";
             packageId = "zeroize";
             features = [ "serde" ];
@@ -5048,10 +5052,6 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
           }
         ];
 
@@ -6939,6 +6939,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }
@@ -7016,6 +7020,10 @@ rec {
             packageId = "getrandom 0.2.17";
           }
           {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
             name = "rayon";
             packageId = "rayon";
           }
@@ -7028,6 +7036,21 @@ rec {
             packageId = "rustix";
             target = { target, features }: (target."unix" or false);
             features = [ "fs" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
           }
           {
             name = "windows-sys";
@@ -7210,6 +7233,12 @@ rec {
             packageId = "iroh-relay";
             usesDefaultFeatures = false;
             features = [ "server" "tls-ring" "test-utils" ];
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" ];
           }
           {
             name = "tempfile";

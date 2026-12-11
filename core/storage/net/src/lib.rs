@@ -16,6 +16,7 @@ pub mod relay_gate;
 pub mod mine;
 pub mod network;
 pub mod noise;
+pub mod public;
 pub mod removed;
 pub mod remote;
 pub mod server;

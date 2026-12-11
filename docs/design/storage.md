@@ -760,6 +760,82 @@ Not proofs, and as important:
   that predates the users service lists them; members it learns from the
   users log. The `public-facts` check keeps it so (accounts.md, Privacy).
 
+## Public fleet files
+
+The one exception to "nothing is stored unencrypted" (David, 2026-12-09):
+public data the service itself ships, today the map's planet file
+(photos.md, Map). Never a member's data, never anything a member wrote.
+
+- Written by the fleet owner's device or a release job, which hold an admin
+  key fleet.json lists. The file is cut into 4 MiB chunks; each chunk is
+  split 2+1 into pieces named by their own BLAKE3 hash, stored in a
+  fleet-wide `public/` area on the boxes, outside every owner's space. It
+  is counted to the fleet, not to any account.
+- A record, `public/records/<name>`, signed by that admin key, names the
+  file: its version, size, whole-file BLAKE3, chunk size, and each chunk's
+  BLAKE3 with its pieces' hashes and the boxes they were put on.
+- The check: a box takes a piece into `public/` only when a record it
+  holds, signed by a key fleet.json lists as an admin's, names that piece's
+  hash, and takes a record only with that signature. So nothing unencrypted
+  is stored outside a signed public record, and a member cannot use
+  `public/` for their own data. The client writes plaintext only through
+  this path.
+- Any member's device and any peer box reads `public/` with no key. A
+  device checks each piece against its hash and each chunk against the
+  signed record before it uses a byte, and keeps recent chunks in its cache.
+- A record replaces the one a box holds under its name only when its
+  version is higher (the same bytes again change nothing), so an old signed
+  record cannot be put back. A box keeps the record's fields alone, as
+  parsed; one with fields outside the signed record is refused.
+- Repair: any member's device or box, with no key, re-reads the pieces'
+  presence weekly (`commonty-storage public check`; the app on a computer
+  does it by itself) and writes any missing piece again from the other two;
+  `--full` reads every piece whole. A chunk it cannot make whole is
+  reported.
+- Refresh (`commonty-storage public refresh`, quarterly), with one trust
+  path, the admin's signature over content the admin's own device has read
+  back (coordinator's decision, 2026-12-09):
+  - Only a stager an admin named may stage: the admin signs a list of keys
+    (`public stagers`, its own namespace) with its account's devices and the
+    boxes it owns, for 90 days at most a year; boxes and devices both check
+    stagings against it. A newer list replaces an older, and each box keeps
+    the highest version it took, never deleted, so a box that lost its list
+    is not given an older one; a list past its time counts as none. (A
+    signed list rather than the account records: a box cannot tell from
+    them which account is the admin's.) The refresh downloads on one of David's
+    own boxes, which as his hardware is the stager.
+  - The stager downloads the new planet and stages it: its record, signed
+    with the stager's own key, at `public/staging/<name>/<its key>`, and
+    every piece where the record says (`public stage`).
+  - A box takes a staging record only when a named stager signed it and
+    sent it as itself, only for `planet.pmtiles`, at most 32 MiB, naming at
+    most 256 GiB a stager and 512 GiB on the box in all, and only at a
+    plausible version, failing closed: an eight-digit date that is a real
+    day, newer than the signed version and not after the day after
+    tomorrow, and never giving a piece a signed record names another
+    length. Staging again keeps the first date. Every piece a box takes is
+    exactly as long as its record's chunk gives each piece, signed records'
+    lengths first.
+  - The admin's device (the app's Map page on the admin's computer, or
+    `public sign`) shows the staged version and its record's digest, then
+    reads every chunk of exactly that record back from the boxes, checks
+    each piece and chunk, the whole file's BLAKE3 and its PMTiles header,
+    and only then signs that record with the admin key and publishes it.
+  - Staged pieces that are not signed, and their records, are dropped after
+    7 days, as is a staging whose stager an admin no longer names. Unsigned bytes therefore sit on the boxes for at most that
+    long, bounded as above; this is the cost of not needing the admin key
+    where the file is downloaded.
+  - With the admin key at hand, `public put` (or `refresh --key`) plans,
+    signs, stages at `public/staged/<name>` and uploads in one go; the
+    glyph pack goes up that way. The box keeps a record it replaced in
+    `public/retired/` for a week, so a device reading the old version is
+    never cut off mid-read, and its repair rounds then drop that record and
+    every piece no published, staged, retired or waiting staging record
+    names.
+- Readers take the newest record any box holds. Chunks are read from the
+  two data pieces, the parity piece only when one fails, and kept in a cache
+  on the device sealed with a key of its own and named by a keyed hash.
+
 ## Later
 
 - How much a friend's box stores for others, against what it is given.

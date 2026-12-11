@@ -195,6 +195,42 @@ at the size it is shown. It is met by making loading and drawing fast:
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.
 
+## Map
+
+David (2026-12-09): the map is ours, not a map company's. Protomaps' planet
+file (OpenStreetMap data, PMTiles v3, full detail) is kept in the fleet's
+storage as its one public file: public data the service ships, stored
+unencrypted but signed by an admin key and checked chunk by chunk on every
+read (storage.md, Public fleet files). No member's data is ever stored that
+way.
+
+- The device reads only the parts it draws: the PMTiles directories, then
+  the tiles, each a range of 4 MiB chunks fetched from the boxes, checked
+  against the signed record, and kept in a cache on the device sealed with
+  its own key (2 GiB on computers, 512 MiB on phones), so the places looked
+  at are not readable from its disk.
+- `photo:` serves the tiles to the page (`app/tauri/src/map.rs`,
+  `core/photos/store/src/pmtiles.rs`); MapLibre GL JS, vendored and pinned,
+  draws them with a Protomaps style in the app's palette, with no sprite
+  sheet (no one-way arrows or road shields). Glyphs are Noto Sans: Latin,
+  Greek and Cyrillic ship with the app; every other script, Chinese,
+  Japanese and Korean included, is a second public file (`glyphs.pack`),
+  fetched the same way when a label needs it.
+  MapLibre's two scripts are held by the page audit (app/core/src/audit.rs,
+  VENDORED, David 2026-12-10) to their pinned bytes and to the words their
+  review found; the words that reach into a frame stay banned in them.
+- The map says "© OpenStreetMap" (ODbL) on it, drawn by the page, not by
+  MapLibre's attribution control (which writes markup); a tap opens its
+  copyright page, the one address the page can ask the app to open.
+- Map is its own place in Photos' list. Photos with places show as
+  clusters, a green bubble with the count (the canvas); a tap zooms in or,
+  once they no longer split, opens the photos there.
+- Quarterly, a device or box with room downloads the new planet and
+  stages it with no key; the Map page on the admin's computer offers it,
+  reads every chunk back, checks it and signs it. Weekly, any computer
+  checks the published file and puts back what a box lost (storage.md,
+  Public fleet files).
+
 ## Search
 
 Everything is searched on the device; boxes only hold encrypted indexes.

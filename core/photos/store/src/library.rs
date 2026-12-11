@@ -542,6 +542,17 @@ impl Photos {
         out
     }
 
+    /// The timeline's photos with a place, for the map: id, latitude,
+    /// longitude, when taken; newest first. Hidden and Trash never show here.
+    pub fn places(&self) -> Vec<([u8; 32], f64, f64, i64)> {
+        let mut out: Vec<_> = self.lib.items.values()
+            .filter(|i| self.shown(i, false) && !i.hidden && i.trashed.is_none())
+            .filter_map(|i| i.place.as_ref().filter(|p| p.lat.is_finite() && p.lon.is_finite() && p.lat.abs() <= 90.0 && p.lon.abs() <= 180.0).map(|p| (i.id, p.lat, p.lon, i.taken)))
+            .collect();
+        out.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
+        out
+    }
+
     /// An entry, if it is shown.
     pub fn get(&self, id: &[u8; 32], open: bool) -> Option<&Item> { self.lib.get(id).filter(|i| self.shown(i, open)) }
 

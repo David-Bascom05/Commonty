@@ -22,13 +22,14 @@ mail-parser = { version = "0.11", features = ["full_encoding"] }
 mail-builder = { version = "0.4", default-features = false }
 # HTML mail, cleaned before the sandboxed frame shows it
 ammonia = "4"
+# the page audit's pinned vendored scripts (audit.rs, VENDORED)
+sha2 = "0.10"
 
 [dev-dependencies]
 # the message size the mail Worker and the sealed format take
 commonty-mail-core = { path = "../../core/mail/core" }
 proptest = "1"
 # the vendored scripts' pins (tests/config.rs)
-sha2 = "0.10"
 hex = "0.4"
 # test update keys, made in each test: the real key stays offline
 minisign = "0.7"
