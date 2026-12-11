@@ -20,9 +20,6 @@ pub fn set(v: &Value) {
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
 }
 
-/// Whether a call waits: answered off the window's thread, as the app's are.
-pub fn slow() -> bool { OPEN_MS.load(Ordering::SeqCst) > 0 || TMDB_DOWN.load(Ordering::SeqCst) }
-
 fn id(n: u32) -> String { format!("{n:032x}") }
 
 fn place(at: u32, of: u32) -> Value { json!({ "at": at, "of": of, "when": 1_764_000_000, "device": "the app on Linux", "done": false, "started": at > 30 }) }
