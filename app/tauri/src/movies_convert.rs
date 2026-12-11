@@ -123,6 +123,16 @@ impl Device {
         known.is_some_and(|p| !p.is_empty())
     }
 
+    /// The account's boxes asked again when last asked long ago, off the
+    /// window's calls: what the library's next answer says of converting.
+    pub(crate) fn movies_converts_behind(&self) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ASKING: AtomicBool = AtomicBool::new(false);
+        if available() || ASKING.swap(true, Ordering::SeqCst) { return; }
+        let _ = self.my_box_places();
+        ASKING.store(false, Ordering::SeqCst);
+    }
+
     // the places of the account's own boxes this device reaches, asked of
     // the storage Worker at most every MINE_FOR (for choosing; an order is
     // signed only after `fresh_box_places` says the box is still one)

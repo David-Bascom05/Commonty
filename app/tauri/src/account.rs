@@ -635,6 +635,7 @@ impl Device {
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         crate::photos::keep_keys(&self.dir, &client, inner.lock.epoch());
+        crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         drop(inner);

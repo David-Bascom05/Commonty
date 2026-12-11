@@ -91,6 +91,7 @@ fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
 
 /// Forget the open library and what Import held (the device locked).
 pub(crate) fn forget(device: &Device) {
+    forget_keys(&device.dir);
     crate::movies_convert::forget();
     crate::movies_cast::locked();
     open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
@@ -290,31 +291,105 @@ pub(crate) fn recap(device: &Device) {
     for l in libs { l.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
 }
 
+// What opening a library needs, made ready at an unlock so the first
+// screen never waits for the client (a sync holds it for minutes): this
+// device's Movies cache key and the account's fingerprint key, for that
+// sitting alone (its lock epoch). Wiped at every lock
+struct Kept {
+    epoch: u64,
+    key: zeroize::Zeroizing<[u8; 32]>,
+    fp: zeroize::Zeroizing<[u8; 32]>,
+}
+fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
+    static K: OnceLock<Mutex<(HashMap<PathBuf, Kept>, u64)>> = OnceLock::new();
+    K.get_or_init(Default::default)
+}
+// one key made, one library opened, at a time
+static OPENING: Mutex<()> = Mutex::new(());
+
+// this device's Movies cache key, sealed to its device key: made the first time
+fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    Ok(zeroize::Zeroizing::new(match std::fs::read(dir.join("key.sealed")) {
+        Ok(b) => {
+            let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
+            open.as_slice().try_into().map_err(|_| "a damaged movies key")?
+        }
+        Err(_) => {
+            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
+            k
+        }
+    }))
+}
+
+fn fingerprint_key(c: &commonty_storage::client::Client) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+    Ok(zeroize::Zeroizing::new(blake3::derive_key("commonty movies fingerprint v1", &gen0.data)))
+}
+
+/// At an unlock, for the sitting `epoch`: Movies' keys made ready on a
+/// thread of their own, for a person who has used Movies here.
+pub(crate) fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
+    let movies = dir.join("movies");
+    if !movies.join("key.sealed").exists() { return; }
+    let Ok(fp) = fingerprint_key(c) else { return };
+    let device_key = c.device_key();
+    let at = kept().lock().unwrap_or_else(|e| e.into_inner()).1;
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let key = {
+            let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+            cache_key(&movies, device_key.as_ref())
+        };
+        drop(device_key);
+        let Ok(key) = key else { return };
+        let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+        if k.1 == at { k.0.insert(dir, Kept { epoch, key, fp }); }
+    });
+}
+
+/// The device locked, by any way: the kept keys go.
+pub(crate) fn forget_keys(dir: &std::path::Path) {
+    let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    k.0.remove(dir);
+    k.1 += 1;
+}
+
+// for the end-to-end tests (e2e.rs)
+#[cfg(all(test, unix))]
+pub(crate) fn keys_kept(dir: &std::path::Path) -> bool {
+    kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
+}
+
+/// The libraries closed as at a restart, the keys kept as an unlock keeps them.
+#[cfg(all(test, unix))]
+pub(crate) fn close_libraries(device: &Device) {
+    open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
+}
+
 fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let k = (device.dir.clone(), space.to_string());
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&k) { return Ok(o.clone()); }
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&k) { return Ok(o.clone()); }
     let dir = device.dir.join("movies");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // this device's cache key, sealed to its device key; the account's
-    // fingerprint key, the same on every device of the account
-    let (key, fp_key) = device.with_client(|c| {
-        let device_key = c.device_key();
-        let sealed = dir.join("key.sealed");
-        let key: [u8; 32] = match std::fs::read(&sealed) {
-            Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged movies key")?,
-            Err(_) => {
-                let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-                let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
-                k
-            }
-        };
-        let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-        Ok((key, blake3::derive_key("commonty movies fingerprint v1", &gen0.data)))
-    })?;
+    // the keys kept from this sitting's unlock: a sync holding the client
+    // never holds the library up. Else the client's (the first time here)
+    let epoch = device.session().ok_or("locked")?;
+    let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
+        .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
+    let (key, fp_key) = match ready {
+        Some(k) => k,
+        None => {
+            let (device_key, fp) = device.with_client(|c| Ok((c.device_key(), fingerprint_key(c)?)))?;
+            (cache_key(&dir, device_key.as_ref())?, fp)
+        }
+    };
     // the person's own library where it always was; each organisation's beside it
     let cache = if space == ME { dir.join("cache") } else { dir.join("s").join(space) };
-    let lib = Arc::new(RwLock::new(Movies::open_with(&cache, key, fp_key, space, recent_cap(device))?));
+    let lib = Arc::new(RwLock::new(Movies::open_with(&cache, *key, *fp_key, space, recent_cap(device))?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(k, o.clone());
@@ -400,7 +475,9 @@ impl Device {
     pub(crate) fn movies_unlocked(&self) -> Result<(), String> { self.with_client(|_| Ok(())) }
 
     pub fn movies(&self, action: &Value) -> Result<Value, String> {
-        self.movies_unlocked()?;
+        // never waits for a client out on the network: the library's first
+        // screen is this device's copy, and what needs the client waits there
+        self.unlocked_here()?;
         let space = space_of(action)?;
         shown().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), space.clone());
         let o = opened(self, &space)?;
@@ -425,8 +502,8 @@ impl Device {
                     Ok(())
                 });
                 if let Err(e) = read { if space == ME { return Err(e); } eprintln!("movies: the family library not read: {e}"); }
-                let converts = self.movies_converts(true);
-                Ok(home_now(converts, rights))
+                // the boxes that convert are asked behind (commands.rs)
+                Ok(home_now(self.movies_converts(false), rights))
             }
             // an organisation's library made ready: its keys, by someone who may write there
             "setUp" => {

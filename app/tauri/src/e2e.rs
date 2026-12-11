@@ -544,6 +544,38 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         waited
     });
     assert!(waited < std::time::Duration::from_millis(100), "Photos waited {waited:?} for a sync");
+    // Movies the same (2026-12-11: an empty library stayed blank behind a
+    // sync): used here once, then after an unlock it opens from this
+    // device's copy, empty, without waiting for the client
+    let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
+    assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
+    laptop.lock(Why::Asked);
+    assert!(!crate::movies::keys_kept(&laptop.dir), "Movies' keys outlived the lock");
+    assert!(movies("open").is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::movies::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::movies::close_libraries(&laptop);
+    let waited = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let laptop = &laptop;
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }));
+        rx.recv().unwrap();
+        let t = std::time::Instant::now();
+        let home = movies("open").unwrap();
+        assert!(home["token"].is_string() && home["titles"] == serde_json::json!({}));
+        let waited = t.elapsed();
+        away.join().unwrap();
+        waited
+    });
+    assert!(waited < std::time::Duration::from_millis(100), "Movies waited {waited:?} for a sync");
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 

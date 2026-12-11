@@ -2,6 +2,26 @@
 // one episode part-way watched; every video is the walk's own sample file
 // ("/walk/mv/<id>", walk::video), every picture one made once
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+// the walk's Movies world: an empty library, a library that is slow to
+// open or does not open, and TMDB slow and then failing
+static EMPTY: AtomicBool = AtomicBool::new(false);
+static OPEN_MS: AtomicU64 = AtomicU64::new(0);
+static OPEN_FAILS: AtomicBool = AtomicBool::new(false);
+static TMDB_DOWN: AtomicBool = AtomicBool::new(false);
+const TMDB_MS: u64 = 1500;
+
+/// The walk's world changed by a step (`__w.world`).
+pub fn set(v: &Value) {
+    if let Some(on) = v["moviesEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
+    if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
+    if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
+}
+
+/// Whether a call waits: answered off the window's thread, as the app's are.
+pub fn slow() -> bool { OPEN_MS.load(Ordering::SeqCst) > 0 || TMDB_DOWN.load(Ordering::SeqCst) }
 
 fn id(n: u32) -> String { format!("{n:032x}") }
 
@@ -40,9 +60,24 @@ fn library() -> Value {
         "listed": [], "next": { id(SHOW): ep }, "film": film, "credit": true })
 }
 
+// a library nobody has imported into, as the app answers it
+fn empty() -> Value {
+    json!({ "token": "walk", "titles": {}, "continuing": [], "recent": [], "shows": [], "films": [], "listed": [], "next": {}, "film": {},
+        "credit": false, "converts": false, "space": { "shared": false, "ready": true, "read": true, "write": true } })
+}
+
 pub fn movies(action: &Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or("") {
-        "open" | "refresh" => Ok(library()),
+        "open" | "refresh" => {
+            std::thread::sleep(std::time::Duration::from_millis(OPEN_MS.load(Ordering::SeqCst)));
+            if OPEN_FAILS.load(Ordering::SeqCst) { return Err("locked".into()); }
+            Ok(if EMPTY.load(Ordering::SeqCst) { empty() } else { library() })
+        }
+        // TMDB away: slow, then refused
+        "lookup" if TMDB_DOWN.load(Ordering::SeqCst) => {
+            std::thread::sleep(std::time::Duration::from_millis(TMDB_MS));
+            Err("movies: no TMDB token from the users service: 502".into())
+        }
         "title" => {
             let l = library();
             let t = l["titles"][action["id"].as_str().unwrap_or("")].clone();

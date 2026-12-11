@@ -292,16 +292,16 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
     let command = invoke.message.command().to_string();
     let git = command == "git";
     let resolver = invoke.resolver;
+    let slow = { let w = world(); w.net_slow_ms > 0 || w.git_slow_ms > 0 } || (command == "movies" && crate::walk_movies::slow());
     let reply = move || match answer(&command, &args) {
         Ok(v) => resolver.resolve(v),
         Err(e) => resolver.reject(e),
     };
-    // a slow world, and Git always, answer off the window's thread, as the
+    // a slow world, a waiting Movies, and Git always, answer off the window's thread, as the
     // app's commands do: one long call holds up no other, nor the page's
     // drawing. On the window's thread, Git's fresh look mirroring a
     // repository on a fast network held every read of a cold repository
     // behind it (GitRepoColdNew, 163 ms)
-    let slow = { let w = world(); w.net_slow_ms > 0 || w.git_slow_ms > 0 };
     if slow || git {
         std::thread::spawn(reply);
     } else {
@@ -803,6 +803,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
+        crate::walk_movies::set(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -959,6 +960,18 @@ fn desktop() -> Vec<Step> {
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-r-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-ribbon')"),
+        // Movies never blank (2026-12-11: an empty library stayed blank while
+        // the client was out on a sync): TMDB slow then failing changes
+        // nothing drawn and says nothing; a library slow to open shows its
+        // head and Import at once and says it is waiting; one that does not
+        // open says so, with Try again; an empty one offers Import
+        s("MoviesTmdbDown", "__w.world({ tmdbDown: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); window.__movies = { first: -1, shell: -1, play: -1, seek: -1 }; window.__mvAt = performance.now(); return import('./app.js'); }).then((m) => m.go('movies'))", "=(window.__note = `first paint ${Math.round(window.__movies.first)} ms with TMDB down`) && performance.now() - window.__mvAt > 2500 && document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-status') && document.getElementById('toast').hidden"),
+        s("MoviesSlowOpen", "__w.world({ tmdbDown: false, moviesOpenMs: 6000 }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); window.__movies = { first: -1, shell: -1, play: -1, seek: -1 }; __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=(window.__note = `head drawn in ${Math.round(window.__movies.shell)} ms, the library waited on`) && window.__movies.shell >= 0 && window.__movies.shell < 100 && window.__movies.first < 0 && [...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && document.querySelector('.mv-status')?.textContent === 'Still opening the library…'"),
+        s("MoviesSlowOpened", "", "=document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-status') && window.__movies.first >= 0"),
+        s("MoviesOpenFails", "__w.world({ moviesOpenMs: 0, moviesOpenFails: true, moviesEmpty: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=[...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && document.querySelector('.mv-status span')?.textContent === 'The library did not open: locked' && [...document.querySelectorAll('.mv-status button')].some((b) => b.textContent === 'Try again') && !document.querySelector('.mv-empty')"),
+        s("MoviesEmpty", "__w.world({ moviesOpenFails: false }).then(() => __w.click('.mv-status button', 'Try again'))", "=document.querySelector('.mv-empty')?.textContent === 'Nothing here yet. Import films and shows.' && [...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && !document.querySelector('.mv-status') && !document.querySelector('.mv-card')"),
+        s("MoviesEmptyImport", "__w.click('.mv-head .mv-btn', 'Import')", "=document.querySelector('.mv-main.narrow .mv-head h1')?.textContent === 'Import'"),
+        s("MoviesFull", "__w.world({ moviesEmpty: false }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); return import('./app.js'); }).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
         // a file this window cannot play says so and offers the original
