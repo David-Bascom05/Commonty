@@ -387,7 +387,7 @@ in
             };
           };
         }).config;
-      settings = c: builtins.fromJSON c.environment.etc."commonty-ci/config.json".source.text;
+      settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
       big = boxOf (16 * gib) "x86_64-linux";
       small = boxOf (8 * gib) "x86_64-linux";
       arm = boxOf (16 * gib) "aarch64-linux";
