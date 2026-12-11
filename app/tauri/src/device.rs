@@ -30,6 +30,9 @@ pub fn now() -> u64 {
 /// The most a sync spends uploading before it lets the client go
 pub(crate) const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
+// what the uploader last saw, for the status (which never waits)
+static UPLOADS: Mutex<commonty_app_core::commands::Uploads> = Mutex::new(commonty_app_core::commands::Uploads { waiting: 0, error: None });
+
 static UPLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) struct Inner {
@@ -244,6 +247,7 @@ impl Device {
             organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
             apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
+            uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
         }
     }
 
@@ -779,20 +783,24 @@ impl Device {
         }
         let _off = Off;
         let mut wait = 0u64;
+        // the bundle that last failed: the next try is the one after it
+        let mut failed: Option<[u8; 32]> = None;
         loop {
             if crate::testexit::stopping() {
                 return;
             }
-            let Ok(job) = self.with_client_mut(|c| {
+            let Ok((job, waiting)) = self.with_client_mut(|c| {
                 c.upload_elsewhere = true;
-                Ok(c.take_upload())
+                Ok((c.take_upload_after(failed.as_ref()), c.waiting_uploads()))
             }) else {
                 return;
             };
+            UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).waiting = waiting;
             let Some(job) = job else {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 continue;
             };
+            let bundle = job.bundle();
             let step = || -> Result<(), String> {
                 let p = job.prepare().map_err(|e| e.to_string())?;
                 if !self.with_client_mut(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
@@ -805,13 +813,33 @@ impl Device {
                 Ok(())
             };
             match step() {
-                Ok(()) => wait = 0,
+                Ok(()) => {
+                    wait = 0;
+                    failed = None;
+                    UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).error = None;
+                }
                 Err(e) => {
                     eprintln!("upload: {e}");
+                    self.upload_log(&e);
+                    UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).error = Some(e.clone());
+                    failed = Some(bundle);
                     wait = commonty_app_core::sync::next_wait(wait);
                     std::thread::sleep(std::time::Duration::from_secs(wait));
                 }
             }
+        }
+    }
+
+    // the uploader's errors, kept beside the device's files (the app's own
+    // output goes nowhere when it is started from the desktop): the newest
+    // last, the file started again past 256 KB
+    fn upload_log(&self, e: &str) {
+        use std::io::Write;
+        let path = self.dir.join("upload.log");
+        let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10);
+        let f = std::fs::OpenOptions::new().create(true).append(!fresh).write(true).truncate(fresh).open(&path);
+        if let Ok(mut f) = f {
+            let _ = writeln!(f, "{} {e}", now());
         }
     }
 

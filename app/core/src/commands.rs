@@ -90,6 +90,17 @@ pub struct Status {
     pub developer: bool,
     /// the apps this build has (apps::BUILT), for Settings, Apps
     pub apps: Vec<String>,
+    /// what this device still has to upload, and why it waits, if it does
+    pub uploads: Uploads,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Uploads {
+    /// bundles here not on the boxes yet
+    pub waiting: usize,
+    /// the last upload's error, until one goes up
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

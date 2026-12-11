@@ -388,7 +388,10 @@ function device() {
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
-    section("Storage", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }))),
+    section("Storage", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }),
+      el("c-row", { icon: "upload", title: "Uploads", meta: status.uploads?.error ?? undefined,
+        badge: status.uploads?.waiting ? `${status.uploads.waiting.toLocaleString()} waiting` : "Up to date",
+        badgeTone: status.uploads?.error ? "amber" : status.uploads?.waiting ? "grey" : "green" }))),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),

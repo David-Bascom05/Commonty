@@ -122,3 +122,39 @@ fn reads_and_saves_never_wait_on_an_upload() {
     assert_eq!(r.get("photos/o/big").unwrap(), big);
     assert_eq!(r.get("new/49").unwrap(), b"saved meanwhile");
 }
+
+// One bundle that cannot go up never holds the others back: the uploader
+// asks for the one after it, round to the first again; and what waits is
+// counted
+#[test]
+fn a_failing_bundle_is_passed_over() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    for (i, b) in (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).enumerate() {
+        let b: Arc<dyn PieceStore> = b;
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b);
+    }
+    c.upload_elsewhere = true;
+    c.put("a", &data(17_000_000, 1)).unwrap();
+    c.put("b", &data(17_000_000, 2)).unwrap();
+    c.sync().unwrap();
+    let first = c.take_upload().unwrap().bundle();
+    let mut seen = vec![first];
+    loop {
+        let next = c.take_upload_after(seen.last()).unwrap().bundle();
+        if next == first {
+            break;
+        }
+        assert!(!seen.contains(&next), "each one once before the first again");
+        seen.push(next);
+    }
+    assert!(seen.len() >= 2, "every waiting bundle offered in turn, round to the first again");
+    assert_eq!(c.waiting_uploads(), seen.len());
+    let second = seen[1];
+    let p = c.take_upload().unwrap().prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    p.send().unwrap();
+    c.finish_upload(p).unwrap();
+    assert_eq!(c.take_upload().unwrap().bundle(), second, "the one sent is not offered again");
+}
