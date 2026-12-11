@@ -38,8 +38,8 @@ terminal borrows the app's unlocked session instead:
    keys on disk.
 3. The first time a program asks, the app shows "<Program> wants to use
    <Services>", the program's path under it, with Allow and Deny. Either
-   answer lasts until the app locks, for that program and everything it
-   starts.
+   answer lasts until the app locks or Stop, for that program and
+   everything it starts, however often it runs meanwhile.
 4. Risky steps ask every time, saying what they do: a force-push (the branch
    and how many commits it replaces; moving a tag is one), deleting a
    branch or tag with a push, making a repository public, going private
@@ -165,13 +165,22 @@ is not git's own plumbing or a shell:
   read), the program is the highest shell it passed: a service's own shell,
   never every service of the session.
 
-A program is its process (pid and start time, so a reused pid is a new
-program) and its path. A program not installed where programs are
+A program is its file and that file's bytes: the path, and the SHA-256 of
+the executable the process runs (on Linux read through `/proc/<pid>/exe`,
+the kernel's own handle, so a file put at the path since is not what is
+read), never its process. Run again, it is the same program and is not
+asked again; another file with the same bytes, or other bytes put at the
+same path, is another program, asked about on its own. A file is hashed
+once while unchanged (its inode and ctime, which this user cannot set
+back). On Mac and Windows the hash is read from the path after the process
+started; Windows will not let a running program's file be replaced, a Mac
+will. A program not installed where programs are
 (system folders, Nix's store, Program Files and System32 on Windows, none
 of them writable by this user) is named in its question with
 where it is, "kitty (from /home/d/.cache/x)", since any file can name
-itself after a program the person trusts. An approval covers that process and everything it
-starts, until the app locks, Stop, or the process ends.
+itself after a program the person trusts. An approval covers every run of
+that program and everything each starts, until the app locks or Stop in
+Developer settings.
 
 What this does not stop, and no local agent does: a script run inside an
 allowed terminal is the terminal; another program of the same user that

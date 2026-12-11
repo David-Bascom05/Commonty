@@ -22,12 +22,14 @@ pub fn shown(s: &str) -> String {
     s.chars().map(|c| if c.is_control() || crate::proto::hidden(c) { '?' } else { c }).collect()
 }
 
-/// A program as approvals know it: its process and its path
+/// A program as approvals know it: its file and that file's bytes (SHA-256),
+/// never its process, so the same program run again is the same program,
+/// and another file, or other bytes at the same path, is another
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct Program {
-    pub pid: u32,
-    pub start: u64,
     pub path: PathBuf,
+    /// the executable's SHA-256, hex, read from the file the process runs
+    pub digest: String,
 }
 
 impl Program {
@@ -89,8 +91,14 @@ impl Program {
         }
     }
 
+    /// Developer settings' name for it: its path and bytes, hashed
     pub fn key(&self) -> String {
-        format!("{}-{}", self.pid, self.start)
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(self.path.to_string_lossy().as_bytes());
+        h.update([0]);
+        h.update(self.digest.as_bytes());
+        h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
@@ -365,12 +373,71 @@ pub fn program(pid: u32) -> Option<Program> {
     let k = known();
     let i = choose(&c, &|p| k.plumbing(p))?;
     let p = &c[i];
-    Some(Program { pid: p.pid, start: p.start, path: p.exe.clone() })
+    let digest = digest(p)?;
+    // the same process running the same file after the bytes were read: not
+    // a pid reused, nor a program that became another meanwhile
+    read(p.pid).filter(|q| q.start == p.start && q.exe == p.exe)?;
+    Some(Program { path: p.exe.clone(), digest })
 }
 
-/// Whether the program's process is still the same one
-pub fn alive(p: &Program) -> bool {
-    read(p.pid).is_some_and(|q| q.start == p.start)
+// the file a process runs: on Linux the kernel's own handle on it, so a
+// file put at its path since is not what is read
+fn exe_file(p: &Proc) -> PathBuf {
+    if cfg!(any(target_os = "linux", target_os = "android")) {
+        PathBuf::from(format!("/proc/{}/exe", p.pid))
+    } else {
+        p.exe.clone()
+    }
+}
+
+// what a file's bytes are taken to be unchanged by: any write changes its
+// ctime, which this user cannot set back
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Stamp(PathBuf, u64, Vec<i64>);
+
+fn stamp(file: &Path, shown: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(file).ok()?;
+    #[cfg(unix)]
+    let t = {
+        use std::os::unix::fs::MetadataExt;
+        vec![m.dev() as i64, m.ino() as i64, m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()]
+    };
+    #[cfg(not(unix))]
+    let t = {
+        let d = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        vec![d.as_secs() as i64, d.subsec_nanos() as i64]
+    };
+    Some(Stamp(shown.to_path_buf(), m.len(), t))
+}
+
+const MOST_DIGESTS: usize = 256;
+static DIGESTS: std::sync::Mutex<Option<std::collections::HashMap<Stamp, String>>> = std::sync::Mutex::new(None);
+
+/// The SHA-256 of the file `p` runs, hex; read once while the file is
+/// unchanged. None when it cannot be read whole, or changed while read
+pub fn digest(p: &Proc) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let file = exe_file(p);
+    let before = stamp(&file, &p.exe)?;
+    let mut cache = DIGESTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(d) = cache.get_or_insert_with(Default::default).get(&before) {
+        return Some(d.clone());
+    }
+    drop(cache);
+    let mut f = std::fs::File::open(&file).ok()?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).ok()?;
+    let d: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if stamp(&file, &p.exe)? != before {
+        return None;
+    }
+    let mut cache = DIGESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let c = cache.get_or_insert_with(Default::default);
+    if c.len() >= MOST_DIGESTS {
+        c.clear();
+    }
+    c.insert(before, d.clone());
+    Some(d)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -590,14 +657,14 @@ mod tests {
         let name_ok = plumbing_name(&base(&Proc { exe: link.with_file_name("git"), ..p.clone() }));
         assert!(writable(&link), "a link in /tmp is writable");
         assert!(!k.plumbing(&p));
-        assert!(!Program { pid: 1, start: 0, path: link.clone() }.installed());
+        assert!(!Program { path: link.clone(), digest: String::new() }.installed());
         assert!(name_ok);
         let _ = std::fs::remove_file(&link);
     }
 
     #[test]
     fn names_shown_drop_exe_and_deleted() {
-        let n = |s: &str| Program { pid: 1, start: 0, path: PathBuf::from(s) }.name();
+        let n = |s: &str| Program { path: PathBuf::from(s), digest: String::new() }.name();
         assert_eq!(n("/usr/bin/kitty"), "kitty");
         assert_eq!(n(r"C:\Program Files\Microsoft VS Code\Code.exe"), "Code");
         assert_eq!(n("/usr/bin/python3 (deleted)"), "python3");
@@ -605,13 +672,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let fake = tmp.path().join("kitty");
         std::fs::write(&fake, b"x").unwrap();
-        let l = Program { pid: 1, start: 0, path: fake.clone() }.label();
+        let l = Program { path: fake.clone(), digest: String::new() }.label();
         assert!(l.starts_with("kitty (from ") && l.ends_with(")"), "{l}");
         let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|d| d.join(if cfg!(windows) { "cmd.exe" } else { "sh" }))
             .find(|p| p.is_file() && !writable(p));
         if let Some(r) = real {
-            let p = Program { pid: 1, start: 0, path: std::fs::canonicalize(&r).unwrap() };
+            let p = Program { path: std::fs::canonicalize(&r).unwrap(), digest: String::new() };
             if p.installed() {
                 assert_eq!(p.label(), p.name());
             }
@@ -632,7 +699,58 @@ mod tests {
         );
         assert!(c.windows(2).all(|w| w[1].pid == w[0].ppid && w[1].start <= w[0].start));
         let prog = program(std::process::id()).unwrap();
-        assert!(alive(&prog));
-        assert!(!alive(&Program { start: prog.start + 1, ..prog.clone() }), "another start is another program");
+        assert_eq!(prog.digest.len(), 64);
+    }
+
+    // the same file run again is the same program; another file, or other
+    // bytes put at the same path, is another
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_its_file_and_bytes_not_its_process() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Child, Command};
+        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file())
+            .or_else(|| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("sleep")).find(|p| p.is_file()))
+            .expect("sleep");
+        let bytes = std::fs::read(std::fs::canonicalize(&real).unwrap()).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let put = |name: &str, extra: &[u8]| {
+            let f = tmp.path().join(name);
+            let mut b = bytes.clone();
+            b.extend_from_slice(extra);
+            let new = tmp.path().join(format!(".{name}.new"));
+            std::fs::write(&new, b).unwrap();
+            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&new, &f).unwrap();
+            f
+        };
+        let run = |f: &Path| -> (Child, Program) {
+            let c = Command::new(f).arg("30").spawn().unwrap();
+            // the walk ends at this process's file; `sleep` itself is asked about
+            let p = (0..100)
+                .find_map(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    read(c.id()).filter(|q| q.exe != std::env::current_exe().unwrap()).and_then(|q| digest(&q).map(|d| Program { path: q.exe, digest: d }))
+                })
+                .expect("the child read");
+            (c, p)
+        };
+        let a = put("tool", b"");
+        let (mut c1, first) = run(&a);
+        let (mut c2, second) = run(&a);
+        assert_eq!(first, second, "run again, the same program");
+        assert_eq!(first.key(), second.key());
+        let b = put("other", b"");
+        let (mut c3, other) = run(&b);
+        assert_ne!(first, other, "the same bytes elsewhere: another program");
+        put("tool", b"\0");
+        let (mut c4, changed) = run(&a);
+        assert_eq!(changed.path, first.path);
+        assert_ne!(changed, first, "other bytes at the same path: another program");
+        assert_ne!(changed.key(), first.key());
+        for c in [&mut c1, &mut c2, &mut c3, &mut c4] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 }

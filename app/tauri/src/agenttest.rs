@@ -5,7 +5,7 @@
 //! programs of the test's own make requests, and the page answers the
 //! questions by clicking Allow or Deny in the window. Passes (exit 0) only
 //! when: a clone and pushes go through with one question for the program
-//! that ran them; Deny refuses, and holds without asking again; a
+//! that ran them, and none when it runs again; Deny refuses, and holds without asking again; a
 //! force-push and a deleted file are asked about by name; account actions
 //! answer "Do this in the Commonty app"; a locked app makes a command at a
 //! terminal wait until the PIN is typed in the window, then go on; Stop
@@ -191,15 +191,25 @@ impl T {
     // how questions name a program at `path`
     fn label(path: &Path) -> String {
         let path = std::fs::canonicalize(path).unwrap_or(path.to_path_buf());
-        commonty_agent::peer::Program { pid: 0, start: 0, path }.label()
+        commonty_agent::peer::Program { path, digest: String::new() }.label()
     }
 
     fn term(&self) -> String {
-        Self::label(&self.work.join("bin").join("timeout"))
+        self.term_in("bin")
+    }
+
+    fn term_in(&self, dir: &str) -> String {
+        Self::label(&self.work.join(dir).join("timeout"))
     }
 
     fn sh(&self, script: &str) -> Child {
-        let own = self.work.join("bin").join("timeout");
+        self.sh_in("bin", script)
+    }
+
+    // the same, from a copy of `timeout` in a folder of its own: another
+    // program, the same bytes
+    fn sh_in(&self, dir: &str, script: &str) -> Child {
+        let own = self.work.join(dir).join("timeout");
         if !own.exists() {
             let real = std::env::split_paths(&self.path)
                 .map(|d| d.join("timeout"))
@@ -331,10 +341,18 @@ fn steps(t: &T) {
         fail(format!("{} questions for one program's git, not one: {:?}", t.asked() - before, t.agent().asked()));
     }
 
-    // Deny: refused, and not asked again for the same program
+    // run again, the same program is remembered: not asked
     let before = t.asked();
-    let b = t.sh("git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
-    t.answer(&format!("{} wants to use Git", t.term()), false);
+    let a = t.sh("git ls-remote commonty://ann/garden");
+    t.finish("the same program run again, not asked", a, true);
+    if t.asked() != before {
+        fail(format!("asked again for a program already allowed: {:?}", t.agent().asked()));
+    }
+
+    // Deny, for another program: refused, and not asked again
+    let before = t.asked();
+    let b = t.sh_in("other", "git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
+    t.answer(&format!("{} wants to use Git", t.term_in("other")), false);
     let out = t.finish("a program said no to", b, false);
     if out.matches("you said no").count() != 2 || t.asked() != before + 1 {
         fail(format!("Deny did not hold without asking again: {out}"));
@@ -345,7 +363,7 @@ fn steps(t: &T) {
         "set -e; cd c; git reset -q --hard HEAD~1; echo three >> a; git commit -qam three;\
          git push -q --force origin main; git push -q origin :topic",
     );
-    t.answer(&format!("{} wants to use Git", t.term()), true);
+    // allowed Git already, yet each risky step is asked about
     t.answer(&format!("{} wants to force-push main in garden, replacing 1 commit", t.term()), true);
     t.answer(&format!("{} wants to delete topic in garden", t.term()), true);
     t.finish("a force-push and a delete, allowed", c, true);
@@ -468,7 +486,7 @@ fn steps(t: &T) {
         "git ls-remote commonty://ann/garden >/dev/null && echo first >&2; while [ ! -e {} ]; do sleep 0.2; done; git ls-remote commonty://ann/garden",
         go.display()
     ));
-    let key = commonty_agent::peer::read(e.id()).map(|p| format!("{}-{}", p.pid, p.start)).unwrap_or_default();
+    let key = commonty_agent::peer::program(e.id()).map(|p| p.key()).unwrap_or_default();
     t.answer(&format!("{} wants to use Git", t.term()), true);
     t.wait("the program used Git", 60, || {
         t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)

@@ -1,5 +1,6 @@
 //! Who may use what, and how often a program may ask (docs/design/agent.md,
-//! Locked, and asking). Allow and Deny last until the app locks; a program
+//! Locked, and asking). Allow and Deny last until the app locks or Stop, for
+//! the program's file and bytes, however often it runs meanwhile; a program
 //! has at most one question waiting, at most 3 a minute said no to or left
 //! unanswered, then a quiet minute; at most 16 wait in all. Times are
 //! seconds, given by the caller
@@ -55,8 +56,8 @@ pub struct Gate {
     denied: BTreeMap<Program, BTreeSet<Service>>,
     // what each program allowed in Photos may do there, as the person chose
     grants: BTreeMap<Program, Grant>,
-    // counted by the program's file, not its process: a program that starts
-    // itself again and again is still one program asking
+    // counted by the program's path, not its bytes: a file rewritten again
+    // and again is still one program asking
     asked: BTreeMap<PathBuf, Vec<u64>>,
     quiet: BTreeMap<PathBuf, u64>,
     waiting: BTreeSet<PathBuf>,
@@ -193,13 +194,6 @@ impl Gate {
         Some(p)
     }
 
-    /// Programs whose process ended keep their row, not their approval
-    pub fn forget_ended(&mut self, alive: impl Fn(&Program) -> bool) {
-        self.allowed.retain(|p, _| alive(p));
-        self.denied.retain(|p, _| alive(p));
-        self.grants.retain(|p, _| alive(p));
-    }
-
     pub fn used(&mut self, p: &Program, s: Service, now: u64) {
         let u = self.used.entry(p.clone()).or_default();
         u.services.insert(s);
@@ -243,8 +237,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn prog(pid: u32) -> Program {
-        Program { pid, start: 7, path: PathBuf::from(format!("/usr/bin/prog{pid}")) }
+    fn prog(n: u32) -> Program {
+        Program { path: PathBuf::from(format!("/usr/bin/prog{n}")), digest: "d1".repeat(32) }
     }
 
     // Photos only within what the person chose: no grant chosen is nothing,
@@ -310,8 +304,8 @@ mod tests {
         assert!(g.begin_ask(&a, 113).is_err(), "a fourth said no to in a minute");
         assert!(g.begin_ask(&a, 150).is_err(), "quiet for a minute after");
         g.begin_ask(&a, 200).unwrap();
-        // the same file started again is the same program asking
-        let again = Program { pid: 2, start: 9, path: a.path.clone() };
+        // the same file, other bytes: still the same file asking
+        let again = Program { path: a.path.clone(), digest: "e2".repeat(32) };
         g.begin_ask(&again, 201).unwrap_err();
         g.end_ask(&a, true);
         for i in 10..10 + MOST_WAITING as u32 {
@@ -342,8 +336,25 @@ mod tests {
         assert_eq!(g.stop(&a.key()), Some(a.clone()));
         assert!(!g.allowed(&a, Service::Git));
         assert!(!g.rows().iter().any(|r| r.allowed));
-        g.answer(&a, Service::Git, true);
-        g.forget_ended(|_| false);
-        assert!(!g.allowed(&a, Service::Git));
+    }
+
+    // an approval is the program's, not its process's: run again it is not
+    // asked; another file, or other bytes at the same path, is
+    #[test]
+    fn allowed_once_for_every_run_of_the_same_file() {
+        let mut g = Gate::default();
+        let a = prog(1);
+        g.answer(&a, Service::Photos, true);
+        g.grant(&a, Grant { write: true, albums: None });
+        let again = prog(1);
+        assert_eq!(g.decide(&again, Service::Photos), Decision::Allowed);
+        assert_eq!(g.grant_of(&again, Service::Photos), Some(Grant { write: true, albums: None }));
+        assert_eq!(g.decide(&prog(2), Service::Photos), Decision::Ask, "another file");
+        let swapped = Program { path: a.path.clone(), digest: "e2".repeat(32) };
+        assert_eq!(g.decide(&swapped, Service::Photos), Decision::Ask, "other bytes at its path");
+        assert_ne!(swapped.key(), a.key());
+        // revoked in Developer settings: asked again
+        assert!(g.stop(&a.key()).is_some());
+        assert_eq!(g.decide(&again, Service::Photos), Decision::Ask);
     }
 }
