@@ -986,6 +986,7 @@ fn desktop() -> Vec<Step> {
             __w.click('.ph-tools .ph-btn', 'Text');\
             const mark = document.querySelector('.ph-mark'); const r = mark.getBoundingClientRect();\
             mark.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, bubbles: true }));\
+            for (let i = 0; i < 200 && (window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0); i++) await new Promise((done) => setTimeout(done, 10));\
             const [W, H] = [mark.width, mark.height];\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
             const png = (c) => c.toDataURL('image/png').split(',')[1];\

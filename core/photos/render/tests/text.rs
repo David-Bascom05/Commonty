@@ -55,3 +55,45 @@ fn an_export_with_words_matches_the_editor() {
     let (_, _, _, mean, far) = compare(&reference, &off);
     assert!(mean >= 30.0 || far >= 0.1, "words 1% to the side are told apart: mean {mean:.1}, far {far:.3}");
 }
+
+// The editor lays the words over its canvas from `layer`, the export paints
+// them with the same glyphs: over the same picture the two match to within
+// a step of rounding (each glyph's own versus the layer's one)
+#[test]
+fn the_editors_layer_is_the_exports_words() {
+    let recipe: Recipe = serde_json::from_slice(RECIPE).unwrap();
+    let (w, h) = (916u32, 610u32);
+    let mut white = Vec::new();
+    RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut white), image::ImageFormat::Png)
+        .unwrap();
+    let Some(commonty_photos_core::recipe::Mark::Text { at, text, color, size }) = recipe.markup.first().cloned() else { panic!("a text mark") };
+    let col: Vec<f32> = (0..3).map(|i| u8::from_str_radix(&color[1 + 2 * i..3 + 2 * i], 16).unwrap() as f32).collect();
+    let l = commonty_photos_render::layer(&text, at.x * w as f32, at.y * h as f32, size * w as f32).unwrap();
+    assert!(l.width > 200 && l.height > 20, "{}x{}", l.width, l.height);
+    let mut laid = RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]));
+    for y in 0..l.height {
+        for x in 0..l.width {
+            let a = l.cover[(y * l.width + x) as usize] as f32 / 255.0;
+            let p = laid.get_pixel_mut((l.left + x as i64) as u32, (l.top + y as i64) as u32);
+            for (v, k) in p.0.iter_mut().zip(&col) {
+                *v = (*v as f32 * (1.0 - a) + k * a).round() as u8;
+            }
+        }
+    }
+    // the export without its JPEG: the recipe's words painted on white
+    let mut painted = RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]));
+    commonty_photos_render::paint_words(&mut painted, &text, at.x * w as f32, at.y * h as f32, size * w as f32, [col[0], col[1], col[2]]).unwrap();
+    let worst = laid.pixels().zip(painted.pixels()).map(|(p, q)| (0..3).map(|i| (p.0[i] as i32 - q.0[i] as i32).abs()).max().unwrap()).max().unwrap();
+    assert!(worst <= 2, "the layer and the export's words differ by {worst}");
+    // drawn again for each key typed: quick enough for a frame when built for release
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        commonty_photos_render::layer(&text, at.x * w as f32, at.y * h as f32, size * w as f32).unwrap();
+    }
+    let each = t.elapsed() / 10;
+    if !cfg!(debug_assertions) {
+        assert!(each < std::time::Duration::from_millis(16), "{each:?} a layer");
+    }
+    eprintln!("a layer of {:?} in {each:?}", text);
+}
