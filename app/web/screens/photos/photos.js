@@ -222,11 +222,11 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0 };
+    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0, gapAt: -1, built: -1 };
     // the longest the page went without a frame before the first paint: the
     // window busy elsewhere, as against pictures slow to come
     let frame = began;
-    const watch = (t) => { window.__photos.gap = Math.max(window.__photos.gap, t - frame); frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
+    const watch = (t) => { if (t - frame > window.__photos.gap) { window.__photos.gap = t - frame; window.__photos.gapAt = t - began; } frame = t; if (window.__photos.first < 0) requestAnimationFrame(watch); };
     requestAnimationFrame(watch);
     let lastTop = 0, lastT = performance.now(), speed = 0;
 
@@ -369,7 +369,9 @@ export const photos = {
       count.textContent = total === 1 ? "1 photo" : `${total.toLocaleString()} photos`;
       if (!total) { scroller.replaceChildren(el("div", { className: "empty", text: view === "trash" ? "Trash is empty" : "No photos yet" })); return; }
       ro.observe(scroller);
+      const b0 = performance.now();
       build();
+      if (window.__photos.built < 0) window.__photos.built = performance.now() - b0;
       if (p.at) scroller.scrollTop = p.at;
     }, fail);
     photos.leave = () => { ro.disconnect(); clearTimeout(settle); photos.lastScroll = scroller.scrollTop; leftHidden(); };
