@@ -83,6 +83,11 @@
       default = null;
       description = "The mail service's web push (VAPID) public key. The app reads it; boxes do not.";
     };
+    fcm = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.str);
+      default = null;
+      description = "The Firebase project the Android app takes its push wake-ups from (projectId, appId, apiKey, senderId; none secret). The app reads it; boxes do not.";
+    };
     usersUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
