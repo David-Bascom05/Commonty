@@ -200,6 +200,20 @@ impl Device {
         })
     }
 
+    /// The record, with the account's storage space, sealed to the box it
+    /// is about (commonty_control_worker::boxowner): the box tells this
+    /// account's devices of itself from its first look, before any job
+    fn to_box(&self, record: &ownership::Record, me: &dyn commonty_storage::keys::DeviceKey) -> Result<String, String> {
+        use base64::Engine;
+        let space = hex::encode(self.with_client(|c| Ok(c.owner()))?);
+        let box_key = commonty_accounts::users::hex32(&record.box_key)?;
+        let copy = commonty_control_worker::boxowner::ToBox::new(record.clone(), &space, |m| me.sign(m));
+        let plain = Zeroizing::new(serde_json::to_vec(&copy).map_err(|e| e.to_string())?);
+        let to = commonty_storage::keys::box_seal_public(&box_key).map_err(|e| e.to_string())?;
+        let sealed = commonty_storage::keys::seal_to(&to, &plain).map_err(|e| e.to_string())?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(sealed))
+    }
+
     fn added(&self) -> Result<Vec<Added>, String> {
         let (key, _) = self.device_signer()?;
         match self.ownership_open(key.as_ref(), ADDED)? {
@@ -253,7 +267,8 @@ impl Device {
         list.retain(|a| a.box_key != found.box_key);
         list.push(Added { box_key: found.box_key.clone(), seed: hex::encode(*seed), added: now(), from_stick: false });
         self.save_added(&list)?;
-        let claim = Claim { code, box_key: found.box_key.clone(), owner_key, record, sealed };
+        let to_box = Some(self.to_box(&record, me.as_ref())?);
+        let claim = Claim { code, box_key: found.box_key.clone(), owner_key, record, sealed, to_box };
         control.call(&sign, &subject, "pair-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
         self.joined_box(&control, list.last().ok_or("lost")?)
     }
@@ -335,7 +350,8 @@ impl Device {
                     seed_signer(&seed).1
                 }
             };
-            let claim = commonty_control_worker::engine::PinClaim { box_key: box_hex.clone(), owner_key, record, sealed };
+            let to_box = Some(self.to_box(&record, me.as_ref())?);
+            let claim = commonty_control_worker::engine::PinClaim { box_key: box_hex.clone(), owner_key, record, sealed, to_box };
             control.call(&sign, &subject, "pin-claim", serde_json::to_string(&claim).map_err(|e| e.to_string())?)?;
             claimed.push(box_hex);
         }
@@ -468,8 +484,9 @@ impl Device {
                     seed_signer(&seed).1
                 }
             };
+            let to_box = Some(self.to_box(&record, me.as_ref())?);
             let completion = commonty_control_worker::ticket::Completion {
-                ticket: ticket.clone(), box_key: w.box_key.clone(), owner_key, record, sealed,
+                ticket: ticket.clone(), box_key: w.box_key.clone(), owner_key, record, sealed, to_box,
             };
             control.call(&sign, &subject, "ticket-claim", serde_json::to_string(&completion).map_err(|e| e.to_string())?)?;
             added.push(w.box_key);

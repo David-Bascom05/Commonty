@@ -254,11 +254,24 @@ Account creation is David's. Once, in a browser:
      space, public ones to the submitter's. Owner events: each owner
      refresh (the controller's `owner-v2` hint, else hourly) gives the box's
      state for its owner (`box-active`, `box-paused`, `box-left`), kept in
-     `owner-state.json`; a change sends `o/<space>/notice/<state>-<at>`.
-     The controller never says whose a box is, so the owner's space is the
-     one its private jobs name (`owner-space.json`, kept with the owner key
-     it came under): an owner who never sent this box a job hears no owner
-     events from it, and a box that left tells only the owner it was under.
+     `owner-state.json`; a change sends `o/<space>/notice/<state>-<at>`
+     (a fresh box with no state was in no one's fleet, so its first joined
+     look is a change). The controller never says whose a box is: the
+     owner's space comes from the ownership record the app already signs at
+     joining (by code, ticket or pin). The app seals that record, with the
+     account's storage space signed by the same device, to the box's own
+     key (its Ed25519 key's X25519 form; `boxowner::ToBox`), and the
+     controller keeps the sealed copy beside the admins' copies and hands it
+     back in `pair-status` with the digest of the record the box joined
+     under. The box takes the space only when the copy opens with its key,
+     is about this box, matches that digest and both signatures are the
+     device's (`feed::sealed_space`), and keeps it as `owner-space.json`
+     with the owner key it came under. Boxes that joined before the copy
+     still learn the space from their owner's private jobs, as before; a
+     box that left tells only the owner it was under. Test:
+     `a_fresh_box_tells_its_first_owner_event_to_the_space_sealed_to_it_with_no_job`
+     (agent) and `a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining`
+     (controller, through `pair-claim` and `pair-status`).
      The agent's unit has the `commonty-storage` group for the socket.
   4. DONE (branch `feed-nat`): measured across two NATs in
      `transport-nat` (2026-12-10, laptop lane). box2, behind one NAT, runs

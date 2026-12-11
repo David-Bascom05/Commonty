@@ -115,8 +115,9 @@ pub fn write_target(key: &SigningKey) {
 /// for CI: every few minutes while connected, so leaving or a new owner
 /// reaches the executor without a reconnect.
 /// The owner's record refreshed; what it says of this box now, for the
-/// owner's devices (commonty_control_agent::feed::owner_state)
-pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<&'static str, String> {
+/// owner's devices (commonty_control_agent::feed::owner_state), and the
+/// owner's space when its device sealed it to this box at joining
+pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -> Result<(&'static str, Option<String>), String> {
     write_target(key);
     write_owner(&serde_json::Value::Null)?;
     let status: Status = serde_json::from_str(&call(config, "pair-status", "null".into(), key)?).map_err(|e| e.to_string())?;
@@ -126,7 +127,13 @@ pub fn refresh_owner(config: &Config, journal: &mut Journal, key: &SigningKey) -
     }
     let record = pinned(journal, &status, config.box_epoch, super::now()?);
     write_owner(&record)?;
-    Ok(commonty_control_agent::feed::owner_state(status.joined && !journal.left, !record.is_null()))
+    let space = match (&status.to_box, &status.record_digest, &record) {
+        (Some(t), Some(d), r) if !r.is_null() => commonty_control_agent::feed::sealed_space(t, d, &config.fleet, key)
+            .map_err(|e| eprintln!("the owner's copy not taken: {e}"))
+            .ok(),
+        _ => None,
+    };
+    Ok((commonty_control_agent::feed::owner_state(status.joined && !journal.left, !record.is_null()), space))
 }
 
 /// The owner record, if the owner is the one this box was added by: a new
@@ -159,6 +166,10 @@ pub struct Status {
     owner_key: Option<String>,
     lifecycle: Option<commonty_control_worker::fleet::Lifecycle>,
     joined_at: Option<u64>,
+    #[serde(default)]
+    to_box: Option<String>,
+    #[serde(default)]
+    record_digest: Option<String>,
 }
 
 /// Join if not joined yet, then check the running system against its signed
@@ -366,7 +377,7 @@ pub fn local_release() -> Result<InstalledRelease, String> {
 mod tests {
     use super::*;
     fn status(owner: Option<&str>, lifecycle: Option<commonty_control_worker::fleet::Lifecycle>) -> Status {
-        Status { joined: owner.is_some(), known: false, pinned: false, owner_key: owner.map(Into::into), lifecycle, joined_at: owner.map(|_| 7) }
+        Status { joined: owner.is_some(), known: false, pinned: false, owner_key: owner.map(Into::into), lifecycle, joined_at: owner.map(|_| 7), to_box: None, record_digest: None }
     }
     #[test]
     fn the_owner_key_stands_only_while_the_box_is_an_active_joined_box() {

@@ -67,6 +67,7 @@ fn join(w: &World, r: &mut Registry, b: u8, signer: &SigningKey) -> Claim {
         owner_key: hexkey(60 + b),
         sealed: ownership::seal(&record, &[public]).unwrap(),
         record,
+        to_box: None,
     };
     r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(signer)).unwrap();
     claim
@@ -126,7 +127,7 @@ fn the_record_digest_lets_an_admin_catch_a_sealed_copy_that_is_not_the_record() 
     let (code, _) = r.code_for(&hexkey(51), "src-51", "net-s", now(), &[51; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.ravi, &key(4), count);
     let decoy = ownership::sign_record(&w.fleet, &Speaker::public(&key(51)), &w.david, &key(2), count);
-    let bad = Claim { code, box_key: hexkey(51), owner_key: hexkey(111), sealed: ownership::seal(&decoy, &[public]).unwrap(), record };
+    let bad = Claim { code, box_key: hexkey(51), owner_key: hexkey(111), sealed: ownership::seal(&decoy, &[public]).unwrap(), record, to_box: None };
     r.claim(&bad, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).unwrap();
     let joined = &r.boxes[&hexkey(51)];
     let opened = ownership::open(&joined.sealed, &w.admin_secret).unwrap();
@@ -161,7 +162,7 @@ fn a_ban_takes_the_members_boxes_out_at_once() {
     let public = *w.admin_secret.public_key().as_bytes();
     let (code, _) = engine.fleet.code_for(&hexkey(53), "src-53", "net-t", now(), &[53; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(53)), &w.ravi, &key(4), count);
-    let claim = Claim { code, box_key: hexkey(53), owner_key: hexkey(113), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    let claim = Claim { code, box_key: hexkey(53), owner_key: hexkey(113), sealed: ownership::seal(&record, &[public]).unwrap(), record, to_box: None };
     assert!(engine.fleet.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
     // nor does an older view of the names log reach the controller
     let config = commonty_control_worker::engine::Config { fleet: hex::encode(w.fleet), controller: hex::encode(Speaker::public(&signer)), epoch: 1 };
@@ -192,7 +193,7 @@ fn one_account_joins_at_most_its_share_of_boxes() {
     let public = *w.admin_secret.public_key().as_bytes();
     let (code, _) = r.code_for(&hexkey(140), "src-140", "net-u", now(), &[140; 8]).unwrap();
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(140)), &w.ravi, &key(4), count);
-    let claim = Claim { code, box_key: hexkey(140), owner_key: hexkey(141), sealed: ownership::seal(&record, &[public]).unwrap(), record };
+    let claim = Claim { code, box_key: hexkey(140), owner_key: hexkey(141), sealed: ownership::seal(&record, &[public]).unwrap(), record, to_box: None };
     assert!(r.claim(&claim, &Speaker::public(&key(4)), &st, count, &w.fleet, now(), &tagger(&signer)).is_err());
 }
 
@@ -237,7 +238,7 @@ fn a_ban_in_a_large_fleet_costs_little() {
         let owner = { let mut a = [3u8; 32]; a[..4].copy_from_slice(&(i % 2000).to_be_bytes()); a };
         r.boxes.insert(b.clone(), fleet::Joined {
             owner_key: hexkey(60), record_digest: String::new(), owner_tag: tag.tag(&b, &owner),
-            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1, left_at: 0,
+            sealed: vec![], sealed_for: vec![], lifecycle: Lifecycle::Active, joined_at: 0, names_count: 1, left_at: 0, to_box: None,
         });
     }
     let st = w.u.state().unwrap();
@@ -368,7 +369,7 @@ fn a_box_claimed_by_its_code_is_then_read_with_the_owner_proof_as_the_app_does()
     let keys: Vec<ownership::AdminKey> = serde_json::from_value(found["admin_keys"].clone()).unwrap();
     let admins = ownership::current_admin_keys(&keys, &st, &w.fleet);
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(72)), &w.ravi, &key(4), count);
-    let claim = Claim { code, box_key: hexkey(72), owner_key: hexkey(60 + 72), sealed: ownership::seal(&record, &admins).unwrap(), record };
+    let claim = Claim { code, box_key: hexkey(72), owner_key: hexkey(60 + 72), sealed: ownership::seal(&record, &admins).unwrap(), record, to_box: None };
     ask(&mut engine, &signer, &key(4), "pair-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet).unwrap();
     let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 72), "box-status",
         serde_json::to_string(&hexkey(72)).unwrap(), &w).unwrap()).unwrap();
@@ -377,6 +378,52 @@ fn a_box_claimed_by_its_code_is_then_read_with_the_owner_proof_as_the_app_does()
     // but the status is refused
     assert!(ask(&mut engine, &signer, &key(60 + 72), "box-status", serde_json::to_string(&hexkey(72)).unwrap(),
         Some((&st, count)), &w.fleet).is_err());
+}
+
+#[test]
+fn a_fresh_box_learns_its_owners_space_from_the_copy_sealed_to_it_at_joining() {
+    // the app's claim_box: the record for the admins, and the same record
+    // with the account's storage space sealed to the box; the box's own
+    // pair-status hands that back with the digest of the record it joined
+    // under, and nothing here can open it
+    use commonty_control_worker::boxowner::ToBox;
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    join(&w, &mut engine.fleet, 71, &signer);
+    let (code, _) = engine.fleet.code_for(&hexkey(73), "src-73", "net-r", now(), &[73; 8]).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let space = hex::encode(st.signin.accounts.iter().find(|a| a.account == w.ravi).unwrap().storage);
+    let admins = vec![*w.admin_secret.public_key().as_bytes()];
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(73)), &w.ravi, &key(4), count);
+    let copy = ToBox::new(record.clone(), &space, |m| Speaker::sign(&key(4), m));
+    let box_x = key(73).verifying_key().to_montgomery().to_bytes();
+    let sealed = crypto_box::PublicKey::from(box_x).seal(&mut crypto_box::aead::OsRng, &serde_json::to_vec(&copy).unwrap()).unwrap();
+    use base64::Engine as _;
+    let to_box = base64::engine::general_purpose::STANDARD.encode(sealed);
+    let claim = Claim { code, box_key: hexkey(73), owner_key: hexkey(60 + 73), sealed: ownership::seal(&record, &admins).unwrap(), record, to_box: Some(to_box.clone()) };
+    ask(&mut engine, &signer, &key(4), "pair-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(73), "pair-status", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(status["to_box"], to_box);
+    let digest = status["record_digest"].as_str().unwrap();
+    let opened = crypto_box::SecretKey::from_bytes(key(73).to_scalar_bytes())
+        .unseal(&base64::engine::general_purpose::STANDARD.decode(status["to_box"].as_str().unwrap()).unwrap())
+        .unwrap();
+    let got: ToBox = serde_json::from_slice(&opened).unwrap();
+    assert_eq!(got.check(&hex::encode(w.fleet), &hexkey(73), digest).unwrap(), space);
+    // not for another box, nor under another record
+    assert!(got.check(&hex::encode(w.fleet), &hexkey(71), digest).is_err());
+    assert!(got.check(&hex::encode(w.fleet), &hexkey(73), &"00".repeat(32)).is_err());
+    // a box joined without one (an app before it) is handed none
+    let old: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(71), "pair-status", "null".into(), None, &w.fleet).unwrap()).unwrap();
+    assert!(old["to_box"].is_null());
+    // an oversized copy is refused, and the box stays unclaimed
+    let (code, _) = engine.fleet.code_for(&hexkey(74), "src-74", "net-r2", now(), &[74; 8]).unwrap();
+    let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(74)), &w.ravi, &key(4), count);
+    let claim = Claim { code, box_key: hexkey(74), owner_key: hexkey(60 + 74), sealed: ownership::seal(&record, &admins).unwrap(), record, to_box: Some("A".repeat(commonty_control_worker::boxowner::MOST + 1)) };
+    assert!(ask(&mut engine, &signer, &key(4), "pair-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet).is_err());
+    assert!(!engine.fleet.boxes.contains_key(&hexkey(74)));
 }
 
 #[test]
@@ -648,6 +695,7 @@ fn pin_claim(w: &World, engine: &mut Engine, signer: &SigningKey, device: u8, ac
         owner_key: hexkey(60 + b),
         sealed: ownership::seal(&record, &[public]).unwrap(),
         record,
+        to_box: None,
     };
     ask(engine, signer, &key(device), "pin-claim", serde_json::to_string(&claim).unwrap(), Some((&st, count)), &w.fleet)
 }
@@ -725,7 +773,7 @@ fn complete(w: &World, engine: &mut Engine, signer: &SigningKey, device: u8, acc
     let record = ownership::sign_record(&w.fleet, &Speaker::public(&key(b)), &account, &key(device), count);
     let c = commonty_control_worker::ticket::Completion {
         ticket: t.clone(), box_key: hexkey(b), owner_key: hexkey(60 + b),
-        sealed: ownership::seal(&record, &[public]).unwrap(), record,
+        sealed: ownership::seal(&record, &[public]).unwrap(), record, to_box: None,
     };
     ask(engine, signer, &key(device), "ticket-claim", serde_json::to_string(&c).unwrap(), Some((&st, count)), &w.fleet)
 }

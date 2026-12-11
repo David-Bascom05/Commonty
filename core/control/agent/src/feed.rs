@@ -75,11 +75,11 @@ pub fn tell_records(socket: &Path, recs: &[Vec<u8>]) {
 #[cfg(not(unix))]
 pub fn tell_records(_: &Path, _: &[Vec<u8>]) {}
 
-/// The owner's storage space as this box learns it: from the private jobs
-/// its owner sends it (a notice names the space its objects are in), kept
-/// beside the journal with the owner key it came under. The controller
-/// never says whose a box is, so an owner event reaches the owner's devices
-/// once the owner has sent this box a job.
+/// The owner's storage space as this box learns it: from the copy its
+/// owner's device sealed to it at joining (`sealed_space`), else from the
+/// private jobs its owner sends it (a notice names the space its objects are
+/// in, for boxes that joined before the copy), kept beside the journal with
+/// the owner key it came under. The controller never says whose a box is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnerSpace {
     pub owner: String,
@@ -101,6 +101,33 @@ pub fn keep_owner_space(file: &Path, owner: &str, space: &str) -> Result<(), Str
         return Ok(());
     }
     crate::save_value(file, &next)
+}
+
+/// The owner's space from the copy its device sealed to this box at joining
+/// (commonty_control_worker::boxowner), handed back by the controller with
+/// the digest of the record the box joined under: taken only when it opens
+/// with this box's key and checks against that digest, so a box knows its
+/// owner's space from its first look, before any job
+pub fn sealed_space(to_box: &str, digest: &str, fleet: &str, key: &ed25519_dalek::SigningKey) -> Result<String, String> {
+    use base64::Engine;
+    let sealed = base64::engine::general_purpose::STANDARD.decode(to_box).map_err(|_| "the owner's copy encoding")?;
+    let plain = commonty_storage::keys::box_unseal(key, &sealed).map_err(|e| e.to_string())?;
+    let copy: commonty_control_worker::boxowner::ToBox =
+        serde_json::from_slice(&plain).map_err(|_| "the owner's copy does not read")?;
+    copy.check(fleet, &hex::encode(key.verifying_key().to_bytes()), digest)
+}
+
+/// One owner look told: a change since the last look (`was`; none on a
+/// fresh box, which was in no one's fleet) goes to the owner's devices as
+/// `o/<space>/notice/<state>-<at>`, the space the one kept under `owner`.
+/// Returns the name told
+pub fn tell_owner_change(socket: &Path, space_file: &Path, was: Option<&str>, state: &str, owner: Option<&str>, at: u64) -> Option<String> {
+    if was.unwrap_or("box-left") == state {
+        return None;
+    }
+    let name = owner_space(space_file, owner).and_then(|s| notice_name(&s, state, at))?;
+    tell(socket, &name);
+    Some(name)
 }
 
 /// What the owner's devices are told changed about this box: joined to the
@@ -176,5 +203,60 @@ mod tests {
         assert_eq!(owner_space(&file, Some("k2")), None, "a new owner is not told the old one's");
         assert_eq!(owner_space(&file, None), None);
         assert!(keep_owner_space(&file, "k1", "not hex").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_box_tells_its_first_owner_event_to_the_space_sealed_to_it_with_no_job() {
+        use base64::Engine;
+        use commonty_control_worker::boxowner::{Record, ToBox};
+        use commonty_storage::keys::{box_seal_public, seal_to};
+        use ed25519_dalek::{Signer, SigningKey};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("sock");
+        let listener = std::os::unix::net::UnixDatagram::bind(&sock).unwrap();
+        listener.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let (fleet, account) = ([1; 32], [4; 32]);
+        let the_box = SigningKey::from_bytes(&[2; 32]);
+        let device = SigningKey::from_bytes(&[3; 32]);
+        let space = "5a".repeat(32);
+        let bk = the_box.verifying_key().to_bytes();
+        let dk = device.verifying_key().to_bytes();
+        // what the owner's app makes at joining: the record the admins get,
+        // and its space, sealed to the box
+        let sig = device.sign(&Record::bytes(&fleet, &bk, &account, &dk, 7)).to_bytes();
+        let record = Record::from_signature(&fleet, &bk, &account, dk, 7, sig);
+        let digest = commonty_control_worker::fleet::record_digest(&record).unwrap();
+        let seal = |c: &ToBox| {
+            let plain = serde_json::to_vec(c).unwrap();
+            base64::engine::general_purpose::STANDARD.encode(seal_to(&box_seal_public(&bk).unwrap(), &plain).unwrap())
+        };
+        let copy = ToBox::new(record.clone(), &space, |m| device.sign(m).to_bytes());
+        let sealed = seal(&copy);
+        let f = hex::encode(fleet);
+        let file = dir.path().join("owner-space.json");
+        // the first look: in no one's fleet yet, nothing told
+        assert_eq!(tell_owner_change(&sock, &file, None, "box-left", None, 10), None);
+        // claimed: the copy the controller hands back opens with this box's
+        // key alone, for the record it joined under alone
+        assert_eq!(sealed_space(&sealed, &digest, &f, &the_box).unwrap(), space);
+        assert!(sealed_space(&sealed, &digest, &f, &SigningKey::from_bytes(&[9; 32])).is_err());
+        assert!(sealed_space(&sealed, &"00".repeat(32), &f, &the_box).is_err(), "another record");
+        assert!(sealed_space(&sealed, &digest, &"11".repeat(32), &the_box).is_err(), "another fleet");
+        // a space the device did not sign is refused
+        let forged = seal(&ToBox { space: "6b".repeat(32), ..copy.clone() });
+        assert!(sealed_space(&forged, &digest, &f, &the_box).is_err());
+        // no private job was sent: the space is the sealed one
+        assert_eq!(owner_space(&file, Some("k1")), None);
+        keep_owner_space(&file, "k1", &sealed_space(&sealed, &digest, &f, &the_box).unwrap()).unwrap();
+        let told = tell_owner_change(&sock, &file, Some("box-left"), "box-active", Some("k1"), 20).unwrap();
+        assert_eq!(told, format!("o/{space}/notice/box-active-20"));
+        let mut buf = [0u8; 256];
+        let n = listener.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..n], told.as_bytes());
+        // a box joined before its first look tells it too; a look that
+        // finds no change tells nothing
+        assert!(tell_owner_change(&sock, &file, None, "box-active", Some("k1"), 21).is_some());
+        assert_eq!(tell_owner_change(&sock, &file, Some("box-active"), "box-active", Some("k1"), 22), None);
     }
 }
