@@ -444,3 +444,100 @@ Built:
 - Not yet: links for people without Commonty.
 
 Not yet: everything from the library on.
+
+## Internal notes: PR 2 handoff (2026-12-11)
+
+PR 1 shipped in #213 and #221. Uploads run as their own steps
+(`core/storage/store/src/upload.rs`, `Device::upload_loop`). Photos reads
+never wait on the client (`Device::unlocked_here`, keys kept from the
+unlock). The page never goes blank; months are read again when their count
+changes; the scroll bar is at the window edge; an import's progress shows
+in the head; a killed CLI is stopped at its next step (the agent's
+`Watcher`). Settings, Storage shows how many uploads wait and the last
+error (`upload.log` beside the device's files).
+
+PR 2, decided by David on 2026-12-10. Bring any architecture question to
+him first.
+
+1. Import from source, no local copy.
+   - Today an import goes `lib.add` / `add_big`, then `Blobs::put` or
+     `put_reader`, then `Client::put`. That appends sealed chunks to
+     `commonty/cache/<bundle>` (David's 21 GB). A file already on this disk
+     must not get a second encrypted copy there.
+   - New storage path: chunks are cut and sealed straight from the source
+     reader into a bundle held in memory (at most `BUNDLE_TARGET`, 16 MB,
+     per bundle). Each full bundle goes out at once through the upload
+     steps (`Prepared::send`, then `finish_upload`), and its chunk
+     locations are recorded as Stored. No cache file.
+   - Keep a small sealed "pending" list beside the catalog: source path,
+     size, mtime, content hash. After a restart, or when the boxes were
+     away, the import resumes by reading the source again and checking the
+     hash. A source that changed is refused and reported, never stored
+     half.
+   - The local cache stays only for content with no other copy (new camera
+     photos, edits).
+   - The import also moves off the library lock. Renditions and the
+     Lepton form are made with no `Photos` lock (they are pure; only
+     `fp_key` is needed). Dedup and puts run under a writers-only mutex
+     with no client held. `RwLock` write is taken only for the in-memory
+     commit and `save`.
+   - Memory: one file in flight per import. `WHOLE` is 256 MB in
+     `photos_agent.rs` and `BIG` is 512 MB in the store: lower both, so
+     anything over a few tens of MB streams. Check RSS with the walk's
+     import (`walk_import`); David saw 3 GB.
+   - Check `commonty_agent::server::require_authorized()` between files and
+     between the steps of one file, so a killed CLI stops within a file.
+2. On-demand tiles and screens.
+   - Today every grid pack and every screen picture is kept on disk
+     (`photos/cache`, 948 MB for David), with in-memory budgets of tiles
+     512 MB, screens 256 MB, video heads 128 MB and fitted 192 MB
+     (`Photos::open`, `MOST_FITTED`).
+   - Change: fetch tiles and screens from the boxes on demand, batched a
+     screen at a time, with the visible screen first and prefetch at most
+     one screen ahead.
+   - Locally there is one LRU recent-view cache, 200 MB by default, under
+     Settings > Storage "Keep recently viewed". `Settings::cache_mb` and
+     its control already exist (default 200) but nothing reads them yet;
+     0 means keep nothing.
+   - Lower the memory budgets to match. First paint stays under 100 ms:
+     tiles in the cache first, then the rest of the visible screen.
+     `PhotosFirstPaint` and `PhotosImportPaint` hold it.
+   - Do the same wherever Photos or Movies keeps large data on the device
+     by default. Movies keeps downloads only when the person chooses to.
+   - Update this page's Browsing section. It still says every device keeps
+     the whole library's grid thumbnails, and computers keep all screen
+     pictures.
+3. Reclaim Stored bundles.
+   - `commonty/cache/<bundle>` is kept after a bundle is Stored. Only gc
+     deletes it (client.rs, the gc pass), so the cache never shrinks.
+   - After `finish_upload` records a stripe, and the pieces are checked on
+     the boxes, the cache file can go (reads then go through
+     `bundle_bytes` / `fetch_bundle`). Keep within the same recent-view
+     budget, or drop at once for import bundles.
+   - Run a one-time pass over existing Stored bundles for David's 21 GB.
+     Never delete a bundle that is not Stored.
+   - Add a storage test: after the pass, every file still reads from the
+     boxes alone.
+4. WebKit cache.
+   - `photo:` responses are sent `private, max-age=31536000, immutable`
+     (lib.rs, the `photo` scheme), so WebKit's disk cache holds them too:
+     WebKitCache 436 MB on David's laptop.
+   - Send `no-store` for anything our own capped cache already holds.
+   - Cap WebKit's disk cache at about 100 MB. That needs WebKitGTK's
+     website-data-manager settings, which means the `webkit2gtk` crate:
+     a new dependency, to ask David first.
+   - Separately, CacheStorage (566 MB) is the old system's: origins
+     photos.commonty.org and 127.0.0.1 (Ente's "thumbs", Jellyfin's
+     "embydata"), from September. Clear website data for every origin
+     that is not the app's own (no old-system support).
+5. Per-service storage audit.
+   - Rule: a device keeps no copy of data beyond small catalogs and the
+     capped recent-view cache, unless the person chooses offline (Movies
+     downloads).
+   - Go through Files, Mail, Git (repository copies), Movies, Photos
+     (packs, screens, video heads, fitted pictures, `local/`), shared
+     albums (`photos_albums.rs` cache) and the storage cache. For each,
+     list what it keeps, how big it grows, and its cap, then fix any
+     that has none.
+   - The walk's `PhotosImportGaps` (no gaps between months during an
+     import) and `PhotosEdge` (scroll bar at the window's edge) stay.
