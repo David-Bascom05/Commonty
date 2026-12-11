@@ -39,18 +39,74 @@ fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     OPEN.get_or_init(Default::default)
 }
 
-// the device key and the fingerprint key, taken when the client is made
-// at an unlock, so opening Photos never waits for the client
-type Keys = (Arc<dyn commonty_storage::keys::DeviceKey>, [u8; 32]);
-fn keys() -> &'static Mutex<HashMap<PathBuf, Keys>> {
-    static K: OnceLock<Mutex<HashMap<PathBuf, Keys>>> = OnceLock::new();
+// What opening Photos needs, made ready at an unlock so it never waits for
+// the client: this device's Photos cache key (unsealed off the unlock: a
+// TPM's unsealing is slow) and the account's fingerprint key, for that
+// sitting alone (its lock epoch). Wiped at every lock; never the device key
+struct Kept {
+    epoch: u64,
+    key: zeroize::Zeroizing<[u8; 32]>,
+    fp: zeroize::Zeroizing<[u8; 32]>,
+}
+// the kept keys by device directory, and a count each lock moves on, so an
+// unsealing that finishes after a lock keeps nothing
+fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
+    static K: OnceLock<Mutex<(HashMap<PathBuf, Kept>, u64)>> = OnceLock::new();
     K.get_or_init(Default::default)
 }
-pub(crate) fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client) {
-    if let Ok(gen0) = c.ring().gen(0) {
-        let k = (c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data));
-        keys().lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), k);
-    }
+// one opening (or key made) at a time, so one key is made and one library opened
+static OPENING: Mutex<()> = Mutex::new(());
+
+// this device's Photos cache key, sealed to its device key: made the first time
+fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let sealed = dir.join("key.sealed");
+    Ok(zeroize::Zeroizing::new(match std::fs::read(&sealed) {
+        Ok(b) => {
+            let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
+            open.as_slice().try_into().map_err(|_| "a damaged photos key")?
+        }
+        Err(_) => {
+            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
+            k
+        }
+    }))
+}
+
+/// At an unlock, for the sitting `epoch`: Photos' keys made ready on a
+/// thread of their own, for a person who has used Photos here.
+pub(crate) fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
+    let photos = dir.join("photos");
+    if !photos.join("key.sealed").exists() { return; }
+    let Ok(gen0) = c.ring().gen(0) else { return };
+    let fp = zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data));
+    let device_key = c.device_key();
+    let at = kept().lock().unwrap_or_else(|e| e.into_inner()).1;
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let key = {
+            let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+            cache_key(&photos, device_key.as_ref())
+        };
+        drop(device_key);
+        let Ok(key) = key else { return };
+        let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+        if k.1 == at { k.0.insert(dir, Kept { epoch, key, fp }); }
+    });
+}
+
+/// The device locked, by any way: the kept keys go.
+pub(crate) fn forget_keys(dir: &std::path::Path) {
+    let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    k.0.remove(dir);
+    k.1 += 1;
+}
+
+#[cfg(test)]
+pub(crate) fn keys_kept(dir: &std::path::Path) -> bool {
+    kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
 }
 
 /// The library closed as at a restart, its keys kept as an unlock keeps them.
@@ -61,7 +117,7 @@ pub(crate) fn close_library(device: &Device) {
 
 /// Forget the open library (the device locked).
 pub(crate) fn forget(device: &Device) {
-    keys().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    forget_keys(&device.dir);
     crate::photos_albums::forget();
     crate::photos_agent::forget();
     open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
@@ -107,36 +163,27 @@ pub(crate) fn used_here(device: &Device) -> bool { device.dir.join("photos").joi
 
 fn opened(device: &Device) -> Result<Opened, String> {
     if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
-    // one opening at a time, so one key is made and one library opened
-    static OPENING: Mutex<()> = Mutex::new(());
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
     let dir = device.dir.join("photos");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // this device's cache key, sealed to its device key; the account's
-    // fingerprint key, the same on every device of the account
-    // the client only for the device key and the fingerprint key: the file
-    // and the unsealing (a TPM's, on some devices) wait outside the device's
-    // state, which the status reads (2026-12-10: 237 ms behind an unlock)
-    // kept from the unlock: a sync holding the client never holds Photos up
-    let kept = keys().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).cloned();
-    let (device_key, fp_key) = match kept {
+    // the keys kept from this sitting's unlock: a sync holding the client
+    // never holds Photos up. Else the client's, for the device key (the file
+    // and the unsealing, a TPM's on some devices, wait outside the device's
+    // state, which the status reads: 2026-12-10, 237 ms behind an unlock)
+    let epoch = device.session().ok_or("locked")?;
+    let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
+        .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
+    let (key, fp_key) = match ready {
         Some(k) => k,
-        None => device.with_client(|c| {
-            let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
-            Ok((c.device_key(), commonty_photos_core::fingerprint::key(&gen0.data)))
-        })?,
-    };
-    let sealed = dir.join("key.sealed");
-    let key: [u8; 32] = match std::fs::read(&sealed) {
-        Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged photos key")?,
-        Err(_) => {
-            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-            commonty_storage::boxes::atomic_write(&dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
-            k
+        None => {
+            let (device_key, fp) = device.with_client(|c| {
+                let gen0 = c.ring().gen(0).map_err(|e| e.to_string())?;
+                Ok((c.device_key(), zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data))))
+            })?;
+            (cache_key(&dir, device_key.as_ref())?, fp)
         }
     };
+    let (key, fp_key) = (*key, *fp_key);
     let p = Arc::new(RwLock::new(Photos::open(&dir.join("cache"), key, fp_key)?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);

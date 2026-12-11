@@ -318,7 +318,6 @@ impl Device {
             // the client and its keys are dropped here
             return Err("locked again while unlocking".into());
         }
-        crate::photos::keep_keys(&self.dir, &client);
         let mut client = client;
         // a sync never holds the client long for uploads: the uploader
         // takes them (upload_loop), this only if a sync comes first
@@ -327,6 +326,9 @@ impl Device {
         // a sync is due at once, behind Home
         inner.synced = 0;
         let epoch = inner.lock.epoch();
+        if let Some(c) = &inner.client {
+            crate::photos::keep_keys(&self.dir, c, epoch);
+        }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
         let _ = self.session();
@@ -655,6 +657,7 @@ impl Device {
         let locked = why.is_some();
         inner.locked(why);
         if locked {
+            crate::photos::forget_keys(&self.dir);
             self.feed.stop();
             self.privnet.stop();
             self.net.stop_transport(inner.lock.epoch());

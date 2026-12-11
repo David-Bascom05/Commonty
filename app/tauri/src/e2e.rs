@@ -516,6 +516,15 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // inside one sync and Photos stayed blank throughout): Photos opens,
     // for the first time since the unlock too, and shows from this
     // device's copies without waiting for it
+    // as at a restart: locked, unlocked, Photos not opened yet
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     crate::photos::close_library(&laptop);
     let waited = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -583,6 +592,18 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let fresh = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     assert_ne!(fresh, token, "a lock changes every picture's address");
     assert!(ask(serde_json::json!({ "do": "details", "id": secret })).is_err());
+    // Photos' keys kept from the unlock (never the device key) go at a lock,
+    // and reads with them
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    laptop.lock(Why::Asked);
+    assert!(!crate::photos::keys_kept(&laptop.dir), "the keys outlived the lock");
+    assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err());
+    crate::photos::close_library(&laptop);
+    assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
 }
 
 // Importing: the old system's Ente files with its records, with the master
