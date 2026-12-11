@@ -760,7 +760,13 @@ mod tests {
         );
         assert!(c.windows(2).all(|w| w[1].pid == w[0].ppid && w[1].start <= w[0].start));
         let prog = program(std::process::id()).unwrap();
-        assert_eq!(prog.digest.len(), 64);
+        // remembered by its bytes where they are read from the kernel or the
+        // file is an administrator's; this test's own build is neither off Linux
+        if remembered(&prog.path, KERNEL_HANDLE) {
+            assert_eq!((prog.digest.len(), prog.process), (64, None));
+        } else {
+            assert!(prog.digest.is_empty() && prog.process.is_some());
+        }
     }
 
     // the same file run again is the same program; another file, or other
