@@ -980,7 +980,8 @@ fn desktop() -> Vec<Step> {
         s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
         // words placed in the editor export as the editor drew them: its own
         // canvas (over white) against the device's export of the saved recipe
-        // (photos-render's `edited`, on a white picture of the same size)
+        // (photos-render's `edited`, on a white picture of the same size).
+        // Both are the device's renderer, so only the export's JPEG differs
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
             document.querySelector('.ph-edit-panel .ph-input').value = 'Lake house, AVA 2025';\
             __w.click('.ph-tools .ph-btn', 'Text');\
@@ -1007,7 +1008,7 @@ fn desktop() -> Vec<Step> {
             }\
             window.__textDiff = { ink, inkA, inkB, mean: sum / Math.max(1, ink), far: far / Math.max(1, ink), size: `${W}x${H}` };\
           })().catch((e) => window.__errors.push('walk: ' + e))",
-          "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 32 && window.__textDiff.far < 0.12"),
+          "=(window.__note = `text export ${JSON.stringify(window.__textDiff)}, words drawn by the device in ${Math.round(window.__wordsMs)} ms`) && window.__textDiff && window.__textDiff.inkA > 2000 && Math.abs(window.__textDiff.inkB / window.__textDiff.inkA - 1) < 0.1 && window.__textDiff.mean < 12 && window.__textDiff.far < 0.01 && window.__wordsMs < 16"),
         // A large import running (the real library adding 12-megapixel
         // photos): Photos still paints its first screen under 100 ms, says
         // how far the import is, and shows the photos it brings with no
@@ -1531,6 +1532,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "walkTextExport" => text_export(action),
+        "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
         "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),

@@ -357,6 +357,25 @@ pub fn agent(
     }
 }
 
+// the editor's words drawn by this device's renderer, as an export draws
+// them (photos-render layer): the same on every window engine. Only the
+// words the window gives; nothing of the library is read
+pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use base64::Engine;
+    let n = |k: &str| action[k].as_f64().filter(|v| v.is_finite()).map(|v| v as f32).ok_or(format!("say {k}"));
+    let text = action["text"].as_str().ok_or("say the words")?;
+    if text.chars().count() > 500 {
+        return Err("too many words".into());
+    }
+    let px = n("px")?;
+    if !(1.0..=2000.0).contains(&px) {
+        return Err("no such size".into());
+    }
+    let l = commonty_photos_render::layer(text, n("x")?, n("y")?, px)?;
+    Ok(serde_json::json!({ "left": l.left, "top": l.top, "width": l.width, "height": l.height,
+        "cover": base64::engine::general_purpose::STANDARD.encode(&l.cover) }))
+}
+
 /// Photos (docs/design/photos.md): the library, its views and changes;
 /// pictures come by the `photo:` scheme, not through here
 #[tauri::command(async)]
@@ -372,17 +391,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // the editor's words drawn by this device's renderer, as an export
         // draws them (photos-render layer): the same on every window engine.
         // Only the words the window gives; nothing of the library is read
-        Some("textLayer") => {
-            use base64::Engine;
-            let n = |k: &str| action[k].as_f64().filter(|v| v.is_finite()).map(|v| v as f32).ok_or(format!("say {k}"));
-            let text = action["text"].as_str().ok_or("say the words")?;
-            if text.chars().count() > 500 { return Err("too many words".into()); }
-            let px = n("px")?;
-            if !(1.0..=2000.0).contains(&px) { return Err("no such size".into()); }
-            let l = commonty_photos_render::layer(text, n("x")?, n("y")?, px)?;
-            Ok(serde_json::json!({ "left": l.left, "top": l.top, "width": l.width, "height": l.height,
-                "cover": base64::engine::general_purpose::STANDARD.encode(&l.cover) }))
-        }
+        Some("textLayer") => text_layer(&action),
         // the map's own state: the weekly check, and a version for the admin to sign
         Some("mapStatus") => { device.photos_unlocked()?; crate::map::status(&device) }
         Some("mapSign") => { device.photos_unlocked()?; crate::map::sign(&device, action["name"].as_str().unwrap_or_default(), action["digest"].as_str().unwrap_or_default()) }

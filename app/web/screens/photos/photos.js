@@ -179,7 +179,9 @@ function wordsLayer(text, x, y, px, color, then) {
   layers.set(key, "asked");
   while (layers.size > MOST_LAYERS) layers.delete(layers.keys().next().value);
   window.__wordsAsked = (window.__wordsAsked ?? 0) + 1;
+  const asked = performance.now();
   invoke("photos", { action: { do: "textLayer", text, x, y, px } }).then((l) => {
+    window.__wordsMs = performance.now() - asked;
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     const cover = Uint8Array.from(atob(l.cover), (c) => c.charCodeAt(0));
     let made = null;
@@ -192,7 +194,7 @@ function wordsLayer(text, x, y, px, color, then) {
     }
     layers.set(key, made);
     then();
-  }, (e) => { layers.delete(key); fail(e); }).finally(() => { window.__wordsDrawn = (window.__wordsDrawn ?? 0) + 1; });
+  }).catch((e) => { layers.delete(key); fail(e); }).finally(() => { window.__wordsDrawn = (window.__wordsDrawn ?? 0) + 1; });
   return null;
 }
 
