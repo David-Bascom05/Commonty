@@ -4,7 +4,7 @@
 // Settings, Apps changes it, at once here and behind in the app
 "use strict";
 
-import { invoke, status, settingsWrite } from "./app.js";
+import { invoke, status } from "./app.js";
 import { currentSpace, loadSpaces } from "./space.js";
 
 // `service`: the screens' header name;
@@ -89,7 +89,7 @@ export async function setMine(key, on) {
   pending.set(key, choice);
   changed();
   try {
-    const r = await settingsWrite(() => invoke("apps", { action: { do: "set", app: key, on } }));
+    const r = await invoke("apps", { action: { do: "set", app: key, on } });
     if (status?.settings) status.settings.apps = r.apps;
   } finally {
     // a later change of the same app waits for its own answer
@@ -115,7 +115,7 @@ export async function setHomeOrder(keys) {
   const mine = [...keys];
   arranging = mine;
   try {
-    const r = await settingsWrite(() => invoke("apps", { action: { do: "order", keys: mine } }));
+    const r = await invoke("apps", { action: { do: "order", keys: mine } });
     if (status?.settings) status.settings.homeOrder = r.homeOrder;
   } finally {
     if (arranging === mine) arranging = null;

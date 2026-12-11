@@ -4,7 +4,7 @@
 // there. The last one is remembered on this device (the `space` setting)
 "use strict";
 
-import { invoke, status, settingsWrite } from "./app.js";
+import { invoke, status } from "./app.js";
 
 let spaces = null;
 let picked;
@@ -50,5 +50,5 @@ export async function loadSpaces() {
 
 export async function pickSpace(id) {
   picked = id;
-  try { await settingsWrite(() => invoke("set_setting", { name: "space", value: id })); } catch { /* kept for this run */ }
+  try { await invoke("set_setting", { name: "space", value: id }); } catch { /* kept for this run */ }
 }
