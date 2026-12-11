@@ -224,16 +224,26 @@ impl Client {
         out
     }
 
+    /// Bundles on this device still to go up: sealed, and an open one with
+    /// anything in it. Quick: counted in memory.
+    pub fn waiting_uploads(&self) -> usize {
+        self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed || (b.state == BundleState::Open && b.len > 0)).count()
+    }
+
     /// The next sealed bundle to go up, if there is one and this device is
     /// in the account. Quick: what it reads is in memory.
     pub fn take_upload(&self) -> Option<Upload> {
+        self.take_upload_after(None)
+    }
+
+    /// The same, the next after `after` (the one that last failed), so one
+    /// bundle that cannot go up never holds the others back.
+    pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload> {
         self.account.member(&self.device.public())?;
-        let rec = self
-            .cat
-            .bundles
-            .values()
-            .filter(|b| b.state == BundleState::Sealed)
-            .min_by_key(|b| b.id)?
+        let sealed = || self.cat.bundles.values().filter(|b| b.state == BundleState::Sealed);
+        let rec = after
+            .and_then(|a| sealed().filter(|b| b.id > *a).min_by_key(|b| b.id))
+            .or_else(|| sealed().min_by_key(|b| b.id))?
             .clone();
         let target = self.wanted_for(&rec.id).unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         Some(Upload {
@@ -287,6 +297,11 @@ impl Client {
 }
 
 impl Upload {
+    /// The bundle this is for.
+    pub fn bundle(&self) -> Hash {
+        self.rec.id
+    }
+
     /// The boxes' room asked, the ratio settled, the pieces cut and signed,
     /// their places chosen: slow, and with no client.
     pub fn prepare(self) -> Result<Prepared, Error> {
