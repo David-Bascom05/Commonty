@@ -1,0 +1,65 @@
+# scratch: whole walks, every command off the window thread, the status race
+name: flake-walk
+on:
+  push:
+    branches: ["ci/flake-walk"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  LINUX_DEPS: >-
+    libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+    libtss2-dev libssl-dev libudev-dev patchelf
+  LINUX_MEDIA: >-
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+    gstreamer1.0-libav gstreamer1.0-vaapi
+jobs:
+  test:
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 1 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 2 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 3 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 4 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 5 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 6 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 7 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 8 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 9 }
+          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 10 }
+          - { rev: ad5e10a883132eee2d3e58c4a02b34a7a7929967, arm: nofix, rep: 1 }
+          - { rev: ad5e10a883132eee2d3e58c4a02b34a7a7929967, arm: nofix, rep: 2 }
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.rev }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+      - shell: bash
+        run: |
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+          export PATH="$GITHUB_WORKSPACE/target/debug:$PATH"
+          cargo build -p commonty-app
+          sed '/run_case agent-test/,$d' check-native-ui.sh > walk-only.sh
+          for k in 1 2; do
+            bash walk-only.sh > /dev/null 2>&1 || true
+            grep -h 'screens, no errors\|did not show\|^walk: StatusRace\|error\|failed' "$RUNNER_TEMP/commonty-native-ui/walk.log" | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
+          done
+          echo "WALKS DONE"
