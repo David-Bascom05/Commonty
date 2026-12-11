@@ -139,7 +139,7 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -844,7 +844,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         return Ok(json!({}));
     }
-    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15 }))
+    Ok(json!({ "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200 }))
 }
 
 // the longest a step's check waits to hold
@@ -996,6 +996,10 @@ fn desktop() -> Vec<Step> {
         s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Show hidden photos')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile img') && !document.querySelector('c-pin#hidden-pin')"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
+        // the map (photos.md, Map): MapLibre from the app's own files, its
+        // worker from the app's origin under the content policy, the
+        // clusters drawn, and the page's own OpenStreetMap credit
+        s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
         s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
@@ -1482,6 +1486,13 @@ fn photos(action: &Value) -> Result<Value, String> {
         "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
             { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
         d if d.starts_with("shared") => shared_album(action),
+        // the map: five photos in Boston, close enough to cluster, and one in London
+        "places" => Ok(json!((0..6).map(|i| if i < 5 {
+            json!([photo_id(202512, i), 42.36 + f64::from(i) * 0.001, -71.06, 1_764_000_000_i64 - i64::from(i)])
+        } else {
+            json!([photo_id(202512, i), 51.5, -0.12, 1_764_000_000_i64])
+        }).collect::<Vec<_>>())),
+        "mapStatus" => Ok(json!({ "check": null, "verifying": null, "sign": null })),
         _ => Ok(json!({ "ok": true })),
     }
 }

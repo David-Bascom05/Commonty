@@ -351,7 +351,7 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     assert_eq!(&played[..], &kept::Codec::shrink(&mp4::Faststart, &original).unwrap()[8..]);
     // its opening seconds are on this device: they play with storage gone
     let head = head_len(item.bytes, u64::from(item.duration_ms));
-    assert!(head >= 12 << 20 && head < 14 << 20, "about four of ten seconds: {head}");
+    assert!((12 << 20..14 << 20).contains(&head), "about four of ten seconds: {head}");
     let (first, _) = one.video_range(&Mem::default(), &id, false, 0, 1 << 20).unwrap();
     assert_eq!(&first[..], &played[..1 << 20]);
     assert!(one.video_range(&Mem::default(), &id, false, head + 10, 100).is_err(), "past the opening seconds is storage's");
@@ -368,4 +368,24 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     one.change(&b, &id, T + 1, |l| l.hide(&id, true)).unwrap();
     assert!(one.video_range(&b, &id, false, 0, 10).is_err());
     assert!(one.video_range(&b, &id, true, 0, 10).is_ok());
+}
+
+#[test]
+fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_ones() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut one = device(d.path());
+    let a = ids(&one.add(&b, (0..5).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i as i64)).collect(), T).unwrap());
+    for (n, (lat, lon)) in [(51.5, -0.12), (31.2, 121.5), (f64::NAN, 0.0), (40.0, 200.0), (-33.9, 151.2)].into_iter().enumerate() {
+        let id = a[n];
+        one.change(&b, &id, T + 10, |l| {
+            let i = l.items.values_mut().find(|i| i.id == id).ok_or("no such photo")?;
+            i.place = Some(commonty_photos_core::library::Place { lat, lon });
+            Ok(())
+        }).unwrap();
+    }
+    one.change(&b, &a[1], T + 11, |l| l.hide(&a[1], true)).unwrap();
+    one.change(&b, &a[4], T + 12, |l| l.trash(&a[4], T + 12)).unwrap();
+    // a place out of range or not a number is left off; hidden and trashed never show
+    assert_eq!(one.places().iter().map(|p| (p.0, p.1, p.2)).collect::<Vec<_>>(), vec![(a[0], 51.5, -0.12)]);
 }

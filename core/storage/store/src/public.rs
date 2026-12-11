@@ -1,0 +1,921 @@
+//! Public fleet files (docs/design/storage.md, Public fleet files): the one
+//! exception to "nothing stored unencrypted", for public data the service
+//! ships (the map). The file is cut into CHUNK-byte chunks, each split 2+1
+//! into pieces named by their own BLAKE3 hash; an admin-signed record names
+//! every chunk's hash and its pieces'. A box takes a piece into `public/`
+//! only when a signed record names it; a reader checks each piece and each
+//! chunk before it uses a byte.
+use crate::boxes::PieceStore;
+use crate::erasure;
+use serde::{Deserialize, Serialize};
+use ssh_key::{PublicKey, SshSig};
+use std::collections::{HashMap, VecDeque};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub const CHUNK: u64 = 4 << 20;
+pub const K: usize = 2;
+pub const M: usize = 1;
+/// The namespace admin keys sign public records under (`ssh-keygen -Y sign -n`).
+pub const NAMESPACE: &str = "commonty-public-file";
+
+/// One chunk: its hash, and its pieces' (K data then M parity), with the
+/// box each was put on (hex of its key).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chunk {
+    pub hash: String,
+    pub pieces: Vec<String>,
+    pub at: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    pub name: String,
+    pub version: u64,
+    pub size: u64,
+    pub blake3: String,
+    pub chunk: u64,
+    pub chunks: Vec<Chunk>,
+}
+
+/// What a box stores and a reader fetches: the record's exact bytes and an
+/// admin's signature over them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signed {
+    pub record: String,
+    pub signature: String,
+}
+
+/// How long a replaced version's pieces stay after the new record is out.
+pub const KEEP_OLD: u64 = 7 * 86400;
+
+pub fn record_name(name: &str) -> String { format!("public/records/{name}") }
+/// Where a new version's record waits while its pieces go up: it lets the
+/// boxes take them, and readers never use it.
+pub fn staged_name(name: &str) -> String { format!("public/staged/{name}") }
+/// Where a device or box with the file and no admin key leaves the record
+/// it made, unsigned, beside the pieces it staged (`by`: its key, hex). Only
+/// for the file a device without a key may stage: the admin's device then
+/// reads every chunk back and checks it before it signs anything.
+pub fn staging_name(name: &str, by: &str) -> String { format!("public/staging/{name}/{by}") }
+/// The one file staged without a key: the map's planet, versioned by its date.
+pub const STAGEABLE: &str = "planet.pmtiles";
+/// A staging record's most bytes; the most one stager may stage on a box,
+/// and all stagers together.
+pub const MOST_STAGING_RECORD: usize = 32 << 20;
+pub const MOST_STAGED: u64 = 256 << 30;
+pub const MOST_STAGED_A_BOX: u64 = 512 << 30;
+/// How long staged pieces and their record wait for an admin's signature.
+pub const STAGING_KEPT: u64 = 7 * 86400;
+/// Who may stage: the keys an admin listed (its account's devices and the
+/// boxes it owns), signed with an admin key under its own namespace.
+pub const STAGERS: &str = "public/stagers";
+pub const STAGERS_NAMESPACE: &str = "commonty-public-stagers";
+const STAGING_CONTEXT: &[u8] = b"commonty public staging\0";
+pub fn piece_name(hash: &str) -> String { format!("public/pieces/{hash}") }
+
+fn hex32(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) }
+
+/// A name a public file may have: letters, digits, '.', '-', '_'.
+pub fn name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+impl Signed {
+    /// The record, when one of `admins` (fleet.json's adminKeys) signed
+    /// exactly these bytes and the record is well formed.
+    pub fn open(&self, admins: &[String]) -> Result<Record, String> {
+        let sig = SshSig::from_pem(self.signature.trim()).map_err(|_| "not a signature")?;
+        let signed = admins.iter().any(|line| PublicKey::from_openssh(line.trim()).is_ok_and(|k| k.verify(NAMESPACE, self.record.as_bytes(), &sig).is_ok()));
+        if !signed { return Err("no admin of this fleet signed this record".into()); }
+        let r: Record = serde_json::from_str(&self.record).map_err(|e| e.to_string())?;
+        r.check()?;
+        Ok(r)
+    }
+}
+
+impl Record {
+    /// Well formed: a plain name, this chunk size, and every hash and box key 64 hex digits.
+    pub fn check(&self) -> Result<(), String> {
+        let r = self;
+        if !name_ok(&r.name) || r.chunk != CHUNK || !hex32(&r.blake3) || r.chunks.len() as u64 != r.size.div_ceil(CHUNK) {
+            return Err("a malformed public record".into());
+        }
+        if r.chunks.iter().any(|c| !hex32(&c.hash) || c.pieces.len() != K + M || !c.pieces.iter().all(|p| hex32(p)) || c.at.len() != K + M || !c.at.iter().all(|a| hex32(a))) {
+            return Err("a malformed public record".into());
+        }
+        Ok(())
+    }
+}
+
+/// A chunk's pieces, each named by its own hash.
+pub fn split(chunk: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (_, pieces) = erasure::split(chunk, K, M).map_err(|e| format!("{e:?}"))?;
+    Ok(pieces.into_iter().map(|p| (hex::encode(blake3::hash(&p).as_bytes()), p)).collect())
+}
+
+/// The chunk back from any K of its pieces (None where missing), checked:
+/// every piece against its name, the chunk against the record's hash.
+pub fn join(c: &Chunk, len: usize, got: &[Option<Vec<u8>>]) -> Result<Vec<u8>, String> {
+    if got.len() != K + M { return Err("a chunk has three pieces".into()); }
+    let mut pieces: Vec<Option<Vec<u8>>> = Vec::with_capacity(K + M);
+    for (p, name) in got.iter().zip(&c.pieces) {
+        pieces.push(p.clone().filter(|b| hex::encode(blake3::hash(b).as_bytes()) == *name));
+    }
+    if pieces.iter().flatten().count() < K { return Err("too few whole pieces of a public chunk".into()); }
+    let piece_len = pieces.iter().flatten().map(Vec::len).next().unwrap_or(0);
+    if pieces.iter().flatten().any(|p| p.len() != piece_len) { return Err("a chunk's pieces differ in length".into()); }
+    let all = erasure::restore(&pieces, K, M, piece_len).map_err(|e| format!("{e:?}"))?;
+    let chunk = erasure::join(&all[..K], K, len);
+    if hex::encode(blake3::hash(&chunk).as_bytes()) != c.hash { return Err("a public chunk does not match its record".into()); }
+    Ok(chunk)
+}
+
+
+/// The boxes a public file is put on: each box's key (hex) and a way to it.
+pub type Boxes = [(String, Arc<dyn PieceStore>)];
+
+fn hash_hex(b: &[u8]) -> String { hex::encode(blake3::hash(b).as_bytes()) }
+
+/// Fills `buf` from `r` as far as it goes; the count read.
+fn fill(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(n)
+}
+
+/// Every chunk of a file in turn, with its index.
+fn each_chunk(path: &Path, mut f: impl FnMut(usize, &[u8]) -> Result<(), String>) -> Result<(), String> {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut buf = vec![0u8; CHUNK as usize];
+    for i in 0.. {
+        let n = fill(&mut file, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        f(i, &buf[..n])?;
+        if n < buf.len() { break; }
+    }
+    Ok(())
+}
+
+/// The box piece `j` of chunk `i` goes to: three different boxes a chunk,
+/// and the chunks spread over all of them.
+pub fn place(i: usize, j: usize, boxes: usize) -> usize { (i + j) % boxes }
+
+/// The record of a file as it would be put on `boxes` (their keys): the same
+/// from any device that has the file and knows the same boxes.
+pub fn plan(path: &Path, name: &str, version: u64, boxes: &[String]) -> Result<Record, String> {
+    let mut boxes = boxes.to_vec();
+    boxes.sort();
+    boxes.dedup();
+    if !name_ok(name) { return Err(format!("{name}: not a public file's name")); }
+    if boxes.len() < K + M { return Err(format!("a public file needs {} boxes, this fleet has {}", K + M, boxes.len())); }
+    let mut whole = blake3::Hasher::new();
+    let (mut size, mut chunks) = (0u64, Vec::new());
+    each_chunk(path, |i, c| {
+        whole.update(c);
+        size += c.len() as u64;
+        let pieces = split(c)?;
+        chunks.push(Chunk { hash: hash_hex(c), pieces: pieces.into_iter().map(|p| p.0).collect(), at: (0..K + M).map(|j| boxes[place(i, j, boxes.len())].clone()).collect() });
+        Ok(())
+    })?;
+    Ok(Record { name: name.into(), version, size, blake3: whole.finalize().to_hex().to_string(), chunk: CHUNK, chunks })
+}
+
+fn store_of<'a>(boxes: &'a Boxes, key: &str) -> Option<&'a Arc<dyn PieceStore>> { boxes.iter().find(|b| b.0 == key).map(|b| &b.1) }
+
+fn put_all(boxes: &Boxes, name: &str, bytes: &[u8]) -> Result<(), String> {
+    for (key, store) in boxes {
+        store.put(name, bytes).map_err(|e| format!("box {}: {name}: {e}", &key[..8.min(key.len())]))?;
+    }
+    Ok(())
+}
+
+/// Puts a file up as a public fleet file (storage.md, Public fleet files)
+/// on a device that holds an admin key: its record signed and staged, then
+/// `upload`. `sign` is the admin's signature over the record's bytes
+/// (`ssh-keygen -Y sign`).
+pub fn publish(path: &Path, name: &str, version: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<Signed, String> {
+    let keys: Vec<String> = boxes.iter().map(|b| b.0.clone()).collect();
+    progress("reading", 0, 1);
+    let record = plan(path, name, version, &keys)?;
+    let text = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+    let signed = Signed { signature: sign(text.as_bytes())?, record: text };
+    put_all(boxes, &staged_name(name), &serde_json::to_vec(&signed).map_err(|e| e.to_string())?)?;
+    upload(path, &signed, boxes, progress)?;
+    Ok(signed)
+}
+
+/// The keys that may stage, and the list's version (a newer list replaces an older).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stagers {
+    pub version: u64,
+    /// when the list stops counting (seconds since 1970): a list nobody renews dies
+    pub expires: u64,
+    pub keys: Vec<String>,
+}
+
+/// How far ahead a stager list may run; `public stagers` gives 90 days.
+pub const MOST_STAGERS_LIFE: u64 = 400 * 86400;
+pub const STAGERS_LIFE: u64 = 90 * 86400;
+
+/// The stager list, when one of `admins` signed exactly these bytes and it
+/// has not expired at `now` (nor runs implausibly far ahead).
+pub fn open_stagers(s: &Signed, admins: &[String], now: u64) -> Result<Stagers, String> {
+    let sig = SshSig::from_pem(s.signature.trim()).map_err(|_| "not a signature")?;
+    if !admins.iter().any(|line| PublicKey::from_openssh(line.trim()).is_ok_and(|k| k.verify(STAGERS_NAMESPACE, s.record.as_bytes(), &sig).is_ok())) {
+        return Err("no admin of this fleet signed this list".into());
+    }
+    let l: Stagers = serde_json::from_str(&s.record).map_err(|e| e.to_string())?;
+    if !l.keys.iter().all(|k| hex32(k)) { return Err("a malformed stager list".into()); }
+    if l.expires <= now || l.expires > now.saturating_add(MOST_STAGERS_LIFE) { return Err("a stager list out of its time".into()); }
+    Ok(l)
+}
+
+/// What an admin puts on every box to name who may stage.
+pub fn put_stagers(keys: &[[u8; 32]], version: u64, expires: u64, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
+    let text = serde_json::to_string(&Stagers { version, expires, keys: keys.iter().map(hex::encode).collect() }).map_err(|e| e.to_string())?;
+    let signed = Signed { signature: sign(text.as_bytes())?, record: text };
+    put_all(boxes, STAGERS, &serde_json::to_vec(&signed).map_err(|e| e.to_string())?)?;
+    Ok(signed)
+}
+
+/// The newest stager list an admin signed that any box holds.
+pub fn stagers(admins: &[String], boxes: &Boxes, now: u64) -> Option<Stagers> {
+    boxes.iter().filter_map(|(_, s)| s.get(STAGERS).ok())
+        .filter_map(|b| serde_json::from_slice::<Signed>(&b).ok())
+        .filter_map(|s| open_stagers(&s, admins, now).ok())
+        .max_by_key(|l| l.version)
+}
+
+/// A staging record as its stager sends it: the record, the stager's key and
+/// its signature over the record (hex), so no box can make one up.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Staged {
+    pub record: Record,
+    pub by: String,
+    pub signature: String,
+}
+
+fn staging_message(r: &Record) -> Result<Vec<u8>, String> {
+    let mut m = STAGING_CONTEXT.to_vec();
+    m.extend(serde_json::to_vec(r).map_err(|e| e.to_string())?);
+    Ok(m)
+}
+
+impl Staged {
+    pub fn new(record: Record, signer: &dyn crate::keys::KeySigner) -> Result<Staged, String> {
+        let sig = signer.sign(&staging_message(&record)?);
+        Ok(Staged { record, by: hex::encode(signer.public()), signature: hex::encode(sig) })
+    }
+
+    /// The record, when `by` is one of `stagers`, signed it, and it is well formed.
+    pub fn open(&self, stagers: &Stagers) -> Result<&Record, String> {
+        if !stagers.keys.contains(&self.by) { return Err("this key may not stage: an admin has not named it".into()); }
+        let key: [u8; 32] = hex::decode(&self.by).ok().and_then(|b| b.try_into().ok()).ok_or("not a stager's key")?;
+        let sig: [u8; 64] = hex::decode(&self.signature).ok().and_then(|b| b.try_into().ok()).ok_or("not a signature")?;
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&key).map_err(|_| "not a stager's key")?;
+        key.verify_strict(&staging_message(&self.record)?, &ed25519_dalek::Signature::from_bytes(&sig)).map_err(|_| "the stager did not sign this record")?;
+        self.record.check()?;
+        Ok(&self.record)
+    }
+}
+
+/// A staging record as a box keeps it: as sent, and when it first came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Staging {
+    pub at: u64,
+    pub staged: Staged,
+}
+
+/// The length every piece of chunk `i` of `r` has.
+pub fn piece_len(r: &Record, i: usize) -> Option<u64> {
+    let len = r.size.checked_sub(i as u64 * CHUNK)?.min(CHUNK);
+    commonty_storage_core::ratio::piece_len(len, K as u64)
+}
+
+/// A version a device without a key may stage and an admin's device signs,
+/// failing closed: only the planet, versioned by an eight-digit date that is
+/// a real day, not after the day after tomorrow, and newer than the version
+/// signed now.
+pub fn plausible(name: &str, version: u64, signed: Option<u64>, now: u64) -> bool {
+    if name != STAGEABLE || !(10_000_000..100_000_000).contains(&version) || signed.is_some_and(|v| version <= v) { return false; }
+    let (y, m, d) = (version / 10_000, version / 100 % 100, version % 100);
+    let long = match m { 1 | 3 | 5 | 7 | 8 | 10 | 12 => 31, 4 | 6 | 9 | 11 => 30, 2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29, 2 => 28, _ => return false };
+    if d == 0 || d > long { return false; }
+    // days since 1970 of that date
+    let (y, m) = if m <= 2 { (y as i64 - 1, m as i64 + 9) } else { (y as i64, m as i64 - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d as i64 - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    days <= (now / 86_400) as i64 + 2
+}
+
+/// A file's record and every piece left on the boxes by a device without
+/// an admin key (`by`, its key in hex), for an admin's device to check and
+/// sign. Nothing is published; pieces already there are not sent again.
+pub fn stage(path: &Path, name: &str, version: u64, signer: &dyn crate::keys::KeySigner, boxes: &Boxes, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<Record, String> {
+    let keys: Vec<String> = boxes.iter().map(|b| b.0.clone()).collect();
+    progress("reading", 0, 1);
+    let record = plan(path, name, version, &keys)?;
+    let staged = Staged::new(record.clone(), signer)?;
+    put_all(boxes, &staging_name(name, &staged.by), &serde_json::to_vec(&staged).map_err(|e| e.to_string())?)?;
+    put_pieces(path, &record, boxes, progress)?;
+    Ok(record)
+}
+
+/// The staged versions of `name` the boxes hold that are worth checking:
+/// signed by a stager an admin named, and `plausible`; each once, newest
+/// first, with who staged it. Never what a box merely lists.
+pub fn staging(name: &str, admins: &[String], boxes: &Boxes, now: u64) -> Vec<Staged> {
+    let Some(stagers) = stagers(admins, boxes, now) else { return Vec::new() };
+    let signed = newest(name, admins, boxes).ok().map(|(_, r)| r.version);
+    let mut out: Vec<Staged> = Vec::new();
+    for (_, s) in boxes {
+        for n in s.list(&format!("public/staging/{name}/")).unwrap_or_default() {
+            let Some(st) = s.get(&n).ok().and_then(|b| serde_json::from_slice::<Staging>(&b).ok()) else { continue };
+            let Ok(r) = st.staged.open(&stagers) else { continue };
+            if r.name != name || !plausible(name, r.version, signed, now) { continue; }
+            if !out.iter().any(|o| o.record == st.staged.record) { out.push(st.staged); }
+        }
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(a.record.version));
+    out
+}
+
+/// What the admin's device does before it signs: reads every chunk of the
+/// staged file back from the boxes, each piece and chunk checked against
+/// the record, the whole against its BLAKE3, and a planet's header as a
+/// PMTiles v3 file. `progress` is told the bytes read of the whole.
+pub fn verify(record: &Record, boxes: &Boxes, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<(), String> {
+    record.check()?;
+    let reader = Reader::new(record.clone(), boxes, None);
+    let mut whole = blake3::Hasher::new();
+    for i in 0..record.chunks.len() as u64 {
+        let c = reader.read(i * CHUNK, CHUNK).map_err(|e| format!("chunk {i}: {e}"))?;
+        if i == 0 && record.name.ends_with(".pmtiles") && (c.len() < 8 || &c[..7] != b"PMTiles" || c[7] != 3) {
+            return Err("the staged file is not a PMTiles v3 file".into());
+        }
+        whole.update(&c);
+        progress(((i + 1) * CHUNK).min(record.size), record.size);
+    }
+    if whole.finalize().to_hex().as_str() != record.blake3 { return Err("the staged file is not the one its record names".into()); }
+    Ok(())
+}
+
+/// Where Protomaps lists its dated planet builds, each with its size and
+/// BLAKE3 (`b3sum`): what a staged planet must be before an admin signs it.
+pub const UPSTREAM: &str = "https://build-metadata.protomaps.dev/builds.json";
+/// The most the build list may be (it is tens of kilobytes).
+pub const MOST_UPSTREAM: u64 = 4 << 20;
+
+/// The staged planet is exactly Protomaps' build of its date: the build list
+/// (`builds`, fetched by the admin's own device from UPSTREAM) names
+/// `<version>.pmtiles` with the record's size and whole-file BLAKE3. A build
+/// the list does not name, or names without a BLAKE3, is never signed.
+pub fn upstream_matches(record: &Record, builds: &[u8]) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Build { key: String, size: u64, b3sum: Option<String> }
+    if record.name != STAGEABLE { return Err("only the planet has an upstream build".into()); }
+    let list: Vec<Build> = serde_json::from_slice(builds).map_err(|e| format!("Protomaps' build list does not read: {e}"))?;
+    let key = format!("{}.pmtiles", record.version);
+    let b = list.iter().find(|b| b.key == key).ok_or_else(|| format!("Protomaps lists no build {key}"))?;
+    let b3 = b.b3sum.as_deref().ok_or_else(|| format!("Protomaps gives no BLAKE3 for {key}"))?;
+    if b.size != record.size || !b3.eq_ignore_ascii_case(&record.blake3) {
+        return Err(format!("the staged planet is not Protomaps' build {key}"));
+    }
+    Ok(())
+}
+
+/// What an admin's device does with a staged planet: it must be Protomaps'
+/// build of its date (upstream_matches, `builds` fetched by this device),
+/// then every chunk is read back from the boxes and checked (verify), and
+/// only then is it signed and published.
+pub fn check_and_sign(record: &Record, boxes: &Boxes, builds: &[u8], progress: &(dyn Fn(u64, u64) + Sync), sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
+    upstream_matches(record, builds)?;
+    verify(record, boxes, progress)?;
+    sign_verified(record, boxes, sign)
+}
+
+/// The admin's signature over a record its device has verified, and the
+/// record published: every piece is already in place.
+fn sign_verified(record: &Record, boxes: &Boxes, sign: &dyn Fn(&[u8]) -> Result<String, String>) -> Result<Signed, String> {
+    let text = serde_json::to_string(record).map_err(|e| e.to_string())?;
+    let signed = Signed { signature: sign(text.as_bytes())?, record: text };
+    put_all(boxes, &record_name(&record.name), &serde_json::to_vec(&signed).map_err(|e| e.to_string())?)?;
+    Ok(signed)
+}
+
+/// Every piece of `path` put where `record` says, each checked against it
+/// (a file that is not the one recorded is refused); pieces already there
+/// are not sent again, so a stopped upload picks up where it was.
+fn put_pieces(path: &Path, record: &Record, boxes: &Boxes, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String> {
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size != record.size { return Err("this file is not the one the record names".into()); }
+    each_chunk(path, |i, c| {
+        let want = record.chunks.get(i).ok_or("this file is not the one the record names")?;
+        if hash_hex(c) != want.hash { return Err("this file is not the one the record names".into()); }
+        let pieces = split(c)?;
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = pieces.iter().zip(&want.at).map(|((h, p), at)| s.spawn(move || -> Result<(), String> {
+                let store = store_of(boxes, at).ok_or("a box the record names is gone")?;
+                if store.exists(&piece_name(h)).unwrap_or(false) { return Ok(()); }
+                store.put(&piece_name(h), p).map_err(|e| format!("box {}: {e}", &at[..8.min(at.len())]))
+            })).collect();
+            jobs.into_iter().try_for_each(|j| j.join().unwrap_or(Err("a put stopped".into())))
+        })?;
+        progress("sending", ((i as u64 + 1) * CHUNK).min(record.size), record.size);
+        Ok(())
+    })
+}
+
+/// The pieces put up under a signed, staged record, read back whole, then
+/// the record published.
+pub fn upload(path: &Path, signed: &Signed, boxes: &Boxes, progress: &(dyn Fn(&str, u64, u64) + Sync)) -> Result<(), String> {
+    let record: Record = serde_json::from_str(&signed.record).map_err(|e| e.to_string())?;
+    put_pieces(path, &record, boxes, progress)?;
+    let (_, bad) = recheck(signed, true, boxes, &|i| progress("reading back", ((i as u64 + 1) * CHUNK).min(record.size), record.size));
+    if bad > 0 { return Err(format!("{bad} chunks could not be read back whole")); }
+    put_all(boxes, &record_name(&record.name), &serde_json::to_vec(signed).map_err(|e| e.to_string())?)
+}
+
+/// Checks each chunk's pieces on the boxes the record names (whole and by
+/// hash when `full`, else that they are there) and puts any missing or
+/// altered piece back from the other two. Returns the pieces put back and
+/// the chunks that could not be made whole.
+pub fn recheck(signed: &Signed, full: bool, boxes: &Boxes, progress: &(dyn Fn(usize) + Sync)) -> (usize, usize) {
+    let Ok(record) = serde_json::from_str::<Record>(&signed.record) else { return (0, 1) };
+    let (mut fixed, mut bad) = (0, 0);
+    // for presence alone, each box's list once, not a request a piece
+    let listed: HashMap<&str, std::collections::HashSet<String>> = if full { HashMap::new() } else {
+        boxes.iter().filter_map(|(k, s)| s.list("public/pieces/").ok().map(|l| (k.as_str(), l.into_iter().collect()))).collect()
+    };
+    let listed = &listed;
+    for (i, c) in record.chunks.iter().enumerate() {
+        let len = (record.size - i as u64 * CHUNK).min(CHUNK) as usize;
+        let have: Vec<bool> = std::thread::scope(|s| {
+            let jobs: Vec<_> = c.pieces.iter().zip(&c.at).map(|(h, at)| s.spawn(move || {
+                let Some(store) = store_of(boxes, at) else { return false };
+                if full { return store.get(&piece_name(h)).is_ok_and(|b| hash_hex(&b) == *h); }
+                match listed.get(at.as_str()) {
+                    Some(l) => l.contains(&piece_name(h)),
+                    None => store.exists(&piece_name(h)).unwrap_or(false),
+                }
+            })).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or(false)).collect()
+        });
+        if have.iter().all(|h| *h) { progress(i); continue; }
+        let got: Vec<Option<Vec<u8>>> = c.pieces.iter().zip(&c.at).zip(&have).map(|((h, at), ok)| if *ok { store_of(boxes, at).and_then(|s| s.get(&piece_name(h)).ok()) } else { None }).collect();
+        let rebuilt = join(c, len, &got).and_then(|chunk| split(&chunk));
+        match rebuilt {
+            Ok(pieces) => {
+                for (((h, p), at), ok) in pieces.iter().zip(&c.at).zip(&have) {
+                    if *ok { continue; }
+                    match store_of(boxes, at).map(|s| s.put(&piece_name(h), p)) {
+                        Some(Ok(())) => fixed += 1,
+                        _ => { bad += 1; break; }
+                    }
+                }
+            }
+            Err(_) => bad += 1,
+        }
+        progress(i);
+    }
+    (fixed, bad)
+}
+
+/// The newest record of `name` any of the boxes holds that an admin signed.
+pub fn newest(name: &str, admins: &[String], boxes: &Boxes) -> Result<(Signed, Record), String> {
+    let mut best: Option<(Signed, Record)> = None;
+    for (_, store) in boxes {
+        let Ok(bytes) = store.get(&record_name(name)) else { continue };
+        let Ok(s) = serde_json::from_slice::<Signed>(&bytes) else { continue };
+        let Ok(r) = s.open(admins) else { continue };
+        if best.as_ref().is_none_or(|b| r.version > b.1.version) { best = Some((s, r)); }
+    }
+    best.ok_or_else(|| format!("no box holds a signed {name}"))
+}
+
+/// Where a Reader keeps chunks on this device: the chunks last used within
+/// `cap` bytes, sealed with `key` and named by a keyed hash, so the cache
+/// does not show which parts of the file (which places, for the map) were read.
+pub struct Disk {
+    pub dir: PathBuf,
+    pub cap: u64,
+    pub key: [u8; 32],
+}
+
+impl Disk {
+    fn path(&self, hash: &str) -> PathBuf { self.dir.join(blake3::keyed_hash(&self.key, hash.as_bytes()).to_hex().as_str()) }
+}
+
+/// Reads a public file by ranges: each chunk fetched from the two nearest
+/// of its pieces (the third when one fails), checked against the signed
+/// record, and kept in memory and, when given, in a sealed disk cache.
+pub struct Reader {
+    record: Record,
+    boxes: Vec<(String, Arc<dyn PieceStore>)>,
+    disk: Option<Disk>,
+    mem: Mutex<VecDeque<(usize, Arc<Vec<u8>>)>>,
+    fetching: Mutex<HashMap<usize, Arc<Mutex<()>>>>,
+}
+
+const IN_MEMORY: usize = 8;
+
+impl Reader {
+    pub fn new(record: Record, boxes: &Boxes, disk: Option<Disk>) -> Reader {
+        if let Some(d) = &disk { let _ = std::fs::create_dir_all(&d.dir); }
+        Reader { record, boxes: boxes.to_vec(), disk, mem: Mutex::new(VecDeque::new()), fetching: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn record(&self) -> &Record { &self.record }
+
+    /// `len` bytes from `offset`, fewer at the end of the file.
+    pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let end = offset.saturating_add(len).min(self.record.size);
+        let mut out = Vec::with_capacity(end.saturating_sub(offset) as usize);
+        let mut at = offset;
+        while at < end {
+            let i = (at / CHUNK) as usize;
+            let chunk = self.chunk(i)?;
+            let from = (at - i as u64 * CHUNK) as usize;
+            let to = ((end - i as u64 * CHUNK) as usize).min(chunk.len());
+            out.extend_from_slice(&chunk[from..to]);
+            at = i as u64 * CHUNK + to as u64;
+        }
+        Ok(out)
+    }
+
+    fn remembered(&self, i: usize) -> Option<Arc<Vec<u8>>> {
+        let mut mem = self.mem.lock().unwrap_or_else(|e| e.into_inner());
+        let at = mem.iter().position(|(j, _)| *j == i)?;
+        let hit = mem.remove(at)?;
+        mem.push_front(hit.clone());
+        Some(hit.1)
+    }
+
+    fn remember(&self, i: usize, c: Arc<Vec<u8>>) {
+        let mut mem = self.mem.lock().unwrap_or_else(|e| e.into_inner());
+        mem.retain(|(j, _)| *j != i);
+        mem.push_front((i, c));
+        mem.truncate(IN_MEMORY);
+    }
+
+    fn chunk(&self, i: usize) -> Result<Arc<Vec<u8>>, String> {
+        if let Some(c) = self.remembered(i) { return Ok(c); }
+        // one fetch a chunk: a second asker waits for the first
+        let gate = self.fetching.lock().unwrap_or_else(|e| e.into_inner()).entry(i).or_default().clone();
+        let _held = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = self.remembered(i) { return Ok(c); }
+        let c = self.record.chunks.get(i).ok_or("past the end of the file")?;
+        let len = (self.record.size - i as u64 * CHUNK).min(CHUNK) as usize;
+        let cached = self.disk.as_ref().map(|d| d.path(&c.hash));
+        let from_disk = self.disk.as_ref().zip(cached.as_ref())
+            .and_then(|(d, p)| crate::crypto::open(&d.key, c.hash.as_bytes(), &std::fs::read(p).ok()?).ok())
+            .filter(|b| b.len() == len && hash_hex(b) == c.hash);
+        let chunk = match from_disk {
+            Some(b) => {
+                if let Some(p) = &cached { let _ = std::fs::File::options().append(true).open(p).and_then(|f| f.set_modified(std::time::SystemTime::now())); }
+                b
+            }
+            None => {
+                let b = self.fetch(c, len)?;
+                if let (Some(d), Some(p)) = (&self.disk, &cached) {
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                    let sealed = crate::crypto::seal(&d.key, c.hash.as_bytes(), &b).map_err(|e| e.to_string())?;
+                    if crate::boxes::atomic_write(&d.dir, name, &sealed, None).is_ok() { trim(&d.dir, d.cap); }
+                }
+                b
+            }
+        };
+        let chunk = Arc::new(chunk);
+        self.remember(i, chunk.clone());
+        self.fetching.lock().unwrap_or_else(|e| e.into_inner()).remove(&i);
+        Ok(chunk)
+    }
+
+    // the data pieces first, both at once; the parity piece only when one fails
+    fn fetch(&self, c: &Chunk, len: usize) -> Result<Vec<u8>, String> {
+        let get = |j: usize| -> Option<Vec<u8>> {
+            let store = store_of(&self.boxes, &c.at[j])?;
+            store.get(&piece_name(&c.pieces[j])).ok().filter(|b| hash_hex(b) == c.pieces[j])
+        };
+        let mut got: Vec<Option<Vec<u8>>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..K).map(|j| s.spawn(move || get(j))).collect();
+            jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
+        });
+        got.extend((0..M).map(|_| None));
+        if got.iter().flatten().count() < K {
+            for (j, g) in got.iter_mut().enumerate().skip(K) { *g = get(j); }
+        }
+        join(c, len, &got)
+    }
+}
+
+/// A Disk cache's folder back within `cap` bytes, the chunks used longest
+/// ago going first (also when the person lowers the cap).
+pub fn trim(dir: &Path, cap: u64) {
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter_map(|e| { let m = e.metadata().ok()?; m.is_file().then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path())) })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, size, path) in files {
+        if total <= cap { break; }
+        if std::fs::remove_file(&path).is_ok() { total -= size; }
+    }
+}
+
+/// The digest the admin was shown of a record: what sign() must be given back.
+pub fn digest(r: &Record) -> String {
+    blake3::hash(&serde_json::to_vec(r).unwrap_or_default()).to_hex().to_string()
+}
+
+/// Many small files as one public file (the map's glyphs): "CMTYPAK1", the
+/// index's length (u64 LE), the index (JSON: name -> [offset, length] after
+/// it), then the files.
+pub const PACK_MAGIC: &[u8; 8] = b"CMTYPAK1";
+const MOST_PACK_INDEX: u64 = 16 << 20;
+
+pub fn pack(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    let mut index = std::collections::BTreeMap::new();
+    let mut data = Vec::new();
+    for (name, b) in files {
+        if index.insert(name.clone(), (data.len() as u64, b.len() as u64)).is_some() { return Err(format!("{name} twice in a pack")); }
+        data.extend_from_slice(b);
+    }
+    let index = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
+    let mut out = PACK_MAGIC.to_vec();
+    out.extend_from_slice(&(index.len() as u64).to_le_bytes());
+    out.extend(index);
+    out.extend(data);
+    Ok(out)
+}
+
+/// A pack's index, read once; its files read by range.
+pub struct Pack {
+    index: std::collections::BTreeMap<String, (u64, u64)>,
+    base: u64,
+}
+
+impl Pack {
+    pub fn open(r: &Reader) -> Result<Pack, String> {
+        let head = r.read(0, 16)?;
+        if head.len() < 16 || &head[..8] != PACK_MAGIC { return Err("not a pack".into()); }
+        let len = u64::from_le_bytes(head[8..16].try_into().map_err(|_| "not a pack")?);
+        if len > MOST_PACK_INDEX { return Err("a pack's index too large".into()); }
+        let index: std::collections::BTreeMap<String, (u64, u64)> = serde_json::from_slice(&r.read(16, len)?).map_err(|e| e.to_string())?;
+        let base = 16 + len;
+        if index.values().any(|(o, l)| o.checked_add(*l).and_then(|e| e.checked_add(base)).is_none_or(|e| e > r.record().size)) {
+            return Err("a pack's index points past its end".into());
+        }
+        Ok(Pack { index, base })
+    }
+
+    /// The file named so, or None.
+    pub fn get(&self, r: &Reader, name: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.index.get(name) {
+            Some((o, l)) => r.read(self.base + o, *l).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ssh_key::{private::Ed25519Keypair, HashAlg, LineEnding, PrivateKey};
+
+    fn bytes(n: usize) -> Vec<u8> { (0..n).map(|i| (i * 7 + i / 300) as u8).collect() }
+
+    #[test]
+    fn a_chunk_comes_back_from_any_two_pieces_and_nothing_altered_passes() {
+        let data = bytes(1_000_003);
+        let pieces = split(&data).unwrap();
+        let c = Chunk { hash: hex::encode(blake3::hash(&data).as_bytes()), pieces: pieces.iter().map(|p| p.0.clone()).collect(), at: vec!["b".repeat(64); 3] };
+        let all: Vec<Option<Vec<u8>>> = pieces.iter().map(|p| Some(p.1.clone())).collect();
+        for gone in 0..3 {
+            let mut some = all.clone();
+            some[gone] = None;
+            assert_eq!(join(&c, data.len(), &some).unwrap(), data);
+        }
+        // a piece altered is left out; with only two whole it still rebuilds
+        let mut bad = all.clone();
+        bad[0].as_mut().unwrap()[5] ^= 1;
+        assert_eq!(join(&c, data.len(), &bad).unwrap(), data);
+        bad[1].as_mut().unwrap()[5] ^= 1;
+        assert!(join(&c, data.len(), &bad).is_err());
+        // a record naming another chunk
+        let wrong = Chunk { hash: "0".repeat(64), ..c };
+        assert!(join(&wrong, data.len(), &all).is_err());
+    }
+
+    #[test]
+    fn a_file_put_up_reads_back_by_range_and_heals_a_lost_piece() {
+        use crate::boxes::MemStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map.pmtiles");
+        let data = bytes((CHUNK * 2 + 12_345) as usize);
+        std::fs::write(&path, &data).unwrap();
+        let mems: Vec<Arc<MemStore>> = (0..4).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+        let boxes: Vec<(String, Arc<dyn PieceStore>)> = mems.iter().enumerate().map(|(i, m)| (format!("{i}").repeat(64), m.clone() as Arc<dyn PieceStore>)).collect();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+        let admins = vec![key.public_key().to_openssh().unwrap()];
+        let sign = |b: &[u8]| Ok(key.sign(NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        // too few boxes: refused before anything is put
+        assert!(publish(&path, "map.pmtiles", 1, &boxes[..2], &sign, &|_, _, _| {}).is_err());
+        let signed = publish(&path, "map.pmtiles", 1, &boxes, &sign, &|_, _, _| {}).unwrap();
+        let (_, r) = newest("map.pmtiles", &admins, &boxes).unwrap();
+        assert_eq!((r.size, r.chunks.len()), (data.len() as u64, 3));
+        for c in &r.chunks { let mut at = c.at.clone(); at.sort(); at.dedup(); assert_eq!(at.len(), 3, "three boxes a chunk"); }
+        // ranges across chunk edges, and past the end
+        let cache = dir.path().join("cache");
+        let disk = |key: u8| Some(Disk { dir: cache.clone(), cap: CHUNK * 2, key: [key; 32] });
+        let reader = Reader::new(r.clone(), &boxes, disk(1));
+        for (off, len) in [(0, 10), (CHUNK - 5, 10), (CHUNK * 2 + 12_000, 1000), (5, CHUNK * 3)] {
+            let end = (off + len).min(data.len() as u64);
+            assert_eq!(reader.read(off, len).unwrap(), data[off as usize..end as usize]);
+        }
+        // the disk cache stays within its cap and serves a new reader with no box
+        let on_disk: u64 = std::fs::read_dir(&cache).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.metadata().unwrap().len()).sum();
+        assert!(on_disk <= CHUNK * 2);
+        let none: Vec<(String, Arc<dyn PieceStore>)> = Vec::new();
+        let offline = Reader::new(r.clone(), &none, disk(1));
+        assert_eq!(offline.read(CHUNK * 2, 100).unwrap(), data[(CHUNK * 2) as usize..(CHUNK * 2 + 100) as usize]);
+        // the cache names no chunk and holds no plain bytes; another key reads none of it
+        for e in std::fs::read_dir(&cache).unwrap().flatten().filter(|e| e.path().is_file()) {
+            assert!(r.chunks.iter().all(|c| *e.file_name() != *c.hash));
+            let b = std::fs::read(e.path()).unwrap();
+            assert!(!b.windows(64).any(|w| data[CHUNK as usize * 2..CHUNK as usize * 2 + 64] == *w));
+        }
+        assert!(Reader::new(r.clone(), &none, disk(2)).read(CHUNK * 2, 100).is_err());
+        // a cached chunk altered on disk is not used
+        let p = disk(1).unwrap().path(&r.chunks[2].hash);
+        let mut bad = std::fs::read(&p).unwrap();
+        bad[40] ^= 1;
+        std::fs::write(&p, bad).unwrap();
+        assert!(Reader::new(r.clone(), &none, disk(1)).read(CHUNK * 2, 100).is_err());
+        // a box loses a piece and another's is altered: the data reads, and the re-check puts both back
+        let c0 = &r.chunks[0];
+        let lost = boxes.iter().position(|b| b.0 == c0.at[0]).unwrap();
+        mems[lost].delete(&piece_name(&c0.pieces[0])).unwrap();
+        let altered = boxes.iter().position(|b| b.0 == r.chunks[1].at[2]).unwrap();
+        assert!(mems[altered].tamper(&piece_name(&r.chunks[1].pieces[2]), 9));
+        let fresh = Reader::new(r.clone(), &boxes, None);
+        assert_eq!(fresh.read(0, 100).unwrap(), data[..100]);
+        assert_eq!(recheck(&signed, false, &boxes, &|_| {}), (1, 0));
+        assert_eq!(recheck(&signed, true, &boxes, &|_| {}), (1, 0));
+        assert_eq!(recheck(&signed, true, &boxes, &|_| {}), (0, 0));
+        // a newer version is what readers take
+        publish(&path, "map.pmtiles", 2, &boxes, &sign, &|_, _, _| {}).unwrap();
+        assert_eq!(newest("map.pmtiles", &admins, &boxes).unwrap().1.version, 2);
+    }
+
+    #[test]
+    fn a_device_without_the_key_stages_and_the_admin_signs_only_what_its_device_read_back_whole() {
+        use crate::boxes::MemStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("planet.pmtiles");
+        let mut data = bytes((CHUNK + 777) as usize);
+        data[..8].copy_from_slice(b"PMTiles\x03");
+        std::fs::write(&path, &data).unwrap();
+        let mems: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+        let boxes: Vec<(String, Arc<dyn PieceStore>)> = mems.iter().enumerate().map(|(i, m)| (format!("{i}").repeat(64), m.clone() as Arc<dyn PieceStore>)).collect();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+        let admins = vec![key.public_key().to_openssh().unwrap()];
+        let sign = |b: &[u8]| Ok(key.sign(NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        let now = 1_796_774_400; // 2026-12-09
+        use crate::keys::{FileDeviceKey, KeySigner};
+        let (mine, stranger) = (FileDeviceKey::from_secret([1; 32]), FileDeviceKey::from_secret([2; 32]));
+        let by = hex::encode(mine.public());
+        let list_sign = |b: &[u8]| Ok(key.sign(STAGERS_NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        put_stagers(&[mine.public()], 1, now + STAGERS_LIFE, &boxes, &list_sign).unwrap();
+        // MemStore keeps what it is given; a box wraps a staging record with when it came
+        let wrap = |by: &str| for (_, s) in &boxes {
+            let n = staging_name(STAGEABLE, by);
+            let st: Staged = serde_json::from_slice(&s.get(&n).unwrap()).unwrap();
+            s.put(&n, &serde_json::to_vec(&Staging { at: 0, staged: st }).unwrap()).unwrap();
+        };
+        let r = stage(&path, STAGEABLE, 20261201, &mine, &boxes, &|_, _, _| {}).unwrap();
+        wrap(&by);
+        assert!(newest(STAGEABLE, &admins, &boxes).is_err(), "staging publishes nothing");
+        // a key the admin did not name, or a staging a box made up, is never offered
+        stage(&path, STAGEABLE, 20261202, &stranger, &boxes, &|_, _, _| {}).unwrap();
+        wrap(&hex::encode(stranger.public()));
+        let mut made_up = Staged::new(r.clone(), &stranger).unwrap();
+        made_up.by = by.clone();
+        made_up.record.version = 20261205;
+        for (_, s) in &boxes { s.put(&staging_name(STAGEABLE, "c"), &serde_json::to_vec(&Staging { at: 0, staged: made_up.clone() }).unwrap()).unwrap(); }
+        let found = staging(STAGEABLE, &admins, &boxes, now);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].record, r);
+        assert_eq!(found[0].by, by);
+        // without a list an admin signed, nothing at all
+        assert!(staging(STAGEABLE, &[], &boxes, now).is_empty());
+        verify(&r, &boxes, &|_, _| {}).unwrap();
+        // a piece altered on one box still reads from the other two; on two, the check fails
+        let c = &r.chunks[1];
+        let at = |j: usize| boxes.iter().position(|b| b.0 == c.at[j]).unwrap();
+        assert!(mems[at(0)].tamper(&piece_name(&c.pieces[0]), 3));
+        verify(&r, &boxes, &|_, _| {}).unwrap();
+        assert!(mems[at(1)].tamper(&piece_name(&c.pieces[1]), 3));
+        assert!(verify(&r, &boxes, &|_, _| {}).is_err());
+        // a record whose whole hash is not its chunks', or a file that is no PMTiles: refused
+        let mut lying = r.clone();
+        lying.blake3 = "0".repeat(64);
+        assert!(verify(&lying, &boxes, &|_, _| {}).is_err());
+        let other = dir.path().join("other.pmtiles");
+        std::fs::write(&other, bytes(5000)).unwrap();
+        let not_tiles = stage(&other, STAGEABLE, 20261202, &mine, &boxes, &|_, _, _| {}).unwrap();
+        assert!(verify(&not_tiles, &boxes, &|_, _| {}).unwrap_err().contains("PMTiles"));
+        // signed after the check, it is published, and readers take it
+        let fine = stage(&path, STAGEABLE, 20261203, &mine, &boxes, &|_, _, _| {}).unwrap();
+        mems[at(1)].put(&piece_name(&c.pieces[1]), &split(&data[CHUNK as usize..]).unwrap()[1].1).unwrap();
+        verify(&fine, &boxes, &|_, _| {}).unwrap();
+        // a staging that is not Protomaps' build of its date is never signed:
+        // another hash, another size, a date not listed, a build without a BLAKE3
+        let build = |key: &str, size: u64, b3: Option<&str>| serde_json::to_vec(&serde_json::json!([
+            { "key": "20261202.pmtiles", "size": 1, "md5sum": "x" },
+            { "key": key, "size": size, "b3sum": b3, "md5sum": "x", "uploaded": "2026-12-03T09:00:00Z", "version": "4.15.2" },
+        ])).unwrap();
+        let other_hash = "ab".repeat(32);
+        for builds in [
+            build("20261203.pmtiles", fine.size, Some(&other_hash)),
+            build("20261203.pmtiles", fine.size + 1, Some(&fine.blake3)),
+            build("20261204.pmtiles", fine.size, Some(&fine.blake3)),
+            build("20261203.pmtiles", fine.size, None),
+            b"not json".to_vec(),
+        ] {
+            assert!(check_and_sign(&fine, &boxes, &builds, &|_, _| {}, &sign).is_err());
+            assert!(newest(STAGEABLE, &admins, &boxes).is_err(), "nothing signed");
+        }
+        check_and_sign(&fine, &boxes, &build("20261203.pmtiles", fine.size, Some(&fine.blake3.to_uppercase())), &|_, _| {}, &sign).unwrap();
+        let (_, got) = newest(STAGEABLE, &admins, &boxes).unwrap();
+        assert_eq!(Reader::new(got, &boxes, None).read(0, CHUNK + 777).unwrap(), data);
+        // what is staged no newer than the signed version is no longer offered
+        wrap(&by);
+        assert!(staging(STAGEABLE, &admins, &boxes, now).is_empty());
+    }
+
+    #[test]
+    fn a_pack_s_files_read_back_by_name() {
+        use crate::boxes::MemStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("glyphs.pack");
+        let files: Vec<(String, Vec<u8>)> = (0..40).map(|i| (format!("Noto Sans Regular/{}-{}.pbf", i * 256, i * 256 + 255), bytes(150_000 + i * 997))).collect();
+        std::fs::write(&path, pack(&files).unwrap()).unwrap();
+        assert!(pack(&[files[0].clone(), files[0].clone()]).is_err());
+        let mems: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+        let boxes: Vec<(String, Arc<dyn PieceStore>)> = mems.iter().enumerate().map(|(i, m)| (format!("{i}").repeat(64), m.clone() as Arc<dyn PieceStore>)).collect();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+        let sign = |b: &[u8]| Ok(key.sign(NAMESPACE, HashAlg::Sha512, b).unwrap().to_pem(LineEnding::LF).unwrap());
+        let s = publish(&path, "glyphs.pack", 1, &boxes, &sign, &|_, _, _| {}).unwrap();
+        let r = Reader::new(s.open(&[key.public_key().to_openssh().unwrap()]).unwrap(), &boxes, None);
+        let p = Pack::open(&r).unwrap();
+        for (name, b) in &files { assert_eq!(p.get(&r, name).unwrap().as_ref(), Some(b)); }
+        assert_eq!(p.get(&r, "Noto Sans Regular/99999-100254.pbf").unwrap(), None);
+    }
+
+    #[test]
+    fn only_the_planet_by_a_real_date_newer_and_not_ahead_is_plausible() {
+        let now = 1_796_774_400; // 2026-12-09
+        assert!(plausible(STAGEABLE, 20261201, Some(20260901), now));
+        assert!(!plausible(STAGEABLE, 20260901, Some(20260901), now));
+        assert!(!plausible(STAGEABLE, 20260801, Some(20260901), now));
+        assert!(plausible(STAGEABLE, 20261211, None, now));
+        assert!(!plausible(STAGEABLE, 20261212, None, now));
+        assert!(!plausible(STAGEABLE, 20991231, None, now));
+        // not a real day, not eight digits, or not the planet: refused
+        for v in [20261341, 20260230, 20250229, 20261200, 2026120, 202612010, 0, u64::MAX] { assert!(!plausible(STAGEABLE, v, None, now), "{v}"); }
+        assert!(plausible(STAGEABLE, 20240229, None, now));
+        assert!(!plausible("glyphs.pack", 20261201, None, now));
+    }
+
+    #[test]
+    fn the_digest_names_one_record_exactly() {
+        let r = Record { name: "planet.pmtiles".into(), version: 1, size: 1, blake3: "a".repeat(64), chunk: CHUNK,
+            chunks: vec![Chunk { hash: "b".repeat(64), pieces: vec!["c".repeat(64); 3], at: vec!["d".repeat(64); 3] }] };
+        let mut other = r.clone();
+        other.chunks[0].at[2] = "e".repeat(64);
+        assert_eq!(digest(&r), digest(&r.clone()));
+        assert_ne!(digest(&r), digest(&other));
+    }
+
+    #[test]
+    fn names_are_plain() {
+        assert!(name_ok("planet-20261201.pmtiles"));
+        for bad in ["", "../x", "a/b", ".hidden", "x y"] { assert!(!name_ok(bad), "{bad}"); }
+    }
+}

@@ -376,11 +376,19 @@ function device() {
   const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
     ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
   idle.value = String(s.idleMinutes);
+  // what is kept of recently viewed things held on the boxes (the map), least recently used going first
+  const sizes = [100, 200, 500, 1000, 2000, 5000];
+  if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
+  const mb = (n) => (n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
+  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
+    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
+  keep.value = String(s.cacheMb);
   return el("div", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
+    section("Storage", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }))),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),

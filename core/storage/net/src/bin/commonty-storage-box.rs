@@ -207,6 +207,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(k) => s.with_arbiter(k),
                     None => s,
                 };
+                // the fleet's public files, signed by its admins (storage.md)
+                let s = if cfg.admin_keys.is_empty() { s } else { s.with_public(cfg.admin_keys.clone()) };
                 let s = match tpm_binding(&cfg) {
                     Some((at, sig)) => s.with_binding(&cfg.name, at, &sig),
                     None => s,
@@ -589,6 +591,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                             let (r, s) = (repairer.clone(), s.clone());
                             let done = tokio::task::spawn_blocking(move || {
                                 s.expire_staged();
+                                s.sweep_public();
                                 s.refresh_members();
                                 r.round()
                             })

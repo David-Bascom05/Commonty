@@ -14,5 +14,6 @@
 pub mod album;
 pub mod cache;
 pub mod library;
+pub mod pmtiles;
 
 pub use library::{Added, Blobs, Given, Photos};

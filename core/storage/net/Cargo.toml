@@ -43,6 +43,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 tempfile = "3"
 # a self-signed certificate for the relay in the tests
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring", "test-utils"] }
+# public records signed in tests as an admin's SSH key signs them
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519"] }
 
 [[bin]]
 name = "commonty-storage-box"

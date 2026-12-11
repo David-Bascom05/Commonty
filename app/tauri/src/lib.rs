@@ -13,6 +13,7 @@ mod devkey;
 mod git;
 mod gitworld;
 mod mail;
+mod map;
 mod org;
 mod photos;
 mod photos_agent;
@@ -397,6 +398,10 @@ pub fn run() {
                 // a sync every ten minutes or so while in front, and at
                 // once on a new network (core::sync)
                 let synced = device.sync_if_due(net::network_now());
+                // the map's weekly check, on computers, while unlocked
+                if device.with_client(|_| Ok(())).is_ok() {
+                    map::weekly(&device, device::now());
+                }
                 if synced {
                     new_mail(&handle, &device);
                 }

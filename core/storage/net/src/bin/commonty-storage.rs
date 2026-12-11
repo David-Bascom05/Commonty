@@ -80,6 +80,206 @@ fn fleet(args: &[String]) -> Result<(), String> {
 // fleet/boxes/<name>.key and the spec carries it, signed the network key it
 // answers with. Bindings only move forward, as the Worker takes them: what
 // this device has taken is kept beside its catalog.
+// The fleet's public files (storage.md, Public fleet files). The admin key
+// (`--key`, its .pub: the private half or the ssh agent signs) signs records
+// only, over content the admin's own device has read back; nothing else
+// needs it.
+//   public put <file> --name <n> --version <v> --key <admin.pub>: plan, sign, upload
+//   public stagers --key <admin.pub> --box <key>... [--devices]: who may
+//       stage, signed by the admin for 90 days: the admin's own boxes with
+//       room; this account's devices only with --devices
+//   public stage <file> --version <YYYYMMDD>: the planet's pieces and record,
+//       signed by this device, left for an admin, with no admin key
+//   public sign planet.pmtiles --key <admin.pub>: what is staged, with each
+//       record's digest; with --digest <d> the admin's device reads every
+//       chunk of exactly that record back, checks it, and signs and publishes it
+//   public pack <dir> <out>: many small files (the map's glyphs) as one
+//   public check <name> [--full]: the weekly check, putting back what a box lost
+//   public refresh <url ending YYYYMMDD.pmtiles> --into <dir> [--key ..]: a
+//       newer planet fetched and staged (or, with a key, put up): run on a
+//       box with room, as only boxes are stagers by default
+fn public(args: &[String]) -> Result<(), String> {
+    use commonty_storage::public as p;
+    let (mut name, mut version, mut key, mut fleet_file, mut into, mut full) = (None, None, None, None, None, false);
+    let mut devices = false;
+    let mut named_boxes: Vec<String> = Vec::new();
+    let mut digest: Option<String> = None;
+    let mut dir = std::env::var_os("COMMONTY_STORAGE_DIR").map(PathBuf::from);
+    let mut rest = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--name" => name = Some(value()?),
+            "--version" => version = Some(value()?.parse::<u64>().map_err(|_| "--version is a number")?),
+            "--key" => key = Some(PathBuf::from(value()?)),
+            "--fleet" => fleet_file = Some(PathBuf::from(value()?)),
+            "--into" => into = Some(PathBuf::from(value()?)),
+            "--dir" => dir = Some(PathBuf::from(value()?)),
+            "--full" => full = true,
+            "--devices" => devices = true,
+            "--box" => named_boxes.push(value()?),
+            "--digest" => digest = Some(value()?),
+            _ => rest.push(a.clone()),
+        }
+    }
+    let dir = dir.unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share/commonty-storage"));
+    let c = Client::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // every box of the fleet, reached as this device, outside any owner's space
+    let boxes: Vec<(String, Arc<dyn PieceStore>)> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path))
+        .map(|(k, routes)| (commonty_storage_net::wire::hex(&k), Arc::new(RemoteStore::new(k, c.access().signer, routes)) as Arc<dyn PieceStore>))
+        .collect();
+    let admins = || -> Result<Vec<String>, String> {
+        let f = fleet_file.clone().unwrap_or_else(|| PathBuf::from("fleet/fleet.json"));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&f).map_err(|e| format!("{}: {e} (--fleet <fleet.json>)", f.display()))?).map_err(|e| e.to_string())?;
+        Ok(v["adminKeys"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(String::from)).collect())
+    };
+    let sign = |key: &Path| {
+        let key = key.to_path_buf();
+        move |bytes: &[u8]| -> Result<String, String> {
+            use std::io::Write;
+            let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", p::NAMESPACE, "-f"]).arg(&key)
+                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
+            child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
+            let out = child.wait_with_output().map_err(|e| e.to_string())?;
+            if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
+            String::from_utf8(out.stdout).map_err(|e| e.to_string())
+        }
+    };
+    let started = std::time::Instant::now();
+    let progress = move |what: &str, done: u64, of: u64| {
+        let secs = started.elapsed().as_secs_f64();
+        let eta = if done > 0 && of > done { format!(", about {} min left", ((of - done) as f64 * secs / done as f64 / 60.0).ceil()) } else { String::new() };
+        eprint!("\r{what}: {:.1} of {:.1} GB ({}%){eta}          ", done as f64 / 1e9, of as f64 / 1e9, done * 100 / of.max(1));
+    };
+    let put = |file: &Path, name: &str, version: u64, key: &Path| -> Result<(), String> {
+        let signed = p::publish(file, name, version, &boxes, &sign(key), &progress)?;
+        let r: p::Record = serde_json::from_str(&signed.record).map_err(|e| e.to_string())?;
+        eprintln!();
+        println!("{name} version {version}: {} bytes, blake3 {}, on {} boxes", r.size, r.blake3, boxes.len());
+        Ok(())
+    };
+    let me = c.access().signer;
+    let now = commonty_storage_net::wire::now();
+    let stage = |file: &Path, version: u64| -> Result<(), String> {
+        let signed = p::newest(p::STAGEABLE, &admins()?, &boxes).ok().map(|(_, r)| r.version);
+        if !p::plausible(p::STAGEABLE, version, signed, now) { return Err(format!("{version} is not a date newer than the signed planet and not ahead")); }
+        let r = p::stage(file, p::STAGEABLE, version, me.as_ref(), &boxes, &progress)?;
+        eprintln!();
+        println!("{} version {version}: {} bytes staged, blake3 {}; an admin's device checks and signs it", p::STAGEABLE, r.size, r.blake3);
+        Ok(())
+    };
+    match rest.first().map(String::as_str) {
+        Some("put") => {
+            let file = rest.get(1).ok_or("public put <file> --name <n> --version <v> --key <admin key.pub>")?;
+            put(Path::new(file), &name.ok_or("--name <n>")?, version.ok_or("--version <v>")?, &key.ok_or("--key <admin key.pub>")?)
+        }
+        Some("stagers") => {
+            // who may stage: the boxes named (the admin's own, with room for
+            // the 100+ GB planet); this account's devices only when asked,
+            // as a device keeps nothing that large by default
+            let key = key.ok_or("public stagers --key <admin key.pub> --box <its key, hex>... [--devices]")?;
+            let mut keys: Vec<[u8; 32]> = if devices { c.account().devices().iter().map(|d| d.sign).collect() } else { Vec::new() };
+            for b in &named_boxes {
+                keys.push(commonty_storage::stripe::unhex(b).ok_or("--box takes a box's key, 64 hex digits")?);
+            }
+            let version = p::stagers(&admins()?, &boxes, now).map_or(1, |l| l.version + 1);
+            let sign_list = |bytes: &[u8]| -> Result<String, String> {
+                use std::io::Write;
+                let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", p::STAGERS_NAMESPACE, "-f"]).arg(&key)
+                    .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
+                child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
+                let out = child.wait_with_output().map_err(|e| e.to_string())?;
+                if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
+                String::from_utf8(out.stdout).map_err(|e| e.to_string())
+            };
+            if keys.is_empty() { return Err("name the boxes that stage: --box <its key, hex>".into()); }
+            p::put_stagers(&keys, version, now + p::STAGERS_LIFE, &boxes, &sign_list)?;
+            println!("{} keys may stage for 90 days (list version {version}); run this again before then", keys.len());
+            Ok(())
+        }
+        Some("stage") => {
+            let file = rest.get(1).ok_or("public stage <file> --version <YYYYMMDD>")?;
+            stage(Path::new(file), version.ok_or("--version <YYYYMMDD>")?)
+        }
+        Some("sign") => {
+            let name = rest.get(1).ok_or("public sign planet.pmtiles --key <admin key.pub> [--digest <d>]")?;
+            let key = key.ok_or("--key <admin key.pub>")?;
+            let found = p::staging(name, &admins()?, &boxes, now);
+            match &digest {
+                // shown first: what is staged and worth checking
+                None => {
+                    if found.is_empty() { return Err(format!("nothing of {name} is staged newer than the signed version")); }
+                    for st in &found {
+                        println!("{name} version {}: {} bytes, blake3 {}, staged by {}  --digest {}", st.record.version, st.record.size, st.record.blake3, &st.by[..8.min(st.by.len())], p::digest(&st.record));
+                    }
+                    Ok(())
+                }
+                // then: exactly that record, every chunk read back and checked here, then signed
+                Some(d) => {
+                    let st = found.iter().find(|st| p::digest(&st.record) == *d).ok_or("nothing staged has that digest")?;
+                    let builds = commonty_storage_net::public::upstream_builds()?;
+                    p::check_and_sign(&st.record, &boxes, &builds, &|done, of| progress("checking", done, of), &sign(&key))?;
+                    eprintln!();
+                    println!("{name} version {}: Protomaps' build of that date, every chunk read back and checked; signed and published", st.record.version);
+                    Ok(())
+                }
+            }
+        }
+        Some("pack") => {
+            let (from, to) = (rest.get(1).ok_or("public pack <dir> <out>")?, rest.get(2).ok_or("public pack <dir> <out>")?);
+            let mut files = Vec::new();
+            let mut dirs = vec![PathBuf::from(from)];
+            while let Some(d) = dirs.pop() {
+                for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
+                    let e = e.map_err(|e| e.to_string())?;
+                    let path = e.path();
+                    if path.is_dir() { dirs.push(path); continue; }
+                    let name = path.strip_prefix(from).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                    files.push((name, std::fs::read(&path).map_err(|e| e.to_string())?));
+                }
+            }
+            files.sort();
+            let n = files.len();
+            std::fs::write(to, p::pack(&files)?).map_err(|e| e.to_string())?;
+            println!("{to}: {n} files");
+            Ok(())
+        }
+        Some("check") => {
+            let name = rest.get(1).ok_or("public check <name> [--full]")?;
+            let (signed, r) = p::newest(name, &admins()?, &boxes)?;
+            let n = r.chunks.len() as u64;
+            let (fixed, bad) = p::recheck(&signed, full, &boxes, &|i| progress("checking", i as u64 + 1, n));
+            eprintln!();
+            println!("{name} version {}: {fixed} pieces put back, {bad} chunks not whole", r.version);
+            if bad > 0 { return Err(format!("{bad} chunks of {name} could not be made whole: put it up again")); }
+            Ok(())
+        }
+        Some("refresh") => {
+            let url = rest.get(1).ok_or("public refresh <url ending YYYYMMDD.pmtiles> --into <dir> [--key <admin key.pub>]")?;
+            let stem = url.rsplit('/').next().unwrap_or_default();
+            let version: u64 = stem.strip_suffix(".pmtiles").filter(|d| d.len() == 8).and_then(|d| d.parse().ok()).ok_or("the URL's file is named by its date, YYYYMMDD.pmtiles")?;
+            let signed = p::newest(p::STAGEABLE, &admins()?, &boxes).ok().map(|(_, r)| r.version);
+            if !p::plausible(p::STAGEABLE, version, signed, now) {
+                println!("{} is already version {} or newer", p::STAGEABLE, signed.unwrap_or_default());
+                return Ok(());
+            }
+            let into = into.ok_or("--into <dir with room for the file>")?;
+            std::fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+            let file = into.join(stem);
+            // resumed where a stopped download was
+            let ok = std::process::Command::new("curl").args(["-fL", "--retry", "5", "-C", "-", "-o"]).arg(&file).arg(url).status().map_err(|e| format!("curl: {e}"))?;
+            if !ok.success() { return Err(format!("{url} did not download")); }
+            match key {
+                Some(k) => put(&file, p::STAGEABLE, version, &k)?,
+                None => stage(&file, version)?,
+            }
+            std::fs::remove_file(&file).map_err(|e| e.to_string())
+        }
+        _ => Err("public put|stagers|stage|sign|pack|check|refresh".into()),
+    }
+}
+
 fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result<(), String> {
     let tpm = spec_tpm(spec)
         .ok_or("the box's TPM key is missing: add tpm=<fleet/boxes/<name>.key> to it")?;
@@ -110,6 +310,15 @@ fn main() -> ExitCode {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("public") {
+        return match public(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("commonty-storage: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("fleet") {
         return match fleet(&args) {
             Ok(()) => ExitCode::SUCCESS,

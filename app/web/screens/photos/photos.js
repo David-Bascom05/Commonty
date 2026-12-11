@@ -10,6 +10,7 @@ import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
+import { photoMap } from "./map.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -25,6 +26,8 @@ export function ready() {
 }
 export function forgetSession() { letVideosGo(); session = null; base = null; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
+// where the map's tiles are, under this opening's token (map.js)
+export const tileBase = () => base;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
@@ -142,6 +145,7 @@ const VIEWS = [
   { key: "timeline", label: "Photos", icon: "photos" },
   { key: "favourites", label: "Favourites", icon: "check" },
   { key: "albums", label: "Albums", icon: "folder" },
+  { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
   { key: "import", label: "Import", icon: "down" },
@@ -178,13 +182,14 @@ function hiddenAsk(nav) {
   return el("div", { className: "ph-page" }, nav, el("main", { className: "ph-main" }, el("div", { className: "ph-head" }, el("h1", { text: "Hidden" })), ask));
 }
 
-function side(at) {
+export function side(at) {
   const nav = el("c-sidenav", { className: "ph-nav" });
   nav.tabs = VIEWS;
   nav.active = at;
   nav.addEventListener("change", async (e) => {
     const v = e.detail;
     if (v === "albums") return go("photoAlbums");
+    if (v === "map") return go("photoMap");
     if (v === "settings") return go("photoSettings");
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
@@ -981,4 +986,4 @@ export const photoImport = {
   },
 };
 
-export const screens = { photos, photo, photoEdit, photoAlbums, photoShared, photoSettings, photoImport };
+export const screens = { photos, photo, photoEdit, photoAlbums, photoShared, photoSettings, photoImport, photoMap };

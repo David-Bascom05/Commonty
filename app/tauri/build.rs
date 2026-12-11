@@ -8,7 +8,7 @@ fn scripts(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
     for p in entries {
         if p.is_dir() {
             scripts(&p, base, out);
-        } else if p.extension().is_some_and(|e| e == "js") {
+        } else if p.extension().is_some_and(|e| e == "js" || e == "mjs") {
             let name = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
             out.push((name, p.canonicalize().unwrap()));
         }
