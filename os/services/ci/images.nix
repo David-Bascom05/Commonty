@@ -27,14 +27,13 @@ let
     # over it, and the flattened image beside them for a while
     windows-lean = { attribute = "ci-windows-lean-builder"; disk = 100; };
   };
-  # what a box must give to offer an image (an opt-in by capacity): the full
-  # Ubuntu image boots a 3.5 GiB VM (with swap) to build each layer, and its jobs need
-  # their scratch for an 80 GiB disk (core/ci/workflow/src/images.rs)
+  # the memory an image's build takes: the full Ubuntu image boots a 3.5 GiB
+  # VM (with swap) to build each layer, Windows Setup asks for 4 GiB. A job's
+  # disk is a thin overlay, so no image needs scratch for its disk
   needs = {
-    ubuntu-full = { scratchGiB = 176; buildMemoryGiB = 5; };
-    # Windows Setup asks for 4 GiB; a job's disk is the image's 128 GiB at least
-    windows = { scratchGiB = 272; buildMemoryGiB = 5; };
-    windows-lean = { scratchGiB = 272; buildMemoryGiB = 7; };
+    ubuntu-full = { buildMemoryGiB = 5; };
+    windows = { buildMemoryGiB = 5; };
+    windows-lean = { buildMemoryGiB = (import ./capability.nix { inherit lib; }).windowsLeanBuildGiB; };
   };
   system = pkgs.stdenv.hostPlatform.system;
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}")
@@ -92,7 +91,12 @@ let
     mkdir -p "$roots/windows-lean"
     read -r size avail < <(df --output=size,avail -B1G ${img.rootsDir} | tail -1)
     base="" lean=""
-    if (( (avail - ${toString known.windows-lean.disk}) * 4 < size )); then
+    # the rest of what makes a box able to run Windows VMs (capability.nix)
+    if [ ! -c /dev/kvm ] || ! grep -qwE 'vmx|svm' /proc/cpuinfo; then
+      echo "windows-lean: not built, this box runs no VMs (KVM with VMX or SVM)"
+    elif [ ! -e /sys/firmware/acpi/tables/MSDM ]; then
+      echo "windows-lean: not built, the box has no Windows licence of its own (MSDM)"
+    elif (( (avail - ${toString known.windows-lean.disk}) * 4 < size )); then
       echo "windows-lean: not built, it would leave less than a quarter of the disk free"
     elif ! base=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
         --no-write-lock-file --print-out-paths --out-link "$roots/windows-lean/base.next" \
@@ -142,7 +146,7 @@ let
   '';
   script = pkgs.writeShellApplication {
     name = "commonty-ci-images";
-    runtimeInputs = with pkgs; [ nix coreutils findutils jq qemu_kvm gawk gnused ];
+    runtimeInputs = with pkgs; [ nix coreutils findutils jq qemu_kvm gawk gnused gnugrep ];
     text = ''
       # never fails the unit: an image not ready leaves its jobs waiting
       rev=${img.revision}
@@ -281,9 +285,8 @@ in
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
       assertions = map (name: {
-        assertion = (cfg.installed.maximum_scratch_bytes or 0) >= needs.${name}.scratchGiB * 1073741824
-          && img.memoryGiB >= needs.${name}.buildMemoryGiB;
-        message = "the ${name} image needs ${toString needs.${name}.scratchGiB} GiB of job scratch (ci.scratchGiB) and ${toString needs.${name}.buildMemoryGiB} GiB to build in (ci.buildMemoryGiB)";
+        assertion = img.memoryGiB >= needs.${name}.buildMemoryGiB;
+        message = "the ${name} image needs ${toString needs.${name}.buildMemoryGiB} GiB to build in (ci.images.memoryGiB)";
       }) (builtins.filter (n: needs ? ${n}) img.build);
       systemd.tmpfiles.rules = [ "d ${img.installedDir} 0755 root root -" ];
     }

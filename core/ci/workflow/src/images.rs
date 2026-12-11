@@ -25,8 +25,10 @@ pub struct Image {
     pub labels: Vec<String>,
     /// where its definition lives: a repository (owner/name), or `core/ci/...`
     pub definition: String,
-    /// GiB of disk it needs on a box, so members opt in by space
-    pub disk_gib: u64,
+    /// GiB its jobs may write at least, when a job's default is too little.
+    /// A job's disk is a thin overlay on the image, whatever its virtual
+    /// size: only what the job writes counts against its scratch
+    pub scratch_gib: u64,
     /// needs a licence the box itself holds (Windows: its OEM key)
     pub box_licence: bool,
     /// only the owner's own jobs (a real phone)
@@ -34,45 +36,39 @@ pub struct Image {
     pub built: bool,
 }
 
-/// The full Ubuntu image's disk is 80 GiB (GitHub's tools take most of it);
-/// a job's disk must be at least that, and the executor gives a job's disk
-/// half of the job's scratch: so its jobs ask for this much.
-pub const UBUNTU_FULL_SCRATCH_GIB: u64 = 176;
-
 /// The scratch a job on `image` asks for: the default, or what the image's
-/// disk needs
+/// jobs need to write
 pub fn scratch_bytes(image: &Image, default: u64) -> u64 {
-    default.max(image.disk_gib << 30)
+    default.max(image.scratch_gib << 30)
 }
 
 /// The built-in images. `built: false` are defined and placeable once a box
 /// carries them.
 pub fn builtin() -> Vec<Image> {
-    let i = |name: &str, os, labels: &[&str], definition: &str, disk_gib, box_licence, owner_only, built| Image {
+    let i = |name: &str, os, labels: &[&str], definition: &str, scratch_gib, box_licence, owner_only, built| Image {
         name: name.into(),
         os,
         labels: labels.iter().map(|s| s.to_string()).collect(),
         definition: definition.into(),
-        disk_gib,
+        scratch_gib,
         box_licence,
         owner_only,
         built,
     };
     vec![
-        i("nixos", Os::Linux, &["nixos", "nixos-latest", "self-hosted", "linux"], "core/ci/guest.nix", 8, false, false, true),
-        i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 12, false, false, false),
-        i("ubuntu-slim", Os::Linux, &["ubuntu-slim"], "core/ci/images/ubuntu.nix", 30, false, false, false),
-        // GitHub's own ubuntu-24.04 build (core/ci/images/ubuntu-full): only
-        // boxes with the disk for it offer it (os/services/ci/images.nix)
-        i("ubuntu-full", Os::Linux, &["ubuntu-latest", "ubuntu-24.04", "ubuntu-full"], "core/ci/images/ubuntu-full", UBUNTU_FULL_SCRATCH_GIB, false, false, false),
-        i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 40, false, false, false),
+        i("nixos", Os::Linux, &["nixos", "nixos-latest", "self-hosted", "linux"], "core/ci/guest.nix", 0, false, false, true),
+        i("commonty", Os::Linux, &["commonty", "commonty-latest"], "core/ci/images/commonty.nix", 0, false, false, false),
+        i("ubuntu-slim", Os::Linux, &["ubuntu-slim"], "core/ci/images/ubuntu.nix", 0, false, false, false),
+        // GitHub's own ubuntu-24.04 build (core/ci/images/ubuntu-full)
+        i("ubuntu-full", Os::Linux, &["ubuntu-latest", "ubuntu-24.04", "ubuntu-full"], "core/ci/images/ubuntu-full", 0, false, false, false),
+        i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 0, false, false, false),
         i("android-device", Os::Android, &["android-device", "phone"], "", 0, false, true, false),
-        // a 128 GiB disk, half the job's scratch (as ubuntu-full's); what
-        // Commonty's own Windows jobs use on it is windows-latest
-        // (core/ci/images/windows-lean; GitHub's whole tool set,
-        // core/ci/images/windows-full, is a later option)
-        i("windows", Os::Windows, &["windows"], "core/ci/images/windows", 272, true, false, false),
-        i("windows-lean", Os::Windows, &["windows-latest", "windows-2025", "windows-lean"], "core/ci/images/windows-lean", 272, true, false, false),
+        // Windows writes more of its own (page file, updates' caches) than a
+        // Linux guest; what Commonty's own Windows jobs use is
+        // windows-latest (core/ci/images/windows-lean, a 256 GiB disk; GitHub's
+        // whole tool set, core/ci/images/windows-full, is a later option)
+        i("windows", Os::Windows, &["windows"], "core/ci/images/windows", 32, true, false, false),
+        i("windows-lean", Os::Windows, &["windows-latest", "windows-2025", "windows-lean"], "core/ci/images/windows-lean", 32, true, false, false),
         i("macos", Os::MacOs, &["macos-latest", "macos"], "", 0, false, true, false),
     ]
 }
@@ -118,7 +114,9 @@ mod tests {
         assert_eq!(pick(&all, &labels(&["ubuntu-24.04"])).unwrap().name, "ubuntu-full");
         assert_eq!(pick(&all, &labels(&["ubuntu-slim"])).unwrap().name, "ubuntu-slim");
         let full = pick(&all, &labels(&["ubuntu-latest"])).unwrap();
-        assert_eq!(scratch_bytes(full, 32 << 30), 176 << 30);
+        // a job asks for what it writes, not for the image's disk
+        assert_eq!(scratch_bytes(full, 32 << 30), 32 << 30);
+        assert_eq!(scratch_bytes(pick(&all, &labels(&["windows-latest"])).unwrap(), 16 << 30), 32 << 30);
         assert_eq!(scratch_bytes(pick(&all, &labels(&["nixos"])).unwrap(), 32 << 30), 32 << 30);
         assert_eq!(pick(&all, &labels(&["self-hosted", "linux"])).unwrap().name, "nixos");
         assert_eq!(pick(&all, &labels(&["windows-latest"])).unwrap().name, "windows-lean");

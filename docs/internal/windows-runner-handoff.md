@@ -33,8 +33,8 @@ Branch `ci-windows`, PR #126. Design: docs/design/ci.md (Windows).
   `env`), written at the seal, and per-job `RUSTUP_HOME` (seeded from
   `C:\rust\rustup`) and `CARGO_HOME` (`homes`). `C:\rust` is read-only to
   jobs; the seal fails if anything on the steps' PATH is writable by them.
-- Next: build it on a box (`windows-lean` in the box's image list) and run
-  app.yml's Windows job on it.
+- Built by every box that can run Windows VMs (docs/design/ci.md, Runner
+  images; home2 first). Next: run app.yml's Windows job on it.
 
 ## GitHub's whole tool set (`core/ci/images/windows-full`): later
 - runner-images' windows-2025 template staged at its restarts

@@ -42,7 +42,7 @@ in {
         images = { };
         host_os = "Linux"; host_architecture = "X86_64"; apple_hardware = false;
         maximum_cpu_millis = 2000; maximum_memory_bytes = 3758096384;
-        maximum_scratch_bytes = 343597383680;
+        maximum_scratch_bytes = 34359738368;
         inherit windows;
       };
     };

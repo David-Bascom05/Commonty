@@ -14,7 +14,7 @@ let
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";
-    } // lib.optionalAttrs (builtins.elem "windows" cfg.images.build) {
+    } // lib.optionalAttrs (builtins.elem "windows" cfg.images.build || builtins.elem "windows-lean" cfg.images.build) {
       # Windows guests boot UEFI with Secure Boot and a TPM of their own
       windows = (pkgs.callPackage ../../../core/ci/images/windows { }).firmware;
     };

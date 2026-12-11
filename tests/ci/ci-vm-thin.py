@@ -1,0 +1,40 @@
+import json, shlex
+
+box.start()
+box.wait_for_unit("multi-user.target")
+box.succeed("test -c /dev/kvm")
+box.wait_for_unit("commonty-ci-transport.service")
+image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
+size = json.loads(box.succeed("qemu-img info -U --output=json \"$(jq -r '.installed.images[].path' /etc/commonty-ci/config.json)\""))["virtual-size"]
+assert size == 256 << 30, size
+assert json.loads(box.succeed("cat /etc/commonty-ci/config.json"))["installed"]["maximum_scratch_bytes"] == 64 << 30
+
+
+def job(byte, scratch, steps):
+    root, source = f"/tmp/owner{byte}", f"/tmp/source{byte}"
+    workflow = "name: thin\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n" + "".join(
+        "          " + line + "\n" for line in steps.splitlines()
+    )
+    box.succeed(f"mkdir -p {root} {source}/.commonty/workflows")
+    box.succeed("printf %s " + shlex.quote(workflow) + f" > {source}/.commonty/workflows/check.yml")
+    box.succeed(f"git -C {source} init -b main && git -C {source} -c user.name=fixture -c user.email=fixture@example.invalid add . "
+                f"&& git -C {source} -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
+    box.succeed(f"COMMONTY_CI_FIXTURE_JOB={byte} COMMONTY_CI_FIXTURE_SCRATCH_GIB={scratch} COMMONTY_CI_FIXTURE_TIMEOUT=300 "
+                f"commonty-ci-fixture prepare {root} {source} {image_hash}")
+    return root
+
+
+# the job sees the image's whole 256 GiB disk, on a box giving it 32 GiB
+root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200\nprintf ok > artifact.txt")
+box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
+box.succeed(f"commonty-ci-fixture verify {root}")
+box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
+
+# a job given 4 GiB (about 1.9 GiB for its disk) writing 3 GiB is stopped,
+# says why, and leaves nothing behind
+root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
+box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"unknown\"'", timeout=360)
+box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than its scratch allows'")
+box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
+box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
+box.fail("pgrep -f qemu-system-x86_64")

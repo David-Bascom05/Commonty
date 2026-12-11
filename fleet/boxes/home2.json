@@ -25,14 +25,12 @@
   "ci": {
     "cpus": 4,
     "memoryGiB": 8,
-    "scratchGiB": 64,
     "images": [
       "nixos",
       "commonty",
       "ubuntu-slim",
       "android"
     ],
-    "buildCpus": 2,
-    "buildMemoryGiB": 4
+    "buildCpus": 2
   }
 }
