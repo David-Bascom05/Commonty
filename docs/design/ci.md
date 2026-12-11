@@ -137,7 +137,19 @@ Walls hit so far:
       (`ahci_commit_buf` on a command already reset, once Windows, slowed
       down by the nesting, reset the port), and once on the busy laptop
       too, so Windows is installed on and given NVMe disks instead.
-    - GitHub's tool set (`core/ci/images/windows-full`, being recorded):
+    - `windows-latest` and `windows-2025` (David's decision, 2026-12-10:
+      lean first): what Commonty's own Windows jobs use
+      (`core/ci/images/windows-lean`): Visual Studio 2022 Build Tools'
+      C++ workload, rustup (stable, MSVC, clippy, rustfmt, in `C:\rust`,
+      writable by the job user), Node LTS, Python 3 and 7-Zip, with the
+      base's Git, Git Bash and PowerShell 7; the newest of each when
+      recorded, pinned by the lock. Recorded and replayed as below, two
+      stages (install; after a restart, every tool checked and a crate
+      built with MSVC, then sealed). The image's machine PATH and variables
+      go into `guest.json` (`path`, `env`) at the seal, and the executor
+      gives them to every step.
+    - GitHub's whole tool set (`core/ci/images/windows-full`), a later
+      option built on no box (the recipe and its fixes kept):
       runner-images' windows-2025 template on the box's own Windows, its
       network recorded and replayed as the full Ubuntu image's is
       (`replay.py`), one stage per restart of the template, each a qcow2
