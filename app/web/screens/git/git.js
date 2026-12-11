@@ -657,6 +657,10 @@ function lastBar(p, c, extra) {
 }
 
 function code(p, host, root) {
+  // the files asked for beside the repository's card, not after it (the
+  // branch left to the answer when the address names none): one wait, not two
+  const shown = Promise.all([host.data.tree(p.owner, p.repo, p.ref, p.path), host.data.commits(p.owner, p.repo, p.ref, p.path, 1)]);
+  shown.catch(() => {});
   repoPage(p, host, root, "code", (main, repo, ref) => {
     const path = p.path;
     const tools = el("div", { className: "tools" }, branchPicker(p, host, repo, ref, (b) => to.tree(p.owner, p.repo, b, path)));
@@ -667,7 +671,7 @@ function code(p, host, root) {
     const readme = el("div");
     main.append(tools, files, readme);
     if (!repo.commits && !repo.branches) { files.replaceWith(emptyRepo(p, host, repo)); return; }
-    Promise.all([host.data.tree(p.owner, p.repo, ref, path), host.data.commits(p.owner, p.repo, ref, path, 1)]).then(([tree, log]) => {
+    shown.then(([tree, log]) => {
       const head = log.commits?.[0];
       const lasts = new Map();
       const rows = tree.entries.map((e) => {
