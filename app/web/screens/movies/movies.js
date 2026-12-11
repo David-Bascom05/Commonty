@@ -29,7 +29,14 @@ const may = () => lib?.space?.write !== false;
 const art = (name) => (name && base ? `${base}ma/${name}` : null);
 const videoUrl = (id) => `${base}mv/${id}`;
 // what timing the walk reads
-window.__movies = { first: -1, play: -1, seek: -1 };
+window.__movies = { first: -1, shell: -1, play: -1, seek: -1 };
+// the library before it answers: its head and Import, nothing more
+const nothing = (here) => ({ titles: {}, continuing: [], recent: [], shows: [], films: [], listed: [], next: {}, film: {}, credit: false,
+  space: here ? { shared: true, ready: true, write: false } : { shared: false, ready: true, write: true } });
+// a library answer missing a part draws as if that part were empty
+const whole = (l) => ({ ...nothing(null), ...l, space: l?.space ?? nothing(spaceId()).space });
+// how long the library may take before the page says it is waiting
+const SLOW_MS = 3000;
 
 const minutes = (s) => {
   const m = Math.round(s / 60);
@@ -117,6 +124,8 @@ let tab = "all";
 
 function draw(page, l) {
   const t0 = page.__t0;
+  l = whole(l);
+  page.__l = l;
   const films = l.films.map((id) => l.titles[id]).filter(Boolean);
   const shows = l.shows.map((id) => l.titles[id]).filter(Boolean);
   const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show" },
@@ -126,6 +135,9 @@ function draw(page, l) {
     el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
     l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
   const parts = [head];
+  // what the page is waiting on, or what went wrong, in a word: never a blank page
+  if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
+    page.__retry ? el("button", { type: "button", className: "mv-btn link", text: "Try again", onclick: page.__retry }) : null));
   // a family library nobody has started: its keys are made once, by someone who may add to it
   if (l.space?.shared && !l.space.ready) {
     const setUp = el("button", { type: "button", className: "mv-btn primary", text: "Start the library", onclick: () => {
@@ -160,10 +172,11 @@ function draw(page, l) {
   }
   if (tab !== "films") parts.push(shelf("Shows", shows.map((t) => card(t, "poster")), "posters"));
   if (tab !== "shows") parts.push(shelf("Films", films.map((t) => card(t, "poster")), "posters"));
-  if (!films.length && !shows.length && l.space?.ready !== false) parts.push(el("p", { className: "mv-empty", text: l.space?.write === false ? "Nothing here yet." : "Nothing here yet. Import films and shows." }));
+  if (!films.length && !shows.length && l.space?.ready !== false && !l.pending) parts.push(el("p", { className: "mv-empty", text: l.space?.write === false ? "Nothing here yet." : "Nothing here yet. Import films and shows." }));
   if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
   page.querySelector(".mv-main").replaceChildren(...parts.filter(Boolean));
-  if (t0 !== undefined && window.__movies.first < 0) requestAnimationFrame(() => { window.__movies.first = performance.now() - t0; });
+  const timing = l.pending ? "shell" : "first";
+  if (t0 !== undefined && window.__movies[timing] < 0) requestAnimationFrame(() => { window.__movies[timing] = performance.now() - t0; });
   if (h?.v) warm([h.v, ...l.continuing.slice(0, 3).map((c) => c.video)]);
 }
 
@@ -174,22 +187,53 @@ export const movies = {
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
     const here = spaceId();
-    if (lib && libSpace === here) draw(page, lib);
-    // this device's copy at once, then storage's behind it, then TMDB
-    ask({ do: "open" }).then((l) => {
-      base = `${scheme}${l.token}/`;
-      lib = l;
-      libSpace = here;
-      draw(page, l);
-      return ask({ do: "refresh" });
-    }).then((l) => {
-      if (JSON.stringify(l) !== JSON.stringify(lib)) { lib = l; if (page.isConnected) draw(page, l); }
-      ask({ do: "lookup" }).catch(() => {});
-    }).catch(fail);
+    // the last answer, else the head and Import: drawn before anything is asked
+    show(page, lib && libSpace === here ? lib : { ...nothing(here), pending: true });
+    load(page, here);
     return page;
   },
   leave() { closeRibbon(); },
 };
+
+// A drawing that fails leaves the head and Import, and says so
+function show(page, l) {
+  try { draw(page, l); } catch (e) {
+    console.error(e);
+    page.__note = "Part of the library could not be shown.";
+    draw(page, nothing(spaceId()));
+  }
+}
+function say(page, note, retry = null) {
+  page.__note = note;
+  page.__retry = retry;
+  show(page, page.__l);
+}
+
+// this device's copy, then storage's behind it, then TMDB; nothing asked
+// holds the page up, and a call that fails or takes long says so quietly
+function load(page, here) {
+  let opened = false;
+  const slow = setTimeout(() => { if (!opened) say(page, "Still opening the library…"); }, SLOW_MS);
+  const again = () => { say(page, ""); load(page, here); };
+  ask({ do: "open" }).then((l) => {
+    opened = true;
+    clearTimeout(slow);
+    base = `${scheme}${l.token}/`;
+    lib = l;
+    libSpace = here;
+    page.__note = "";
+    page.__retry = null;
+    show(page, l);
+    ask({ do: "refresh" }).then((n) => {
+      if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
+      ask({ do: "lookup" }).catch(() => {});
+    }, () => say(page, "Showing what is on this device: storage did not answer.", again));
+  }, (e) => {
+    opened = true;
+    clearTimeout(slow);
+    say(page, `The library did not open: ${e}`, again);
+  });
+}
 
 // ---- a title, in the ribbon over the library
 

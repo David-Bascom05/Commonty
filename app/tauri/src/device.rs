@@ -332,6 +332,7 @@ impl Device {
         let epoch = inner.lock.epoch();
         if let Some(c) = &inner.client {
             crate::photos::keep_keys(&self.dir, c, epoch);
+            crate::movies::keep_keys(&self.dir, c, epoch);
         }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
@@ -662,6 +663,7 @@ impl Device {
         inner.locked(why);
         if locked {
             crate::photos::forget_keys(&self.dir);
+            crate::movies::forget_keys(&self.dir);
             self.feed.stop();
             self.privnet.stop();
             self.net.stop_transport(inner.lock.epoch());

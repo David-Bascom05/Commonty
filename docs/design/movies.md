@@ -145,6 +145,12 @@ doing the work ahead, as Photos does:
 - The library's first screen is drawn from the device's own copy: its
   index, details and posters, read in one call. No network on the way to
   the first paint, offline too. Target: first paint under 100 ms.
+  Nothing waits for the storage client either (a sync can hold it for
+  minutes): the library's keys are made ready at the unlock, as Photos'
+  are. The page's head and Import are drawn before anything is asked;
+  a library slow to answer, or that does not open, says so in a quiet
+  line under them, never a blank page. TMDB and the boxes that convert
+  are asked behind it.
 - Posters and backdrops are kept at the sizes they are drawn (and twice
   that for hi-dpi screens), all of them, on every device: a library of a
   thousand titles is about 100 MB. Decoded off the main thread, around the

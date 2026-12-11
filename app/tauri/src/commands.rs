@@ -483,11 +483,11 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     };
     match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
-        Some("warm") => { device.movies_unlocked()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
+        Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
-        Some("lookup") => { device.movies_unlocked()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
+        Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }
         // keeping videos on this device for watching offline
-        Some("download") => { device.movies_unlocked()?; later(|d, a| d.movies_download(a), action); Ok(serde_json::json!({ "ok": true })) }
+        Some("download") => { device.unlocked_here()?; later(|d, a| d.movies_download(a), action); Ok(serde_json::json!({ "ok": true })) }
         // the person picks files or folders in the system's dialog, here
         #[cfg(not(target_os = "android"))]
         Some("importPick") => {
@@ -508,6 +508,12 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.movies_unlocked()?;
             later(|d, a| { if let Err(e) = d.movies_import_run(a) { eprintln!("movies: import not run: {e}"); } }, action);
             Ok(serde_json::json!({ "ok": true }))
+        }
+        // the library's answers, then whether a box converts asked behind them
+        Some("open" | "refresh") => {
+            let home = device.movies(&action)?;
+            later(|d, _| d.movies_converts_behind(), serde_json::Value::Null);
+            Ok(home)
         }
         _ => device.movies(&action),
     }

@@ -19,6 +19,7 @@
 .mv-btn.link:hover { text-decoration: underline; }
 .mv-btn:disabled { opacity: .6; cursor: default; }
 .mv-empty { color: var(--ink-4); }
+.mv-status { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13.5px; color: var(--ink-4); }
 /* a family library not started yet */
 .mv-start { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 24px; background: var(--paper); border-radius: var(--r); box-shadow: var(--shadow-card); }
 .mv-start h2 { font-size: 18px; font-weight: 600; }
