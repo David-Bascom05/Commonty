@@ -183,6 +183,13 @@ type HealthSaid = (u64, u64, u64, u64);
 
 // what changed in a shared catalog, leaving out the times places last
 // answered and the save count, which move every sync
+fn quiet_hash(c: &Catalog) -> [u8; 32] {
+    let mut quiet = c.clone();
+    quiet.seen.clear();
+    quiet.snapshot = 0;
+    *blake3::hash(&quiet.encode(false)).as_bytes()
+}
+
 fn change_key_of(c: &Catalog) -> String {
     let mut quiet = c.clone();
     quiet.seen.clear();
@@ -214,6 +221,9 @@ pub struct Client {
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
+    // the catalog as last on the disk, its times places answered aside
+    // (`quiet_hash`): a sync that changed only those times does not save
+    saved: Option<[u8; 32]>,
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
@@ -654,6 +664,7 @@ impl Client {
             told: HashMap::new(),
             taken: HashMap::new(),
             health_told: Mutex::new(None),
+            saved: None,
             local: None,
             cat,
             stores: HashMap::new(),
@@ -916,6 +927,7 @@ impl Client {
                     .set_len(valid as u64)?;
             }
             c.log_len = valid as u64;
+            c.saved = Some(quiet_hash(&c.cat));
         }
         for b in c.cat.boxes.clone() {
             if let Ok(s) = DirStore::open(Path::new(&b.path)) {
@@ -1940,6 +1952,7 @@ impl Client {
         #[cfg(not(unix))]
         let _ = new;
         self.log_len = head.len() as u64;
+        self.saved = Some(quiet_hash(&self.cat));
         Ok(())
     }
 
@@ -4007,7 +4020,13 @@ impl Client {
         }
         self.rebuild_parents();
         self.sign_keeps();
-        self.save()?;
+        // nothing new but the times places answered (which move every sync
+        // and are left out of what is told): kept for the next save, not
+        // flushed alone. Everything else a sync took in is on the disk
+        // before it is told
+        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+            self.save()?;
+        }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();

@@ -319,3 +319,33 @@ fn a_box_flushes_all_but_health_and_marks() {
     assert!(!commonty_storage::boxes::flushes("o/ab/health"));
     assert!(!commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef.k3y"));
 }
+
+// A sync that took in nothing but the times places answered writes no
+// catalog; one that took in something saves it before telling anyone
+#[test]
+fn a_sync_with_nothing_new_writes_no_catalog() {
+    let tmp = TempDir::new().unwrap();
+    let bs = boxes(tmp.path(), None);
+    let dev = tmp.path().join("dev");
+    let (mut c, _) = init_client(&dev, "laptop");
+    attach(&mut c, &bs);
+    c.put("one", b"first").unwrap();
+    c.sync().unwrap();
+    c.sync().unwrap();
+    let before = std::fs::read(dev.join("catalog")).unwrap();
+    c.sync().unwrap();
+    assert_eq!(std::fs::read(dev.join("catalog")).unwrap(), before, "a quiet sync saved");
+    // another device's change taken in is saved
+    let keys = root(&c);
+    let mut other = Client::create(&tmp.path().join("other"), "phone", keys).unwrap();
+    attach(&mut other, &bs);
+    other.sync().unwrap();
+    other.put("two", b"second").unwrap();
+    other.sync().unwrap();
+    c.sync().unwrap();
+    assert_ne!(std::fs::read(dev.join("catalog")).unwrap(), before, "what a sync took in was not saved");
+    drop(c);
+    let mut c = Client::open(&dev).unwrap();
+    attach(&mut c, &bs);
+    assert_eq!(c.get("two").unwrap(), b"second");
+}
