@@ -812,6 +812,8 @@ mod tests {
         let (mut c2, second) = run(&a);
         assert_eq!(first, second, "run again, the same program");
         assert_eq!(first.key(), second.key());
+        // the form Developer settings' Stop takes (commonty_app_core::agent)
+        assert!(first.key().len() == 32 && first.key().bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
         let b = put("other", b"");
         let (mut c3, other) = run(&b);
         assert_ne!(first, other, "the same bytes elsewhere: another program");

@@ -51,7 +51,8 @@ impl Agent {
             }
         }
         if let Agent::Stop { key } = self {
-            let ok = !key.is_empty() && key.len() <= 48 && key.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+            // a program's key: its path and bytes (or process), hashed (commonty_agent::peer::Program::key)
+            let ok = key.len() == 32 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
             if !ok {
                 return Err("not a program".into());
             }
@@ -73,7 +74,11 @@ mod tests {
     fn only_these_and_checked() {
         assert_eq!(parse(json!({ "do": "state" })).unwrap(), Agent::State);
         assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, albums: None });
-        assert!(parse(json!({ "do": "stop", "key": "123-456" })).is_ok());
+        let key = "ab".repeat(16);
+        assert!(parse(json!({ "do": "stop", "key": key })).is_ok());
+        assert!(parse(json!({ "do": "stop", "key": "123-456" })).is_err());
+        assert!(parse(json!({ "do": "stop", "key": key.to_uppercase() })).is_err());
+        assert!(parse(json!({ "do": "stop", "key": &key[1..] })).is_err());
         assert!(parse(json!({ "do": "stop", "key": "../x" })).is_err());
         assert!(parse(json!({ "do": "turnOn", "pin": "123456" })).is_err(), "the PIN never rides in the action");
         assert!(parse(json!({ "do": "install", "path": "/usr/bin" })).is_err());

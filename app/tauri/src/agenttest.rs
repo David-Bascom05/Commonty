@@ -482,6 +482,9 @@ fn steps(t: &T) {
 
     // Stop: the program is cut off, and asked again
     let go = t.work.join("go");
+    // the program is remembered from before the lock: its row is there
+    // already, so wait for this run's own use, not just the row
+    let since = commonty_agent::server::now();
     let e = t.sh(&format!(
         "git ls-remote commonty://ann/garden >/dev/null && echo first >&2; while [ ! -e {} ]; do sleep 0.2; done; git ls-remote commonty://ann/garden",
         go.display()
@@ -489,7 +492,7 @@ fn steps(t: &T) {
     let key = commonty_agent::peer::program(e.id()).map(|p| p.key()).unwrap_or_default();
     t.answer(&format!("{} wants to use Git", t.term()), true);
     t.wait("the program used Git", 60, || {
-        t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
+        t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
     t.click("c-sidenav button", "Developer settings");
