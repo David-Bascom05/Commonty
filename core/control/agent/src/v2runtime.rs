@@ -232,20 +232,23 @@ fn connect(
             owner_checked = super::now()?;
             let before = journal.owner.as_ref().map(|(k, _)| k.clone());
             match super::enrollment::refresh_owner(config, journal, key) {
-                Ok(state) => {
+                Ok((state, sealed)) => {
+                    use commonty_control_agent::feed;
+                    let kept = path.with_file_name("owner-space.json");
+                    // the space the owner's device sealed to this box at
+                    // joining, kept under the owner it came with
+                    if let (Some(space), Some((owner, _))) = (sealed, &journal.owner) {
+                        if let Err(e) = feed::keep_owner_space(&kept, owner, &space) {
+                            eprintln!("owner space not kept: {e}");
+                        }
+                    }
                     // a box that left tells the owner it was under; any
                     // other change, the owner it is under now
                     let owner = if state == "box-left" { before } else { journal.owner.as_ref().map(|(k, _)| k.clone()) };
                     // a change since the last look goes to the owner's
                     // devices on the box's feed (feed.md); the first look
                     // only notes it
-                    if owner_state.as_deref().is_some_and(|was| was != state) {
-                        let kept = path.with_file_name("owner-space.json");
-                        let space = commonty_control_agent::feed::owner_space(&kept, owner.as_deref());
-                        if let Some(name) = space.and_then(|s| commonty_control_agent::feed::notice_name(&s, state, owner_checked)) {
-                            commonty_control_agent::feed::tell(Path::new(commonty_control_agent::feed::SOCKET), &name);
-                        }
-                    }
+                    feed::tell_owner_change(Path::new(feed::SOCKET), &kept, owner_state.as_deref(), state, owner.as_deref(), owner_checked);
                     if owner_state.as_deref() != Some(state) {
                         let _ = commonty_control_agent::save_value(&state_file, &state);
                         owner_state = Some(state.to_string());

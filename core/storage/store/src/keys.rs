@@ -76,6 +76,20 @@ pub fn seal_to(public: &Key, plain: &[u8]) -> Result<Vec<u8>, Error> {
         .map_err(|_| Error::Crypto)
 }
 
+// A box's signing key as an X25519 key (its Montgomery form), so anything
+// can be sealed to a box knowing only its public key
+pub fn box_seal_public(box_key: &Key) -> Result<Key, Error> {
+    VerifyingKey::from_bytes(box_key)
+        .map(|k| k.to_montgomery().to_bytes())
+        .map_err(|_| Error::Crypto)
+}
+
+pub fn box_unseal(key: &SigningKey, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+    crypto_box::SecretKey::from_bytes(key.to_scalar_bytes())
+        .unseal(sealed)
+        .map_err(|_| Error::Tampered("sealed to another key"))
+}
+
 // The keys of one owner key generation. Generation 0 comes from the master
 // key, as every key did before generations; later ones from a random secret.
 // The naming key is the same in every generation: chunk names stay, so a
@@ -445,6 +459,14 @@ pub(crate) fn unbase32(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sealed_to_a_box_opens_with_its_signing_key_alone() {
+        let k = SigningKey::from_bytes(&[7; 32]);
+        let sealed = seal_to(&box_seal_public(&k.verifying_key().to_bytes()).unwrap(), b"whose").unwrap();
+        assert_eq!(box_unseal(&k, &sealed).unwrap(), b"whose");
+        assert!(box_unseal(&SigningKey::from_bytes(&[8; 32]), &sealed).is_err());
+    }
 
     // The identity point as a key, with R the identity and S zero: a plain
     // Ed25519 check takes it for any message; the strict one never does

@@ -133,9 +133,11 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         if running.iter().any(|r| r.notice.job == notice.job) {
             continue;
         }
-        // the owner's space, for its events on the feed (feed.rs)
-        if let Some((owner, _)) = &journal.owner {
-            if let Err(e) = feed::keep_owner_space(&journal_path.with_file_name("owner-space.json"), owner, &notice.space) {
+        // the owner's space, for its events on the feed (feed.rs), when its
+        // device sealed none to this box at joining
+        let kept = journal_path.with_file_name("owner-space.json");
+        if let Some((owner, _)) = journal.owner.as_ref().filter(|(o, _)| feed::owner_space(&kept, Some(o)).is_none()) {
+            if let Err(e) = feed::keep_owner_space(&kept, owner, &notice.space) {
                 eprintln!("owner space not kept: {e}");
             }
         }

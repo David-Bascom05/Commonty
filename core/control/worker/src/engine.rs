@@ -322,6 +322,11 @@ impl Engine {
                             "owner_key": joined.map(|j| j.owner_key.clone()),
                             "lifecycle": joined.map(|j| j.lifecycle),
                             "joined_at": joined.map(|j| j.joined_at),
+                            // the owner's copy sealed to this box, and the
+                            // digest of the record it joined under: the box
+                            // learns its owner's space from them (boxowner.rs)
+                            "to_box": joined.and_then(|j| j.to_box.clone()),
+                            "record_digest": joined.map(|j| j.record_digest.clone()),
                         })).map_err(|e| e.to_string())?
                     }
                     // private jobs (docs/design/ci.md, Carrying a private job)
@@ -663,7 +668,7 @@ impl Engine {
                         if !commonty_control_core::ticket_complete_allowed(pending, same_ticket, same_device, same_account, record_current, unexpired) {
                             return Err(refuse(403, "claim-refused", "only the device that signed the ticket completes its claim, once, before it expires"));
                         }
-                        engine.fleet.take(&c.box_key, &c.owner_key, &c.record, &c.sealed, accounts, count, &fleet, now, &tagger(signer))
+                        engine.fleet.take(&c.box_key, &c.owner_key, &c.record, &c.sealed, c.to_box.as_deref(), accounts, count, &fleet, now, &tagger(signer))
                             .map_err(|e| refuse(409, "not-taken", &e))?;
                         if let Some(p) = engine.tickets.get_mut(&c.ticket.id) {
                             p.used = true;
@@ -700,7 +705,7 @@ impl Engine {
                             return Err(crate::admin::refuse(403, "not-claimable",
                                 "only the fleet owner's own device claims a pinned box nobody owns, with a current record"));
                         }
-                        engine.fleet.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, accounts, count, &fleet, now, &tagger(signer))
+                        engine.fleet.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, claim.to_box.as_deref(), accounts, count, &fleet, now, &tagger(signer))
                             .map_err(|e| crate::admin::refuse(409, "not-taken", &e))?;
                         "\"joined\"".into()
                     }
@@ -1515,6 +1520,8 @@ pub struct PinClaim {
     pub owner_key: String,
     pub record: commonty_accounts_worker::ownership::Record,
     pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_box: Option<String>,
 }
 impl Engine {
     /// `device` speaks for `account` now, and `account` is the fleet owner

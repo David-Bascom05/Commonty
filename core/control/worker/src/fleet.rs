@@ -81,6 +81,10 @@ pub struct Joined {
     /// when the box was retired or removed; a month later it is forgotten
     #[serde(default)]
     pub left_at: u64,
+    /// the owner's copy sealed to the box (boxowner.rs): handed back to the
+    /// box, never opened here
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_box: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,6 +161,9 @@ pub struct Claim {
     pub owner_key: String,
     pub record: Record,
     pub sealed: Vec<Sealed>,
+    /// the owner's copy sealed to the box (boxowner.rs)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_box: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -247,7 +254,7 @@ impl Registry {
         if !commonty_control_core::pair_claim_allowed(code_matches, unexpired, unclaimed, member) {
             return Err("this code does not add that box".into());
         }
-        self.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, state, count, fleet, now, tag)?;
+        self.take(&claim.box_key, &claim.owner_key, &claim.record, &claim.sealed, claim.to_box.as_deref(), state, count, fleet, now, tag)?;
         self.codes.remove(&claim.code);
         Ok(())
     }
@@ -256,8 +263,11 @@ impl Registry {
     /// against the names log) sealed to every current admin, the owner's tag
     /// and per-box key kept, the account itself not.
     #[allow(clippy::too_many_arguments)]
-    pub fn take(&mut self, box_key: &str, owner_key: &str, record: &Record, sealed: &[Sealed], state: &State, count: u64, fleet: &Key, now: u64, tag: &Tagger) -> Result<(), String> {
+    pub fn take(&mut self, box_key: &str, owner_key: &str, record: &Record, sealed: &[Sealed], to_box: Option<&str>, state: &State, count: u64, fleet: &Key, now: u64, tag: &Tagger) -> Result<(), String> {
         key(owner_key)?;
+        if to_box.is_some_and(|t| t.is_empty() || t.len() > crate::boxowner::MOST) {
+            return Err("the owner's copy for the box bounds".into());
+        }
         let account = key(&record.account)?;
         let current = self.current_admins(state, fleet);
         let sealed_for = sorted_keys(sealed)?;
@@ -286,6 +296,7 @@ impl Registry {
             joined_at: now,
             names_count: count,
             left_at: 0,
+            to_box: to_box.map(str::to_string),
         });
         Ok(())
     }

@@ -450,7 +450,9 @@ any box does.
   outside: there is no server on the box to pair with.
 - The Worker keeps the box's key, a key the owner's app made to control
   that box, and the ownership record sealed to each current admin, never the
-  account. The owner keeps a sealed "this box is mine" record
+  account. One more copy, with the owner's storage space, is sealed to the
+  box itself, so it tells its owner's devices of itself from its first look
+  ([feed.md](feed.md), Between boxes). The owner keeps a sealed "this box is mine" record
   ([accounts.md](accounts.md), Ownership and moderation).
 - The app writes the installer stick. The member boots the machine from it,
   confirms on the machine's screen which disks are erased, and adds it by

@@ -14,6 +14,7 @@ pub mod scheduler;
 
 pub mod admin;
 pub mod authority;
+pub mod boxowner;
 pub mod deployment;
 pub mod durable;
 pub mod engine;
