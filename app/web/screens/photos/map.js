@@ -20,7 +20,11 @@ function maplibre() {
     // cmap://tiles/z/x/y from the device; cmap://glyphs/... from the app, empty when a range is not shipped
     m.addProtocol("cmap", async (params, abort) => {
       const path = params.url.slice("cmap://".length);
-      const get = async (url) => { const r = await fetch(url, { signal: abort.signal }); return r.ok ? r.arrayBuffer() : null; };
+      // a part no box could give is drawn empty, as one never made; only a leave stops the map
+      const get = async (url) => {
+        try { const r = await fetch(url, { signal: abort.signal }); return r.ok ? await r.arrayBuffer() : null; }
+        catch (e) { if (abort.signal.aborted) throw e; return null; }
+      };
       if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? EMPTY };
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
       const font = path.slice(7);
@@ -36,6 +40,12 @@ const lang = () => (navigator.language.toLowerCase().startsWith("zh") ? "zh-Hans
 
 const GREEN = "#1D5C42";
 let map = null;
+// MapLibre's stylesheet only while the map is open: its many rules would
+// otherwise weigh on every other page's styling
+let sheet = null;
+function styles() {
+  sheet ??= document.head.appendChild(el("link", { rel: "stylesheet", href: `${VENDOR}maplibre/maplibre-gl.css` }));
+}
 
 function clusters(map, places) {
   map.addSource("photos", {
@@ -83,6 +93,7 @@ export const photoMap = {
   frame: "app",
   service: "Photos",
   render() {
+    styles();
     const box = el("div", { className: "ph-map", role: "region", ariaLabel: "Map of photos with places" });
     const count = el("span", { className: "ph-count" });
     Promise.all([maplibre(), style(lang()), ready().then(() => invoke("photos", { action: { do: "places" } }))]).then(([m, s, places]) => {
@@ -140,5 +151,5 @@ export const photoMap = {
     const page = el("div", { className: "ph-page" }, side("map"), el("main", { className: "ph-main ph-main-map" }, head, el("div", { className: "ph-map-wrap" }, box, osm)));
     return page;
   },
-  leave() { map?.remove(); map = null; },
+  leave() { map?.remove(); map = null; sheet?.remove(); sheet = null; },
 };
