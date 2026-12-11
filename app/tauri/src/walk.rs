@@ -1548,9 +1548,10 @@ static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
 // A device that keeps nothing (photos.md, Browsing): each month's pack of
-// tiles read from the boxes the first time it is drawn, PACK_FETCH each, one
-// read at a time, as a device on the home network reads one
-static PHOTOS_COLD: Mutex<(bool, std::collections::BTreeSet<String>)> = Mutex::new((false, std::collections::BTreeSet::new()));
+// tiles read from the boxes the first time it is drawn, PACK_FETCH each, as
+// a device on the home network reads one; one read per pack, packs at once,
+// every tile of a pack waiting for its read
+static PHOTOS_COLD: Mutex<(bool, std::collections::BTreeMap<String, std::time::Instant>)> = Mutex::new((false, std::collections::BTreeMap::new()));
 const PACK_FETCH: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
@@ -1740,12 +1741,13 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
-            {
+            let ready = {
                 // the pack's month: the id's first half (photo_id)
                 let mut c = PHOTOS_COLD.lock().unwrap_or_else(|e| e.into_inner());
                 let pack = format!("{size}/{}", id.get(..32).unwrap_or(id));
-                if c.0 && c.1.insert(pack) { std::thread::sleep(PACK_FETCH); }
-            }
+                if c.0 { Some(*c.1.entry(pack).or_insert_with(|| std::time::Instant::now() + PACK_FETCH)) } else { None }
+            };
+            if let Some(at) = ready { std::thread::sleep(at.saturating_duration_since(std::time::Instant::now())); }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
