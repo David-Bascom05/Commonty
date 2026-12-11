@@ -785,6 +785,8 @@ impl Device {
         let mut wait = 0u64;
         // the bundle that last failed: the next try is the one after it
         let mut failed: Option<[u8; 32]> = None;
+        // cached bundles found not whole on the boxes, and when: asked again later
+        let mut unsure: std::collections::HashMap<[u8; 32], std::time::Instant> = Default::default();
         loop {
             if crate::testexit::stopping() {
                 return;
@@ -797,6 +799,7 @@ impl Device {
             };
             UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).waiting = waiting;
             let Some(job) = job else {
+                self.reclaim_cache(&mut unsure);
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 continue;
             };
@@ -816,6 +819,7 @@ impl Device {
                 Ok(()) => {
                     wait = 0;
                     failed = None;
+                    self.reclaim_cache(&mut unsure);
                     UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).error = None;
                 }
                 Err(e) => {
@@ -827,6 +831,25 @@ impl Device {
                     std::thread::sleep(std::time::Duration::from_secs(wait));
                 }
             }
+        }
+    }
+
+    // Bundles Stored on the boxes leave this device's cache once every piece
+    // is checked there (storage's direct.rs, `Cached`): the client held only
+    // to list them and to let each go, never while a box is asked. Never
+    // one that is not Stored. A few at a time, so uploads go on
+    fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
+        const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
+        let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
+        unsure.retain(|_, at| at.elapsed() < AGAIN);
+        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle)).take(32).collect();
+        for c in todo {
+            if crate::testexit::stopping() || self.session().is_none() { return; }
+            if !c.stored_safely() {
+                unsure.insert(c.bundle, std::time::Instant::now());
+                continue;
+            }
+            let _ = self.with_client(|cl| Ok(cl.drop_cached(&c)));
         }
     }
 

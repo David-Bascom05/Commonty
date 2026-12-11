@@ -1,12 +1,14 @@
 //! Photos in the app (docs/design/photos.md): the library over the account's
 //! personal storage (commonty-photos-store), the `photos` command for the
 //! window, and the `photo:` scheme the window's <img> and <video> read
-//! pictures from, served from memory or this device's sealed disk copy so
-//! scrolling never waits on the network. The page never holds a key; it only
-//! names a picture by its entry's random id.
+//! pictures from: memory, the recent cache within the person's cap
+//! (Settings, Keep recently viewed), else the boxes, read with no client
+//! held. The device keeps no copy of the library. The page never holds a
+//! key; it only names a picture by its entry's random id.
 use crate::device::Device;
 use commonty_photos_core::{index, library::View, pack::Size};
-use commonty_photos_store::{library::Upload, Blobs, Photos};
+use commonty_photos_store::library::{self as store, Opener, Upload};
+use commonty_photos_store::{Added, Blobs, Photos};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,7 +35,7 @@ struct Opened {
     fitted: Arc<Fitted>,
 }
 // fitted pictures this device keeps in memory
-const MOST_FITTED: usize = 192 << 20;
+const MOST_FITTED: usize = 64 << 20;
 fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
     OPEN.get_or_init(Default::default)
@@ -126,9 +128,48 @@ pub(crate) fn forget(device: &Device) {
     crate::map::forget(device);
 }
 
+// The recent cache's cap: the person's "Keep recently viewed", less what
+// the map's tiles and Movies' pictures take of it (one budget for all)
+fn recent_cap(device: &Device) -> u64 {
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::map::held(device)).saturating_sub(crate::movies::recent_held(device))
+}
+
+/// What the recent cache holds now (the map's share of the budget).
+pub(crate) fn recent_held(device: &Device) -> u64 {
+    open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
+}
+
+/// "Keep recently viewed" changed: the open library's cache follows.
+pub(crate) fn recap(device: &Device) {
+    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map(|o| o.lib.clone());
+    if let Some(lib) = lib { lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
+}
+
 pub(crate) struct Store<'a>(pub(crate) &'a Device);
+
+impl Store<'_> {
+    // A file read from the boxes with no client held while they answer:
+    // where its chunks are is taken from the client, then the boxes alone
+    // (shared::RefReader). One not yet on the boxes, or a box that fails,
+    // is read the client's way.
+    fn detached(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let at = self.0.with_client(|c| Ok(c.keyed_file(name).ok().map(|f| (f, c.stores()))))?;
+        if let Some((f, stores)) = at {
+            if let Ok(b) = commonty_storage::shared::RefReader::new(f.signers.owner, stores).range_keyed(&f, offset, len) { return Ok(b); }
+        }
+        use std::io::{Read, Seek, SeekFrom};
+        self.0.with_client(|c| {
+            let mut r = c.reader(name).map_err(|e| e.to_string())?;
+            r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            r.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
+            Ok(out)
+        })
+    }
+}
+
 impl Blobs for Store<'_> {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.with_client(|c| c.get(name).map_err(|e| e.to_string())) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.detached(name, 0, u64::MAX) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string())) }
     fn delete(&self, name: &str) -> Result<(), String> { self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string())) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
@@ -139,20 +180,115 @@ impl Blobs for Store<'_> {
         self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
 
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-        use std::io::{Read, Seek, SeekFrom};
-        self.0.with_client(|c| {
-            let mut r = c.reader(name).map_err(|e| e.to_string())?;
-            r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-            let mut out = Vec::new();
-            r.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
-            Ok(out)
-        })
-    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.detached(name, offset, len) }
     fn age(&self) -> Option<i64> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| crate::device::now().saturating_sub(synced) as i64)
     }
+}
+
+/// An import's writes: its files (originals, screen pictures) sealed from
+/// their source straight to the boxes together, a bundle at a time, never
+/// into this device's cache (storage's direct.rs); the rest as `Store`.
+/// With no boxes in the account yet, files are saved as any other is.
+pub(crate) struct Sending<'a> {
+    d: &'a Device,
+    session: Mutex<Option<commonty_storage::client::Direct>>,
+    // a send to the boxes failed: the import goes on later by itself
+    pub(crate) boxes_failed: std::sync::atomic::AtomicBool,
+}
+
+impl<'a> Sending<'a> {
+    pub(crate) fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), boxes_failed: Default::default() } }
+
+    // one bundle up through the upload steps, the client held only between them
+    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
+        let p = up.prepare().map_err(|e| e.to_string())?;
+        if !self.d.with_client_mut(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+        p.send().map_err(|e| e.to_string())?;
+        for w in self.d.with_client_mut(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+        Ok(())
+    }
+
+    fn abort(&self) {
+        if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+        }
+    }
+
+    fn failed(&self, e: String) -> String {
+        self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.abort();
+        e
+    }
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) { self.abort(); }
+}
+
+impl Blobs for Sending<'_> {
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { Store(self.d).get(name) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { Store(self.d).put(name, bytes) }
+    fn delete(&self, name: &str) -> Result<(), String> { Store(self.d).delete(name) }
+    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Store(self.d).list(prefix) }
+    fn age(&self) -> Option<i64> { Store(self.d).age() }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { Store(self.d).get_range(name, offset, len) }
+    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> { Store(self.d).put_reader(name, r) }
+
+    fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
+        if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
+        let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
+        let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| e.to_string()))?;
+        let mut buf = vec![0u8; 4 << 20];
+        let out = (|| loop {
+            // a killed program, or a lock, stops it here
+            self.d.photos_unlocked()?;
+            let mut n = 0;
+            while n < buf.len() {
+                let k = r.read(&mut buf[n..]).map_err(|e| format!("{name}: {e}"))?;
+                if k == 0 { break; }
+                n += k;
+            }
+            if n == 0 { return Ok(()); }
+            let up = self.d.with_client_mut(|c| c.direct_add(d, &buf[..n]).map_err(|e| e.to_string()))?;
+            if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
+        })();
+        drop(g);
+        if out.is_err() { self.abort(); }
+        out
+    }
+
+    fn sources_done(&self) -> Result<(), String> {
+        let Some(mut d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(()) };
+        let last = self.d.with_client_mut(|c| Ok(c.direct_last(&mut d)))?;
+        if let Some(up) = last {
+            if let Err(e) = self.send(up) {
+                self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+                return Err(e);
+            }
+        }
+        self.d.with_client_mut(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+    }
+}
+
+// One import's writes at a time (an import, a program's, a backup's): what
+// they place and store is never raced by another's. The library itself is
+// held only to read where a file goes and to commit
+static WRITERS: Mutex<()> = Mutex::new(());
+
+/// What `photos_bring` did: each file's result with its original's hash,
+/// and whether a send to the boxes failed.
+pub(crate) type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool);
+
+/// A file to bring into Photos: held whole, or too large to (read from its
+/// path in parts).
+pub(crate) enum Bring {
+    Whole(Upload),
+    Big(PathBuf, Upload),
 }
 
 fn photos(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { opened(device).map(|o| o.lib) }
@@ -185,7 +321,15 @@ fn opened(device: &Device) -> Result<Opened, String> {
         }
     };
     let (key, fp_key) = (*key, *fp_key);
-    let p = Arc::new(RwLock::new(Photos::open(&dir.join("cache"), key, fp_key)?));
+    // shared albums' pictures were kept whole here before they moved into
+    // the recent cache: let go
+    if let Ok(d) = std::fs::read_dir(dir.join("cache")) {
+        for e in d.filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if ["local_shared_t_", "local_shared_s_", "local_shared_m_"].iter().any(|p| n.starts_with(p)) { let _ = std::fs::remove_file(e.path()); }
+        }
+    }
+    let p = Arc::new(RwLock::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device))?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);
     let fitted = Fitted::new(MOST_FITTED, Box::new(move |id, size| {
@@ -252,20 +396,55 @@ impl Device {
         }
     }
 
-    /// Uploads made by an import, added to the library.
-    pub(crate) fn photos_add_uploads(&self, ups: Vec<Upload>) -> Result<Vec<commonty_photos_store::Added>, String> {
+    /// Files brought into Photos one at a time (photos.md, Import): each
+    /// one's work done and its bytes sent with nothing of the library held
+    /// (`make`, `store`), only read to place it; then committed together.
+    /// Each result with the original's hash; and whether a send to the
+    /// boxes failed (the files then wait to go on by themselves).
+    pub(crate) fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String> {
         self.photos_unlocked()?;
         let p = photos(self)?;
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
-        lib.add(&Store(self), ups, crate::device::now() as i64)
-    }
-
-    /// A file too large to hold whole, streamed in (`Photos::add_big`).
-    pub(crate) fn photos_add_big(&self, open: &dyn Fn() -> std::io::Result<Box<dyn std::io::Read>>, up: Upload) -> Result<commonty_photos_store::Added, String> {
-        self.photos_unlocked()?;
-        let p = photos(self)?;
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
-        lib.add_big(&Store(self), open, up, crate::device::now() as i64)
+        let fp_key = p.read().unwrap_or_else(|e| e.into_inner()).fp_key();
+        let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
+        let b = Sending::new(self);
+        let now = crate::device::now() as i64;
+        let mut out: Vec<(Added, Option<[u8; 32]>)> = Vec::new();
+        let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
+        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+            let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
+            let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
+            out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
+            Ok(())
+        };
+        for f in files {
+            // a killed program, or a lock, stops between files
+            if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
+            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+                let hash = made.hash();
+                if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
+                let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
+                self.photos_unlocked()?;
+                match store::store(&b, made, placed) {
+                    Ok(r) => ready.push((r, hash)),
+                    Err(e) => { finish(ready, out)?; out.push((Added::Failed(e), Some(hash))); }
+                }
+                Ok(())
+            };
+            match f {
+                Bring::Whole(up) => step(store::import_pool().install(|| store::make(&fp_key, up)), &mut ready, &mut out)?,
+                Bring::Big(path, up) => {
+                    let name = up.name.clone();
+                    let open = move || -> std::io::Result<Box<dyn store::ReadSeek>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&path)?))) };
+                    let opener: Opener = &open;
+                    match store::make_big(&fp_key, opener, up) {
+                        Ok(made) => step(made, &mut ready, &mut out)?,
+                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None)); }
+                    }
+                }
+            }
+        }
+        finish(&mut ready, &mut out)?;
+        Ok((out, b.boxes_failed.load(std::sync::atomic::Ordering::SeqCst)))
     }
 
     /// Entries put in the album of this name, made if there is none.
@@ -293,11 +472,9 @@ impl Device {
     /// Files the person picked, added to the library.
     pub(crate) fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
-        let p = photos(self)?;
-        let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
-        let ups = files.into_iter().map(|(name, bytes, modified)| Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() }).collect();
-        let added = lib.add(&Store(self), ups, crate::device::now() as i64)?;
-        Ok(json!(added.iter().map(|a| match a {
+        let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
+        let (added, _) = self.photos_bring(ups)?;
+        Ok(json!(added.iter().map(|(a, _)| match a {
             commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
             commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
         }).collect::<Vec<_>>()))
@@ -463,9 +640,8 @@ fn checked(lib: &Photos, action: &Value, shown: bool) -> Result<Vec<[u8; 32]>, S
 
 /// Part of a video for the `photo:` scheme: "/<token>/m/<id>" (or a shared
 /// album's, "/<token>/a/<album>/m/<id>"), from
-/// `start`, at most `len`: the bytes, where they start, the file's length,
-/// and whether the window may keep them.
-pub(crate) struct Played { pub bytes: Vec<u8>, pub start: u64, pub total: u64, pub keep: bool }
+/// `start`, at most `len`: the bytes, where they start, the file's length.
+pub(crate) struct Played { pub bytes: Vec<u8>, pub start: u64, pub total: u64 }
 
 impl Device {
     /// The opening seconds of the videos among these photos, kept on this
@@ -497,7 +673,7 @@ impl Device {
         let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
         let (bytes, total) = lib.video_range(&Store(self), &i, shown, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
-        Ok(Played { bytes, start, total, keep: lib.cacheable(&i) })
+        Ok(Played { bytes, start, total })
     }
 }
 

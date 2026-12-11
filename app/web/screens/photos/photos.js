@@ -1034,7 +1034,7 @@ export const photoImport = {
       runBox.hidden = !st.running && !st.total && !st.stage;
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
-      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}` : "";
+      status.textContent = st.running ? `${st.stage}: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : st.stage ? `${st.stage}${st.total ? `: ${st.done.toLocaleString()} of ${st.total.toLocaleString()}` : ""}${st.failed ? `, ${st.failed} not imported` : ""}${st.waiting ? `, ${st.waiting.toLocaleString()} to go on by itself` : ""}` : "";
       failures.replaceChildren(...st.failures.map((f) => el("li", { text: f })));
       clearTimeout(polling);
       if (st.running || st.stage === "Reading files") polling = setTimeout(refresh, 500);

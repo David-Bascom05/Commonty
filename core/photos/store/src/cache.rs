@@ -1,10 +1,14 @@
-//! This device's own copy: every file sealed with a key only this device
+//! This device's own files: every one sealed with a key only this device
 //! holds (the app seals that key to the device), written whole and renamed,
-//! so a crash never leaves half a file. Plus the memory cache of what is
-//! near the screen.
+//! so a crash never leaves half a file. The library's small records are
+//! kept (`Disk`); pictures viewed lately are kept only within a cap the
+//! person sets (`Recent`, Settings, Keep recently viewed), the least
+//! recently used going first; and the memory cache of what is near the
+//! screen.
 use commonty_storage::crypto;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct Disk {
@@ -39,6 +43,130 @@ impl Disk {
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
     pub fn remove(&self, name: &str) { let _ = std::fs::remove_file(self.path(name)); }
+}
+
+// what the recent cache holds: each file's size on disk and when it was
+// last used (a count), the files by that count, and their bytes in all
+#[derive(Default)]
+struct Used {
+    files: HashMap<String, (u64, u64)>,
+    order: BTreeMap<u64, String>,
+    bytes: u64,
+    tick: u64,
+}
+
+/// Pictures viewed lately, sealed on this device's disk within `cap`
+/// bytes, least recently used out first; a cap of 0 keeps nothing. Which
+/// were used last outlives a restart in each file's modified time.
+pub struct Recent {
+    disk: Disk,
+    cap: AtomicU64,
+    used: Mutex<Used>,
+}
+
+/// The names Photos' recent cache owns in its folder: packs, screen
+/// pictures and halves, videos' opening seconds, shared albums' pictures.
+pub const PHOTOS: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "photos/vh/", "photos/sa/"];
+
+impl Recent {
+    /// The cache in `dir`, what is there counted, and cut to `cap` at once.
+    /// It owns the files whose names start with one of `owns`; the rest of
+    /// the folder (a library's own records, `Disk`) is never its to drop.
+    pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String> {
+        let owns: Vec<String> = owns.iter().map(|o| file_name(o)).collect();
+        let recent_file = |file: &str| owns.iter().any(|p| file.starts_with(p.as_str())) && !file.contains(".part-");
+        let disk = Disk::new(dir, key)?;
+        let mut found: Vec<(std::time::SystemTime, String, u64)> = std::fs::read_dir(dir).map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let m = e.metadata().ok()?;
+                (m.is_file() && recent_file(&name)).then(|| (m.modified().unwrap_or(std::time::UNIX_EPOCH), name, m.len()))
+            })
+            .collect();
+        found.sort();
+        let mut used = Used::default();
+        for (_, name, len) in found {
+            used.tick += 1;
+            used.bytes += len;
+            used.order.insert(used.tick, name.clone());
+            used.files.insert(name, (len, used.tick));
+        }
+        let r = Recent { disk, cap: AtomicU64::new(cap), used: Mutex::new(used) };
+        r.trim();
+        Ok(r)
+    }
+
+    pub fn cap(&self) -> u64 { self.cap.load(Ordering::Relaxed) }
+
+    /// A new cap: what is past it goes now.
+    pub fn set_cap(&self, cap: u64) {
+        self.cap.store(cap, Ordering::Relaxed);
+        self.trim();
+    }
+
+    /// Bytes held on disk now.
+    pub fn bytes(&self) -> u64 { self.used.lock().unwrap_or_else(|e| e.into_inner()).bytes }
+
+    fn trim(&self) {
+        let cap = self.cap();
+        let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        while u.bytes > cap {
+            let Some((_, file)) = u.order.pop_first() else { break };
+            if let Some((len, _)) = u.files.remove(&file) { u.bytes -= len; }
+            let _ = std::fs::remove_file(self.disk.dir.join(&file));
+        }
+    }
+
+    // this file was used now: last out
+    fn touch(&self, file: &str) {
+        let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((len, at)) = u.files.get(file).copied() else { return };
+        u.tick += 1;
+        let tick = u.tick;
+        u.order.remove(&at);
+        u.order.insert(tick, file.to_string());
+        u.files.insert(file.to_string(), (len, tick));
+        drop(u);
+        if let Ok(f) = std::fs::File::options().write(true).open(self.disk.dir.join(file)) { let _ = f.set_modified(std::time::SystemTime::now()); }
+    }
+
+    pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        let file = file_name(name);
+        if !self.used.lock().unwrap_or_else(|e| e.into_inner()).files.contains_key(&file) { return None; }
+        let got = self.disk.get(name);
+        if got.is_some() { self.touch(&file); } else { self.forget(name); }
+        got
+    }
+
+    pub fn has(&self, name: &str) -> bool { self.used.lock().unwrap_or_else(|e| e.into_inner()).files.contains_key(&file_name(name)) }
+
+    /// Kept, unless the cap is 0 or the picture alone is past it.
+    pub fn put(&self, name: &str, bytes: &[u8]) {
+        let cap = self.cap();
+        if cap == 0 || bytes.len() as u64 > cap { return; }
+        if self.disk.put(name, bytes).is_err() { return; }
+        let file = file_name(name);
+        let len = std::fs::metadata(self.disk.dir.join(&file)).map_or(bytes.len() as u64, |m| m.len());
+        {
+            let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((old, at)) = u.files.remove(&file) { u.bytes -= old; u.order.remove(&at); }
+            u.tick += 1;
+            let tick = u.tick;
+            u.bytes += len;
+            u.order.insert(tick, file.clone());
+            u.files.insert(file, (len, tick));
+        }
+        self.trim();
+    }
+
+    pub fn forget(&self, name: &str) {
+        let file = file_name(name);
+        let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((len, at)) = u.files.remove(&file) { u.bytes -= len; u.order.remove(&at); }
+        drop(u);
+        let _ = std::fs::remove_file(self.disk.dir.join(file));
+    }
 }
 
 // what memory holds, the order it was used in, and its bytes in all
@@ -106,6 +234,36 @@ mod tests {
         for t in threads { t.join().unwrap().unwrap(); }
         assert_eq!(d.get("photos/s/x").unwrap(), body);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no part left behind");
+    }
+
+    // The recent cache keeps the most recently used within its cap, across
+    // a restart; a cap of 0 keeps nothing; the library's own records are
+    // never its to drop
+    #[test]
+    fn recent_keeps_what_was_used_last_within_its_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Disk::new(dir.path(), [7; 32]).unwrap();
+        state.put("photos/state", &[1; 5000]).unwrap();
+        let cap = (7 << 20) / 2;
+        let r = Recent::new(dir.path(), [7; 32], cap, PHOTOS).unwrap();
+        let pic = vec![9u8; 1 << 20];
+        r.put("photos/s/a", &pic);
+        r.put("photos/s/b", &pic);
+        assert!(r.get("photos/s/a").is_some());
+        r.put("photos/p/g/202510-0", &pic);
+        r.put("photos/h/c", &pic);
+        assert!(r.get("photos/s/b").is_none(), "the least recently used went");
+        assert!(r.has("photos/s/a") && r.has("photos/h/c"));
+        assert!(r.bytes() <= cap);
+        drop(r);
+        let r = Recent::new(dir.path(), [7; 32], cap, PHOTOS).unwrap();
+        assert!(r.get("photos/s/a").is_some(), "kept across a restart");
+        r.set_cap(0);
+        assert_eq!(r.bytes(), 0);
+        r.put("photos/s/d", &pic);
+        assert!(!r.has("photos/s/d"), "a cap of 0 keeps nothing");
+        assert_eq!(state.get("photos/state").unwrap().len(), 5000, "the library's records stay");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

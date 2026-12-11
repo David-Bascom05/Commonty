@@ -1,6 +1,9 @@
 #[path = "upload.rs"]
 mod upload;
 pub use upload::{Prepared, Upload};
+#[path = "direct.rs"]
+mod direct;
+pub use direct::{Cached, Direct};
 use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
@@ -2068,6 +2071,12 @@ impl Client {
 
     pub fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> {
         self.stores.get(&place)
+    }
+
+    /// Every place's store: what a read with no client held asks
+    /// (shared::RefReader over `keyed_file`).
+    pub fn stores(&self) -> HashMap<u64, Arc<dyn PieceStore>> {
+        self.stores.clone()
     }
 
     // What the Worker says of where boxes are, and the owner's names for

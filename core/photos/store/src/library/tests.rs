@@ -39,6 +39,9 @@ fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(two.month(View::Timeline, months[0].month, false).len(), one.month(View::Timeline, months[0].month, false).len());
+    // what two looked at, it keeps (within its cap): read again from its
+    // disk with storage gone, after a restart
+    two.image(&b, Size::Grid, &id, false).unwrap();
     let three = device(d2.path());
     assert!(three.image(&Mem::default(), Size::Grid, &id, false).is_ok(), "the grid comes from this device's disk");
 }
@@ -291,7 +294,7 @@ fn a_file_too_large_to_hold_is_read_in_parts_and_kept_whole() {
     let bytes = jpeg(5);
     let path = d.path().join("huge.jpg");
     std::fs::write(&path, &bytes).unwrap();
-    let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::fs::File::open(&path)?)) };
+    let open = || -> std::io::Result<Box<dyn crate::library::ReadSeek>> { Ok(Box::new(std::fs::File::open(&path)?)) };
     let given = Given { taken: Some(T - 9), caption: Some("big".into()), ..Given::default() };
     let added = p.add_big(&b, &open, Upload { given, ..up("huge.jpg", Vec::new(), T) }, T).unwrap();
     let Added::Entry { id, shared } = added else { panic!("{added:?}") };
@@ -306,7 +309,7 @@ fn a_file_too_large_to_hold_is_read_in_parts_and_kept_whole() {
     let again = ids(&again)[0];
     assert_eq!(p.original(&b, &again, false).unwrap(), bytes);
     // a file that cannot be read adds nothing
-    let gone = || -> std::io::Result<Box<dyn std::io::Read>> { Err(std::io::Error::other("unplugged")) };
+    let gone = || -> std::io::Result<Box<dyn crate::library::ReadSeek>> { Err(std::io::Error::other("unplugged")) };
     assert!(p.add_big(&b, &gone, up("gone.mp4", Vec::new(), T), T).is_err());
     assert_eq!(p.summary(View::Timeline, false).iter().map(|m| m.count).sum::<u32>(), 2);
 }
@@ -349,7 +352,8 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     let played = read_all(&one, &b);
     assert!(mp4::streamable(&played) && played.len() == original.len());
     assert_eq!(&played[..], &kept::Codec::shrink(&mp4::Faststart, &original).unwrap()[8..]);
-    // its opening seconds are on this device: they play with storage gone
+    // its opening seconds, once played, are on this device: they play
+    // again with storage gone
     let head = head_len(item.bytes, u64::from(item.duration_ms));
     assert!((12 << 20..14 << 20).contains(&head), "about four of ten seconds: {head}");
     let (first, _) = one.video_range(&Mem::default(), &id, false, 0, 1 << 20).unwrap();
@@ -388,4 +392,90 @@ fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_o
     one.change(&b, &a[4], T + 12, |l| l.trash(&a[4], T + 12)).unwrap();
     // a place out of range or not a number is left off; hidden and trashed never show
     assert_eq!(one.places().iter().map(|p| (p.0, p.1, p.2)).collect::<Vec<_>>(), vec![(a[0], 51.5, -0.12)]);
+}
+
+// files in a device's folder: what it keeps on its disk
+fn on_disk(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+// A device keeps no copy of the library (photos.md, Browsing): an import
+// leaves only its records and the packs it wrote within the recent cap; a
+// refresh reads packs' tables, not their pictures; what is looked at is
+// fetched then, and kept only within the cap (none with a cap of 0)
+#[test]
+fn a_device_keeps_records_and_recently_viewed_pictures_only() {
+    #[derive(Default)]
+    struct Counted(Mem, Mutex<Vec<String>>);
+    impl Blobs for Counted {
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.1.lock().unwrap().push(name.to_string()); self.0.get(name) }
+        fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.put(name, bytes) }
+        fn delete(&self, name: &str) -> Result<(), String> { self.0.delete(name) }
+        fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { self.0.list(prefix) }
+        fn age(&self) -> Option<i64> { self.0.age() }
+        fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.0.get_range(name, offset, len) }
+    }
+    let b = Counted::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = Photos::open_with(d1.path(), [3; 32], [9; 32], 0).unwrap();
+    let a = ids(&one.add(&b, (0..6).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
+    assert_eq!(on_disk(d1.path()), vec!["photos_state".to_string()], "nothing but the library's record");
+    // another device, a picture cap of 0: the grid's tiles and a screen
+    // picture come from storage when looked at, and are not kept
+    let mut two = Photos::open_with(d2.path(), [3; 32], [9; 32], 0).unwrap();
+    two.refresh(&b).unwrap();
+    assert!(b.1.lock().unwrap().iter().all(|n| !n.starts_with("photos/p/")), "a refresh reads no pack whole");
+    assert!(!two.held(Size::Grid, &a[0]));
+    assert!(!two.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
+    assert!(two.held(Size::Grid, &a[0]), "held in memory near the screen");
+    assert!(!two.image(&b, Size::Screen, &a[1], false).unwrap().is_empty());
+    assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
+    // with room: kept, within the cap, and gone when the cap goes to 0
+    let three = Photos::open_with(d2.path(), [3; 32], [9; 32], 10 << 20).unwrap();
+    three.image(&b, Size::Screen, &a[1], false).unwrap();
+    three.image(&b, Size::Grid2x, &a[2], false).unwrap();
+    assert!(three.recent_bytes() > 0 && three.recent_bytes() <= 10 << 20);
+    let n = b.1.lock().unwrap().len();
+    three.image(&b, Size::Screen, &a[1], false).unwrap();
+    assert_eq!(b.1.lock().unwrap().len(), n, "read from the recent cache");
+    three.set_recent(0);
+    assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
+}
+
+// A video too large to hold is kept streamable from its file read in
+// parts, as one held whole is, and plays; a file that changes between its
+// two reads is refused, with nothing stored
+#[test]
+fn a_big_video_is_kept_streamable_and_a_changing_one_is_refused() {
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let v = video(2 << 20);
+    let path = d.path().join("clip.mp4");
+    std::fs::write(&path, &v).unwrap();
+    let open = || -> std::io::Result<Box<dyn crate::library::ReadSeek>> { Ok(Box::new(std::fs::File::open(&path)?)) };
+    let Added::Entry { id, .. } = p.add_big(&b, &open, up("clip.mp4", Vec::new(), T), T).unwrap() else { panic!() };
+    let item = p.library().get(&id).unwrap().clone();
+    assert_eq!((item.media, item.duration_ms, item.bytes), (1, 10_000, v.len() as u64));
+    assert_eq!(b.get(&original(&item.content)).unwrap(), kept::keep_streamable(&v, &mp4::Faststart), "as a whole one is kept");
+    assert_eq!(p.original(&b, &id, false).unwrap(), v);
+    let (first, total) = p.video_range(&b, &id, false, 0, 1 << 20).unwrap();
+    assert_eq!((total, &first[..]), (v.len() as u64, &kept::Codec::shrink(&mp4::Faststart, &v).unwrap()[8..(1 << 20) + 8]));
+    // the second read finds other bytes
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    let other = video(2 << 20).into_iter().map(|x| x ^ 1).collect::<Vec<u8>>();
+    let path2 = d.path().join("moving.mp4");
+    let changing = || -> std::io::Result<Box<dyn crate::library::ReadSeek>> {
+        let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 5 { std::fs::write(&path2, &other)?; }
+        Ok(Box::new(std::fs::File::open(&path2)?))
+    };
+    let mut w = v.clone();
+    w[100] ^= 0xff;
+    std::fs::write(&path2, &w).unwrap();
+    let before = b.list("photos/o/").unwrap().len();
+    assert!(matches!(p.add_big(&b, &changing, up("moving.mp4", Vec::new(), T), T).unwrap(), Added::Failed(_)));
+    assert_eq!(b.list("photos/o/").unwrap().len(), before, "nothing half stored");
 }

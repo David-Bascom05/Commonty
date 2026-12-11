@@ -112,7 +112,8 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
-    if name == "cacheMb" { crate::map::recap(&device); }
+    // one budget for Photos' and Movies' recent pictures and the map's tiles
+    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); }
     Ok(settings)
 }
 

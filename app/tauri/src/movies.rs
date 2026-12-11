@@ -273,6 +273,23 @@ impl Device {
     }
 }
 
+// Movies' share of "Keep recently viewed" (one budget with Photos and the map)
+fn recent_cap(device: &Device) -> u64 {
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::map::held(device))
+}
+
+/// What Movies' recent caches hold now, every library open here.
+pub(crate) fn recent_held(device: &Device) -> u64 {
+    let libs: Vec<_> = open().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == device.dir).map(|(_, o)| o.lib.clone()).collect();
+    libs.iter().map(|l| l.read().unwrap_or_else(|e| e.into_inner()).recent_bytes()).sum()
+}
+
+/// "Keep recently viewed" changed: every open library's cache follows.
+pub(crate) fn recap(device: &Device) {
+    let libs: Vec<_> = open().lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(k, _)| k.0 == device.dir).map(|(_, o)| o.lib.clone()).collect();
+    for l in libs { l.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
+}
+
 fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let k = (device.dir.clone(), space.to_string());
     if let Some(o) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&k) { return Ok(o.clone()); }
@@ -297,7 +314,7 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     })?;
     // the person's own library where it always was; each organisation's beside it
     let cache = if space == ME { dir.join("cache") } else { dir.join("s").join(space) };
-    let lib = Arc::new(RwLock::new(Movies::open(&cache, key, fp_key, space)?));
+    let lib = Arc::new(RwLock::new(Movies::open_with(&cache, key, fp_key, space, recent_cap(device))?));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(k, o.clone());
@@ -555,7 +572,7 @@ impl Device {
         let v = parts.next().unwrap_or_default();
         let (bytes, total) = o.lib.read().unwrap_or_else(|e| e.into_inner()).video_range(self.movies_reader(&o.space).as_ref(), v, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
-        Ok(crate::photos::Played { bytes, start, total, keep: true })
+        Ok(crate::photos::Played { bytes, start, total })
     }
 
     /// A video's length in bytes and container, and a range of it, for converting here.

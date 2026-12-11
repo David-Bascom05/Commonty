@@ -130,7 +130,22 @@ Version one imports:
   from anywhere else (`core/photos/import`).
 - What to import is picked in the system's dialog; a file the source has
   no record of still comes, with its own date. Files too large to hold in
-  memory stream into storage as they came.
+  memory (48 MB and up) stream into storage, a video with its index moved
+  first as a whole one is (`mp4::streamed`).
+- No copy on the device (David, 2026-12-10): a file already on this disk
+  never gets a second, encrypted one. Its original and screen pictures are
+  sealed straight from the source file into a bundle held in memory, and
+  each full bundle goes to the boxes at once (storage's `direct.rs`); a few
+  files share one bundle. The import holds one file at a time, does its work
+  (renditions, the lossless form) with nothing of the library held, reads
+  the library only to place it and holds it only to commit a few files
+  together. A program that is stopped, or a lock, stops it between steps.
+- An import that did not finish goes on by itself: what it has not brought
+  in is listed beside the library, sealed (each file's path, size, modified
+  time and, once read, hash). When the boxes were away, or the app stopped,
+  it reads each source again a few minutes later and refuses one that
+  changed (the import screen lists it); nothing is stored half. An account
+  with no boxes yet keeps files in the device's cache, as every save does.
 
 ## Browsing
 
@@ -139,14 +154,23 @@ lag when scrolling or opening anything, and no tricks: no placeholder tiles,
 no blurry picture swapped for a sharp one. Every frame shows the real image
 at the size it is shown. It is met by making loading and drawing fast:
 
+- A device keeps no copy of the library (David, 2026-12-10). It keeps the
+  library's small records (the timeline's index, entries, albums) and, in
+  one recent cache, the pictures viewed lately: least recently used out
+  first, 200 MB by default, set in Settings, This device, Keep recently
+  viewed (Nothing keeps none). The map's tiles and Movies' pictures share
+  that budget. Everything else is fetched from the boxes when it is looked
+  at, read with no client held while the boxes answer.
 - The timeline's index loads first, from the device's disk: the first screen
   is instant, offline too.
 - Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi
   screens, made at upload and packed per month into a few encrypted pack
   files, never one object a picture. Packs are per space: each space's
   month's pack is sealed under its own random key, wrapped by the space's
-  epoch key (storage.md, Key hierarchy). Every device keeps the whole library's
-  grid thumbnails (they are small). They are decoded off the main thread
+  epoch key (storage.md, Key hierarchy). A device reads which photos each
+  pack holds from its table alone, and a pack's pictures when the screen
+  shows its month: the visible screen first, read ahead at most a screen.
+  One read per pack, however many tiles ask at once. They are decoded off the main thread
   with SIMD or hardware decoders and kept decoded in memory around the
   viewport, with a prefetch window that grows with scroll speed. A tile not
   decoded by the time it is on screen is a bug to fix, never something to
@@ -154,19 +178,22 @@ at the size it is shown. It is met by making loading and drawing fast:
 - Open: a screen-resolution rendition (2560 pixels on the long side, good
   quality, and the same at 1280 for viewers that fit within it, a quarter
   of the decoding) made at upload and stored beside the original. It is what opening
-  a photo shows, not a preview. Computers keep all of them (tens of GB per
-  100,000 photos); phones keep recent ones, favourites, albums and those
-  near the scroll position, fetched ahead. The original is fetched only to
+  a photo shows, not a preview. A device fetches the ones on screen and
+  near it ahead, and keeps those viewed lately in the recent cache (a hidden
+  photo's never). The original is fetched only to
   zoom past screen resolution or to export. The device fits it to the
   viewer's size (a small, high-quality JPEG) ahead of time on its own
   threads for the photos on screen and near it, kept in memory within a
   budget, and the window decodes those on screen within its own budget, so
   a tap or click only draws (`app/tauri/src/photos_fit.rs`).
 - Videos are kept streamable (the file's index first, `mp4.rs`, rebuilt to
-  the original byte for byte), with their first seconds at full quality
-  kept on the device for recent and visible videos. Playback starts from
-  local data at full quality while the rest streams; seeks fetch ranges in
-  parallel.
+  the original byte for byte). Their first seconds at full quality are read
+  ahead for the videos on screen and kept in the recent cache. Playback
+  starts from them while the rest streams; seeks fetch ranges in parallel.
+- WebKit keeps nothing of ours: every `photo:` answer says no-store (the
+  app's own capped caches hold them). Before the window starts, WebKit's
+  disk cache is cut back past 100 MB, and the old system's website data
+  (CacheStorage, other origins' local storage) is let go (`webdata.rs`).
 - One way to play on every system (David, 2026-12-08): the page reads a
   video's bytes by ranges from the app's own `photo:` address, mp4box.js
   (vendored and pinned in `app/web/vendor/mp4box`) cuts them into
@@ -441,103 +468,47 @@ Built:
   the device, sealed, like a library video's; the album's first videos
   are held ready to play. A video that cannot play offers its original.
   Walk step SharedVideo: starts under 300 ms.
+- No copy on the device (What a device keeps): imports go from their
+  source straight to the boxes and go on by themselves after a restart;
+  pictures are fetched when looked at and kept within the recent cache's
+  cap; Stored bundles leave storage's cache. Walk steps with targets:
+  PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
+  same with nothing kept, each month's tiles read from the boxes),
+  PhotosImportPaint (during an import), SettingsKeepNothing.
 - Not yet: links for people without Commonty.
 
 Not yet: everything from the library on.
 
-## Internal notes: PR 2 handoff (2026-12-11)
+## What a device keeps
 
-PR 1 shipped in #213 and #221. Uploads run as their own steps
-(`core/storage/store/src/upload.rs`, `Device::upload_loop`). Photos reads
-never wait on the client (`Device::unlocked_here`, keys kept from the
-unlock). The page never goes blank; months are read again when their count
-changes; the scroll bar is at the window edge; an import's progress shows
-in the head; a killed CLI is stopped at its next step (the agent's
-`Watcher`). Settings, Storage shows how many uploads wait and the last
-error (`upload.log` beside the device's files).
+The rule (David, 2026-12-10): a device keeps no copy of data beyond small
+catalogs and the capped recent cache, unless the person chooses to keep
+something offline (Movies' downloads). Per service, as built:
 
-PR 2, decided by David on 2026-12-10. Bring any architecture question to
-him first.
+```
+Photos      records (index, entries, albums, the import's list)   small
+            packs, screen pictures, video openings, shared        recent cache
+            albums' tiles, screens and openings
+            in memory: tiles 96 MB, screens 64 MB, openings 32 MB,
+            fitted pictures 64 MB, shared tiles 32 MB
+Movies      records                                               small
+            posters, backdrops, stills, video openings            recent cache
+            downloads                                             the person's choice
+            in memory: art 64 MB, openings 64 MB
+Map         tiles and glyphs                                      recent cache
+Storage     sealed bundles until they are Stored on the boxes     no other copy
+            and checked there piece by piece, then gone
+WebKit      disk cache                                            cut past 100 MB
+Files, Mail read through storage; nothing kept beside it          none
+Git         mirrors of the person's own repositories opened here  not capped yet
+```
 
-1. Import from source, no local copy.
-   - Today an import goes `lib.add` / `add_big`, then `Blobs::put` or
-     `put_reader`, then `Client::put`. That appends sealed chunks to
-     `commonty/cache/<bundle>` (David's 21 GB). A file already on this disk
-     must not get a second encrypted copy there.
-   - New storage path: chunks are cut and sealed straight from the source
-     reader into a bundle held in memory (at most `BUNDLE_TARGET`, 16 MB,
-     per bundle). Each full bundle goes out at once through the upload
-     steps (`Prepared::send`, then `finish_upload`), and its chunk
-     locations are recorded as Stored. No cache file.
-   - Keep a small sealed "pending" list beside the catalog: source path,
-     size, mtime, content hash. After a restart, or when the boxes were
-     away, the import resumes by reading the source again and checking the
-     hash. A source that changed is refused and reported, never stored
-     half.
-   - The local cache stays only for content with no other copy (new camera
-     photos, edits).
-   - The import also moves off the library lock. Renditions and the
-     Lepton form are made with no `Photos` lock (they are pure; only
-     `fp_key` is needed). Dedup and puts run under a writers-only mutex
-     with no client held. `RwLock` write is taken only for the in-memory
-     commit and `save`.
-   - Memory: one file in flight per import. `WHOLE` is 256 MB in
-     `photos_agent.rs` and `BIG` is 512 MB in the store: lower both, so
-     anything over a few tens of MB streams. Check RSS with the walk's
-     import (`walk_import`); David saw 3 GB.
-   - Check `commonty_agent::server::require_authorized()` between files and
-     between the steps of one file, so a killed CLI stops within a file.
-2. On-demand tiles and screens.
-   - Today every grid pack and every screen picture is kept on disk
-     (`photos/cache`, 948 MB for David), with in-memory budgets of tiles
-     512 MB, screens 256 MB, video heads 128 MB and fitted 192 MB
-     (`Photos::open`, `MOST_FITTED`).
-   - Change: fetch tiles and screens from the boxes on demand, batched a
-     screen at a time, with the visible screen first and prefetch at most
-     one screen ahead.
-   - Locally there is one LRU recent-view cache, 200 MB by default, under
-     Settings > Storage "Keep recently viewed". `Settings::cache_mb` and
-     its control already exist (default 200) but nothing reads them yet;
-     0 means keep nothing.
-   - Lower the memory budgets to match. First paint stays under 100 ms:
-     tiles in the cache first, then the rest of the visible screen.
-     `PhotosFirstPaint` and `PhotosImportPaint` hold it.
-   - Do the same wherever Photos or Movies keeps large data on the device
-     by default. Movies keeps downloads only when the person chooses to.
-   - Update this page's Browsing section. It still says every device keeps
-     the whole library's grid thumbnails, and computers keep all screen
-     pictures.
-3. Reclaim Stored bundles.
-   - `commonty/cache/<bundle>` is kept after a bundle is Stored. Only gc
-     deletes it (client.rs, the gc pass), so the cache never shrinks.
-   - After `finish_upload` records a stripe, and the pieces are checked on
-     the boxes, the cache file can go (reads then go through
-     `bundle_bytes` / `fetch_bundle`). Keep within the same recent-view
-     budget, or drop at once for import bundles.
-   - Run a one-time pass over existing Stored bundles for David's 21 GB.
-     Never delete a bundle that is not Stored.
-   - Add a storage test: after the pass, every file still reads from the
-     boxes alone.
-4. WebKit cache.
-   - `photo:` responses are sent `private, max-age=31536000, immutable`
-     (lib.rs, the `photo` scheme), so WebKit's disk cache holds them too:
-     WebKitCache 436 MB on David's laptop.
-   - Send `no-store` for anything our own capped cache already holds.
-   - Cap WebKit's disk cache at about 100 MB. That needs WebKitGTK's
-     website-data-manager settings, which means the `webkit2gtk` crate:
-     a new dependency, to ask David first.
-   - Separately, CacheStorage (566 MB) is the old system's: origins
-     photos.commonty.org and 127.0.0.1 (Ente's "thumbs", Jellyfin's
-     "embydata"), from September. Clear website data for every origin
-     that is not the app's own (no old-system support).
-5. Per-service storage audit.
-   - Rule: a device keeps no copy of data beyond small catalogs and the
-     capped recent-view cache, unless the person chooses offline (Movies
-     downloads).
-   - Go through Files, Mail, Git (repository copies), Movies, Photos
-     (packs, screens, video heads, fitted pictures, `local/`), shared
-     albums (`photos_albums.rs` cache) and the storage cache. For each,
-     list what it keeps, how big it grows, and its cap, then fix any
-     that has none.
-   - The walk's `PhotosImportGaps` (no gaps between months during an
-     import) and `PhotosEdge` (scroll bar at the window's edge) stay.
+The recent cache is one budget, "Keep recently viewed" (200 MB by default,
+0 allowed), shared by Photos, Movies and the map. Storage's cache keeps a
+bundle only until every piece of it is on a box that holds it now
+(`Cached::stored_safely`); the uploader lets it go then, and a one-time
+pass does the same for bundles stored before (David's 21 GB). A bundle not
+Stored is never let go.
+
+Git's mirrors are the one gap: whether a mirror can be let go safely
+(nothing in it not yet in storage) is David's question.

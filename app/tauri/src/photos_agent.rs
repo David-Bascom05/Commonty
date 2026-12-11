@@ -9,7 +9,8 @@ use commonty_agent::proto::{Grant, Request, Risk};
 use commonty_agent::server::Reply;
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;
-use commonty_photos_store::library::Upload;
+use commonty_photos_store::library::{Upload, BIG};
+use crate::photos::Bring;
 use commonty_photos_store::{Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -21,8 +22,6 @@ use std::sync::{Condvar, Mutex, OnceLock};
 type Key = [u8; 32];
 
 const ASK_EVERY: u64 = 1000;
-// a file read whole before it is added; larger ones stream in
-const WHOLE: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Asking {
@@ -256,24 +255,21 @@ impl Device {
                 let place = place.as_deref().and_then(|p| p.split_once(',')).and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
                 let given = Given { taken, place, caption, favourite: false };
                 let up = |bytes: Vec<u8>| Upload { name: name.clone(), bytes, from: Some("a program".into()), modified: now, given: given.clone() };
-                let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
                 if let Some(a) = &album {
-                    if !lib.albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
+                    if !p.read().unwrap_or_else(|e| e.into_inner()).albums_shown(false).iter().any(|(k, _, _)| k == a) { return Err("no such album".into()); }
                 }
-                let added = if size > WHOLE {
-                    let path = file.to_path_buf();
-                    let open = move || std::fs::File::open(&path).map(|f| Box::new(f) as Box<dyn Read>);
-                    lib.add_big(&b, &open, up(Vec::new()), now)?
-                } else {
-                    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
-                    lib.add(&b, vec![up(bytes)], now)?.into_iter().next().ok_or("nothing was added")?
-                };
-                let (id, shared) = match added {
+                // one file in memory at most: a large one is read in parts,
+                // and sent from its file straight to the boxes either way
+                let _ = size;
+                let len = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+                let one = if len >= BIG { Bring::Big(file.to_path_buf(), up(Vec::new())) } else { Bring::Whole(up(std::fs::read(file).map_err(|e| e.to_string())?)) };
+                let (mut added, _) = self.photos_bring(vec![one])?;
+                let (id, shared) = match added.pop().ok_or("nothing was added")?.0 {
                     Added::Entry { id, shared } => (id, shared),
                     Added::Failed(e) => return Err(e),
                 };
                 if let Some(a) = album {
-                    lib.album(&b, &a, |l| l.album_add(&a, &[id]))?;
+                    p.write().unwrap_or_else(|e| e.into_inner()).album(&b, &a, |l| l.album_add(&a, &[id]))?;
                 }
                 Ok(Reply::Json(json!({ "id": hex::encode(id), "already": shared })))
             }

@@ -11,7 +11,7 @@
 //! is at most LAG old; GRACE is more than twice LAG, so anything another
 //! device wrote that refers to an original is seen before it is freed
 //! (proofs/model/Photos/Devices.lean).
-use crate::cache::{Disk, Memory};
+use crate::cache::{Disk, Memory, Recent};
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
@@ -19,9 +19,9 @@ use commonty_photos_core::pack::{self, Size};
 use commonty_photos_core::{exif, fingerprint, mp4};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// How stale a device's view of storage may be when it writes.
 pub const LAG: i64 = 86_400;
@@ -57,7 +57,20 @@ pub trait Blobs: Sync {
         let end = usize::try_from(offset.saturating_add(len)).unwrap_or(usize::MAX).min(all.len());
         Ok(all[start..end].to_vec())
     }
+
+    /// A file whose bytes this device has elsewhere (an import's original,
+    /// the pictures made from it): sent straight to the boxes where the
+    /// app can, never kept in its cache (photos.md, Import). It may be named
+    /// only once `sources_done` says every such file is stored.
+    fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String> { self.put_reader(name, r) }
+    /// Every `put_source` so far is stored.
+    fn sources_done(&self) -> Result<(), String> { Ok(()) }
 }
+
+/// A source too large to hold whole, opened again for each read of it.
+pub trait ReadSeek: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T {}
+pub type Opener<'a> = &'a (dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Sync);
 
 pub struct Upload {
     pub name: String,
@@ -87,6 +100,10 @@ pub enum Added {
 struct Packs {
     names: BTreeMap<String, Vec<String>>,
     at: BTreeMap<String, String>,
+    // each pack's stamp when its table was read: a pack is read again only
+    // when it changed
+    #[serde(default)]
+    stamps: BTreeMap<String, String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -110,6 +127,11 @@ struct Settings { trash_days: u32 }
 
 pub struct Photos {
     disk: Disk,
+    // pictures viewed lately, within the person's cap (cache.rs, Recent)
+    recent: Recent,
+    // one read from storage at a time for each picture or pack: a screen of
+    // tiles asking at once fetches their pack once
+    fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     tiles: Memory,
     screens: Memory,
     // videos' opening seconds near the screen
@@ -137,8 +159,17 @@ fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
 pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::encode(id)) }
 
-/// Files this large and up are read in parts, never held whole (`add_big`).
-pub const BIG: u64 = 512 << 20;
+/// Files this large and up are read in parts, never held whole (`add_big`):
+/// an import holds one file at a time, and never one this large.
+pub const BIG: u64 = 48 << 20;
+/// What the recent cache keeps by default (Settings, Keep recently viewed).
+pub const RECENT: u64 = 200 << 20;
+// what memory keeps near the screen
+const MOST_TILES: usize = 96 << 20;
+const MOST_SCREENS: usize = 64 << 20;
+const MOST_HEADS: usize = 32 << 20;
+// what is read of a pack to know its pictures: its table, in most packs all of it
+const PACK_HEAD: u64 = 64 << 10;
 // what of a big file is looked at to tell what it is
 const BIG_HEAD: u64 = 64 << 10;
 
@@ -161,7 +192,7 @@ fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
 /// on: a quarter of the machine, so an import never takes it from the
 /// window.
-fn import_pool() -> &'static rayon::ThreadPool {
+pub fn import_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).max(1);
@@ -171,11 +202,231 @@ fn import_pool() -> &'static rayon::ThreadPool {
 }
 pub(crate) const CODECS: [&dyn kept::Codec; 2] = [&commonty_photos_codecs::lepton::Lepton, &mp4::Faststart];
 
+/// An upload's work, done with no library held (`make`, `make_big`): its
+/// fingerprint, kept form, renditions and details. A big file's bytes are
+/// read again from its source when stored.
+pub struct Made<'a> {
+    up: Upload,
+    // the original, while dedup may compare it (`place`); none for a big file
+    original: Option<Vec<u8>>,
+    len: u64,
+    fp: [u8; 32],
+    kind: Kind,
+    body: Body<'a>,
+    renditions: Option<commonty_photos_render::Renditions>,
+    details: exif::Details,
+    duration_ms: u32,
+}
+
+enum Body<'a> {
+    Kept(Vec<u8>),
+    // the kept form's header (and a streamed video's 8 bytes), then the
+    // source read again in the plan's order; the hash of the source's bytes
+    // as they go, the moved index left out
+    Streamed { open: Opener<'a>, head: Vec<u8>, plan: Option<mp4::Streamed>, rest: [u8; 32] },
+}
+
+impl Made<'_> {
+    /// The file's name, as the import gave it.
+    pub fn name(&self) -> &str { &self.up.name }
+    /// The original's hash, as its kept form records it: what an import
+    /// checks its source against when it goes on later.
+    pub fn hash(&self) -> [u8; 32] {
+        let head = match &self.body { Body::Kept(k) => &k[..], Body::Streamed { head, .. } => &head[..] };
+        head.get(13..45).and_then(|h| h.try_into().ok()).unwrap_or([0; 32])
+    }
+}
+
+/// Where a made upload's original goes (`Photos::place`), and its entry's id.
+pub struct Placed {
+    pub content: String,
+    pub shared: bool,
+    pub id: [u8; 32],
+}
+
+/// A made upload stored: what its entry needs, and its grid tiles.
+pub struct Ready {
+    name: String,
+    shared: bool,
+    item: Item,
+    grid: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Ready {
+    /// The file's name, as the import gave it.
+    pub fn name(&self) -> &str { &self.name }
+    /// Whether `m` may hold the same bytes (its fingerprint and length):
+    /// then this one must be in the library before `m` is placed.
+    pub fn may_match(&self, m: &Made) -> bool { self.item.fp == m.fp && self.item.bytes == m.len }
+}
+
+/// An upload's work: what is made of its bytes, which are let go once
+/// `place` has compared them.
+pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static> {
+    let bytes = std::mem::take(&mut up.bytes);
+    let kind = kept::sniff(&bytes);
+    let kept = match kind {
+        Kind::Jpeg => kept::keep(&bytes, &[&commonty_photos_codecs::lepton::Lepton]),
+        Kind::Video => kept::keep_streamable(&bytes, &mp4::Faststart),
+        _ => kept::keep(&bytes, &[]),
+    };
+    let duration_ms = if kind == Kind::Video { mp4::duration_ms(&bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 };
+    Made {
+        fp: fingerprint::of(fp_key, &bytes), renditions: commonty_photos_render::make(&bytes).ok(), details: exif::read(&bytes),
+        len: bytes.len() as u64, kind, body: Body::Kept(kept), duration_ms, original: Some(bytes), up,
+    }
+}
+
+// a reader whose bytes, as they go, are hashed: at its end, a source that
+// changed since it was first read is an error, so nothing half is stored
+struct Watched<R> { r: R, hash: Arc<Mutex<blake3::Hasher>> }
+impl<R: std::io::Read> std::io::Read for Watched<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.r.read(buf)?;
+        self.hash.lock().unwrap_or_else(|e| e.into_inner()).update(&buf[..n]);
+        Ok(n)
+    }
+}
+struct Checked<R> { r: R, hash: Arc<Mutex<blake3::Hasher>>, want: [u8; 32] }
+impl<R: std::io::Read> std::io::Read for Checked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.r.read(buf)?;
+        if n == 0 && !buf.is_empty() && *self.hash.lock().unwrap_or_else(|e| e.into_inner()).finalize().as_bytes() != self.want {
+            return Err(std::io::Error::other("the file changed while it was imported"));
+        }
+        Ok(n)
+    }
+}
+
+/// The same for a file too large to hold (BIG and up), read once here for
+/// its fingerprint, hash and kind; a video's index is planned to move first
+/// (`mp4::streamed`).
+pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<Made<'a>, String> {
+    use std::io::{Read, Seek};
+    let io = |e: std::io::Error| format!("{}: {e}", up.name);
+    let len = { let mut r = open().map_err(io)?; r.seek(std::io::SeekFrom::End(0)).map_err(io)? };
+    let mut first = vec![0u8; BIG_HEAD.min(len) as usize];
+    open().map_err(io)?.read_exact(&mut first).map_err(io)?;
+    let kind = kept::sniff(&first);
+    let plan = if kind == Kind::Video { mp4::streamed(&mut open().map_err(io)?, len) } else { None };
+    // the index's place, left out of `rest` (it is sent moved)
+    let skip = plan.as_ref().map_or(len..len, |p| p.ms..p.ms + p.ml);
+    let (mut fp, mut hash, mut rest, mut moov, mut at) = (fingerprint::Hasher::new(fp_key), blake3::Hasher::new(), blake3::Hasher::new(), blake3::Hasher::new(), 0u64);
+    let mut r = open().map_err(io)?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = r.read(&mut buf).map_err(io)?;
+        if n == 0 { break; }
+        let part = &buf[..n];
+        fp.update(part);
+        hash.update(part);
+        let (a, b) = (at, at + n as u64);
+        let cut = |x: u64| (x.clamp(a, b) - a) as usize;
+        rest.update(&part[..cut(skip.start)]);
+        moov.update(&part[cut(skip.start)..cut(skip.end)]);
+        rest.update(&part[cut(skip.end)..]);
+        at = b;
+    }
+    if at != len { return Err(format!("{}: the file changed while it was read", up.name)); }
+    let hash = *hash.finalize().as_bytes();
+    let head = match &plan {
+        Some(p) => {
+            // the index read for the plan is the one hashed here
+            let mut back = p.moov.clone();
+            let ok = mp4::unshift(&mut back, p.ml) && blake3::hash(&back) == moov.finalize();
+            if !ok { return Err(format!("{}: the file changed while it was read", up.name)); }
+            [&kept::streamed_head(mp4::ID, len, &hash)[..], &p.ms.to_be_bytes()].concat()
+        }
+        None => kept::stored_head(len, &hash),
+    };
+    let duration_ms = plan.as_ref().and_then(|p| p.duration_ms).and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
+    Ok(Made {
+        fp: fp.finish(), renditions: None, details: exif::read(&first), len, kind, duration_ms, original: None,
+        body: Body::Streamed { open, head, plan, rest: *rest.finalize().as_bytes() }, up,
+    })
+}
+
+/// A placed upload's original (when it is a new copy) and screen pictures
+/// sent, with no library held; what its entry needs comes back.
+pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    let name = m.up.name.clone();
+    let fail = |e: String| format!("{name}: {e}");
+    if !p.shared {
+        match &m.body {
+            Body::Kept(k) => b.put_source(&original(&p.content), &mut Cursor::new(k), k.len() as u64).map_err(fail)?,
+            Body::Streamed { open, head, plan, rest } => {
+                let io = |e: std::io::Error| fail(e.to_string());
+                let watch = Arc::new(Mutex::new(blake3::Hasher::new()));
+                let at = |from: u64, n: u64| -> std::io::Result<Watched<std::io::Take<Box<dyn ReadSeek>>>> {
+                    let mut r = open()?;
+                    r.seek(SeekFrom::Start(from))?;
+                    Ok(Watched { r: r.take(n), hash: watch.clone() })
+                };
+                let len = m.len;
+                let body: Box<dyn Read> = match plan {
+                    None => Box::new(Cursor::new(head.clone()).chain(at(0, len).map_err(io)?)),
+                    Some(s) => Box::new(Cursor::new(head.clone()).chain(at(0, s.ds).map_err(io)?).chain(Cursor::new(s.moov.clone()))
+                        .chain(at(s.ds, s.ms - s.ds).map_err(io)?).chain(at(s.ms + s.ml, len - (s.ms + s.ml)).map_err(io)?)),
+                };
+                let mut checked = Checked { r: body, hash: watch.clone(), want: *rest };
+                b.put_source(&original(&p.content), &mut checked, head.len() as u64 + len).map_err(fail)?;
+            }
+        }
+    }
+    if let Some(r) = &m.renditions {
+        b.put_source(&screen_name(&p.id), &mut Cursor::new(&r.screen), r.screen.len() as u64).map_err(fail)?;
+        b.put_source(&half_name(&p.id), &mut Cursor::new(&r.half), r.half.len() as u64).map_err(fail)?;
+    }
+    let (up, d) = (&m.up, &m.details);
+    let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
+    let item = Item {
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
+        bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
+        name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
+        place: match (up.given.place, d.lat, d.lon) {
+            (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
+            _ => None,
+        },
+        caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
+        from: up.from.clone(), changed: 0,
+    };
+    Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
+}
+
 impl Photos {
-    pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> {
+    pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String> { Photos::open_with(dir, key, fp_key, RECENT) }
+
+    /// Opened with the recent cache's cap, in bytes (0 keeps none).
+    pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String> {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Ok(Photos { disk, tiles: Memory::new(512 << 20), screens: Memory::new(256 << 20), heads: Memory::new(128 << 20), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
+        Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly })
+    }
+
+    /// The recent cache's cap changed (Settings): what is past it goes now.
+    pub fn set_recent(&self, bytes: u64) { self.recent.set_cap(bytes); }
+    /// What the recent cache holds on disk now, in bytes.
+    pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
+
+    /// A shared album's picture this device viewed lately, by its own name
+    /// under "photos/sa/" (photos_albums in the app): kept within the cap.
+    pub fn recent_get(&self, name: &str) -> Option<Vec<u8>> {
+        if !name.starts_with("photos/sa/") { return None; }
+        self.recent.get(name)
+    }
+    pub fn recent_put(&self, name: &str, bytes: &[u8]) {
+        if name.starts_with("photos/sa/") { self.recent.put(name, bytes); }
+    }
+
+    /// The account's fingerprint key: what an upload's work needs (`make`).
+    pub fn fp_key(&self) -> [u8; 32] { self.fp_key }
+
+    // one fetch of `name` at a time: the others wait for it, then find it held
+    fn one_fetch(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut f = self.fetching.lock().unwrap_or_else(|e| e.into_inner());
+        if f.len() > 256 { f.retain(|_, m| Arc::strong_count(m) > 1); }
+        f.entry(name.to_string()).or_default().clone()
     }
 
     fn save(&self) -> Result<(), String> {
@@ -233,22 +484,38 @@ impl Photos {
         if let Ok(bytes) = b.get("photos/settings") {
             if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { self.lib.trash_days = s.trash_days; }
         }
+        // which pictures each pack holds, from its table alone: a pack's
+        // pictures are read when they are looked at (photos.md, Browsing)
         let mut packs = Packs::default();
-        let mut names: Vec<String> = b.list("photos/p/")?.into_iter().map(|(n, _)| n).collect();
-        names.sort_by_key(|n| { let (head, num) = n.rsplit_once('-').unwrap_or((n, "0")); (head.to_string(), num.parse::<u64>().unwrap_or(0)) });
-        for name in names {
+        let mut listed = b.list("photos/p/")?;
+        listed.sort_by_key(|(n, _)| { let (head, num) = n.rsplit_once('-').unwrap_or((n, "0")); (head.to_string(), num.parse::<u64>().unwrap_or(0)) });
+        let mut held: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (at, name) in &self.packs.at { held.entry(name.as_str()).or_default().push(at.as_str()); }
+        for (name, stamp) in &listed {
             let rest = name.trim_start_matches("photos/p/");
             let Some((size, file)) = rest.split_once('/') else { continue };
             let Some((month, _)) = file.rsplit_once('-') else { continue };
             packs.names.entry(format!("{size}/{month}")).or_default().push(name.clone());
-            let bytes = match self.disk.get(&name) {
-                Some(have) => have,
-                None => { let got = b.get(&name)?; self.disk.put(&name, &got)?; got }
-            };
-            for (id, _) in pack::table(&bytes)? { packs.at.insert(format!("{size}/{}", hex::encode(id)), name.clone()); }
+            if self.packs.stamps.get(name) == Some(stamp) {
+                for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
+            } else {
+                // changed: what this device held of it is old
+                self.recent.forget(name);
+                self.tiles.forget(name);
+                for id in Self::pack_ids(b, name)? { packs.at.insert(format!("{size}/{}", hex::encode(id)), name.clone()); }
+            }
+            packs.stamps.insert(name.clone(), stamp.clone());
         }
         self.packs = packs;
         self.save()
+    }
+
+    // the entry ids a pack holds, read from its table
+    fn pack_ids(b: &dyn Blobs, name: &str) -> Result<Vec<[u8; 32]>, String> {
+        let mut head = b.get_range(name, 0, PACK_HEAD)?;
+        let need = pack::table_len(&head)?;
+        if head.len() < need { head = b.get_range(name, 0, need as u64)?; }
+        pack::ids(&head)
     }
 
     fn write_entry(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<(), String> {
@@ -265,70 +532,90 @@ impl Photos {
         b.put(&name, &serde_json::to_vec(&item).map_err(|e| e.to_string())?)
     }
 
+    /// Uploads added together, as an import adds them (`make`, `place`,
+    /// `store`, `commit`); the library held throughout.
     pub fn add(&mut self, b: &dyn Blobs, files: Vec<Upload>, now: i64) -> Result<Vec<Added>, String> {
         Self::writable(b)?;
-        struct Made { up: Upload, fp: [u8; 32], kept: Vec<u8>, renditions: Option<commonty_photos_render::Renditions>, details: exif::Details, kind: Kind }
-        let made: Vec<Made> = import_pool().install(|| files.into_par_iter().map(|up| {
-            let kind = kept::sniff(&up.bytes);
-            let fp = fingerprint::of(&self.fp_key, &up.bytes);
-            let kept = match kind {
-                Kind::Jpeg => kept::keep(&up.bytes, &[&commonty_photos_codecs::lepton::Lepton]),
-                Kind::Video => kept::keep_streamable(&up.bytes, &mp4::Faststart),
-                _ => kept::keep(&up.bytes, &[]),
-            };
-            Made { renditions: commonty_photos_render::make(&up.bytes).ok(), details: exif::read(&up.bytes), up, fp, kept, kind }
-        }).collect());
+        let fp_key = self.fp_key;
+        let made: Vec<Made> = import_pool().install(|| files.into_par_iter().map(|up| make(&fp_key, up)).collect());
         let mut out = Vec::new();
-        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
-        for m in made {
-            let bytes = m.up.bytes.len() as u64;
-            let up = &m.up;
-            let place = self.lib.place_with(&m.fp, bytes, |content| {
+        let mut ready: Vec<Ready> = Vec::new();
+        for mut m in made {
+            // the same bytes as one not yet in the library: that one goes in
+            // first, so this one is compared with it
+            if ready.iter().any(|r| r.may_match(&m)) { out.extend(self.finish(b, std::mem::take(&mut ready), now)?); }
+            let placed = self.place(b, &mut m)?;
+            match store(b, m, placed) {
+                Ok(r) => ready.push(r),
+                Err(e) => { out.extend(self.finish(b, std::mem::take(&mut ready), now)?); out.push(Added::Failed(e)); }
+            }
+        }
+        out.extend(self.finish(b, ready, now)?);
+        Ok(out)
+    }
+
+    /// Stored uploads named in storage (`sources_done`), then committed.
+    pub fn finish(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
+        if ready.is_empty() { return Ok(Vec::new()); }
+        if let Err(e) = b.sources_done() {
+            return Ok(ready.iter().map(|r| Added::Failed(format!("{}: {e}", r.name))).collect());
+        }
+        self.commit(b, ready, now)
+    }
+
+    /// A file too large to hold whole (BIG and up), read twice through
+    /// `open`: once for its fingerprint, hash and kind, once into storage.
+    /// A video is kept streamable (`mp4::streamed`). It never shares
+    /// another upload's bytes: a new copy is never a loss (photos.md,
+    /// Duplicates).
+    pub fn add_big(&mut self, b: &dyn Blobs, open: Opener, up: Upload, now: i64) -> Result<Added, String> {
+        Self::writable(b)?;
+        let mut m = make_big(&self.fp_key, open, up)?;
+        let placed = self.place(b, &mut m)?;
+        let r = match store(b, m, placed) {
+            Ok(r) => r,
+            Err(e) => return Ok(Added::Failed(e)),
+        };
+        if let Err(e) = b.sources_done() { return Ok(Added::Failed(format!("{}: {e}", r.name))); }
+        Ok(self.commit(b, vec![r], now)?.pop().unwrap_or_else(|| Added::Failed("nothing added".into())))
+    }
+
+    /// Where a made upload's original goes: a stored copy it is identical
+    /// to, byte for byte, or a new key. Reads the library only; the bytes
+    /// it compared are let go.
+    pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String> {
+        let original_bytes = m.original.take();
+        let taken = |key: &str| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() };
+        let place = match &original_bytes {
+            Some(bytes) => self.lib.place_with(&m.fp, m.len, |content| {
                 // a marked original is never shared, whatever it holds
                 if b.get(&mark(content)).is_ok() { return Ok(false); }
-                Ok(kept::restore(&b.get(&original(content))?, &CODECS)? == up.bytes)
-            }, |key| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() });
-            let (content, shared) = match place {
-                Keep::Same(c) => (c, true),
-                Keep::New(c) => {
-                    if let Err(e) = b.put(&original(&c), &m.kept) { out.push(Added::Failed(format!("{}: {e}", up.name))); continue; }
-                    (c, false)
-                }
-            };
-            let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-            let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height))
-                .unwrap_or((m.details.width.unwrap_or(0), m.details.height.unwrap_or(0)));
-            let media = match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
-            let item = Item {
-                id, fp: m.fp, content, taken: up.given.taken.or(m.details.taken).unwrap_or(up.modified), offset_minutes: m.details.offset_minutes.unwrap_or(0),
-                bytes, width, height, media, duration_ms: if m.kind == Kind::Video { mp4::duration_ms(&up.bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 }, name: up.name.clone(),
-                kind: format!("{:?}", m.kind).to_lowercase(), camera: m.details.camera.clone(),
-                place: match (up.given.place, m.details.lat, m.details.lon) {
-                    (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
-                    _ => None,
-                },
-                caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
-                from: up.from.clone(), changed: now,
-            };
+                Ok(kept::restore(&b.get(&original(content))?, &CODECS)? == *bytes)
+            }, taken),
+            None => self.lib.place_with(&m.fp, m.len, |_| Ok(false), taken),
+        };
+        let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
+        Ok(match place {
+            Keep::Same(content) => Placed { content, shared: true, id },
+            Keep::New(content) => Placed { content, shared: false, id },
+        })
+    }
+
+    /// Made uploads, stored, become entries: each written alone, their
+    /// tiles into their months' packs. The library is held only for this.
+    pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
+        let mut out = Vec::new();
+        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
+        for r in ready {
+            let Ready { name, shared, item, grid } = r;
+            let id = item.id;
             let month = month_of(&item);
-            if m.kind == Kind::Video {
-                // its opening seconds stay on this device: it starts at once
-                let at = kept::HEAD as u64 + kept::head(&m.kept).map_or(0, |(c, _)| mp4::playable_at(c));
-                let n = head_len(item.bytes, u64::from(item.duration_ms));
-                let from = usize::try_from(at).unwrap_or(usize::MAX).min(m.kept.len());
-                let to = usize::try_from(at + n).unwrap_or(usize::MAX).min(m.kept.len());
-                self.disk.put(&head_name(&id), &[&at.to_be_bytes()[..], &m.kept[from..to]].concat())?;
+            if let Err(e) = self.lib.add(item) { out.push(Added::Failed(format!("{name}: {e}"))); continue; }
+            if let Err(e) = self.write_entry(b, &id, now) { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{name}: {e}"))); continue; }
+            if let Some((g, g2)) = grid {
+                tiles.entry((Size::Grid.name(), month)).or_default().push((id, g));
+                tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, g2));
             }
-            if let Some(r) = &m.renditions {
-                b.put(&screen_name(&id), &r.screen)?;
-                self.disk.put(&screen_name(&id), &r.screen)?;
-                b.put(&half_name(&id), &r.half)?;
-                self.disk.put(&half_name(&id), &r.half)?;
-                tiles.entry((Size::Grid.name(), month)).or_default().push((id, r.grid.clone()));
-                tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, r.grid2x.clone()));
-            }
-            self.lib.add(item)?;
-            if let Err(e) = self.write_entry(b, &id, now) { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{}: {e}", up.name))); continue; }
             out.push(Added::Entry { id, shared });
         }
         for ((size, month), new) in tiles {
@@ -339,55 +626,19 @@ impl Photos {
         Ok(out)
     }
 
-    /// A file too large to hold whole (BIG and up), read twice through
-    /// `open`: once for its fingerprint and hash, once into storage as it
-    /// came. It never shares another upload's bytes: a new copy is never a
-    /// loss (photos.md, Duplicates).
-    pub fn add_big(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn std::io::Read>>, up: Upload, now: i64) -> Result<Added, String> {
-        Self::writable(b)?;
-        let io = |e: std::io::Error| format!("{}: {e}", up.name);
-        let (mut fp, mut hash, mut len, mut first) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64, Vec::new());
-        let mut r = open().map_err(io)?;
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = r.read(&mut buf).map_err(io)?;
-            if n == 0 { break; }
-            fp.update(&buf[..n]);
-            hash.update(&buf[..n]);
-            len += n as u64;
-            let room = (BIG_HEAD as usize).saturating_sub(first.len());
-            first.extend_from_slice(&buf[..n.min(room)]);
-        }
-        let fp = fp.finish();
-        let content = match self.lib.place_with(&fp, len, |_| Ok(false), |key| { let n = original(key); b.list(&n).map_or(true, |l| l.iter().any(|(m, _)| *m == n)) || b.get(&mark(key)).is_ok() }) {
-            Keep::New(c) | Keep::Same(c) => c,
-        };
-        let head = kept::stored_head(len, hash.finalize().as_bytes());
-        let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
-        b.put_reader(&original(&content), &mut body)?;
-        let kind = kept::sniff(&first);
-        let id: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-        let media = match kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 };
-        let item = Item {
-            id, fp, content, taken: up.given.taken.unwrap_or(up.modified), offset_minutes: 0, bytes: len, width: 0, height: 0, media, duration_ms: 0,
-            name: up.name.clone(), kind: format!("{kind:?}").to_lowercase(), camera: None,
-            place: up.given.place.map(|(lat, lon)| core::Place { lat, lon }), caption: up.given.caption.clone(),
-            screenshot: false, favourite: up.given.favourite, hidden: false, trashed: None, edits: None, from: up.from.clone(), changed: now,
-        };
-        self.lib.add(item)?;
-        if let Err(e) = self.write_entry(b, &id, now) { self.lib.drop_entry(&id); return Ok(Added::Failed(format!("{}: {e}", up.name))); }
-        self.save()?;
-        Ok(Added::Entry { id, shared: false })
-    }
-
     fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
         let key = format!("{}/{month}", size.name());
         let names = self.packs.names.get(&key).cloned().unwrap_or_default();
         let first = names.len().saturating_sub(1);
         let mut all: Vec<([u8; 32], Vec<u8>)> = Vec::new();
         if let Some(last) = names.last() {
-            let bytes = self.pack_bytes(b, last)?;
-            for (id, r) in pack::table(&bytes)? { all.push((id, bytes[r].to_vec())); }
+            match self.pack_bytes(b, last) {
+                Ok(bytes) => for (id, r) in pack::table(&bytes)? { all.push((id, bytes[r].to_vec())); },
+                // gone from storage since this device looked (another emptied
+                // Trash): started again; anything else is an error
+                Err(_) if !b.list(last)?.iter().any(|(n, _)| n == last) => {}
+                Err(e) => return Err(e),
+            }
         }
         all.extend(new);
         self.write_packs(b, size, month, names[..first].to_vec(), first, all)
@@ -403,48 +654,66 @@ impl Photos {
             let thumbs: Vec<([u8; 32], &[u8])> = ids.iter().map(|id| (*id, by_id[id].as_slice())).collect();
             let bytes = pack::build(&thumbs);
             b.put(&name, &bytes)?;
-            self.disk.put(&name, &bytes)?;
+            self.recent.put(&name, &bytes);
             self.tiles.forget(&name);
+            // its stamp now: a refresh does not read back what this device wrote
+            if let Some((_, stamp)) = b.list(&name)?.into_iter().find(|(n, _)| *n == name) { self.packs.stamps.insert(name.clone(), stamp); }
             for id in ids { self.packs.at.insert(at_key(size, id), name.clone()); }
             kept_names.push(name);
         }
         // packs past the new last one are gone
         for stale in old.iter().filter(|n| !kept_names.contains(n)) {
             b.delete(stale)?;
-            self.disk.remove(stale);
+            self.recent.forget(stale);
             self.tiles.forget(stale);
+            self.packs.stamps.remove(stale);
         }
         self.packs.names.insert(key, kept_names);
         Ok(())
     }
 
+    // a pack from memory, the recent cache, or storage (then kept in both)
     fn pack_bytes(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
-        let bytes = match self.disk.get(name) {
+        let one = self.one_fetch(name);
+        let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
+        let bytes = match self.recent.get(name) {
             Some(have) => have,
-            None => { let got = b.get(name)?; self.disk.put(name, &got)?; got }
+            None => { let got = b.get(name)?; self.recent.put(name, &got); got }
         };
         let bytes = Arc::new(bytes);
         self.tiles.put(name, bytes.clone());
         Ok(bytes)
     }
 
+    /// Whether a pack is held here (memory or the recent cache), without
+    /// reading it: what is drawn first (photos.md, Browsing).
+    pub fn held(&self, size: Size, id: &[u8; 32]) -> bool {
+        self.packs.at.get(&at_key(size, id)).is_some_and(|n| self.tiles.has(n) || self.recent.has(n))
+    }
+
     pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String> {
-        if self.get(id, open).is_none() { return Err("no such photo".into()); }
+        let Some(item) = self.get(id, open) else { return Err("no such photo".into()) };
+        // a hidden photo's pictures are never kept on this device
+        let keep = !item.hidden;
         match size {
             Size::Screen | Size::Half => {
                 let name = if size == Size::Half { half_name(id) } else { screen_name(id) };
                 if let Some(hit) = self.screens.get(&name) { return Ok(hit.to_vec()); }
-                let bytes = match self.disk.get(&name) {
+                let one = self.one_fetch(&name);
+                let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hit) = self.screens.get(&name) { return Ok(hit.to_vec()); }
+                let bytes = match self.recent.get(&name) {
                     Some(have) => have,
                     None => match b.get(&name) {
-                        Ok(got) => { self.disk.put(&name, &got)?; got }
+                        Ok(got) => { if keep { self.recent.put(&name, &got); } got }
                         // a photo kept before halves were made: its whole one
-                        Err(_) if size == Size::Half => return self.image(b, Size::Screen, id, open),
+                        Err(_) if size == Size::Half => { drop(_one); return self.image(b, Size::Screen, id, open); }
                         Err(e) => return Err(e),
                     },
                 };
-                self.screens.put(&name, Arc::new(bytes.clone()));
+                if keep { self.screens.put(&name, Arc::new(bytes.clone())); }
                 Ok(bytes)
             }
             _ => {
@@ -461,7 +730,7 @@ impl Photos {
     /// fitting ahead works from.
     pub fn screen_local(&self, id: &[u8; 32], size: Size) -> Option<Arc<Vec<u8>>> {
         self.get(id, false)?;
-        let local = |name: String| self.screens.get(&name).or_else(|| self.disk.get(&name).map(Arc::new));
+        let local = |name: String| self.screens.get(&name).or_else(|| self.recent.get(&name).map(Arc::new));
         match size {
             Size::Half => local(half_name(id)).or_else(|| local(screen_name(id))),
             _ => local(screen_name(id)),
@@ -469,8 +738,8 @@ impl Photos {
     }
 
     /// A video's opening seconds: where its playable file starts in the
-    /// kept form, and its first bytes; from memory, this device's disk, or
-    /// read once from storage and kept on the disk.
+    /// kept form, and its first bytes; from memory, the recent cache, or
+    /// read from storage and kept there.
     pub fn video_head(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<(u64, Arc<Vec<u8>>), String> {
         let item = self.get(id, open).ok_or("no such photo")?;
         if item.media != 1 { return Err("not a video".into()); }
@@ -478,14 +747,16 @@ impl Photos {
         let held = match self.heads.get(&name) {
             Some(h) => h,
             None => {
-                let bytes = match self.disk.get(&name) {
+                let one = self.one_fetch(&name);
+                let _one = one.lock().unwrap_or_else(|e| e.into_inner());
+                let bytes = match self.heads.get(&name).map(|h| h.to_vec()).or_else(|| self.recent.get(&name)) {
                     Some(h) => h,
                     None => {
                         let kept_head = b.get_range(&original(&item.content), 0, kept::HEAD as u64)?;
                         let at = kept::HEAD as u64 + mp4::playable_at(kept::head(&kept_head)?.0);
                         let first = b.get_range(&original(&item.content), at, head_len(item.bytes, u64::from(item.duration_ms)))?;
                         let h = [&at.to_be_bytes()[..], &first].concat();
-                        if !item.hidden { self.disk.put(&name, &h)?; }
+                        if !item.hidden { self.recent.put(&name, &h); }
                         h
                     }
                 };
@@ -634,12 +905,12 @@ impl Photos {
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
             b.delete(&entry_name(&id))?;
             let _ = b.delete(&screen_name(&id));
-            self.disk.remove(&screen_name(&id));
+            self.recent.forget(&screen_name(&id));
             self.screens.forget(&screen_name(&id));
             let _ = b.delete(&half_name(&id));
-            self.disk.remove(&half_name(&id));
+            self.recent.forget(&half_name(&id));
             self.screens.forget(&half_name(&id));
-            self.disk.remove(&head_name(&id));
+            self.recent.forget(&head_name(&id));
             self.heads.forget(&head_name(&id));
             if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
         }

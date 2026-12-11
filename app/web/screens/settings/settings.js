@@ -376,10 +376,11 @@ function device() {
   const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
     ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
   idle.value = String(s.idleMinutes);
-  // what is kept of recently viewed things held on the boxes (the map), least recently used going first
-  const sizes = [100, 200, 500, 1000, 2000, 5000];
+  // what is kept of recently viewed things held on the boxes (photos,
+  // films' pictures, the map), least recently used going first; none at 0
+  const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
   if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
-  const mb = (n) => (n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
+  const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
   const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
     ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
   keep.value = String(s.cacheMb);

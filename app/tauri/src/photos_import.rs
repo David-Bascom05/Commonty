@@ -5,8 +5,15 @@
 //! captions and places too; it is used once, in memory, and never kept or
 //! read from anywhere else. The import runs off the window's call and says
 //! how far it is when asked.
+//!
+//! Files go from their source straight to the boxes (photos.rs, Sending):
+//! no copy of them is kept here. What is not in yet is listed, sealed beside
+//! the library (`Pending`: path, size, modified time, hash): when the boxes
+//! were away, or the app stopped, the import goes on later by itself,
+//! reading each source again, and refuses one that changed.
 use crate::device::Device;
 use commonty_photos_import::{ente, plan::{self, Found}};
+use crate::photos::Bring;
 use commonty_photos_store::{library::{Upload, BIG}, Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -23,7 +30,57 @@ struct Draft {
     takeout: Option<PathBuf>,
 }
 #[derive(Clone, Default)]
-struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String, by_program: Option<std::time::Instant> }
+struct Progress { running: bool, total: usize, done: usize, failed: Vec<String>, stage: String, by_program: Option<std::time::Instant>, waiting: usize }
+
+// A file an import has not brought in yet, and how its source was when the
+// import began: one that changed since is refused, never stored half
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Pending {
+    path: PathBuf,
+    size: u64,
+    mtime: i64,
+    // the original's hash, once a read of it went that far
+    #[serde(default)]
+    hash: Option<String>,
+    name: String,
+    from: String,
+    modified: i64,
+    taken: Option<i64>,
+    place: Option<(f64, f64)>,
+    caption: Option<String>,
+    favourite: bool,
+    albums: Vec<String>,
+}
+
+const PENDING: &str = "import-pending";
+// how often the list is written while an import runs: a crash redoes at
+// most this much, and what is already in is known again (`already_in`)
+const PENDING_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+// files brought in together: their grid tiles and the library's record
+// written once for all of them
+const BATCH: usize = 8;
+
+fn mtime(m: &std::fs::Metadata) -> i64 {
+    m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Pending {
+    fn of(f: &Found) -> Option<Pending> {
+        let m = std::fs::metadata(&f.path).ok()?;
+        Some(Pending { path: f.path.clone(), size: m.len(), mtime: mtime(&m), hash: None, name: f.name.clone(), from: f.from.clone(), modified: f.modified,
+            taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite, albums: f.albums.clone() })
+    }
+    fn upload(&self, bytes: Vec<u8>) -> Upload {
+        Upload { name: self.name.clone(), bytes, from: Some(self.from.clone()), modified: self.modified,
+            given: Given { taken: self.taken, place: self.place, caption: self.caption.clone(), favourite: self.favourite } }
+    }
+    // the source as it was when listed, or why not
+    fn unchanged(&self) -> Result<(), String> {
+        let m = std::fs::metadata(&self.path).map_err(|e| format!("{}: {e}", self.name))?;
+        if m.len() != self.size || mtime(&m) != self.mtime { return Err(format!("{}: changed since the import began; import it again", self.name)); }
+        Ok(())
+    }
+}
 // a program's import (photos.import, one file a request) counts as running
 // this long after its last file
 const PROGRAM_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
@@ -46,6 +103,8 @@ impl Device {
             "dump": d.and_then(|d| d.dump.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
             "takeout": d.and_then(|d| d.takeout.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
             "running": p.running, "total": p.total, "done": p.done, "failed": p.failed.len(), "failures": p.failed.iter().take(20).collect::<Vec<_>>(), "stage": p.stage,
+            // what an import has still to bring in, by itself later
+            "waiting": if p.running { p.waiting } else { self.photos_pending() },
         })
     }
 
@@ -132,70 +191,134 @@ impl Device {
         let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite };
         let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
         let size = std::fs::metadata(&f.path).map_err(|e| format!("{}: {e}", f.name))?.len();
-        let added = if size >= BIG {
-            let path = f.path.clone();
-            let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&path)?))) };
-            self.photos_add_big(&open, up)?
+        let one = if size >= BIG {
+            Bring::Big(f.path.clone(), up)
         } else {
-            let bytes = std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?;
-            self.photos_add_uploads(vec![Upload { bytes, ..up }])?.pop().ok_or("nothing added")?
+            Bring::Whole(Upload { bytes: std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.name))?, ..up })
         };
-        match added { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
+        match self.photos_bring(vec![one])?.0.pop().ok_or("nothing added")?.0 { Added::Entry { .. } => Ok(()), Added::Failed(e) => Err(e) }
     }
+
+    fn pending_read(&self) -> Vec<Pending> {
+        crate::photos::library_of(self).ok()
+            .and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).local(PENDING))
+            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn pending_write(&self, list: &[Pending]) {
+        let Ok(p) = crate::photos::library_of(self) else { return };
+        let bytes = serde_json::to_vec(list).unwrap_or_default();
+        let kept = p.read().unwrap_or_else(|e| e.into_inner()).put_local(PENDING, &bytes);
+        if let Err(e) = kept { eprintln!("photos: the import's list was not kept: {e}"); }
+    }
+
+    /// How many files an import still has to bring in.
+    pub(crate) fn photos_pending(&self) -> usize { self.pending_read().len() }
 
     /// Bring planned files in, a few at a time so the library is never held
     /// long; files too large to hold are streamed. Albums join by name at
-    /// the end. Every failure is listed; the rest goes on.
+    /// the end. Every failure is listed; the rest goes on. What the boxes
+    /// could not take waits, listed, and goes on later (`photos_resume`).
     pub(crate) fn photos_import_run(&self, found: Vec<Found>) {
+        let mut list = self.pending_read();
+        let fresh: Vec<Pending> = found.iter().filter_map(Pending::of).filter(|p| !list.iter().any(|q| q.path == p.path)).collect();
+        list.extend(fresh);
+        self.pending_write(&list);
+        self.photos_import_pending(list, "Importing");
+    }
+
+    /// An import that did not finish, gone on with (the boxes were away, or
+    /// the app stopped): each source read again and checked first. Quiet
+    /// when there is nothing, or an import is running.
+    pub(crate) fn photos_resume(&self) {
+        if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
+        if progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|p| p.running) { return; }
+        let list = self.pending_read();
+        if list.is_empty() { return; }
+        self.photos_import_pending(list, "Going on with the import");
+    }
+
+    fn photos_import_pending(&self, mut list: Vec<Pending>, stage: &str) {
         let set = |f: &dyn Fn(&mut Progress)| { let mut p = progress().lock().unwrap_or_else(|e| e.into_inner()); f(p.entry(self.dir.clone()).or_default()); };
-        set(&|p| *p = Progress { running: true, total: found.len(), stage: "Importing".into(), ..Progress::default() });
+        set(&|p| *p = Progress { running: true, total: list.len(), stage: stage.into(), ..Progress::default() });
         let mut albums: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
-        let mut batch: Vec<(Upload, Vec<String>)> = Vec::new();
-        let mut held = 0u64;
-        let flush = |batch: &mut Vec<(Upload, Vec<String>)>, albums: &mut BTreeMap<String, Vec<[u8; 32]>>| {
-            if batch.is_empty() { return; }
-            let (ups, names): (Vec<Upload>, Vec<Vec<String>>) = std::mem::take(batch).into_iter().unzip();
-            let n = ups.len();
-            match self.photos_add_uploads(ups) {
-                Ok(added) => for (a, an) in added.into_iter().zip(names) {
-                    match a {
-                        Added::Entry { id, .. } => for album in an { albums.entry(album).or_default().push(id); },
-                        Added::Failed(e) => set(&|p| p.failed.push(e.clone())),
+        let mut written = std::time::Instant::now();
+        let mut at = 0;
+        let mut boxes_away = false;
+        while at < list.len() {
+            if self.photos_unlocked().is_err() { set(&|p| p.failed.push("the device locked: the import goes on after the next unlock".into())); break; }
+            // the next few files, while their bytes stay small
+            let mut batch: Vec<(usize, Bring)> = Vec::new();
+            let mut held = 0u64;
+            while at < list.len() && batch.len() < BATCH && held < BIG {
+                let i = at;
+                at += 1;
+                let f = &list[i];
+                if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); list[i].size = u64::MAX; continue; }
+                if self.already_in(f) { set(&|p| p.done += 1); list[i].size = u64::MAX; continue; }
+                if f.size >= BIG { batch.push((i, Bring::Big(f.path.clone(), f.upload(Vec::new())))); held = BIG; continue; }
+                match std::fs::read(&f.path) {
+                    Ok(bytes) => {
+                        let hash = blake3::hash(&bytes).to_hex().to_string();
+                        if f.hash.as_ref().is_some_and(|h| *h != hash) {
+                            set(&|p| { p.failed.push(format!("{}: changed since the import began; import it again", f.name)); p.done += 1; });
+                            list[i].size = u64::MAX;
+                            continue;
+                        }
+                        held += bytes.len() as u64;
+                        batch.push((i, Bring::Whole(f.upload(bytes))));
                     }
-                },
-                Err(e) => set(&|p| p.failed.push(format!("{n} files: {e}"))),
-            }
-            set(&|p| p.done += n);
-        };
-        for f in found {
-            if self.photos_unlocked().is_err() { set(&|p| p.failed.push("the device locked: import again to go on".into())); break; }
-            let given = Given { taken: f.taken, place: f.place, caption: f.caption.clone(), favourite: f.favourite };
-            let size = std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(0);
-            let up = Upload { name: f.name.clone(), bytes: Vec::new(), from: Some(f.from.clone()), modified: f.modified, given };
-            if size >= BIG {
-                flush(&mut batch, &mut albums);
-                held = 0;
-                let path = f.path.clone();
-                let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&path)?))) };
-                match self.photos_add_big(&open, up) {
-                    Ok(Added::Entry { id, .. }) => for album in &f.albums { albums.entry(album.clone()).or_default().push(id); },
-                    Ok(Added::Failed(e)) | Err(e) => set(&|p| p.failed.push(e.clone())),
+                    Err(e) => { set(&|p| { p.failed.push(format!("{}: {e}", f.name)); p.done += 1; }); list[i].size = u64::MAX; }
                 }
-                set(&|p| p.done += 1);
-                continue;
             }
-            match std::fs::read(&f.path) {
-                Ok(bytes) => { held += bytes.len() as u64; batch.push((Upload { bytes, ..up }, f.albums.clone())); }
-                Err(e) => { set(&|p| { p.failed.push(format!("{}: {e}", f.name)); p.done += 1; }); continue; }
+            if batch.is_empty() { continue; }
+            let (which, files): (Vec<usize>, Vec<Bring>) = batch.into_iter().unzip();
+            let n = which.len();
+            match self.photos_bring(files) {
+                Ok((added, away)) => {
+                    boxes_away |= away;
+                    for (i, (a, hash)) in which.into_iter().zip(added) {
+                        match a {
+                            Added::Entry { id, .. } => {
+                                for album in &list[i].albums { albums.entry(album.clone()).or_default().push(id); }
+                                list[i].size = u64::MAX;
+                                set(&|p| p.done += 1);
+                            }
+                            // the boxes did not take it: it waits, its hash kept
+                            Added::Failed(_) if away => { list[i].hash = hash.map(hex::encode); }
+                            Added::Failed(e) => { list[i].size = u64::MAX; set(&|p| { p.failed.push(e.clone()); p.done += 1; }); }
+                        }
+                    }
+                }
+                Err(e) => { set(&|p| p.failed.push(format!("{n} files: {e}"))); }
             }
-            if batch.len() >= 4 || held >= 256 << 20 { flush(&mut batch, &mut albums); held = 0; }
+            if boxes_away { break; }
+            if written.elapsed() > PENDING_EVERY {
+                self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>());
+                written = std::time::Instant::now();
+            }
         }
-        flush(&mut batch, &mut albums);
+        // what came in leaves the list; what is left waits
+        list.retain(|p| p.size != u64::MAX);
+        self.pending_write(&list);
+        let waiting = list.len();
         set(&|p| p.stage = "Albums".into());
         for (name, ids) in albums {
             if let Err(e) = self.photos_album_named_add(&name, &ids) { set(&|p| p.failed.push(format!("album {name}: {e}"))); }
         }
-        set(&|p| { p.running = false; p.stage = "Done".into(); });
+        set(&|p| {
+            p.running = false;
+            p.waiting = waiting;
+            p.stage = if waiting == 0 { "Done".into() } else if boxes_away { "Waiting for your boxes".into() } else { "Not finished".into() };
+        });
+    }
+
+    // whether a listed file is in the library already (an import stopped
+    // after it was brought in, before the list was written)
+    fn already_in(&self, f: &Pending) -> bool {
+        let Ok(p) = crate::photos::library_of(self) else { return false };
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        lib.library().items.values().any(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
     }
 }
 
