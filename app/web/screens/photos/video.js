@@ -212,11 +212,21 @@ function player(video, source, url) {
     file.releaseUsedSamples(id, sampleNumber);
   };
 
-  // a seek reads from the keyframe before it
+  // a seek inside what the window holds, in the stretch still being read
+  // on from (feeding from `from`), needs nothing: reading the keyframe
+  // before it again would only fetch and append what is already there
+  let from = 0;
+  const holds = (t) => buffers.every((sb) => {
+    const b = sb.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= Math.min(t, from) + 0.1 && Math.max(t, from) < b.end(i)) return true;
+    return false;
+  });
+  // a seek elsewhere reads from the keyframe before it
   const seeking = () => {
-    if (!ready || stopped) return;
+    if (!ready || stopped || holds(video.currentTime)) return;
     for (const sb of buffers) sb.queue.length = 0;
-    const { offset } = file.seek(video.currentTime, true);
+    const { offset, time } = file.seek(video.currentTime, true);
+    from = time ?? video.currentTime;
     next = offset;
     file.start();
     pump();
