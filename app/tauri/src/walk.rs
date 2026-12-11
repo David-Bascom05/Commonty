@@ -290,15 +290,19 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         _ => Value::Null,
     };
     let command = invoke.message.command().to_string();
+    let git = command == "git";
     let resolver = invoke.resolver;
     let reply = move || match answer(&command, &args) {
         Ok(v) => resolver.resolve(v),
         Err(e) => resolver.reject(e),
     };
-    // a slow world answers off the window's thread, as the app's commands
-    // do: one slow call holds up no other, nor the page's drawing
+    // a slow world, and Git always, answer off the window's thread, as the
+    // app's commands do: one long call holds up no other, nor the page's
+    // drawing. On the window's thread, Git's fresh look mirroring a
+    // repository on a fast network held every read of a cold repository
+    // behind it (GitRepoColdNew, 163 ms)
     let slow = { let w = world(); w.net_slow_ms > 0 || w.git_slow_ms > 0 };
-    if slow {
+    if slow || git {
         std::thread::spawn(reply);
     } else {
         reply();
