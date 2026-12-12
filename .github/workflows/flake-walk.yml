@@ -30,8 +30,10 @@ jobs:
           - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 6 }
           - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 7 }
           - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 8 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 9 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 10 }
+          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 1 }
+          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 2 }
+          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 3 }
+          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 4 }
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -58,6 +60,6 @@ jobs:
           sed '/run_case agent-test/,$d' check-native-ui.sh > walk-only.sh
           for k in 1 2; do
             bash walk-only.sh > /dev/null 2>&1 || true
-            grep -v 'ALSA\|alsa' "$RUNNER_TEMP/commonty-native-ui/walk.log" | grep -h 'screens, no errors\|did not show\|StatusRace\|walk: .*error\|panicked\|verdict' | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
+            grep -v 'ALSA\|alsa' "$RUNNER_TEMP/commonty-native-ui/walk.log" | grep -h -A1 'screens, no errors\|did not show\|walk: PhotoEditText\|panicked' | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
           done
           echo "WALKS DONE"
