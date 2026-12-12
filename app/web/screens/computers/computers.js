@@ -1,6 +1,7 @@
 // Computers (docs/design/compute.md, Remote computers): the member's own
 // Linux machines on the fleet. The list is drawn from the last answer and
-// refreshed behind it; a computer's page polls while an order is with its box
+// refreshed behind it; a computer's page looks again while an order is
+// with its box, and the app asks the controller at most once a minute
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
@@ -100,7 +101,7 @@ export const computers = {
       trash.hidden = gone.length === 0;
       trash.replaceChildren(el("h2", { text: "Trash" }), ...gone.map((c) => trashRow(c, again)));
       clearTimeout(timer);
-      if (list.some(busy)) timer = setTimeout(again, 3000);
+      if (list.some(busy)) timer = setTimeout(again, 20000);
     };
     const again = () => load().then(draw).catch(fail);
     const open = () => {
@@ -147,7 +148,7 @@ export const computer = {
               c.state === "running" || c.state === "starting" ? act("Stop", "stop", true)
                 : c.state === "stopped" || c.state === "failed" ? act("Start", "start") : null))),
         c.state === "trash" || c.state === "purging" ? null : remove));
-      if (busy(c)) timer = setTimeout(refresh, 3000);
+      if (busy(c)) timer = setTimeout(refresh, 20000);
     };
     const find = (l) => l.find((x) => x.id === p.id);
     const refresh = () => load().then((l) => draw(find(l))).catch(fail);

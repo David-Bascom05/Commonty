@@ -123,7 +123,9 @@ impl Device {
         let username = self.username()?;
         match action["do"].as_str().unwrap_or("") {
             "list" => {
-                let all = self.computer_call("computers", "null".into())?;
+                let now = crate::device::now();
+                let all = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default)
+                    .get(&username, now, || self.computer_call("computers", "null".into()))?;
                 let list: Vec<Value> = all["computers"].as_array().map(|a| a.iter().map(|c| shown(c, &username)).collect()).unwrap_or_default();
                 Ok(json!({ "computers": list }))
             }
@@ -132,11 +134,14 @@ impl Device {
                 getrandom::getrandom(&mut id).map_err(|e| e.to_string())?;
                 let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
                 let ask = ask(&hex::encode(id), &username, &public, action)?;
-                Ok(shown(&self.computer_call("computer-create", ask.to_string())?, &username))
+                let c = self.computer_call("computer-create", ask.to_string())?;
+                LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, crate::device::now(), &c);
+                Ok(shown(&c, &username))
             }
             what @ ("start" | "stop" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
+                LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, crate::device::now(), &c);
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
@@ -146,6 +151,54 @@ impl Device {
         }
     }
 }
+
+/// The controller asked for the list at most once a minute however often
+/// the page or a program asks (2026-12-12: a loop spent the account's daily
+/// request budget in an hour), and after a failure not again for a minute,
+/// doubling up to an hour. Between, the last answer, or the last failure.
+pub const LIST_EVERY: u64 = 60;
+pub const LIST_MOST_WAIT: u64 = 3600;
+
+#[derive(Default)]
+pub struct Paced {
+    /// the account it is for, when it was asked, and what came
+    last: Option<(String, u64, Result<Value, String>)>,
+    wait: u64,
+}
+
+impl Paced {
+    pub fn get(&mut self, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+        if let Some((w, at, answer)) = &self.last {
+            if w == who && now < at.saturating_add(self.wait.max(LIST_EVERY)) {
+                return answer.clone();
+            }
+        }
+        let answer = ask();
+        self.wait = match &answer {
+            Ok(_) => LIST_EVERY,
+            Err(_) => (self.wait.max(LIST_EVERY / 2) * 2).min(LIST_MOST_WAIT),
+        };
+        self.last = Some((who.to_string(), now, answer.clone()));
+        answer
+    }
+
+    /// What a change answered is the newest word: kept as the list's
+    pub fn changed(&mut self, who: &str, now: u64, c: &Value) {
+        if let Some((w, at, Ok(list))) = &mut self.last {
+            if w == who {
+                if let Some(all) = list["computers"].as_array_mut() {
+                    all.retain(|x| x["id"] != c["id"]);
+                    if c["purged"] != true {
+                        all.push(c.clone());
+                    }
+                }
+                *at = (*at).max(now.saturating_sub(LIST_EVERY / 2));
+            }
+        }
+    }
+}
+
+static LIST: std::sync::Mutex<Option<Paced>> = std::sync::Mutex::new(None);
 
 /// SSH's wire strings: a u32 length, then the bytes
 fn ssh_string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
@@ -272,6 +325,55 @@ mod tests {
         }
         out.extend_from_slice(&rest);
         out
+    }
+
+    // an open Computers page asks the app every three seconds while
+    // something is under way, and a program may ask as often as it likes:
+    // the controller is asked at most once a minute, and after failures
+    // less and less often
+    #[test]
+    fn an_open_computers_page_asks_the_controller_once_a_minute() {
+        let mut p = Paced::default();
+        let mut asked: std::collections::BTreeMap<u64, u32> = Default::default();
+        let start = 1_797_000_000u64;
+        for t in (0..600).step_by(3) {
+            let now = start + t;
+            let _ = p.get("dana", now, || {
+                *asked.entry(t / 60).or_default() += 1;
+                Ok(json!({ "computers": [] }))
+            });
+        }
+        assert!(asked.values().all(|&n| n <= 1), "{asked:?}");
+        assert_eq!(asked.values().sum::<u32>(), 10);
+        // the service failing: a minute, then two, four, eight...
+        let mut p = Paced::default();
+        let mut at = vec![];
+        for t in (0..4000).step_by(3) {
+            let _ = p.get("dana", start + t, || {
+                at.push(t);
+                Err("INTERNAL SERVER ERROR".into())
+            });
+        }
+        let gaps: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.iter().all(|&g| g >= LIST_EVERY), "{gaps:?}");
+        assert!(gaps.windows(2).all(|w| w[1] >= w[0]), "backs off: {gaps:?}");
+        assert!(at.len() <= 7, "{at:?}");
+        // another account on the device is its own
+        let mut p = Paced::default();
+        let mut n = 0;
+        let _ = p.get("dana", start, || { n += 1; Ok(json!({})) });
+        let _ = p.get("ravi", start + 1, || { n += 1; Ok(json!({})) });
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn a_change_is_the_lists_newest_word() {
+        let mut p = Paced::default();
+        let start = 1_797_000_000u64;
+        p.get("dana", start, || Ok(json!({ "computers": [{ "id": "a", "running": false }] }))).unwrap();
+        p.changed("dana", start + 5, &json!({ "id": "a", "running": true }));
+        let l = p.get("dana", start + 6, || panic!("not asked again")).unwrap();
+        assert_eq!(l["computers"][0]["running"], true);
     }
 
     #[test]

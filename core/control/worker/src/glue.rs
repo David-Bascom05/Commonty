@@ -385,6 +385,8 @@ pub struct Controller {
     /// slow mode until then (Engine::slow_until), and the boxes told of it
     slow_until: std::cell::Cell<u64>,
     slow_told: std::cell::RefCell<std::collections::BTreeSet<u64>>,
+    /// who asked how often this minute, and hints sent (pace.rs)
+    pace: std::cell::RefCell<crate::pace::Pace>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -1311,6 +1313,7 @@ impl DurableObject for Controller {
             stored: std::cell::RefCell::new(None),
             slow_until: std::cell::Cell::new(0),
             slow_told: std::cell::RefCell::new(Default::default()),
+            pace: std::cell::RefCell::new(Default::default()),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1437,6 +1440,12 @@ impl DurableObject for Controller {
             if request.verify(&config.control.fleet, Date::now().as_millis() / 1000).is_err() {
                 return Response::error("bad-request: unsigned, expired or for another fleet", 401);
             }
+            // whoever asks past the pace's ceiling waits out the minute
+            if let Err(wait) = self.pace.borrow_mut().ask(&request.subject, Date::now().as_millis() / 1000) {
+                let headers = Headers::new();
+                headers.set("Retry-After", &wait.to_string())?;
+                return Ok(Response::error(format!("slow-down: asked too often; again in {wait} s"), 429)?.with_headers(headers));
+            }
             // members' and admins' requests are checked against the names log
             let accounts = if matches!(
                 request.operation.as_str(),
@@ -1470,9 +1479,20 @@ impl DurableObject for Controller {
                     None => return Err(fault(e)),
                 },
             };
+            // what changed is taken before the save: the save keeps a copy of
+            // the engine in memory for the next request, and a copy still
+            // naming a box would hint it again on every request after, each
+            // hint making the box ask, which hints it again (2026-12-12)
+            let net_changed = std::mem::take(&mut engine.net.changed);
+            let compute_changed = std::mem::take(&mut engine.compute.changed);
             self.save(&engine)?;
             // boxes whose things moved on the private networks ask again now
-            for box_key in std::mem::take(&mut engine.net.changed) {
+            // (a box hinted at most once a minute, pace.rs)
+            let hint_now = |box_key: &str| self.pace.borrow_mut().hint(box_key, now);
+            for box_key in net_changed {
+                if !hint_now(&box_key) {
+                    continue;
+                }
                 if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
                     for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
                         let _ = socket.send_with_str("net-v2");
@@ -1480,7 +1500,10 @@ impl DurableObject for Controller {
                 }
             }
             // boxes with new orders for their computers take them now
-            for box_key in std::mem::take(&mut engine.compute.changed) {
+            for box_key in compute_changed {
+                if !hint_now(&box_key) {
+                    continue;
+                }
                 if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
                     for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
                         let _ = socket.send_with_str("compute-v1");
