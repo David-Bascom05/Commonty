@@ -10,6 +10,8 @@ pub const MIN_ROOT: u64 = 8 * GIB;
 pub const MIN_HOME: u64 = GIB;
 // the QEMU process's own memory beside the guest's, counted at admission
 pub const OVERHEAD: u64 = 256 << 20;
+// private networks a computer is on at once, one NIC each
+pub const MAX_NETWORKS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -64,6 +66,20 @@ pub struct Computer {
     /// nested virtualisation: placed only on boxes that offer it
     #[serde(default)]
     pub nested: bool,
+    /// the private networks it is on, one NIC each (a game server: its
+    /// owner's and its players'), as the controller placed it
+    #[serde(default)]
+    pub networks: Vec<Nic>,
+}
+
+/// A computer's place on a private network (commonty_network::vm)
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nic {
+    /// the network's id, 64 lowercase hex digits
+    pub network: String,
+    /// its node there, `name.owner`
+    pub node: String,
 }
 
 impl Computer {
@@ -85,6 +101,21 @@ impl Computer {
         }
         if self.home_bytes < MIN_HOME || self.home_bytes % GIB != 0 || self.home_bytes > 16384 * GIB {
             return Err("a home disk in whole GiB, from 1 GiB".into());
+        }
+        if self.networks.len() > MAX_NETWORKS {
+            return Err(format!("at most {MAX_NETWORKS} private networks"));
+        }
+        for (i, n) in self.networks.iter().enumerate() {
+            if n.network.len() != 64 || !n.network.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                return Err("a network's id is 64 lowercase hex digits".into());
+            }
+            let label = |l: &str| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if n.node.len() > 253 || n.node.split('.').count() < 2 || !n.node.split('.').all(label) {
+                return Err("a node is name.owner, in lowercase labels".into());
+            }
+            if self.networks[..i].iter().any(|m| m.network == n.network) {
+                return Err("one NIC per network".into());
+            }
         }
         Ok(())
     }
@@ -127,6 +158,26 @@ mod tests {
             home_bytes: 16 * GIB,
             place: Where::Any,
             nested: false,
+            networks: vec![],
+        }
+    }
+
+    #[test]
+    fn networks_checked() {
+        let nic = |network: &str, node: &str| Nic { network: network.into(), node: node.into() };
+        let id = "ab".repeat(32);
+        Computer { networks: vec![nic(&id, "dev.dana"), nic(&"cd".repeat(32), "craft.dana")], ..sample() }.check().unwrap();
+        for bad in [
+            vec![nic("ab", "dev.dana")],
+            vec![nic(&"AB".repeat(32), "dev.dana")],
+            vec![nic(&id, "dev")],
+            vec![nic(&id, "Dev.dana")],
+            vec![nic(&id, "dev..dana")],
+            vec![nic(&id, "dev.dana\n")],
+            vec![nic(&id, "dev.dana"), nic(&id, "other.dana")],
+            (0..5).map(|i| nic(&format!("{i:064x}"), "dev.dana")).collect(),
+        ] {
+            assert!(Computer { networks: bad.clone(), ..sample() }.check().is_err(), "{bad:?}");
         }
     }
 

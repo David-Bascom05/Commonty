@@ -1,8 +1,22 @@
 //! `commonty-compute-box`: the box's compute commands.
 //!   firewall --uids FIRST-LAST   the egress table, for `nft -f -`
 //!   lan                 the home's networks into it, from `ip -j route`
+//!   serve CONFIG        the computers: orders on CONFIG's run/orders.sock
+//!   order CONFIG        one request from stdin to that socket, its answer out
+//!   pipe SOCKET         stdin and stdout to a VM's socket, as its user (the
+//!                       service runs it for QMP and the guest agent)
+//!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
+//!                       the guest let run, as its user
+use commonty_compute_box::host::{Config, Host, Job};
+use commonty_compute_box::order::Order;
+use commonty_compute_box::qmp::{pipe_main, start_main};
+use std::path::Path;
 use commonty_compute_core::egress::{lan_update, nft, on_link};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Command, ExitCode};
+use std::sync::{Arc, Mutex};
 
 pub const TABLE: &str = "commonty-compute";
 
@@ -16,6 +30,95 @@ fn routes(v6: bool) -> Result<String, String> {
         return Err(format!("ip route: {}", String::from_utf8_lossy(&out.stderr)));
     }
     String::from_utf8(out.stdout).map_err(|_| "ip route: not UTF-8".into())
+}
+
+fn config(path: &str) -> Result<Config, String> {
+    serde_json::from_slice(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))
+}
+
+// a request is one line, an envelope at most
+const LINE_MAX: u64 = 1 << 17;
+
+fn lock(host: &Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
+    host.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One order, start to end: checked and reserved under the lock, worked
+/// outside it, written down under it again
+fn work(host: &Mutex<Host>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<serde_json::Value, String> {
+    let job = begin(&mut lock(host))?;
+    let id = job.order.id().to_string();
+    let done = job.run();
+    lock(host).finish(&id, done)
+}
+
+/// One request: a signed order (an envelope), or `{"ask":"status"}`
+fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
+    let v: serde_json::Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return serde_json::json!({"error": format!("not JSON: {e}")}),
+    };
+    let r = if v.get("ask").and_then(|a| a.as_str()) == Some("status") {
+        Ok(lock(host).status())
+    } else {
+        match serde_json::from_value::<commonty_control_worker::wire::Envelope>(v) {
+            Ok(e) => work(host, |h| h.take(&e)),
+            Err(e) => Err(format!("not an envelope: {e}")),
+        }
+    };
+    match r {
+        Ok(v) => serde_json::json!({"ok": v}),
+        Err(e) => serde_json::json!({"error": e}),
+    }
+}
+
+fn serve(path: &str) -> Result<String, String> {
+    let c = config(path)?;
+    let sock = c.run.join("orders.sock");
+    let host = Arc::new(Mutex::new(Host::open(c)?));
+    // what the owners left running runs again
+    let wanted = lock(&host).wanted();
+    for id in wanted {
+        if let Err(e) = work(&host, |h| h.begin(Order::Start { id: id.clone() })) {
+            eprintln!("computer {id}: {e}");
+        }
+    }
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
+    // root's alone: the control agent hands orders on, and they are checked here
+    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    for conn in listener.incoming() {
+        let Ok(conn) = conn else { continue };
+        let host = host.clone();
+        std::thread::spawn(move || {
+            let Ok(mut out) = conn.try_clone() else { return };
+            let mut lines = BufReader::new(conn.take(LINE_MAX * 64));
+            let mut line = String::new();
+            while (&mut lines).take(LINE_MAX).read_line(&mut line).is_ok_and(|n| n > 0) {
+                if writeln!(out, "{}", answer(&host, &line)).is_err() {
+                    return;
+                }
+                line.clear();
+            }
+        });
+    }
+    Ok(String::new())
+}
+
+fn order(path: &str) -> Result<String, String> {
+    let c = config(path)?;
+    let mut s = UnixStream::connect(c.run.join("orders.sock")).map_err(|e| e.to_string())?;
+    let mut req = String::new();
+    std::io::stdin().read_to_string(&mut req).map_err(|e| e.to_string())?;
+    let req: serde_json::Value = serde_json::from_str(&req).map_err(|e| format!("not JSON: {e}"))?;
+    writeln!(s, "{req}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    match v.get("ok") {
+        Some(ok) => Ok(format!("{ok}\n")),
+        None => Err(v["error"].as_str().unwrap_or("no answer").to_string()),
+    }
 }
 
 fn run() -> Result<String, String> {
@@ -34,7 +137,11 @@ fn run() -> Result<String, String> {
             let (l4, l6) = on_link(&routes(false)?, &routes(true)?)?;
             Ok(lan_update(TABLE, &l4, &l6))
         }
-        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan".into()),
+        ["serve", path] => serve(path),
+        ["order", path] => order(path),
+        ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
+        ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
+        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG".into()),
     }
 }
 

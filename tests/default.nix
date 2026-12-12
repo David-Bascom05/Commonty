@@ -691,6 +691,8 @@ in
   ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
+  # a real computer booted from the controller's orders, checked from inside
+  compute-boot = vm "compute" "compute-boot" { timeout = 2400; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image

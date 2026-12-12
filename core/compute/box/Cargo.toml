@@ -10,5 +10,10 @@ rust-version.workspace = true
 commonty-compute-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+commonty-control-worker = { path = "../../control/worker", features = ["library"] }
+hex = "0.4"
+libc = "0.2"
+ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 
 [dev-dependencies]
+ed25519-dalek = "2"

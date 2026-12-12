@@ -1519,8 +1519,13 @@ name = "commonty-compute-box"
 version = "0.1.0"
 dependencies = [
  "commonty-compute-core",
+ "commonty-control-worker",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "libc",
  "serde",
  "serde_json",
+ "ssh-key",
 ]
 
 [[package]]

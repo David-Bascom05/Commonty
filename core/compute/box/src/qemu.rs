@@ -6,11 +6,11 @@ use crate::computer::{Computer, OVERHEAD};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The internet NIC's MAC, so the guest tells it from its private networks'
+pub const WAN_MAC: &str = "52:54:00:00:00:01";
+
 pub struct Installed {
     pub qemu: PathBuf,
-    /// rust-vmm's vhost-device-vsock: one per VM, so a guest's vsock reaches
-    /// only that VM's own sockets, never a host-wide vsock
-    pub vsock: PathBuf,
     pub qemu_img: PathBuf,
     /// the OS images, read-only, made ready by the box (one per Os)
     pub images: PathBuf,
@@ -18,11 +18,14 @@ pub struct Installed {
     pub nested: bool,
 }
 
-/// Where one computer's files are on the box
+/// Where one computer's files are on the box. Both directories are root's
+/// (0711): the computer's user owns its files in them but can put nothing
+/// there, so nothing root opens can be a link it planted. Its sockets are in
+/// `vm`, the only directory its user owns, which root never opens.
 pub struct Dirs {
     /// its encrypted disks: root.qcow2 and home.qcow2
     pub disks: PathBuf,
-    /// tmpfs: the disk key, the sockets
+    /// tmpfs: the disk key, the seed, and `vm`
     pub run: PathBuf,
 }
 
@@ -36,27 +39,21 @@ impl Dirs {
     pub fn key(&self) -> PathBuf {
         self.run.join("disk.key")
     }
-    pub fn qmp(&self) -> PathBuf {
-        self.run.join("qmp.sock")
-    }
-    pub fn agent(&self) -> PathBuf {
-        self.run.join("agent.sock")
-    }
-    pub fn console(&self) -> PathBuf {
-        self.run.join("console.sock")
-    }
     pub fn seed(&self) -> PathBuf {
         self.run.join("seed.img")
     }
-    /// QEMU's end of the vsock daemon
-    pub fn vhost(&self) -> PathBuf {
-        self.run.join("vhost.sock")
+    /// the computer's user's own: QEMU's sockets
+    pub fn vm(&self) -> PathBuf {
+        self.run.join("vm")
     }
-    /// the box's end: "CONNECT 22" on it reaches the guest's sshd; a
-    /// guest's own connection could reach only `vsock.sock_<port>`, and the
-    /// box listens on none
-    pub fn vsock(&self) -> PathBuf {
-        self.run.join("vsock.sock")
+    pub fn qmp(&self) -> PathBuf {
+        self.vm().join("qmp.sock")
+    }
+    pub fn agent(&self) -> PathBuf {
+        self.vm().join("agent.sock")
+    }
+    pub fn console(&self) -> PathBuf {
+        self.vm().join("console.sock")
     }
 }
 
@@ -79,16 +76,16 @@ impl Installed {
 
     /// The root disk, made from the OS image (a backing file read-only,
     /// so the image is shared and never written), encrypted with the
-    /// computer's key
-    pub fn make_root(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
+    /// computer's key. `image` is the box's own copy of `self.image(c)`: the
+    /// disk names it by path, so it must outlive the OS release that brought it
+    pub fn make_root(&self, c: &Computer, image: &Path, d: &Dirs) -> Result<Command, String> {
         c.check()?;
-        let image = self.image(c);
         let mut cmd = Command::new(&self.qemu_img);
         cmd.env_clear()
             .args(["create", "--object"])
             .arg(Self::secret(&d.key())?)
             .args(["-f", "qcow2", "-b"])
-            .arg(safe(&image)?)
+            .arg(safe(image)?)
             .args(["-F", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=disk"])
             .arg(safe(&d.root())?)
             .arg(c.root_bytes.to_string());
@@ -122,25 +119,27 @@ impl Installed {
                 .args(["resize", "--object"])
                 .arg(Self::secret(&d.key())?)
                 .arg("--image-opts")
-                .arg(format!("driver=qcow2,file.filename={},encrypt.key-secret=disk", safe(&disk)?))
+                .arg(format!("driver=qcow2,file.driver=file,file.filename={},encrypt.key-secret=disk", safe(&disk)?))
                 .arg(bytes.to_string());
             out.push(cmd);
         }
         Ok(out)
     }
 
-    /// Run the computer. The box starts it as the compute service's user, in
-    /// a systemd scope capped at its admitted memory
-    /// The VM's own vsock daemon, started before QEMU as the same user
-    pub fn vsock_daemon(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
-        c.check()?;
-        let mut cmd = Command::new(&self.vsock);
+    /// What qemu-img sees in a disk, as JSON: its backing file and any
+    /// external data file, checked before the box works on it
+    pub fn info(&self, disk: &Path, d: &Dirs) -> Result<Command, String> {
+        let mut cmd = Command::new(&self.qemu_img);
         cmd.env_clear()
-            .arg("--vm")
-            .arg(format!("guest-cid={GUEST_CID},socket={},uds-path={}", safe(&d.vhost())?, safe(&d.vsock())?));
+            .args(["info", "--output=json", "--object"])
+            .arg(Self::secret(&d.key())?)
+            .arg("--image-opts")
+            .arg(format!("driver=qcow2,file.driver=file,file.filename={},encrypt.key-secret=disk", safe(disk)?));
         Ok(cmd)
     }
 
+    /// Run the computer. The box starts it as the compute service's user, in
+    /// a systemd scope capped at its admitted memory
     pub fn launch(&self, c: &Computer, d: &Dirs) -> Result<Command, String> {
         c.check()?;
         if c.nested && !self.nested {
@@ -167,10 +166,6 @@ impl Installed {
         cmd.arg("-smp").arg(c.cpu_millis.div_ceil(1000).to_string());
         let mib = c.memory >> 20;
         cmd.arg("-m").arg(format!("{mib}M"));
-        // vhost-user needs the guest's memory shared with the vsock daemon
-        cmd.arg("-object")
-            .arg(format!("memory-backend-memfd,id=mem,size={mib}M,share=on"))
-            .args(["-numa", "node,memdev=mem"]);
         cmd.arg("-object").arg(Self::secret(&d.key())?);
         cmd.arg("-drive").arg(format!(
             "file={},format=qcow2,encrypt.key-secret=disk,if=virtio,discard=unmap,detect-zeroes=unmap,node-name=root",
@@ -187,12 +182,14 @@ impl Installed {
         // of the computer's user under the egress firewall; nothing forwarded
         // in. Its DNS relay would ask the box's resolvers (loopback or the
         // LAN, both refused), so the seed gives the guest public resolvers
-        cmd.args(["-nic", "user,model=virtio-net-pci,restrict=off,ipv6=off"]);
-        // the box reaches the guest's SSH over this VM's own vsock daemon
-        // (sshd on AF_VSOCK in the guest), never over a port
-        cmd.arg("-chardev")
-            .arg(format!("socket,id=vsock,path={}", safe(&d.vhost())?))
-            .args(["-device", "vhost-user-vsock-pci,chardev=vsock"]);
+        cmd.args(["-nic", &format!("user,model=virtio-net-pci,restrict=off,ipv6=off,mac={WAN_MAC}")]);
+        // a port for each private network's NIC, added before the guest runs
+        // (`qmp::start`), with QEMU's end of the link handed over QMP; until then
+        // the guest waits (-S)
+        for i in 0..c.networks.len() {
+            cmd.args(["-device", &format!("pcie-root-port,id=pnport{i},chassis={}", i + 1)]);
+        }
+        cmd.arg("-S");
         cmd.arg("-qmp").arg(format!("unix:{},server=on,wait=off", safe(&d.qmp())?));
         cmd.arg("-chardev")
             .arg(format!("socket,id=qga,path={},server=on,wait=off", safe(&d.agent())?))
@@ -210,11 +207,12 @@ impl Installed {
         c.memory + OVERHEAD
     }
 
-    /// `command` (QEMU or its vsock daemon) as a transient unit of the
+    /// `command` (QEMU) as a transient unit of the
     /// computer's own user `uid` (one of the box's range, never shared by two
     /// computers, so an escaped VM reaches no other computer's disks, key or
     /// sockets), confined to its own files
-    pub fn unit(systemd_run: &Path, unit: &str, uid: u32, c: &Computer, d: &Dirs, command: &Command) -> Result<Command, String> {
+    /// `wait`: run it to its end, its output piped back (qemu-img)
+    pub fn unit(systemd_run: &Path, unit: &str, uid: u32, c: &Computer, d: &Dirs, command: &Command, wait: bool) -> Result<Command, String> {
         if !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return Err("an odd unit name".into());
         }
@@ -222,6 +220,7 @@ impl Installed {
         cmd.env_clear()
             .arg(format!("--unit={unit}"))
             .arg("--collect")
+            .arg("--quiet")
             .arg(format!("--uid={uid}"))
             .arg(format!("--gid={uid}"))
             .arg(format!("--property=MemoryMax={}", Self::memory_max(c)))
@@ -240,10 +239,16 @@ impl Installed {
             "DevicePolicy=closed",
             "DeviceAllow=/dev/kvm rw",
             "SupplementaryGroups=kvm",
+            // what a guest makes its QEMU say is capped
+            "LogRateLimitIntervalSec=30s",
+            "LogRateLimitBurst=200",
         ] {
             cmd.arg(format!("--property={p}"));
         }
-        cmd.arg(format!("--property=ReadWritePaths={} {}", safe(&d.disks)?, safe(&d.run)?));
+        if wait {
+            cmd.args(["--wait", "--pipe"]);
+        }
+        cmd.arg(format!("--property=ReadWritePaths={} {}", safe(&d.disks)?, safe(&d.vm())?));
         cmd.arg("--").arg(command.get_program());
         cmd.args(command.get_args());
         Ok(cmd)
@@ -254,7 +259,20 @@ impl Installed {
 /// messages, in order. The guest's filesystems are frozen, the disks'
 /// changed clusters since the last save are copied out by the bitmap, then
 /// the guest is thawed; the copy goes to storage as encrypted chunks.
-pub const GUEST_CID: u32 = 3;
+/// A private network's NIC, put on its port: QMP messages, in order, after
+/// QEMU's end of the link was handed over as `pn<i>` (getfd). The netdev is
+/// `socket`, not `stream`: `stream` finds its fd on a worker thread, where a
+/// name given by getfd cannot be looked up ("Unable to parse FD number"), so
+/// its link stayed down. Both frame each packet with a 4-byte length.
+pub fn nic(i: usize, mac: &str) -> Result<Vec<String>, String> {
+    if mac.len() != 17 || !mac.split(':').all(|b| b.len() == 2 && b.bytes().all(|c| c.is_ascii_hexdigit())) {
+        return Err("an odd MAC".into());
+    }
+    Ok(vec![
+        format!(r#"{{"execute":"netdev_add","arguments":{{"type":"socket","id":"pn{i}","fd":"pn{i}"}}}}"#),
+        format!(r#"{{"execute":"device_add","arguments":{{"driver":"virtio-net-pci","id":"pnnic{i}","netdev":"pn{i}","mac":"{mac}","bus":"pnport{i}"}}}}"#),
+    ])
+}
 
 pub fn save_now(save: u64) -> Vec<(&'static str, String)> {
     let bitmap = format!("save-{save}");
@@ -286,11 +304,12 @@ mod tests {
             home_bytes: 4 * GIB,
             place: Where::MyHardwareOnly,
             nested: false,
+            networks: vec![],
         }
     }
 
     fn installed() -> Installed {
-        Installed { qemu: "/q".into(), vsock: "/v".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false }
+        Installed { qemu: "/q".into(), qemu_img: "/qi".into(), images: "/images".into(), nested: false }
     }
 
     fn dirs() -> Dirs {
@@ -303,7 +322,7 @@ mod tests {
 
     #[test]
     fn disks_are_encrypted_and_the_image_never_written() {
-        let a = args(&installed().make_root(&computer(), &dirs()).unwrap());
+        let a = args(&installed().make_root(&computer(), &installed().image(&computer()), &dirs()).unwrap());
         assert!(a.iter().any(|x| x.contains("encrypt.format=luks")));
         assert!(a.contains(&"/images/debian.qcow2".to_string()));
         let h = args(&installed().make_home(&computer(), &dirs()).unwrap());
@@ -315,8 +334,9 @@ mod tests {
         let a = args(&installed().launch(&computer(), &dirs()).unwrap());
         let all = a.join(" ");
         assert!(!all.contains("hostfwd") && !all.contains("file:") && !all.contains("-vnc") && !all.contains("-spice"), "{all}");
-        assert!(all.contains("user,model=virtio-net-pci") && all.contains("vhost-user-vsock-pci"));
-        assert!(!all.contains("vhost-vsock-pci"), "never the host-wide vsock");
+        assert!(all.contains("user,model=virtio-net-pci") && !all.contains("vsock"), "no vsock at all");
+        assert!(a.contains(&"-S".to_string()), "the guest waits for its NICs");
+        assert!(!all.contains("pcie-root-port"), "no ports without networks");
         assert!(all.contains("-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny"));
         assert!(all.contains("host,vmx=off,svm=off"), "no nested virtualisation unless asked");
         assert_eq!(a.iter().filter(|x| x.contains("encrypt.key-secret=disk")).count(), 2);
@@ -324,14 +344,24 @@ mod tests {
     }
 
     #[test]
-    fn each_computer_its_own_user_and_vsock() {
+    fn a_port_and_a_nic_for_each_network() {
+        let nic = |n: u8| crate::computer::Nic { network: format!("{n:064x}"), node: "dev.dana".into() };
+        let c = Computer { networks: vec![nic(1), nic(2)], ..computer() };
+        let all = args(&installed().launch(&c, &dirs()).unwrap()).join(" ");
+        assert!(all.contains("pcie-root-port,id=pnport0,chassis=1") && all.contains("pcie-root-port,id=pnport1,chassis=2"), "{all}");
+        let m = super::nic(1, "02:00:00:aa:bb:cc").unwrap().join(" ");
+        assert!(m.contains(r#""type":"socket","id":"pn1","fd":"pn1""#) && m.contains(r#""bus":"pnport1""#) && m.contains("02:00:00:aa:bb:cc"), "{m}");
+        assert!(super::nic(0, "02:00:00:aa:bb:cc\",\"x\":\"").is_err());
+    }
+
+    #[test]
+    fn each_computer_its_own_user() {
         let q = installed().launch(&computer(), &dirs()).unwrap();
-        let u = args(&Installed::unit(Path::new("/systemd-run"), "commonty-computer-0123456789abcdef", 62517, &computer(), &dirs(), &q).unwrap());
+        let u = args(&Installed::unit(Path::new("/systemd-run"), "commonty-computer-0123456789abcdef", 62517, &computer(), &dirs(), &q, false).unwrap());
         assert!(u.contains(&"--uid=62517".to_string()) && u.contains(&"--property=NoNewPrivileges=yes".to_string()));
-        assert!(u.iter().any(|a| a == "--property=ReadWritePaths=/data/compute/0123456789abcdef /run/commonty-compute/0123456789abcdef"));
-        assert!(Installed::unit(Path::new("/systemd-run"), "x;y", 1, &computer(), &dirs(), &q).is_err());
-        let v = args(&installed().vsock_daemon(&computer(), &dirs()).unwrap()).join(" ");
-        assert!(v.contains("uds-path=/run/commonty-compute/0123456789abcdef/vsock.sock"), "{v}");
+        assert!(u.iter().any(|a| a == "--property=ReadWritePaths=/data/compute/0123456789abcdef /run/commonty-compute/0123456789abcdef/vm"));
+        assert!(Installed::unit(Path::new("/systemd-run"), "x;y", 1, &computer(), &dirs(), &q, false).is_err());
+        assert!(u.contains(&"--property=LogRateLimitBurst=200".to_string()));
     }
 
     #[test]
