@@ -317,6 +317,10 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
         .sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: pin() })
         .unwrap();
     assert_eq!(new_phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    // the boxes it found kept by how they are reached, which the feed and
+    // the private networks follow, never as stores in memory
+    let paths = new_phone.with_client(|c| Ok(c.cat.boxes.iter().map(|b| b.path.clone()).collect::<Vec<_>>())).unwrap();
+    assert!(!paths.is_empty() && paths.iter().all(|p| !p.starts_with("mem:")), "{paths:?}");
 
     // the tablet is stolen: the phone revokes it (asked again)
     let tablet_key = tablet.test_device_key();

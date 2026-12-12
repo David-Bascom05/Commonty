@@ -451,8 +451,8 @@ async fn keep_joined(
         if listening.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&f.local) {
             continue;
         }
-        let host = f.name.trim_end_matches(".internal");
-        let Some((stack, ip)) = stacks.iter().find_map(|st| st.resolve(host).map(|ip| (st.clone(), ip))) else { continue };
+        // the network's names are whole, `.internal` and all (dns.rs)
+        let Some((stack, ip)) = stacks.iter().find_map(|st| st.resolve(&f.name).map(|ip| (st.clone(), ip))) else { continue };
         let Some(l) = ports.take(f.local) else { continue };
         let h = tokio::spawn(stack.forward(l, (ip, f.port).into()));
         listening.lock().unwrap_or_else(|e| e.into_inner()).insert(f.local, h);
