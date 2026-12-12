@@ -19,6 +19,9 @@ pub const MOST: usize = 4096;
 pub struct Pace {
     /// by asker: the minute counted, requests in it, hints sent in it
     seen: BTreeMap<String, (u64, u32, u32)>,
+    /// hints a box could not be sent yet, by box: never dropped, sent
+    /// together once its minute rolls over (`due`)
+    pending: BTreeMap<String, std::collections::BTreeSet<&'static str>>,
 }
 
 impl Pace {
@@ -49,15 +52,36 @@ impl Pace {
         Ok(())
     }
 
-    /// Whether `who` may be hinted now: not past its ceiling, and not
-    /// hinted already this minute
-    pub fn hint(&mut self, who: &str, now: u64) -> bool {
+    /// The hints to send `who` now (`what` and any kept for it), or none
+    /// when it was hinted this minute or is past its ceiling: then `what`
+    /// is kept for it, to go when its minute rolls over (`due`), so a
+    /// change (a revocation, a removal) is never lost, only paced
+    pub fn hint(&mut self, who: &str, what: &'static str, now: u64) -> Vec<&'static str> {
+        self.pending.entry(who.to_string()).or_default().insert(what);
+        self.send(who, now)
+    }
+
+    fn send(&mut self, who: &str, now: u64) -> Vec<&'static str> {
         let s = self.at(who, now);
         if s.1 >= CEILING || s.2 >= HINTS {
-            return false;
+            return vec![];
         }
         s.2 += 1;
-        true
+        self.pending.remove(who).map(|w| w.into_iter().collect()).unwrap_or_default()
+    }
+
+    /// Hints kept for boxes that may be hinted now (the alarm sends them)
+    pub fn due(&mut self, now: u64) -> Vec<(String, Vec<&'static str>)> {
+        let boxes: Vec<String> = self.pending.keys().cloned().collect();
+        boxes.into_iter().filter_map(|b| {
+            let what = self.send(&b, now);
+            (!what.is_empty()).then_some((b, what))
+        }).collect()
+    }
+
+    /// Whether some hint waits: the alarm is wanted within a minute
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
     }
 }
 
@@ -82,7 +106,7 @@ mod tests {
                 // the box's challenge and its ask
                 if p.ask("box3", now).is_ok() && p.ask("box3", now).is_ok() {
                     *requests.entry(now / 60).or_default() += 2;
-                    hinted = p.hint("box3", now);
+                    hinted = !p.hint("box3", "compute-v1", now).is_empty();
                 } else {
                     hinted = false;
                 }
@@ -92,7 +116,7 @@ mod tests {
             }
             // once a minute something new for the box: hinted again
             if tenth % 600 == 599 {
-                hinted = p.hint("box3", now);
+                hinted = !p.hint("box3", "compute-v1", now).is_empty();
             }
         }
         let stopped = stopped.expect("the loop stops");
@@ -123,6 +147,30 @@ mod tests {
         assert!(taken.values().all(|&n| n <= CEILING), "{taken:?}");
     }
 
+    // a member revoked while their box was hinted this minute already: the
+    // revocation's hint is kept, coalesced, and sent when the minute rolls
+    // over, at the alarm (every 30 s while one waits)
+    #[test]
+    fn a_revocation_in_a_paced_minute_reaches_the_box_within_a_minute() {
+        let mut p = Pace::default();
+        let start = 29_950_000 * 60;
+        assert_eq!(p.hint("box3", "compute-v1", start + 5), vec!["compute-v1"]);
+        assert!(p.hint("box3", "net-v2", start + 20).is_empty(), "paced");
+        assert!(p.hint("box3", "compute-v1", start + 21).is_empty());
+        assert!(p.waiting());
+        let mut reached = None;
+        for t in (start + 30..start + 180).step_by(30) {
+            for (b, what) in p.due(t) {
+                assert_eq!(b, "box3");
+                assert_eq!(what, vec!["compute-v1", "net-v2"], "coalesced");
+                reached.get_or_insert(t);
+            }
+        }
+        let reached = reached.expect("the revocation reaches the box");
+        assert!(reached - (start + 20) <= 60, "{}s after", reached - (start + 20));
+        assert!(!p.waiting());
+    }
+
     #[test]
     fn a_member_using_the_app_is_never_refused() {
         let mut p = Pace::default();
@@ -143,10 +191,13 @@ mod tests {
             p.ask("a", start + 10).unwrap();
         }
         assert_eq!(p.ask("a", start + 10), Err(50));
-        assert!(!p.hint("a", start + 10), "no hint past the ceiling");
+        assert!(p.hint("a", "net-v2", start + 10).is_empty(), "no hint past the ceiling");
         assert!(p.ask("b", start + 10).is_ok(), "others go on");
         assert!(p.ask("a", start + 60).is_ok());
-        assert!(p.hint("a", start + 60) && !p.hint("a", start + 61), "one hint a minute");
+        assert_eq!(p.hint("a", "net-v2", start + 60), vec!["net-v2"], "kept from before, sent now");
+        assert!(p.hint("a", "compute-v1", start + 61).is_empty(), "one hint a minute");
+        assert_eq!(p.due(start + 120), vec![("a".to_string(), vec!["compute-v1"])]);
+        assert!(!p.waiting());
     }
 
     #[test]

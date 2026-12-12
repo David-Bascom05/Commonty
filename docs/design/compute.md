@@ -827,7 +827,8 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   request that hinted it again, until the object restarted (the #246
   deploy). The hints are now taken before the save; the controller paces
   every asker (pace.rs: 12 client requests a minute, past it a 429 with
-  Retry-After, and a box hinted at most once a minute); a box takes a hint
+  Retry-After, and a box hinted at most once a minute: a hint paced is kept,
+  coalesced, and sent by the alarm within a minute, never dropped); a box takes a hint
   at most once a minute and backs off after a failed ask; the app asks for
   the Computers list at most once a minute and backs off on failures.
   The users Worker's burst after it (13,000 in five minutes from 18:17 UTC)

@@ -1486,29 +1486,18 @@ impl DurableObject for Controller {
             let net_changed = std::mem::take(&mut engine.net.changed);
             let compute_changed = std::mem::take(&mut engine.compute.changed);
             self.save(&engine)?;
-            // boxes whose things moved on the private networks ask again now
-            // (a box hinted at most once a minute, pace.rs)
-            let hint_now = |box_key: &str| self.pace.borrow_mut().hint(box_key, now);
-            for box_key in net_changed {
-                if !hint_now(&box_key) {
-                    continue;
-                }
-                if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
-                    for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
-                        let _ = socket.send_with_str("net-v2");
-                    }
-                }
+            // boxes whose things moved on the private networks, or with new
+            // orders for their computers, ask again now: a box hinted at most
+            // once a minute, what is paced kept and sent by the alarm
+            // (pace.rs), never dropped
+            let hints: Vec<(String, &'static str)> = net_changed.into_iter().map(|k| (k, "net-v2"))
+                .chain(compute_changed.into_iter().map(|k| (k, "compute-v1"))).collect();
+            for (box_key, what) in hints {
+                let send = self.pace.borrow_mut().hint(&box_key, what, now);
+                self.send_hints(&engine, &box_key, &send);
             }
-            // boxes with new orders for their computers take them now
-            for box_key in compute_changed {
-                if !hint_now(&box_key) {
-                    continue;
-                }
-                if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
-                    for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
-                        let _ = socket.send_with_str("compute-v1");
-                    }
-                }
+            if self.pace.borrow().waiting() {
+                self.arm_in(30).await?;
             }
             // the box it concerns hears at once: a job for it waits, or its
             // owner changed (agents poll no more than every ten minutes)
@@ -1524,9 +1513,34 @@ impl DurableObject for Controller {
         self.arm().await?;
         Response::from_json(&reply)
     }
+    /// Hints to one box's sockets
+    fn send_hints(&self, engine: &Engine, box_key: &str, what: &[&'static str]) {
+        if what.is_empty() {
+            return;
+        }
+        if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
+            for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
+                for w in what {
+                    let _ = socket.send_with_str(w);
+                }
+            }
+        }
+    }
     async fn alarm(&self) -> Result<Response> {
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
+        // hints paced this minute go now their boxes may be hinted again
+        let due = self.pace.borrow_mut().due(now);
+        if !due.is_empty() {
+            if let Some(engine) = self.current()? {
+                for (box_key, what) in &due {
+                    self.send_hints(&engine, box_key, what);
+                }
+            }
+        }
+        if self.pace.borrow().waiting() {
+            self.arm_in(30).await?;
+        }
         // the names log only when placement's window nears its end: a
         // users Worker outage never stops this, placement pauses at its window
         let stored = self.current()?;
@@ -1646,6 +1660,8 @@ impl DurableObject for Controller {
         // slow mode: four times as long while busy
         let wait = if reason.is_some() { if slow { 120 } else { 30 } } else { 600 + (Date::now().as_millis() / 1000) % 300 };
         let wait = deferred.map_or(wait, |d| wait.min(d));
+        // a hint paced and kept goes within a minute (pace.rs)
+        let wait = if self.pace.borrow().waiting() { wait.min(30) } else { wait };
         self.state.storage().set_alarm(std::time::Duration::from_secs(wait)).await?;
         Response::ok("ok")
     }
