@@ -59,6 +59,13 @@ pub struct Config {
     /// made ready (`images.json`, see `Catalog`)
     #[serde(default)]
     pub installed_dir: Option<PathBuf>,
+    /// ZFS, for each attempt's dataset (disks.rs); none: no job runs
+    #[serde(default)]
+    pub zfs: Option<PathBuf>,
+    /// where the attempts' datasets are mounted: root's alone, beside the
+    /// spool (disks.rs); none: no job runs
+    #[serde(default)]
+    pub disks: Option<PathBuf>,
 }
 
 /// Where a ready image came from: built on this box from the release's
@@ -367,6 +374,22 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
             if owner.is_some() {
                 run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
             }
+            // the attempt's own dataset, its quota the job's scratch, made
+            // before and destroyed after as root (disks.rs). Each in a unit
+            // of its own: a mount made in this unit's mount namespace
+            // (ProtectHome) would not be seen by its main process
+            let helper = |what: String| {
+                format!(
+                    "+{} --wait --quiet --collect --property=Type=oneshot {} {what}",
+                    config.systemd_run.display(),
+                    config.executable.display()
+                )
+            };
+            run.arg(format!(
+                "--property=ExecStartPre={}",
+                helper(format!("attempt-disk-create {id} {}", a.requirements.scratch_bytes))
+            ))
+            .arg(format!("--property=ExecStopPost={}", helper(format!("attempt-disk-destroy {id}"))));
             let status = run
                 .args(["--quiet", "--collect", "--unit", &unit])
                 .arg(format!("--property=User={}", config.user))

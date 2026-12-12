@@ -12,19 +12,116 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
 
 pub use commonty_ci_client::transport::{Material, Stage};
 
-struct Machine(Child);
-impl Drop for Machine {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+struct Machine(Arc<Mutex<Child>>);
+impl Machine {
+    fn new(child: Child) -> Self {
+        Self(Arc::new(Mutex::new(child)))
+    }
+    fn exited(&self) -> Result<bool, String> {
+        let mut child = self.0.lock().map_err(|_| "machine lock poisoned")?;
+        Ok(child.try_wait().map_err(|e| e.to_string())?.is_some())
     }
 }
+impl Drop for Machine {
+    fn drop(&mut self) {
+        if let Ok(mut child) = self.0.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Over its cap: the overlay is larger than its share, or the dataset it is
+/// on (its quota the job's scratch) is all but full
+fn over_cap(disk: &Path, cap: u64) -> std::io::Result<bool> {
+    let room = disk.parent().map_or(Ok(u64::MAX), fs2::available_space)?;
+    Ok(crate::disks::written(disk)? > cap || room < 64 << 20)
+}
+
+/// A job's disk is a thin overlay on the shared image, on a dataset whose
+/// quota is the job's scratch (disks.rs): that is the hard cap. This watch
+/// stops the VM once the overlay's real size passes the disk's share of it,
+/// or its size cannot be read, so the attempt ends saying why.
+struct Watch {
+    disk: PathBuf,
+    over: Arc<AtomicBool>,
+    unreadable: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl Watch {
+    fn start(disk: PathBuf, cap: u64, machine: &Machine) -> Self {
+        let watched = disk.clone();
+        let over = Arc::new(AtomicBool::new(false));
+        let unreadable = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let child = Arc::clone(&machine.0);
+        let thread = {
+            let (over, unreadable, done) = (Arc::clone(&over), Arc::clone(&unreadable), Arc::clone(&done));
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    let stop = match over_cap(&disk, cap) {
+                        Ok(over) => over,
+                        Err(_) => {
+                            unreadable.store(true, Ordering::SeqCst);
+                            true
+                        }
+                    };
+                    if stop {
+                        over.store(true, Ordering::SeqCst);
+                        if let Ok(mut child) = child.lock() {
+                            let _ = child.kill();
+                        }
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            })
+        };
+        Self { disk: watched, over, unreadable, done, thread: Some(thread) }
+    }
+    /// The job's error, or why it was stopped instead. ZFS counts a file's
+    /// blocks only once its transaction group is written (5 s at most), so a
+    /// job that met its quota between two looks is looked at again, briefly.
+    fn reason<T>(&self, result: Result<T, String>, cap: u64) -> Result<T, String> {
+        if result.is_err() && !self.over.load(Ordering::SeqCst) {
+            let until = Instant::now() + Duration::from_secs(7);
+            while Instant::now() < until {
+                if over_cap(&self.disk, cap).unwrap_or(true) {
+                    self.over.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err("stopped: the job's disk could not be measured".into());
+        }
+        if self.over.load(Ordering::SeqCst) {
+            return Err(format!("stopped: the job wrote more than its scratch allows ({} MiB)", cap >> 20));
+        }
+        result
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 struct Ephemeral {
     paths: Vec<PathBuf>,
 }
@@ -128,11 +225,18 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         .checked_sub(size.checked_mul(2).ok_or("source size overflow")?)
         .and_then(|n| n.checked_sub(128 * 1024 * 1024))
         .ok_or("source exceeds admitted scratch capacity")?;
-    let virtual_size = (remaining / 2) / (1024 * 1024) * (1024 * 1024);
+    // what the job's disk may take on the pool; the guest sees at least
+    // that much (vm.rs: a thin overlay, never smaller than its image)
+    let write_cap = (remaining / 2) / (1024 * 1024) * (1024 * 1024);
     let output_capacity = remaining / 4;
     fs::create_dir_all(runtime).map_err(|e| e.to_string())?;
-    let attempt_data = config.spool.join("disks").join(id);
-    fs::create_dir_all(&attempt_data).map_err(|e| e.to_string())?;
+    // the attempt's own dataset, admitted and made before it started
+    // (disks.rs, ExecStartPre)
+    let disks = config.disks.as_deref().ok_or("this box gives CI no disk directory")?;
+    let attempt_data = disks.join(id);
+    if crate::disks::promise(disks, id) != Some(input.requirements.scratch_bytes) {
+        return Err("the attempt has no disk space made for it".into());
+    }
     let disk = attempt_data.join("guest.qcow2");
     let source_disk = attempt_data.join("source.raw");
     let key = runtime.join("disk.key");
@@ -182,7 +286,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     }
     let status = config
         .installed
-        .create_disk(input, &request.image, &disk, &key, virtual_size)?
+        .create_disk(input, &request.image, &disk, &key, write_cap)?
         .stdout(Stdio::null())
         .status()
         .map_err(|e| e.to_string())?;
@@ -211,6 +315,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
             &attempt_data,
             id,
             output_capacity,
+            write_cap,
         )
         .and_then(|output| store.candidate(output, &authorized));
         if result.is_err() {
@@ -219,7 +324,7 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
         return result;
     }
     let result = (|| {
-        let mut machine = Machine(
+        let machine = Machine::new(
             config
                 .installed
                 .launch(
@@ -235,23 +340,26 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
                 .spawn()
                 .map_err(|e| e.to_string())?,
         );
+        let watch = Watch::start(disk.clone(), write_cap, &machine);
         let deadline = Instant::now() + Duration::from_secs(authorized.input().timeout_seconds);
         let stream = loop {
             match UnixStream::connect(&socket) {
                 Ok(stream) => break stream,
                 Err(_)
-                    if Instant::now() < deadline
-                        && machine.0.try_wait().map_err(|e| e.to_string())?.is_none() =>
+                    if Instant::now() < deadline && !machine.exited()? =>
                 {
                     std::thread::sleep(Duration::from_millis(50))
                 }
-                Err(_) => return Err("guest did not start its result channel".into()),
+                Err(_) => return watch.reason(Err("guest did not start its result channel".into()), write_cap),
             }
         };
-        let output = guest::receive(
-            DeadlineStream { stream, deadline },
-            &config.spool.join("outputs").join(id),
-            output_capacity,
+        let output = watch.reason(
+            guest::receive(
+                DeadlineStream { stream, deadline },
+                &config.spool.join("outputs").join(id),
+                output_capacity,
+            ),
+            write_cap,
         )?;
         // Terminate the whole VM before releasing disk keys or reporting final
         // output. Guest background processes cannot outlive the attempt.
@@ -296,6 +404,7 @@ fn run_windows(
     attempt_data: &Path,
     id: &str,
     output_capacity: u64,
+    write_cap: u64,
 ) -> Result<commonty_ci_client::Output, String> {
     let firmware = config.installed.windows.as_ref().ok_or("this box runs no Windows guests")?;
     let request_disk = runtime.join("request.disk");
@@ -326,7 +435,7 @@ fn run_windows(
     output.set_len(whole_mib(crate::vm::SECTOR + output_capacity)).map_err(|e| e.to_string())?;
     drop(output);
     // a TPM for this job only, gone with it
-    let _tpm = Machine(
+    let _tpm = Machine::new(
         std::process::Command::new(&firmware.swtpm)
             .env_clear()
             .args(["socket", "--tpm2", "--tpmstate"])
@@ -345,7 +454,7 @@ fn run_windows(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let mut machine = Machine(
+    let machine = Machine::new(
         config
             .installed
             .launch_windows(authorized.input(), image, disk, key, &request_disk, source_disk, &output_disk, &vars, &tpm)?
@@ -353,9 +462,10 @@ fn run_windows(
             .spawn()
             .map_err(|e| e.to_string())?,
     );
+    let watch = Watch::start(disk.to_path_buf(), write_cap, &machine);
     // the guest powers off when its output is written
     loop {
-        if machine.0.try_wait().map_err(|e| e.to_string())?.is_some() {
+        if machine.exited()? {
             break;
         }
         if Instant::now() > deadline {
@@ -364,18 +474,102 @@ fn run_windows(
         std::thread::sleep(Duration::from_millis(200));
     }
     drop(machine);
-    let mut file = File::open(&output_disk).map_err(|e| e.to_string())?;
-    file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
-    // a guest that failed says why (the executor's own message, bounded)
-    let mut head = [0u8; 12];
-    file.read_exact(&mut head).map_err(|e| e.to_string())?;
-    if &head[..8] == b"CMTCIERR" {
-        let length = (u32::from_le_bytes(head[8..].try_into().unwrap()) as usize).min(512);
-        let mut message = vec![0u8; length];
-        file.read_exact(&mut message).map_err(|e| e.to_string())?;
-        let text: String = String::from_utf8_lossy(&message).chars().filter(|c| !c.is_control()).collect();
-        return Err(format!("the Windows guest failed: {text}"));
+    let result = (|| {
+        let mut file = File::open(&output_disk).map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
+        // a guest that failed says why (the executor's own message, bounded)
+        let mut head = [0u8; 12];
+        file.read_exact(&mut head).map_err(|e| e.to_string())?;
+        if &head[..8] == b"CMTCIERR" {
+            let length = (u32::from_le_bytes(head[8..].try_into().unwrap()) as usize).min(512);
+            let mut message = vec![0u8; length];
+            file.read_exact(&mut message).map_err(|e| e.to_string())?;
+            let text: String = String::from_utf8_lossy(&message).chars().filter(|c| !c.is_control()).collect();
+            return Err(format!("the Windows guest failed: {text}"));
+        }
+        file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
+        guest::receive(file.take(output_capacity), &config.spool.join("outputs").join(id), output_capacity)
+    })();
+    watch.reason(result, write_cap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a job writing past its cap: its VM is stopped and the attempt says why
+    #[test]
+    fn a_job_writing_past_its_cap_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("guest.qcow2");
+        fs::write(&disk, vec![1u8; 1 << 20]).unwrap();
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(disk.clone(), 4 << 20, &machine);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!machine.exited().unwrap(), "stopped under its cap");
+        fs::write(&disk, vec![1u8; 8 << 20]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !machine.exited().unwrap() {
+            assert!(Instant::now() < deadline, "not stopped over its cap");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let error = watch.reason(Err::<(), _>("guest closed".into()), 4 << 20).unwrap_err();
+        assert!(error.contains("wrote more than its scratch allows (4 MiB)"), "{error}");
     }
-    file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
-    guest::receive(file.take(output_capacity), &config.spool.join("outputs").join(id), output_capacity)
+
+    // a job under its cap keeps its own result
+    #[test]
+    fn a_job_under_its_cap_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("guest.qcow2");
+        fs::write(&disk, vec![1u8; 1 << 20]).unwrap();
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(disk, 64 << 20, &machine);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!machine.exited().unwrap());
+        assert_eq!(watch.reason(Ok(7), 64 << 20), Ok(7));
+    }
+
+    // a disk that cannot be measured counts as over its cap
+    #[test]
+    fn an_unreadable_disk_stops_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(dir.path().join("gone.qcow2"), 64 << 20, &machine);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !machine.exited().unwrap() {
+            assert!(Instant::now() < deadline, "not stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let error = watch.reason(Ok(()), 64 << 20).unwrap_err();
+        assert!(error.contains("could not be measured"), "{error}");
+    }
+
+    // a writer going as fast as it can is stopped soon after its cap
+    #[test]
+    fn a_fast_writer_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = dir.path().join("guest.qcow2");
+        fs::write(&disk, b"").unwrap();
+        let machine = Machine::new(std::process::Command::new("sleep").arg("60").spawn().unwrap());
+        let watch = Watch::start(disk.clone(), 8 << 20, &machine);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (disk, stop) = (disk.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut f = File::options().append(true).open(&disk).unwrap();
+                while !stop.load(Ordering::SeqCst) {
+                    f.write_all(&[1u8; 1 << 16]).unwrap();
+                }
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !machine.exited().unwrap() {
+            assert!(Instant::now() < deadline, "not stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        writer.join().unwrap();
+        assert!(watch.reason(Ok(()), 8 << 20).unwrap_err().contains("wrote more than"));
+    }
 }

@@ -344,6 +344,69 @@ in
       == "Replicated";
     pkgs.writeText "mail-config" "ok";
 
+  # the lean Windows image on every box that can run Windows VMs, never by
+  # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
+  # boots Windows guests and offers it; one with 8 GiB or an ARM box does not.
+  # Building this builds the box's image script (the runtime checks of KVM,
+  # VMX or SVM and the licence are in it)
+  ci-windows-lean-capability =
+    let
+      gib = 1024 * 1024 * 1024;
+      boxOf =
+        memory: system:
+        (self.lib.mkBox {
+          name = "box";
+          fleet = {
+            adminKeys = [ "ssh-ed25519 AAAA test" ];
+            unlockUrl = "https://unlock.invalid";
+            recoveryRecipient = "age1test";
+            storageUrl = "https://storage.invalid";
+            storageWorkerKey = "2222222222222222222222222222222222222222222222222222222222222222";
+            controlUrl = "https://control.invalid";
+            controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+            controlEpoch = 1;
+            usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+          };
+          facts = {
+            inherit system memory;
+            hostId = "8425e349";
+            disks = {
+              system = [ "/dev/disk/by-id/a" ];
+              data = [ ];
+            };
+            initrdModules = [ ];
+            cpus = 8;
+            storage = {
+              region = "us-east";
+              home = "house";
+            };
+            ci = {
+              cpus = 4;
+              memoryGiB = 8;
+              images = [ "nixos" ];
+            };
+          };
+        }).config;
+      settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
+      big = boxOf (16 * gib) "x86_64-linux";
+      small = boxOf (8 * gib) "x86_64-linux";
+      arm = boxOf (16 * gib) "aarch64-linux";
+    in
+    assert big.commonty.ci.images.build == [ "nixos" "windows-lean" ];
+    assert big.commonty.ci.images.memoryGiB == 7;
+    assert (settings big).installed ? windows;
+    assert builtins.elem "ci-image:windows-lean" big.commonty.control.capabilities;
+    assert small.commonty.ci.images.build == [ "nixos" ];
+    assert small.commonty.ci.images.memoryGiB == 3;
+    assert !((settings small).installed ? windows);
+    assert !(builtins.elem "ci-image:windows-lean" small.commonty.control.capabilities);
+    assert arm.commonty.ci.images.build == [ "nixos" ];
+    # a job's scratch is what it may write, the same on every box; the pool
+    # decides at each start
+    assert (settings big).installed.maximum_scratch_bytes == 64 * gib;
+    assert (settings small).installed.maximum_scratch_bytes == 64 * gib;
+    pkgs.writeText "ci-windows-lean-capability" big.systemd.services.commonty-ci-images.serviceConfig.ExecStart;
+
   # the installer's look for newer firmware, against a stand-in for fwupd
   firmware =
     pkgs.runCommand "firmware-check"
@@ -623,6 +686,9 @@ in
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
+  # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
+  # writing past its scratch stopped
+  ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)

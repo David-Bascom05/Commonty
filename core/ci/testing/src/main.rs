@@ -165,14 +165,16 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         File::open(&bundle).unwrap(),
         File::create(&source).unwrap(),
         &[10; 32],
-        &[0x11; 32],
+        // sealed to the job (its id is the byte repeated)
+        &[u8::from_str_radix(&job_byte(), 16).unwrap(); 32],
     )
     .unwrap();
     let source_hash =
         commonty_ci_executor::guest::stream_hash(File::open(&source).unwrap()).unwrap();
     let input = Input {
         version: 1,
-        job: "11".repeat(32),
+        // a second job in the same box is another byte (ci-vm-thin)
+        job: job_byte().repeat(32),
         source: source_hash,
         revision,
         workflow: ".commonty/workflows/check.yml".into(),
@@ -193,7 +195,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
             cpu_millis: if windows { 2000 } else { 1000 },
             // an image that needs more (the full Ubuntu image's disk, Windows) says so
             memory_bytes: env_u64("COMMONTY_CI_FIXTURE_MEMORY_MIB", if windows { 3584 } else { 1536 }) * 1024 * 1024,
-            scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", if windows { 320 } else { 32 }) * 1024 * 1024 * 1024,
+            scratch_bytes: env_u64("COMMONTY_CI_FIXTURE_SCRATCH_GIB", 32) * 1024 * 1024 * 1024,
             named: if windows {
                 vec![commonty_control_worker::protocol::ResourceUse {
                     id: "88".repeat(32),
@@ -224,7 +226,7 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
     )
     .unwrap();
     let assignment = JobAssignment {
-        id: 1,
+        id: u64::from_str_radix(&job_byte(), 16).unwrap() - 0x10,
         job: input.job.clone(),
         subject: public(3),
         attempt: 1,
@@ -307,6 +309,13 @@ fn download(saved: &Saved, hash: &str) -> Vec<u8> {
     assert_eq!(digest(&result), hash);
     result
 }
+/// The job's id byte (two hex digits above 10): 11 unless the test runs more than one
+fn job_byte() -> String {
+    let byte = std::env::var("COMMONTY_CI_FIXTURE_JOB").unwrap_or_else(|_| "11".into());
+    assert!(byte.len() == 2 && u8::from_str_radix(&byte, 16).is_ok_and(|b| b > 0x10), "COMMONTY_CI_FIXTURE_JOB: two hex digits above 10");
+    byte
+}
+
 fn verify(root: &Path) {
     let saved: Saved = adapter::read_json(&root.join("owner.json")).unwrap();
     let req = adapter::Request {

@@ -188,6 +188,19 @@ Walls hit so far:
 - One microVM per job, made for the job and destroyed after.
 - Its disk is throwaway and encrypted with a key made for the job and
   dropped at its end, so nothing is readable after.
+- Its disk is a thin overlay on the shared, read-only image (David's
+  decision, 2026-12-11): nothing is reserved for the image's virtual size,
+  and the guest sees at least that size. The job's scratch caps what it
+  writes: each attempt's disks live on a ZFS dataset of its own whose quota
+  is the job's scratch, made as root before the attempt and destroyed after
+  (`disks.rs`, in `/data/ci-disks`, root's alone; a unit of its own before and after the attempt's, outside its mount namespace), so the cap
+  holds however fast the job writes. A watch stops the VM once the overlay
+  passes its share, or cannot be measured, so the attempt ends saying why
+  (`host.rs`, `Watch`). A box admits a job only while a quarter of the pool
+  stays free, counting what the jobs running beside it may still write;
+  admission and its record are one step under one lock. One job may write
+  64 GiB at most on any box (`os/services/ci/capability.nix`); a box whose
+  spool is not on ZFS runs no job.
 - The job holds one token, good for that job alone and only while it runs.
 - A job reaches the network outward only: never the box's own services or
   another job.
@@ -434,10 +447,9 @@ Decided 2026-12-07 (David):
   side and the engine as their Nix closure, run by Ubuntu's systemd, steps
   run as `runner` (uid 1001, passwordless sudo, docker) with the image's
   `/etc/environment`, cloud-init off, the build's user, unit and CA gone.
-  Its disk is 90 GiB (GitHub's tools take about 70), so its jobs ask for
-  176 GiB of scratch (the executor gives a job's disk half its scratch);
-  a box offers it only when its facts give that much scratch and 5 GiB to
-  build in (a 3.5 GiB VM with swap; `images.nix` asserts both). Building
+  Its disk is 90 GiB (GitHub's tools take about 70); a box offers it only
+  when it gives 5 GiB to build in (a 3.5 GiB VM with swap; `images.nix`
+  asserts it). Building
   it downloads about 15.5 GiB from where each file came and the 1.3 GiB
   bundle (published as the `ci-inputs-ubuntu-full-20261208` release
   asset), and its layers take about 25 GiB. `ci-image-replay` checks the record, lock and replay
@@ -462,15 +474,22 @@ Decided 2026-12-07 (David):
   - no cloud-init at boot (no cloud to ask), no Azure agent, the hostname
     `runnervm`;
   - a job's VM has the memory and cores the box gives it (GitHub: 4 cores,
-    16 GiB), and its disk is the job's scratch;
+    16 GiB), and what it writes is the job's scratch;
   - steps run as `runner` with `HOME=/home/runner` and the image's
     `/etc/environment`, through the engine (wrkflw), not GitHub's runner:
     its walls (Engine) apply, and a job asking for another OS in its matrix
     is refused rather than run as Linux.
 - What boxes carry now: home1 (i5-7200U) the self-test `nixos`, `commonty`
-  and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those and `android`. Jobs
-  get at most 2 cores, 4 GiB and 32 GiB of scratch on home1, and 4 cores,
-  8 GiB and 64 GiB on home2.
+  and `ubuntu-slim`; home2 (16 GB Ryzen laptop) those, `android` and
+  `windows-lean`. Jobs get at most 2 cores and 4 GiB on home1, and 4 cores
+  and 8 GiB on home2.
+- `windows-lean` (David's decision, 2026-12-11): every box that can run
+  Windows VMs builds it, never by hand. The release gives it to an x86 box
+  with the memory for its build (7 GiB) and 4 GiB beside it
+  (`os/services/ci/capability.nix`); the build on the box checks the rest,
+  KVM with VMX or SVM and the licence in its firmware (MSDM), and a quarter
+  of the pool free once it is in. Image builds take a quarter of the box's
+  memory, 3 to 8 GiB, or what the lean image needs where it is built.
 
 ## Actions
 

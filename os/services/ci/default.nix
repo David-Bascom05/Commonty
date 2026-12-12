@@ -11,10 +11,14 @@ let
     executable = lib.getExe cfg.package;
     user = "commonty-ci";
     installed_dir = cfg.images.installedDir;
+    # each attempt's disks on a dataset of its own, its quota the job's
+    # scratch (core/ci/executor/src/disks.rs): the spool must be on ZFS
+    zfs = lib.getExe' config.boot.zfs.package "zfs";
+    disks = cfg.disksDir;
     installed = cfg.installed // {
       qemu = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
       qemu_img = "${pkgs.qemu_kvm}/bin/qemu-img";
-    } // lib.optionalAttrs (builtins.elem "windows" cfg.images.build) {
+    } // lib.optionalAttrs (builtins.elem "windows" cfg.images.build || builtins.elem "windows-lean" cfg.images.build) {
       # Windows guests boot UEFI with Secure Boot and a TPM of their own
       windows = (pkgs.callPackage ../../../core/ci/images/windows { }).firmware;
     };
@@ -35,6 +39,8 @@ in {
     uid = lib.mkOption { type = lib.types.ints.between 1 65535; default = 62401; description = "Stable dedicated CI UID, also used by the independently checked egress firewall."; };
     privateDir = lib.mkOption { type = lib.types.str; default = "/var/lib/commonty-ci-private"; };
     stateDir = lib.mkOption { type = lib.types.str; default = "/data/ci"; };
+    # beside the spool, never in it (the CI user owns the spool): root's alone
+    disksDir = lib.mkOption { type = lib.types.str; default = "/data/ci-disks"; };
   };
   config = lib.mkIf cfg.enable ({
     assertions = [{
@@ -49,6 +55,7 @@ in {
       "d ${cfg.privateDir} 0700 root root -"
       "d ${cfg.stateDir} 0700 commonty-ci commonty-ci -"
       "d ${cfg.stateDir}/inputs 0700 commonty-ci commonty-ci -"
+      "d ${cfg.disksDir} 0711 root root -"
       "d /run/commonty-ci 0700 root root -"
       "d /run/commonty-ci/inbox 0700 root root -"
     ];

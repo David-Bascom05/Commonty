@@ -42,15 +42,16 @@ box.succeed("COMMONTY_CI_FIXTURE_OS=Windows commonty-ci-fixture prepare /tmp/own
 if nix.get("keepDisks"):
     # the job's disks (the fixture's test keys only) as the result, for a
     # run one level down (tests/ci/windows-one-level.sh); the job is not waited for
-    box.wait_until_succeeds("ls /run/commonty-ci-*/request.disk /data/ci/disks/*/output.raw", timeout=300)
-    box.succeed("mkdir -p /tmp/disks && cp /run/commonty-ci-*/request.disk /data/ci/disks/*/source.raw /tmp/disks/"
-                " && head -c 512 /data/ci/disks/*/output.raw > /tmp/disks/output.head"
-                " && stat -c %s /data/ci/disks/*/output.raw > /tmp/disks/output.size && cp -r /tmp/owner /tmp/disks/owner")
+    box.wait_until_succeeds("ls /run/commonty-ci-*/request.disk /data/ci-disks/*/output.raw", timeout=300)
+    box.succeed("mkdir -p /tmp/disks && cp /run/commonty-ci-*/request.disk /data/ci-disks/*/source.raw /tmp/disks/"
+                " && head -c 512 /data/ci-disks/*/output.raw > /tmp/disks/output.head"
+                " && stat -c %s /data/ci-disks/*/output.raw > /tmp/disks/output.size && cp -r /tmp/owner /tmp/disks/owner")
     box.copy_from_vm("/tmp/disks", "")
 else:
     box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=2400)
     box.succeed("commonty-ci-fixture verify /tmp/owner")
     # nothing of the job is left on the host: its disks, its TPM, its keys
-    box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
+    # the attempt unit ends (and its dataset goes) just after its result
+    box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
     box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
     box.succeed("test -z \"$(find /run -maxdepth 3 -name 'request.disk' -print -quit)\"")

@@ -1,6 +1,8 @@
 //! Durable CI attempts and the installed VM boundary.
 
 pub mod adapter;
+#[cfg(unix)]
+pub mod disks;
 pub mod engine;
 mod redact;
 pub mod runas;

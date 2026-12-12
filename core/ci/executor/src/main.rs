@@ -106,6 +106,16 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         #[cfg(unix)]
+        [command, id, scratch] if command == "attempt-disk-create" => {
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
+            commonty_ci_executor::disks::create(&config, id, scratch.parse().map_err(|_| "invalid scratch")?)
+        }
+        #[cfg(unix)]
+        [command, id] if command == "attempt-disk-destroy" => {
+            let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
+            commonty_ci_executor::disks::destroy(&config, id)
+        }
+                #[cfg(unix)]
         [command, id] if command == "run-attempt" => {
             let config = adapter::load_config(Path::new("/etc/commonty-ci/config.json"))?;
             let credentials = std::env::var_os("CREDENTIALS_DIRECTORY")

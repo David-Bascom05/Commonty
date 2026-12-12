@@ -116,6 +116,9 @@
                   (builtins.readFile ../../core/ci/executor/src/lib.rs)));
                 # the box's own key replaces these once its agent wrote it
                 unset = lib.fixedWidthString 64 "0" "";
+                ram = (facts.memory or 0) / gib;
+                ci = import ../services/ci/capability.nix { inherit lib; };
+                lean = ci.windowsLean { inherit (facts) system; memoryGiB = ram; };
               in
               {
                 enable = lib.throwIfNot (pin.guest_protocol == protocol)
@@ -137,16 +140,21 @@
                   apple_hardware = false;
                   maximum_cpu_millis = 1000 * facts.ci.cpus;
                   maximum_memory_bytes = facts.ci.memoryGiB * gib;
-                  maximum_scratch_bytes = facts.ci.scratchGiB * gib;
+                  # the most one job may write; whether the pool can give
+                  # it now, keeping a quarter free, the executor measures
+                  # at each job's start (core/ci/executor/src/host.rs, admit)
+                  maximum_scratch_bytes = ci.jobScratchGiB * gib;
                 };
                 images = {
-                  build = facts.ci.images;
+                  # the lean Windows image on every box that can run Windows
+                  # VMs (capability.nix), never by hand
+                  build = lib.unique (facts.ci.images ++ lib.optional lean "windows-lean");
                   # the images' own revision, not the release's: an OS
                   # release that leaves them alone rebuilds none
                   inherit (pin) revision;
                   guestProtocol = pin.guest_protocol;
                   cpus = facts.ci.buildCpus or 1;
-                  memoryGiB = facts.ci.buildMemoryGiB or 3;
+                  memoryGiB = ci.buildMemoryGiB { memoryGiB = ram; windowsLean = lean; };
                 };
               }
             );
