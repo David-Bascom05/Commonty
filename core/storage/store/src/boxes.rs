@@ -103,6 +103,19 @@ pub fn atomic_write(
     bytes: &[u8],
     faults: Option<&Faults>,
 ) -> io::Result<()> {
+    write_whole(root, name, bytes, faults, true)
+}
+
+// Whole or not at all, as `atomic_write`, but left to the system to put on
+// the disk: after a crash the name holds these bytes, the ones before, or
+// (on a file system that reorders a rename before data) none it can read
+fn write_whole(
+    root: &Path,
+    name: &str,
+    bytes: &[u8],
+    faults: Option<&Faults>,
+    flushed: bool,
+) -> io::Result<()> {
     let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
     let dest = root.join(name);
     let dir = dest.parent().unwrap_or(root).to_path_buf();
@@ -130,15 +143,38 @@ pub fn atomic_write(
     step(faults)?;
     f.write_all(&bytes[half..])?;
     step(faults)?;
-    f.sync_all()?;
+    if flushed {
+        f.sync_all()?;
+    }
     drop(f);
     step(faults)?;
     fs::rename(&tmp, &dest)?;
     step(faults)?;
     // Windows opens no directory as a file; NTFS journals the rename itself
     #[cfg(unix)]
-    File::open(&dir)?.sync_all()?;
+    if flushed {
+        File::open(&dir)?.sync_all()?;
+    }
     Ok(())
+}
+
+// What a box keeps whole but does not flush: the owner's health record
+// (a status the next one replaces; a bad one reads as none) and a device's
+// catalog mark (`index/<device>.<change key>`), which only says the catalog
+// put and flushed before it was read already: lost, the catalog is read
+// again. Everything else is on the disk before a put answers
+pub fn flushes(name: &str) -> bool {
+    !unflushed(name)
+}
+
+fn unflushed(name: &str) -> bool {
+    let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
+    let index = dir == "index" || dir.ends_with("/index");
+    file == crate::health::HEALTH
+        || (index
+            && file
+                .split_once('.')
+                .is_some_and(|(d, _)| d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit())))
 }
 
 const MARKER: &str = "commonty-box";
@@ -220,7 +256,7 @@ impl PieceStore for DirStore {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         check_name(name)?;
         self.up()?;
-        atomic_write(&self.root, name, bytes, self.faults.as_deref())
+        write_whole(&self.root, name, bytes, self.faults.as_deref(), !unflushed(name))
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         check_name(name)?;
