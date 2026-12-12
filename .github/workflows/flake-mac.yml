@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         rep: [1, 2, 3]
-        os: [macos-latest, macos-15-intel]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: fd81a58521a0419dfbbc4b1f0cb7b66db5cf7ae4
+          ref: d1fe38fca15bd221801d03af5182ade9e9ae3ccc
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -43,12 +43,13 @@ jobs:
           ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do :; done ) &
           sleep 3
           pass=0; fail=0
-          for k in $(seq 1 6); do
-            if "$bin" > whole.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "WHOLE FAILED $k"; grep -E "panicked|FAILED" whole.txt | head -5; fi
+          for k in $(seq 1 8); do
+            if "$bin" --nocapture > whole.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "WHOLE FAILED $k"; grep -E "panicked|FAILED" whole.txt | head -5; fi
+            echo "RUN $k $(grep -o 'PHTIME [a-z0-9]* [0-9.]*[a-zµ]*' whole.txt | tr '\n' ' ')"
           done
           echo "WHOLE SUITE pass=$pass fail=$fail"
           pass=0; fail=0
-          for k in $(seq 1 30); do
+          for k in $(seq 1 0); do
             if "$bin" e2e_git > one.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "E2E_GIT FAILED $k"; grep -E "panicked|both still" one.txt | head -3; fi
           done
           echo "E2E_GIT pass=$pass fail=$fail"
