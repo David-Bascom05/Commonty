@@ -188,6 +188,7 @@ pub fn sendable(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, 
 /// public now, and the commit exactly the fork branch's head as fetched for
 /// that pull request (pulls.rs); the box checks it is on the fork's tips
 pub fn sendable_from(c: &mut dyn crate::storage::Storage, local: &crate::app::Local, repo: &str, commit: &str, fork_pull: Option<u64>) -> Result<bool, String> {
+    let _use = crate::mirrors::using();
     if !commit.bytes().all(|b| b.is_ascii_hexdigit()) || commit.len() != 40 {
         return Ok(false);
     }

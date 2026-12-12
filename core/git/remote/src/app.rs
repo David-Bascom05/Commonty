@@ -594,6 +594,7 @@ impl Local {
             | Action::Paths { repo, .. } => repo,
             _ => return None,
         };
+        let _use = crate::mirrors::using();
         let (card, conflicts) = self.quick_card(repo)?;
         let read = || -> Result<Value, String> {
             let open = || Repo::open(&self.bare(repo)).map_err(view);
@@ -614,7 +615,11 @@ impl Local {
                 _ => Err("not a read".into()),
             }
         };
-        read().ok().map(Ok)
+        let out = read().ok().map(Ok);
+        if out.is_some() {
+            crate::mirrors::used(&self.kept(repo));
+        }
+        out
     }
 
     // The list of the member's repositories as last drawn, kept on the
@@ -740,6 +745,7 @@ impl Local {
         let want: BTreeMap<String, String> = l.listing().into_iter().filter(|(_, o)| git.has(o)).collect();
         git.set_refs(&want)?;
         took.refs = t.elapsed().as_millis();
+        crate::mirrors::used(&kept);
         Ok((l, want))
     }
 
@@ -804,6 +810,8 @@ impl Local {
     }
 
     pub fn run(&self, c: &mut dyn Storage, a: Action) -> Result<Value, String> {
+        // no copy is taken away while it is read (mirrors.rs)
+        let _use = crate::mirrors::using();
         // written in someone else's repository: replies there are heard
         let wrote_in = match &a {
             Action::NewIssue { owner: Some(o), repo, .. }

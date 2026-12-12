@@ -112,8 +112,8 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
-    // one budget for Photos' and Movies' recent pictures and the map's tiles
-    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); }
+    // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
+    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
     Ok(settings)
 }
 
@@ -261,7 +261,7 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
+pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = crate::git::action(action)?;
@@ -272,6 +272,8 @@ pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<S
     };
     // a page waits on every call it shows: the slow ones are said, to be fixed
     let took = began.elapsed().as_millis();
+    // the copies within the recently viewed budget, behind the answer
+    std::thread::spawn(move || { use tauri::Manager; crate::git::trim(&app.state::<Device>()) });
     if took >= 150 {
         eprintln!("git: {what} took {took} ms");
     }

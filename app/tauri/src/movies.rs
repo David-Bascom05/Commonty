@@ -276,7 +276,7 @@ impl Device {
 
 // Movies' share of "Keep recently viewed" (one budget with Photos and the map)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::map::held(device))
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::map::held(device)).saturating_sub(crate::git::held(device))
 }
 
 /// What Movies' recent caches hold now, every library open here.

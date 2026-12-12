@@ -19,6 +19,7 @@ pub mod gitcli;
 pub mod gixops;
 pub mod helper;
 pub mod lfs;
+pub mod mirrors;
 pub mod order;
 pub mod notify;
 pub mod packages;

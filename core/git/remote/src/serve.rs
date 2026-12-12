@@ -72,6 +72,8 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 
 /// One git request from a program
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+    // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
+    let _use = crate::mirrors::using();
     match req {
         Request::GitRepos => run(with, |c| {
             if let Err(e) = c.sync() {

@@ -726,6 +726,8 @@ impl Device {
         // the repository at the branch's tip, from this device's mirror
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
         let local = crate::git::local(&self.dir.join("git"), &me);
+        // the copy is read below: not taken away meanwhile (mirrors.rs)
+        let _use = commonty_git::mirrors::using();
         let (_, refs) = self.with_client_mut(|c| local.mirror(c, repo))?;
         let revision = refs.get(&format!("refs/heads/{branch}")).or_else(|| refs.get(branch)).cloned().ok_or("no such branch")?;
         let bare = local.bare(repo);
