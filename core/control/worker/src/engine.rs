@@ -406,21 +406,16 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
-                                match engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))? {
-                                    // one its box never made, gone at once
-                                    None => serde_json::to_string(&serde_json::json!({ "id": c.id, "purged": true })).map_err(|e| e.to_string())?,
-                                    Some(k) => {
-                                        // in Trash it is off the network; back, on it again
-                                        match c.what.as_str() {
-                                            "delete" => engine.net.remove(&owner, &k.name, now),
-                                            "restore" => {
-                                                engine.net.place(&owner, &k.name, "computer", &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
-                                            }
-                                            _ => {}
-                                        }
-                                        serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
+                                let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                // in Trash it is off the network; back, on it again
+                                match c.what.as_str() {
+                                    "delete" => engine.net.remove(&owner, &k.name, now),
+                                    "restore" => {
+                                        engine.net.place(&owner, &k.name, "computer", &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
                                     }
+                                    _ => {}
                                 }
+                                serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
                             }
                             _ => {
                                 let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();

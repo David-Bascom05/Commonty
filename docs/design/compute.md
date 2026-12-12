@@ -649,12 +649,18 @@ Built:
   waited is handed on, so a computer made and started is one write
   (`ROWS_PER_COMPUTE_REPORT`, measured 3). An answered order leaves the
   waiting. A failed create marks the computer unmade (nothing to start;
-  deleting and purging it touch no box), a failed start leaves it stopped,
+  deleting it touches no box), a failed start leaves it stopped,
   and the box's words are kept on it (at most 200 bytes) until an order of
   it succeeds, so the record never says running when its box could not
-  start it. An order the box took already (the agent asked again after a
-  restart) is answered `stale`, and the agent judges it from the box's
-  status instead. The list shows each computer's order still with its box
+  start it. The agent fails closed: only the service's own answer, or
+  what the box's status shows, counts as done. A refusal is checked against
+  the status (a purge of a computer the box never had is what was ordered);
+  an order the box took already (`stale`, the agent asked again after a
+  restart) or one the service never answered is judged from the status
+  alone, and told as `unknown` when that cannot be, or when the status
+  cannot show the verb. Only a definite refusal of a create marks a computer
+  unmade, an unknown one only says it is not running, and an order of it
+  that succeeds clears both. A purge always goes to the box. The list shows each computer's order still with its box
   (`pending`), its failure, and whether it is unmade or purging.
 - Purge (built 2026-12-12): only from Trash. The box frees its disks, key
   and user; the controller forgets the computer once the box says it did,

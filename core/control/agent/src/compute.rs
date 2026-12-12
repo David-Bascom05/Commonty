@@ -32,41 +32,79 @@ fn ask(socket: &Path, line: &str) -> Result<serde_json::Value, String> {
     serde_json::from_str(&answer).map_err(|e| format!("the answer: {e}"))
 }
 
-/// One signed order to the compute service; what came of it, for the
-/// controller (`compute::Done`). An order the service took already (the
-/// agent asked again after a restart) is judged from what the box holds.
-pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done {
-    let seq = order.sequence;
-    let line = match serde_json::to_string(order) {
-        Ok(l) => l,
-        Err(e) => return commonty_control_worker::compute::Done { seq, error: Some(e.to_string()) },
-    };
-    let error = match ask(socket, &line) {
-        Ok(v) if v.get("ok").is_some() => None,
-        Ok(v) if v["stale"] == true => ask(socket, r#"{"ask":"status"}"#).ok().and_then(|s| judged(&order.payload, &s["ok"])),
-        Ok(v) => Some(v["error"].as_str().unwrap_or("no answer").to_string()),
-        // the service did not answer: nothing done is known, so it is told
-        Err(e) => Some(e),
-    };
-    commonty_control_worker::compute::Done { seq, error }
+/// What the box's status says of an order: held as ordered, not held, or
+/// nothing known (the status or the order does not read, or a verb this
+/// agent does not know)
+#[derive(Debug, PartialEq, Eq)]
+pub enum Judged {
+    Held,
+    NotHeld,
+    Unknown(String),
 }
 
-/// Whether what the box holds (its status) is what an order taken earlier
-/// meant: None when it is, else what is not
-pub fn judged(order: &str, status: &serde_json::Value) -> Option<String> {
-    let o: serde_json::Value = serde_json::from_str(order).ok()?;
-    let id = o.get("id").or_else(|| o.get("settings").and_then(|s| s.get("id")))?.as_str()?;
-    let held = status["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id));
-    let ok = match (o["do"].as_str()?, held) {
+/// One signed order to the compute service; what came of it, for the
+/// controller (`compute::Done`). Fails closed: only the service's own
+/// answer, or what its status shows, counts as done. A refusal is checked
+/// against the status too (a purge of a computer the box never had, or a
+/// create of one it has, is what was ordered); an order taken already (the
+/// agent asked again after a restart) or one the service never answered is
+/// judged from the status alone, and told as unknown when that cannot be.
+pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done {
+    use commonty_control_worker::compute::Done;
+    let seq = order.sequence;
+    let unknown = |e: String| Done { seq, error: Some(format!("outcome unknown: {e}")), unknown: true };
+    let line = match serde_json::to_string(order) {
+        Ok(l) => l,
+        Err(e) => return unknown(e.to_string()),
+    };
+    let status = || match ask(socket, r#"{"ask":"status"}"#) {
+        Ok(s) if s.get("ok").is_some() => judged(&order.payload, &s["ok"]),
+        Ok(s) => Judged::Unknown(s["error"].as_str().unwrap_or("no status").to_string()),
+        Err(e) => Judged::Unknown(e),
+    };
+    match ask(socket, &line) {
+        Ok(v) if v.get("ok").is_some() => Done { seq, error: None, unknown: false },
+        // a definite refusal, unless the box holds it as ordered anyway
+        Ok(v) if v["stale"] != true => {
+            let refused = v["error"].as_str().unwrap_or("refused, with no reason").to_string();
+            match status() {
+                Judged::Held => Done { seq, error: None, unknown: false },
+                _ => Done { seq, error: Some(refused), unknown: false },
+            }
+        }
+        // taken before, or never answered: the status says
+        answer => match status() {
+            Judged::Held => Done { seq, error: None, unknown: false },
+            Judged::NotHeld => Done { seq, error: Some("the box does not hold it as ordered".into()), unknown: false },
+            Judged::Unknown(e) => unknown(match answer {
+                Err(first) => format!("{first}; the status: {e}"),
+                Ok(_) => format!("the status: {e}"),
+            }),
+        },
+    }
+}
+
+/// Whether what the box holds (its status) is what an order meant
+pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
+    let Ok(o) = serde_json::from_str::<serde_json::Value>(order) else { return Judged::Unknown("the order does not read".into()) };
+    let Some(id) = o.get("id").or_else(|| o.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()) else {
+        return Judged::Unknown("the order names no computer".into());
+    };
+    let Some(list) = status["computers"].as_array() else { return Judged::Unknown("the status does not read".into()) };
+    let held = list.iter().find(|c| c["id"] == id);
+    let ok = match (o["do"].as_str().unwrap_or(""), held) {
         ("purge", h) => h.is_none(),
-        (_, None) => false,
-        ("create" | "stop" | "save-now" | "resize" | "rebuild", Some(_)) => true,
+        ("create" | "start" | "stop" | "delete" | "restore", None) => false,
+        ("create", Some(_)) => true,
         ("start", Some(c)) => c["running"] == true,
+        ("stop", Some(c)) => c["running"] == false,
         ("delete", Some(c)) => !c["trashed"].is_null(),
         ("restore", Some(c)) => c["trashed"].is_null(),
-        _ => true,
+        // what the status cannot show (a save, a resize, a rebuild) or a
+        // verb this agent does not know: never taken as done
+        (other, _) => return Judged::Unknown(format!("the status cannot show a {other:?}")),
     };
-    (!ok).then(|| "the box does not hold it as ordered".to_string())
+    if ok { Judged::Held } else { Judged::NotHeld }
 }
 
 #[cfg(test)]
@@ -74,20 +112,84 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_order_taken_before_is_judged_from_the_box() {
+    fn an_order_is_judged_from_the_box_and_fails_closed() {
         let status = serde_json::json!({"computers": [
             {"id": "0123456789abcdef", "running": true, "trashed": null},
             {"id": "1123456789abcdef", "running": false, "trashed": 5},
         ]});
         let j = |o: serde_json::Value| judged(&o.to_string(), &status);
-        assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "0123456789abcdef"}})), None);
-        assert_eq!(j(serde_json::json!({"do": "start", "id": "0123456789abcdef"})), None);
-        assert!(j(serde_json::json!({"do": "start", "id": "1123456789abcdef"})).is_some(), "not running");
-        assert_eq!(j(serde_json::json!({"do": "delete", "id": "1123456789abcdef"})), None);
-        assert!(j(serde_json::json!({"do": "restore", "id": "1123456789abcdef"})).is_some());
-        assert_eq!(j(serde_json::json!({"do": "purge", "id": "2123456789abcdef"})), None);
-        assert!(j(serde_json::json!({"do": "purge", "id": "1123456789abcdef"})).is_some(), "still there");
-        assert!(j(serde_json::json!({"do": "create", "settings": {"id": "2123456789abcdef"}})).is_some(), "never made");
+        assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "0123456789abcdef"}})), Judged::Held);
+        assert_eq!(j(serde_json::json!({"do": "start", "id": "0123456789abcdef"})), Judged::Held);
+        assert_eq!(j(serde_json::json!({"do": "start", "id": "1123456789abcdef"})), Judged::NotHeld, "not running");
+        assert_eq!(j(serde_json::json!({"do": "stop", "id": "0123456789abcdef"})), Judged::NotHeld, "still running");
+        assert_eq!(j(serde_json::json!({"do": "delete", "id": "1123456789abcdef"})), Judged::Held);
+        assert_eq!(j(serde_json::json!({"do": "restore", "id": "1123456789abcdef"})), Judged::NotHeld);
+        assert_eq!(j(serde_json::json!({"do": "purge", "id": "2123456789abcdef"})), Judged::Held, "a purge of one the box never had");
+        assert_eq!(j(serde_json::json!({"do": "purge", "id": "1123456789abcdef"})), Judged::NotHeld, "still there");
+        assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "2123456789abcdef"}})), Judged::NotHeld, "never made");
+        // nothing known is never done
+        assert!(matches!(j(serde_json::json!({"do": "save-now", "id": "0123456789abcdef"})), Judged::Unknown(_)));
+        assert!(matches!(j(serde_json::json!({"do": "teleport", "id": "0123456789abcdef"})), Judged::Unknown(_)));
+        assert!(matches!(judged("not json", &status), Judged::Unknown(_)));
+        assert!(matches!(judged(r#"{"do":"start"}"#, &status), Judged::Unknown(_)));
+        assert!(matches!(judged(r#"{"do":"purge","id":"0123456789abcdef"}"#, &serde_json::json!({"error": "x"})), Judged::Unknown(_)), "a status that does not read");
+    }
+
+    // a compute service that answers each line from a list, in turn
+    fn service(answers: Vec<&'static str>) -> (std::path::PathBuf, std::thread::JoinHandle<()>) {
+        let dir = std::env::temp_dir().join(format!("compute-agent-{}-{}", std::process::id(), answers.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("orders.sock");
+        let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let t = std::thread::spawn(move || {
+            for a in answers {
+                let (s, _) = l.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&s).read_line(&mut line).unwrap();
+                if a.is_empty() {
+                    continue; // hung up, no answer
+                }
+                writeln!(&s, "{a}").unwrap();
+            }
+        });
+        (sock, t)
+    }
+
+    fn envelope(payload: &str) -> commonty_control_worker::wire::Envelope {
+        commonty_control_worker::wire::Envelope {
+            fleet: String::new(), audience: String::new(), sender: 0, epoch: 1, sequence: 7, expires: 0,
+            operation: "compute-v1".into(), payload: payload.into(), signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn handing_on_fails_closed() {
+        let purge = r#"{"do":"purge","id":"0123456789abcdef"}"#;
+        let start = r#"{"do":"start","id":"0123456789abcdef"}"#;
+        // a refusal the status bears out: definite
+        let (s, t) = service(vec![r#"{"error":"no room"}"#, r#"{"ok":{"computers":[{"id":"0123456789abcdef","running":false,"trashed":null}]}}"#]);
+        let d = hand_on(&s, &envelope(start));
+        t.join().unwrap();
+        assert!(!d.unknown && d.error.as_deref() == Some("no room"));
+        // "no computer" to a purge: what was ordered
+        let (s, t) = service(vec![r#"{"error":"no computer 0123456789abcdef on this box"}"#, r#"{"ok":{"computers":[]}}"#]);
+        let d = hand_on(&s, &envelope(purge));
+        t.join().unwrap();
+        assert!(d.error.is_none());
+        // no answer, and no status: unknown, never done
+        let (s, t) = service(vec!["", ""]);
+        let d = hand_on(&s, &envelope(start));
+        t.join().unwrap();
+        assert!(d.unknown && d.error.unwrap().starts_with("outcome unknown"));
+        // taken before, the status unreadable: unknown
+        let (s, t) = service(vec![r#"{"error":"an order already taken","stale":true}"#, r#"{"error":"busy"}"#]);
+        let d = hand_on(&s, &envelope(start));
+        t.join().unwrap();
+        assert!(d.unknown);
+        // no service at all
+        let d = hand_on(std::path::Path::new("/nonexistent/orders.sock"), &envelope(start));
+        assert!(d.unknown);
     }
 
     #[test]
