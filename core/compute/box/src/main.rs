@@ -5,10 +5,11 @@
 //!   order CONFIG        one request from stdin to that socket, its answer out
 //!   pipe SOCKET         stdin and stdout to a VM's socket, as its user (the
 //!                       service runs it for QMP and the guest agent)
-//!   nic SOCKET I MAC    stdin, a private network's link, into a waiting VM
+//!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
+//!                       the guest let run, as its user
 use commonty_compute_box::host::{Config, Host, Job};
 use commonty_compute_box::order::Order;
-use commonty_compute_box::qmp::{nic_main, pipe_main};
+use commonty_compute_box::qmp::{pipe_main, start_main};
 use std::path::Path;
 use commonty_compute_core::egress::{lan_update, nft, on_link};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -139,10 +140,7 @@ fn run() -> Result<String, String> {
         ["serve", path] => serve(path),
         ["order", path] => order(path),
         ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
-        ["nic", socket, i, mac] => {
-            let i: usize = i.parse().map_err(|_| "a NIC's number")?;
-            nic_main(Path::new(socket), i, mac).map(|_| String::new())
-        }
+        ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
         _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG".into()),
     }
 }

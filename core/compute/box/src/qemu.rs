@@ -184,7 +184,7 @@ impl Installed {
         // LAN, both refused), so the seed gives the guest public resolvers
         cmd.args(["-nic", &format!("user,model=virtio-net-pci,restrict=off,ipv6=off,mac={WAN_MAC}")]);
         // a port for each private network's NIC, added before the guest runs
-        // (`nic`), with QEMU's end of the link handed over QMP; until then
+        // (`qmp::start`), with QEMU's end of the link handed over QMP; until then
         // the guest waits (-S)
         for i in 0..c.networks.len() {
             cmd.args(["-device", &format!("pcie-root-port,id=pnport{i},chassis={}", i + 1)]);
@@ -260,13 +260,16 @@ impl Installed {
 /// changed clusters since the last save are copied out by the bitmap, then
 /// the guest is thawed; the copy goes to storage as encrypted chunks.
 /// A private network's NIC, put on its port: QMP messages, in order, after
-/// QEMU's end of the link was handed over as `pn<i>` (getfd)
+/// QEMU's end of the link was handed over as `pn<i>` (getfd). The netdev is
+/// `socket`, not `stream`: `stream` finds its fd on a worker thread, where a
+/// name given by getfd cannot be looked up ("Unable to parse FD number"), so
+/// its link stayed down. Both frame each packet with a 4-byte length.
 pub fn nic(i: usize, mac: &str) -> Result<Vec<String>, String> {
     if mac.len() != 17 || !mac.split(':').all(|b| b.len() == 2 && b.bytes().all(|c| c.is_ascii_hexdigit())) {
         return Err("an odd MAC".into());
     }
     Ok(vec![
-        format!(r#"{{"execute":"netdev_add","arguments":{{"type":"stream","id":"pn{i}","addr":{{"type":"fd","str":"pn{i}"}}}}}}"#),
+        format!(r#"{{"execute":"netdev_add","arguments":{{"type":"socket","id":"pn{i}","fd":"pn{i}"}}}}"#),
         format!(r#"{{"execute":"device_add","arguments":{{"driver":"virtio-net-pci","id":"pnnic{i}","netdev":"pn{i}","mac":"{mac}","bus":"pnport{i}"}}}}"#),
     ])
 }
@@ -347,7 +350,7 @@ mod tests {
         let all = args(&installed().launch(&c, &dirs()).unwrap()).join(" ");
         assert!(all.contains("pcie-root-port,id=pnport0,chassis=1") && all.contains("pcie-root-port,id=pnport1,chassis=2"), "{all}");
         let m = super::nic(1, "02:00:00:aa:bb:cc").unwrap().join(" ");
-        assert!(m.contains(r#""addr":{"type":"fd","str":"pn1"}"#) && m.contains(r#""bus":"pnport1""#) && m.contains("02:00:00:aa:bb:cc"), "{m}");
+        assert!(m.contains(r#""type":"socket","id":"pn1","fd":"pn1""#) && m.contains(r#""bus":"pnport1""#) && m.contains("02:00:00:aa:bb:cc"), "{m}");
         assert!(super::nic(0, "02:00:00:aa:bb:cc\",\"x\":\"").is_err());
     }
 

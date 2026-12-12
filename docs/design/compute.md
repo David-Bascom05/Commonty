@@ -352,7 +352,7 @@ says plainly what each protects.
     100.64/10 where it does not clash with another network on the same
     node (IPv6 always works). A node's addresses come from the network and
     its name, so they stay put when a computer moves box.
-  - A VM joins through a second virtio-net, QEMU's `stream` socket, whose
+  - A VM joins through a second virtio-net on a QEMU socket netdev, whose
     other end is the box's router: it answers for every other address of
     the network, so the network is on the VM's link and the VM needs no
     gateway, and it takes only IP packets. Nothing on that link reaches the
@@ -532,13 +532,15 @@ Built:
   JSON, so nothing a member names can change its shape.
 - The NixOS image (`core/compute/images`), with the guest agent, sshd and
   /home built in; its NICs from the seed.
-- A computer's private networks (`attach.rs`, `qmp::nic`): its saved
+- A computer's private networks (`attach.rs`, `qmp::start`): its saved
   settings name each network and its node there (`name.owner`, at most 4,
   one NIC each). At start the box asks its network service's attach socket
   (commonty_network::vm) for each: the settings go in the seed, and QEMU,
   started waiting (`-S`), takes its end of each link over QMP (`getfd`,
-  then a stream netdev and a virtio-net NIC on a waiting PCIe port) from a
-  helper running as the computer's user, before the guest runs. A node the
+  then a socket netdev and a virtio-net NIC on a waiting PCIe port) from a
+  helper running as the computer's user, which then lets the guest run
+  (`cont`), all in one QMP session: a second session opened just after the
+  first closed was at times never greeted by QEMU. A node the
   records do not place on this box is refused, and so is the start. The
   attach socket's group is the compute service's.
 - Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
@@ -626,7 +628,9 @@ stable, and changes are noted here.
   `name.owner`), getting the VM's `Settings` (MAC, `v4` /16 when it has
   one, `v6` /48, DNS servers, the `internal` domain, MTU 1280) and QEMU's
   end of the link as a file descriptor, passed to QEMU as
-  `-netdev stream,id=pnN,addr.type=fd,addr.str=<fd>` with
+  `-netdev stream,id=pnN,addr.type=fd,addr.str=<fd>` (a number) or, over
+  QMP after `getfd`, as `netdev_add` of type `socket` with `fd` the name
+  (`stream` cannot look a getfd name up), with
   `-device virtio-net-pci,netdev=pnN,mac=<mac>`; the guest's cloud-init
   network config sets the addresses statically, on-link (no gateway), and
   routes `~internal` to the DNS servers. A node the records do not place on
@@ -662,6 +666,17 @@ Remote computers, 2026-12-10 (branch `compute-boot`, PR #136):
   it drops a guest's packets over 32 KiB (Linux 6.18 sends them in pieces),
   closes a connection whose CONNECT line arrives in two reads, and stalls
   SSH when both ends send at once.
+- Found getting `compute-boot` green over the network (2026-12-11): QEMU's
+  `stream` netdev cannot use a getfd name (it looks the fd up on a worker
+  thread), so the NIC is a `socket` netdev; NixOS has no /bin/bash, and sshd
+  refused the seed's login until its shell was NixOS's; cloud-init's
+  networkd files drop `dhcp4-overrides`, so the image sets QEMU's NIC
+  itself; the NICs and `cont` go in one QMP session. And the guest line
+  (`pipe`) used `io::copy`, which splices between the VM's socket and the
+  pipe: in the test box an answer then sat unread until the line was
+  killed, so starts, saves and shutdowns waited out their deadlines. It
+  passes bytes with plain reads and writes now (save now 0.1 s, a stop
+  seconds, not 90).
 - Next: the changed blocks streamed into storage with the scoped save key,
   then the controller's placement (orders carry each computer's networks
   and its node names; games need the same for server records), always-on's

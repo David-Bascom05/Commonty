@@ -21,6 +21,7 @@ pub struct Line {
     child: Arc<Mutex<Child>>,
     out: ChildStdin,
     lines: BufReader<ChildStdout>,
+    why: Option<std::process::ChildStderr>,
 }
 
 impl Drop for Line {
@@ -41,10 +42,11 @@ pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
         .gid(uid)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("pipe: {e}"))?;
     let out = child.stdin.take().ok_or("pipe: no stdin")?;
+    let why = child.stderr.take();
     let lines = BufReader::new(child.stdout.take().ok_or("pipe: no stdout")?);
     let child = Arc::new(Mutex::new(child));
     let watched = Arc::downgrade(&child);
@@ -60,20 +62,34 @@ pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
             let _ = c.lock().unwrap_or_else(|p| p.into_inner()).kill();
         }
     });
-    Ok(Line { child, out, lines })
+    Ok(Line { child, out, lines, why })
 }
 
 impl Line {
+    /// Why the line went quiet: what the pipe said when it ended (a
+    /// refused connection, say), else that the VM did not answer in time
+    fn quiet(&mut self) -> String {
+        let mut why = String::new();
+        if let Some(mut e) = self.why.take() {
+            let _ = (&mut e).take(300).read_to_string(&mut why);
+        }
+        match why.trim().trim_start_matches("commonty-compute-box: ") {
+            "" => "the VM is not answering".into(),
+            w => format!("the VM is not answering: {w}"),
+        }
+    }
+
     fn send(&mut self, msg: &[u8]) -> Result<(), String> {
-        self.out.write_all(msg).and_then(|_| self.out.write_all(b"\n")).and_then(|_| self.out.flush()).map_err(|_| "the VM is not answering".to_string())
+        let sent = self.out.write_all(msg).and_then(|_| self.out.write_all(b"\n")).and_then(|_| self.out.flush());
+        sent.map_err(|_| self.quiet())
     }
 
     fn read(&mut self) -> Result<Vec<u8>, String> {
         let mut buf = Vec::new();
         // a line never longer than this: the answers here are small
-        (&mut self.lines).take(1 << 20).read_until(b'\n', &mut buf).map_err(|_| "the VM is not answering".to_string())?;
-        if buf.is_empty() {
-            return Err("the VM is not answering".into());
+        let got = (&mut self.lines).take(1 << 20).read_until(b'\n', &mut buf);
+        if got.is_err() || buf.is_empty() {
+            return Err(self.quiet());
         }
         Ok(buf)
     }
@@ -115,7 +131,7 @@ pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     l.out.write_all(&[0xff]).map_err(|e| e.to_string())?;
     l.send(json!({"execute": "guest-sync-delimited", "arguments": {"id": id}}).to_string().as_bytes())?;
     for _ in 0..SKIPPED_MAX {
-        let line = l.read().map_err(|_| "the guest agent is not answering: is qemu-guest-agent running in the computer?".to_string())?;
+        let line = l.read().map_err(|e| format!("the guest agent: {e}: is qemu-guest-agent running in the computer?"))?;
         let text: Vec<u8> = line.into_iter().filter(|&b| b != 0xff).collect();
         if serde_json::from_slice::<Value>(&text).is_ok_and(|v| v["return"].as_u64() == Some(id)) {
             return Ok(l);
@@ -130,7 +146,7 @@ pub fn pipe_main(socket: &Path) -> Result<(), String> {
     let mut s = connect(socket)?;
     let mut to = s.try_clone().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut to);
+        let _ = pass(&mut std::io::stdin().lock(), &mut to);
         let _ = to.shutdown(std::net::Shutdown::Write);
     });
     // stdout unbuffered: Rust's own holds bytes until a newline, which
@@ -138,8 +154,28 @@ pub fn pipe_main(socket: &Path) -> Result<(), String> {
     // SAFETY: fd 1 is this process's stdout, open for its whole life; the
     // File is never dropped, so it is never closed twice
     let mut out = std::mem::ManuallyDrop::new(unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(1) });
-    std::io::copy(&mut s, &mut *out).map_err(|e| e.to_string())?;
-    Ok(())
+    let n = pass(&mut s, &mut *out).map_err(|e| e.to_string())?;
+    // said on stderr, so the box's error names it
+    Err(format!("the VM closed the line after {n} bytes"))
+}
+
+/// Bytes from `from` to `to` as they come, until `from` ends. Not
+/// `io::copy`, which splices between a socket and a pipe: on the box an
+/// answer then sat unread until the line closed.
+fn pass(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<u64> {
+    let mut buf = [0u8; 16384];
+    let mut n = 0u64;
+    loop {
+        let got = match from.read(&mut buf) {
+            Ok(0) => return Ok(n),
+            Ok(got) => got,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(&buf[..got])?;
+        to.flush()?;
+        n += got as u64;
+    }
 }
 
 fn connect(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
@@ -151,25 +187,53 @@ fn connect(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
     std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())
 }
 
-/// A private network's NIC put into a waiting VM (`qemu::nic`): QEMU's end
-/// of the link, `link`, handed over its QMP socket as the computer's user,
-/// within `limit`
-pub fn nic(socket: &Path, uid: u32, i: usize, mac: &str, link: std::os::fd::OwnedFd, limit: Duration) -> Result<(), String> {
-    crate::qemu::nic(i, mac)?;
+/// The waiting VM started (`qemu::nic`): QEMU's end of each private
+/// network's link, `links` in the order of its NICs, handed over its QMP
+/// socket as the computer's user, each NIC added, then the guest let run,
+/// all in one QMP session, within `limit`. One session: QEMU's monitor
+/// takes one client at a time, and a second one made just after the first
+/// closed was at times never greeted.
+pub fn start(socket: &Path, uid: u32, links: Vec<(String, std::os::fd::OwnedFd)>, limit: Duration) -> Result<(), String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
-        .env_clear()
-        .arg("nic")
-        .arg(socket)
-        .arg(i.to_string())
-        .arg(mac)
+    let mut c = Command::new(exe);
+    c.env_clear().arg("start").arg(socket);
+    // each link moved high first, so putting it at 3, 4... in the child
+    // never lands on another one still to be moved
+    let mut high = Vec::new();
+    for (i, (mac, fd)) in links.iter().enumerate() {
+        crate::qemu::nic(i, mac)?;
+        c.arg(mac);
+        // SAFETY: fcntl on a descriptor this function owns; the result is
+        // a new descriptor, owned below
+        let h = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 100) };
+        if h < 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        high.push(unsafe { OwnedFd::from_raw_fd(h) });
+    }
+    drop(links);
+    let raw: Vec<i32> = high.iter().map(|f| f.as_raw_fd()).collect();
+    // SAFETY: only dup2, async-signal-safe, between fork and exec
+    unsafe {
+        c.pre_exec(move || {
+            for (i, &f) in raw.iter().enumerate() {
+                if libc::dup2(f, 3 + i as i32) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = c
         .uid(uid)
         .gid(uid)
-        .stdin(Stdio::from(link))
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("nic: {e}"))?;
+        .map_err(|e| format!("start: {e}"))?;
+    drop(high);
     let until = Instant::now() + limit;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -180,55 +244,58 @@ pub fn nic(socket: &Path, uid: u32, i: usize, mac: &str, link: std::os::fd::Owne
             if let Some(mut e) = child.stderr.take() {
                 let _ = (&mut e).take(500).read_to_string(&mut why);
             }
-            return Err(format!("a private network's NIC: {}", why.trim()));
+            return Err(format!("starting the guest: {}", why.trim().trim_start_matches("commonty-compute-box: ")));
         }
         if Instant::now() > until {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("a private network's NIC: QEMU is not answering".into());
+            return Err("starting the guest: QEMU is not answering".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// `nic SOCKET I MAC`, run as the computer's user with QEMU's end of the
-/// link as stdin: handed to QEMU as `pn<I>` (getfd, in the same session the
-/// netdev takes it), then the netdev and its NIC added
-pub fn nic_main(socket: &Path, i: usize, mac: &str) -> Result<(), String> {
+/// `start SOCKET MAC...`, run as the computer's user with QEMU's end of
+/// each link at 3, 4...: each handed to QEMU as `pn<I>` (getfd, in the same
+/// session the netdev takes it), its netdev and NIC added, then `cont`
+pub fn start_main(socket: &Path, macs: &[&str]) -> Result<(), String> {
     use std::os::fd::AsRawFd;
-    let steps = crate::qemu::nic(i, mac)?;
     let s = connect(socket)?;
     s.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
     let mut lines = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
     let mut w = s;
-    let answer = |lines: &mut BufReader<std::os::unix::net::UnixStream>| -> Result<(), String> {
+    let answer = |lines: &mut BufReader<std::os::unix::net::UnixStream>, step: &str| -> Result<(), String> {
         for _ in 0..SKIPPED_MAX {
             let mut buf = Vec::new();
-            (&mut *lines).take(1 << 20).read_until(b'\n', &mut buf).map_err(|e| e.to_string())?;
+            (&mut *lines).take(1 << 20).read_until(b'\n', &mut buf).map_err(|e| format!("{step}: {e}"))?;
             if buf.is_empty() {
-                return Err("QEMU closed its monitor".into());
+                return Err(format!("{step}: QEMU closed its monitor"));
             }
             let v: Value = serde_json::from_slice(&buf).map_err(|_| "not QEMU's monitor".to_string())?;
             if v.get("return").is_some() || v.get("QMP").is_some() {
                 return Ok(());
             }
             if let Some(e) = v.get("error") {
-                return Err(e["desc"].as_str().unwrap_or("QEMU refused").chars().take(200).collect());
+                return Err(format!("{step}: {}", e["desc"].as_str().unwrap_or("QEMU refused").chars().take(200).collect::<String>()));
             }
         }
         Err("QEMU sent too much".into())
     };
-    answer(&mut lines)?;
+    answer(&mut lines, "greeting")?;
     w.write_all(b"{\"execute\":\"qmp_capabilities\"}\n").map_err(|e| e.to_string())?;
-    answer(&mut lines)?;
-    let getfd = format!("{{\"execute\":\"getfd\",\"arguments\":{{\"fdname\":\"pn{i}\"}}}}\n");
-    send_fd(w.as_raw_fd(), getfd.as_bytes(), 0)?;
-    answer(&mut lines)?;
-    for step in steps {
-        w.write_all(step.as_bytes()).and_then(|_| w.write_all(b"\n")).map_err(|e| e.to_string())?;
-        answer(&mut lines)?;
+    answer(&mut lines, "capabilities")?;
+    for (i, mac) in macs.iter().enumerate() {
+        let steps = crate::qemu::nic(i, mac)?;
+        let getfd = format!("{{\"execute\":\"getfd\",\"arguments\":{{\"fdname\":\"pn{i}\"}}}}\n");
+        send_fd(w.as_raw_fd(), getfd.as_bytes(), 3 + i as i32)?;
+        answer(&mut lines, "a private network's link")?;
+        for step in steps {
+            w.write_all(step.as_bytes()).and_then(|_| w.write_all(b"\n")).map_err(|e| e.to_string())?;
+            answer(&mut lines, "a private network's NIC")?;
+        }
     }
-    Ok(())
+    w.write_all(b"{\"execute\":\"cont\"}\n").map_err(|e| e.to_string())?;
+    answer(&mut lines, "cont")
 }
 
 fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Result<(), String> {

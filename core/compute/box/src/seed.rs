@@ -64,6 +64,9 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
         // the image has the guest agent, sshd and /home's mount;
         // NixOS's sudo reads no sudoers.d, and its host keys are sshd's own
         me["groups"] = json!(["wheel"]);
+        // NixOS has no /bin/bash, and sshd turns away a user whose shell
+        // is not there
+        me["shell"] = json!("/run/current-system/sw/bin/bash");
         config["ssh_deletekeys"] = json!(false);
         config["ssh_genkeytypes"] = json!([]);
     } else {
@@ -136,6 +139,9 @@ mod tests {
         assert_eq!(c["ssh_pwauth"], false);
         assert_eq!(c["disable_root"], true);
         assert!(s.user_data.starts_with("#cloud-config\n"));
+        assert_eq!(c["users"][0]["shell"], "/bin/bash");
+        let n = config(&seed(&settings(), 1, "dana", &[SSH.into()], &[]));
+        assert_eq!(n["users"][0]["shell"], "/run/current-system/sw/bin/bash", "NixOS has no /bin/bash");
     }
 
     #[test]

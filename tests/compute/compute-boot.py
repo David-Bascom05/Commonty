@@ -20,8 +20,8 @@ def refused(o, seed=9):
 
 def ssh(cmd):
     # from the owner's laptop, over her private network
-    return ("ssh -i /root/k -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-            f"-o ConnectTimeout=10 dana@{addr[0]} {shlex.quote(cmd)}")
+    return ("timeout 120 ssh -n -i /root/k -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+            f"-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 dana@{addr[0]} {shlex.quote(cmd)}")
 
 addr = [None]
 
@@ -40,7 +40,7 @@ def booted(timeout=600):
     except BaseException:
         box.execute("tail -c 6000 /tmp/console-62500.log >&2")
         box.execute("journalctl --no-pager -u privnet | tail -30 >&2")
-        internet.execute(ssh("true").replace("ssh -i", "ssh -v -i") + " 2>&1 | tail -20 >&2")
+        internet.execute(ssh("true").replace("ssh -n -i", "ssh -n -v -i") + " 2>&1 | tail -20 >&2")
         raise
 
 start_all()
@@ -93,7 +93,9 @@ with subtest("it starts as its own user, on its owner's private network"):
     box.succeed(f"test \"$(ps -o uid= -p $(systemctl show -P MainPID commonty-computer-{ID}.service) | tr -d ' ')\" = 62500")
     # its name on alice's network, from her laptop
     internet.wait_until_succeeds(f"dig +short AAAA craft.alice.internal @{dns} | grep -q :", timeout=60)
-    addr[0] = internet.succeed(f"dig +short AAAA craft.alice.internal @{dns}").strip()
+    # its address on alice's network (the /48 her network's DNS is in)
+    net48 = ":".join(dns.split(":")[:3]) + ":"
+    addr[0] = [a for a in internet.succeed(f"dig +short AAAA craft.alice.internal @{dns}").split() if a.startswith(net48)][0]
     box.succeed(f"test \"$(stat -c %u /var/lib/commonty-compute/computers/{ID}/root.qcow2)\" = 62500")
     box.succeed(f"qemu-img info -U /var/lib/commonty-compute/computers/{ID}/root.qcow2 | grep -q 'encrypted: yes'")
     booted()

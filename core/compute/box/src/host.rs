@@ -568,14 +568,8 @@ impl Job {
             let sd = &self.config.systemd_run;
             run(Installed::unit(sd, &u, r.uid, &r.settings, &d, &self.installed().launch(&r.settings, &d)?, false)?)?;
             wait_for(&d.qmp(), 20)?;
-            let limit = Duration::from_secs(30);
-            for (i, (set, fd)) in links.into_iter().enumerate() {
-                qmp::nic(&d.qmp(), r.uid, i, &set.mac, fd, limit)?;
-            }
-            qmp::qmp(&d.qmp(), r.uid, limit)
-                .and_then(|mut q| q.ask(r#"{"execute":"cont"}"#))
-                .map(|_| ())
-                .map_err(|e| format!("starting the guest: {e}"))
+            let links = links.into_iter().map(|(set, fd)| (set.mac, fd)).collect();
+            qmp::start(&d.qmp(), r.uid, links, Duration::from_secs(60))
         })();
         if let Err(e) = started {
             self.halt();
@@ -588,8 +582,9 @@ impl Job {
     /// Asked to shut down; stopped outright if it has not in `secs`
     fn shut_down(&self, r: &Record, secs: u64) {
         if self.running() {
-            if let Ok(mut q) = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)) {
-                let _ = q.ask(r#"{"execute":"system_powerdown"}"#);
+            let asked = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)).and_then(|mut q| q.ask(r#"{"execute":"system_powerdown"}"#));
+            if let Err(e) = asked {
+                eprintln!("{}: not asked to shut down: {e}", self.id());
             }
             let until = Instant::now() + Duration::from_secs(secs);
             while self.running() && Instant::now() < until {
@@ -607,13 +602,17 @@ impl Job {
         }
         let n = r.saves + 1;
         let d = self.dirs();
-        let limit = Duration::from_secs(60);
-        let mut agent = qmp::agent(&d.agent(), r.uid, limit)?;
-        let mut q = qmp::qmp(&d.qmp(), r.uid, limit)?;
+        let mut agent = qmp::agent(&d.agent(), r.uid, Duration::from_secs(60))?;
         let steps = qemu::save_now(n);
-        agent.ask(&steps[0].1)?;
-        let marked = q.ask(&steps[1].1);
-        let thawed = agent.ask(&steps[2].1);
+        if let Err(e) = agent.ask(&steps[0].1) {
+            // a freeze that failed or timed out may have frozen some
+            // filesystems: thawed on a fresh line, as its line may be gone
+            drop(agent);
+            let _ = qmp::agent(&d.agent(), r.uid, Duration::from_secs(30)).and_then(|mut a| a.ask(&steps[2].1));
+            return Err(format!("freezing the guest's filesystems: {e}"));
+        }
+        let marked = qmp::qmp(&d.qmp(), r.uid, Duration::from_secs(30)).and_then(|mut q| q.ask(&steps[1].1)).map_err(|e| format!("marking the changed blocks: {e}"));
+        let thawed = agent.ask(&steps[2].1).map_err(|e| format!("thawing the guest's filesystems: {e}"));
         marked?;
         thawed?;
         r.saves = n;

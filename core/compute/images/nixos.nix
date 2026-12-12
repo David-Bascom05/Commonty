@@ -36,6 +36,14 @@
   services.qemuGuest.enable = true;
   networking.useNetworkd = true;
   networking.useDHCP = false;
+  # QEMU's network (its MAC is fixed, qemu.rs WAN_MAC) set here, ahead of
+  # cloud-init's file for it, which drops the seed's dhcp4-overrides: so
+  # QEMU's DNS relay is never asked beside the public resolvers
+  systemd.network.networks."05-commonty-wan" = {
+    matchConfig.MACAddress = "52:54:00:00:00:01";
+    networkConfig.DHCP = "ipv4";
+    dhcpV4Config.UseDNS = false;
+  };
   services.resolved.enable = true;
   networking.firewall.enable = true;
 
