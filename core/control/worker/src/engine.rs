@@ -339,7 +339,25 @@ impl Engine {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let device = authority::key(&req.subject)?;
-                        let purpose = if req.operation == "computer-create" { Purpose::JobSubmit } else { Purpose::ReadExisting };
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct Change {
+                            id: String,
+                            #[serde(rename = "do")]
+                            what: String,
+                        }
+                        let change: Option<Change> = if req.operation == "computer-change" {
+                            Some(serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?)
+                        } else {
+                            None
+                        };
+                        // running one takes what running code takes; stopping,
+                        // deleting and listing stay open to a member winding
+                        // down (export only), so nothing keeps running for them
+                        let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
+                            ("computer-create", _) | (_, Some("start")) => Purpose::JobSubmit,
+                            _ => Purpose::ReadExisting,
+                        };
                         let account = accounts.signin.accounts.iter()
                             .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, purpose, now))
                             .map(|w| w.account)
@@ -376,14 +394,7 @@ impl Engine {
                                 serde_json::to_string(&shown(engine, &ask.id, &k)).map_err(|e| e.to_string())?
                             }
                             "computer-change" => {
-                                #[derive(Deserialize)]
-                                #[serde(deny_unknown_fields)]
-                                struct Change {
-                                    id: String,
-                                    #[serde(rename = "do")]
-                                    what: String,
-                                }
-                                let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
+                                let c = change.ok_or("a change")?;
                                 let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 if k.trashed != 0 {
                                     engine.net.remove(&owner, &k.name, now);

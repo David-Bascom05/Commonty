@@ -1164,4 +1164,21 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     assert!(engine.net.things[&format!("{david}/dev")].gone_until > 0);
     let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
     assert_eq!(list["computers"][0]["running"], false);
+    // a member winding down (banned: export only) may stop theirs and see
+    // them, never start one or make one
+    let ravis = json!({ "id": "1123456789abcdef", "name": "rv", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any", "user": "ravi", "sshKeys": [ssh] }).to_string();
+    ask(&mut engine, &signer, &key(4), "computer-create", ravis, Some((&st, count)), &w.fleet).unwrap();
+    w.u.ban_member(&w.david, &key(2), &w.ravi).unwrap();
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let change = |e: &mut Engine, what: &str| ask(e, &signer, &key(4), "computer-change", json!({ "id": "1123456789abcdef", "do": what }).to_string(), Some((&st, count)), &w.fleet);
+    change(&mut engine, "stop").unwrap();
+    let started = change(&mut engine, "start").unwrap_err();
+    assert!(started.contains("not-member"), "{started}");
+    let more = json!({ "id": "2123456789abcdef", "name": "rv2", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any", "user": "ravi", "sshKeys": [ssh] }).to_string();
+    assert!(ask(&mut engine, &signer, &key(4), "computer-create", more, Some((&st, count)), &w.fleet).is_err());
+    assert!(ask(&mut engine, &signer, &key(4), "computers", "null".into(), Some((&st, count)), &w.fleet).is_ok());
+    change(&mut engine, "delete").unwrap();
 }
