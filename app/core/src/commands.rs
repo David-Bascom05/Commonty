@@ -36,6 +36,7 @@ pub const COMMANDS: &[&str] = &[
     "apps",
     "games",
     "network",
+    "computers",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -474,7 +475,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 28);
+        assert_eq!(COMMANDS.len(), 29);
+        assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));

@@ -321,6 +321,14 @@ pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
     }
 }
 
+/// Remote computers (docs/design/compute.md): made, listed, started,
+/// stopped, to Trash and back, purged
+#[tauri::command(async)]
+pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.computers(&action)
+}
+
 /// Developer settings (docs/design/agent.md): on or off, the programs that
 /// used Commonty, the question showing and its answer, Stop. Turning it on
 /// asks the PIN again, which arrives in memory that is wiped

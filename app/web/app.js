@@ -24,6 +24,7 @@ import * as files from "./screens/files/files.js";
 import * as settings from "./screens/settings/settings.js";
 import * as git from "./screens/git/inapp.js";
 import * as games from "./screens/games/games.js";
+import * as computerScreens from "./screens/computers/computers.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
@@ -55,6 +56,7 @@ const screens = {
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   games: games.games, gameServer: games.gameServer,
+  ...computerScreens.screens,
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,

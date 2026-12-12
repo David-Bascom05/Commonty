@@ -664,12 +664,20 @@ Built:
   compute service; two computers on their owner's network, one reaching
   the other's SSH by its `.internal` name through the guest agent, and a
   purge that frees the disks and the user.
+- The app's Computers pages (`app/web/screens/computers`,
+  `app/tauri/src/computers.rs`, the window's `computers` command): the
+  list, a new computer (name, cores, memory, disks, where), a computer's
+  page with its state, its SSH login `<user>@<name>.<member>.internal` and
+  Start or Stop, Trash with Restore and Purge. Each call is signed by the
+  device. The SSH key a computer lets in is the creating device's own,
+  made in the app and kept sealed to the device key.
 
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, the console and forwarding, the private network in the app (see Internal
-notes), the app's pages, and everything after remote computers in the
+shutdown) told to the controller, other devices' SSH keys on a computer,
+the console and forwarding, the private network in the app (see Internal
+notes), and everything after remote computers in the
 order above.
 
 ## Interfaces for other services

@@ -31,6 +31,7 @@
     "allow-movies",
     "allow-apps",
     "allow-games",
-    "allow-network"
+    "allow-network",
+    "allow-computers"
   ]
 }
