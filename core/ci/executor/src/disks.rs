@@ -311,6 +311,7 @@ mod tests {
     fn planted_links_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let owner = me(dir.path());
+        let group = fs::metadata(dir.path()).unwrap().gid();
         let outside = tempfile::tempdir().unwrap();
         fs::set_permissions(outside.path(), fs::Permissions::from_mode(0o755)).unwrap();
         let free = |_: &Path| Ok((100 << 30, 100 << 30));
@@ -319,7 +320,7 @@ mod tests {
         let a = id('a');
         std::os::unix::fs::symlink(outside.path(), dir.path().join(&a)).unwrap();
         assert!(admit(dir.path(), owner, &a, 1 << 30, free, made).is_err());
-        assert!(hand_over(&dir.path().join(&a), owner, owner).is_err());
+        assert!(hand_over(&dir.path().join(&a), owner, group).is_err());
         assert_eq!(fs::metadata(outside.path()).unwrap().mode() & 0o777, 0o755);
         // at its promise
         let b = id('b');
@@ -339,7 +340,7 @@ mod tests {
         // a fresh directory is handed over
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o711)).unwrap();
         admit(dir.path(), owner, &id('d'), 1 << 30, free, made).unwrap();
-        hand_over(&dir.path().join(id('d')), owner, owner).unwrap();
+        hand_over(&dir.path().join(id('d')), owner, group).unwrap();
         assert_eq!(fs::metadata(dir.path().join(id('d'))).unwrap().mode() & 0o777, 0o700);
         assert_eq!(promise(dir.path(), &id('d')), Some(1 << 30));
         assert_eq!(fs::metadata(promises(dir.path()).join(id('d'))).unwrap().mode() & 0o777, 0o644);
