@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: e6f6938d62b6c9c002dbef7a706221a0981aea25
+          ref: b53347a35faf64de35e7ea93c5ca5e5f58e06f47
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -46,7 +46,7 @@ jobs:
           pass=0; fail=0
           for k in $(seq 1 8); do
             if "$bin" --nocapture > whole.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "WHOLE FAILED $k"; grep -E "panicked|FAILED" whole.txt | head -5; fi
-            echo "RUN ${{ matrix.hog }} $k $(grep -o 'PHTIME [a-z0-9]* [0-9.]*[a-zµ]*\|PHPART [a-z-]* [0-9.]*[a-zµ]*\( put [0-9.]*[a-zµ]*\)\?' whole.txt | tr '\n' ' ')"
+            echo "RUN ${{ matrix.hog }} $k $(grep -o 'PHANS [a-z-]* [a-z]*[ ]*[0-9.]*[a-zµ]*' whole.txt | tr '\n' ' ')"
           done
           echo "WHOLE SUITE pass=$pass fail=$fail"
           pass=0; fail=0
