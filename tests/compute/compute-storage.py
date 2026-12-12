@@ -1,0 +1,79 @@
+import json, shlex
+
+A, B = "0123456789abcdef", "fedcba9876543210"
+CONF = "/etc/commonty-compute/config.json"
+GIB = 1 << 30
+seq = [0]
+
+def order(o):
+    seq[0] += 1
+    env = box.succeed(f"echo {shlex.quote(json.dumps(o))} | sign-order {seq[0]}").strip()
+    return json.loads(box.succeed(f"echo {shlex.quote(env)} | commonty-compute-box order {CONF}"))
+
+def settings(cid, name, node):
+    return dict(id=cid, name=name, os="nixos", cpuMillis=1000, memory=GIB, rootBytes=8 * GIB,
+                homeBytes=GIB, where="any", nested=False, networks=[dict(network=net, node=node)])
+
+def inside(uid, cid, cmd, stdin="-"):
+    # the guest agent runs commands with an empty PATH
+    cmd = "PATH=/run/current-system/sw/bin; " + cmd
+    return f"guest-exec {uid} {cid} {stdin} /run/current-system/sw/bin/sh -c {shlex.quote(cmd)}"
+
+start_all()
+box.wait_for_unit("commonty-compute.service")
+box.wait_for_unit("commonty-storage.service")
+
+with subtest("the storage service hands the attach socket to the compute group"):
+    box.wait_until_succeeds("journalctl -u commonty-storage -o cat | grep -q 'VMs attach at /run/commonty-network/attach.sock'", timeout=120)
+    box.succeed("test \"$(stat -c %G /run/commonty-network/attach.sock)\" = commonty-compute")
+    box.fail("journalctl -u commonty-storage -o cat | grep -q 'the attach socket'")
+
+# the records (alice's network, craft and replica.blog placed on this box),
+# told to the storage service's feed socket until it has them
+box.succeed("mkdir -p /tmp/b && systemd-run --setenv=PATH=/run/current-system/sw/bin --unit issue -- commonty-privnet issue /run/commonty-feed/sock /tmp/b")
+box.wait_until_succeeds("test -s /tmp/b/ids")
+ids = dict(line.split() for line in box.succeed("cat /tmp/b/ids").strip().splitlines())
+net = ids["alice-Member"]
+
+box.succeed("ssh-keygen -q -t ed25519 -N '' -C dana@a -f /root/k")
+key = box.succeed("cat /root/k.pub").strip()
+
+with subtest("two computers start on alice's network through it"):
+    order(dict(do="create", settings=settings(A, "a", "craft.alice"), user="dana", ssh_keys=[key]))
+    order(dict(do="create", settings=settings(B, "b", "replica.blog.alice"), user="dana", ssh_keys=[key]))
+    # the records may still be on their way: until they are, the box refuses
+    # a node it does not know is placed here
+    def started(cid):
+        try:
+            order(dict(do="start", id=cid))
+            return True
+        except BaseException:
+            return False
+    retry(lambda _: started(A), timeout_seconds=120)
+    retry(lambda _: started(B), timeout_seconds=120)
+    box.succeed(f"systemctl is-active commonty-computer-{A}.service commonty-computer-{B}.service")
+
+with subtest("one reaches the other's SSH by its .internal name"):
+    # the guest agent answers once the guest is up
+    box.wait_until_succeeds(inside(62500, A, "true"), timeout=600)
+    box.succeed(inside(62500, A, "cat > /tmp/k && chmod 600 /tmp/k", stdin="/root/k"))
+    ssh = ("ssh -n -i /tmp/k -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+           "-o ConnectTimeout=10 dana@replica.blog.alice.internal whoami")
+    try:
+        box.wait_until_succeeds(inside(62500, A, ssh) + " | grep -qx dana", timeout=600)
+    except BaseException:
+        box.execute(inside(62500, A, "ip -br addr; resolvectl status; " + ssh.replace("ssh -n", "ssh -v -n")) + " >&2")
+        box.execute("journalctl --no-pager -u commonty-storage -u commonty-compute | tail -60 >&2")
+        raise
+
+with subtest("purged from Trash, its disks and user are freed"):
+    order(dict(do="delete", id=B))
+    box.succeed(f"test -e /var/lib/commonty-compute/trash/{B}/home.qcow2")
+    order(dict(do="purge", id=B))
+    box.fail(f"test -e /var/lib/commonty-compute/trash/{B}")
+    box.fail(f"test -e /var/lib/commonty-compute/keys/{B}")
+    status = json.loads(box.succeed(f"echo '{{\"ask\":\"status\"}}' | commonty-compute-box order {CONF}"))
+    assert [c["id"] for c in status["computers"]] == [A], status
+    # its user is free for the next computer
+    out = order(dict(do="create", settings=settings(B, "b", "replica.blog.alice"), user="dana", ssh_keys=[key]))
+    assert out["uid"] == 62501, out

@@ -632,7 +632,8 @@ Built:
   member's network as `<name>.<member>` (network.rs) and keeps a create
   and a start for that box, each with the box's next count.
   `computer-change` starts, stops or deletes it (a delete ends its
-  placement with a tombstone), and `computers` lists them.
+  placement with a tombstone), restores it from Trash (stopped, on the
+  network again) or purges it, and `computers` lists them.
 - A box's agent asks `compute-orders` past the last order it handed on:
   on the `compute-v1` hint, hourly, and again after each order. It gets at
   most four, signed afresh for that box and epoch to last two minutes. It
@@ -641,12 +642,33 @@ Built:
   Orders wait a day at most; nothing is written per ask (cost.rs
   `ROWS_PER_COMPUTE_ASK = 0`, and 6 rows per `computer-create`, measured in
   `controller_rows_written_a_day`).
+- What came of each order (built 2026-12-12): the agent hands an order on
+  and tells the controller the compute service's answer with its next ask
+  (`compute-orders`' `done`: each order's count and the box's error, if
+  any). A failure is told at once; successes wait until every order that
+  waited is handed on, so a computer made and started is one write
+  (`ROWS_PER_COMPUTE_REPORT`, measured 3). An answered order leaves the
+  waiting. A failed create marks the computer unmade (nothing to start;
+  deleting and purging it touch no box), a failed start leaves it stopped,
+  and the box's words are kept on it (at most 200 bytes) until an order of
+  it succeeds, so the record never says running when its box could not
+  start it. An order the box took already (the agent asked again after a
+  restart) is answered `stale`, and the agent judges it from the box's
+  status instead. The list shows each computer's order still with its box
+  (`pending`), its failure, and whether it is unmade or purging.
+- Purge (built 2026-12-12): only from Trash. The box frees its disks, key
+  and user; the controller forgets the computer once the box says it did,
+  and keeps it, in Trash, when the purge failed.
+- The `compute-storage` VM test: the real storage service (its router and
+  attach socket, handed to the compute service's group) beside the real
+  compute service; two computers on their owner's network, one reaching
+  the other's SSH by its `.internal` name through the guest agent, and a
+  purge that frees the disks and the user.
 
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
-another box, the box telling the controller an order failed (a create that
-fails on the box today leaves the controller's record running), the
-console and forwarding, the private network in the app (see Internal
+another box, a computer that stops on its own (a crash, the guest's own
+shutdown) told to the controller, the console and forwarding, the private network in the app (see Internal
 notes), the app's pages, and everything after remote computers in the
 order above.
 

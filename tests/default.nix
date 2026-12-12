@@ -707,6 +707,8 @@ in
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
   compute-boot = vm "compute" "compute-boot" { timeout = 2400; };
+  # computers beside the real storage service, its router and attach socket
+  compute-storage = vm "compute" "compute-storage" { timeout = 1800; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image

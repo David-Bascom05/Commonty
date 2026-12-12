@@ -2259,6 +2259,21 @@ impl Day {
         self.save("compute-ask", false, None);
         let after = self.by.get_mut("compute-ask").unwrap();
         after.0 = before.0;
+        // it hands both on and says what came of them with its next ask
+        let orders: Vec<commonty_control_worker::wire::Envelope> = serde_json::from_value(serde_json::from_str::<serde_json::Value>(&a.payload).unwrap()["orders"].clone()).unwrap();
+        self.load();
+        let r = req("challenge", &hash((self.e.challenges.counter + 100) as u8), "null".into(), &self.c.fleet);
+        let reply = self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        let nonce = serde_json::from_str::<Challenge>(&reply.payload).unwrap().nonce;
+        self.save("compute-report", false, None);
+        let before = self.by["compute-report"];
+        let done: Vec<serde_json::Value> = orders.iter().map(|o| serde_json::json!({ "seq": o.sequence })).collect();
+        let last = orders.last().unwrap().sequence;
+        let r = req("compute-orders", &nonce, serde_json::json!({ "after": last, "done": done }).to_string(), &self.c.fleet);
+        self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        self.save("compute-report", false, None);
+        let after = self.by.get_mut("compute-report").unwrap();
+        after.0 = before.0;
     }
 }
 
@@ -2366,7 +2381,7 @@ fn controller_rows_written_a_day() {
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
     assert!(old * 24 > 100_000, "legacy {old} an hour");
-    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK)] {
+    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK), ("compute-report", ROWS_PER_COMPUTE_REPORT)] {
         let (n, rows) = by.get(what).copied().unwrap_or_default();
         assert!(n > 0, "{what}: never ran");
         // the alarm's clock is written hourly: one alarm in an hour pays it

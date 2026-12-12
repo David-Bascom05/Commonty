@@ -26,8 +26,14 @@ pub const ROWS_PER_JOB_CALL: u64 = 11;
 /// day, and on a hint): signed afresh, nothing kept
 pub const ROWS_PER_NET_ASK: u64 = 0;
 /// A member's call that changes a computer (made, started, stopped,
-/// deleted): its record, the box's orders, its placement on the network,
+/// deleted, restored, purged): its record, the box's orders, its placement on the network,
 /// the metadata, the manifest and the snapshot (measured: 6)
 pub const ROWS_PER_COMPUTER_CALL: u64 = 6;
 /// A box's ask for the orders for its computers: signed afresh, nothing kept
 pub const ROWS_PER_COMPUTE_ASK: u64 = 0;
+/// A box's ask that says what came of the orders it handed on (the agent
+/// holds successes until it has handed on all that waited, so a computer
+/// made and started is one): the box's orders, the manifest and the
+/// snapshot (measured: 3), and the computer's record when one failed or a
+/// purge is done
+pub const ROWS_PER_COMPUTE_REPORT: u64 = 4;

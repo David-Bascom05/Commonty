@@ -7,7 +7,7 @@ paths = ['''^tests/disks/recovery-key\.txt$''']
 
 [[allowlists]]
 description = "public keys made from fixed test seeds, and lockfile checksums"
-paths = ['''^tests/storage/storage\.nix$''', '''^workers/storage/fixture\.json$''', '''Cargo\.lock$''', '''^tests/mail/mail-vm\.nix$''']
+paths = ['''^tests/storage/storage\.nix$''', '''^tests/compute/compute-storage\.nix$''', '''^workers/storage/fixture\.json$''', '''Cargo\.lock$''', '''^tests/mail/mail-vm\.nix$''']
 
 [[allowlists]]
 description = "a made-up recovery key in a unit test"
