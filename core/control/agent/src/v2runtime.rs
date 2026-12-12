@@ -177,6 +177,8 @@ fn connect(
     let mut owner_checked = super::now()?;
     // the private networks' placements: at once, on a hint, and twice a day
     let mut net_asked = 0_u64;
+    // the orders for this box's computers: at once, on a hint, and hourly
+    let mut compute_asked = 0_u64;
     // what the owner's devices were last told of this box, kept across
     // reconnects and restarts so a change is told once
     let state_file = path.with_file_name("owner-state.json");
@@ -208,6 +210,8 @@ fn connect(
             Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
             // things placed on this box moved on the private networks
             Ok(Message::Text(text)) if text == "net-v2" => net_asked = 0,
+            // orders wait for this box's computers
+            Ok(Message::Text(text)) if text == "compute-v1" => compute_asked = 0,
             Ok(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
                 let want = report_every(super::now()?, slow_until);
@@ -277,6 +281,20 @@ fn connect(
                 }
             }
         }
+        // the orders for this box's computers, handed to its compute service
+        // one at a time, each signed afresh, on a thread of their own: a
+        // computer's disks take a while to make, and reports go on meanwhile
+        if super::now()? >= compute_asked.saturating_add(3600) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
+            // while orders are being handed on, asked again at the next turn
+            if !COMPUTE_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                compute_asked = super::now()?;
+                let (config, key) = (config.clone(), key.clone());
+                std::thread::spawn(move || {
+                    compute_orders(&config, &key);
+                    COMPUTE_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+        }
         // jobs the owner sent this box, public ones placed on it, and those
         // it runs: on a hint, while any run, or every half hour
         let now = super::now()?;
@@ -304,6 +322,35 @@ fn connect(
                     .into(),
             ))
             .map_err(|e| e.to_string())?;
+    }
+}
+static COMPUTE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// the last order handed on (taken or refused): the agent asks past it
+static COMPUTE_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
+    use std::sync::atomic::Ordering;
+    #[derive(serde::Deserialize)]
+    struct Orders {
+        orders: Vec<commonty_control_worker::wire::Envelope>,
+    }
+    // bounded: a box never asks without end
+    for _ in 0..64 {
+        let after = COMPUTE_AFTER.load(Ordering::SeqCst);
+        let got = super::enrollment::call(config, "compute-orders", serde_json::json!({ "after": after }).to_string(), key)
+            .and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
+        let first = match got {
+            Ok(o) => o.orders.into_iter().next(),
+            Err(e) => {
+                eprintln!("computer orders: {e}");
+                return;
+            }
+        };
+        let Some(order) = first else { return };
+        match commonty_control_agent::compute::hand_on(Path::new(commonty_control_agent::compute::SOCKET), &order) {
+            Ok(a) => eprintln!("computer order {}: {a}", order.sequence),
+            Err(e) => eprintln!("computer order {}: {e}", order.sequence),
+        }
+        COMPUTE_AFTER.store(order.sequence, Ordering::SeqCst);
     }
 }
 pub fn run(args: &[String]) -> Result<(), String> {

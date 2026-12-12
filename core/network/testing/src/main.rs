@@ -607,3 +607,17 @@ fn main() {
         _ => eprintln!("privnet relay|issue|box|device|forward|vm ..."),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // the controller names a member's network and node as the network does
+    #[test]
+    fn the_controller_names_networks_as_the_network_does() {
+        for k in [[1u8; 32], [200; 32]] {
+            assert_eq!(commonty_control_worker::compute::member_network(&k), hex::encode(commonty_network::addr::NetId::of("member", &k).0));
+        }
+        for n in ["Alice B.", "dana", "Ünïcode Name", "x--y"] {
+            assert_eq!(commonty_control_worker::compute::label(n), commonty_network::addr::label(n));
+        }
+    }
+}

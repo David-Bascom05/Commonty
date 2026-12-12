@@ -46,6 +46,9 @@ pub struct Deployment {
     /// secret TUNNEL_TOKEN
     #[serde(default)]
     pub tunnels: Option<Tunnels>,
+    /// fleet.json's `compute` numbers the controller places by
+    #[serde(default)]
+    pub compute: crate::compute::Policy,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tunnels {
@@ -83,6 +86,7 @@ impl Deployment {
         }
         let mut added = false;
         engine.pinned = self.pins.iter().map(|p| p.node.key.clone()).collect();
+        engine.compute_policy = self.compute.clone();
         engine.tombstone();
         // a pin that does not read is passed over: one bad entry in a deploy
         // never stops the controller answering for every other box

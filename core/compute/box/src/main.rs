@@ -85,8 +85,14 @@ fn serve(path: &str) -> Result<String, String> {
     }
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-    // root's alone: the control agent hands orders on, and they are checked here
-    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    // root's, and the group that hands the controller's orders on (the
+    // control agent's): each order is checked here, whoever brings it
+    let gid = lock(&host).config.orders_gid;
+    if let Some(gid) = gid {
+        std::os::unix::fs::chown(&sock, None, Some(gid)).map_err(|e| format!("{}: {e}", sock.display()))?;
+    }
+    let mode = if gid.is_some() { 0o660 } else { 0o600 };
+    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let host = host.clone();

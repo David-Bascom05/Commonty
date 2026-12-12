@@ -1443,11 +1443,12 @@ impl DurableObject for Controller {
                 "submit" | "renew" | "prepare" | "start" | "commit" | "approve" | "pair-lookup" | "pair-claim" | "admin-key" | "admin-boxes" | "admin" | "allowance"
                     | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "job-public" | "pin-unowned" | "pin-claim"
                     | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement"
+                    | "computer-create" | "computer-change" | "computers"
             ) {
                 match self.accounts().await {
                     Ok(a) => Some(a),
                     // an admin order is refused for it in words (503), not as a fault
-                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement") => None,
+                    Err(_) if matches!(request.operation.as_str(), "admin" | "box-status" | "box-owner" | "box-seal" | "job-send" | "job-status" | "pin-unowned" | "pin-claim" | "ticket-offer" | "ticket-pending" | "ticket-claim" | "runner-owner" | "git-placement" | "computer-create" | "computer-change" | "computers") => None,
                     Err(e) => return Err(e),
                 }
             } else {
@@ -1475,6 +1476,14 @@ impl DurableObject for Controller {
                 if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
                     for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
                         let _ = socket.send_with_str("net-v2");
+                    }
+                }
+            }
+            // boxes with new orders for their computers take them now
+            for box_key in std::mem::take(&mut engine.compute.changed) {
+                if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
+                    for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
+                        let _ = socket.send_with_str("compute-v1");
                     }
                 }
             }

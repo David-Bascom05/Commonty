@@ -65,6 +65,7 @@ pub fn observe(root: &Path, box_key: &str) -> Observed {
         msdm,
         windows_edition,
         android,
+        compute_images: crate::compute::images(&at(crate::compute::IMAGES)),
     }
 }
 

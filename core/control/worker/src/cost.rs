@@ -25,3 +25,9 @@ pub const ROWS_PER_JOB_CALL: u64 = 11;
 /// A box's ask for its things' placements on the private networks (twice a
 /// day, and on a hint): signed afresh, nothing kept
 pub const ROWS_PER_NET_ASK: u64 = 0;
+/// A member's call that changes a computer (made, started, stopped,
+/// deleted): its record, the box's orders, its placement on the network,
+/// the metadata, the manifest and the snapshot (measured: 6)
+pub const ROWS_PER_COMPUTER_CALL: u64 = 6;
+/// A box's ask for the orders for its computers: signed afresh, nothing kept
+pub const ROWS_PER_COMPUTE_ASK: u64 = 0;

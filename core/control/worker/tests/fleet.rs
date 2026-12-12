@@ -1108,3 +1108,60 @@ fn a_box_is_told_where_its_things_run_on_the_networks() {
     assert!(asked(&mut engine, 77, &carrier).is_err());
     assert!(asked(&mut engine, 61, "not a key").is_err());
 }
+
+// A member's device asks for a computer: the controller picks a box that
+// hosts computers, has the image and room, places it on the member's
+// network, and the box asks for its orders, signed afresh for it alone.
+#[test]
+fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    use commonty_control_worker::wire::Envelope;
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    let hosts = vec!["compute".to_string(), "compute-cpu:2000".into(), "compute-memory:3072".into()];
+    for (id, caps, images) in [(1u64, vec![], vec!["nixos".to_string()]), (2, hosts.clone(), vec![]), (3, hosts.clone(), vec!["nixos".to_string()])] {
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            home: "h".into(), architecture: "x86_64".into(), capabilities: caps, capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: images, ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(hexkey(id as u8 + 60));
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri";
+    let create = json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any", "user": "dana", "sshKeys": [ssh] }).to_string();
+    // a key that is no member's device: refused
+    assert!(ask(&mut engine, &signer, &key(77), "computer-create", create.clone(), Some((&st, count)), &w.fleet).is_err());
+    let made: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computer-create", create, Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(made["box"], "home3", "the only box that hosts computers and has the image");
+    let david = hex::encode(w.david);
+    assert_eq!(engine.net.things[&format!("{david}/dev")].box_key, hexkey(63));
+    assert!(engine.compute.changed.contains(&hexkey(63)));
+    // the box asks: two orders, for it alone
+    let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).unwrap()).unwrap();
+    let orders: Vec<Envelope> = serde_json::from_value(got["orders"].clone()).unwrap();
+    assert_eq!(orders.len(), 2);
+    let vk = hex::encode(signer.verifying_key().to_bytes());
+    for o in &orders {
+        o.verify(&vk, &hex::encode(w.fleet), "compute/box/3", now()).unwrap();
+    }
+    let first: serde_json::Value = serde_json::from_str(&orders[0].payload).unwrap();
+    assert_eq!(first["settings"]["networks"][0]["node"], "dev.david");
+    let none_left: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": orders[1].sequence }).to_string(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(none_left["orders"], json!([]));
+    assert!(ask(&mut engine, &signer, &key(77), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).is_err(), "no box");
+    // ravi cannot stop david's; david deletes it, and it leaves his network
+    let stop = json!({ "id": "0123456789abcdef", "do": "stop" }).to_string();
+    assert!(ask(&mut engine, &signer, &key(4), "computer-change", stop, Some((&st, count)), &w.fleet).is_err());
+    let del = json!({ "id": "0123456789abcdef", "do": "delete" }).to_string();
+    ask(&mut engine, &signer, &key(2), "computer-change", del, Some((&st, count)), &w.fleet).unwrap();
+    assert!(engine.net.things[&format!("{david}/dev")].gone_until > 0);
+    let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(list["computers"][0]["running"], false);
+}

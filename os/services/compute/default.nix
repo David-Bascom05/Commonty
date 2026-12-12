@@ -35,7 +35,7 @@ let
     run = "/run/commonty-compute";
     qemu = lib.getExe' pkgs.qemu_kvm "qemu-system-${pkgs.stdenv.hostPlatform.qemuArch}";
     qemu_img = lib.getExe' pkgs.qemu_kvm "qemu-img";
-    images = "${cfg.images}";
+    images = cfg.images;
     nested = cfg.nested;
     attach = cfg.attach;
     systemd_run = lib.getExe' config.systemd.package "systemd-run";
@@ -44,9 +44,14 @@ let
     mcopy = lib.getExe' pkgs.mtools "mcopy";
     cpu_millis = cfg.capacity.cpuMillis;
     memory = cfg.capacity.memory;
+    orders_gid = ordersGid;
   }));
+  # the control agent's way to the orders socket: its own group, never the
+  # one the private network's attach socket admits
+  ordersGid = builtins.elemAt range 0 - 1;
 in
 {
+  imports = [ ./images.nix ];
   options.commonty.compute = {
     enable = lib.mkEnableOption "remote computers and hosting";
     package = lib.mkOption {
@@ -64,9 +69,9 @@ in
       description = "Overrides of what orders are trusted from (fleet, controller_key, controller_epoch, box_id); by default the fleet's and the control agent's.";
     };
     images = lib.mkOption {
-      type = lib.types.package;
-      default = pkgs.callPackage ../../../core/compute/images { };
-      description = "The OS images offered, one <os>.qcow2 each.";
+      type = lib.types.str;
+      default = cfg.imageBuild.dir;
+      description = "Where the OS images offered are, one <os>.qcow2 each: the box builds them (images.nix).";
     };
     nested = lib.mkOption {
       type = lib.types.bool;
@@ -91,7 +96,7 @@ in
       };
     };
   };
-  config = lib.mkIf cfg.enable ({
+  config = lib.mkIf cfg.enable (lib.mkMerge [ {
     # each computer's user and group, named so systemd can run its units as them
     users.users = lib.listToAttrs (map (u: lib.nameValuePair "commonty-vm-${toString u}" {
       uid = u;
@@ -100,7 +105,10 @@ in
     }) (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1)));
     # and this service's own group, the only one the attach socket admits
     users.groups = lib.listToAttrs (map (u: lib.nameValuePair "commonty-vm-${toString u}" { gid = u; })
-      (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1))) // { commonty-compute = { }; };
+      (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1))) // {
+        commonty-compute = { };
+        commonty-compute-orders.gid = ordersGid;
+      };
     environment.etc."commonty-compute/config.json" = lib.mkIf ordered { source = settings; };
     systemd.services.commonty-compute = lib.mkIf ordered {
       description = "Remote computers: the controller's orders";
@@ -125,7 +133,7 @@ in
     # a computer is reached over its owner's private network, never vsock:
     # the box offers nothing on the host-wide vsock, not even systemd's sshd
     boot.kernelParams = [ "systemd.ssh_auto=no" ];
-    systemd.units."sshd-vsock.socket".enable = false;
+    systemd.units."sshd-vsock.socket".enable = lib.mkForce false;
     boot.blacklistedKernelModules = [ "vhost_vsock" ];
     networking.nftables.enable = true;
     environment.systemPackages = [ cfg.package ];
@@ -161,7 +169,15 @@ in
         done
       '';
     };
-  } // lib.optionalAttrs storage {
+  } (lib.optionalAttrs (options ? commonty.control.capabilities) {
+    # in the release-signed descriptor: the controller places computers only
+    # where the release says the box hosts them, and what it gives them
+    commonty.control.capabilities = [
+      "compute"
+      "compute-cpu:${toString cfg.capacity.cpuMillis}"
+      "compute-memory:${toString (cfg.capacity.memory / (1024 * 1024))}"
+    ];
+  }) (lib.optionalAttrs storage {
     commonty.storage.networkAttachGroup = lib.mkDefault "commonty-compute";
-  });
+  }) ]);
 }

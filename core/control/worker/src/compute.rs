@@ -1,0 +1,571 @@
+//! Remote computers as the controller places them (docs/design/compute.md,
+//! Remote computers and Where things run). A member's device asks for a
+//! computer; the controller picks a box it may run on, places it on the
+//! member's private network (network.rs) and keeps the orders for that box,
+//! each with the next count of the box's sequence. A box's agent asks for
+//! the orders past the last it handed on (`compute-orders`, on the hint
+//! `compute-v1` and hourly), and they are signed afresh for that ask, for
+//! this box and the controller's epoch, to last two minutes: the box's
+//! compute service (commonty-compute-box, order.rs) takes each once, in
+//! order. Nothing is written per ask.
+//!
+//! Which boxes host computers is the release's word: capabilities `compute`,
+//! `compute-cpu:<thousandths>` and `compute-memory:<MiB>` (the box's facts
+//! through os/services/compute/capability.nix). Which OS images a box has
+//! built is what it sees on itself (protocol::Observed), and KVM too.
+use crate::wire::Envelope;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// what a box's compute service takes (commonty-compute-box, order.rs)
+pub const OPERATION: &str = "compute-v1";
+/// how long a signed order lasts: within what a box takes (wire.rs)
+pub const SIGNED_FOR: u64 = 120;
+/// an order waits for its box this long at most
+pub const WAIT: u64 = 86_400;
+/// orders waiting for one box, at most
+pub const MOST_WAITING: usize = 32;
+/// orders in one answer, at most: the agent asks again past the last
+pub const MOST_ANSWER: usize = 4;
+/// computers one member keeps, at most
+pub const MOST_PER_MEMBER: usize = 16;
+/// computers one controller keeps, at most
+pub const MOST: usize = 10_000;
+/// the QEMU process's own memory beside the guest's (commonty-compute-box
+/// computer.rs OVERHEAD)
+pub const OVERHEAD: u64 = 256 << 20;
+const GIB: u64 = 1 << 30;
+/// OS images a computer may start from (commonty-compute-box `Os`)
+pub const OSES: &[&str] = &["ubuntu", "debian", "fedora", "nixos"];
+
+/// The fleet's numbers for computers (fleet.json `compute`, in the
+/// deployment): the share of a box an owner may pin, and the always-on
+/// allowance on other people's boxes.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Policy {
+    pub pin_percent: u64,
+    pub always_on: Res,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Policy { pin_percent: 60, always_on: Res { cpu_millis: 2000, memory: 4 * GIB } }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Res {
+    pub cpu_millis: u64,
+    pub memory: u64,
+}
+impl Res {
+    fn add(self, o: Res) -> Res {
+        Res { cpu_millis: self.cpu_millis.saturating_add(o.cpu_millis), memory: self.memory.saturating_add(o.memory) }
+    }
+    fn within(self, limit: Res) -> bool {
+        self.cpu_millis <= limit.cpu_millis && self.memory <= limit.memory
+    }
+}
+
+/// What a member asks for (the app's "create computer")
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Ask {
+    /// 16 lowercase hex digits, made by the app
+    pub id: String,
+    /// its name on the member's private network: `<name>.<member>.internal`
+    pub name: String,
+    pub os: String,
+    pub cpu_millis: u64,
+    pub memory: u64,
+    pub root_bytes: u64,
+    pub home_bytes: u64,
+    /// `any` or `myHardwareOnly`
+    #[serde(rename = "where")]
+    pub place: String,
+    /// the member's login on it
+    pub user: String,
+    pub ssh_keys: Vec<String>,
+}
+
+/// One computer, as the controller keeps it
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Kept {
+    /// the member's account
+    pub owner: String,
+    pub name: String,
+    pub os: String,
+    pub res: Res,
+    pub mine_only: bool,
+    /// on the member's own box (charged to no allowance)
+    pub ours: bool,
+    pub box_id: u64,
+    pub box_key: String,
+    /// the member's word: running or stopped
+    pub running: bool,
+    /// in the box's Trash since
+    #[serde(default)]
+    pub trashed: u64,
+}
+
+/// One order waiting for its box: its count, and what it says
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Waiting {
+    pub seq: u64,
+    pub at: u64,
+    pub order: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BoxOrders {
+    /// the last count given out for this box
+    pub seq: u64,
+    pub waiting: Vec<Waiting>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Computers {
+    /// by id
+    pub kept: BTreeMap<String, Kept>,
+    /// by box id
+    pub boxes: BTreeMap<String, BoxOrders>,
+    /// boxes with new orders since the last save: told `compute-v1`
+    #[serde(skip)]
+    pub changed: BTreeSet<String>,
+}
+
+/// A box as placement sees it
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub id: u64,
+    pub key: String,
+    pub name: String,
+    pub active: bool,
+    /// the member's own (its owner tag is theirs)
+    pub ours: bool,
+    /// the fleet's own boxes, in the admin's signed inventory: the only
+    /// other people's boxes that count as genuine until boxes attest
+    pub genuine: bool,
+    pub capabilities: Vec<String>,
+    pub kvm: bool,
+    pub images: Vec<String>,
+}
+impl Candidate {
+    /// What its release gives computers, if it hosts them
+    pub fn capacity(&self) -> Option<Res> {
+        if !self.capabilities.iter().any(|c| c == "compute") {
+            return None;
+        }
+        let num = |p: &str| self.capabilities.iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
+        Some(Res { cpu_millis: num("compute-cpu:")?, memory: num("compute-memory:")?.checked_mul(1 << 20)? })
+    }
+}
+
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A name on the private networks: one label (commonty-network's `label`)
+fn label_ok(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 40
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && !s.contains("--")
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// commonty-network's `addr::label`: a member's name as a label
+pub fn label(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars().flat_map(|c| c.to_lowercase()) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out.truncate(63);
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// commonty-network's `NetId::of("member", account)`, as hex
+pub fn member_network(account: &[u8; 32]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"commonty network v1\0");
+    h.update(b"member");
+    h.update([0]);
+    h.update(account);
+    hex::encode(h.finalize())
+}
+
+impl Ask {
+    /// The rules the box checks again (commonty-compute-box, computer.rs and
+    /// order.rs), so a member hears at once what it would refuse
+    pub fn check(&self) -> Result<(), String> {
+        if !hex(&self.id, 16) {
+            return Err("a computer's id is 16 lowercase hex digits".into());
+        }
+        if !label_ok(&self.name) {
+            return Err("a name of lowercase letters, digits and -, at most 40".into());
+        }
+        if !OSES.contains(&self.os.as_str()) {
+            return Err("an OS image: ubuntu, debian, fedora or nixos".into());
+        }
+        if self.cpu_millis < 250 || !self.cpu_millis.is_multiple_of(250) || self.cpu_millis > 64_000 {
+            return Err("cores in quarters, from a quarter to 64".into());
+        }
+        if self.memory < GIB / 2 || !self.memory.is_multiple_of(1 << 20) || self.memory > 512 * GIB {
+            return Err("memory in whole MiB, from 512 MiB".into());
+        }
+        if self.root_bytes < 8 * GIB || !self.root_bytes.is_multiple_of(GIB) || self.root_bytes > 16384 * GIB {
+            return Err("a system disk in whole GiB, from 8 GiB".into());
+        }
+        if self.home_bytes < GIB || !self.home_bytes.is_multiple_of(GIB) || self.home_bytes > 16384 * GIB {
+            return Err("a home disk in whole GiB, from 1 GiB".into());
+        }
+        if !matches!(self.place.as_str(), "any" | "myHardwareOnly") {
+            return Err("where: any or myHardwareOnly".into());
+        }
+        let user_ok = !self.user.is_empty()
+            && self.user.len() <= 32
+            && self.user.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
+            && self.user.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+        if !user_ok {
+            return Err("a user name: lowercase letters, digits, - and _, starting with a letter, at most 32".into());
+        }
+        if self.ssh_keys.is_empty() || self.ssh_keys.len() > 16 || self.ssh_keys.iter().any(|k| k.len() > 1024 || k.chars().any(char::is_control)) {
+            return Err("one to 16 SSH keys, one line each".into());
+        }
+        Ok(())
+    }
+
+    fn res(&self) -> Res {
+        Res { cpu_millis: self.cpu_millis, memory: self.memory }
+    }
+}
+
+impl Computers {
+    /// The member's computers
+    pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)> {
+        self.kept.iter().filter(move |(_, k)| k.owner == owner)
+    }
+
+    /// What runs on a box now (the member's word), the QEMU's own included
+    fn running_on(&self, box_id: u64) -> Res {
+        self.kept
+            .values()
+            .filter(|k| k.box_id == box_id && k.running && k.trashed == 0)
+            .fold(Res::default(), |r, k| r.add(Res { cpu_millis: k.res.cpu_millis, memory: k.res.memory + OVERHEAD }))
+    }
+
+    /// Where a member's new computer goes: a box that hosts computers, has
+    /// KVM and the image, may run it by the member's choice, and has room
+    /// for it (pinned work under the pin share on the member's own; other
+    /// people's boxes within the always-on allowance). The member's own box
+    /// first, then the one with the most memory free.
+    pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
+        let mine_only = ask.place == "myHardwareOnly";
+        let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
+        let elsewhere = self
+            .of(owner)
+            .filter(|(_, k)| !k.ours && k.trashed == 0)
+            .fold(Res::default(), |r, (_, k)| r.add(k.res));
+        let mut best: Option<(&Candidate, bool, u64)> = None;
+        let mut why = "no box hosts computers yet";
+        for b in boxes {
+            let Some(cap) = b.capacity() else { continue };
+            if !b.active {
+                continue;
+            }
+            // placement's rule (commonty-compute-core `may_run`): own boxes
+            // always, others' only for "any box", genuine and willing
+            if !(b.ours || (!mine_only && b.genuine)) {
+                why = if mine_only { "none of your boxes hosts computers" } else { why };
+                continue;
+            }
+            if !b.kvm || !b.images.iter().any(|i| i == &ask.os) {
+                why = "no box that may run it has that OS image ready";
+                continue;
+            }
+            let used = self.running_on(b.id);
+            if !used.add(need).within(cap) {
+                why = "no box that may run it has room for it now";
+                continue;
+            }
+            if mine_only && b.ours {
+                let pinned = self
+                    .kept
+                    .values()
+                    .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
+                    .fold(Res::default(), |r, k| r.add(k.res));
+                let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
+                if !pinned.add(ask.res()).within(limit) {
+                    why = "your boxes keep their fleet share: no room for more on My hardware only";
+                    continue;
+                }
+            }
+            if !b.ours && !elsewhere.add(ask.res()).within(policy.always_on) {
+                why = "past your allowance on other people's boxes";
+                continue;
+            }
+            let free = cap.memory.saturating_sub(used.memory);
+            if best.is_none_or(|(_, ours, f)| (b.ours, free) > (ours, f)) {
+                best = Some((b, b.ours, free));
+            }
+        }
+        best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
+    }
+
+    fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
+        let orders = self.boxes.entry(box_id.to_string()).or_default();
+        orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
+        if orders.waiting.len() >= MOST_WAITING {
+            return Err("that box has as many orders waiting as it takes; try again later".into());
+        }
+        // never below a thousand a second of the clock: a state that went
+        // back (a lost update) never gives a count out twice
+        orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
+        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string() });
+        self.changed.insert(box_key.to_string());
+        Ok(())
+    }
+
+    /// A member's new computer on `on`, on the member's own network as
+    /// `<name>.<member>`, created and started there
+    pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String> {
+        ask.check()?;
+        let owner_hex = hex::encode(owner);
+        if self.kept.contains_key(&ask.id) {
+            return Err("a computer with that id is kept already".into());
+        }
+        if self.of(&owner_hex).any(|(_, k)| k.name == ask.name) {
+            return Err("you have a computer by that name already".into());
+        }
+        if self.of(&owner_hex).count() >= MOST_PER_MEMBER || self.kept.len() >= MOST {
+            return Err("as many computers as are kept".into());
+        }
+        let me = label(member);
+        if me.is_empty() {
+            return Err("your name makes no network name".into());
+        }
+        let settings = serde_json::json!({
+            "id": ask.id,
+            "name": ask.name,
+            "os": ask.os,
+            "cpuMillis": ask.cpu_millis,
+            "memory": ask.memory,
+            "rootBytes": ask.root_bytes,
+            "homeBytes": ask.home_bytes,
+            "where": ask.place,
+            "nested": false,
+            "networks": [{ "network": member_network(owner), "node": format!("{}.{me}", ask.name) }],
+        });
+        self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": ask.user, "ssh_keys": ask.ssh_keys }), now)?;
+        self.push(on.id, &on.key, serde_json::json!({ "do": "start", "id": ask.id }), now)?;
+        self.kept.insert(
+            ask.id.clone(),
+            Kept {
+                owner: owner_hex,
+                name: ask.name.clone(),
+                os: ask.os.clone(),
+                res: ask.res(),
+                mine_only: ask.place == "myHardwareOnly",
+                ours: on.ours,
+                box_id: on.id,
+                box_key: on.key.clone(),
+                running: true,
+                trashed: 0,
+            },
+        );
+        Ok(())
+    }
+
+    /// The member starts, stops or deletes (to the box's Trash) one of
+    /// their computers. Returns it as kept now.
+    pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String> {
+        let owner_hex = hex::encode(owner);
+        let k = self.kept.get(id).filter(|k| k.owner == owner_hex).cloned().ok_or("no computer of yours by that id")?;
+        if k.trashed != 0 {
+            return Err("that computer is in Trash".into());
+        }
+        let (order, running, trashed) = match what {
+            "start" => ("start", true, 0),
+            "stop" => ("stop", false, 0),
+            "delete" => ("delete", false, now.max(1)),
+            _ => return Err("start, stop or delete".into()),
+        };
+        self.push(k.box_id, &k.box_key, serde_json::json!({ "do": order, "id": id }), now)?;
+        let k = Kept { running, trashed, ..k };
+        self.kept.insert(id.to_string(), k.clone());
+        Ok(k)
+    }
+
+    /// The orders waiting for box `box_id` past `after`, oldest first,
+    /// signed afresh for it
+    pub fn answer(&self, box_id: u64, after: u64, fleet: &str, epoch: u64, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Vec<Envelope>, String> {
+        let Some(orders) = self.boxes.get(&box_id.to_string()) else { return Ok(vec![]) };
+        orders
+            .waiting
+            .iter()
+            .filter(|w| w.seq > after && w.at.saturating_add(WAIT) > now)
+            .take(MOST_ANSWER)
+            .map(|w| {
+                Envelope {
+                    fleet: fleet.to_string(),
+                    audience: format!("compute/box/{box_id}"),
+                    sender: 0,
+                    epoch,
+                    sequence: w.seq,
+                    expires: now + SIGNED_FOR,
+                    operation: OPERATION.into(),
+                    payload: w.order.clone(),
+                    signature: String::new(),
+                }
+                .sign(signer)
+            })
+            .collect()
+    }
+
+    /// Computers on a box out of placement stay kept (its owner may bring it
+    /// back); orders past waiting go
+    pub fn forget(&mut self, now: u64) {
+        for o in self.boxes.values_mut() {
+            o.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
+        }
+        self.boxes.retain(|_, o| !o.waiting.is_empty() || o.seq != 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SSH: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri";
+
+    pub fn ask(id: &str, name: &str) -> Ask {
+        Ask {
+            id: id.into(),
+            name: name.into(),
+            os: "nixos".into(),
+            cpu_millis: 1000,
+            memory: 2 * GIB,
+            root_bytes: 8 * GIB,
+            home_bytes: GIB,
+            place: "any".into(),
+            user: "dana".into(),
+            ssh_keys: vec![SSH.into()],
+        }
+    }
+
+    fn cand(id: u64, ours: bool, genuine: bool) -> Candidate {
+        Candidate {
+            id,
+            key: hex::encode([id as u8; 32]),
+            name: format!("home{id}"),
+            active: true,
+            ours,
+            genuine,
+            capabilities: vec!["compute".into(), "compute-cpu:2000".into(), "compute-memory:3072".into()],
+            kvm: true,
+            images: vec!["nixos".into()],
+        }
+    }
+
+    #[test]
+    fn a_box_that_may_run_it_and_has_room() {
+        let c = Computers::default();
+        let p = Policy::default();
+        let a = ask("0123456789abcdef", "dev");
+        let mut plain = cand(1, false, true);
+        plain.capabilities = vec![];
+        assert!(c.choose("o", &a, &[plain], &p).is_err(), "no compute capability");
+        let mut noimg = cand(2, false, true);
+        noimg.images = vec![];
+        assert!(c.choose("o", &a, std::slice::from_ref(&noimg), &p).unwrap_err().contains("image"));
+        let stranger = cand(3, false, false);
+        assert!(c.choose("o", &a, std::slice::from_ref(&stranger), &p).is_err(), "another member's unattested box");
+        let fleet = cand(4, false, true);
+        let mine = cand(5, true, false);
+        assert_eq!(c.choose("o", &a, &[fleet.clone(), mine.clone()], &p).unwrap().id, 5, "the member's own first");
+        let only = Ask { place: "myHardwareOnly".into(), ..a.clone() };
+        assert!(c.choose("o", &only, std::slice::from_ref(&fleet), &p).is_err(), "my hardware only never leaves");
+        // 3 GiB holds one 2 GiB computer and its QEMU, not two
+        let mut c = c;
+        c.create(&[1; 32], "Alice", &a, &fleet, 100).unwrap();
+        assert!(c.choose(&hex::encode([1u8; 32]), &ask("1123456789abcdef", "two"), std::slice::from_ref(&fleet), &p).unwrap_err().contains("room"));
+        // stopped, it takes no room
+        c.change(&[1; 32], "0123456789abcdef", "stop", 101).unwrap();
+        let two = ask("1123456789abcdef", "two");
+        let other = Policy { always_on: Res { cpu_millis: 1000, memory: 4 * GIB }, ..p.clone() };
+        assert!(c.choose(&hex::encode([1u8; 32]), &two, std::slice::from_ref(&fleet), &other).unwrap_err().contains("allowance"));
+        assert!(c.choose(&hex::encode([1u8; 32]), &two, std::slice::from_ref(&fleet), &p).is_ok());
+    }
+
+    #[test]
+    fn orders_take_the_next_count_and_are_signed_afresh() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let a = ask("0123456789abcdef", "dev");
+        c.create(&[1; 32], "Alice B", &a, &on, 100).unwrap();
+        assert!(c.create(&[1; 32], "Alice B", &a, &on, 100).is_err(), "the same id twice");
+        assert!(c.create(&[1; 32], "Alice B", &ask("1123456789abcdef", "dev"), &on, 100).is_err(), "the same name twice");
+        assert!(c.changed.contains(&on.key));
+        let fleet = hex::encode([6u8; 32]);
+        let got = c.answer(4, 0, &fleet, 1, 200, &signer).unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(got[0].sequence < got[1].sequence && got[0].sequence >= 100_000);
+        let vk = hex::encode(signer.verifying_key().to_bytes());
+        for e in &got {
+            e.verify(&vk, &fleet, "compute/box/4", 200).unwrap();
+            assert!(e.verify(&vk, &fleet, "compute/box/4", 200 + SIGNED_FOR + 1).is_err());
+        }
+        let create: serde_json::Value = serde_json::from_str(&got[0].payload).unwrap();
+        assert_eq!(create["do"], "create");
+        assert_eq!(create["settings"]["networks"][0]["node"], "dev.alice-b");
+        assert_eq!(create["settings"]["networks"][0]["network"], member_network(&[1; 32]));
+        // past the last handed on
+        assert_eq!(c.answer(4, got[0].sequence, &fleet, 1, 200, &signer).unwrap().len(), 1);
+        assert!(c.answer(5, 0, &fleet, 1, 200, &signer).unwrap().is_empty());
+        // someone else's computer is not theirs to stop
+        assert!(c.change(&[2; 32], "0123456789abcdef", "stop", 300).is_err());
+        let k = c.change(&[1; 32], "0123456789abcdef", "delete", 300).unwrap();
+        assert!(k.trashed > 0 && !k.running);
+        assert!(c.change(&[1; 32], "0123456789abcdef", "start", 301).is_err(), "in Trash");
+        // a day on, the orders are gone; the count stays
+        c.forget(300 + WAIT + 1);
+        assert!(c.answer(4, 0, &fleet, 1, 300 + WAIT + 1, &signer).unwrap().is_empty());
+        assert!(c.boxes["4"].seq > got[1].sequence);
+    }
+
+    #[test]
+    fn what_a_member_may_ask() {
+        assert!(ask("0123456789abcdef", "dev").check().is_ok());
+        for bad in [
+            Ask { id: "xyz".into(), ..ask("0", "dev") },
+            ask("0123456789abcdef", "Dev Box"),
+            ask("0123456789abcdef", "-dev"),
+            Ask { os: "windows".into(), ..ask("0123456789abcdef", "dev") },
+            Ask { cpu_millis: 300, ..ask("0123456789abcdef", "dev") },
+            Ask { user: "Dana".into(), ..ask("0123456789abcdef", "dev") },
+            Ask { ssh_keys: vec![], ..ask("0123456789abcdef", "dev") },
+            Ask { ssh_keys: vec![format!("{SSH}\nssh-ed25519 AAAA")], ..ask("0123456789abcdef", "dev") },
+            Ask { place: "elsewhere".into(), ..ask("0123456789abcdef", "dev") },
+        ] {
+            assert!(bad.check().is_err(), "{bad:?}");
+        }
+        assert_eq!(label("Alice B."), "alice-b");
+    }
+}

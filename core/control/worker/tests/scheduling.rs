@@ -799,7 +799,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::new(),
-        tunnels: None,
+        tunnels: None, compute: Default::default(),
         installed: BTreeMap::from([(
             "one".into(),
             InstalledRelease {
@@ -1001,7 +1001,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
         pins: vec![],
         resources: vec![],
         sites: BTreeMap::from([("git.example.test".into(), 1)]),
-        tunnels: None,
+        tunnels: None, compute: Default::default(),
         installed: BTreeMap::new(),
     };
     // deployed first with no boxes, as the controller was
@@ -1123,7 +1123,7 @@ fn pinned_fleet() -> (
         pins: vec![pin(1, "one"), pin(2, "two")],
         resources: vec![],
         sites: BTreeMap::new(),
-        tunnels: None,
+        tunnels: None, compute: Default::default(),
         installed: BTreeMap::new(),
     };
     let e = deployment.initialize(100).unwrap();
@@ -2223,6 +2223,43 @@ impl Day {
         let after = self.by.get_mut("net").unwrap();
         after.0 = before.0;
     }
+    // a member makes a computer (a call that changes state), and its box
+    // asks for the orders (nothing kept)
+    fn computer(&mut self, n: u64, t: u64) {
+        self.load();
+        let nonce = challenge(&mut self.e, &self.c, t);
+        self.save("computer", false, None);
+        let before = self.by["computer"];
+        let ask = serde_json::json!({ "id": format!("{n:016x}"), "name": format!("vm-{n}"), "os": "nixos", "cpuMillis": 250,
+            "memory": 512u64 << 20, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any", "user": "dana",
+            "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"] });
+        let r = request(&self.c, &nonce, "computer-create", ask.to_string(), t);
+        let made: serde_json::Value = serde_json::from_str(&self.e.client(&self.c, &r, accounts(), "home", t, &key(1)).unwrap().payload).unwrap();
+        self.save("computer", false, None);
+        let after = self.by.get_mut("computer").unwrap();
+        after.0 = before.0;
+        let id = self.e.state.nodes.values().find(|b| b.name == made["box"].as_str().unwrap()).unwrap().id;
+        self.load();
+        let k = Day::signer(id);
+        let req = |op: &str, nonce: &str, payload: String, fleet: &str| {
+            let mut r = commonty_control_worker::authority::ClientRequest {
+                subject: public(k), nonce: nonce.into(), expires: t + 30, operation: op.into(), payload, signature: String::new(),
+            };
+            r.signature = hex::encode(key(k).sign(&r.bytes(fleet).unwrap()).to_bytes());
+            r
+        };
+        let r = req("challenge", &hash((self.e.challenges.counter + 100) as u8), "null".into(), &self.c.fleet);
+        let reply = self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        let nonce = serde_json::from_str::<Challenge>(&reply.payload).unwrap().nonce;
+        self.save("compute-ask", false, None);
+        let before = self.by["compute-ask"];
+        let r = req("compute-orders", &nonce, serde_json::json!({ "after": 0 }).to_string(), &self.c.fleet);
+        let a = self.e.client(&self.c, &r, None, "home", t, &key(1)).unwrap();
+        assert!(a.payload.contains("compute-v1"), "{}", a.payload);
+        self.save("compute-ask", false, None);
+        let after = self.by.get_mut("compute-ask").unwrap();
+        after.0 = before.0;
+    }
 }
 
 #[test]
@@ -2245,6 +2282,14 @@ fn controller_rows_written_a_day() {
             for n in 0..5 {
                 e.net.place(&hash(id as u8), &format!("vm{n}"), "computer", &public(Day::signer(id)), start).unwrap();
             }
+        }
+        // every box hosts computers, with the image ready
+        for n in e.state.nodes.values_mut() {
+            n.capabilities.extend(["compute".to_string(), "compute-cpu:1000000".into(), "compute-memory:1048576".into()]);
+            n.capabilities.sort();
+            n.observed.kvm = true;
+            n.observed.compute_images = vec!["nixos".into()];
+            e.pinned.insert(n.key.clone());
         }
         for a in e.state.assignments.values_mut() {
             a.applied = a.desired;
@@ -2295,6 +2340,10 @@ fn controller_rows_written_a_day() {
             if s % (hour / 2) == 7 {
                 d.net(s / (hour / 2) % 40 + 1, t);
             }
+            // members' computers made (a call that changes state), six an hour
+            if s > hour && s % 600 == 300 {
+                d.computer(s / 600, t);
+            }
             // members' CI jobs submitted (a call that changes state)
             if s > hour && s % 360 == 0 {
                 d.load();
@@ -2317,7 +2366,7 @@ fn controller_rows_written_a_day() {
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
     assert!(old * 24 > 100_000, "legacy {old} an hour");
-    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK)] {
+    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK)] {
         let (n, rows) = by.get(what).copied().unwrap_or_default();
         assert!(n > 0, "{what}: never ran");
         // the alarm's clock is written hourly: one alarm in an hour pays it

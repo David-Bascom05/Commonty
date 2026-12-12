@@ -57,7 +57,7 @@ fn world(now: u64) -> (Engine, Deployment) {
     let deployment = Deployment {
         control: Config { fleet: "00".repeat(32), controller: "00".repeat(32), epoch: 1 },
         box_domain: None, release_keys: vec!["k".into()], admin_keys: vec![], pins, installed: BTreeMap::new(),
-        resources: vec![], sites: BTreeMap::new(), tunnels: None,
+        resources: vec![], sites: BTreeMap::new(), tunnels: None, compute: Default::default(),
     };
     (e, deployment)
 }

@@ -80,6 +80,13 @@ pub struct Engine {
     /// where each hosted thing runs, for the private networks (network.rs)
     #[serde(default)]
     pub net: crate::network::Places,
+    /// members' remote computers and the orders waiting for their boxes
+    /// (compute.rs)
+    #[serde(default)]
+    pub compute: crate::compute::Computers,
+    /// the fleet's numbers for computers (Deployment::pin sets it each load)
+    #[serde(skip)]
+    pub compute_policy: crate::compute::Policy,
     /// Slow mode until then (UTC seconds): the account past 70% of a daily
     /// free limit (the alerts Worker's usage check, glue.rs). Never stored:
     /// the object keeps it, and plans carry it to the boxes.
@@ -175,6 +182,8 @@ impl Engine {
             tickets: BTreeMap::new(),
             owner_asks: BTreeMap::new(),
             net: Default::default(),
+            compute: Default::default(),
+            compute_policy: Default::default(),
             slow_until: 0,
         })
     }
@@ -309,6 +318,83 @@ impl Engine {
                         let ask: crate::network::Ask = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
                         let answer = engine.net.answer(&req.subject, &ask.carrier, now, signer).map_err(|e| refuse(400, "bad-request", &e))?;
                         serde_json::to_string(&answer).map_err(|e| e.to_string())?
+                    }
+                    // a box asks for the orders for its computers past the
+                    // last it handed on, signed afresh (compute.rs)
+                    "compute-orders" => {
+                        use crate::admin::refuse;
+                        let node = engine.state.nodes.values()
+                            .find(|n| n.key == req.subject && n.lifecycle == crate::scheduler::Lifecycle::Active)
+                            .ok_or_else(|| refuse(403, "not-placed", "only boxes the controller places work on ask this"))?;
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields)]
+                        struct After { after: u64 }
+                        let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
+                        let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
+                        serde_json::to_string(&serde_json::json!({ "orders": orders })).map_err(|e| e.to_string())?
+                    }
+                    // a member's computers: made, started, stopped, deleted,
+                    // listed (docs/design/compute.md, compute.rs)
+                    "computer-create" | "computer-change" | "computers" => {
+                        use crate::admin::refuse;
+                        let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
+                        let device = authority::key(&req.subject)?;
+                        let purpose = if req.operation == "computer-create" { Purpose::JobSubmit } else { Purpose::ReadExisting };
+                        let account = accounts.signin.accounts.iter()
+                            .find(|w| commonty_accounts_core::signin::speaks(w, &device) && accounts.access(&w.account, purpose, now))
+                            .map(|w| w.account)
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                        let owner = hex::encode(account);
+                        let shown = |e: &Engine, id: &str, k: &crate::compute::Kept| serde_json::json!({
+                            "id": id, "name": k.name, "os": k.os, "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
+                            "running": k.running, "trashed": k.trashed,
+                            "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
+                        });
+                        match req.operation.as_str() {
+                            "computer-create" => {
+                                let ask: crate::compute::Ask = serde_json::from_str(&req.payload).map_err(|e| refuse(400, "bad-request", &format!("the computer does not read: {e}")))?;
+                                ask.check().map_err(|e| refuse(400, "bad-computer", &e))?;
+                                let member = accounts.names.accounts.iter().find(|a| a.key == account)
+                                    .map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+                                    .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
+                                let tag = tagger(signer);
+                                let boxes: Vec<crate::compute::Candidate> = engine.state.nodes.values().map(|n| crate::compute::Candidate {
+                                    id: n.id,
+                                    key: n.key.clone(),
+                                    name: n.name.clone(),
+                                    active: n.lifecycle == crate::scheduler::Lifecycle::Active,
+                                    ours: engine.fleet.boxes.get(&n.key).is_some_and(|j| tag.tag(&n.key, &account) == j.owner_tag),
+                                    genuine: engine.pinned.contains(&n.key),
+                                    capabilities: n.capabilities.clone(),
+                                    kvm: n.observed.kvm,
+                                    images: n.observed.compute_images.clone(),
+                                }).collect();
+                                let on = engine.compute.choose(&owner, &ask, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "no-box", &e))?.clone();
+                                engine.compute.create(&account, &member, &ask, &on, now).map_err(|e| refuse(409, "not-made", &e))?;
+                                engine.net.place(&owner, &ask.name, "computer", &on.key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
+                                let k = engine.compute.kept[&ask.id].clone();
+                                serde_json::to_string(&shown(engine, &ask.id, &k)).map_err(|e| e.to_string())?
+                            }
+                            "computer-change" => {
+                                #[derive(Deserialize)]
+                                #[serde(deny_unknown_fields)]
+                                struct Change {
+                                    id: String,
+                                    #[serde(rename = "do")]
+                                    what: String,
+                                }
+                                let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
+                                let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                if k.trashed != 0 {
+                                    engine.net.remove(&owner, &k.name, now);
+                                }
+                                serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
+                            }
+                            _ => {
+                                let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();
+                                serde_json::to_string(&serde_json::json!({ "computers": list })).map_err(|e| e.to_string())?
+                            }
+                        }
                     }
                     // a box asks whether it has joined, and the key its owner controls it with
                     "pair-status" => {
@@ -1075,6 +1161,7 @@ impl Engine {
         let active: std::collections::BTreeSet<String> = self.state.nodes.values()
             .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active).map(|n| n.key.clone()).collect();
         self.net.forget(&active, now);
+        self.compute.forget(now);
         // a box's jobs mail is its ownership's: gone when the box leaves or
         // is added again (a new ownership has a new mailbox)
         let live: std::collections::BTreeSet<String> = self.fleet.boxes.iter()
