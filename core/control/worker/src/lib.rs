@@ -27,6 +27,7 @@ pub mod jobs;
 pub mod network;
 pub mod oidc;
 pub mod owner;
+pub mod pace;
 pub mod ownership;
 pub mod quota;
 pub mod receiver;

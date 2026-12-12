@@ -818,6 +818,22 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   (running on home3), joined testphone's network in the app and ran ssh
   through the app's forward; the login itself is still to be seen once the
   hold is lifted. verify1 is left running for it.
+- The request flood of 2026-12-12 (the account's 100,000 Worker requests a
+  day spent by 18:20 UTC; the controller about 700 a minute from 16:45 to
+  18:16 UTC): the controller's client handler saved the engine, keeping a
+  copy in memory for the next request, before it took the boxes to hint
+  (`net-v2`, `compute-v1`). The copy kept naming home3, so every request
+  after hinted it again, and home3 answered each hint by asking at once, a
+  request that hinted it again, until the object restarted (the #246
+  deploy). The hints are now taken before the save; the controller paces
+  every asker (pace.rs: 12 client requests a minute, past it a 429 with
+  Retry-After, and a box hinted at most once a minute: a hint paced is kept,
+  coalesced, and sent by the alarm within a minute, never dropped); a box takes a hint
+  at most once a minute and backs off after a failed ask; the app asks for
+  the Computers list at most once a minute and backs off on failures.
+  The users Worker's burst after it (13,000 in five minutes from 18:17 UTC)
+  came once the account's Durable Object requests ran out: the users Worker
+  answered 500 and its callers asked again.
 - SSH through the app, decided by David 2026-12-12: (a) below, built as
   `commonty computer ssh` (agent.md, What a program may ask). Proposed:
   (a) `commonty computer ssh <name>` runs the system's ssh with a one-off

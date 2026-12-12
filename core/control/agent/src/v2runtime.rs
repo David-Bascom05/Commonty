@@ -175,10 +175,14 @@ fn connect(
             .map_err(|_| "handshake header")?,
     );
     let mut owner_checked = super::now()?;
-    // the private networks' placements: at once, on a hint, and twice a day
+    // the private networks' placements: at once, on a hint, and twice a day;
+    // the orders for this box's computers: at once, on a hint, and hourly.
+    // A hint is taken at most once a minute (HINT_GAP): a controller that
+    // hints after every ask never has a box ask in a loop (2026-12-12)
     let mut net_asked = 0_u64;
-    // the orders for this box's computers: at once, on a hint, and hourly
+    let mut net_hinted = true;
     let mut compute_asked = 0_u64;
+    let mut compute_hinted = true;
     // what the owner's devices were last told of this box, kept across
     // reconnects and restarts so a change is told once
     let state_file = path.with_file_name("owner-state.json");
@@ -209,9 +213,9 @@ fn connect(
             // the owner changed (a claim, a pause): look at once
             Ok(Message::Text(text)) if text == "owner-v2" => owner_checked = 0,
             // things placed on this box moved on the private networks
-            Ok(Message::Text(text)) if text == "net-v2" => net_asked = 0,
+            Ok(Message::Text(text)) if text == "net-v2" => net_hinted = true,
             // orders wait for this box's computers
-            Ok(Message::Text(text)) if text == "compute-v1" => compute_asked = 0,
+            Ok(Message::Text(text)) if text == "compute-v1" => compute_hinted = true,
             Ok(Message::Text(text)) => {
                 slow_until = receive(config, journal, path, &text)?;
                 let want = report_every(super::now()?, slow_until);
@@ -264,8 +268,9 @@ fn connect(
         // where this box's things run on the private networks, signed by
         // the controller, handed to the storage box's feed (its keeper
         // checks each): only on a box whose storage routes the networks
-        if super::now()? >= net_asked.saturating_add(commonty_control_worker::network::ASK_EVERY) {
+        if hint_due(super::now()?, net_asked, net_hinted, commonty_control_worker::network::ASK_EVERY, HINT_GAP) {
             net_asked = super::now()?;
+            net_hinted = false;
             use commonty_control_agent::feed;
             if let Some(carrier) = feed::node_key(Path::new(feed::NODE)) {
                 let ask = serde_json::json!({ "carrier": carrier }).to_string();
@@ -284,10 +289,12 @@ fn connect(
         // the orders for this box's computers, handed to its compute service
         // one at a time, each signed afresh, on a thread of their own: a
         // computer's disks take a while to make, and reports go on meanwhile
-        if super::now()? >= compute_asked.saturating_add(3600) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
+        let gap = COMPUTE_GAP.load(std::sync::atomic::Ordering::SeqCst);
+        if hint_due(super::now()?, compute_asked, compute_hinted, 3600, gap) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
             // while orders are being handed on, asked again at the next turn
             if !COMPUTE_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 compute_asked = super::now()?;
+                compute_hinted = false;
                 let (config, key) = (config.clone(), key.clone());
                 std::thread::spawn(move || {
                     compute_orders(&config, &key);
@@ -324,7 +331,17 @@ fn connect(
             .map_err(|e| e.to_string())?;
     }
 }
+/// a hint is taken at most this often (seconds)
+pub const HINT_GAP: u64 = 60;
+/// Whether to ask now: `every` since the last ask, or a hint and `gap`
+/// since the last ask
+pub fn hint_due(now: u64, last: u64, hinted: bool, every: u64, gap: u64) -> bool {
+    now >= last.saturating_add(every) || (hinted && now >= last.saturating_add(gap))
+}
 static COMPUTE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// the least gap between asks for orders: a minute, doubled after each
+// failed ask up to an hour, a minute again once one is answered
+static COMPUTE_GAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(HINT_GAP);
 // the last order handed on (taken or refused): the agent asks past it
 static COMPUTE_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
@@ -349,9 +366,14 @@ fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
         let got = super::enrollment::call(config, "compute-orders", ask, key)
             .and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
         let orders = match got {
-            Ok(o) => o.orders,
+            Ok(o) => {
+                COMPUTE_GAP.store(HINT_GAP, Ordering::SeqCst);
+                o.orders
+            }
             Err(e) => {
                 eprintln!("computer orders: {e}");
+                let gap = COMPUTE_GAP.load(Ordering::SeqCst);
+                COMPUTE_GAP.store(gap.saturating_mul(2).min(3600), Ordering::SeqCst);
                 done.splice(0..0, told);
                 // a box that cannot reach the controller keeps the newest
                 let keep = done.len().saturating_sub(MOST_DONE * 4);
@@ -461,6 +483,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // a controller hinting after every ask (2026-12-12): the box asks at
+    // most once a minute, and on its own at its usual pace
+    #[test]
+    fn hints_are_taken_at_most_once_a_minute() {
+        // asked at start
+        let mut last = 0;
+        let mut asks = 0;
+        for now in 1_000..1_000 + 600 {
+            // hinted every second
+            if hint_due(now, last, true, 3600, HINT_GAP) {
+                asks += 1;
+                last = now;
+            }
+        }
+        assert_eq!(asks, 10, "ten minutes, ten asks");
+        assert!(!hint_due(1_100, 1_000, false, 3600, HINT_GAP), "no hint: the hour");
+        assert!(hint_due(4_600, 1_000, false, 3600, HINT_GAP));
+        assert!(!hint_due(1_000 + 119, 1_000, true, 3600, 120), "a longer gap after failures");
+    }
     // the brake (worker glue.rs): slow mode reports four times less often
     // and takes jobs only on a hint or while some run, until it ends
     #[test]
