@@ -182,6 +182,7 @@ function wordsLayer(text, x, y, px, color, then) {
   const asked = performance.now();
   invoke("photos", { action: { do: "textLayer", text, x, y, px } }).then((l) => {
     window.__wordsMs = performance.now() - asked;
+    window.__wordsRenderMs = (l.renderUs ?? 0) / 1000;
     const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
     const cover = Uint8Array.from(atob(l.cover), (c) => c.charCodeAt(0));
     let made = null;
