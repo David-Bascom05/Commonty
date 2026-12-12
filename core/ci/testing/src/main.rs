@@ -165,7 +165,8 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         File::open(&bundle).unwrap(),
         File::create(&source).unwrap(),
         &[10; 32],
-        &[0x11; 32],
+        // sealed to the job (its id is the byte repeated)
+        &[u8::from_str_radix(&job_byte(), 16).unwrap(); 32],
     )
     .unwrap();
     let source_hash =
