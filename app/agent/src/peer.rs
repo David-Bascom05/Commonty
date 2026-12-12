@@ -138,12 +138,18 @@ fn base(p: &Proc) -> String {
 
 // the names git's plumbing, Commonty's commands, shells and launchers go by
 fn plumbing_name(n: &str) -> bool {
+    launcher(n) || matches!(n, "commonty" | "commonty-cli" | "conhost" | "openconsole")
+}
+
+// git, shells and launchers: each runs whatever it is told (a script, an
+// alias, a command line), so allowing the file would allow all of it
+fn launcher(n: &str) -> bool {
     n == "git"
         || n.starts_with("git-")
         || matches!(
             n,
-            "commonty"
-                | "commonty-cli"
+            "busybox"
+                | "toybox"
                 | "sh"
                 | "bash"
                 | "dash"
@@ -162,8 +168,6 @@ fn plumbing_name(n: &str) -> bool {
                 | "cmd"
                 | "powershell"
                 | "pwsh"
-                | "conhost"
-                | "openconsole"
         )
 }
 
@@ -394,7 +398,7 @@ pub fn program(pid: u32) -> Option<Program> {
     let k = known();
     let i = choose(&c, &|p| k.plumbing(p))?;
     let p = &c[i];
-    if !remembered(&p.exe, KERNEL_HANDLE) {
+    if !remembered(&p.exe, KERNEL_HANDLE) || !plain(p.pid) {
         return Some(Program { path: p.exe.clone(), digest: String::new(), process: Some(Process { pid: p.pid, start: p.start }) });
     }
     let digest = digest(p)?;
@@ -413,6 +417,49 @@ pub fn alive(p: &Program) -> bool {
 // Linux reads a process's bytes through the kernel's own handle on the file
 // it runs; elsewhere only by its path, which a file put there since answers
 const KERNEL_HANDLE: bool = cfg!(any(target_os = "linux", target_os = "android"));
+
+// Windows: whether this user can write a file or a folder above it is in
+// its DACLs, which are not read here, so every program there is its process
+const FILE_IDENTITY: bool = !cfg!(windows);
+
+/// Whether the process is as it was started: not being traced (a debugger
+/// can change what it runs), and on Linux in this process's mount and user
+/// namespaces (where its paths name the files they name here). Otherwise,
+/// or when it cannot be read, it is known by its process
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn plain(pid: u32) -> bool {
+    let traced = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("TracerPid:")).map(|v| v.trim().to_string()));
+    traced.as_deref() == Some("0") && same_namespaces(pid)
+}
+
+// its mount and user namespaces are this process's; unreadable: not the same
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn same_namespaces(pid: u32) -> bool {
+    ["mnt", "user"].iter().all(|ns| {
+        let mine = std::fs::read_link(format!("/proc/self/ns/{ns}"));
+        let theirs = std::fs::read_link(format!("/proc/{pid}/ns/{ns}"));
+        matches!((mine, theirs), (Ok(a), Ok(b)) if a == b)
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub fn plain(pid: u32) -> bool {
+    // proc_info.h: the bsdinfo flag for a traced process
+    const PROC_FLAG_TRACED: u32 = 2;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, &mut info as *mut _ as *mut libc::c_void, size)
+    };
+    n == size && info.pbi_flags & PROC_FLAG_TRACED == 0
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+pub fn plain(_pid: u32) -> bool {
+    false
+}
 
 // interpreters and hosts: what they run is a script, not this file, so
 // allowing the file would allow every script. argv names the script, but the
@@ -436,7 +483,7 @@ pub fn remembered(path: &Path, kernel_handle: bool) -> bool {
     let n = last_part(path).to_ascii_lowercase();
     let n = n.strip_suffix(" (deleted)").unwrap_or(&n);
     let n = n.strip_suffix(".exe").unwrap_or(n);
-    !interpreter(n) && (kernel_handle || installed(path))
+    FILE_IDENTITY && !interpreter(n) && !launcher(n) && (kernel_handle || installed(path))
 }
 
 // the file a process runs: on Linux the kernel's own handle on it, so a
@@ -481,7 +528,8 @@ pub fn digest(p: &Proc) -> Option<String> {
     let file = exe_file(p);
     let before = stamp(&file, &p.exe)?;
     let mut cache = DIGESTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(d) = cache.get_or_insert_with(Default::default).get(&before) {
+    // only on Unix is the stamp the inode and ctime, which this user cannot set back
+    if let Some(d) = cache.get_or_insert_with(Default::default).get(&before).filter(|_| cfg!(unix)) {
         return Some(d.clone());
     }
     drop(cache);
@@ -762,7 +810,7 @@ mod tests {
         let prog = program(std::process::id()).unwrap();
         // remembered by its bytes where they are read from the kernel or the
         // file is an administrator's; this test's own build is neither off Linux
-        if remembered(&prog.path, KERNEL_HANDLE) {
+        if remembered(&prog.path, KERNEL_HANDLE) && plain(std::process::id()) {
             assert_eq!((prog.digest.len(), prog.process), (64, None));
         } else {
             assert!(prog.digest.is_empty() && prog.process.is_some());
@@ -840,16 +888,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let tool = tmp.path().join("tool");
         std::fs::write(&tool, b"x").unwrap();
-        assert!(remembered(&tool, true), "read through the kernel's handle: remembered");
+        assert_eq!(remembered(&tool, true), FILE_IDENTITY, "read through the kernel's handle: remembered");
         assert!(!remembered(&tool, false), "read by a path this user can write: per process");
         let cli = tmp.path().join(if cfg!(windows) { "commonty.exe" } else { "commonty" });
         std::fs::write(&cli, b"x").unwrap();
-        assert!(remembered(&cli, true), "the commonty command is remembered");
+        assert_eq!(remembered(&cli, true), FILE_IDENTITY, "the commonty command is remembered");
         let sys = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .map(|d| d.join(if cfg!(windows) { "cmd.exe" } else { "sh" }))
+            .map(|d| d.join(if cfg!(windows) { "whoami.exe" } else { "sleep" }))
             .find(|p| p.is_file() && installed(p));
         if let Some(sys) = sys {
-            assert!(remembered(&sys, false), "a file only an administrator can write");
+            assert_eq!(remembered(&sys, false), FILE_IDENTITY, "a file only an administrator can write");
         }
         // per process: two runs are two programs, and an ended one goes
         let a = Program { path: tool.clone(), digest: String::new(), process: Some(Process { pid: 1, start: 1 }) };
@@ -893,5 +941,93 @@ mod tests {
             let _ = c.kill();
             let _ = c.wait();
         }
+    }
+
+    // shells, launchers and git run whatever they are told: allowing one
+    // would allow every script, so each run is its own program. A shell
+    // linked to busybox is busybox, as the kernel names the file it runs
+    #[test]
+    fn shells_and_launchers_are_their_process() {
+        for n in ["sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "tcsh", "csh", "nu", "xonsh", "cmd", "powershell",
+            "pwsh", "env", "xargs", "nohup", "setsid", "git", "git-upload-pack", "busybox", "toybox"] {
+            for path in [format!("/usr/bin/{n}"), format!(r"C:\Windows\System32\{n}.exe"), format!("/bin/{n} (deleted)")] {
+                assert!(!remembered(Path::new(&path), true), "{path}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_linked_to_busybox_is_its_process() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
+        let tmp = tempfile::tempdir().unwrap();
+        let busybox = tmp.path().join("busybox");
+        std::fs::copy(std::fs::canonicalize(&real).unwrap(), &busybox).unwrap();
+        std::fs::set_permissions(&busybox, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sh = tmp.path().join("sh");
+        std::os::unix::fs::symlink(&busybox, &sh).unwrap();
+        let mut c = (0..50)
+            .find_map(|_| Command::new(&sh).arg("30").spawn().ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                None
+            }))
+            .expect("spawned");
+        let p = (0..100).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            program(c.id()).filter(|p| p.path.ends_with("busybox"))
+        });
+        let p = p.expect("the kernel names the file the link leads to");
+        assert!(p.process.is_some() && p.digest.is_empty(), "busybox, run as sh, is its process");
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+
+    // a process in another namespace, or traced, or unreadable, is known by
+    // its process: its paths may name other files, or its code be changed
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_traced_or_moved_process_is_its_process() {
+        use std::process::Command;
+        assert!(same_namespaces(std::process::id()));
+        assert!(!plain(u32::MAX - 1), "unreadable");
+        assert!(!same_namespaces(u32::MAX - 1), "unreadable");
+        let sleep = ["/usr/bin/sleep", "/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
+        let mut c = Command::new(&sleep).arg("30").spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let status = std::fs::read_to_string(format!("/proc/{}/status", c.id())).unwrap();
+        assert_eq!(plain(c.id()), status.contains("TracerPid:\t0"));
+        let _ = c.kill();
+        let _ = c.wait();
+        // unprivileged user namespaces may be refused here (AppArmor): then
+        // the child never runs in one, and there is nothing to see
+        if let Some(unshare) = ["/usr/bin/unshare", "/bin/unshare"].iter().map(PathBuf::from).find(|p| p.is_file()) {
+            if let Ok(mut c) = Command::new(unshare).args(["-Urm"]).arg(&sleep).arg("30").stderr(std::process::Stdio::null()).spawn() {
+                for _ in 0..100 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    if std::fs::read_link(format!("/proc/{}/exe", c.id())).is_ok_and(|e| e.ends_with("sleep")) {
+                        assert!(!plain(c.id()), "in its own namespaces");
+                        break;
+                    }
+                    if c.try_wait().ok().flatten().is_some() {
+                        break;
+                    }
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+        // traced: a child stopped under ptrace by this test
+        let mut t = Command::new(&sleep).arg("30").spawn().unwrap();
+        let pid = t.id() as libc::pid_t;
+        if unsafe { libc::ptrace(libc::PTRACE_ATTACH, pid, std::ptr::null_mut::<libc::c_void>(), std::ptr::null_mut::<libc::c_void>()) } == 0 {
+            let mut st = 0;
+            unsafe { libc::waitpid(pid, &mut st, 0) };
+            assert!(!plain(t.id()), "traced");
+            unsafe { libc::ptrace(libc::PTRACE_DETACH, pid, std::ptr::null_mut::<libc::c_void>(), std::ptr::null_mut::<libc::c_void>()) };
+        }
+        let _ = t.kill();
+        let _ = t.wait();
     }
 }

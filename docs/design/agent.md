@@ -172,18 +172,34 @@ read), never its process. Run again, it is the same program and is not
 asked again; another file with the same bytes, or other bytes put at the
 same path, is another program, asked about on its own. A file is hashed
 once while unchanged (its inode and ctime, which this user cannot set
-back). Two kinds are known by their process instead (pid and start time),
-as before, and asked about on each run:
+back). These are known by their process instead (pid and start time),
+and asked about on each run:
 
 - Interpreters and hosts (`python`, `node`, `perl`, `ruby`, `java`,
   `osascript`, `wscript`, the dynamic loader, …): what they run is a
   script, so allowing the file would allow every script, and the script
   named in argv is what the process itself says.
-- On Mac and Windows, where the bytes can only be read by path after the
-  process started, a file this user could replace (anything outside the
-  install folders, or writable by this user): a file put at the path since
-  would answer for it. Files only an administrator can write are hashed and
+- Shells and launchers, and git (`sh`, `bash`, `zsh`, `fish`, `busybox`,
+  `env`, `xargs`, `nohup`, `cmd`, `powershell`, `git` and its helpers, …):
+  each runs whatever it is told. A `sh` that is a link to busybox is
+  busybox, as the kernel names the file it runs.
+- A process being traced (a debugger can change what it runs), or on Linux
+  one in another mount or user namespace (its paths may name other files
+  than they do here), and any process whose state cannot be read.
+- On Mac, where the bytes can only be read by path after the process
+  started, a file this user could replace (anything outside the install
+  folders, or writable by this user): a file put at the path since would
+  answer for it. Files only an administrator can write are hashed and
   remembered, their times not this user's to set.
+- On Windows, every program: whether this user can write a file there is
+  in its DACLs, which the app does not read.
+
+David accepted the residual risk of remembering other programs by their
+file (2026-12-11): a program remembered this way can still load code that
+is not its file's (a library put in through the loader's environment, a
+plug-in from the user's folder), and no denylist of such ways is ever
+whole. The alternative, remembering only Commonty's own command, would ask
+about every terminal and editor on each run.
 
 A program not installed where programs are
 (system folders, Nix's store, Program Files and System32 on Windows, none
