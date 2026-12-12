@@ -22,18 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 1 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 2 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 3 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 4 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 5 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 6 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 7 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 8 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 9 }
-          - { rev: c49a8d0cb9fb078aee79b4d9ade49804777696e1, arm: fix, rep: 10 }
-          - { rev: ad5e10a883132eee2d3e58c4a02b34a7a7929967, arm: nofix, rep: 1 }
-          - { rev: ad5e10a883132eee2d3e58c4a02b34a7a7929967, arm: nofix, rep: 2 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 1 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 2 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 3 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 4 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 5 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 6 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 7 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 8 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 9 }
+          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 10 }
     runs-on: ubuntu-24.04
     defaults:
       run:
