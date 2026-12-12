@@ -139,16 +139,21 @@ function settle() {
   }
 }
 
-// Settings writes (Apps, Home's order, the space): a status read that
-// overlaps one may carry the settings from before it, so its answer is
-// read again once no write is under way
+// Settings writes (Apps, Home's order, the space, an organisation's apps):
+// one at a time, in the order made, since the app answers its commands on
+// threads of their own and two sent together may land the other way round
+// (a drag's last order under an earlier one). A status read that overlaps a
+// write may carry the settings from before it, so its answer is read again
+// once no write is under way
 let writeGen = 0;
 const writing = new Set();
-export async function settingsWrite(call) {
+let lastWrite = Promise.resolve();
+export function settingsWrite(call) {
   writeGen++;
-  const p = call();
+  const p = lastWrite.then(call);
+  lastWrite = p.catch(() => {});
   writing.add(p);
-  try { return await p; } finally { writing.delete(p); writeGen++; }
+  return p.finally(() => { writing.delete(p); writeGen++; });
 }
 
 async function readStatus() {

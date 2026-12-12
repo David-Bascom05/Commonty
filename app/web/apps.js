@@ -69,7 +69,7 @@ export async function setHidden(space, key, hidden) {
   hiding.set(space.id, list);
   changed();
   try {
-    await invoke("org", { action: { do: "hide", id: space.id, apps: list } });
+    await settingsWrite(() => invoke("org", { action: { do: "hide", id: space.id, apps: list } }));
     await loadSpaces();
   } finally {
     if (hiding.get(space.id) === list) hiding.delete(space.id);
