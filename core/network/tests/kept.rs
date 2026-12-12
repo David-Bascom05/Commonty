@@ -860,3 +860,16 @@ fn an_old_placement_said_again_after_its_tombstone_ran_out_is_stale() {
     assert_eq!(k.take(&[old], later).1, vec![Refused::Stale]);
     assert!(!k.networks(later).iter().any(|n| n.nodes.iter().any(|x| x.name == "db2")));
 }
+
+// The chain held already, given again, is nothing new: kept, a box would pass
+// it on to the others and they back, without end (2026-12-12)
+#[test]
+fn the_chain_held_again_is_not_kept() {
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let again = kept::chain_record(&w.alice.chain);
+    let (kept, refused) = k.take(&[again], now());
+    assert!(kept.is_empty());
+    assert_eq!(refused, vec![Refused::Stale]);
+}

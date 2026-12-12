@@ -208,7 +208,14 @@ pub struct UsersLog {
     fetched: Mutex<Option<std::time::Instant>>,
     every: Duration,
     agent: ureq::Agent,
+    // after a failed read, nothing is asked until the wait is out: every
+    // request's check, the roots, removals and purges all come here
+    backoff: crate::backoff::Backoff,
+    clock: fn() -> u64,
 }
+
+// why a read of the log failed, and the Retry-After the Worker gave
+pub type Failed = (String, Option<u64>);
 
 // Constructed only from a signature-checked accepted terminal log action.
 // There is deliberately no constructor from a local clock or removed list.
@@ -230,7 +237,15 @@ impl UsersLog {
             fetched: Mutex::new(None),
             every: Duration::from_secs(LOG_EVERY),
             agent,
+            backoff: crate::backoff::Backoff::new(),
+            clock: crate::wire::now,
         }
+    }
+
+    /// The seconds a wait after a failure is measured in (tests)
+    pub fn clock(mut self, clock: fn() -> u64) -> UsersLog {
+        self.clock = clock;
+        self
     }
 
     /// Seconds a fetch of the log stands before the next asks again
@@ -239,23 +254,25 @@ impl UsersLog {
         self
     }
 
-    fn page(&self, from: usize) -> Result<(Vec<Record>, u64), String> {
+    // a page, or why not and the Retry-After given
+    fn page(&self, from: usize) -> Result<(Vec<Record>, u64), Failed> {
         let url = format!("{}/v1/log?from={from}&limit={PAGE}", self.base);
-        let mut r = self.agent.get(&url).call().map_err(|e| format!("the users service: {e}"))?;
+        let mut r = self.agent.get(&url).call().map_err(|e| (format!("the users service: {e}"), None))?;
         let status = r.status().as_u16();
+        let after = crate::backoff::retry_after(&r);
         let body = r
             .body_mut()
             .with_config()
             .limit(64 << 20)
             .read_to_vec()
-            .map_err(|e| format!("the users service's log: {e}"))?;
+            .map_err(|e| (format!("the users service's log: {e}"), None))?;
         if status != 200 {
-            return Err(format!("the users service answered {status}"));
+            return Err((format!("the users service answered {status}"), after));
         }
         let v: serde_json::Value =
-            serde_json::from_slice(&body).map_err(|_| "the users service's log is not JSON")?;
-        let page: Vec<Record> =
-            serde_json::from_value(v["entries"].clone()).map_err(|_| "the users service's log is not a log")?;
+            serde_json::from_slice(&body).map_err(|_| ("the users service's log is not JSON".to_string(), None))?;
+        let page: Vec<Record> = serde_json::from_value(v["entries"].clone())
+            .map_err(|_| ("the users service's log is not a log".to_string(), None))?;
         Ok((page, v["count"].as_u64().unwrap_or(0)))
     }
 
@@ -276,9 +293,21 @@ impl UsersLog {
         if fetched.is_some_and(|t| t.elapsed() < self.every) {
             return Ok(known.0.clone());
         }
-        let st = self.fetch_on(&mut known)?;
-        *fetched = Some(std::time::Instant::now());
-        Ok(st)
+        let now = (self.clock)();
+        if let Some(left) = self.backoff.waiting(now) {
+            return Err(format!("the users service failed: asked again in {left} s"));
+        }
+        match self.fetch_on(&mut known) {
+            Ok(st) => {
+                self.backoff.ok();
+                *fetched = Some(std::time::Instant::now());
+                Ok(st)
+            }
+            Err((e, after)) => {
+                let wait = self.backoff.failed(now, after);
+                Err(format!("{e} (asked again in {wait} s)"))
+            }
+        }
     }
 
     pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {
@@ -319,7 +348,7 @@ impl UsersLog {
             .is_none_or(|w| st.access(&w.account, purpose, now)))
     }
 
-    fn fetch_on(&self, known: &mut (State, [u8; 32], u64)) -> Result<State, String> {
+    fn fetch_on(&self, known: &mut (State, [u8; 32], u64)) -> Result<State, Failed> {
         let (mut st, mut head, mut n) = known.clone();
         loop {
             let (page, count) = self.page(n as usize)?;
@@ -331,7 +360,7 @@ impl UsersLog {
             }
             let got = page.len() as u64;
             check_more(self.owner, &self.admins, &mut st, &mut head, n, &page)
-                .map_err(|f| format!("the users service's log does not check out: {}", f.message()))?;
+                .map_err(|f| (format!("the users service's log does not check out: {}", f.message()), None))?;
             n += got;
             if got == 0 || n >= count {
                 break;
@@ -898,5 +927,42 @@ mod tests {
         *t.lock().unwrap() = None;
         assert!(third.refuses_cached(&[1; 32], &[3; 32]), "the root held before the restart is gone after it");
         let _ = std::fs::write(&dir, b"");
+    }
+
+    // A users Worker that answers 500 to everything is asked a few times an
+    // hour, however many requests the box checks meanwhile (2026-12-12: no
+    // wait at all, about 3,400 asks a minute across the boxes)
+    #[test]
+    fn a_failing_users_worker_is_asked_a_few_times_an_hour() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+        static CLOCK: AtomicU64 = AtomicU64::new(0);
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut buf = [0u8; 4096];
+                let _ = c.read(&mut buf);
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                let _ = c.write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 6\r\nconnection: close\r\n\r\nfailed");
+            }
+        });
+        let log = UsersLog::new(&base, [1; 32], vec![]).clock(|| CLOCK.load(Ordering::SeqCst));
+        let mut hours = [0usize; 3];
+        for t in 0..3 * 3600u64 {
+            CLOCK.store(t, Ordering::SeqCst);
+            let before = ASKED.load(Ordering::SeqCst);
+            // what each request and each round asks of the log
+            let _ = log.allows(&[2; 32], Purpose::ReadExisting, t);
+            let _ = log.removed();
+            let _ = log.purges();
+            let _ = RootSource::roots(&log);
+            hours[(t / 3600) as usize] += ASKED.load(Ordering::SeqCst) - before;
+        }
+        assert!(hours[0] <= 8, "first hour: {hours:?}");
+        assert!(hours[1] <= 3 && hours[2] <= 3, "later hours: {hours:?}");
+        assert!(hours[0] >= 2, "it does ask again: {hours:?}");
     }
 }

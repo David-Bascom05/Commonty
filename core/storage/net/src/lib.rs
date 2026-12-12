@@ -5,6 +5,7 @@
 //! leases and spot-checks boxes.
 
 pub mod arbiter;
+pub mod backoff;
 pub mod config;
 #[cfg(unix)]
 pub mod convert;

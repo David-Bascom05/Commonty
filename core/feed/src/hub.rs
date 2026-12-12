@@ -26,6 +26,37 @@ pub const PARKED_BARE: u64 = 3_600;
 /// a device with no push handle is woken (its fallback socket) at most this often
 pub const BARE_EVERY: u64 = 300;
 const DIAL: Duration = Duration::from_secs(10);
+/// frames waiting for one follower or box (each at most wire::MOST): one
+/// that falls this far behind is let go, and sent afresh when it comes back
+pub const QUEUE: usize = 1024;
+/// a record passed on is not passed on again within this, whoever sends it
+pub const FORWARDED_FOR: Duration = Duration::from_secs(600);
+const MOST_FORWARDED: usize = 50_000;
+
+// One session's outgoing frames: never more than QUEUE wait
+#[derive(Clone)]
+struct Out {
+    tx: mpsc::Sender<Frame>,
+    conn: Conn,
+}
+
+impl Out {
+    fn new(conn: &Conn) -> (Out, mpsc::Receiver<Frame>) {
+        let (tx, rx) = mpsc::channel(QUEUE);
+        (Out { tx, conn: conn.clone() }, rx)
+    }
+
+    fn send(&self, f: Frame) -> bool {
+        match self.tx.try_send(f) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                self.conn.close("too far behind");
+                false
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        }
+    }
+}
 
 /// What the box's own records say a device may read: the same rule as its
 /// reads (storage's PieceServer and shared gate), answered from memory
@@ -88,7 +119,7 @@ struct Want {
 struct Sub {
     device: Key,
     wants: HashMap<SpaceId, Want>,
-    tx: mpsc::UnboundedSender<Frame>,
+    tx: Out,
     conn: Conn,
     // the records sent it already, by their hash, under the carry's epoch
     sent: HashSet<[u8; 32]>,
@@ -105,7 +136,7 @@ struct Parked {
 }
 
 struct Link {
-    tx: mpsc::UnboundedSender<Frame>,
+    tx: Out,
     interest: HashSet<SpaceId>,
 }
 
@@ -116,6 +147,8 @@ struct State {
     links: HashMap<u64, (NodeKey, Link)>,
     parked: HashMap<Key, Parked>,
     seen: HashMap<[u8; 16], Instant>,
+    // records passed on to the linked boxes, by their hash
+    forwarded: HashMap<[u8; 32], Instant>,
     next: u64,
 }
 
@@ -132,9 +165,9 @@ pub struct Hub {
 
 /// what a signal goes out to, found under the lock and sent outside it
 struct Fanout {
-    subs: Vec<(u64, Key, Want, mpsc::UnboundedSender<Frame>)>,
+    subs: Vec<(u64, Key, Want, Out)>,
     parked: Vec<(Key, Parked)>,
-    links: Vec<mpsc::UnboundedSender<Frame>>,
+    links: Vec<Out>,
 }
 
 impl Hub {
@@ -171,6 +204,13 @@ impl Hub {
     /// box: the ones kept go to every linked box and to each follower that
     /// may have them. Blocking: the records are checked here.
     pub fn offer(&self, recs: Vec<Vec<u8>>) -> usize {
+        self.offer_from(recs, None)
+    }
+
+    // The same, from the link `from`: what is kept goes to every other
+    // link, and a record passed on lately is not passed on again, so boxes
+    // never send each other the same records round and round
+    fn offer_from(&self, recs: Vec<Vec<u8>>, from: Option<u64>) -> usize {
         let Some(carry) = self.carry.get() else { return 0 };
         if recs.is_empty() {
             return 0;
@@ -179,10 +219,33 @@ impl Hub {
         if kept.is_empty() {
             return 0;
         }
-        let links: Vec<mpsc::UnboundedSender<Frame>> = self.st().links.values().map(|(_, l)| l.tx.clone()).collect();
-        for tx in links {
-            for f in wire::record_frames(kept.clone()) {
-                let _ = tx.send(f);
+        let (fresh, links) = {
+            let mut st = self.st();
+            let t = Instant::now();
+            if st.forwarded.len() > MOST_FORWARDED {
+                st.forwarded.retain(|_, at| t.duration_since(*at) < FORWARDED_FOR);
+            }
+            let mut fresh = vec![];
+            for r in &kept {
+                let h = *blake3::hash(r).as_bytes();
+                if st.forwarded.get(&h).is_some_and(|at| t.duration_since(*at) < FORWARDED_FOR) {
+                    continue;
+                }
+                if st.forwarded.len() <= MOST_FORWARDED {
+                    st.forwarded.insert(h, t);
+                }
+                fresh.push(r.clone());
+            }
+            let links: Vec<Out> = st.links.iter().filter(|(id, _)| Some(**id) != from).map(|(_, (_, l))| l.tx.clone()).collect();
+            (fresh, links)
+        };
+        if !fresh.is_empty() {
+            for tx in links {
+                for f in wire::record_frames(fresh.clone()) {
+                    if !tx.send(f) {
+                        break;
+                    }
+                }
             }
         }
         // what a device may have can change with any record: each is looked at
@@ -207,7 +270,9 @@ impl Hub {
             }
             let new: Vec<Vec<u8>> = recs.into_iter().filter(|r| sub.sent.insert(*blake3::hash(r).as_bytes())).collect();
             for f in wire::record_frames(new) {
-                let _ = sub.tx.send(f);
+                if !sub.tx.send(f) {
+                    break;
+                }
             }
         }
     }
@@ -462,7 +527,7 @@ impl Hub {
 
     async fn follower(self: Arc<Self>, conn: Conn, s: commonty_transport::Stream) {
         let commonty_transport::Stream { send: mut tx_half, recv: mut rx_half } = s;
-        let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+        let (tx, mut rx) = Out::new(&conn);
         let writer = tokio::spawn(async move {
             while let Some(f) = rx.recv().await {
                 if wire::write(&mut tx_half, &f).await.is_err() {
@@ -540,7 +605,7 @@ impl Hub {
 
     // A follow taken, or None to end the connection: a follow signed by
     // another key, for another box, or out of time
-    fn take_follow(&self, conn: &Conn, mut f: Follow, tx: &mpsc::UnboundedSender<Frame>, id: Option<u64>) -> Option<(u64, Key, Vec<u8>, Vec<Want>)> {
+    fn take_follow(&self, conn: &Conn, mut f: Follow, tx: &Out, id: Option<u64>) -> Option<(u64, Key, Vec<u8>, Vec<Want>)> {
         if f.device != conn.key().0 || f.to != self.me.0 || f.time.abs_diff(now()) > SKEW || !f.verify() {
             return None;
         }
@@ -624,7 +689,7 @@ impl Hub {
     // changes, and sends `origin` for the spaces the other is interested in
     async fn link(self: Arc<Self>, conn: Conn, s: commonty_transport::Stream) {
         let commonty_transport::Stream { send: mut tx_half, recv: mut rx_half } = s;
-        let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+        let (tx, mut rx) = Out::new(&conn);
         let id = {
             let mut st = self.st();
             st.next += 1;
@@ -632,14 +697,6 @@ impl Hub {
             st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new() }));
             id
         };
-        let (spaces, present) = self.interest();
-        let _ = tx.send(Frame::Interest { spaces, present });
-        if let Some(carry) = self.carry.get().cloned() {
-            let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
-            for f in wire::record_frames(recs) {
-                let _ = tx.send(f);
-            }
-        }
         let writer = tokio::spawn(async move {
             while let Some(f) = rx.recv().await {
                 if wire::write(&mut tx_half, &f).await.is_err() {
@@ -647,6 +704,16 @@ impl Hub {
                 }
             }
         });
+        let (spaces, present) = self.interest();
+        let _ = tx.send(Frame::Interest { spaces, present });
+        if let Some(carry) = self.carry.get().cloned() {
+            let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
+            for f in wire::record_frames(recs) {
+                if !tx.send(f) {
+                    break;
+                }
+            }
+        }
         while let Ok(frame) = wire::read(&mut rx_half).await {
             match frame {
                 Frame::Interest { spaces, present } => {
@@ -672,7 +739,7 @@ impl Hub {
                 }
                 Frame::Records(recs) => {
                     let hub = self.clone();
-                    let _ = tokio::task::spawn_blocking(move || hub.offer(recs)).await;
+                    let _ = tokio::task::spawn_blocking(move || hub.offer_from(recs, Some(id))).await;
                 }
                 _ => break,
             }

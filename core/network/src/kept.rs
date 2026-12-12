@@ -418,7 +418,9 @@ impl Keeper {
                     return Err(Refused::Forged);
                 }
                 match h.chains.get(&a.owner) {
-                    Some(held) if !a.replaces_valid(held) => Err(Refused::Stale),
+                    // the chain held already is nothing new: kept, it would be
+                    // passed on again, and back, without end
+                    Some(held) if held.head() == a.head() || !a.replaces_valid(held) => Err(Refused::Stale),
                     Some(_) => {
                         h.chains.insert(a.owner, a);
                         Ok(())
