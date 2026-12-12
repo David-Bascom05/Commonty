@@ -810,6 +810,14 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   not start without a users service or owners) and drives guests through
   their agent with a full PATH; its test keys are allowlisted in
   .gitleaks.toml.
+- Shipped later 2026-12-12: #246 (outcomes fail closed; controller
+  deployed from 46e18f10, the agent waits for the next box release, held
+  for a storage memory incident) and #247 (`commonty computer ssh`, in app
+  0.13). The laptop check: a new testphone device (recovery key, headless
+  under Xvfb with a software TPM) made verify1 on the Computers page
+  (running on home3), joined testphone's network in the app and ran ssh
+  through the app's forward; the login itself is still to be seen once the
+  hold is lifted. verify1 is left running for it.
 - SSH through the app, decided by David 2026-12-12: (a) below, built as
   `commonty computer ssh` (agent.md, What a program may ask). Proposed:
   (a) `commonty computer ssh <name>` runs the system's ssh with a one-off
