@@ -4518,6 +4518,7 @@ impl Client {
                             arbiter: self.arbiter.as_ref(),
                             throttle: self.throttle.as_ref(),
                             now,
+                            full: repair::FullCheck::ALWAYS,
                         },
                     ));
                 }

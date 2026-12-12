@@ -599,7 +599,19 @@ blanket read/write refusal and fixed local deletion timer.
   as boxes rebuild pieces, which they do without any key, so it is a hint,
   never proof: a box checks a sibling by reading its piece against the signed
   fingerprint, and readers join the lists of every valid record. Each box
-  checks the siblings of the pieces it holds.
+  checks the siblings of the pieces it holds, on the other boxes as the
+  storage Worker's signed boxes list names them (boxes are data: a box's
+  settings name no peers), refreshed hourly; a box the list drops is out of
+  repair's fleet and no peer to the piece servers from then on.
+- A box reads each of its own pieces in full once a week, each at its own
+  moment in the week, so a round reads only the pieces whose turn fell since
+  the last round began; the rest have their header checked against the
+  signed fingerprint and their length, and are read in full when those look
+  wrong. ZFS checksums cover silent rot in between. A piece found bad is
+  thrown away and rebuilt.
+- A device lets its cached copy of a bundle go only once every piece's header
+  and length check out on a box that holds it, never for a box's word that
+  it has the name.
   A fixed rule picks one surviving holder to rebuild a missing piece, and the
   rebuilt piece is only kept under a lease for that piece, so two boxes that see
   different silences never both rebuild it.

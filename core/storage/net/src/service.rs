@@ -8,7 +8,7 @@ use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
-use commonty_storage::repair::{run_box, Arbiter, Fleet, Helpers, LocalArbiter, Report, Throttle};
+use commonty_storage::repair::{run_box, Arbiter, Fleet, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
 use commonty_storage_core::disks::{disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
@@ -156,9 +156,53 @@ pub struct Repairer {
     // disks each last said it has, kept while it does not answer
     peer_ways: Vec<(Key, Vec<Route>)>,
     own_key: Arc<SigningKey>,
-    peer_disks: Mutex<HashMap<(usize, u64), Arc<dyn PieceStore>>>,
+    peer_disks: Mutex<HashMap<(Key, u64), Arc<dyn PieceStore>>>,
     // the transport the other boxes are reached on first, when it runs
     pub link: Option<Arc<crate::link::Link>>,
+    // the boxes the storage Worker signs for (listed.rs), and a store for
+    // each as last reached, kept while its ways stay the same
+    listed: Option<Arc<crate::listed::Listed>>,
+    listed_stores: Mutex<HashMap<Key, Reached>>,
+    // when the last round began: the next reads in full the pieces whose
+    // turn fell since (FullCheck)
+    last_round: Mutex<Option<u64>>,
+}
+
+// a listed box's store, and the ways it was made with
+type Reached = (Vec<Route>, Arc<dyn PieceStore>);
+
+struct Members {
+    stores: Vec<Arc<dyn PieceStore>>,
+    places: Vec<Place>,
+    names: Vec<String>,
+    ways: Vec<(Key, Vec<Route>)>,
+}
+
+// the ways to a box: the transport first, then where it answers on a
+// shared network, then the Cloudflare relay
+fn routes_to(cfg: &BoxConfig, linked: bool, pk: &Key, addrs: &[String]) -> Vec<Route> {
+    let mut routes = Vec::new();
+    if linked {
+        let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(*pk));
+        net.direct = addrs.iter().filter_map(|a| a.strip_prefix("udp://")?.parse().ok()).collect();
+        net.relays = cfg.via.clone();
+        if !net.direct.is_empty() || !net.relays.is_empty() {
+            routes.push(Route::Net(net));
+        }
+    }
+    routes.extend(addrs.iter().filter(|a| !a.starts_with("udp://")).cloned().map(Route::Direct));
+    if let Some(r) = &cfg.relay {
+        routes.push(Route::Relay(r.clone()));
+    }
+    routes
+}
+
+fn remote_store(key: &SigningKey, link: &Option<Arc<crate::link::Link>>, pk: &Key, routes: Vec<Route>) -> Arc<dyn PieceStore> {
+    let remote = RemoteStore::new(*pk, Arc::new(key.clone()), routes);
+    Arc::new(match link {
+        Some(l) => remote.with_link(l.clone()),
+        None => remote,
+    })
 }
 
 // the addresses, the relay and its check, and when they were told
@@ -188,24 +232,8 @@ impl Repairer {
         for p in &cfg.peers {
             names.push(p.name.clone());
             let pk = p.key()?;
-            let mut routes = Vec::new();
-            if link.is_some() {
-                let mut net = commonty_transport::NodeAddr::new(commonty_transport::NodeKey(pk));
-                net.direct = p.addrs.iter().filter_map(|a| a.strip_prefix("udp://")?.parse().ok()).collect();
-                net.relays = cfg.via.clone();
-                if !net.direct.is_empty() || !net.relays.is_empty() {
-                    routes.push(Route::Net(net));
-                }
-            }
-            routes.extend(p.addrs.iter().filter(|a| !a.starts_with("udp://")).cloned().map(Route::Direct));
-            if let Some(r) = &cfg.relay {
-                routes.push(Route::Relay(r.clone()));
-            }
-            let remote = RemoteStore::new(pk, Arc::new(key.clone()), routes.clone());
-            stores.push(Arc::new(match &link {
-                Some(l) => remote.with_link(l.clone()),
-                None => remote,
-            }));
+            let routes = routes_to(cfg, link.is_some(), &pk, &p.addrs);
+            stores.push(remote_store(key, &link, &pk, routes.clone()));
             peer_ways.push((pk, routes));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
@@ -246,7 +274,55 @@ impl Repairer {
             own_key: Arc::new(key.clone()),
             peer_disks: Mutex::new(HashMap::new()),
             link,
+            listed: None,
+            listed_stores: Mutex::new(HashMap::new()),
+            last_round: Mutex::new(None),
         })
+    }
+
+    // the other boxes the storage Worker signs for, besides the settings' peers
+    pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer {
+        self.listed = Some(listed);
+        self
+    }
+
+    // This box, the peers its settings name, then every other box the
+    // Worker lists now: stores, places, names and ways to each, in the same
+    // order (index 0 is this box, with no way)
+    fn members(&self) -> Members {
+        let mut m = Members {
+            stores: self.stores.clone(),
+            places: self.places.clone(),
+            names: self.names.clone(),
+            ways: self.peer_ways.clone(),
+        };
+        let Some(listed) = &self.listed else {
+            return m;
+        };
+        let me = self.own_key.verifying_key().to_bytes();
+        let mut cache = self.listed_stores.lock().unwrap_or_else(|e| e.into_inner());
+        let boxes = listed.boxes();
+        // a box the list no longer holds goes from the cache too
+        cache.retain(|k, _| boxes.iter().any(|b| &b.key == k));
+        for b in boxes {
+            if b.key == me || m.ways.iter().any(|(k, _)| *k == b.key) {
+                continue;
+            }
+            let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
+            let store = match cache.get(&b.key) {
+                Some((r, st)) if *r == routes => st.clone(),
+                _ => {
+                    let st = remote_store(self.own_key.as_ref(), &self.link, &b.key, routes.clone());
+                    cache.insert(b.key, (routes.clone(), st.clone()));
+                    st
+                }
+            };
+            m.stores.push(store);
+            m.places.push(place_for(&b.key, UNKNOWN, UNKNOWN, &b.name));
+            m.names.push(b.name);
+            m.ways.push((b.key, routes));
+        }
+        m
     }
 
     // The owners whose spaces this box repairs, but those removed: the
@@ -317,8 +393,9 @@ impl Repairer {
 
     // which boxes answer, and with how much room, asked all at once
     pub fn fleet(&self) -> Fleet {
+        let members = self.members();
         let free: Vec<Option<u64>> = std::thread::scope(|s| {
-            let asks: Vec<_> = self
+            let asks: Vec<_> = members
                 .stores
                 .iter()
                 .map(|st| s.spawn(move || st.free().ok()))
@@ -327,13 +404,13 @@ impl Repairer {
         });
         let t = now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        let mut places = self.places.clone();
+        let mut places = members.places.clone();
         // with a Worker, a box is where it saw it, or in the unknown region
         // and home: never where the config says
         if self.worker.as_ref().is_some_and(|w| w.receipts.is_some()) {
             let located = self.located.lock().unwrap_or_else(|e| e.into_inner());
             let unknown = (UNKNOWN.to_string(), UNKNOWN.to_string());
-            for (p, name) in places.iter_mut().zip(&self.names) {
+            for (p, name) in places.iter_mut().zip(&members.names) {
                 let (region, home) = located.get(&p.id).unwrap_or(&unknown);
                 let at = place_for(&[0; 32], region, home, name);
                 (p.region, p.home, p.box_id) = (at.region, at.home, at.box_id);
@@ -346,7 +423,7 @@ impl Repairer {
                 seen.insert(p.id, t);
             }
         }
-        let mut stores: Vec<Option<Arc<dyn PieceStore>>> = self.stores.iter().cloned().map(Some).collect();
+        let mut stores: Vec<Option<Arc<dyn PieceStore>>> = members.stores.iter().cloned().map(Some).collect();
         // every other disk is a place too, in its box: this box's own, and
         // each peer's as it says (a peer that does not answer, its disks as
         // last said, down)
@@ -358,9 +435,9 @@ impl Repairer {
         }
         // what each peer box says of its disks, or nothing from one that is down
         let said: Vec<Option<Vec<DiskSaid>>> = std::thread::scope(|s| {
-            let asks: Vec<_> = (1..self.stores.len())
+            let asks: Vec<_> = (1..members.stores.len())
                 .map(|i| {
-                    let st = &self.stores[i];
+                    let st = &members.stores[i];
                     let up = base[i].up;
                     s.spawn(move || if up { st.disks().ok() } else { None })
                 })
@@ -368,11 +445,11 @@ impl Repairer {
             asks.into_iter().map(|a| a.join().ok().flatten()).collect()
         });
         let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
-        for (i, said) in (1..self.stores.len()).zip(said) {
-            let (pk, routes) = &self.peer_ways[i - 1];
+        for (i, said) in (1..members.stores.len()).zip(said) {
+            let (pk, routes) = &members.ways[i - 1];
             if let Some(disks) = &said {
                 for (d, ..) in disks.iter().filter(|x| x.0 > 0 && x.0 < MAX_DISKS) {
-                    known.entry((i, *d)).or_insert_with(|| {
+                    known.entry((*pk, *d)).or_insert_with(|| {
                         Arc::new({
                             let r = RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d);
                             match &self.link {
@@ -383,7 +460,7 @@ impl Repairer {
                     });
                 }
             }
-            let mut mine: Vec<_> = known.iter().filter(|((j, _), _)| *j == i).map(|((_, d), st)| (*d, st.clone())).collect();
+            let mut mine: Vec<_> = known.iter().filter(|((j, _), _)| j == pk).map(|((_, d), st)| (*d, st.clone())).collect();
             mine.sort_by_key(|x| x.0);
             for (d, st) in mine {
                 // never a place another box or disk already is (admit_disk)
@@ -478,6 +555,14 @@ impl Repairer {
         self.relocate();
         let fleet = self.fleet();
         let t = now();
+        // each piece read in full once a week, those whose turn fell since the
+        // last round began; the first round after a start, one round's worth
+        let full = {
+            let mut last = self.last_round.lock().unwrap_or_else(|e| e.into_inner());
+            let since = last.unwrap_or_else(|| t.saturating_sub(self.cfg.repair_every.max(1)));
+            *last = Some(t);
+            FullCheck { since, every: WEEK }
+        };
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let scale = self.cfg.time_scale.max(1);
         let started = self.started;
@@ -493,6 +578,7 @@ impl Repairer {
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
                 now: t,
+                full,
             };
             let space = Fleet {
                 places: fleet.places.clone(),

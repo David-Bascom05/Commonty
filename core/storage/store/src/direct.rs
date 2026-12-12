@@ -183,14 +183,14 @@ pub struct Cached {
 }
 
 impl Cached {
-    /// Every piece of its stripe is on a box that holds it now. Slow (one
-    /// question to a box per piece) and with no client.
+    /// Every piece of its stripe is on a box that holds it now, its header
+    /// checked against the signed fingerprint and its length whole: a box's
+    /// word that it has the name is not enough to let the only other copy
+    /// go. Slow (a few small reads per piece) and with no client.
     pub fn stored_safely(&self) -> bool {
-        (0..self.stripe.n() as u64).all(|piece| {
-            self.stripe.holders.iter().filter(|h| h.piece == piece).any(|h| {
-                self.stores
-                    .get(&h.place)
-                    .is_some_and(|s| s.exists(&piece_name(&self.stripe.bundle, self.stripe.k, self.stripe.m, piece as u32)).unwrap_or(false))
+        (0..self.stripe.n()).all(|piece| {
+            self.stripe.holders.iter().filter(|h| h.piece == piece as u64).any(|h| {
+                self.stores.get(&h.place).is_some_and(|s| crate::repair::shape_ok(s.as_ref(), &self.stripe, piece))
             })
         })
     }

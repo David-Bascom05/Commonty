@@ -361,3 +361,91 @@ fn a_plan_reads_from_the_cache_then_the_boxes_with_no_client() {
     assert!(all.get("photos/p/g2/202512-0").unwrap().stored() && !all.get("photos/p/g/202512-0").unwrap().stored());
     assert_eq!(all.get("photos/p/g2/202512-0").unwrap().range(0, 16).unwrap(), &pack[..16]);
 }
+
+// A box's word that it has a piece is not enough for the cache to let its
+// copy go: a piece cut short, or one whose header is not the signed one,
+// keeps the bundle in the cache; the others leave
+#[test]
+fn the_cache_keeps_a_bundle_whose_piece_on_a_box_is_short_or_wrong() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        let s: Arc<dyn PieceStore> = b.clone();
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    c.upload_elsewhere = true;
+    for i in 0..4 {
+        c.put(&format!("f{i}"), &data(17_000_000, 60 + i)).unwrap();
+    }
+    while let Some(job) = c.take_upload() {
+        send(&mut c, job);
+    }
+    let held = c.cached_stored();
+    assert!(held.len() >= 3);
+    let piece_of = |bundle: &[u8; 32]| {
+        let h = commonty_storage::stripe::hex(bundle);
+        boxes.iter().find_map(|b| b.list("pieces/").unwrap().into_iter().find(|n| n.contains(&h)).map(|n| (b.clone(), n))).unwrap()
+    };
+    let (b, n) = piece_of(&held[0].bundle);
+    let f = b.get(&n).unwrap();
+    b.put(&n, &f[..f.len() - 1]).unwrap();
+    let (b, n) = piece_of(&held[1].bundle);
+    let mut f = b.get(&n).unwrap();
+    f[8] ^= 1;
+    b.put(&n, &f).unwrap();
+    let before = cached(dir.path());
+    assert_eq!(c.reclaim_cache(), held.len() - 2, "a bundle left with a bad piece on a box");
+    assert_eq!(cached(dir.path()), before - (held.len() - 2));
+    for h in &held[..2] {
+        assert!(dir.path().join("dev/cache").join(commonty_storage::stripe::hex(&h.bundle)).exists());
+    }
+}
+
+// a box that takes no piece: every put of one fails
+struct NoPieces(Arc<MemStore>);
+impl PieceStore for NoPieces {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        if name.starts_with("pieces/") {
+            return Err(std::io::Error::other("disk full"));
+        }
+        self.0.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.0.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+}
+
+// A stripe is recorded only once every piece is on its box: when one box
+// takes no piece the send fails, no box holds a stripe record, the bundle
+// waits to go up again and keeps its cached copy
+#[test]
+fn no_stripe_is_recorded_before_every_piece_is_on_its_box() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        let s: Arc<dyn PieceStore> = if i == 1 { Arc::new(NoPieces(b.clone())) } else { b.clone() };
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    c.upload_elsewhere = true;
+    c.put("f", &data(17_000_000, 70)).unwrap();
+    let job = c.take_upload().unwrap();
+    let bundle = job.bundle();
+    let p = job.prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    assert!(p.send().is_err(), "a send with a piece refused went through");
+    drop(p);
+    for b in &boxes {
+        assert!(b.list("stripes/").unwrap().is_empty(), "a stripe recorded before its pieces");
+    }
+    assert_eq!(c.take_upload().map(|j| j.bundle()), Some(bundle), "the bundle no longer waits to go up");
+    assert_eq!(c.reclaim_cache(), 0);
+    assert!(dir.path().join("dev/cache").join(commonty_storage::stripe::hex(&bundle)).exists());
+}
