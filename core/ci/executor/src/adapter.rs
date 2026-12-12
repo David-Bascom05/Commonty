@@ -375,13 +375,21 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
                 run.arg(format!("--property=LoadCredential=owner:{}", owner_file.display()));
             }
             // the attempt's own dataset, its quota the job's scratch, made
-            // before and destroyed after as root (disks.rs)
+            // before and destroyed after as root (disks.rs). Each in a unit
+            // of its own: a mount made in this unit's mount namespace
+            // (ProtectHome) would not be seen by its main process
+            let helper = |what: String| {
+                format!(
+                    "+{} --wait --quiet --collect --property=Type=oneshot {} {what}",
+                    config.systemd_run.display(),
+                    config.executable.display()
+                )
+            };
             run.arg(format!(
-                "--property=ExecStartPre=+{} attempt-disk-create {id} {}",
-                config.executable.display(),
-                a.requirements.scratch_bytes
+                "--property=ExecStartPre={}",
+                helper(format!("attempt-disk-create {id} {}", a.requirements.scratch_bytes))
             ))
-            .arg(format!("--property=ExecStopPost=+{} attempt-disk-destroy {id}", config.executable.display()));
+            .arg(format!("--property=ExecStopPost={}", helper(format!("attempt-disk-destroy {id}"))));
             let status = run
                 .args(["--quiet", "--collect", "--unit", &unit])
                 .arg(format!("--property=User={}", config.user))

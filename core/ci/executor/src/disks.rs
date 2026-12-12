@@ -1,7 +1,7 @@
 //! Each attempt's disks live on a ZFS dataset of its own whose quota is the
 //! job's scratch: a hard cap on what the job writes, however fast. It is
-//! made, as root, before the attempt starts (`ExecStartPre=+`, adapter.rs)
-//! and destroyed after it stops (`ExecStopPost=+`). A job is admitted only
+//! made, as root, before the attempt starts and destroyed after it stops,
+//! each in a transient unit of its own (adapter.rs). A job is admitted only
 //! while a quarter of the pool stays free, counting what the jobs running
 //! beside it may still write; admission and its record are one step under
 //! one lock.
