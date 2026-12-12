@@ -676,7 +676,7 @@ Built:
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app,
+shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app on Windows,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.
@@ -804,7 +804,8 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   not start without a users service or owners) and drives guests through
   their agent with a full PATH; its test keys are allowlisted in
   .gitleaks.toml.
-- Open: SSH through the app. Proposed to David 2026-12-12, not yet decided:
+- SSH through the app, decided by David 2026-12-12: (a) below, built as
+  `commonty computer ssh` (agent.md, What a program may ask). Proposed:
   (a) `commonty computer ssh <name>` runs the system's ssh with a one-off
   ssh-agent socket the command serves, each signature asked of the app over
   the developer agent (the key never leaves it), and a ProxyCommand through

@@ -44,6 +44,8 @@ commonty photos albums
 commonty photos album-add <album> <id>...
 commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
+commonty computer list
+commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
 
 // what another member wrote, made safe for a terminal: no escape sequences
@@ -815,6 +817,113 @@ fn photos(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn computer(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("list") => {
+            let v = Client::connect(Service::Computers)?.call(&Request::ComputersList)?;
+            for c in v.as_array().into_iter().flatten() {
+                println!("{:<20} {:<9} {}@{}", safe(c["name"].as_str().unwrap_or("")), safe(c["state"].as_str().unwrap_or("")),
+                    safe(c["user"].as_str().unwrap_or("")), safe(c["address"].as_str().unwrap_or("")));
+            }
+            Ok(())
+        }
+        Some("ssh") => ssh(args.get(1).ok_or("which computer?")?, &args[2..]),
+        // ssh's ProxyCommand: its connection to the app's forward on the loopback
+        Some("connect") => {
+            let port: u16 = args.get(1).and_then(|p| p.parse().ok()).ok_or("connect <port>")?;
+            let s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("the app's forward: {e}"))?;
+            let mut up = s.try_clone().map_err(|e| e.to_string())?;
+            let t = std::thread::spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut up);
+                let _ = up.shutdown(std::net::Shutdown::Write);
+            });
+            let mut down = s;
+            std::io::copy(&mut down, &mut std::io::stdout().lock()).map_err(|e| e.to_string())?;
+            drop(t);
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// `commonty computer ssh <name>`: the system's ssh to the computer, with a
+/// one-off ssh-agent this command serves, each login signed in the app; to
+/// its `.internal` name when the device is on the network through the
+/// system, otherwise through the app's own network stack (a forward on the
+/// loopback, as ssh's ProxyCommand)
+#[cfg(unix)]
+fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let req = Request::ComputersReach { name: name.to_string() };
+    req.check()?;
+    let mut client = Client::connect(Service::Computers)?;
+    let reach = client.call(&req)?;
+    let key = client.call(&Request::ComputersKey)?;
+    let raw = key["raw"].as_str().ok_or("the app named no key")?;
+    let mut pk = [0u8; 32];
+    if raw.len() != 64 {
+        return Err("the app's key does not read".into());
+    }
+    for (i, b) in pk.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).map_err(|_| "the app's key does not read")?;
+    }
+    let host = reach["host"].as_str().ok_or("the app named no address")?.to_string();
+    let user = reach["user"].as_str().ok_or("the app named no login")?.to_string();
+    let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+    if !ok(&host) || !ok(&user) {
+        return Err("the app's address does not read".into());
+    }
+    // the agent's socket, in a folder only this user reaches
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = base.join(format!("commonty-ssh-{}-{nonce}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let sock = dir.join("agent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
+    let client = std::sync::Arc::new(std::sync::Mutex::new(client));
+    let c = client.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let c = c.clone();
+            std::thread::spawn(move || {
+                let mut sign = |data: &[u8]| -> Result<[u8; 64], String> {
+                    let data: String = data.iter().map(|b| format!("{b:02x}")).collect();
+                    let v = c.lock().unwrap_or_else(|p| p.into_inner()).call(&Request::ComputersSign { data })?;
+                    let h = v["signature"].as_str().filter(|h| h.len() == 128).ok_or("the app's signature does not read")?;
+                    let mut sig = [0u8; 64];
+                    for (i, b) in sig.iter_mut().enumerate() {
+                        *b = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).map_err(|_| "the app's signature does not read")?;
+                    }
+                    Ok(sig)
+                };
+                commonty_agent::sshagent::serve(&mut conn, &pk, &mut sign);
+            });
+        }
+    });
+    let mut cmd = std::process::Command::new("ssh");
+    cmd.arg("-o").arg(format!("IdentityAgent={}", sock.display()))
+        .arg("-o").arg("StrictHostKeyChecking=accept-new");
+    if let Some(local) = reach["local"].as_u64() {
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        cmd.arg("-o").arg(format!("ProxyCommand={} computer connect {local}", me.display()))
+            .arg("-o").arg(format!("HostKeyAlias={host}"));
+    }
+    cmd.arg(format!("{user}@{host}")).args(rest);
+    let status = cmd.status().map_err(|e| format!("ssh: {e}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let status = status?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn ssh(_name: &str, _rest: &[String]) -> Result<(), String> {
+    Err("SSH through the app is not on Windows yet; use Linux or a Mac".into())
+}
+
 fn main() -> ExitCode {
     commonty_agent::mark();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -823,6 +932,7 @@ fn main() -> ExitCode {
         Some("files") => files(&args[1..]),
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
+        Some("computer") => computer(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match r {
