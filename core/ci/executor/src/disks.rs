@@ -105,6 +105,8 @@ fn record(disks: &Path, id: &str, scratch: u64) -> Result<(), String> {
         .custom_flags(O_NOFOLLOW)
         .open(dir.join(id))
         .map_err(|e| format!("the attempt's promise: {e}"))?;
+    // readable by the attempt, whatever the umask (the unit's is 0077)
+    file.set_permissions(fs::Permissions::from_mode(0o644)).map_err(|e| e.to_string())?;
     file.write_all(scratch.to_string().as_bytes()).map_err(|e| e.to_string())
 }
 
@@ -340,5 +342,6 @@ mod tests {
         hand_over(&dir.path().join(id('d')), owner, owner).unwrap();
         assert_eq!(fs::metadata(dir.path().join(id('d'))).unwrap().mode() & 0o777, 0o700);
         assert_eq!(promise(dir.path(), &id('d')), Some(1 << 30));
+        assert_eq!(fs::metadata(promises(dir.path()).join(id('d'))).unwrap().mode() & 0o777, 0o644);
     }
 }
