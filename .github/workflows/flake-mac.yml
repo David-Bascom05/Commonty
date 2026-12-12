@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rep: [1, 2, 3]
+        rep: [1, 2, 3, 4]
         os: [macos-15-intel]
-        hog: [disk, cpu]
+        hog: [both]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: c1abf0ca4eaf63e420f8ef4bbf9cd56f2fc4bfbb
+          ref: 0f0be612f4ac0e3db5f9a4f479ea64fac6ba980d
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -40,8 +40,8 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/target/debug:$PATH"
           bin=$(cargo test -p commonty-app --lib --no-run 2>&1 | tr -d '\r' | sed -n 's/.*Executable unittests src.lib\.rs (\(.*\))$/\1/p' | head -1)
           [ -n "$bin" ] || { echo "no test binary"; exit 1; }
-          if [ "${{ matrix.hog }}" = disk ]; then ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do dd if=/dev/zero of="$RUNNER_TEMP/hog.bin" bs=1m count=128 2>/dev/null; sync; done ) & fi
-          if [ "${{ matrix.hog }}" = cpu ]; then ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do :; done ) & fi
+          if [ "${{ matrix.hog }}" != cpu ]; then ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do dd if=/dev/zero of="$RUNNER_TEMP/hog.bin" bs=1m count=128 2>/dev/null; sync; done ) & fi
+          if [ "${{ matrix.hog }}" != disk ]; then ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do :; done ) & fi
           sleep 3
           pass=0; fail=0
           for k in $(seq 1 8); do
