@@ -670,12 +670,13 @@ Built:
   page with its state, its SSH login `<user>@<name>.<member>.internal` and
   Start or Stop, Trash with Restore and Purge. Each call is signed by the
   device. The SSH key a computer lets in is the creating device's own,
-  made in the app and kept sealed to the device key.
+  made in the app and kept sealed to the device key. SSH through the app
+  itself waits on David's choice (Internal notes).
 
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
-shutdown) told to the controller, other devices' SSH keys on a computer,
+shutdown) told to the controller, other devices' SSH keys on a computer, SSH through the app,
 the console and forwarding, the private network in the app (see Internal
 notes), and everything after remote computers in the
 order above.
@@ -784,6 +785,34 @@ Remote computers on real boxes, 2026-12-12 (PRs #136, #236, #237):
   before reading.
 - Only home2 and home3 qualify (12 GiB or more); home2 hosts computers once
   it runs 0.36 or later.
+
+Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
+
+- Shipped: the controller deployed from 226f81a8; box OS 0.38 carries the
+  agent that tells outcomes (home3 updated by hand, 0.38). The app's pages
+  are in main for app 0.13, which is held.
+- probe-a and probe-b are purged: home3 freed them (0.37's agent handed the
+  purges on), and 0.38's agent, asking again from 0 after its restart, had
+  the old orders answered stale and told them; the controller's list for
+  testphone is empty.
+- A stale order is judged from what the box holds now, so after an agent
+  restart an older order of a computer changed since (a start, then a stop)
+  can be told as "the box does not hold it as ordered" and show as failed
+  until the next order succeeds. Only orders handed on but not yet told are
+  sent again, and they wait a day at most.
+- The compute-storage test needs `usersUrl` set (the storage service will
+  not start without a users service or owners) and drives guests through
+  their agent with a full PATH; its test keys are allowlisted in
+  .gitleaks.toml.
+- Open: SSH through the app. Proposed to David 2026-12-12, not yet decided:
+  (a) `commonty computer ssh <name>` runs the system's ssh with a one-off
+  ssh-agent socket the command serves, each signature asked of the app over
+  the developer agent (the key never leaves it), and a ProxyCommand through
+  the app's own network stack when the device is not joined through the
+  system; (b) a long-lived ssh-agent socket from the app; (c) an SSH client
+  in the app. Until then the page shows the login and the key is the
+  creating device's only. The laptop check (a test account's device makes a
+  computer and SSHes to it by name) waits on it.
 
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
