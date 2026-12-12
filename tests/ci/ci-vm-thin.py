@@ -36,7 +36,7 @@ box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.
 
 # a job given 4 GiB (about 1.9 GiB for its disk) writing 3 GiB is stopped,
 # says why, and leaves nothing behind
-box.execute("(while true; do date +%s; zfs list -H -p -o name,used,avail,quota -r tank/data; ls -ls /data/ci-disks/*/; sleep 1; done) > /tmp/zlog 2>&1 &")
+box.succeed("systemd-run --unit zlog -p StandardOutput=file:/tmp/zlog -p StandardError=file:/tmp/zlog -p Environment=PATH=/run/current-system/sw/bin sh -c 'while true; do date +%s; zfs list -H -p -o name,used,avail,quota -r tank/data; ls -ls /data/ci-disks/*/; sleep 1; done'")
 root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
 # its disks on a dataset of their own, the job's scratch its quota: the hard cap
 box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}[[:space:]]4294967296$'", timeout=120)
