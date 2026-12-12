@@ -211,9 +211,9 @@ pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Res
     fs::create_dir_all(runtime).map_err(|e| e.to_string())?;
     // the attempt's own dataset, admitted and made before it started
     // (disks.rs, ExecStartPre)
-    let attempt_data = config.spool.join("disks").join(id);
-    let promised = fs::read_to_string(attempt_data.join("scratch")).ok().and_then(|s| s.trim().parse::<u64>().ok());
-    if promised != Some(input.requirements.scratch_bytes) {
+    let disks = config.disks.as_deref().ok_or("this box gives CI no disk directory")?;
+    let attempt_data = disks.join(id);
+    if crate::disks::promise(disks, id) != Some(input.requirements.scratch_bytes) {
         return Err("the attempt has no disk space made for it".into());
     }
     let disk = attempt_data.join("guest.qcow2");

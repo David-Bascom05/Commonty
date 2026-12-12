@@ -33,7 +33,7 @@ box.succeed(f"COMMONTY_CI_FIXTURE_MEMORY_MIB={nix['memoryMiB']} COMMONTY_CI_FIXT
 box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=int(nix.get("candidateTimeout", "360")))
 box.succeed("commonty-ci-fixture verify /tmp/owner")
 box.succeed("test -z \"$(find /run/commonty-ci/inbox -type f -print -quit)\"")
-box.succeed("test -z \"$(find /data/ci/disks -type f -print -quit)\"")
+box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
 box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
 # The independent host rule blocks local/metadata/LAN sockets for every attempt.
 box.fail("runuser -u commonty-ci -- curl --connect-timeout 2 http://127.0.0.1:80")

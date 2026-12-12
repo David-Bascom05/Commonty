@@ -193,7 +193,7 @@ Walls hit so far:
   and the guest sees at least that size. The job's scratch caps what it
   writes: each attempt's disks live on a ZFS dataset of its own whose quota
   is the job's scratch, made as root before the attempt and destroyed after
-  (`disks.rs`, the unit's `ExecStartPre=+` and `ExecStopPost=+`), so the cap
+  (`disks.rs`, in `/data/ci-disks`, root's alone; the unit's `ExecStartPre=+` and `ExecStopPost=+`), so the cap
   holds however fast the job writes. A watch stops the VM once the overlay
   passes its share, or cannot be measured, so the attempt ends saying why
   (`host.rs`, `Watch`). A box admits a job only while a quarter of the pool

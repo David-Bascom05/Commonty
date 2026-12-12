@@ -62,6 +62,10 @@ pub struct Config {
     /// ZFS, for each attempt's dataset (disks.rs); none: no job runs
     #[serde(default)]
     pub zfs: Option<PathBuf>,
+    /// where the attempts' datasets are mounted: root's alone, beside the
+    /// spool (disks.rs); none: no job runs
+    #[serde(default)]
+    pub disks: Option<PathBuf>,
 }
 
 /// Where a ready image came from: built on this box from the release's
