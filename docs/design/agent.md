@@ -181,8 +181,10 @@ and asked about on each run:
   named in argv is what the process itself says.
 - Shells and launchers, and git (`sh`, `bash`, `zsh`, `fish`, `busybox`,
   `env`, `xargs`, `nohup`, `cmd`, `powershell`, `git` and its helpers, …):
-  each runs whatever it is told. A `sh` that is a link to busybox is
-  busybox, as the kernel names the file it runs.
+  each runs whatever it is told. Known by name as installed too
+  (`bash5.2`, `ksh93`, `busybox.static`, `mksh-static`), and any file
+  `/etc/shells` lists, by canonical path, whatever it is called. A `sh`
+  that is a link to busybox is busybox, as the kernel names the file it runs.
 - A process being traced (a debugger can change what it runs), or on Linux
   one in another mount or user namespace (its paths may name other files
   than they do here), and any process whose state cannot be read.
@@ -195,10 +197,12 @@ and asked about on each run:
   in its DACLs, which the app does not read.
 
 David accepted the residual risk of remembering other programs by their
-file (2026-12-11): a program remembered this way can still load code that
-is not its file's (a library put in through the loader's environment, a
-plug-in from the user's folder), and no denylist of such ways is ever
-whole. The alternative, remembering only Commonty's own command, would ask
+file (2026-12-11), and of same-user injection with it: a program
+remembered this way can still load code that is not its file's (a library
+put in through the loader's environment, a plug-in from the user's folder,
+another program of the same user attaching to it where the system allows),
+and no denylist of such ways is ever whole, so none is kept beyond the
+cheap checks above. The alternative, remembering only Commonty's own command, would ask
 about every terminal and editor on each run.
 
 A program not installed where programs are

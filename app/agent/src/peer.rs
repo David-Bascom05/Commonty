@@ -142,10 +142,14 @@ fn plumbing_name(n: &str) -> bool {
 }
 
 // git, shells and launchers: each runs whatever it is told (a script, an
-// alias, a command line), so allowing the file would allow all of it
-fn launcher(n: &str) -> bool {
+// alias, a command line), so allowing the file would allow all of it. By
+// name as installed too: `bash5.2`, `ksh93`, `busybox.static`, `mksh-static`
+fn launcher(name: &str) -> bool {
+    let n = name.strip_suffix(".static").or_else(|| name.strip_suffix("-static")).unwrap_or(name);
+    let n = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
     n == "git"
-        || n.starts_with("git-")
+        || name.starts_with("git-")
+        || ["busybox", "toybox", "ksh", "mksh", "bash", "zsh", "dash", "fish", "tcsh", "pwsh", "powershell"].iter().any(|p| n.starts_with(p))
         || matches!(
             n,
             "busybox"
@@ -476,6 +480,20 @@ fn interpreter(name: &str) -> bool {
     ) || name.starts_with("ld-linux") || name.starts_with("ld-musl") || name.starts_with("qemu-") || name.starts_with("python")
 }
 
+// a file /etc/shells lists, by canonical path: a shell, whatever its name
+fn listed_shell(path: &Path) -> bool {
+    static SHELLS: std::sync::OnceLock<std::collections::BTreeSet<PathBuf>> = std::sync::OnceLock::new();
+    let shells = SHELLS.get_or_init(|| {
+        std::fs::read_to_string("/etc/shells")
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with('/'))
+            .filter_map(|l| canon(Path::new(l.trim())))
+            .collect()
+    });
+    canon(path).is_some_and(|c| shells.contains(&c))
+}
+
 /// Whether an approval for the file at `path` holds for every run of it.
 /// Not for an interpreter (each process is its own program), nor, where the
 /// bytes are read by path, for a file this user could replace while it runs
@@ -483,7 +501,7 @@ pub fn remembered(path: &Path, kernel_handle: bool) -> bool {
     let n = last_part(path).to_ascii_lowercase();
     let n = n.strip_suffix(" (deleted)").unwrap_or(&n);
     let n = n.strip_suffix(".exe").unwrap_or(n);
-    FILE_IDENTITY && !interpreter(n) && !launcher(n) && (kernel_handle || installed(path))
+    FILE_IDENTITY && !interpreter(n) && !launcher(n) && !listed_shell(path) && (kernel_handle || installed(path))
 }
 
 // the file a process runs: on Linux the kernel's own handle on it, so a
@@ -1029,5 +1047,34 @@ mod tests {
         }
         let _ = t.kill();
         let _ = t.wait();
+    }
+
+    // a launcher by its name as installed (versions, static builds), and any
+    // file /etc/shells lists, whatever it is called
+    #[test]
+    fn launchers_are_known_by_their_installed_names_and_etc_shells() {
+        for n in ["bash5.2", "bash-5.2", "ksh93", "ksh2020", "mksh-static", "mksh.static", "busybox.static", "busybox-x86_64",
+            "toybox0.8", "zsh-5.9", "fish3", "pwsh-preview", "powershell7", "sh.static", "dash0"] {
+            assert!(launcher(n), "{n}");
+            assert!(!remembered(Path::new(&format!("/usr/bin/{n}")), true), "{n}");
+        }
+        for n in ["sleep", "kitty", "code", "commonty", "shellcheck", "gitk-ish"] {
+            assert!(!launcher(n), "{n}");
+        }
+        // whatever /etc/shells lists here, under any name
+        if let Ok(t) = std::fs::read_to_string("/etc/shells") {
+            for l in t.lines().filter(|l| l.starts_with('/')).map(|l| Path::new(l.trim())).filter(|p| p.exists()) {
+                assert!(listed_shell(l) && !remembered(l, true), "{}", l.display());
+            }
+        }
+        #[cfg(unix)]
+        if let Some(sh) = ["/bin/sh", "/usr/bin/sh"].iter().map(Path::new).find(|p| p.exists()) {
+            let tmp = tempfile::tempdir().unwrap();
+            let odd = tmp.path().join("not-a-shell-name");
+            std::os::unix::fs::symlink(sh, &odd).unwrap();
+            if listed_shell(sh) {
+                assert!(!remembered(&odd, true), "a listed shell under another name");
+            }
+        }
     }
 }
