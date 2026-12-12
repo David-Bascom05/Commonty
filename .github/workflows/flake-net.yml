@@ -1,0 +1,52 @@
+# scratch: the net feed test beside a disk that flushes, on Windows runners: the split sync, 4x24 runs
+name: flake-net
+on:
+  push:
+    branches: ["ci/flake-net"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  test:
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4]
+        arm: [split]
+        include:
+          - { arm: split, rev: 8f8491e9ee64ac15d1f2aff2e2017d333792febe }
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.rev }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: |
+          bin=$(cargo test -p commonty-app --lib --no-run 2>&1 | tr -d '\r' | sed -n 's/.*Executable unittests src.lib\.rs (\(.*\))$/\1/p' | head -1)
+          [ -n "$bin" ] || { echo "no test binary"; exit 1; }
+          t=net::tests::a_change_on_one_device_is_on_another_within_a_second
+          for arm in hog hog hog; do
+            ( end=$((SECONDS + 300)); while [ $SECONDS -lt $end ]; do dd if=/dev/zero of="$TEMP/hog.bin" bs=1M count=128 conv=fsync 2>/dev/null; done ) &
+            hogpid=$!
+            sleep 3
+            for k in 1 2 3 4 5 6 7 8; do
+              "$bin" --exact $t --nocapture > one.txt 2>&1 || echo "FAILED $arm $k"
+              grep -h -E 'on the phone after|within|test net::' one.txt | sed "s/^/arm $arm $k /" | tee -a all.txt
+            done
+            kill $hogpid 2>/dev/null || true; wait $hogpid 2>/dev/null || true
+          done
+          echo "NET RUNS DONE"
+          grep -c "test net::tests::a_change_on_one_device_is_on_another_within_a_second ... ok" all.txt || true
