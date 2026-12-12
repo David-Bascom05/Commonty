@@ -31,7 +31,8 @@ def job(byte, scratch, steps):
 root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200")
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
 box.succeed(f"commonty-ci-fixture verify {root}")
-box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
+# the attempt unit ends (and its dataset goes) just after its result
+box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
 
 # a job given 4 GiB (about 1.9 GiB for its disk) writing 3 GiB is stopped,
 # says why, and leaves nothing behind
@@ -40,7 +41,8 @@ root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
 box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}[[:space:]]4294967296$'", timeout=120)
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"unknown\"'", timeout=360)
 box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than its scratch allows'")
-box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
+# the attempt unit ends (and its dataset goes) just after its result
+box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
 box.fail("zfs list -H -o name -r tank/data | grep /ci-")
 box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
 box.fail("pgrep -f qemu-system-x86_64")

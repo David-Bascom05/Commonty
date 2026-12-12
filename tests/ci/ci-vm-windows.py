@@ -51,6 +51,7 @@ else:
     box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=2400)
     box.succeed("commonty-ci-fixture verify /tmp/owner")
     # nothing of the job is left on the host: its disks, its TPM, its keys
-    box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
+    # the attempt unit ends (and its dataset goes) just after its result
+    box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
     box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
     box.succeed("test -z \"$(find /run -maxdepth 3 -name 'request.disk' -print -quit)\"")
