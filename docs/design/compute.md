@@ -845,6 +845,34 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   creating device's only. The laptop check (a test account's device makes a
   computer and SSHes to it by name) waits on it.
 
+Handoff, 2026-12-12 evening (agent near its limit):
+
+- Open: the SSH check from the laptop. The headless test device is in
+  /home/david-bascom/data/verify-ssh-1797098533 (testphone, device PIN
+  482916; swtpm state in tpm/, start: swtpm on 2421/2422, Xvfb :91, then
+  the resume script beside the agent's scratch start.sh; the app binary
+  is a debug build of computers-ssh in data/cargo-targets/computers-ssh).
+  After the quota resets (00:00 UTC) and the controller with #251 runs:
+  unlock, Developer settings is on, run `commonty computer ssh verify1
+  whoami` with that HOME and XDG_RUNTIME_DIR, answer Allow in the window
+  (an unanswered question counts as Deny until the app locks), and see the
+  login; then purge verify1 (Computers page: Delete, then Trash, Purge).
+  The fixes the check found (recovery sign-in keeping mem: boxes, no
+  transport at sign-in, forwards without .internal) are in main (#247)
+  and in the test build; the full login was not yet seen.
+- verify1 (testphone, home3, 2 GB) is running, left for that check.
+- Held for the next box release: #246's agent (fail-closed outcomes,
+  `unknown`) and #251's agent pacing (a hint at most once a minute,
+  backoff after failed asks). The controller side of both is deployed.
+- The storage service's backoff on the users Worker's 500s (the 18:17
+  UTC burst) is in main (#249) and goes with the storage agent's release.
+- #251 (the request pacing) is merged and the controller uploaded from it
+  (007ec61b, version 3230d21aeff46b1f-1797107583). The deploy script could
+  not confirm the Durable Object runs it: the account's daily requests are
+  spent until 00:00 UTC, so /v2/version answered nothing. After the reset,
+  check that /v2/version names that version (run deploy.sh again if not,
+  which uploads the same build).
+
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
 
