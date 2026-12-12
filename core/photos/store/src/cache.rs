@@ -86,13 +86,9 @@ pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// stays past the cap until it is.
 pub struct Recent {
     held: Arc<Held>,
-    // what a read keeps (`keep`), written behind its answer
-    behind: Mutex<Option<Behind>>,
-    writes: Arc<(Mutex<Writes>, std::sync::Condvar)>,
+    // what reads keep (`keep`), written behind their answers by one writer
+    writes: Arc<Writes>,
 }
-
-// a file kept behind a read: its name and bytes, to the cache's writer
-type Behind = std::sync::mpsc::Sender<(String, Vec<u8>)>;
 
 /// The recent cache's files and their count, shared with its writer.
 pub struct Held {
@@ -103,12 +99,35 @@ pub struct Held {
     safe: Mutex<Safe>,
 }
 
-// the writes waiting, the one under way, and whether it was forgotten meanwhile
+// One ordered path for every file of the cache: each name's generation,
+// moved by every write and removal; the newest bytes a read kept for each
+// name, with the generation they were kept at; and one lock every write to
+// the disk holds. The writer writes a kept file only while its generation
+// is still the name's latest, checked under that lock, so a later put or
+// removal (made at once, `put`, `forget`) always stands
 #[derive(Default)]
 struct Writes {
-    queued: std::collections::HashSet<String>,
-    writing: Option<String>,
-    dropped: bool,
+    state: Mutex<WriteState>,
+    changed: std::sync::Condvar,
+    disk: Mutex<()>,
+}
+
+#[derive(Default)]
+struct WriteState {
+    generation: HashMap<String, u64>,
+    next: u64,
+    queued: BTreeMap<String, (u64, Vec<u8>)>,
+    writing: bool,
+    writer: bool,
+    closed: bool,
+}
+
+impl WriteState {
+    fn bump(&mut self, name: &str) -> u64 {
+        self.next += 1;
+        self.generation.insert(name.to_string(), self.next);
+        self.next
+    }
 }
 
 impl std::ops::Deref for Recent {
@@ -121,67 +140,122 @@ impl Recent {
     /// It owns the files whose names start with one of `owns`; the rest of
     /// the folder (a library's own records, `Disk`) is never its to drop.
     pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String> {
-        Ok(Recent { held: Arc::new(Held::new(dir, key, cap, owns)?), behind: Mutex::new(None), writes: Default::default() })
+        Ok(Recent { held: Arc::new(Held::new(dir, key, cap, owns)?), writes: Default::default() })
     }
 
     /// What a read brought, kept for next time behind its answer: written
     /// by the cache's own writer, so the read never waits on the disk (a
     /// busy disk held each write 10 to 50 ms, more than Photos' whole
     /// screen of tiles may take). Read again before it is written, it is
-    /// fetched again, as a file not kept.
+    /// fetched again, as a file not kept. Only the newest bytes for a name
+    /// wait; a `put` or `forget` after it wins.
     pub fn keep(&self, name: &str, bytes: Vec<u8>) {
         let cap = self.cap();
         if cap == 0 || bytes.len() as u64 > cap { return; }
-        self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.insert(name.to_string());
-        let mut tx = self.behind.lock().unwrap_or_else(|e| e.into_inner());
-        if tx.is_none() {
-            let (send, take) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
+        let mut st = self.writes.state.lock().unwrap_or_else(|e| e.into_inner());
+        let g = st.bump(name);
+        st.queued.insert(name.to_string(), (g, bytes));
+        if !st.writer {
             let (held, writes) = (self.held.clone(), self.writes.clone());
-            let spawned = std::thread::Builder::new().name("recent-writer".into()).spawn(move || {
-                for (n, b) in take {
-                    {
-                        let mut w = writes.0.lock().unwrap_or_else(|e| e.into_inner());
-                        if !w.queued.remove(&n) { writes.1.notify_all(); continue; }
-                        w.writing = Some(n.clone());
-                        w.dropped = false;
-                    }
-                    held.put(&n, &b);
-                    let mut w = writes.0.lock().unwrap_or_else(|e| e.into_inner());
-                    if w.dropped { held.forget(&n); }
-                    w.writing = None;
-                    writes.1.notify_all();
+            if std::thread::Builder::new().name("recent-writer".into()).spawn(move || write_behind(&held, &writes)).is_ok() {
+                st.writer = true;
+            } else {
+                // no writer: written now, as a put
+                let (g, b) = st.queued.remove(name).unwrap_or_default();
+                drop(st);
+                let _disk = self.writes.disk.lock().unwrap_or_else(|e| e.into_inner());
+                if self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).generation.get(name) == Some(&g) {
+                    self.held.put(name, &b);
                 }
-            });
-            if spawned.is_err() {
-                drop(tx);
-                self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.remove(name);
-                self.held.put(name, &bytes);
+                self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).done(name, g);
                 return;
             }
-            *tx = Some(send);
         }
-        if let Some(Err(std::sync::mpsc::SendError((n, b)))) = tx.as_ref().map(|t| t.send((name.to_string(), bytes))) {
-            self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.remove(&n);
-            self.held.put(&n, &b);
-        }
+        self.writes.changed.notify_all();
+    }
+
+    /// Kept now, on the disk before it returns: what this device made (an
+    /// import's packs, a shared album's picture). Any write still waiting
+    /// for the name is dropped
+    pub fn put(&self, name: &str, bytes: &[u8]) {
+        let g = self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).bump_dropping(name);
+        let _disk = self.writes.disk.lock().unwrap_or_else(|e| e.into_inner());
+        self.held.put(name, bytes);
+        self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).done(name, g);
     }
 
     /// Gone from the cache, and from what is still to be written.
     pub fn forget(&self, name: &str) {
-        {
-            let mut w = self.writes.0.lock().unwrap_or_else(|e| e.into_inner());
-            w.queued.remove(name);
-            if w.writing.as_deref() == Some(name) { w.dropped = true; }
-        }
+        let g = self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).bump_dropping(name);
+        let _disk = self.writes.disk.lock().unwrap_or_else(|e| e.into_inner());
         self.held.forget(name);
+        self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).done(name, g);
     }
 
     /// Every write kept behind a read on the disk now.
     pub fn flush(&self) {
-        let mut w = self.writes.0.lock().unwrap_or_else(|e| e.into_inner());
-        while !w.queued.is_empty() || w.writing.is_some() {
-            w = self.writes.1.wait(w).unwrap_or_else(|e| e.into_inner());
+        let mut st = self.writes.state.lock().unwrap_or_else(|e| e.into_inner());
+        while !st.queued.is_empty() || st.writing {
+            st = self.writes.changed.wait(st).unwrap_or_else(|e| e.into_inner());
         }
+    }
+}
+
+impl Drop for Recent {
+    // the writer finishes what waits, then ends
+    fn drop(&mut self) {
+        self.writes.state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        self.writes.changed.notify_all();
+    }
+}
+
+impl WriteState {
+    // a put or removal now: newer than anything waiting for the name
+    fn bump_dropping(&mut self, name: &str) -> u64 {
+        self.queued.remove(name);
+        self.bump(name)
+    }
+
+    // this generation's write or removal done: nothing newer, nothing
+    // waiting, so the name needs no count until it changes again
+    fn done(&mut self, name: &str, g: u64) {
+        if self.generation.get(name) == Some(&g) && !self.queued.contains_key(name) {
+            self.generation.remove(name);
+        }
+    }
+}
+
+// The cache's writer: the waiting files one at a time, each only while its
+// generation is still the name's latest, checked under the disk lock
+fn write_behind(held: &Held, writes: &Writes) {
+    loop {
+        let (name, g, bytes) = {
+            let mut st = writes.state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(name) = st.queued.keys().next().cloned() {
+                    let (g, b) = st.queued.remove(&name).unwrap_or_default();
+                    st.writing = true;
+                    break (name, g, b);
+                }
+                if st.closed {
+                    st.writer = false;
+                    return;
+                }
+                st = writes.changed.wait(st).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        {
+            let _disk = writes.disk.lock().unwrap_or_else(|e| e.into_inner());
+            let latest = writes.state.lock().unwrap_or_else(|e| e.into_inner()).generation.get(&name) == Some(&g);
+            if latest {
+                held.put(&name, &bytes);
+            }
+        }
+        let mut st = writes.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.done(&name, g);
+        st.writing = false;
+        drop(st);
+        writes.changed.notify_all();
     }
 }
 
@@ -462,5 +536,34 @@ mod tests {
         none.keep("photos/s/x", vec![3; 10]);
         none.flush();
         assert!(none.get("photos/s/x").is_none());
+    }
+
+    // one ordered path: a put or a removal after a read kept a file stands,
+    // whichever of them reaches the disk first; only the newest bytes a
+    // read kept are written
+    #[test]
+    fn the_newest_state_of_a_file_always_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = Recent::new(dir.path(), [7; 32], 64 << 20, PHOTOS).unwrap();
+        for i in 0..200u32 {
+            let (a, b) = (format!("photos/s/a{i}"), format!("photos/s/b{i}"));
+            // kept by a read, then made here: what was made stands
+            r.keep(&a, vec![1; 2000]);
+            r.put(&a, &[2; 2000]);
+            // kept by a read, then removed: gone, and stays gone
+            r.keep(&b, vec![3; 2000]);
+            r.forget(&b);
+        }
+        // two reads keep the same name: the newer bytes
+        r.keep("photos/s/c", vec![4; 10]);
+        r.keep("photos/s/c", vec![5; 10]);
+        r.flush();
+        for i in 0..200u32 {
+            assert_eq!(r.get(&format!("photos/s/a{i}")).unwrap(), vec![2; 2000], "a{i}: the put stands");
+            assert!(r.get(&format!("photos/s/b{i}")).is_none(), "b{i}: the removal stands");
+            assert!(!dir.path().join(file_name(&format!("photos/s/b{i}"))).exists(), "b{i} written back");
+        }
+        assert_eq!(r.get("photos/s/c").unwrap(), vec![5; 10]);
+        assert!(r.writes.state.lock().unwrap().generation.is_empty(), "no count kept past the writes");
     }
 }
