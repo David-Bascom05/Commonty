@@ -45,4 +45,4 @@ box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than i
 box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
 box.fail("zfs list -H -o name -r tank/data | grep /ci-")
 box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
-box.fail("pgrep -f qemu-system-x86_64")
+box.fail("ps -eo comm | grep -q '^qemu-system-x86'")
