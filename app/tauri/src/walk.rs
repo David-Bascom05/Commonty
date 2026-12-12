@@ -157,7 +157,7 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games", "computers"],
+        "apps": ["mail", "files", "photos", "movies", "git", "games"],
     })
 }
 
@@ -1256,6 +1256,14 @@ fn desktop() -> Vec<Step> {
         s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].filter((n) => n.textContent === 'BepInExPack Valheim').length >= 1 && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Turn off')"),
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
         s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', \"Sam's world\"), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === \"Sam's world\" && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
+        // Computers (docs/design/compute.md): the list and Trash, a new one
+        // with its SSH login, up a moment after; stopped, to Trash, purged
+        s("Computers", "import('./app.js').then((m) => m.go('computers'))", "=document.querySelectorAll('.computers-page .computer').length === 1 && document.querySelectorAll('.ctrash c-row').length === 1"),
+        s("ComputerNew", "__w.click('.computers-page .newc'); setTimeout(() => { __w.type('.cnew input[name=name]', 'build'); __w.click('.cnew button', 'Create'); }, 200)", "=document.querySelector('.computer-page .cpanel h2')?.textContent === 'build' && document.querySelector('.computer-page .copy input')?.value === 'david@build.david.internal'"),
+        s("ComputerRunning", "0", "=document.querySelector('.computer-page .state-word')?.textContent === 'Running'"),
+        s("ComputerStop", "__w.click('.cpanel button', 'Stop')", "=['Stopping', 'Stopped'].includes(document.querySelector('.computer-page .state-word')?.textContent) && [...document.querySelectorAll('.cpanel button')].every((b) => b.textContent !== 'Stop')"),
+        s("ComputerTrash", "__w.click('.computer-page c-row .act', 'Delete'); setTimeout(() => __w.click('.computer-page c-row .act.danger', 'Delete'), 200)", "=document.querySelectorAll('.ctrash c-row').length === 2 && document.querySelectorAll('.computers-page .computer').length === 1"),
+        s("ComputerPurge", "__w.click('.ctrash c-row .act', 'Purge'); setTimeout(() => __w.click('.ctrash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.ctrash c-row').length === 1"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
