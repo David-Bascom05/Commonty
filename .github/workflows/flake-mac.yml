@@ -1,0 +1,54 @@
+# scratch: the app's tests on macOS beside a busy disk and CPU, the list and copies fix
+name: flake-mac
+on:
+  push:
+    branches: ["ci/flake-mac"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  test:
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3]
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: fd81a58521a0419dfbbc4b1f0cb7b66db5cf7ae4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: |
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+          cargo build -p commonty
+          export PATH="$GITHUB_WORKSPACE/target/debug:$PATH"
+          bin=$(cargo test -p commonty-app --lib --no-run 2>&1 | tr -d '\r' | sed -n 's/.*Executable unittests src.lib\.rs (\(.*\))$/\1/p' | head -1)
+          [ -n "$bin" ] || { echo "no test binary"; exit 1; }
+          ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do dd if=/dev/zero of="$RUNNER_TEMP/hog.bin" bs=1m count=128 2>/dev/null; sync; done ) &
+          ( end=$((SECONDS + 2400)); while [ $SECONDS -lt $end ]; do :; done ) &
+          sleep 3
+          pass=0; fail=0
+          for k in $(seq 1 6); do
+            if "$bin" > whole.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "WHOLE FAILED $k"; grep -E "panicked|FAILED" whole.txt | head -5; fi
+          done
+          echo "WHOLE SUITE pass=$pass fail=$fail"
+          pass=0; fail=0
+          for k in $(seq 1 30); do
+            if "$bin" e2e_git > one.txt 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "E2E_GIT FAILED $k"; grep -E "panicked|both still" one.txt | head -3; fi
+          done
+          echo "E2E_GIT pass=$pass fail=$fail"
