@@ -385,7 +385,12 @@ pub fn run() {
                 if testexit::stopping() {
                     return;
                 }
-                if device.sync_on_signal(&p) {
+                // files and the rest drawn as soon as they are taken in, before
+                // the disk; mail and shared spaces once they are read in too
+                let early = !p.has(commonty_feed::Topic::Mail) && p.shared.is_empty();
+                let told = std::cell::Cell::new(false);
+                let taken = || if early && !told.replace(true) { feed::tell(&handle, &p) };
+                if device.sync_on_signal(&p, &taken) {
                     if p.has(commonty_feed::Topic::Mail) {
                         new_mail(&handle, &device);
                         #[cfg(not(target_os = "android"))]
@@ -393,7 +398,9 @@ pub fn run() {
                             eprintln!("mail not taken in: {e}");
                         }
                     }
-                    feed::tell(&handle, &p);
+                    if !told.get() {
+                        feed::tell(&handle, &p);
+                    }
                 }
             });
             let handle = app.handle().clone();

@@ -819,19 +819,24 @@ mod tests {
             // phone looks on each, as the app does, until the file is there
             let p = feed.wait(std::time::Duration::from_secs(2));
             assert!(p.has(commonty_feed::Topic::Files), "signalled: {p:?}");
+            // as the app does (Device::sync_on_signal): the window draws what
+            // a sync took in at once, before it is saved and told
             let mut syncs = 0;
-            loop {
-                let r = phone.sync().unwrap();
+            let shown = loop {
+                let t = phone.sync_take().unwrap();
                 syncs += 1;
-                if phone.get(&name).is_ok() {
-                    break;
+                let readable = phone.get(&name).is_ok();
+                let at = t0.elapsed();
+                let r = phone.sync_finish(t).unwrap();
+                if readable {
+                    break at;
                 }
                 assert!(t0.elapsed() < std::time::Duration::from_secs(5), "never on the phone after {syncs} syncs: {r:?}");
                 std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            eprintln!("{name}: on the phone after {syncs} sync(s), {:?}", t0.elapsed());
+            };
+            eprintln!("{name}: on the phone after {syncs} sync(s), {shown:?} (saved and told by {:?})", t0.elapsed());
             assert_eq!(phone.get(&name).unwrap(), b"from the laptop");
-            worst = worst.max(t0.elapsed());
+            worst = worst.max(shown);
         }
         eprintln!("a change on the phone's screen within {worst:?}");
         assert!(worst < std::time::Duration::from_secs(1), "{worst:?}");

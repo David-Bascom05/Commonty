@@ -971,3 +971,94 @@ fn nothing_is_taken_in_before_this_device_is_known() {
     assert!(bs.iter().all(|b| b.exists(&mine).unwrap()), "told again where it was lost");
     assert_eq!(a.get("note").unwrap(), data(9_000, 8));
 }
+
+// A sync's two halves (Client::sync_take, sync_finish): what was taken in
+// is readable at once, on the disk only at the finish, and told to the
+// boxes only after that. A crash in between loses nothing this device made,
+// and takes in again what it had taken
+#[test]
+fn a_crash_between_taking_in_and_saving_loses_nothing_local() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("first", &data(1000, 1)).unwrap();
+    a.sync().unwrap();
+    let mut phone = reader(&dir, &root(&a), &bs, "phone");
+    phone.put("mine", &data(500, 2)).unwrap();
+    phone.sync().unwrap();
+    a.put("theirs", &data(800, 3)).unwrap();
+    a.sync().unwrap();
+    let catalog = dir.path().join("phone/catalog");
+    let on_disk = std::fs::read(&catalog).unwrap();
+    let me = format!("index/{:016x}", phone.cat.device);
+    let told: Vec<_> = bs.iter().map(|b| b.get(&me).ok()).collect();
+    let t = phone.sync_take().unwrap();
+    assert_eq!(phone.get("theirs").unwrap(), data(800, 3), "readable once taken in");
+    assert!(std::fs::read(&catalog).unwrap() == on_disk, "not on the disk yet");
+    assert!(bs.iter().map(|b| b.get(&me).ok()).collect::<Vec<_>>() == told, "nothing told yet");
+    // a crash: the take never finished
+    drop(t);
+    drop(phone);
+    let mut phone = Client::open(&dir.path().join("phone")).unwrap();
+    attach(&mut phone, &bs);
+    assert_eq!(phone.get("mine").unwrap(), data(500, 2), "this device's own file");
+    phone.sync().unwrap();
+    assert_eq!(phone.get("theirs").unwrap(), data(800, 3), "taken in again");
+
+    // a commit between the halves saves the whole catalog, flushed: what was
+    // taken in and the new file are both there after a crash
+    a.put("later", &data(700, 4)).unwrap();
+    a.sync().unwrap();
+    let t = phone.sync_take().unwrap();
+    let before = std::fs::read(&catalog).unwrap();
+    phone.put("gap", &data(300, 5)).unwrap();
+    assert!(std::fs::read(&catalog).unwrap() != before, "the commit saved the catalog whole");
+    drop(t);
+    drop(phone);
+    let phone = Client::open(&dir.path().join("phone")).unwrap();
+    assert_eq!(phone.get("gap").unwrap(), data(300, 5));
+    assert!(phone.cat.index.versions.iter().any(|v| v.path == b"later"), "what was taken in, saved with it");
+}
+
+// What another device may delete: a bundle condemned elsewhere is deleted
+// only once every device has published a catalog that saw the mark. A
+// device that took the mark in but crashed before saving never published
+// it, so nothing it may still reuse is deleted
+#[test]
+fn a_condemnation_taken_in_counts_only_once_saved_and_told() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(300_000, 2)).unwrap();
+    a.sync().unwrap();
+    let mut phone = reader(&dir, &root(&a), &bs, "phone");
+    a.purge("a", "a").unwrap();
+    let g = a.gc().unwrap();
+    assert_eq!((g.deleted, g.waiting_for_devices), (0, 1));
+    a.sync().unwrap();
+    // the phone takes the mark in, and crashes before saving
+    let t = phone.sync_take().unwrap();
+    drop(t);
+    drop(phone);
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 0, "the phone never said it saw the mark");
+    // started again, its sync saves, then tells: now it may go
+    let mut phone = Client::open(&dir.path().join("phone")).unwrap();
+    attach(&mut phone, &bs);
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    // and the halves apart do the same: told only at the finish
+    a.put("b", &data(300_000, 9)).unwrap();
+    a.sync().unwrap();
+    phone.sync().unwrap();
+    a.purge("b", "b").unwrap();
+    assert_eq!(a.gc().unwrap().waiting_for_devices, 1);
+    a.sync().unwrap();
+    let t = phone.sync_take().unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 0, "taken in, not yet told");
+    phone.sync_finish(t).unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1, "saved, then told");
+}
