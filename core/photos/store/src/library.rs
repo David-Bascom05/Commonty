@@ -440,6 +440,9 @@ impl Photos {
     /// What the recent cache holds on disk now, in bytes.
     pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 
+    /// Every file a read kept on the disk now (they are written behind it).
+    pub fn flush_kept(&self) { self.recent.flush() }
+
     /// A shared album's picture this device viewed lately, by its own name
     /// under "photos/sa/" (photos_albums in the app): kept within the cap.
     pub fn recent_get(&self, name: &str) -> Option<Vec<u8>> {
@@ -716,7 +719,7 @@ impl Photos {
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
         let bytes = match self.recent.get(name) {
             Some(have) => have,
-            None => { let got = b.get(name)?; self.recent.put(name, &got); got }
+            None => { let got = b.get(name)?; self.recent.keep(name, got.clone()); got }
         };
         let bytes = Arc::new(bytes);
         self.tiles.put(name, bytes.clone());
@@ -743,7 +746,7 @@ impl Photos {
                 let bytes = match self.recent.get(&name) {
                     Some(have) => have,
                     None => match b.get(&name) {
-                        Ok(got) => { if keep { self.recent.put(&name, &got); } got }
+                        Ok(got) => { if keep { self.recent.keep(&name, got.clone()); } got }
                         // a photo kept before halves were made: its whole one
                         Err(_) if size == Size::Half => { drop(_one); return self.image(b, Size::Screen, id, open); }
                         Err(e) => return Err(e),
@@ -792,7 +795,7 @@ impl Photos {
                         let at = kept::HEAD as u64 + mp4::playable_at(kept::head(&kept_head)?.0);
                         let first = b.get_range(&original(&item.content), at, head_len(item.bytes, u64::from(item.duration_ms)))?;
                         let h = [&at.to_be_bytes()[..], &first].concat();
-                        if !item.hidden { self.recent.put(&name, &h); }
+                        if !item.hidden { self.recent.keep(&name, h.clone()); }
                         h
                     }
                 };

@@ -42,6 +42,7 @@ fn photos_added_on_one_device_show_on_another_from_its_own_disk() {
     // what two looked at, it keeps (within its cap): read again from its
     // disk with storage gone, after a restart
     two.image(&b, Size::Grid, &id, false).unwrap();
+    two.flush_kept();
     let three = device(d2.path());
     assert!(three.image(&Mem::default(), Size::Grid, &id, false).is_ok(), "the grid comes from this device's disk");
 }
@@ -436,6 +437,7 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     let three = Photos::open_with(d2.path(), [3; 32], [9; 32], 10 << 20).unwrap();
     three.image(&b, Size::Screen, &a[1], false).unwrap();
     three.image(&b, Size::Grid2x, &a[2], false).unwrap();
+    three.flush_kept();
     assert!(three.recent_bytes() > 0 && three.recent_bytes() <= 10 << 20);
     let n = b.1.lock().unwrap().len();
     three.image(&b, Size::Screen, &a[1], false).unwrap();

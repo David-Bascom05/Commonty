@@ -185,6 +185,9 @@ impl Movies {
     /// What the recent cache holds on disk now, in bytes.
     pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 
+    /// Every file a read kept on the disk now (they are written behind it).
+    pub fn flush_kept(&self) { self.recent.flush() }
+
     fn save(&self) -> Result<(), String> {
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
     }
@@ -395,7 +398,7 @@ impl Movies {
         if !ok_name(name) { return Err("no such picture".into()); }
         let n = art_name(name);
         if let Some(hit) = self.art.get(&n) { return Ok(hit); }
-        let bytes = match self.recent.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.recent.put(&n, &got); got } };
+        let bytes = match self.recent.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.recent.keep(&n, got.clone()); got } };
         let a = Arc::new(bytes);
         self.art.put(&n, a.clone());
         Ok(a)
@@ -430,7 +433,7 @@ impl Movies {
             Some(h) => h,
             None => {
                 let h = b.get_range(&original(&v.content), kept::HEAD as u64 + from, OPENING.min(v.size.saturating_sub(from)))?;
-                self.recent.put(&name, &h);
+                self.recent.keep(&name, h.clone());
                 h
             }
         };
