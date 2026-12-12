@@ -67,6 +67,30 @@ pub trait Blobs: Sync {
     fn sources_done(&self) -> Result<(), String> { Ok(()) }
 }
 
+/// The sessions of a `Blobs`' `put_source`, by a count of those given up:
+/// a session given up part way leaves every file sent in it unstored, so
+/// the next `sources_done` after one fails, and with it every upload
+/// stored before it (`finish` marks each Failed), whichever session the
+/// later ones went in.
+#[derive(Debug, Default)]
+pub struct Aborts {
+    made: std::sync::atomic::AtomicU64,
+    seen: std::sync::atomic::AtomicU64,
+}
+
+impl Aborts {
+    /// A session given up, its files unstored.
+    pub fn aborted(&self) {
+        self.made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// No session given up since the last call.
+    pub fn clean(&self) -> bool {
+        let now = self.made.load(std::sync::atomic::Ordering::SeqCst);
+        self.seen.swap(now, std::sync::atomic::Ordering::SeqCst) == now
+    }
+}
+
 /// A source too large to hold whole, opened again for each read of it.
 pub trait ReadSeek: std::io::Read + std::io::Seek + Send {}
 impl<T: std::io::Read + std::io::Seek + Send> ReadSeek for T {}

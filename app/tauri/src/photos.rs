@@ -194,12 +194,15 @@ impl Blobs for Store<'_> {
 pub(crate) struct Sending<'a> {
     d: &'a Device,
     session: Mutex<Option<commonty_storage::client::Direct>>,
+    // sessions given up: what was sent in one is not stored, so nothing
+    // stored before it is committed (`sources_done`)
+    aborts: commonty_photos_store::library::Aborts,
     // a send to the boxes failed: the import goes on later by itself
     pub(crate) boxes_failed: std::sync::atomic::AtomicBool,
 }
 
 impl<'a> Sending<'a> {
-    pub(crate) fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), boxes_failed: Default::default() } }
+    pub(crate) fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
     // one bundle up through the upload steps, the client held only between them
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
@@ -212,6 +215,7 @@ impl<'a> Sending<'a> {
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.aborts.aborted();
             let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
         }
     }
@@ -262,7 +266,15 @@ impl Blobs for Sending<'_> {
     }
 
     fn sources_done(&self) -> Result<(), String> {
-        let Some(mut d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(()) };
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // a session given up since the last: what was stored before it is
+        // not on the boxes, and a later session is given up with it
+        if !self.aborts.clean() {
+            if let Some(d) = session { let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) }); }
+            self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Err("a send to the boxes stopped part way".into());
+        }
+        let Some(mut d) = session else { return Ok(()) };
         let last = self.d.with_client_mut(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {

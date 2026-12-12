@@ -479,3 +479,52 @@ fn a_big_video_is_kept_streamable_and_a_changing_one_is_refused() {
     assert!(matches!(p.add_big(&b, &changing, up("moving.mp4", Vec::new(), T), T).unwrap(), Added::Failed(_)));
     assert_eq!(b.list("photos/o/").unwrap().len(), before, "nothing half stored");
 }
+
+// An import's sends to the boxes go in sessions; one given up part way
+// (a send failed) leaves what was sent in it unstored. Nothing stored
+// before it is committed, even once a later session's files are
+#[test]
+fn an_upload_sent_in_a_session_given_up_is_never_committed() {
+    struct Sessions { mem: Mem, open: Mutex<Vec<(String, Vec<u8>)>>, fail: std::sync::atomic::AtomicBool, aborts: Aborts }
+    impl Blobs for Sessions {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.mem.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.mem.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+        fn age(&self) -> Option<i64> { Some(0) }
+        fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String> {
+            let mut all = Vec::new();
+            r.read_to_end(&mut all).map_err(|e| e.to_string())?;
+            if self.fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                self.open.lock().unwrap().clear();
+                self.aborts.aborted();
+                return Err("the send failed".into());
+            }
+            self.open.lock().unwrap().push((name.into(), all));
+            Ok(())
+        }
+        fn sources_done(&self) -> Result<(), String> {
+            let open = std::mem::take(&mut *self.open.lock().unwrap());
+            if !self.aborts.clean() { return Err("a send to the boxes stopped part way".into()); }
+            for (n, b) in open { self.mem.put(&n, &b)?; }
+            Ok(())
+        }
+    }
+    let b = Sessions { mem: Mem::default(), open: Mutex::default(), fail: Default::default(), aborts: Aborts::default() };
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let fp = p.fp_key();
+    let send = |p: &Photos, u: Upload| { let mut m = make(&fp, u); let placed = p.place(&b, &mut m)?; store(&b, m, placed) };
+    let a = send(&p, up("a.jpg", jpeg(1), T)).unwrap();
+    b.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(send(&p, up("b.jpg", jpeg(2), T)).is_err());
+    let c = send(&p, up("c.jpg", jpeg(3), T)).unwrap();
+    let added = p.finish(&b, vec![a, c], T).unwrap();
+    assert_eq!(added.len(), 2);
+    assert!(added.iter().all(|x| matches!(x, Added::Failed(_))), "{added:?}");
+    assert_eq!(p.summary(View::Timeline, false).iter().map(|m| m.count).sum::<u32>(), 0);
+    assert!(b.mem.list("photos/o/").unwrap().is_empty(), "no original stored");
+    // the import tried again: stored and committed
+    let again = vec![send(&p, up("a.jpg", jpeg(1), T)).unwrap(), send(&p, up("c.jpg", jpeg(3), T)).unwrap()];
+    assert_eq!(ids(&p.finish(&b, again, T).unwrap()).len(), 2);
+}
