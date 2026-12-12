@@ -129,7 +129,14 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     // the newer one read last: the one kept (by the use stamps' order alone)
     ask(&w, json!({ "do": "tree", "repo": "new-orchard" }));
     assert!(commonty_git::mirrors::held(&dirs) > 0);
-    assert!(commonty_git::mirrors::trim(&dirs, 0) > 0);
+    // a trim waits for no reader: while another test (as another window
+    // call) reads a copy it does nothing, and the next one goes on, as the
+    // app's trim after each Git call does
+    let t = std::time::Instant::now();
+    while commonty_git::mirrors::trim(&dirs, 0) == 0 {
+        assert!(t.elapsed() < std::time::Duration::from_secs(30), "no trim found the copies free");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(!local.bare("old-orchard").exists(), "the least recently used copy went");
     assert!(local.bare("new-orchard").join("HEAD").exists(), "the copy just used stays");
     assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
