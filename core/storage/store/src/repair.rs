@@ -482,7 +482,8 @@ pub struct Helpers<'a> {
 
 // A box reads each of its own pieces in full once every `every` seconds, each
 // at its own moment in that span, so a round reads only the pieces whose
-// moment fell since the last round began (`since`); the others have their
+// moment fell since the last round began (`since`; 0, every piece: a box's
+// first round after it starts); the others have their
 // header checked against the signed fingerprint and their length. ZFS
 // checksums cover silent rot in between. `every` 0 reads every piece in full
 // every round (ALWAYS).

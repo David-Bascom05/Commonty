@@ -607,8 +607,10 @@ blanket read/write refusal and fixed local deletion timer.
   moment in the week, so a round reads only the pieces whose turn fell since
   the last round began; the rest have their header checked against the
   signed fingerprint and their length, and are read in full when those look
-  wrong. ZFS checksums cover silent rot in between. A piece found bad is
-  thrown away and rebuilt.
+  wrong. The first round after the piece server starts reads every piece in
+  full, so what changed while the box was down is found at once. ZFS
+  checksums cover silent rot in between. A piece found bad is thrown away and
+  rebuilt.
 - A device lets its cached copy of a bundle go only once every piece's header
   and length check out on a box that holds it, never for a box's word that
   it has the name.
@@ -860,6 +862,10 @@ public data the service itself ships, today the map's planet file
   whole file.
 
 ## Later
+
+- The boxes list's freshness by trusted time: the Worker signs the list's
+  date, and a box stops taking a list older than a day by that date rather
+  than by when its own clock says it heard it (core/storage/NOTES.md).
 
 - How much a friend's box stores for others, against what it is given.
 - Moving data from the old system.

@@ -177,7 +177,10 @@ fn run(cli: Cli) -> Result<(), Error> {
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
             // the boxes the storage Worker signs for, filled by the refresh below
-            let listed = Arc::new(commonty_storage_net::listed::Listed::default());
+            let listed = Arc::new(match (cfg.worker_key()?, cfg.key_file.parent()) {
+                (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
+                _ => commonty_storage_net::listed::Listed::default(),
+            });
             for (d, store) in stores {
                 let Some(store) = store else {
                     servers.push((d, None));
@@ -335,13 +338,13 @@ fn run(cli: Cli) -> Result<(), Error> {
                 // one Worker request a round (an hour): asked signed, the list
                 // carries the boxes' relays
                 std::thread::spawn(move || loop {
-                    let heard = asker.boxes_signed(&wk).or_else(|e| {
+                    let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
-                        commonty_storage_net::arbiter::fleet_boxes(&base, &wk)
+                        commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
                     });
                     match heard {
-                        Ok(list) => {
-                            listed.replace(list.clone());
+                        Ok((text, list)) => {
+                            listed.heard(&text, list.clone());
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));

@@ -556,10 +556,11 @@ impl Repairer {
         let fleet = self.fleet();
         let t = now();
         // each piece read in full once a week, those whose turn fell since the
-        // last round began; the first round after a start, one round's worth
+        // last round began; the first round after a start reads every piece in
+        // full (what changed while the box was down is found at once)
         let full = {
             let mut last = self.last_round.lock().unwrap_or_else(|e| e.into_inner());
-            let since = last.unwrap_or_else(|| t.saturating_sub(self.cfg.repair_every.max(1)));
+            let since = last.unwrap_or(0);
             *last = Some(t);
             FullCheck { since, every: WEEK }
         };

@@ -2864,6 +2864,13 @@ fn boxes_with_no_peers_set_repair_each_other_through_the_signed_list() {
     let gone = w.boxes[2].key.verifying_key().to_bytes();
     let some_piece = w.boxes[0].store.list("pieces/").unwrap().into_iter().next().unwrap();
     assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_ok(), "a listed box reads a sibling's piece");
+    // a list not heard for a day grants no box anything, and repair reaches none
+    let all = listed.boxes();
+    listed.replace_at(all.clone(), now() - commonty_storage_net::listed::FRESH_FOR - 1);
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_err(), "an old list still grants a peer");
+    assert_eq!(reps[0].fleet().places.len(), 1, "an old list still names boxes to repair");
+    listed.replace(all);
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_ok());
     listed.replace(listed.boxes().into_iter().filter(|b| b.key != gone).collect());
     for r in &reps[..2] {
         assert!(!r.fleet().places.iter().any(|p| p.id == place_id(&gone)), "a box the list dropped is still a place");
