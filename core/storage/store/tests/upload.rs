@@ -304,3 +304,60 @@ fn stored_bundles_leave_the_cache_and_read_from_the_boxes() {
         }
     }
 }
+
+// A plan reads a file with no client held (the app's pictures while a sync
+// holds the client): from this device's cache while its bundle has no other
+// copy, then from the boxes once the cache let it go; it says Stored only
+// once every chunk is
+#[test]
+fn a_plan_reads_from_the_cache_then_the_boxes_with_no_client() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        let s: Arc<dyn PieceStore> = b.clone();
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), s);
+    }
+    c.upload_elsewhere = true;
+    let pack = data(9_000_000, 41);
+    c.put("photos/p/g2/202512-0", &pack).unwrap();
+    let plan = c.plan("photos/p/g2/202512-0").unwrap();
+    assert!(!plan.stored(), "only in this device's cache");
+    assert_eq!(plan.len(), pack.len() as u64);
+    let c = std::sync::Mutex::new(c);
+    // the client held throughout, as a sync holds it
+    let held = c.lock().unwrap();
+    assert_eq!(plan.range(0, u64::MAX).unwrap(), pack);
+    assert_eq!(plan.range(4_000_000, 10).unwrap(), &pack[4_000_000..4_000_010]);
+    assert_eq!(plan.range(8_999_995, 100).unwrap(), &pack[8_999_995..]);
+    drop(held);
+    let mut c = c.into_inner().unwrap();
+    c.sync().unwrap();
+    while let Some(job) = c.take_upload() {
+        send(&mut c, job);
+    }
+    let plan = c.plan("photos/p/g2/202512-0").unwrap();
+    assert!(plan.stored());
+    assert!(c.reclaim_cache() > 0);
+    assert_eq!(cached(dir.path()), 0);
+    assert_eq!(plan.range(0, u64::MAX).unwrap(), pack, "read from the boxes");
+    // a tampered cache copy is refused, never shown
+    c.put("photos/p/g/202512-0", b"a small pack").unwrap();
+    c.sync().unwrap();
+    let plan = c.plan("photos/p/g/202512-0").unwrap();
+    assert_eq!(plan.range(0, u64::MAX).unwrap(), b"a small pack");
+    for e in std::fs::read_dir(dir.path().join("dev/cache")).unwrap() {
+        let p = e.unwrap().path();
+        let mut b = std::fs::read(&p).unwrap();
+        let n = b.len();
+        b[n / 2] ^= 1;
+        std::fs::write(&p, b).unwrap();
+    }
+    assert!(plan.range(0, u64::MAX).is_err());
+    assert!(c.plan("nothing/here").is_err());
+    let all = c.plans(&["photos/p/"]);
+    assert_eq!(all.len(), 2);
+    assert!(all.get("photos/p/g2/202512-0").unwrap().stored() && !all.get("photos/p/g/202512-0").unwrap().stored());
+    assert_eq!(all.get("photos/p/g2/202512-0").unwrap().range(0, 16).unwrap(), &pack[..16]);
+}

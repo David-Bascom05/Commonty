@@ -171,12 +171,17 @@ impl Movies {
         if !ok_name(space) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let recent = Recent::new(dir, key, recent, &["movies/art/", "movies/h/"])?;
+        let recent = Recent::new(dir, key, recent, commonty_photos_store::cache::MOVIES)?;
         Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local })
     }
 
     /// The recent cache's cap changed: what is past it goes now.
     pub fn set_recent(&self, bytes: u64) { self.recent.set_cap(bytes); }
+    /// This version opened the library and answered: what an older one
+    /// kept here may now go, within the cap (photos' cache.rs, Recent).
+    pub fn settle(&self) { self.recent.settle(); }
+    /// Who says a picture's other copy is on the boxes.
+    pub fn set_safe(&self, safe: commonty_photos_store::cache::Safe) { self.recent.set_safe(safe); }
     /// What the recent cache holds on disk now, in bytes.
     pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 

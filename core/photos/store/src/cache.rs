@@ -45,6 +45,23 @@ impl Disk {
     pub fn remove(&self, name: &str) { let _ = std::fs::remove_file(self.path(name)); }
 }
 
+// The name a recent file was kept under, from its name on disk: the
+// owned prefixes are known, and what follows them has no '/' but a pack's
+// "<size>/<month>-<n>"
+fn name_of(file: &str) -> Option<String> {
+    for p in PHOTOS.iter().chain(MOVIES) {
+        let flat = file_name(p);
+        if let Some(rest) = file.strip_prefix(flat.as_str()) {
+            let rest = if *p == "photos/p/" { rest.replacen('_', "/", 1) } else { rest.to_string() };
+            return Some(format!("{p}{rest}"));
+        }
+    }
+    None
+}
+
+/// The names Movies' recent cache owns in its folder.
+pub const MOVIES: &[&str] = &["movies/art/", "movies/h/"];
+
 // what the recent cache holds: each file's size on disk and when it was
 // last used (a count), the files by that count, and their bytes in all
 #[derive(Default)]
@@ -55,13 +72,24 @@ struct Used {
     tick: u64,
 }
 
+/// Whether this device's copy of a file may go: its other copy is Stored
+/// on the boxes (the app asks storage's plans).
+pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Pictures viewed lately, sealed on this device's disk within `cap`
 /// bytes, least recently used out first; a cap of 0 keeps nothing. Which
 /// were used last outlives a restart in each file's modified time.
+///
+/// Nothing goes before `settle`: what an older version kept here stays
+/// until this one has opened, so going back to it finds what it left. And
+/// a file goes only if `safe` says its other copy is on the boxes; the rest
+/// stays past the cap until it is.
 pub struct Recent {
     disk: Disk,
     cap: AtomicU64,
     used: Mutex<Used>,
+    settled: std::sync::atomic::AtomicBool,
+    safe: Mutex<Safe>,
 }
 
 /// The names Photos' recent cache owns in its folder: packs, screen
@@ -92,10 +120,21 @@ impl Recent {
             used.order.insert(used.tick, name.clone());
             used.files.insert(name, (len, used.tick));
         }
-        let r = Recent { disk, cap: AtomicU64::new(cap), used: Mutex::new(used) };
-        r.trim();
-        Ok(r)
+        Ok(Recent { disk, cap: AtomicU64::new(cap), used: Mutex::new(used), settled: Default::default(), safe: Mutex::new(Arc::new(|_: &str| true)) })
     }
+
+    /// Who says a file's other copy is on the boxes (`Safe`).
+    pub fn set_safe(&self, safe: Safe) {
+        *self.safe.lock().unwrap_or_else(|e| e.into_inner()) = safe;
+    }
+
+    /// This version opened: from now on the cache keeps to its cap.
+    pub fn settle(&self) {
+        self.settled.store(true, Ordering::SeqCst);
+        self.trim();
+    }
+
+    pub fn settled(&self) -> bool { self.settled.load(Ordering::SeqCst) }
 
     pub fn cap(&self) -> u64 { self.cap.load(Ordering::Relaxed) }
 
@@ -109,10 +148,22 @@ impl Recent {
     pub fn bytes(&self) -> u64 { self.used.lock().unwrap_or_else(|e| e.into_inner()).bytes }
 
     fn trim(&self) {
+        if !self.settled() { return; }
         let cap = self.cap();
+        let safe = self.safe.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut u = self.used.lock().unwrap_or_else(|e| e.into_inner());
-        while u.bytes > cap {
-            let Some((_, file)) = u.order.pop_first() else { break };
+        if u.bytes <= cap { return; }
+        let mut gone = Vec::new();
+        let mut bytes = u.bytes;
+        for (tick, file) in &u.order {
+            if bytes <= cap { break; }
+            // only a file whose other copy is on the boxes
+            if !name_of(file).is_some_and(|n| safe(&n)) { continue; }
+            if let Some((len, _)) = u.files.get(file) { bytes -= len; }
+            gone.push((*tick, file.clone()));
+        }
+        for (tick, file) in gone {
+            u.order.remove(&tick);
             if let Some((len, _)) = u.files.remove(&file) { u.bytes -= len; }
             let _ = std::fs::remove_file(self.disk.dir.join(&file));
         }
@@ -246,6 +297,7 @@ mod tests {
         state.put("photos/state", &[1; 5000]).unwrap();
         let cap = (7 << 20) / 2;
         let r = Recent::new(dir.path(), [7; 32], cap, PHOTOS).unwrap();
+        r.settle();
         let pic = vec![9u8; 1 << 20];
         r.put("photos/s/a", &pic);
         r.put("photos/s/b", &pic);
@@ -257,6 +309,7 @@ mod tests {
         assert!(r.bytes() <= cap);
         drop(r);
         let r = Recent::new(dir.path(), [7; 32], cap, PHOTOS).unwrap();
+        r.settle();
         assert!(r.get("photos/s/a").is_some(), "kept across a restart");
         r.set_cap(0);
         assert_eq!(r.bytes(), 0);
@@ -264,6 +317,29 @@ mod tests {
         assert!(!r.has("photos/s/d"), "a cap of 0 keeps nothing");
         assert_eq!(state.get("photos/state").unwrap().len(), 5000, "the library's records stay");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    // An older version's full copy stays until this one has opened (going
+    // back to it finds what it left), and then only what is on the boxes
+    // goes: a file storage holds only here stays past the cap
+    #[test]
+    fn recent_keeps_an_older_versions_copy_until_settled_and_never_what_is_not_on_the_boxes() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Disk::new(dir.path(), [7; 32]).unwrap();
+        let pic = vec![9u8; 1 << 20];
+        for n in ["photos/p/g2/202512-0", "photos/p/g2/202512-1", "photos/s/aa", "photos/h/aa", "photos/vh/aa"] { old.put(n, &pic).unwrap(); }
+        let r = Recent::new(dir.path(), [7; 32], 1 << 20, PHOTOS).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 5, "nothing went at the open");
+        r.put("photos/s/bb", &pic);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 6, "nor while unsettled");
+        let on_boxes = ["photos/p/g2/202512-1", "photos/s/aa", "photos/vh/aa"];
+        r.set_safe(Arc::new(move |n: &str| on_boxes.contains(&n)));
+        r.settle();
+        for n in ["photos/p/g2/202512-0", "photos/h/aa", "photos/s/bb"] { assert!(old.get(n).is_some(), "{n} stayed: only here"); }
+        for n in on_boxes { assert!(old.get(n).is_none(), "{n} went: on the boxes"); }
+        assert_eq!(name_of("photos_p_g2_202512-0").as_deref(), Some("photos/p/g2/202512-0"));
+        assert_eq!(name_of("photos_sa_x").as_deref(), Some("photos/sa/x"));
+        assert_eq!(name_of("photos_state"), None);
     }
 
     #[test]
