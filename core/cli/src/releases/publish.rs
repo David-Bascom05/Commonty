@@ -152,12 +152,21 @@ fn previous(fleet: &Fleet, work: &Path) -> Result<Option<PathBuf>> {
     if release::indexed(source) {
         let index = work.join("previous-index.json");
         let url = release::index_url(source);
-        match fetch(&url, &index)? {
+        // the envelope, where the index has one: its two halves never disagree
+        let enveloped = work.join("previous-index.signed");
+        let have = fetch(&release::signed_index_url(source), &enveloped)? == 200;
+        if have {
+            let bytes = fs::read(&enveloped)?;
+            let (m, sig) = release::open_envelope(&bytes).context("an index envelope with no signature")?;
+            fs::write(&index, m)?;
+            fs::write(work.join("previous-index.json.sig"), sig)?;
+        }
+        match if have { 200 } else { fetch(&url, &index)? } {
             // none yet: the release marked latest, as boxes read it before the index
             404 => base = release::latest(source),
             200 => {
                 let signature = work.join("previous-index.json.sig");
-                if fetch(&format!("{url}.sig"), &signature)? != 200 {
+                if !have && fetch(&format!("{url}.sig"), &signature)? != 200 {
                     bail!("the index has no signature");
                 }
                 let newest = release::verify_index(&fs::read(&index)?, &signature, &signers)
@@ -551,15 +560,20 @@ fn sign_index(source: &str, signed: &Release, key: &Path, work: &Path) -> Result
     if !status.success() {
         bail!("signing the index failed");
     }
+    // the same two as one file, which no cache can split
+    let signature = fs::read(format!("{}.sig", file.display()))?;
+    fs::write(dir.join(release::OS_SIGNED), release::envelope(&fs::read(&file)?, &signature))?;
     Ok(file)
 }
 
 /// Into the release tagged `index`, made the first time and never "latest".
-/// The signature after the file: a box that reads between the two finds they
-/// do not match, and tries again later
+/// The envelope first, whole in one file; then the pair agents from before it
+/// read, the signature after the file: one of those that reads between the
+/// two finds they do not match, and asks again shortly
 fn upload_index(github: &Client, repo: &str, index: &Path) -> Result<()> {
     let signature = PathBuf::from(format!("{}.sig", index.display()));
-    github.replace(repo, release::INDEX_TAG, &[index.to_path_buf(), signature])
+    let enveloped = index.with_file_name(release::OS_SIGNED);
+    github.replace(repo, release::INDEX_TAG, &[enveloped, index.to_path_buf(), signature])
 }
 
 #[cfg(test)]

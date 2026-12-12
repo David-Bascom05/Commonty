@@ -42,6 +42,16 @@ missing. It uses `GH_TOKEN`, else `gh auth token`.
 `commonty-release-index`, so a release's signature is never an index's and the
 other way round. It goes up only after the release is whole.
 
+`os.signed` is the same index and its signature in one file: the bytes of
+`os.json`, then the signature's armour. Boxes read it first. Replacing a
+file in place lets GitHub's cache serve the new `os.json` beside the old
+`os.json.sig` for a short while, and a box that asked then was refused with
+"not signed by a release key" (0.35 and 0.37). One file cannot be split.
+`os.json` and `os.json.sig` are still published for agents from before the
+envelope, and read when a source has no envelope. An agent whose check of a
+signature fails asks again after 15 s, 45 s and 2 minutes before giving up
+until its next run.
+
 A box checks `os.json` against fleet.json's `releaseKeys`. It rebuilds the tag
 and the address from the counter and the source and takes nothing else from
 the file. It refuses an index older than the release it keeps. Then it reads

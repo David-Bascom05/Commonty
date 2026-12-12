@@ -63,6 +63,11 @@ struct Cli {
     /// Do not restart to prove a release that was switched to boots (tests)
     #[arg(long)]
     no_boot_proof: bool,
+    /// Seconds to wait before each new try after a signature that does not
+    /// check out (a cache serving a new file beside an old signature).
+    /// release::SIGNATURE_RETRIES when none is given
+    #[arg(long = "signature-retry")]
+    signature_retries: Vec<u64>,
     /// The tunnel's readiness address, where the box has a tunnel: it must be
     /// running, and connected if it was before the release
     #[arg(long)]
@@ -452,13 +457,21 @@ fn newest_files(cli: &Cli) -> (PathBuf, PathBuf) {
 fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Place)>> {
     let mut best: Option<(Release, release::Place)> = None;
     for source in &cli.sources {
-        let got = release::locate(source, kept, release::download, &cli.state, &cli.signers)
-            .and_then(|place| {
-                Ok((
-                    release::fetch_at(&place, release::download, &cli.state, &cli.signers)?,
-                    place,
-                ))
-            });
+        // a signature that does not check out right after a release is most
+        // often a cache still serving the old one beside the new file: asked
+        // again shortly, not left to the next run
+        let waits: Vec<std::time::Duration> = if cli.signature_retries.is_empty() {
+            release::SIGNATURE_RETRIES.to_vec()
+        } else {
+            cli.signature_retries.iter().map(|s| std::time::Duration::from_secs(*s)).collect()
+        };
+        let got = release::retrying(&waits, std::thread::sleep, || {
+            let place = release::locate(source, kept, release::download, &cli.state, &cli.signers)?;
+            Ok((
+                release::fetch_at(&place, release::download, &cli.state, &cli.signers)?,
+                place,
+            ))
+        });
         match got {
             Ok(r) if best.as_ref().is_none_or(|b| r.0.counter > b.0.counter) => {
                 let (file, signature) = newest_files(cli);
