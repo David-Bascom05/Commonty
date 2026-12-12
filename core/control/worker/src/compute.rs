@@ -109,7 +109,36 @@ pub struct Kept {
     /// in the box's Trash since
     #[serde(default)]
     pub trashed: u64,
+    /// its box could not make it: there is nothing on the box to start,
+    /// and deleting and purging it touch no box
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unmade: bool,
+    /// a purge waits for its box
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub purging: bool,
+    /// what its box said when the last order failed, until one succeeds
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub failed: String,
 }
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// What a box's agent says of an order it handed on (`compute-orders`'
+/// `done`): its count, and the box's refusal or failure if any
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Done {
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// outcomes in one ask, at most
+pub const MOST_DONE: usize = 16;
+/// a box's failure as kept, at most this many bytes
+pub const FAILED_MAX: usize = 200;
 
 /// One order waiting for its box: its count, and what it says
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -387,29 +416,109 @@ impl Computers {
                 box_key: on.key.clone(),
                 running: true,
                 trashed: 0,
+                unmade: false,
+                purging: false,
+                failed: String::new(),
             },
         );
         Ok(())
     }
 
+    /// The order waiting for this computer that its box has not answered
+    /// yet, if any: what the member's page shows as under way
+    pub fn pending(&self, id: &str, k: &Kept) -> Option<String> {
+        let orders = self.boxes.get(&k.box_id.to_string())?;
+        orders.waiting.iter().find_map(|w| {
+            let v: serde_json::Value = serde_json::from_str(&w.order).ok()?;
+            let of = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id")))?;
+            (of == id).then(|| v["do"].as_str().unwrap_or_default().to_string())
+        })
+    }
+
+    /// What box `box_id`'s agent says of the orders it handed on: each
+    /// answered one leaves the waiting, and a failure is kept on its
+    /// computer, so the record never says running when its box could not
+    /// start it. A purge its box did removes the computer. Returns whether
+    /// anything changed (only then is anything written).
+    pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String> {
+        if done.len() > MOST_DONE {
+            return Err(format!("at most {MOST_DONE} outcomes at once"));
+        }
+        let Some(orders) = self.boxes.get_mut(&box_id.to_string()) else { return Ok(false) };
+        let mut changed = false;
+        for d in done {
+            let Some(at) = orders.waiting.iter().position(|w| w.seq == d.seq) else { continue };
+            let w = orders.waiting.remove(at);
+            changed = true;
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
+            let what = v["do"].as_str().unwrap_or_default();
+            let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
+            let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
+            match &d.error {
+                None if what == "purge" => {
+                    self.kept.remove(id);
+                }
+                None => k.failed.clear(),
+                Some(e) => {
+                    let mut e: String = e.chars().filter(|c| !c.is_control()).collect();
+                    if e.len() > FAILED_MAX {
+                        let mut at = FAILED_MAX;
+                        while !e.is_char_boundary(at) {
+                            at -= 1;
+                        }
+                        e.truncate(at);
+                    }
+                    k.failed = if e.is_empty() { "its box gave no reason".into() } else { e };
+                    match what {
+                        "create" => {
+                            k.unmade = true;
+                            k.running = false;
+                        }
+                        "start" => k.running = false,
+                        "purge" => k.purging = false,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// The member starts, stops or deletes (to the box's Trash) one of
-    /// their computers. Returns it as kept now.
-    pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String> {
+    /// their computers, restores one from Trash (stopped) or purges it
+    /// (its disks, key and user freed on its box). Returns it as kept now,
+    /// or None when it is gone.
+    pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Option<Kept>, String> {
         let owner_hex = hex::encode(owner);
         let k = self.kept.get(id).filter(|k| k.owner == owner_hex).cloned().ok_or("no computer of yours by that id")?;
-        if k.trashed != 0 {
-            return Err("that computer is in Trash".into());
+        if k.purging {
+            return Err("that computer is being purged".into());
         }
-        let (order, running, trashed) = match what {
-            "start" => ("start", true, 0),
-            "stop" => ("stop", false, 0),
-            "delete" => ("delete", false, now.max(1)),
-            _ => return Err("start, stop or delete".into()),
+        let in_trash = k.trashed != 0;
+        let (running, trashed, purging) = match what {
+            "start" | "stop" | "delete" if in_trash => return Err("that computer is in Trash".into()),
+            "restore" | "purge" if !in_trash => return Err("that computer is not in Trash".into()),
+            "start" if k.unmade => return Err("its box could not make it: delete it and make another".into()),
+            "restore" if k.unmade => return Err("its box could not make it: purge it".into()),
+            "start" => (true, 0, false),
+            "stop" => (false, 0, false),
+            "delete" => (false, now.max(1), false),
+            "restore" => (false, 0, false),
+            "purge" => (false, k.trashed, true),
+            _ => return Err("start, stop, delete, restore or purge".into()),
         };
-        self.push(k.box_id, &k.box_key, serde_json::json!({ "do": order, "id": id }), now)?;
-        let k = Kept { running, trashed, ..k };
+        // a computer its box never made has nothing there to move or free
+        if k.unmade {
+            if what == "purge" {
+                self.kept.remove(id);
+                return Ok(None);
+            }
+        } else {
+            self.push(k.box_id, &k.box_key, serde_json::json!({ "do": what, "id": id }), now)?;
+        }
+        let k = Kept { running, trashed, purging, ..k };
         self.kept.insert(id.to_string(), k.clone());
-        Ok(k)
+        Ok(Some(k))
     }
 
     /// The orders waiting for box `box_id` past `after`, oldest first,
@@ -541,13 +650,109 @@ mod tests {
         assert!(c.answer(5, 0, &fleet, 1, 200, &signer).unwrap().is_empty());
         // someone else's computer is not theirs to stop
         assert!(c.change(&[2; 32], "0123456789abcdef", "stop", 300).is_err());
-        let k = c.change(&[1; 32], "0123456789abcdef", "delete", 300).unwrap();
+        let k = c.change(&[1; 32], "0123456789abcdef", "delete", 300).unwrap().unwrap();
         assert!(k.trashed > 0 && !k.running);
         assert!(c.change(&[1; 32], "0123456789abcdef", "start", 301).is_err(), "in Trash");
         // a day on, the orders are gone; the count stays
         c.forget(300 + WAIT + 1);
         assert!(c.answer(4, 0, &fleet, 1, 300 + WAIT + 1, &signer).unwrap().is_empty());
         assert!(c.boxes["4"].seq > got[1].sequence);
+    }
+
+    #[test]
+    fn the_box_says_what_came_of_each_order() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let fleet = hex::encode([6u8; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        c.create(&me, "Alice", &ask("0123456789abcdef", "dev"), &on, 100).unwrap();
+        c.create(&me, "Alice", &ask("1123456789abcdef", "two"), &on, 100).unwrap();
+        let got = c.answer(4, 0, &fleet, 1, 200, &signer).unwrap();
+        let (k, _) = (c.kept["0123456789abcdef"].clone(), ());
+        assert_eq!(c.pending("0123456789abcdef", &k).as_deref(), Some("create"));
+        // the first made and started; the second's start failed on the box
+        let done = |seq, error: Option<&str>| Done { seq, error: error.map(String::from) };
+        assert!(c.outcomes(4, &[done(got[0].sequence, None), done(got[1].sequence, None)]).unwrap());
+        assert_eq!(c.pending("0123456789abcdef", &k), None);
+        assert!(c.kept["0123456789abcdef"].running);
+        let rest = c.answer(4, got[1].sequence, &fleet, 1, 200, &signer).unwrap();
+        assert_eq!(rest.len(), 2);
+        let long = "x".repeat(500);
+        assert!(c.outcomes(4, &[done(rest[0].sequence, None), done(rest[1].sequence, Some(&long))]).unwrap());
+        let two = &c.kept["1123456789abcdef"];
+        assert!(!two.running && !two.unmade && two.failed.len() == FAILED_MAX, "never running when its box could not start it");
+        // said again, or of another box's order, it changes nothing
+        assert!(!c.outcomes(4, &[done(rest[1].sequence, Some("again"))]).unwrap());
+        assert!(!c.outcomes(5, &[done(rest[1].sequence, None)]).unwrap());
+        assert!(c.outcomes(4, &vec![done(1, None); MOST_DONE + 1]).is_err());
+        // a start that works clears the failure
+        c.change(&me, "1123456789abcdef", "start", 300).unwrap();
+        let s = c.answer(4, rest[1].sequence, &fleet, 1, 300, &signer).unwrap();
+        c.outcomes(4, &[done(s[0].sequence, None)]).unwrap();
+        assert!(c.kept["1123456789abcdef"].failed.is_empty() && c.kept["1123456789abcdef"].running);
+    }
+
+    #[test]
+    fn a_computer_its_box_could_not_make() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let fleet = hex::encode([6u8; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        c.create(&me, "Alice", &ask("0123456789abcdef", "dev"), &on, 100).unwrap();
+        let got = c.answer(4, 0, &fleet, 1, 200, &signer).unwrap();
+        c.outcomes(4, &[Done { seq: got[0].sequence, error: Some("this box has no nixos image".into()) }, Done { seq: got[1].sequence, error: Some("no computer 0123456789abcdef on this box".into()) }]).unwrap();
+        let k = &c.kept["0123456789abcdef"];
+        assert!(k.unmade && !k.running && k.failed.contains("no computer"));
+        assert!(c.change(&me, "0123456789abcdef", "start", 300).is_err(), "nothing to start");
+        // deleting and purging it ask nothing of the box
+        let seq = c.boxes["4"].seq;
+        c.change(&me, "0123456789abcdef", "delete", 300).unwrap();
+        assert!(c.change(&me, "0123456789abcdef", "restore", 301).is_err());
+        assert_eq!(c.change(&me, "0123456789abcdef", "purge", 301).unwrap(), None);
+        assert!(c.kept.is_empty());
+        assert_eq!(c.boxes["4"].seq, seq);
+    }
+
+    #[test]
+    fn purged_from_trash_once_its_box_freed_it() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let fleet = hex::encode([6u8; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let id = "0123456789abcdef";
+        c.create(&me, "Alice", &ask(id, "dev"), &on, 100).unwrap();
+        assert!(c.change(&me, id, "purge", 200).is_err(), "only from Trash");
+        c.change(&me, id, "delete", 200).unwrap();
+        c.change(&me, id, "restore", 201).unwrap();
+        assert!(c.kept[id].trashed == 0 && !c.kept[id].running, "back, stopped");
+        c.change(&me, id, "delete", 202).unwrap();
+        assert!(c.change(&[2; 32], id, "purge", 203).is_err(), "not theirs");
+        let k = c.change(&me, id, "purge", 203).unwrap().unwrap();
+        assert!(k.purging && k.trashed > 0);
+        assert!(c.change(&me, id, "restore", 204).is_err(), "being purged");
+        let all = c.answer(4, 0, &fleet, 1, 205, &signer).unwrap();
+        let mut last = 0;
+        let mut after = 0;
+        loop {
+            let got = c.answer(4, after, &fleet, 1, 205, &signer).unwrap();
+            let Some(o) = got.first() else { break };
+            last = o.sequence;
+            after = o.sequence;
+            let v: serde_json::Value = serde_json::from_str(&o.payload).unwrap();
+            let err = (v["do"] == "purge").then(|| "trash: busy".to_string());
+            c.outcomes(4, &[Done { seq: o.sequence, error: err }]).unwrap();
+        }
+        assert!(all.len() == 4 && last > 0);
+        // the purge failed: still kept, in Trash, and it may be asked again
+        assert!(!c.kept[id].purging && c.kept[id].failed.contains("busy"));
+        c.change(&me, id, "purge", 300).unwrap();
+        let p = c.answer(4, last, &fleet, 1, 300, &signer).unwrap();
+        assert_eq!(p.len(), 1);
+        c.outcomes(4, &[Done { seq: p[0].sequence, error: None }]).unwrap();
+        assert!(c.kept.is_empty(), "gone once its box freed it");
     }
 
     #[test]

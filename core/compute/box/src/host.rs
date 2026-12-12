@@ -239,6 +239,15 @@ impl Host {
         self.begin(order)
     }
 
+    /// An order the controller signed for this box that was taken here
+    /// already: its agent asks what came of it from the status instead
+    pub fn stale(&self, envelope: &Envelope) -> bool {
+        let pins = &self.config.pins;
+        self.state.epoch == pins.controller_epoch
+            && envelope.sequence <= self.state.sequence
+            && order::verify(pins, envelope, 0, now()).is_ok()
+    }
+
     /// Check an order against the record and reserve what it needs
     pub fn begin(&mut self, order: Order) -> Result<Job, String> {
         let id = order.id().to_string();

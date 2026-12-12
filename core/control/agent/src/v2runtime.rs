@@ -328,31 +328,57 @@ static COMPUTE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 // the last order handed on (taken or refused): the agent asks past it
 static COMPUTE_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
+    use commonty_control_worker::compute::{Done, MOST_DONE};
     use std::sync::atomic::Ordering;
     #[derive(serde::Deserialize)]
     struct Orders {
         orders: Vec<commonty_control_worker::wire::Envelope>,
     }
+    // what came of the orders handed on, told with the next ask: a failure
+    // at once, successes once every order that waited is handed on, so a
+    // computer made and started is one write at the controller. What an
+    // ask that failed could not tell waits for the next.
+    let mut done: Vec<Done> = std::mem::take(&mut *COMPUTE_UNTOLD.lock().unwrap_or_else(|p| p.into_inner()));
+    let mut more = false;
     // bounded: a box never asks without end
     for _ in 0..64 {
         let after = COMPUTE_AFTER.load(Ordering::SeqCst);
-        let got = super::enrollment::call(config, "compute-orders", serde_json::json!({ "after": after }).to_string(), key)
+        let tell = !more || done.iter().any(|d| d.error.is_some()) || done.len() >= MOST_DONE;
+        let told: Vec<Done> = if tell { done.drain(..done.len().min(MOST_DONE)).collect() } else { Vec::new() };
+        let ask = serde_json::json!({ "after": after, "done": told }).to_string();
+        let got = super::enrollment::call(config, "compute-orders", ask, key)
             .and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
-        let first = match got {
-            Ok(o) => o.orders.into_iter().next(),
+        let orders = match got {
+            Ok(o) => o.orders,
             Err(e) => {
                 eprintln!("computer orders: {e}");
+                done.splice(0..0, told);
+                // a box that cannot reach the controller keeps the newest
+                let keep = done.len().saturating_sub(MOST_DONE * 4);
+                done.drain(..keep);
+                *COMPUTE_UNTOLD.lock().unwrap_or_else(|p| p.into_inner()) = done;
                 return;
             }
         };
-        let Some(order) = first else { return };
-        match commonty_control_agent::compute::hand_on(Path::new(commonty_control_agent::compute::SOCKET), &order) {
-            Ok(a) => eprintln!("computer order {}: {a}", order.sequence),
-            Err(e) => eprintln!("computer order {}: {e}", order.sequence),
+        let Some(order) = orders.first() else {
+            if done.is_empty() {
+                return;
+            }
+            more = false;
+            continue;
+        };
+        more = orders.len() > 1;
+        let d = commonty_control_agent::compute::hand_on(Path::new(commonty_control_agent::compute::SOCKET), order);
+        match &d.error {
+            None => eprintln!("computer order {}: done", order.sequence),
+            Some(e) => eprintln!("computer order {}: {e}", order.sequence),
         }
+        done.push(d);
         COMPUTE_AFTER.store(order.sequence, Ordering::SeqCst);
     }
+    *COMPUTE_UNTOLD.lock().unwrap_or_else(|p| p.into_inner()) = done;
 }
+static COMPUTE_UNTOLD: std::sync::Mutex<Vec<commonty_control_worker::compute::Done>> = std::sync::Mutex::new(Vec::new());
 pub fn run(args: &[String]) -> Result<(), String> {
     let config: Config = serde_json::from_slice(&fs::read(&args[2]).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;

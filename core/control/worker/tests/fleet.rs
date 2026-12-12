@@ -1153,8 +1153,17 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     }
     let first: serde_json::Value = serde_json::from_str(&orders[0].payload).unwrap();
     assert_eq!(first["settings"]["networks"][0]["node"], "dev.david");
-    let none_left: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": orders[1].sequence }).to_string(), None, &w.fleet).unwrap()).unwrap();
+    // it made it, and its start failed: the record says so, never running
+    let done = json!({ "after": orders[1].sequence, "done": [{ "seq": orders[0].sequence }, { "seq": orders[1].sequence, "error": "this box has no room for it now" }] });
+    let none_left: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", done.to_string(), None, &w.fleet).unwrap()).unwrap();
     assert_eq!(none_left["orders"], json!([]));
+    let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
+    assert_eq!(list["computers"][0]["running"], false);
+    assert_eq!(list["computers"][0]["failed"], "this box has no room for it now");
+    assert_eq!(list["computers"][0]["pending"], json!(null));
+    // another box cannot speak for this one's orders
+    ask(&mut engine, &signer, &key(62), "compute-orders", json!({ "after": 0, "done": [{ "seq": orders[0].sequence, "error": "no" }] }).to_string(), None, &w.fleet).unwrap();
+    assert!(!engine.compute.kept["0123456789abcdef"].unmade);
     assert!(ask(&mut engine, &signer, &key(77), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).is_err(), "no box");
     // ravi cannot stop david's; david deletes it, and it leaves his network
     let stop = json!({ "id": "0123456789abcdef", "do": "stop" }).to_string();
@@ -1164,6 +1173,25 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     assert!(engine.net.things[&format!("{david}/dev")].gone_until > 0);
     let list: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), Some((&st, count)), &w.fleet).unwrap()).unwrap();
     assert_eq!(list["computers"][0]["running"], false);
+    assert_eq!(list["computers"][0]["pending"], "delete");
+    // back from Trash it is on his network again; purged, its box frees it
+    // and it is gone once the box says so
+    let again = |e: &mut Engine, what: &str| ask(e, &signer, &key(2), "computer-change", json!({ "id": "0123456789abcdef", "do": what }).to_string(), Some((&st, count)), &w.fleet);
+    again(&mut engine, "restore").unwrap();
+    assert_eq!(engine.net.things[&format!("{david}/dev")].gone_until, 0);
+    again(&mut engine, "delete").unwrap();
+    let purging: serde_json::Value = serde_json::from_str(&again(&mut engine, "purge").unwrap()).unwrap();
+    assert_eq!(purging["purging"], true);
+    let mut after = orders[1].sequence;
+    loop {
+        let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after }).to_string(), None, &w.fleet).unwrap()).unwrap();
+        let got: Vec<Envelope> = serde_json::from_value(got["orders"].clone()).unwrap();
+        let Some(last) = got.last() else { break };
+        let done: Vec<serde_json::Value> = got.iter().map(|o| json!({ "seq": o.sequence })).collect();
+        after = last.sequence;
+        ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": after, "done": done }).to_string(), None, &w.fleet).unwrap();
+    }
+    assert!(!engine.compute.kept.contains_key("0123456789abcdef"), "purged");
     // a member winding down (banned: export only) may stop theirs and see
     // them, never start one or make one
     let ravis = json!({ "id": "1123456789abcdef", "name": "rv", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30,
@@ -1181,4 +1209,5 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     assert!(ask(&mut engine, &signer, &key(4), "computer-create", more, Some((&st, count)), &w.fleet).is_err());
     assert!(ask(&mut engine, &signer, &key(4), "computers", "null".into(), Some((&st, count)), &w.fleet).is_ok());
     change(&mut engine, "delete").unwrap();
+    change(&mut engine, "purge").unwrap();
 }

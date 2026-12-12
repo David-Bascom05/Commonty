@@ -23,23 +23,72 @@ pub fn images(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// One signed order to the compute service; its answer
-pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> Result<String, String> {
+fn ask(socket: &Path, line: &str) -> Result<serde_json::Value, String> {
     let mut s = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     s.set_read_timeout(Some(WORK)).map_err(|e| e.to_string())?;
-    writeln!(s, "{}", serde_json::to_string(order).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).map_err(|e| e.to_string())?;
-    let v: serde_json::Value = serde_json::from_str(&line).map_err(|e| format!("the answer: {e}"))?;
-    match v.get("ok") {
-        Some(ok) => Ok(ok.to_string()),
-        None => Err(v["error"].as_str().unwrap_or("no answer").to_string()),
-    }
+    writeln!(s, "{line}").map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    BufReader::new(s).read_line(&mut answer).map_err(|e| e.to_string())?;
+    serde_json::from_str(&answer).map_err(|e| format!("the answer: {e}"))
+}
+
+/// One signed order to the compute service; what came of it, for the
+/// controller (`compute::Done`). An order the service took already (the
+/// agent asked again after a restart) is judged from what the box holds.
+pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done {
+    let seq = order.sequence;
+    let line = match serde_json::to_string(order) {
+        Ok(l) => l,
+        Err(e) => return commonty_control_worker::compute::Done { seq, error: Some(e.to_string()) },
+    };
+    let error = match ask(socket, &line) {
+        Ok(v) if v.get("ok").is_some() => None,
+        Ok(v) if v["stale"] == true => ask(socket, r#"{"ask":"status"}"#).ok().and_then(|s| judged(&order.payload, &s["ok"])),
+        Ok(v) => Some(v["error"].as_str().unwrap_or("no answer").to_string()),
+        // the service did not answer: nothing done is known, so it is told
+        Err(e) => Some(e),
+    };
+    commonty_control_worker::compute::Done { seq, error }
+}
+
+/// Whether what the box holds (its status) is what an order taken earlier
+/// meant: None when it is, else what is not
+pub fn judged(order: &str, status: &serde_json::Value) -> Option<String> {
+    let o: serde_json::Value = serde_json::from_str(order).ok()?;
+    let id = o.get("id").or_else(|| o.get("settings").and_then(|s| s.get("id")))?.as_str()?;
+    let held = status["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id));
+    let ok = match (o["do"].as_str()?, held) {
+        ("purge", h) => h.is_none(),
+        (_, None) => false,
+        ("create" | "stop" | "save-now" | "resize" | "rebuild", Some(_)) => true,
+        ("start", Some(c)) => c["running"] == true,
+        ("delete", Some(c)) => !c["trashed"].is_null(),
+        ("restore", Some(c)) => c["trashed"].is_null(),
+        _ => true,
+    };
+    (!ok).then(|| "the box does not hold it as ordered".to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_order_taken_before_is_judged_from_the_box() {
+        let status = serde_json::json!({"computers": [
+            {"id": "0123456789abcdef", "running": true, "trashed": null},
+            {"id": "1123456789abcdef", "running": false, "trashed": 5},
+        ]});
+        let j = |o: serde_json::Value| judged(&o.to_string(), &status);
+        assert_eq!(j(serde_json::json!({"do": "create", "settings": {"id": "0123456789abcdef"}})), None);
+        assert_eq!(j(serde_json::json!({"do": "start", "id": "0123456789abcdef"})), None);
+        assert!(j(serde_json::json!({"do": "start", "id": "1123456789abcdef"})).is_some(), "not running");
+        assert_eq!(j(serde_json::json!({"do": "delete", "id": "1123456789abcdef"})), None);
+        assert!(j(serde_json::json!({"do": "restore", "id": "1123456789abcdef"})).is_some());
+        assert_eq!(j(serde_json::json!({"do": "purge", "id": "2123456789abcdef"})), None);
+        assert!(j(serde_json::json!({"do": "purge", "id": "1123456789abcdef"})).is_some(), "still there");
+        assert!(j(serde_json::json!({"do": "create", "settings": {"id": "2123456789abcdef"}})).is_some(), "never made");
+    }
 
     #[test]
     fn the_images_ready() {

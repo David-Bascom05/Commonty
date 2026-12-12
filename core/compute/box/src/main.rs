@@ -62,7 +62,15 @@ fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
         Ok(lock(host).status())
     } else {
         match serde_json::from_value::<commonty_control_worker::wire::Envelope>(v) {
-            Ok(e) => work(host, |h| h.take(&e)),
+            Ok(e) => {
+                // taken here already (the agent asked again after a restart):
+                // said apart, so it is not told as a failure
+                let stale = lock(host).stale(&e);
+                if stale {
+                    return serde_json::json!({"error": "an order already taken", "stale": true});
+                }
+                work(host, |h| h.take(&e))
+            }
             Err(e) => Err(format!("not an envelope: {e}")),
         }
     };

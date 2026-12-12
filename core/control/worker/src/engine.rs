@@ -326,10 +326,19 @@ impl Engine {
                         let node = engine.state.nodes.values()
                             .find(|n| n.key == req.subject && n.lifecycle == crate::scheduler::Lifecycle::Active)
                             .ok_or_else(|| refuse(403, "not-placed", "only boxes the controller places work on ask this"))?;
+                        // with what came of the orders it handed on since
+                        // its last ask: written only when that is news
                         #[derive(Deserialize)]
                         #[serde(deny_unknown_fields)]
-                        struct After { after: u64 }
+                        struct After {
+                            after: u64,
+                            #[serde(default)]
+                            done: Vec<crate::compute::Done>,
+                        }
                         let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
+                        let id = node.id;
+                        engine.compute.outcomes(id, &a.done).map_err(|e| refuse(400, "bad-request", &e))?;
+                        let node = &engine.state.nodes[&id];
                         let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
                         serde_json::to_string(&serde_json::json!({ "orders": orders })).map_err(|e| e.to_string())?
                     }
@@ -367,6 +376,8 @@ impl Engine {
                             "id": id, "name": k.name, "os": k.os, "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
                             "running": k.running, "trashed": k.trashed,
                             "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
+                            "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
+                            "pending": e.compute.pending(id, k),
                         });
                         match req.operation.as_str() {
                             "computer-create" => {
@@ -395,11 +406,21 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
-                                let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
-                                if k.trashed != 0 {
-                                    engine.net.remove(&owner, &k.name, now);
+                                match engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))? {
+                                    // one its box never made, gone at once
+                                    None => serde_json::to_string(&serde_json::json!({ "id": c.id, "purged": true })).map_err(|e| e.to_string())?,
+                                    Some(k) => {
+                                        // in Trash it is off the network; back, on it again
+                                        match c.what.as_str() {
+                                            "delete" => engine.net.remove(&owner, &k.name, now),
+                                            "restore" => {
+                                                engine.net.place(&owner, &k.name, "computer", &k.box_key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
+                                            }
+                                            _ => {}
+                                        }
+                                        serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
+                                    }
                                 }
-                                serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
                             }
                             _ => {
                                 let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();
