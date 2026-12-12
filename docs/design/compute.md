@@ -726,6 +726,35 @@ Remote computers, 2026-12-10 (branch `compute-boot`, PR #136):
   restart elsewhere, and a NIC put back when the box's network service
   restarts (QEMU keeps its end; the router's end goes with the service).
 
+Remote computers on real boxes, 2026-12-12 (PRs #136, #236, #237):
+
+- Shipped: the controller's placement and orders (deployed from c545f592),
+  the compute service on boxes that qualify, and the box-built image (OS
+  0.36, the attach fix in 0.37). home3 built its NixOS image itself in 2
+  minutes (1.1 GiB peak, under its 3 GiB cap).
+- Verified on home3 (0.37): the controller placed two computers of the
+  testphone account (probe-a, probe-b), the agent handed on the signed
+  orders, and the box made and booted both. From probe-a,
+  `ssh tester@probe-b.testphone.internal` resolved on the network's
+  `.internal` DNS to its fd5b:... address and logged in over the private
+  network NIC. Both are in Trash now (purge is not offered to members yet).
+- 0.36 refused every start: the storage service could not give the attach
+  socket to `commonty-compute`, a group it was not in, and left nothing
+  listening (#237). No VM test runs the real storage service beside compute;
+  the `ci-windows-lean-capability` eval test now checks the group. A test
+  with both is owed.
+- Verifying needs a member's device. The testphone account's recovery key
+  (the account root, which speaks for it) signs controller requests from a
+  scratch tool outside the repo. The guest agent ran the SSH inside probe-a,
+  driven from the box as root. A laptop joins only once the app's network
+  side holds a device of the account; the installed app has no computer
+  pages or network forwards yet.
+- The guest agent runs commands with an empty PATH; its answers queue
+  across connections, so a caller syncs (`guest-sync` with a fresh id)
+  before reading.
+- Only home2 and home3 qualify (12 GiB or more); home2 hosts computers once
+  it runs 0.36 or later.
+
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
 
