@@ -147,6 +147,94 @@ impl Device {
     }
 }
 
+/// SSH's wire strings: a u32 length, then the bytes
+fn ssh_string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let n = u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as usize;
+    let s = b.get(4..4 + n)?;
+    *b = &b[4 + n..];
+    Some(s)
+}
+
+/// The bytes of a public-key login to sign (RFC 4252, 7): what an ssh
+/// client asks its agent to sign. Only such a login, by `key`, for an
+/// Ed25519 key, is ever signed: nothing else the key could vouch for
+pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
+    let bad = || "not a public-key login for this device's key".to_string();
+    let mut b = data;
+    let session = ssh_string(&mut b).ok_or_else(bad)?;
+    if session.is_empty() || b.first() != Some(&50) {
+        return Err(bad());
+    }
+    b = &b[1..];
+    let _user = ssh_string(&mut b).ok_or_else(bad)?;
+    let service = ssh_string(&mut b).ok_or_else(bad)?;
+    let method = ssh_string(&mut b).ok_or_else(bad)?;
+    if service != b"ssh-connection" || method != b"publickey" || b.first() != Some(&1) {
+        return Err(bad());
+    }
+    b = &b[1..];
+    let alg = ssh_string(&mut b).ok_or_else(bad)?;
+    let blob = ssh_string(&mut b).ok_or_else(bad)?;
+    let mut want = Vec::new();
+    for part in [b"ssh-ed25519".as_slice(), key.as_slice()] {
+        want.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        want.extend_from_slice(part);
+    }
+    if alg != b"ssh-ed25519" || blob != want.as_slice() || !b.is_empty() {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+impl Device {
+    /// Developer settings' Computers (docs/design/agent.md): the list, how
+    /// to reach one's SSH, this device's key, and a login signed with it
+    pub fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String> {
+        use commonty_agent::proto::Request;
+        use commonty_agent::server::Reply;
+        match req {
+            Request::ComputersList => {
+                let v = self.computers(&json!({ "do": "list" }))?;
+                Ok(Reply::Json(v["computers"].clone()))
+            }
+            Request::ComputersKey => {
+                let raw = self.ssh_key()?.verifying_key().to_bytes();
+                Ok(Reply::Json(json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })))
+            }
+            Request::ComputersReach { name } => {
+                let list = self.computers(&json!({ "do": "list" }))?;
+                let c = list["computers"].as_array().and_then(|l| l.iter().find(|c| c["name"] == name.as_str()).cloned())
+                    .ok_or_else(|| format!("{name}: no computer of yours by that name"))?;
+                if matches!(c["state"].as_str(), Some("trash" | "purging")) {
+                    return Err(format!("{name} is in Trash"));
+                }
+                let address = c["address"].as_str().unwrap_or_default().to_string();
+                let user = c["user"].clone();
+                // on the member's network through the system: by name
+                let router = self.net.router().map(|r| r.0);
+                let st = self.privnet.status(router.as_ref());
+                let system = st["networks"].as_array().into_iter().flatten()
+                    .any(|n| n["kind"] == "member" && n["joined"].get("system").is_some());
+                if system {
+                    return Ok(Reply::Json(json!({ "host": address, "user": user })));
+                }
+                let f = self.privnet.forward(&address, 22)?;
+                Ok(Reply::Json(json!({ "host": address, "user": user, "local": f.local })))
+            }
+            Request::ComputersSign { data } => {
+                let bytes = (0..data.len()).step_by(2)
+                    .map(|i| u8::from_str_radix(&data[i..i + 2], 16).map_err(|_| "not hex".to_string()))
+                    .collect::<Result<Vec<u8>, _>>()?;
+                let key = self.ssh_key()?;
+                login_ok(&bytes, &key.verifying_key().to_bytes())?;
+                use ed25519_dalek::Signer;
+                Ok(Reply::Json(json!({ "signature": hex::encode(key.sign(&bytes).to_bytes()) })))
+            }
+            _ => Err("not a computers request".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +246,47 @@ mod tests {
         let line = openssh_public(&k);
         assert!(line.starts_with("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI"));
         assert_eq!(line.len(), "ssh-ed25519 ".len() + 68);
+    }
+
+    fn userauth(key: &[u8; 32], service: &[u8], method: &[u8], alg: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut put = |b: &[u8]| {
+            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            out.extend_from_slice(b);
+        };
+        put(&[9; 32]);
+        let mut rest = vec![50];
+        let mut blob = Vec::new();
+        for part in [b"ssh-ed25519".as_slice(), key.as_slice()] {
+            blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            blob.extend_from_slice(part);
+        }
+        for part in [b"dana".as_slice(), service, method] {
+            rest.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            rest.extend_from_slice(part);
+        }
+        rest.push(1);
+        for part in [alg, blob.as_slice()] {
+            rest.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            rest.extend_from_slice(part);
+        }
+        out.extend_from_slice(&rest);
+        out
+    }
+
+    #[test]
+    fn only_a_login_by_this_key_is_signed() {
+        let k = [3u8; 32];
+        assert!(login_ok(&userauth(&k, b"ssh-connection", b"publickey", b"ssh-ed25519"), &k).is_ok());
+        assert!(login_ok(&userauth(&[4; 32], b"ssh-connection", b"publickey", b"ssh-ed25519"), &k).is_err(), "another key");
+        assert!(login_ok(&userauth(&k, b"ssh-userauth", b"publickey", b"ssh-ed25519"), &k).is_err());
+        assert!(login_ok(&userauth(&k, b"ssh-connection", b"hostbased", b"ssh-ed25519"), &k).is_err());
+        assert!(login_ok(&userauth(&k, b"ssh-connection", b"publickey", b"rsa-sha2-512"), &k).is_err());
+        let mut more = userauth(&k, b"ssh-connection", b"publickey", b"ssh-ed25519");
+        more.push(0);
+        assert!(login_ok(&more, &k).is_err(), "nothing after it");
+        assert!(login_ok(b"a git commit to sign", &k).is_err());
+        assert!(login_ok(&[], &k).is_err());
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod peer;
 pub mod proto;
 pub mod server;
+pub mod sshagent;
 
 /// The mark, as bytes kept whole in each command's file: optimised builds
 /// split or fold a string constant, never a used static array

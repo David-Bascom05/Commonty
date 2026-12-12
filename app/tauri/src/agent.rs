@@ -151,6 +151,7 @@ impl Backend for AppBackend {
             Service::Files => files(&device, req, input),
             Service::Mail => mail(&device, req),
             Service::Photos => Err("Photos is answered within its grant".into()),
+            Service::Computers => device.computers_agent(req),
         }
     }
 
