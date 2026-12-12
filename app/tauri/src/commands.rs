@@ -373,9 +373,12 @@ pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value
     if !(1.0..=2000.0).contains(&px) {
         return Err("no such size".into());
     }
+    let began = std::time::Instant::now();
     let l = commonty_photos_render::layer(text, n("x")?, n("y")?, px)?;
+    // the device's own drawing time, apart from the trip to the window and back
+    let render_us = began.elapsed().as_micros() as u64;
     Ok(serde_json::json!({ "left": l.left, "top": l.top, "width": l.width, "height": l.height,
-        "cover": base64::engine::general_purpose::STANDARD.encode(&l.cover) }))
+        "cover": base64::engine::general_purpose::STANDARD.encode(&l.cover), "renderUs": render_us }))
 }
 
 /// Photos (docs/design/photos.md): the library, its views and changes;
