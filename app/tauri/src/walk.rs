@@ -89,6 +89,9 @@ struct World {
     // the same for every call that would reach a service (all but the
     // device's own: status, unlock, lock, activity, settings)
     net_slow_ms: u64,
+    // a status read whose answer comes this much later, read as the call
+    // began: a settings write can land between the two
+    status_slow_ms: u64,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -103,6 +106,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     offline: false,
     git_slow_ms: 0,
     net_slow_ms: 0,
+    status_slow_ms: 0,
     space: None,
 });
 
@@ -290,23 +294,28 @@ pub fn handle(invoke: tauri::ipc::Invoke) -> bool {
         _ => Value::Null,
     };
     let command = invoke.message.command().to_string();
-    let git = command == "git";
     let resolver = invoke.resolver;
-    let slow = { let w = world(); w.net_slow_ms > 0 || w.git_slow_ms > 0 } || (command == "movies" && crate::walk_movies::slow());
-    let reply = move || match answer(&command, &args) {
+    let status_slow = world().status_slow_ms;
+    if command == "status" && status_slow > 0 {
+        let read = answer(&command, &args);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(status_slow));
+            match read {
+                Ok(v) => resolver.resolve(v),
+                Err(e) => resolver.reject(e),
+            }
+        });
+        return true;
+    }
+    // every command answers off the window's thread, as the app's do: one
+    // long call holds up no other, nor the page's drawing, and answers may
+    // come in another order than asked. On the window's thread, Git's fresh
+    // look mirroring a repository held every read of a cold one behind it
+    // (GitRepoColdNew, 163 ms), and a status read could never be overtaken
+    std::thread::spawn(move || match answer(&command, &args) {
         Ok(v) => resolver.resolve(v),
         Err(e) => resolver.reject(e),
-    };
-    // a slow world, a waiting Movies, and Git always, answer off the window's thread, as the
-    // app's commands do: one long call holds up no other, nor the page's
-    // drawing. On the window's thread, Git's fresh look mirroring a
-    // repository on a fast network held every read of a cold repository
-    // behind it (GitRepoColdNew, 163 ms)
-    if slow || git {
-        std::thread::spawn(reply);
-    } else {
-        reply();
-    }
+    });
     true
 }
 
@@ -842,6 +851,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
         }
+        if let Some(ms) = value["statusSlow"].as_u64() {
+            w.status_slow_ms = ms;
+        }
         // stock git pushes through the walk's own agent, as through the app's
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
@@ -1207,6 +1219,11 @@ fn desktop() -> Vec<Step> {
         s("AppsSpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,Games'"),
         s("AppsSpaceOn", "__w.menu('Settings'); setTimeout(() => document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button').click(), 400)", "=document.querySelector('.apps-tab .sect:nth-child(3) c-row[data-app=git] c-toggle button')?.ariaChecked === 'true' && document.querySelector('#toast').textContent === 'Git is on in acme'"),
         s("AppsSpaceDone", "__w.click('c-header .home')", ".home-page .apps"),
+        // a status read that began before a settings write and answers after
+        // it (Home's order, the space): the write stands, the stale answer is
+        // read again. Home's order and the space are put back after
+        s("StatusRace", "(async () => { window.__race = null; const app = await import('./app.js'); const apps = await import('./apps.js'); const space = await import('./space.js'); const was = app.status.settings.homeOrder?.keys ?? []; await __w.world({ statusSlow: 500 }); const read = app.refresh(); await new Promise((r) => setTimeout(r, 100)); await apps.setHomeOrder(['git', 'mail']); const read2 = app.refresh(); await new Promise((r) => setTimeout(r, 100)); await space.pickSpace('b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1'); await Promise.all([read, read2]); const got = { order: app.status.settings.homeOrder?.keys?.join(), space: app.status.settings.space }; await __w.world({ statusSlow: 0 }); await apps.setHomeOrder(was); await space.pickSpace(null); await app.refresh(); window.__race = got; })().catch((e) => window.__errors.push('walk: ' + e))", "=(window.__note = `after the writes: ${JSON.stringify(window.__race)}`) && window.__race && window.__race.order === 'git,mail' && window.__race.space === 'b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1'"),
+        s("StatusRaceDone", "__w.click('c-header .home')", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Git,Games'"),
         // Home arranged by hand (docs/design/app.md, Apps): Git dragged in
         // front of Mail, the others moving aside while it passes, drawn
         // within 50 ms, kept for the account; then back with the keyboard

@@ -3,7 +3,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, take, status, go, refresh, toast, fail, phone, when, here } from "../../app.js";
+import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import "../../kit/sidenav.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
@@ -351,7 +351,7 @@ function hardware() {
 }
 
 async function setting(name, value) {
-  try { await invoke("set_setting", { name, value }); }
+  try { await settingsWrite(() => invoke("set_setting", { name, value })); }
   catch (e) { fail(e); }
   await refresh();
 }

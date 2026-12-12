@@ -139,9 +139,36 @@ function settle() {
   }
 }
 
+// Settings writes (Apps, Home's order, the space, an organisation's apps):
+// one at a time, in the order made, since the app answers its commands on
+// threads of their own and two sent together may land the other way round
+// (a drag's last order under an earlier one). A status read that overlaps a
+// write may carry the settings from before it, so its answer is read again
+// once no write is under way
+let writeGen = 0;
+const writing = new Set();
+let lastWrite = Promise.resolve();
+export function settingsWrite(call) {
+  writeGen++;
+  const p = lastWrite.then(call);
+  lastWrite = p.catch(() => {});
+  writing.add(p);
+  return p.finally(() => { writing.delete(p); writeGen++; });
+}
+
+async function readStatus() {
+  for (;;) {
+    while (writing.size) await Promise.allSettled([...writing]);
+    const gen = writeGen;
+    const s = await invoke("status");
+    if (gen === writeGen) return s;
+  }
+}
+
 export async function refresh() {
+  const read = await readStatus();
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
-  status = await invoke("status");
+  status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
   if (status.unlocked) loadSpaces();
   settle();
@@ -347,7 +374,7 @@ window.addEventListener("keydown", (e) => {
 // the app locks by itself when idle or the computer locks: notice it
 setInterval(async () => {
   const was = status?.unlocked;
-  const now = await invoke("status");
+  const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
