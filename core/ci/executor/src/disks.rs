@@ -325,6 +325,7 @@ mod tests {
         // at its promise
         let b = id('b');
         fs::create_dir_all(promises(dir.path())).unwrap();
+        fs::set_permissions(promises(dir.path()), fs::Permissions::from_mode(0o711)).unwrap();
         let target = outside.path().join("file");
         fs::write(&target, "kept").unwrap();
         std::os::unix::fs::symlink(&target, promises(dir.path()).join(&b)).unwrap();

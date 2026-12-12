@@ -41,11 +41,19 @@ impl Drop for Machine {
     }
 }
 
+/// Over its cap: the overlay is larger than its share, or the dataset it is
+/// on (its quota the job's scratch) is all but full
+fn over_cap(disk: &Path, cap: u64) -> std::io::Result<bool> {
+    let room = disk.parent().map_or(Ok(u64::MAX), fs2::available_space)?;
+    Ok(crate::disks::written(disk)? > cap || room < 64 << 20)
+}
+
 /// A job's disk is a thin overlay on the shared image, on a dataset whose
 /// quota is the job's scratch (disks.rs): that is the hard cap. This watch
 /// stops the VM once the overlay's real size passes the disk's share of it,
 /// or its size cannot be read, so the attempt ends saying why.
 struct Watch {
+    disk: PathBuf,
     over: Arc<AtomicBool>,
     unreadable: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -53,6 +61,7 @@ struct Watch {
 }
 impl Watch {
     fn start(disk: PathBuf, cap: u64, machine: &Machine) -> Self {
+        let watched = disk.clone();
         let over = Arc::new(AtomicBool::new(false));
         let unreadable = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
@@ -61,8 +70,8 @@ impl Watch {
             let (over, unreadable, done) = (Arc::clone(&over), Arc::clone(&unreadable), Arc::clone(&done));
             std::thread::spawn(move || {
                 while !done.load(Ordering::SeqCst) {
-                    let stop = match crate::disks::written(&disk) {
-                        Ok(n) => n > cap,
+                    let stop = match over_cap(&disk, cap) {
+                        Ok(over) => over,
                         Err(_) => {
                             unreadable.store(true, Ordering::SeqCst);
                             true
@@ -79,10 +88,22 @@ impl Watch {
                 }
             })
         };
-        Self { over, unreadable, done, thread: Some(thread) }
+        Self { disk: watched, over, unreadable, done, thread: Some(thread) }
     }
-    /// The job's error, or why it was stopped instead
+    /// The job's error, or why it was stopped instead. ZFS counts a file's
+    /// blocks only once its transaction group is written (5 s at most), so a
+    /// job that met its quota between two looks is looked at again, briefly.
     fn reason<T>(&self, result: Result<T, String>, cap: u64) -> Result<T, String> {
+        if result.is_err() && !self.over.load(Ordering::SeqCst) {
+            let until = Instant::now() + Duration::from_secs(7);
+            while Instant::now() < until {
+                if over_cap(&self.disk, cap).unwrap_or(true) {
+                    self.over.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
         if self.unreadable.load(Ordering::SeqCst) {
             return Err("stopped: the job's disk could not be measured".into());
         }
@@ -453,21 +474,23 @@ fn run_windows(
         std::thread::sleep(Duration::from_millis(200));
     }
     drop(machine);
-    watch.reason(Ok(()), write_cap)?;
-    let mut file = File::open(&output_disk).map_err(|e| e.to_string())?;
-    file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
-    // a guest that failed says why (the executor's own message, bounded)
-    let mut head = [0u8; 12];
-    file.read_exact(&mut head).map_err(|e| e.to_string())?;
-    if &head[..8] == b"CMTCIERR" {
-        let length = (u32::from_le_bytes(head[8..].try_into().unwrap()) as usize).min(512);
-        let mut message = vec![0u8; length];
-        file.read_exact(&mut message).map_err(|e| e.to_string())?;
-        let text: String = String::from_utf8_lossy(&message).chars().filter(|c| !c.is_control()).collect();
-        return Err(format!("the Windows guest failed: {text}"));
-    }
-    file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
-    guest::receive(file.take(output_capacity), &config.spool.join("outputs").join(id), output_capacity)
+    let result = (|| {
+        let mut file = File::open(&output_disk).map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
+        // a guest that failed says why (the executor's own message, bounded)
+        let mut head = [0u8; 12];
+        file.read_exact(&mut head).map_err(|e| e.to_string())?;
+        if &head[..8] == b"CMTCIERR" {
+            let length = (u32::from_le_bytes(head[8..].try_into().unwrap()) as usize).min(512);
+            let mut message = vec![0u8; length];
+            file.read_exact(&mut message).map_err(|e| e.to_string())?;
+            let text: String = String::from_utf8_lossy(&message).chars().filter(|c| !c.is_control()).collect();
+            return Err(format!("the Windows guest failed: {text}"));
+        }
+        file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
+        guest::receive(file.take(output_capacity), &config.spool.join("outputs").join(id), output_capacity)
+    })();
+    watch.reason(result, write_cap)
 }
 
 #[cfg(test)]

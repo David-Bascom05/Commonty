@@ -174,6 +174,7 @@ let
         echo "the pinned images speak guest protocol $pinned, this host $host: none built"
         exit 0
       fi
+      # shellcheck disable=SC2043 # a box may build one image
       for entry in ${wanted}; do
         IFS=: read -r name attribute disk <<< "$entry"
         # keep a quarter of the store's disk free once the image is in
