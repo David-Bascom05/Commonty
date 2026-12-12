@@ -313,6 +313,16 @@ pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec
     Some(data.to_vec())
 }
 
+// A piece's header checked against the signed fingerprint, and its length:
+// what a round checks of a box's own piece whose full read is not due, and
+// what a device asks of every piece before it lets its cached copy go
+pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
+    let end = piece::header_size_for(st.piece_len) as u64 + st.piece_len;
+    let name = piece_name(&st.bundle, st.k, st.m, piece);
+    header_ok(store, st, piece)
+        && store.get_range(&name, end - 1, 2).is_ok_and(|b| b.len() == 1)
+}
+
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
@@ -466,6 +476,44 @@ pub struct Helpers<'a> {
     pub arbiter: &'a dyn Arbiter,
     pub throttle: &'a Throttle,
     pub now: u64,
+    // which of the box's own pieces this round reads in full
+    pub full: FullCheck,
+}
+
+// A box reads each of its own pieces in full once every `every` seconds, each
+// at its own moment in that span, so a round reads only the pieces whose
+// moment fell since the last round began (`since`; 0, every piece: a box's
+// first round after it starts); the others have their
+// header checked against the signed fingerprint and their length. ZFS
+// checksums cover silent rot in between. `every` 0 reads every piece in full
+// every round (ALWAYS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FullCheck {
+    pub since: u64,
+    pub every: u64,
+}
+
+pub const WEEK: u64 = 7 * 24 * 60 * 60;
+
+impl FullCheck {
+    pub const ALWAYS: FullCheck = FullCheck { since: 0, every: 0 };
+
+    // the window (since, now] of a cycle `every` long, for the rounds of a box
+    // that last began one at `since`
+    pub fn due(&self, bundle: &Hash, piece: u32, now: u64) -> bool {
+        if self.every == 0 || now.saturating_sub(self.since) >= self.every {
+            return true;
+        }
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&bundle[..8]);
+        let at = u64::from_le_bytes(b).wrapping_add((piece as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) % self.every;
+        let (a, z) = (self.since % self.every, now % self.every);
+        if a <= z {
+            a < at && at <= z
+        } else {
+            at > a || at <= z
+        }
+    }
 }
 
 // Repair's bytes-per-second budget: a token bucket from the core, a minute of
@@ -623,17 +671,27 @@ pub fn run_box(
         let name = stripe_name(&st.bundle, st.k, st.m);
         report.stripes += 1;
         let mut changed = false;
-        // my own copies are checked in full; a bad one is thrown away, a good
-        // one the record forgot is put back in it
+        // my own copies: read in full when their turn comes, else their header
+        // and length, and in full when those look wrong; one bad in full is
+        // thrown away (and rebuilt), a good one the record forgot is put back
+        let mut own_good: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
             if !mine.exists(&pname).unwrap_or(false) {
                 continue;
             }
-            if good_piece(mine.as_ref(), &st, i).is_none() {
+            let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
+                good_piece(mine.as_ref(), &st, i).is_some()
+            } else {
+                true
+            };
+            if !good {
                 report.bad_pieces += 1;
                 let _ = mine.delete(&pname);
-            } else if !st
+                continue;
+            }
+            own_good.insert(i);
+            if !st
                 .holders
                 .iter()
                 .any(|h| h.piece == i as u64 && h.place == my_place)
@@ -664,7 +722,7 @@ pub fn run_box(
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
                     let present = if h.place == my_place {
-                        good_piece(s.as_ref(), &st, h.piece as u32).is_some()
+                        own_good.contains(&(h.piece as u32))
                     } else {
                         header_ok(s.as_ref(), &st, h.piece as u32)
                     };

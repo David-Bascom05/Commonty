@@ -6,12 +6,14 @@ use commonty_storage::repair::{
 };
 use commonty_storage::spot;
 use commonty_storage::stripe::{keep_name, parse_stripe_name, piece_name, Keep, Stripe};
-use commonty_storage_net::config::{owner_signer, place_for, place_id};
+use commonty_storage_net::arbiter::FleetBox;
+use commonty_storage_net::config::{owner_signer, place_for, place_id, BoxConfig};
+use commonty_storage_net::listed::Listed;
 use commonty_storage_net::noise;
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::direct;
+use commonty_storage_net::service::{direct, Repairer};
 use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
 use ed25519_dalek::SigningKey;
 use std::net::SocketAddr;
@@ -71,6 +73,17 @@ impl World {
 
     // and taking chains only at the roots `gate` gives
     fn gated(n: usize, others: &[[u8; 32]], gate: Option<Arc<commonty_storage_net::removed::RootGate>>) -> World {
+        World::built(n, others, gate, None)
+    }
+
+    // n boxes whose settings name no peers: each knows the others only from
+    // the Worker's signed list, as `listed` holds it
+    fn listed(n: usize) -> (World, Arc<Listed>) {
+        let listed = Arc::new(Listed::default());
+        (World::built(n, &[], None, Some(listed.clone())), listed)
+    }
+
+    fn built(n: usize, others: &[[u8; 32]], gate: Option<Arc<commonty_storage_net::removed::RootGate>>, listed: Option<Arc<Listed>>) -> World {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -93,7 +106,10 @@ impl World {
         };
         for (i, k) in box_keys.into_iter().enumerate() {
             let disk = Arc::new(DirStore::create(&w.dir.path().join(format!("box{i}"))).unwrap());
-            let peers: Vec<[u8; 32]> = pubs.iter().copied().filter(|p| *p != pubs[i]).collect();
+            let peers: Vec<[u8; 32]> = match &listed {
+                Some(_) => vec![],
+                None => pubs.iter().copied().filter(|p| *p != pubs[i]).collect(),
+            };
             let removed = Arc::new(Removed::load(disk.root(), 0).unwrap());
             let server = Arc::new(
                 PieceServer::new(
@@ -107,6 +123,10 @@ impl World {
                 .with_arbiter(w.arbiter.key())
                 .with_removed(removed.clone()),
             );
+            let server = match &listed {
+                Some(l) => Arc::new(Arc::try_unwrap(server).ok().unwrap().with_listed(l.clone())),
+                None => server,
+            };
             let server = match &gate {
                 Some(g) => Arc::new(Arc::try_unwrap(server).ok().unwrap().with_roots(g.clone())),
                 None => server,
@@ -125,9 +145,43 @@ impl World {
             });
             w.start(i);
         }
+        if let Some(l) = &listed {
+            l.replace(w.boxes.iter().enumerate().map(|(i, b)| w.listed_box(i, b)).collect());
+        }
         // a box takes nothing signed in the second it started
         std::thread::sleep(std::time::Duration::from_millis(1100));
         w
+    }
+
+    // box i as the Worker's signed list carries it
+    fn listed_box(&self, i: usize, b: &Served) -> FleetBox {
+        FleetBox {
+            name: format!("box{i}"),
+            key: b.key.verifying_key().to_bytes(),
+            at: 0,
+            tpm_sig: None,
+            addrs: vec![format!("http://{}", b.addr)],
+            relay: None,
+        }
+    }
+
+    // box i's own repair as its daemon makes it: settings with no peers,
+    // the others from `listed`, the World's arbiter
+    fn repairer(&self, i: usize, listed: &Arc<Listed>) -> Repairer {
+        let b = &self.boxes[i];
+        let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "data": b.disk.root(),
+            "key_file": self.dir.path().join(format!("box{i}.key")),
+            "owners": [commonty_storage_net::wire::hex(&self.keys.owner())],
+            "region": b.region,
+            "home": b.home,
+            "name": format!("box{i}"),
+        }))
+        .unwrap();
+        let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone());
+        r.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
+        r
     }
 
     fn start(&mut self, i: usize) {
@@ -240,6 +294,7 @@ impl World {
                     arbiter: &self.arbiter,
                     throttle: &throttle,
                     now: now(),
+                    full: commonty_storage::repair::FullCheck::ALWAYS,
                 };
                 let signers = commonty_storage_net::service::signers_in(
                     self.boxes[i].store.as_ref(),
@@ -1176,6 +1231,7 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
                 arbiter: &w.arbiter,
                 throttle: &throttle,
                 now: t,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
             };
             let r = run_box(
                 &w.fleet(i),
@@ -2761,4 +2817,148 @@ fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(30));
     });
+}
+
+// Boxes are data: a box's settings name no peers, and its repair and its
+// piece server know the others from the Worker's signed list alone. Every
+// box sees all of a stripe's pieces (none stuck), a lost piece is rebuilt,
+// and a box the list drops is out of the fleet and refused as a peer
+#[test]
+fn boxes_with_no_peers_set_repair_each_other_through_the_signed_list() {
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 7)).unwrap();
+    c.put("movie.mkv", &data(9_000_000, 8)).unwrap();
+    let r = c.flush().unwrap();
+    assert!(r.uploaded >= 1, "{r:?}");
+    c.sync().unwrap();
+    let stripes = all_pieces_somewhere(&w);
+    assert!(stripes >= 1);
+    let reps: Vec<Repairer> = (0..3).map(|i| w.repairer(i, &listed)).collect();
+    for (i, r) in reps.iter().enumerate() {
+        let rep = r.round();
+        assert!(rep.stripes >= 1, "box{i}: {rep:?}");
+        assert_eq!((rep.stuck, rep.waiting, rep.missing_pieces), (0, 0, 0), "box{i} sees every piece: {rep:?}");
+    }
+
+    // a piece lost on one box: another rebuilds it from the two left
+    let lost = (0..3).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let names = w.boxes[lost].store.list("pieces/").unwrap();
+    for n in &names {
+        w.boxes[lost].store.delete(n).unwrap();
+    }
+    let mut rebuilt = 0;
+    for _ in 0..3 {
+        for r in &reps {
+            rebuilt += r.round().rebuilt;
+        }
+    }
+    assert!(rebuilt >= names.len(), "rebuilt {rebuilt} of {}", names.len());
+    assert_eq!(all_pieces_somewhere(&w), stripes);
+    for (i, r) in reps.iter().enumerate() {
+        let rep = r.round();
+        assert_eq!((rep.stuck, rep.missing_pieces), (0, 0), "box{i} after the rebuild: {rep:?}");
+    }
+
+    // box2 leaves the signed list: out of every other box's fleet, and refused
+    let gone = w.boxes[2].key.verifying_key().to_bytes();
+    let some_piece = w.boxes[0].store.list("pieces/").unwrap().into_iter().next().unwrap();
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_ok(), "a listed box reads a sibling's piece");
+    // a list not heard for a day grants no box anything, and repair reaches none
+    let all = listed.boxes();
+    listed.replace_at(all.clone(), now() - commonty_storage_net::listed::FRESH_FOR - 1);
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_err(), "an old list still grants a peer");
+    assert_eq!(reps[0].fleet().places.len(), 1, "an old list still names boxes to repair");
+    listed.replace(all);
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_ok());
+    listed.replace(listed.boxes().into_iter().filter(|b| b.key != gone).collect());
+    for r in &reps[..2] {
+        assert!(!r.fleet().places.iter().any(|p| p.id == place_id(&gone)), "a box the list dropped is still a place");
+    }
+    assert!(w.space(0, Arc::new(w.boxes[2].key.clone())).get(&some_piece).is_err(), "a box the list dropped is still a peer");
+}
+
+// A box reads each of its own pieces in full once a week, in turn: a piece
+// whose body went bad is found when its turn comes; one whose header or
+// length went wrong is found at once; a bad one found is thrown away and
+// rebuilt
+#[test]
+fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
+    use commonty_storage::repair::{FullCheck, WEEK};
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("movie.mkv", &data(9_000_000, 9)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let round = |i: usize, full: FullCheck, t: u64| {
+        let throttle = Throttle::new(0);
+        let helpers = Helpers { arbiter: &w.arbiter, throttle: &throttle, now: t, full };
+        let signers = commonty_storage_net::service::signers_in(w.boxes[i].store.as_ref(), &w.keys.owner());
+        run_box(&w.fleet(i), i, &signers, &|_| 0, &helpers)
+    };
+    let i = (0..3).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let name = w.boxes[i].store.list("pieces/").unwrap().into_iter().next().unwrap();
+    let whole = w.boxes[i].store.get(&name).unwrap();
+    let t = now();
+    // the last byte of the body flipped: no round reads it until its turn
+    let mut rotten = whole.clone();
+    *rotten.last_mut().unwrap() ^= 1;
+    w.boxes[i].store.put(&name, &rotten).unwrap();
+    let none_due = FullCheck { since: t, every: WEEK };
+    assert_eq!(round(i, none_due, t).bad_pieces, 0);
+    assert!(w.boxes[i].store.exists(&name).unwrap());
+    // over a week of rounds its turn comes once, and it is thrown away
+    let mut found = 0;
+    let mut at = t;
+    while at < t + WEEK && found == 0 {
+        found += round(i, FullCheck { since: at, every: WEEK }, at + 300).bad_pieces;
+        at += 300;
+    }
+    assert_eq!(found, 1, "a week of rounds never read it in full");
+    assert!(!w.boxes[i].store.exists(&name).unwrap(), "a bad piece stays");
+    w.repair(&[0, 1, 2], false);
+    assert_eq!(w.boxes.iter().filter(|b| b.store.get(&name).ok().as_ref() == Some(&whole)).count(), 1, "not rebuilt");
+    let holder = (0..3).find(|&j| w.boxes[j].store.exists(&name).unwrap()).unwrap();
+    // cut short by a byte, or its header changed: found in the next round
+    // (the box then holds nothing of the stripe and drops its record: both
+    // put back for the next case)
+    let records: Vec<(String, Vec<u8>)> = w.boxes[holder].store.list("stripes/").unwrap().into_iter().map(|n| { let b = w.boxes[holder].store.get(&n).unwrap(); (n, b) }).collect();
+    assert!(!records.is_empty());
+    for bad in [whole[..whole.len() - 1].to_vec(), { let mut b = whole.clone(); b[8] ^= 1; b }] {
+        w.boxes[holder].store.put(&name, &bad).unwrap();
+        assert_eq!(round(holder, none_due, t).bad_pieces, 1);
+        assert!(!w.boxes[holder].store.exists(&name).unwrap());
+        w.boxes[holder].store.put(&name, &whole).unwrap();
+        for (n, b) in &records {
+            w.boxes[holder].store.put(n, b).unwrap();
+        }
+    }
+}
+
+// Each piece's turn comes exactly once a cycle, however the rounds fall
+#[test]
+fn every_piece_has_one_turn_a_week() {
+    use commonty_storage::repair::{FullCheck, WEEK};
+    let bundles: Vec<[u8; 32]> = (0..200).map(|i| data(32, 1000 + i).try_into().unwrap()).collect();
+    let start = 1_700_000_123;
+    for step in [300, 317, 4_000] {
+        let mut seen = std::collections::HashMap::new();
+        let mut at = start;
+        while at < start + WEEK {
+            let next = (at + step).min(start + WEEK);
+            let full = FullCheck { since: at, every: WEEK };
+            for b in &bundles {
+                for p in 0..3 {
+                    if full.due(b, p, next) {
+                        *seen.entry((*b, p)).or_insert(0) += 1;
+                    }
+                }
+            }
+            at = next;
+        }
+        assert_eq!(seen.len(), bundles.len() * 3, "a piece had no turn (step {step})");
+        assert!(seen.values().all(|&n| n == 1), "a piece had two turns (step {step})");
+    }
+    assert!(FullCheck::ALWAYS.due(&bundles[0], 0, start));
+    assert!(FullCheck { since: start, every: WEEK }.due(&bundles[0], 0, start + WEEK), "a week since: all due");
 }

@@ -105,7 +105,14 @@ fn run(cli: Cli) -> Result<(), Error> {
         }
         Command::Repair => {
             let (store, key) = open(&cfg)?;
-            let r = Repairer::new(&cfg, &key, store)?;
+            let mut r = Repairer::new(&cfg, &key, store)?;
+            // the other boxes as the Worker signs them, as the server's rounds see them
+            if let (Some(base), Some(wk)) = (cfg.worker.as_deref(), cfg.worker_key()?) {
+                match commonty_storage_net::arbiter::Worker::new(base, Arc::new(key.clone())).boxes_signed(&wk) {
+                    Ok(list) => r = r.with_listed(Arc::new(commonty_storage_net::listed::Listed::new(list))),
+                    Err(e) => eprintln!("repair: the signed boxes list, not heard: {e}"),
+                }
+            }
             let report = r.round();
             let _ = status::save_round(&cfg, commonty_storage_net::wire::now(), &report);
             println!("{}", describe(&report));
@@ -169,6 +176,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             let link = cfg.transport.then(|| commonty_storage_net::link::Link::new(rt.handle().clone()));
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
+            // the boxes the storage Worker signs for, filled by the refresh below
+            let listed = Arc::new(match (cfg.worker_key()?, cfg.key_file.parent()) {
+                (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
+                _ => commonty_storage_net::listed::Listed::default(),
+            });
             for (d, store) in stores {
                 let Some(store) = store else {
                     servers.push((d, None));
@@ -185,10 +197,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(st) => Arc::new(Watched { inner: store.clone(), state: st.clone() }),
                     None => store.clone(),
                 };
-                let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d);
+                let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone());
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
                     .with_removed(repairer.removed.clone())
+                    .with_listed(listed.clone())
                     .on_disk(d);
                 let s = match dcfg.shared_gate(key.verifying_key().to_bytes())? {
                     Some(gate) => s.with_shared(Arc::new(gate)),
@@ -318,19 +331,20 @@ fn run(cli: Cli) -> Result<(), Error> {
                 });
             }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
-                let (boxes, named, relay_gate) = (boxes.clone(), named.clone(), relay_gate.clone());
+                let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
                 let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
                 // one Worker request a round (an hour): asked signed, the list
                 // carries the boxes' relays
                 std::thread::spawn(move || loop {
-                    let heard = asker.boxes_signed(&wk).or_else(|e| {
+                    let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
-                        commonty_storage_net::arbiter::fleet_boxes(&base, &wk)
+                        commonty_storage_net::arbiter::fleet_boxes_text(&base, &wk)
                     });
                     match heard {
-                        Ok(list) => {
+                        Ok((text, list)) => {
+                            listed.heard(&text, list.clone());
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));

@@ -600,6 +600,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                     arbiter: forger.as_ref(),
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
+                    full: commonty_storage::repair::FullCheck::ALWAYS,
                 },
             );
         })
@@ -757,6 +758,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
             },
         );
         b_store.put(&rec_name, &b_record).unwrap();
@@ -769,6 +771,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 arbiter: arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
             },
         );
         assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
@@ -1132,6 +1135,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
                 arbiter: c.arbiter.as_ref(),
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
             },
         )
     };

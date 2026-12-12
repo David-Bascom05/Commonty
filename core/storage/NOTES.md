@@ -343,6 +343,10 @@
   Worker is the lease arbiter in the fleet).
 - Packing git repositories' objects together (storage.md, Later): bundles
   have no kind, and a repository saved at once already fills its own bundles.
+- The Worker's boxes list carries no signed date of its own, only each
+  box's binding time: a box counts the list for a day after it last heard
+  and checked it, by its own clock (net/src/listed.rs). A list-level signed
+  timestamp waits on trusted time (the foundations work), which it depends on.
 - The storage Worker is not deployed; the box report reads
   `commonty-storage-box status --json` (OS side).
 

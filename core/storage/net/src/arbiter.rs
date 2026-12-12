@@ -145,7 +145,14 @@ impl Worker {
     // then with the addresses each box answers on, which the Worker gives
     // no one else
     pub fn boxes_signed(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
-        parse_boxes(&self.call("boxes", json!({}))?.to_string(), worker_key)
+        self.boxes_signed_text(worker_key).map(|(_, b)| b)
+    }
+
+    // the same, with the answer as it came, to keep (listed.rs)
+    pub fn boxes_signed_text(&self, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String> {
+        let text = self.call("boxes", json!({}))?.to_string();
+        let boxes = parse_boxes(&text, worker_key)?;
+        Ok((text, boxes))
     }
 
     // The same, asked by a guest's device with its pass (relay_gate::GuestPass):
@@ -444,6 +451,11 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
 // (`worker_key`, fleet.json's storageWorkerKey): anyone may ask, nothing
 // signs the asking, and a Worker away costs ten seconds at most
 pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
+    fleet_boxes_text(base, worker_key).map(|(_, b)| b)
+}
+
+// the same, with the answer as it came
+pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(10)))
@@ -459,7 +471,8 @@ pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
     if status != 200 {
         return Err(format!("boxes: HTTP {status}: {text}"));
     }
-    parse_boxes(&text, worker_key)
+    let boxes = parse_boxes(&text, worker_key)?;
+    Ok((text, boxes))
 }
 
 // The Worker's answer to `mine-list`. A list that does not read is an

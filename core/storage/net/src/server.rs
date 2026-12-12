@@ -66,6 +66,8 @@ pub struct PieceServer {
     // the hash of each owner's chain this box stored after checking it
     checked: Mutex<HashMap<Key, [u8; 32]>>,
     roles: HashMap<Key, Role>,
+    // the boxes the storage Worker signed: peers too, while it lists them
+    listed: Option<Arc<crate::listed::Listed>>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
@@ -186,6 +188,7 @@ impl PieceServer {
             signers: Mutex::new(HashMap::new()),
             checked: Mutex::new(HashMap::new()),
             roles,
+            listed: None,
             nonces: Mutex::new(HashMap::new()),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
@@ -234,6 +237,19 @@ impl PieceServer {
     pub fn with_binding(mut self, name: &str, at: u64, tpm_sig: &str) -> PieceServer {
         self.binding = Some((name.to_string(), at, tpm_sig.to_string()));
         self
+    }
+
+    pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> PieceServer {
+        self.listed = Some(listed);
+        self
+    }
+
+    // a box its settings name, or one the Worker's signed list holds now
+    fn peer_role(&self, key: &Key) -> Option<Role> {
+        match self.roles.get(key) {
+            Some(r) => Some(*r),
+            None => self.listed.as_ref().is_some_and(|l| l.has(key) && *key != self.me).then_some(Role::Peer),
+        }
     }
 
     pub fn with_arbiter(mut self, key: Key) -> PieceServer {
@@ -304,7 +320,7 @@ impl PieceServer {
     // by its settings, or a device of an owner it serves by that owner's
     // account; None for anyone else (the Worker never connects)
     pub fn knows(&self, key: &Key) -> Option<commonty_transport::Kind> {
-        if self.roles.get(key) == Some(&Role::Peer) {
+        if self.peer_role(key) == Some(Role::Peer) {
             return Some(commonty_transport::Kind::Box);
         }
         self.signs_for_any(key).then_some(commonty_transport::Kind::Device)
@@ -434,7 +450,7 @@ impl PieceServer {
         if owns {
             return Role::Owner;
         }
-        self.roles.get(from).copied().unwrap_or(Role::Stranger)
+        self.peer_role(from).unwrap_or(Role::Stranger)
     }
 
     fn answer(&self, req: &Request) -> Answer {

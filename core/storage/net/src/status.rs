@@ -21,6 +21,8 @@ pub const HEALTH_STALE_AFTER: u64 = 7 * 86_400;
 // a last round older than this many repair periods is reported stale
 pub const ROUNDS_STALE: u64 = 3;
 // a box with no peers keeps the only copy of everything it stores
+pub const LIST_STALE: &str = "the storage Worker's list of boxes not heard for a day: no other box is reached for repair";
+
 pub const ONE_COPY: &str =
     "ONE COPY ONLY: this is the only box storing, no redundancy; losing this box or its disk loses the files";
 
@@ -129,7 +131,17 @@ pub fn status(
     }
     // no other box to place pieces on or rebuild from: said every time, not
     // only once files fall below their ratio
-    if cfg.peers.is_empty() {
+    // with a Worker, the other boxes are the ones its signed list names
+    // (listed.rs), while this box heard that list within a day
+    let mut listed_others = 0;
+    if let (Ok(Some(wk)), Some(dir)) = (cfg.worker_key(), cfg.key_file.parent()) {
+        let (stale, others) = crate::listed::kept_status(&dir.join(crate::listed::FILE), &wk, &cfg.name, t);
+        if stale {
+            alerts.push(LIST_STALE.into());
+        }
+        listed_others = others;
+    }
+    if cfg.peers.is_empty() && listed_others == 0 {
         alerts.push(ONE_COPY.into());
     }
     json!({
