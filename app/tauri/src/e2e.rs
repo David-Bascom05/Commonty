@@ -679,6 +679,8 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     // pack and screen picture it wrote or read)
     let token = laptop.photos(&serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
+    // what a read keeps is written behind it
+    crate::photos::library_of(&laptop).unwrap().read().unwrap().flush_kept();
     // "Keep recently viewed" now far below what the older version kept
     laptop.set_setting("cacheMb", &serde_json::json!(1)).unwrap();
     let cache = laptop.dir.join("photos/cache");

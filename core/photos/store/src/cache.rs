@@ -85,6 +85,17 @@ pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// a file goes only if `safe` says its other copy is on the boxes; the rest
 /// stays past the cap until it is.
 pub struct Recent {
+    held: Arc<Held>,
+    // what a read keeps (`keep`), written behind its answer
+    behind: Mutex<Option<Behind>>,
+    writes: Arc<(Mutex<Writes>, std::sync::Condvar)>,
+}
+
+// a file kept behind a read: its name and bytes, to the cache's writer
+type Behind = std::sync::mpsc::Sender<(String, Vec<u8>)>;
+
+/// The recent cache's files and their count, shared with its writer.
+pub struct Held {
     disk: Disk,
     cap: AtomicU64,
     used: Mutex<Used>,
@@ -92,15 +103,94 @@ pub struct Recent {
     safe: Mutex<Safe>,
 }
 
-/// The names Photos' recent cache owns in its folder: packs, screen
-/// pictures and halves, videos' opening seconds, shared albums' pictures.
-pub const PHOTOS: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "photos/vh/", "photos/sa/"];
+// the writes waiting, the one under way, and whether it was forgotten meanwhile
+#[derive(Default)]
+struct Writes {
+    queued: std::collections::HashSet<String>,
+    writing: Option<String>,
+    dropped: bool,
+}
+
+impl std::ops::Deref for Recent {
+    type Target = Held;
+    fn deref(&self) -> &Held { &self.held }
+}
 
 impl Recent {
     /// The cache in `dir`, what is there counted, and cut to `cap` at once.
     /// It owns the files whose names start with one of `owns`; the rest of
     /// the folder (a library's own records, `Disk`) is never its to drop.
     pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String> {
+        Ok(Recent { held: Arc::new(Held::new(dir, key, cap, owns)?), behind: Mutex::new(None), writes: Default::default() })
+    }
+
+    /// What a read brought, kept for next time behind its answer: written
+    /// by the cache's own writer, so the read never waits on the disk (a
+    /// busy disk held each write 10 to 50 ms, more than Photos' whole
+    /// screen of tiles may take). Read again before it is written, it is
+    /// fetched again, as a file not kept.
+    pub fn keep(&self, name: &str, bytes: Vec<u8>) {
+        let cap = self.cap();
+        if cap == 0 || bytes.len() as u64 > cap { return; }
+        self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.insert(name.to_string());
+        let mut tx = self.behind.lock().unwrap_or_else(|e| e.into_inner());
+        if tx.is_none() {
+            let (send, take) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
+            let (held, writes) = (self.held.clone(), self.writes.clone());
+            let spawned = std::thread::Builder::new().name("recent-writer".into()).spawn(move || {
+                for (n, b) in take {
+                    {
+                        let mut w = writes.0.lock().unwrap_or_else(|e| e.into_inner());
+                        if !w.queued.remove(&n) { writes.1.notify_all(); continue; }
+                        w.writing = Some(n.clone());
+                        w.dropped = false;
+                    }
+                    held.put(&n, &b);
+                    let mut w = writes.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if w.dropped { held.forget(&n); }
+                    w.writing = None;
+                    writes.1.notify_all();
+                }
+            });
+            if spawned.is_err() {
+                drop(tx);
+                self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.remove(name);
+                self.held.put(name, &bytes);
+                return;
+            }
+            *tx = Some(send);
+        }
+        if let Some(Err(std::sync::mpsc::SendError((n, b)))) = tx.as_ref().map(|t| t.send((name.to_string(), bytes))) {
+            self.writes.0.lock().unwrap_or_else(|e| e.into_inner()).queued.remove(&n);
+            self.held.put(&n, &b);
+        }
+    }
+
+    /// Gone from the cache, and from what is still to be written.
+    pub fn forget(&self, name: &str) {
+        {
+            let mut w = self.writes.0.lock().unwrap_or_else(|e| e.into_inner());
+            w.queued.remove(name);
+            if w.writing.as_deref() == Some(name) { w.dropped = true; }
+        }
+        self.held.forget(name);
+    }
+
+    /// Every write kept behind a read on the disk now.
+    pub fn flush(&self) {
+        let mut w = self.writes.0.lock().unwrap_or_else(|e| e.into_inner());
+        while !w.queued.is_empty() || w.writing.is_some() {
+            w = self.writes.1.wait(w).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// The names Photos' recent cache owns in its folder: packs, screen
+/// pictures and halves, videos' opening seconds, shared albums' pictures.
+pub const PHOTOS: &[&str] = &["photos/p/", "photos/s/", "photos/h/", "photos/vh/", "photos/sa/"];
+
+impl Held {
+    fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Held, String> {
         let owns: Vec<String> = owns.iter().map(|o| file_name(o)).collect();
         let recent_file = |file: &str| owns.iter().any(|p| file.starts_with(p.as_str())) && !file.contains(".part-");
         let disk = Disk::new(dir, key)?;
@@ -120,7 +210,7 @@ impl Recent {
             used.order.insert(used.tick, name.clone());
             used.files.insert(name, (len, used.tick));
         }
-        Ok(Recent { disk, cap: AtomicU64::new(cap), used: Mutex::new(used), settled: Default::default(), safe: Mutex::new(Arc::new(|_: &str| true)) })
+        Ok(Held { disk, cap: AtomicU64::new(cap), used: Mutex::new(used), settled: Default::default(), safe: Mutex::new(Arc::new(|_: &str| true)) })
     }
 
     /// Who says a file's other copy is on the boxes (`Safe`).
@@ -351,5 +441,26 @@ mod tests {
         m.put("c", Arc::new(vec![0; 4]));
         assert!(m.get("b").is_none(), "the least recently used went");
         assert!(m.get("a").is_some() && m.get("c").is_some());
+    }
+
+    // what a read keeps is written behind it: on the disk once flushed,
+    // never if forgotten first, nothing at a cap of 0
+    #[test]
+    fn a_read_keeps_behind_its_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = Recent::new(dir.path(), [7; 32], 1 << 20, PHOTOS).unwrap();
+        r.keep("photos/s/a", vec![1; 1000]);
+        r.flush();
+        assert_eq!(r.get("photos/s/a").unwrap(), vec![1; 1000]);
+        for i in 0..50 { r.keep(&format!("photos/s/n{i}"), vec![2; 1000]); }
+        r.forget("photos/s/n49");
+        r.flush();
+        assert!(r.get("photos/s/n49").is_none(), "forgotten before written");
+        assert!(!dir.path().join(file_name("photos/s/n49")).exists());
+        assert_eq!(r.get("photos/s/n0").unwrap(), vec![2; 1000]);
+        let none = Recent::new(&dir.path().join("none"), [7; 32], 0, PHOTOS).unwrap();
+        none.keep("photos/s/x", vec![3; 10]);
+        none.flush();
+        assert!(none.get("photos/s/x").is_none());
     }
 }
