@@ -12,9 +12,12 @@ assert json.loads(box.succeed("cat /etc/commonty-ci/config.json"))["installed"][
 
 def job(byte, scratch, steps):
     root, source = f"/tmp/owner{byte}", f"/tmp/source{byte}"
+    # the artifact the fixture's verify looks for (ci-vm.py's)
     workflow = "name: thin\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n" + "".join(
         "          " + line + "\n" for line in steps.splitlines()
-    )
+    ) + "          printf 'actual isolated job\\n' > artifact.txt\n" + (
+        "      - uses: actions/upload-artifact@0000000000000000000000000000000000000000\n"
+        "        with:\n          name: proof\n          path: artifact.txt\n")
     box.succeed(f"mkdir -p {root} {source}/.commonty/workflows")
     box.succeed("printf %s " + shlex.quote(workflow) + f" > {source}/.commonty/workflows/check.yml")
     box.succeed(f"git -C {source} init -b main && git -C {source} -c user.name=fixture -c user.email=fixture@example.invalid add . "
@@ -25,7 +28,7 @@ def job(byte, scratch, steps):
 
 
 # the job sees the image's whole 256 GiB disk, on a box giving it 32 GiB
-root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200\nprintf ok > artifact.txt")
+root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200")
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
 box.succeed(f"commonty-ci-fixture verify {root}")
 box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
@@ -34,7 +37,7 @@ box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print 
 # says why, and leaves nothing behind
 root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
 # its disks on a dataset of their own, the job's scratch its quota: the hard cap
-box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}\s4294967296$'", timeout=120)
+box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}[[:space:]]4294967296$'", timeout=120)
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"unknown\"'", timeout=360)
 box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than its scratch allows'")
 box.succeed("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"")
