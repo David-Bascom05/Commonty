@@ -535,11 +535,16 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         }));
         rx.recv().unwrap();
         let t = std::time::Instant::now();
+        std::env::set_var("PHTIME", "1");
         let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
+        eprintln!("PHANS open {:?}", t.elapsed());
         let token = o["token"].as_str().unwrap().to_string();
         assert_eq!(o["summary"][0]["count"], 2);
+        let t1 = std::time::Instant::now();
         assert!(laptop.photo_bytes(&format!("/{token}/g/{id}")).is_ok());
+        eprintln!("PHANS g {:?}", t1.elapsed());
         let waited = t.elapsed();
+        std::env::remove_var("PHTIME");
         away.join().unwrap();
         waited
     });

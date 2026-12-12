@@ -1261,6 +1261,7 @@ mod tests {
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         busy.join().unwrap();
         behind.join().unwrap();
+        eprintln!("PHANS status slowest {slowest:?}");
         assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
     }
 

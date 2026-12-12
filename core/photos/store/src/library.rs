@@ -717,9 +717,10 @@ impl Photos {
         let one = self.one_fetch(name);
         let _one = one.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hit) = self.tiles.get(name) { return Ok(hit); }
+        let t0 = std::time::Instant::now();
         let bytes = match self.recent.get(name) {
-            Some(have) => have,
-            None => { let got = b.get(name)?; self.recent.keep(name, got.clone()); got }
+            Some(have) => { if std::env::var_os("PHTIME").is_some() { eprintln!("PHANS recent-hit {:?}", t0.elapsed()); } have }
+            None => { let got = b.get(name)?; if std::env::var_os("PHTIME").is_some() { eprintln!("PHANS fetch {:?}", t0.elapsed()); } self.recent.keep(name, got.clone()); got }
         };
         let bytes = Arc::new(bytes);
         self.tiles.put(name, bytes.clone());
