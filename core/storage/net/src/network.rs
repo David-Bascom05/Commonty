@@ -28,17 +28,22 @@ pub fn signers(cfg: &Config) -> Option<Signers> {
 
 /// The users log from `from` on, as records, a page at a time.
 pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, String> {
+    log_from_after(agent, base, from).map_err(|e| e.0)
+}
+
+// the same, with the Retry-After of a refusal
+fn log_from_after(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, crate::removed::Failed> {
     let mut out = vec![];
     let mut at = from;
     loop {
         let url = format!("{}/v1/log?from={at}&limit={}", base.trim_end_matches('/'), kept::PAGE);
-        let mut r = agent.get(&url).call().map_err(|e| format!("the users service: {e}"))?;
+        let mut r = agent.get(&url).call().map_err(|e| (format!("the users service: {e}"), None))?;
         if r.status().as_u16() != 200 {
-            return Err(format!("the users service answered {}", r.status()));
+            return Err((format!("the users service answered {}", r.status()), crate::backoff::retry_after(&r)));
         }
-        let body = r.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
-        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "the users log is not JSON")?;
-        let page: Vec<Record> = serde_json::from_value(v["entries"].clone()).map_err(|_| "the users log is not a log")?;
+        let body = r.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| (e.to_string(), None))?;
+        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ("the users log is not JSON".to_string(), None))?;
+        let page: Vec<Record> = serde_json::from_value(v["entries"].clone()).map_err(|_| ("the users log is not a log".to_string(), None))?;
         if page.is_empty() {
             return Ok(out);
         }
@@ -85,14 +90,21 @@ pub fn feed_own(
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
         .into();
+    // a failed read waits as the backoff says, never less than `every`
+    let backoff = crate::backoff::Backoff::new();
     loop {
-        match log_from(&agent, &users, keeper.counts().0) {
+        let now = crate::wire::now();
+        match log_from_after(&agent, &users, keeper.counts().0) {
             Ok(pages) => {
+                backoff.ok();
                 hub.offer(pages);
             }
-            Err(e) => eprintln!("network: the users log, not read: {e}"),
+            Err((e, after)) => {
+                let wait = backoff.failed(now, after);
+                eprintln!("network: the users log, not read: {e} (asked again in {wait} s)");
+            }
         }
         hub.offer(chains(&stores, &crate::service::spaces(&data)));
-        std::thread::sleep(every);
+        std::thread::sleep(every.max(backoff.sleep_for(now)));
     }
 }
