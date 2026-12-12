@@ -412,6 +412,10 @@ in
     assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
     assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
     assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
+    # the storage service hands the private network's attach socket to the
+    # compute service's group: it must be in it to (release 0.36 was not)
+    assert big.commonty.storage.networkAttachGroup == "commonty-compute";
+    assert builtins.elem "commonty-compute" big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
     assert !small.commonty.compute.enable && !arm.commonty.compute.enable;
     assert !(builtins.elem "compute" small.commonty.control.capabilities);
     assert (big.systemd.services ? commonty-compute-images) == ((pkgs.lib.importJSON ../core/compute/images/pin.json).revision != null);
