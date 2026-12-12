@@ -23,6 +23,31 @@ pub fn site() -> String {
     fleet["gitUrl"].as_str().unwrap_or("https://git.commonty.org").trim_end_matches('/').to_string()
 }
 
+// every git folder of this device: the member's own and each shared space's
+fn git_dirs(device: &Device) -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![device.dir.join("git")];
+    for record in std::fs::read_dir(device.dir.join("git-shared")).into_iter().flatten().filter_map(|e| e.ok()) {
+        dirs.extend(std::fs::read_dir(record.path()).into_iter().flatten().filter_map(|e| e.ok()).map(|e| e.path()));
+    }
+    dirs
+}
+
+/// What the repositories' copies hold on this device, in bytes.
+pub(crate) fn held(device: &Device) -> u64 {
+    commonty_git::mirrors::held(&git_dirs(device))
+}
+
+/// The copies brought within what is left of the recently viewed budget
+/// (Settings, cacheMb) after Photos', Movies' and the map's, least recently
+/// used first (commonty_git::mirrors)
+pub(crate) fn trim(device: &Device) {
+    let cap = device.settings().cache_mb.saturating_mul(1 << 20)
+        .saturating_sub(crate::photos::recent_held(device))
+        .saturating_sub(crate::movies::recent_held(device))
+        .saturating_sub(crate::map::held(device));
+    commonty_git::mirrors::trim(&git_dirs(device), cap);
+}
+
 /// The library for one member's repositories in `dir`
 pub fn local(dir: &Path, username: &str) -> Local {
     Local::new(dir, username).with_site(&site())

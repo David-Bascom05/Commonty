@@ -109,3 +109,38 @@ fn a_repository_opens_cold_from_its_copy_without_storage() {
     assert!(local.quick(&crate::git::action(json!({ "do": "repo", "repo": "quick-orchard" })).unwrap()).is_none());
 }
 
+
+// A copy is only ever what storage holds (commonty_git::mirrors): taken
+// away for room, the least recently used first, it is mirrored again from
+// storage when next read, with everything that was pushed, and what the
+// device kept beside it (its records, the tips it saw) stays
+#[test]
+fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    for r in ["old-orchard", "new-orchard"] {
+        ask(&w, json!({ "do": "create", "repo": r, "description": "Trees.", "public": false }));
+        w.push_example(r).unwrap();
+        ask(&w, json!({ "do": "tree", "repo": r }));
+    }
+    let local = w.local();
+    let dirs = vec![local.dir.clone()];
+    let seen = std::fs::read(local.kept("old-orchard").join("seen")).ok();
+    // the older one is touched first, so the newer is the one kept
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    ask(&w, json!({ "do": "tree", "repo": "new-orchard" }));
+    assert!(commonty_git::mirrors::held(&dirs) > 0);
+    assert!(commonty_git::mirrors::trim(&dirs, 0) > 0);
+    assert!(!local.bare("old-orchard").exists(), "the least recently used copy went");
+    assert!(local.bare("new-orchard").join("HEAD").exists(), "the copy just used stays");
+    assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
+    // read again: mirrored from storage, as pushed
+    let tree = ask(&w, json!({ "do": "tree", "repo": "old-orchard" }));
+    let names: Vec<&str> = tree["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["docs", "src", "README.md"]);
+    let log = ask(&w, json!({ "do": "commits", "repo": "old-orchard" }));
+    assert_eq!(log["commits"].as_array().unwrap().len(), 2);
+    assert!(local.bare("old-orchard").join("HEAD").exists());
+    let list = ask(&w, json!({ "do": "repos" }));
+    assert_eq!(list.as_array().unwrap().len(), 2, "both still listed: {list}");
+}

@@ -131,7 +131,7 @@ pub(crate) fn forget(device: &Device) {
 // The recent cache's cap: the person's "Keep recently viewed", less what
 // the map's tiles and Movies' pictures take of it (one budget for all)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::map::held(device)).saturating_sub(crate::movies::recent_held(device))
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::map::held(device)).saturating_sub(crate::movies::recent_held(device)).saturating_sub(crate::git::held(device))
 }
 
 /// What the recent cache holds now (the map's share of the budget).

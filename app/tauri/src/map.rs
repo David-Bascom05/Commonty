@@ -26,7 +26,7 @@ const CACHE_DIR: &str = "cache";
 // one budget with Photos' and Movies' recent pictures: what they hold is
 // the map's less
 fn cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::movies::recent_held(device))
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::movies::recent_held(device)).saturating_sub(crate::git::held(device))
 }
 
 /// What the map's cache holds on this device, in bytes.
