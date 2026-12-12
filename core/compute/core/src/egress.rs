@@ -176,8 +176,9 @@ pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String {
 /// those users' outgoing traffic. That includes the guest's way to the
 /// host through the user-mode gateway (10.0.2.2 is the box's loopback, seen
 /// here as a local address). Nothing is forwarded into a VM (no tap, no
-/// bridge: nothing is routed through the box for a VM); the box reaches a
-/// computer's SSH through that VM's own vsock socket. Refused: the
+/// bridge: nothing is routed through the box for a VM); a computer's SSH is
+/// reached over its owner's private network, a NIC whose link the box's
+/// network service holds, not an IP path through the box. Refused: the
 /// box's own addresses, LAN and WAN (`fib daddr type local`); the home's
 /// networks (`lan4`, `lan6`, from `on_link`); broadcast, multicast and
 /// anycast; every range that is not public; port 25 and mining pools.

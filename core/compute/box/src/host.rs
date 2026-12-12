@@ -1,0 +1,731 @@
+// The box's computers: what the controller ordered for each, kept on disk,
+// and the work each order means. One user from the box's range per
+// computer, never shared and freed only when the computer is purged; a NIC
+// on each private network it is on; its disks under its own directory; its key root's, copied to
+// the computer's tmpfs only while it runs.
+//
+// The record of orders is behind one lock, held only to check an order and
+// to write down what it did: the work itself (starting, stopping, talking to
+// the guest) runs outside it, one order at a time per computer, so a slow or
+// hostile guest holds up only its own computer.
+//
+// Root works only in directories that are root's (the disks', the run
+// directory) and never opens anything in the one the computer's user owns
+// (`Dirs::vm`, its sockets): QEMU and the guest agent are reached by a pipe
+// running as that user, and qemu-img runs as that user too.
+
+use crate::computer::{Computer, Os};
+use crate::order::{self, Order, Pins};
+use crate::qemu::{self, Dirs, Installed};
+use crate::{attach, qmp, seed};
+use commonty_control_worker::wire::Envelope;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The box's settings for computers, from its installed configuration
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(flatten)]
+    pub pins: Pins,
+    /// the users VMs run as, first and last: the egress rules match them
+    pub uids: (u32, u32),
+    /// disks, keys, the record of orders
+    pub state: PathBuf,
+    /// tmpfs: each running computer's key and sockets
+    pub run: PathBuf,
+    pub qemu: PathBuf,
+    pub qemu_img: PathBuf,
+    /// one <os>.qcow2 per OS this box offers
+    pub images: PathBuf,
+    pub nested: bool,
+    /// the box's private network service's attach socket
+    /// (commonty_network::vm), whose group is this service's
+    pub attach: PathBuf,
+    pub systemd_run: PathBuf,
+    pub systemctl: PathBuf,
+    pub mkfs_fat: PathBuf,
+    pub mcopy: PathBuf,
+    /// what this box gives computers at once
+    pub cpu_millis: u64,
+    pub memory: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Record {
+    pub settings: Computer,
+    pub user: String,
+    pub ssh_keys: Vec<String>,
+    pub uid: u32,
+    /// its system disk's, counted up by each rebuild: the seed's instance
+    pub generation: u64,
+    /// the image its system disk was made from, kept by the box
+    pub backing: PathBuf,
+    /// the owner's word: running, or stopped
+    pub running: bool,
+    pub saves: u64,
+    /// in Trash since
+    pub trashed: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct State {
+    pub epoch: u64,
+    pub sequence: u64,
+    pub computers: BTreeMap<String, Record>,
+}
+
+/// The lowest user of the range that no computer holds, trashed ones
+/// included (their files are still that user's)
+pub fn free_uid(range: (u32, u32), held: impl Iterator<Item = u32>) -> Option<u32> {
+    let held: std::collections::BTreeSet<u32> = held.collect();
+    (range.0..=range.1).find(|u| !held.contains(u))
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn run(mut c: Command) -> Result<String, String> {
+    let o = c.output().map_err(|e| format!("{}: {e}", c.get_program().to_string_lossy()))?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        let name = Path::new(c.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let why = if o.stderr.is_empty() { &o.stdout } else { &o.stderr };
+        Err(format!("{name}: {}", String::from_utf8_lossy(why).trim().chars().take(400).collect::<String>()))
+    }
+}
+
+/// A new file, never through a link and never over one already there,
+/// given to `uid` by its descriptor
+pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(), String> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
+    fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    f.set_permissions(fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
+}
+
+/// Written whole or not at all, by way of a new file beside it
+pub fn replace_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(), String> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    create_file(&tmp, bytes, uid, mode)?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// A directory of root's: made if missing, and refused if what is there is
+/// a link, not a directory, or someone else's
+pub fn root_dir(path: &Path, mode: u32) -> Result<(), String> {
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    }
+    let m = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !m.file_type().is_dir() || m.uid() != own_uid() {
+        return Err(format!("{} is not root's directory", path.display()));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
+}
+
+/// The service's own user: root on a box (a test runs as itself)
+fn own_uid() -> u32 {
+    fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0)
+}
+
+/// A regular file, not a link or anything else
+fn regular(path: &Path) -> Result<(), String> {
+    let m = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !m.file_type().is_file() {
+        return Err(format!("{} is not a plain file", path.display()));
+    }
+    Ok(())
+}
+
+/// What a disk's qemu-img info must say: no external data file, and the
+/// backing file the box made it with (or none)
+pub fn disk_ok(info: &str, backing: Option<&Path>) -> Result<(), String> {
+    let v: Value = serde_json::from_str(info).map_err(|_| "qemu-img info: not JSON".to_string())?;
+    if v["format"] != "qcow2" {
+        return Err("a disk that is not qcow2".into());
+    }
+    if !v["format-specific"]["data"]["data-file"].is_null() {
+        return Err("a disk with an external data file".into());
+    }
+    let named = v["full-backing-filename"].as_str().or(v["backing-filename"].as_str());
+    match (named, backing) {
+        (None, None) => Ok(()),
+        (Some(n), Some(b)) if Path::new(n) == b => Ok(()),
+        _ => Err("a disk whose backing file is not the one the box gave it".into()),
+    }
+}
+
+/// One order's work, done outside the record's lock: what it knew of the
+/// computer when it began, and what it reserved
+pub struct Job {
+    pub config: Config,
+    pub order: Order,
+    pub record: Option<Record>,
+    /// for a new computer: its user, reserved
+    pub uid: Option<u32>,
+}
+
+/// What a finished job does to the record
+// one at a time, handed straight to the record
+#[allow(clippy::large_enum_variant)]
+pub enum Change {
+    Set(Record),
+    Remove,
+}
+
+pub struct Host {
+    pub config: Config,
+    pub state: State,
+    /// computers an order is working on: the user and room it reserved
+    busy: BTreeMap<String, (Option<u32>, u64, u64)>,
+}
+
+impl Host {
+    pub fn open(config: Config) -> Result<Host, String> {
+        if config.uids.0 == 0 || config.uids.1 < config.uids.0 {
+            return Err("the computers' users: a range above root".into());
+        }
+        root_dir(&config.state, 0o711)?;
+        for d in ["computers", "trash", "images"] {
+            root_dir(&config.state.join(d), 0o711)?;
+        }
+        root_dir(&config.state.join("keys"), 0o700)?;
+        root_dir(&config.run, 0o711)?;
+        let state = match fs::read(config.state.join("state.json")) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("state.json: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(Host { config, state, busy: BTreeMap::new() })
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
+        replace_file(&self.config.state.join("state.json"), &bytes, 0, 0o600)
+    }
+
+    /// An envelope from the controller, taken once: its sequence is kept
+    /// before the work starts, so a crash midway never takes it again
+    pub fn take(&mut self, envelope: &Envelope) -> Result<Job, String> {
+        let pins = &self.config.pins;
+        let last = if self.state.epoch == pins.controller_epoch { self.state.sequence } else { 0 };
+        let order = order::verify(pins, envelope, last, now())?;
+        self.state.epoch = pins.controller_epoch;
+        self.state.sequence = envelope.sequence;
+        self.save()?;
+        self.begin(order)
+    }
+
+    /// Check an order against the record and reserve what it needs
+    pub fn begin(&mut self, order: Order) -> Result<Job, String> {
+        let id = order.id().to_string();
+        if self.busy.contains_key(&id) {
+            return Err("that computer is busy with an earlier order".into());
+        }
+        let record = self.state.computers.get(&id).cloned();
+        let mut uid = None;
+        let mut room = (0, 0);
+        match (&order, &record) {
+            (Order::Create { settings, .. }, None) => {
+                if settings.nested && !self.config.nested {
+                    return Err("this box offers no nested virtualisation".into());
+                }
+                let held = self.state.computers.values().map(|r| r.uid).chain(self.busy.values().filter_map(|b| b.0));
+                uid = Some(free_uid(self.config.uids, held).ok_or("every computer user of this box is taken")?);
+            }
+            (Order::Create { .. }, Some(_)) => return Err("that computer is already on this box".into()),
+            (_, None) => return Err(format!("no computer {id} on this box")),
+            (Order::Restore { .. } | Order::Purge { .. }, Some(r)) if r.trashed.is_none() => {
+                return Err("that computer is not in Trash".into())
+            }
+            (Order::Restore { .. } | Order::Purge { .. }, Some(_)) => {}
+            (_, Some(r)) if r.trashed.is_some() => return Err("that computer is in Trash".into()),
+            (Order::Start { .. }, Some(r)) => {
+                // what the owners want running, and what is starting, fits
+                let (cpu, mem) = self
+                    .state
+                    .computers
+                    .values()
+                    .filter(|o| o.settings.id != id && o.trashed.is_none() && o.running)
+                    .map(|o| o.settings.needs())
+                    .fold((0u64, 0u64), |(c, m), n| (c + n.cpu_millis, m + n.memory));
+                let (bc, bm) = self.busy.values().fold((0, 0), |(c, m), b| (c + b.1, m + b.2));
+                let need = r.settings.needs();
+                if cpu + bc + need.cpu_millis > self.config.cpu_millis || mem + bm + need.memory > self.config.memory {
+                    return Err("this box has no room for it now".into());
+                }
+                room = (need.cpu_millis, need.memory);
+            }
+            (Order::Resize { settings }, Some(r)) => {
+                r.settings.resize(settings)?;
+                if settings.nested && !self.config.nested {
+                    return Err("this box offers no nested virtualisation".into());
+                }
+            }
+            _ => {}
+        }
+        self.busy.insert(id, (uid, room.0, room.1));
+        Ok(Job { config: self.config.clone(), order, record, uid })
+    }
+
+    /// What the job did, written down; the computer free for its next order
+    pub fn finish(&mut self, id: &str, done: Result<(Change, Value), String>) -> Result<Value, String> {
+        self.busy.remove(id);
+        let (change, answer) = done?;
+        match change {
+            Change::Set(r) => {
+                self.state.computers.insert(id.to_string(), r);
+            }
+            Change::Remove => {
+                self.state.computers.remove(id);
+            }
+        }
+        self.save()?;
+        Ok(answer)
+    }
+
+    /// The computers the owners left running, to start after the box does
+    pub fn wanted(&self) -> Vec<String> {
+        self.state.computers.values().filter(|r| r.running && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+    }
+
+    /// The user a computer runs as, for the box's way into it
+    pub fn uid(&self, id: &str) -> Option<u32> {
+        self.state.computers.get(id).map(|r| r.uid)
+    }
+
+    /// What the box holds, for its owner and the controller: nothing secret
+    pub fn status(&self) -> Value {
+        let list: Vec<Value> = self
+            .state
+            .computers
+            .values()
+            .map(|r| {
+                json!({
+                    "id": r.settings.id,
+                    "os": r.settings.os,
+                    "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
+                    "wanted": r.running,
+                    "trashed": r.trashed,
+                    "generation": r.generation,
+                    "saves": r.saves,
+                    "uid": r.uid,
+                    "busy": self.busy.contains_key(&r.settings.id),
+                })
+            })
+            .collect();
+        json!({"computers": list, "sequence": self.state.sequence})
+    }
+}
+
+pub fn dirs(c: &Config, id: &str) -> Dirs {
+    Dirs { disks: c.state.join("computers").join(id), run: c.run.join(id) }
+}
+
+fn unit(id: &str) -> String {
+    format!("commonty-computer-{id}")
+}
+
+pub fn running(c: &Config, id: &str) -> bool {
+    Command::new(&c.systemctl).args(["is-active", "--quiet", &format!("{}.service", unit(id))]).status().is_ok_and(|s| s.success())
+}
+
+fn wait_for(path: &Path, secs: u64) -> Result<(), String> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while fs::symlink_metadata(path).is_err() {
+        if Instant::now() > until {
+            return Err(format!("{} never appeared", path.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+impl Job {
+    fn installed(&self) -> Installed {
+        let c = &self.config;
+        Installed { qemu: c.qemu.clone(), qemu_img: c.qemu_img.clone(), images: c.images.clone(), nested: c.nested }
+    }
+
+    fn id(&self) -> &str {
+        self.order.id()
+    }
+
+    fn dirs(&self) -> Dirs {
+        dirs(&self.config, self.id())
+    }
+
+    fn key(&self) -> PathBuf {
+        self.config.state.join("keys").join(self.id())
+    }
+
+    fn running(&self) -> bool {
+        running(&self.config, self.id())
+    }
+
+    fn known(&self) -> Result<Record, String> {
+        self.record.clone().ok_or_else(|| "no such computer".to_string())
+    }
+
+    pub fn run(&self) -> Result<(Change, Value), String> {
+        match &self.order {
+            Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
+            Order::Start { .. } => self.start(self.known()?),
+            Order::Stop { .. } => {
+                let mut r = self.known()?;
+                self.shut_down(&r, 90);
+                r.running = false;
+                Ok((Change::Set(r), json!({"stopped": self.id()})))
+            }
+            Order::SaveNow { .. } => self.save_now(self.known()?),
+            Order::Resize { settings } => self.resize(self.known()?, settings),
+            Order::Rebuild { os, wipe, .. } => self.rebuild(self.known()?, *os, *wipe),
+            Order::Delete { .. } => {
+                let mut r = self.known()?;
+                self.shut_down(&r, 90);
+                fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                r.running = false;
+                r.trashed = Some(now());
+                Ok((Change::Set(r), json!({"trashed": self.id()})))
+            }
+            Order::Restore { .. } => {
+                let mut r = self.known()?;
+                fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
+                r.trashed = None;
+                Ok((Change::Set(r), json!({"restored": self.id()})))
+            }
+            Order::Purge { .. } => {
+                fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(self.key());
+                Ok((Change::Remove, json!({"purged": self.id()})))
+            }
+        }
+    }
+
+    /// The OS image, copied once into the box's own images: a system disk
+    /// names its backing file by path, so it must outlive any OS release
+    fn backing(&self, os: Os) -> Result<PathBuf, String> {
+        let from = self.config.images.join(format!("{}.qcow2", os.label()));
+        let real = fs::canonicalize(&from).map_err(|_| format!("this box has no {} image", os.label()))?;
+        let tag = commonty_control_worker::wire::digest(real.to_string_lossy().as_bytes());
+        let to = self.config.state.join("images").join(format!("{}-{}.qcow2", os.label(), &tag[..16]));
+        if fs::symlink_metadata(&to).is_err() {
+            let tmp = to.with_extension(format!("part{}", self.id()));
+            let _ = fs::remove_file(&tmp);
+            fs::copy(&real, &tmp).map_err(|e| format!("copying the {} image: {e}", os.label()))?;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o444)).map_err(|e| e.to_string())?;
+            fs::rename(&tmp, &to).map_err(|e| e.to_string())?;
+        }
+        Ok(to)
+    }
+
+    /// Every unit of the computer stopped (QEMU, any
+    /// qemu-img), then its key and sockets wiped
+    fn halt(&self) {
+        let u = unit(self.id());
+        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+            let _ = Command::new(&self.config.systemctl).args(["stop", &name]).status();
+        }
+        // std's remove_dir_all never follows a link it finds inside
+        let _ = fs::remove_dir_all(self.dirs().run);
+    }
+
+    /// The run directory made afresh, every unit of the computer stopped
+    /// first: root's, with the disk key readable by the computer's user
+    /// only, and `vm`, the one directory that user owns
+    fn stage(&self, uid: u32) -> Result<Dirs, String> {
+        self.halt();
+        let d = self.dirs();
+        root_dir(&d.run, 0o711)?;
+        let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
+        create_file(&d.key(), &key, uid, 0o400)?;
+        fs::create_dir(d.vm()).map_err(|e| e.to_string())?;
+        let vm = fs::File::open(d.vm()).map_err(|e| e.to_string())?;
+        fchown(&vm, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+        vm.set_permissions(fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        Ok(d)
+    }
+
+    /// qemu-img, as the computer's user, confined like its QEMU
+    fn img(&self, uid: u32, c: &Computer, d: &Dirs, cmd: Command) -> Result<String, String> {
+        run(Installed::unit(&self.config.systemd_run, &format!("{}-img", unit(self.id())), uid, c, d, &cmd, true)?)
+    }
+
+    fn check(&self, uid: u32, r: &Record, d: &Dirs) -> Result<(), String> {
+        for (disk, backing) in [(d.root(), Some(r.backing.as_path())), (d.home(), None)] {
+            regular(&disk)?;
+            disk_ok(&self.img(uid, &r.settings, d, self.installed().info(&disk, d)?)?, backing)?;
+        }
+        Ok(())
+    }
+
+    /// An empty file of root's making for the disk, then filled by qemu-img
+    /// as the computer's user
+    fn make_root(&self, c: &Computer, backing: &Path, d: &Dirs, uid: u32) -> Result<(), String> {
+        create_file(&d.root(), b"", uid, 0o600)?;
+        self.img(uid, c, d, self.installed().make_root(c, backing, d)?).map(|_| ())
+    }
+
+    fn make_home(&self, c: &Computer, d: &Dirs, uid: u32) -> Result<(), String> {
+        create_file(&d.home(), b"", uid, 0o600)?;
+        self.img(uid, c, d, self.installed().make_home(c, d)?).map(|_| ())
+    }
+
+    fn create(&self, c: &Computer, user: &str, ssh_keys: &[String]) -> Result<(Change, Value), String> {
+        let uid = self.uid.ok_or("no user reserved")?;
+        let backing = self.backing(c.os)?;
+        let mut key = [0u8; 32];
+        fs::File::open("/dev/urandom")
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut key))
+            .map_err(|e| format!("random: {e}"))?;
+        replace_file(&self.key(), hex::encode(key).as_bytes(), 0, 0o600)?;
+        let made = (|| {
+            let d = self.stage(uid)?;
+            root_dir(&d.disks, 0o711)?;
+            self.make_root(c, &backing, &d, uid)?;
+            self.make_home(c, &d, uid)
+        })();
+        self.halt();
+        if let Err(e) = made {
+            let _ = fs::remove_dir_all(self.dirs().disks);
+            let _ = fs::remove_file(self.key());
+            return Err(e);
+        }
+        let r = Record {
+            settings: c.clone(),
+            user: user.into(),
+            ssh_keys: ssh_keys.to_vec(),
+            uid,
+            generation: 1,
+            backing,
+            running: false,
+            saves: 0,
+            trashed: None,
+        };
+        Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
+    }
+
+    /// The seed made in a directory only root reaches, then moved in whole
+    fn seed(&self, r: &Record, d: &Dirs, nets: &[attach::Settings]) -> Result<(), String> {
+        let s = seed::seed(&r.settings, r.generation, &r.user, &r.ssh_keys, nets);
+        let tmp = d.run.join("seed.tmp");
+        root_dir(&tmp, 0o700)?;
+        for (name, text) in [("meta-data", &s.meta_data), ("user-data", &s.user_data), ("network-config", &s.network_config)] {
+            create_file(&tmp.join(name), text.as_bytes(), 0, 0o600)?;
+        }
+        let img = tmp.join("seed.img");
+        let mut mk = Command::new(&self.config.mkfs_fat);
+        mk.env_clear().args(["-C", "-n", "CIDATA"]).arg(&img).arg("1024");
+        run(mk)?;
+        for name in ["meta-data", "user-data", "network-config"] {
+            let mut cp = Command::new(&self.config.mcopy);
+            cp.env_clear().env("MTOOLS_SKIP_CHECK", "1").arg("-i").arg(&img).arg(tmp.join(name)).arg(format!("::{name}"));
+            run(cp)?;
+        }
+        let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&img).map_err(|e| e.to_string())?;
+        fchown(&f, Some(r.uid), Some(r.uid)).map_err(|e| e.to_string())?;
+        f.set_permissions(fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
+        fs::rename(&img, d.seed()).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&tmp).map_err(|e| e.to_string())
+    }
+
+    fn start(&self, mut r: Record) -> Result<(Change, Value), String> {
+        if self.running() {
+            r.running = true;
+            return Ok((Change::Set(r), json!({"running": self.id()})));
+        }
+        let started = (|| {
+            let d = self.stage(r.uid)?;
+            self.check(r.uid, &r, &d)?;
+            // its place on each private network, from the box's network
+            // service: the settings go in the seed, the links into QEMU
+            let mut links = Vec::new();
+            for n in &r.settings.networks {
+                links.push(attach::request(&self.config.attach, n)?);
+            }
+            let nets: Vec<attach::Settings> = links.iter().map(|(s, _)| s.clone()).collect();
+            self.seed(&r, &d, &nets)?;
+            let u = unit(self.id());
+            let sd = &self.config.systemd_run;
+            run(Installed::unit(sd, &u, r.uid, &r.settings, &d, &self.installed().launch(&r.settings, &d)?, false)?)?;
+            wait_for(&d.qmp(), 20)?;
+            let limit = Duration::from_secs(30);
+            for (i, (set, fd)) in links.into_iter().enumerate() {
+                qmp::nic(&d.qmp(), r.uid, i, &set.mac, fd, limit)?;
+            }
+            qmp::qmp(&d.qmp(), r.uid, limit)
+                .and_then(|mut q| q.ask(r#"{"execute":"cont"}"#))
+                .map(|_| ())
+                .map_err(|e| format!("starting the guest: {e}"))
+        })();
+        if let Err(e) = started {
+            self.halt();
+            return Err(e);
+        }
+        r.running = true;
+        Ok((Change::Set(r), json!({"running": self.id()})))
+    }
+
+    /// Asked to shut down; stopped outright if it has not in `secs`
+    fn shut_down(&self, r: &Record, secs: u64) {
+        if self.running() {
+            if let Ok(mut q) = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(10)) {
+                let _ = q.ask(r#"{"execute":"system_powerdown"}"#);
+            }
+            let until = Instant::now() + Duration::from_secs(secs);
+            while self.running() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        self.halt();
+    }
+
+    /// The guest's filesystems frozen through its agent, each disk's changed
+    /// parts marked by a new dirty bitmap, then thawed, whatever happened
+    fn save_now(&self, mut r: Record) -> Result<(Change, Value), String> {
+        if !self.running() {
+            return Err("a stopped computer is already saved".into());
+        }
+        let n = r.saves + 1;
+        let d = self.dirs();
+        let limit = Duration::from_secs(60);
+        let mut agent = qmp::agent(&d.agent(), r.uid, limit)?;
+        let mut q = qmp::qmp(&d.qmp(), r.uid, limit)?;
+        let steps = qemu::save_now(n);
+        agent.ask(&steps[0].1)?;
+        let marked = q.ask(&steps[1].1);
+        let thawed = agent.ask(&steps[2].1);
+        marked?;
+        thawed?;
+        r.saves = n;
+        Ok((Change::Set(r), json!({"saved": self.id(), "save": n})))
+    }
+
+    fn resize(&self, mut r: Record, to: &Computer) -> Result<(Change, Value), String> {
+        if self.running() {
+            // disks grow at once; cores and memory at the next start
+            let mut q = qmp::qmp(&self.dirs().qmp(), r.uid, Duration::from_secs(30))?;
+            for (node, from, size) in [("root", r.settings.root_bytes, to.root_bytes), ("home", r.settings.home_bytes, to.home_bytes)] {
+                if size != from {
+                    q.ask(&json!({"execute": "block_resize", "arguments": {"node-name": node, "size": size}}).to_string())?;
+                }
+            }
+        } else {
+            let d = self.stage(r.uid)?;
+            let grown = self.check(r.uid, &r, &d).and_then(|_| {
+                self.installed().grow(&r.settings, to, &d)?.into_iter().try_for_each(|c| self.img(r.uid, to, &d, c).map(|_| ()))
+            });
+            self.halt();
+            grown?;
+        }
+        r.settings = to.clone();
+        Ok((Change::Set(r), json!({"resized": to.id})))
+    }
+
+    fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
+        let was = r.running;
+        if let Some(os) = os {
+            r.settings.os = os;
+        }
+        let backing = self.backing(r.settings.os)?;
+        self.shut_down(&r, 90);
+        let d = self.stage(r.uid)?;
+        let made = (|| {
+            let old = d.disks.join("root.qcow2.old");
+            let _ = fs::remove_file(&old);
+            fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
+            if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
+                let _ = fs::remove_file(d.root());
+                let _ = fs::rename(&old, d.root());
+                return Err(e);
+            }
+            fs::remove_file(&old).map_err(|e| e.to_string())?;
+            if wipe {
+                fs::remove_file(d.home()).map_err(|e| e.to_string())?;
+                self.make_home(&r.settings, &d, r.uid)?;
+            }
+            Ok(())
+        })();
+        self.halt();
+        made?;
+        r.generation += 1;
+        r.backing = backing;
+        r.running = false;
+        let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
+        if was {
+            return self.start(r).map(|(c, _)| (c, answer));
+        }
+        Ok((Change::Set(r), answer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn users_are_never_shared() {
+        assert_eq!(free_uid((100, 103), [100, 102].into_iter()), Some(101));
+        assert_eq!(free_uid((100, 101), [100, 101].into_iter()), None);
+        assert_eq!(free_uid((100, 101), std::iter::empty()), Some(100));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("compute-host-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_planted_link_is_refused() {
+        let d = scratch("link");
+        let target = d.join("target");
+        fs::write(&target, b"untouched").unwrap();
+        let me = fs::metadata(&d).unwrap().uid();
+        // a key or seed path where a link already waits
+        std::os::unix::fs::symlink(&target, d.join("disk.key")).unwrap();
+        assert!(create_file(&d.join("disk.key"), b"secret", me, 0o400).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        // a run directory that is a link
+        std::os::unix::fs::symlink(&d, d.join("run")).unwrap();
+        assert!(root_dir(&d.join("run"), 0o711).is_err());
+        assert!(root_dir(&d.join("real"), 0o711).is_ok());
+        // a disk that is a link
+        std::os::unix::fs::symlink(&target, d.join("root.qcow2")).unwrap();
+        assert!(regular(&d.join("root.qcow2")).is_err());
+        assert!(regular(&target).is_ok());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn disks_name_only_what_the_box_gave_them() {
+        let ok = r#"{"format":"qcow2","full-backing-filename":"/var/lib/commonty-compute/images/nixos-1.qcow2","format-specific":{"data":{}}}"#;
+        assert!(disk_ok(ok, Some(Path::new("/var/lib/commonty-compute/images/nixos-1.qcow2"))).is_ok());
+        assert!(disk_ok(ok, None).is_err(), "home has no backing file");
+        assert!(disk_ok(ok, Some(Path::new("/etc/shadow"))).is_err());
+        let data = r#"{"format":"qcow2","format-specific":{"data":{"data-file":"/etc/shadow"}}}"#;
+        assert!(disk_ok(data, None).is_err());
+        assert!(disk_ok(r#"{"format":"raw"}"#, None).is_err());
+        assert!(disk_ok(r#"{"format":"qcow2","format-specific":{"data":{}}}"#, None).is_ok());
+    }
+}

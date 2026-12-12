@@ -12,12 +12,17 @@
 //! - Its network is QEMU's user-mode stack, as CI's jobs: outward only, each
 //!   connection a socket of the compute service's user, under the egress
 //!   firewall (`commonty_compute_core::egress::nft`); no port is forwarded
-//!   in. The box reaches its SSH over vsock for the relay, so no port is
-//!   open anywhere.
+//!   in. Its SSH is reached over its owner's private network, a second NIC
+//!   whose link the box's network service holds (`attach`).
 //! - No display and no console file: the rescue console is a socket the box
 //!   relays to the owner's app.
 //! - A QMP socket for stop, save now (through the guest agent's freeze) and
 //!   resize.
 
+pub mod attach;
 pub mod computer;
+pub mod host;
+pub mod order;
 pub mod qemu;
+pub mod qmp;
+pub mod seed;

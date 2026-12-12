@@ -605,3 +605,8 @@ import Network
 #print axioms Compute.Isolation.allowed_only_public
 #print axioms Compute.Placement.chip_ins_within_allowance
 #print axioms Compute.Placement.no_chip_in_without_access
+#print axioms Compute.Box.taken_increasing
+#print axioms Compute.Box.taken_once
+#print axioms Compute.Box.users_never_shared
+#print axioms Compute.Box.disks_only_grow
+#print axioms Compute.Box.networks_one_nic_each

@@ -6,10 +6,45 @@
 # internet only, never the box, its home's networks (whatever addresses
 # they use: kept in sync with the box's on-link routes), port 25 or mining
 # pools.
-{ config, lib, pkgs, ... }:
+#
+# The computers themselves: `commonty-compute-box serve` takes the
+# controller's signed orders (core/compute/box/src/order.rs) on a socket only
+# root reaches, and makes, starts, stops, saves, resizes, rebuilds and trashes
+# each computer's VM.
+{ config, lib, pkgs, options, ... }:
 let
+  # the private network service is the storage box service's
+  storage = options ? commonty && options.commonty ? storage;
   cfg = config.commonty.compute;
   box = lib.getExe cfg.package;
+  fleet = config.commonty.fleet or { };
+  control = config.commonty.control or { };
+  range = map lib.toInt (lib.splitString "-" cfg.uids);
+  pinned = {
+    fleet = fleet.usersOwner or null;
+    controller_key = fleet.controlKey or null;
+    controller_epoch = fleet.controlEpoch or 1;
+    box_id = control.boxId or null;
+  } // cfg.pins;
+  # orders come only from a controller the box knows: without one, no
+  # computers (the egress rules still load)
+  ordered = lib.all (v: v != null) (lib.attrValues pinned);
+  settings = pkgs.writeText "commonty-compute.json" (builtins.toJSON (pinned // {
+    uids = range;
+    state = "/var/lib/commonty-compute";
+    run = "/run/commonty-compute";
+    qemu = lib.getExe' pkgs.qemu_kvm "qemu-system-${pkgs.stdenv.hostPlatform.qemuArch}";
+    qemu_img = lib.getExe' pkgs.qemu_kvm "qemu-img";
+    images = "${cfg.images}";
+    nested = cfg.nested;
+    attach = cfg.attach;
+    systemd_run = lib.getExe' config.systemd.package "systemd-run";
+    systemctl = lib.getExe' config.systemd.package "systemctl";
+    mkfs_fat = lib.getExe' pkgs.dosfstools "mkfs.fat";
+    mcopy = lib.getExe' pkgs.mtools "mcopy";
+    cpu_millis = cfg.capacity.cpuMillis;
+    memory = cfg.capacity.memory;
+  }));
 in
 {
   options.commonty.compute = {
@@ -20,12 +55,74 @@ in
     };
     uids = lib.mkOption {
       type = lib.types.str;
-      default = "62500-63499";
-      description = "The users hosted VMs run as, one per computer; the egress firewall matches their sockets.";
+      default = "62500-62563";
+      description = "The users hosted VMs run as, one per computer (so at most this many computers on the box); the egress firewall matches their sockets.";
+    };
+    pins = lib.mkOption {
+      type = lib.types.attrs;
+      default = { };
+      description = "Overrides of what orders are trusted from (fleet, controller_key, controller_epoch, box_id); by default the fleet's and the control agent's.";
+    };
+    images = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../../core/compute/images { };
+      description = "The OS images offered, one <os>.qcow2 each.";
+    };
+    nested = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "The box offers nested virtualisation to computers that ask for it.";
+    };
+    attach = lib.mkOption {
+      type = lib.types.str;
+      default = if storage && config.commonty.storage.networkAttach != null then config.commonty.storage.networkAttach else "/run/commonty-network/attach.sock";
+      description = "The private network service's attach socket, where each computer gets its NIC on its owner's networks.";
+    };
+    capacity = {
+      cpuMillis = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 1000;
+        description = "Cores (in thousandths) computers may use at once on this box.";
+      };
+      memory = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 2 * 1024 * 1024 * 1024;
+        description = "Memory in bytes computers (QEMU's own included) may use at once on this box.";
+      };
     };
   };
-  config = lib.mkIf cfg.enable {
-    # a VM's vsock reaches only its own daemon's sockets (vhost-device-vsock):
+  config = lib.mkIf cfg.enable ({
+    # each computer's user and group, named so systemd can run its units as them
+    users.users = lib.listToAttrs (map (u: lib.nameValuePair "commonty-vm-${toString u}" {
+      uid = u;
+      group = "commonty-vm-${toString u}";
+      isSystemUser = true;
+    }) (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1)));
+    # and this service's own group, the only one the attach socket admits
+    users.groups = lib.listToAttrs (map (u: lib.nameValuePair "commonty-vm-${toString u}" { gid = u; })
+      (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1))) // { commonty-compute = { }; };
+    environment.etc."commonty-compute/config.json" = lib.mkIf ordered { source = settings; };
+    systemd.services.commonty-compute = lib.mkIf ordered {
+      description = "Remote computers: the controller's orders";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "commonty-compute-lan.service" ];
+      requires = [ "commonty-compute-firewall.service" ];
+      serviceConfig = {
+        ExecStart = "${box} serve /etc/commonty-compute/config.json";
+        StateDirectory = "commonty-compute";
+        StateDirectoryMode = "0711";
+        RuntimeDirectory = "commonty-compute";
+        RuntimeDirectoryMode = "0711";
+        RuntimeDirectoryPreserve = "yes";
+        # the computers' units are systemd's, not this one's: they outlive a
+        # restart of it, and stop with the box
+        KillMode = "process";
+        Restart = "always";
+        UMask = "0077";
+        SupplementaryGroups = [ "commonty-compute" ];
+      };
+    };
+    # a computer is reached over its owner's private network, never vsock:
     # the box offers nothing on the host-wide vsock, not even systemd's sshd
     boot.kernelParams = [ "systemd.ssh_auto=no" ];
     systemd.units."sshd-vsock.socket".enable = false;
@@ -64,5 +161,7 @@ in
         done
       '';
     };
-  };
+  } // lib.optionalAttrs storage {
+    commonty.storage.networkAttachGroup = lib.mkDefault "commonty-compute";
+  });
 }

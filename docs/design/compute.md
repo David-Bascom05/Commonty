@@ -30,9 +30,11 @@ accounts (accounts.md) for grants, organisations and moderation.
 - The member picks an OS image (Ubuntu, Debian, Fedora, NixOS) and installs
   software with its normal package manager. A devcontainer.json is optional.
 - Reaching it (decided 2026-12-08):
-  - SSH through the app, in Developer settings. The key stays in the app,
-    and the connection goes over iroh to the box (Networking), which hands
-    it to that VM's own vsock socket, so no port is open on any box.
+  - SSH through the app, in Developer settings. The key stays in the app.
+    The computer is on its owner's private network (Networking), and SSH
+    goes to `<computer>.<owner>.internal` over it (decided by David
+    2026-12-10: no vsock and no vsock daemon; the box opens no port, and
+    the guest's QEMU network takes nothing in).
   - A terminal in the app.
   - VS Code over the same SSH.
   - An optional public web port per computer, on the sites addressing
@@ -42,6 +44,18 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Its disk lives in storage: changed parts are saved continuously as
   encrypted chunks, and restoring uses storage's version history (storage.md,
   History). There is no separate snapshot system.
+  - The box tracks changed blocks (QEMU's dirty bitmaps) and streams them
+    every few seconds, so at most a few seconds are lost, and what is kept
+    is crash-consistent, like a power cut (decided 2026-12-09).
+  - The app gives the box a key per computer, sealed to that box and scoped
+    only to writing that computer's save folder in the owner's space; it
+    reads nothing else. The box writes encrypted changed-block chunks and a
+    manifest per save, and the app records them as versions in storage's
+    history. Games' per-VM world saves use the same scoped key.
+- Always on, for a computer (decided 2026-12-09, like AWS and GCP
+  auto-recovery): no standby VM. If its box dies, the controller restarts
+  it on another eligible box from the disk in storage within a minute or
+  two, and tells the owner. It is one VM, never two copies.
 - Save now: a quiesced, consistent save. Also made periodically.
 - Clone: a copy-on-write copy of the disk.
 - Stop and start. A stopped computer uses storage only. Optional idle
@@ -98,9 +112,13 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Unlike CI and storage, nothing forces own hardware here; the member
   decides. Secrets have their own rules (Secrets).
 - For an organisation, My hardware only means the organisation's boxes.
-- Always-on uses the control plane's existing placement: at least two
-  copies on different homes, replaced on loss (control-plane.md, Agreed
-  behavior). No separate failover.
+- Always-on sites and databases use the control plane's existing placement:
+  at least two copies on different homes, replaced on loss (control-plane.md,
+  Agreed behavior). No separate failover.
+- An always-on computer is one VM: when its box is lost, the controller
+  places it again on another eligible box (the same placement choice, My
+  hardware only included), which starts it from the disk's last streamed
+  save, and the owner is told (Remote computers).
 - Placement knows each box's measured upload speed and places by spare
   upload, under the owner's upload cap (default about 20%).
 - Box owners can opt out of hosting for others (The box owner's view).
@@ -420,16 +438,11 @@ Checked 2026-12-08.
 
 Inferred while writing this page, not yet decided with David:
 
-- What always-on's promise means for a remote computer, which is one VM and
-  cannot run as two copies: a restart elsewhere from its disk's last save?
 - The metered numbers and the at-once cap.
 - How a member contributes to an organisation's pool, and whether it comes
   out of their own allowance.
 - Whether a computer's disk counts against the member's storage limit, as
   the earlier remote-computer design said.
-- SSH to a computer: the app reaches the box over iroh (one transport),
-  and the box hands the stream to that VM's own vsock socket. Whether it
-  also rides the private network's addresses is open.
 - Whether Safe Browsing's non-commercial terms fit Commonty, or Web Risk is
   needed.
 - Mining detection: what it measures.
@@ -480,9 +493,66 @@ Built:
   console as a socket, nested virtualisation only where offered); save
   now's freeze, dirty-bitmap mark and thaw. Each computer's QEMU runs as
   its own user from the box's range, never shared, in a transient unit
-  confined to its own files with `-sandbox on`; its vsock is its own
-  vhost-device-vsock daemon's sockets, and the box offers nothing on the
-  host-wide vsock (no vhost_vsock, no sshd-vsock).
+  confined to its own files with `-sandbox on`. No vsock: the box offers
+  nothing on the host-wide vsock (no vhost_vsock, no sshd-vsock), and a
+  VM has no vsock device.
+
+- The box's computers service (`core/compute/box`, host and order;
+  `os/services/compute`): `commonty-compute-box serve` takes orders on a
+  socket only root reaches. Each order is an envelope the controller signed
+  for this fleet, this box (`compute/box/<id>`) and its epoch, with a
+  sequence above every order taken before, kept before the work starts, so
+  none is taken twice. Create, start, stop, save now, resize (a running
+  computer's disks grow at once, its cores and memory at the next start),
+  rebuild (a new system disk, another OS if named, /home kept unless
+  wiped), delete to Trash, restore and purge. Each computer gets the lowest
+  free user of the box's range, held while it is in Trash and freed only by
+  purge (64 users by default, so at most 64 computers a box); its disk key
+  is root's, copied to its tmpfs only while it runs.
+- One lock over the record, held only to check an order and to write down
+  what it did; the work runs outside it, one order at a time per computer,
+  so a slow or hostile guest holds up only its own computer. Every talk
+  with a guest (QMP, the guest agent) has a deadline and a cap on
+  what it passes over.
+- Root works only in directories that are root's, creating files without
+  following links and handing them over by descriptor; the computer's user
+  owns one directory, its sockets, which root never opens: QMP, the agent
+  are reached through a pipe running as that user, and qemu-img
+  runs as that user in a confined unit, after a check that the disk names
+  no external data file and only the backing file the box gave it.
+  Its OS image is copied once into the box's own images, since a disk names
+  its backing file by path. A box restart starts again what was running;
+  the service's restart leaves computers running.
+- The first-boot seed (`seed.rs`, cloud-init NoCloud): the owner's login
+  (no password, sudo) with only the type and key of each SSH key, public
+  DNS (Cloudflare's and Quad9's: QEMU's relay would ask the box's
+  resolvers, which are refused), /home on the second disk, made once and
+  kept by rebuilds, the guest agent, and a static NIC on each private
+  network the computer is on, its internet NIC by DHCP. Written as
+  JSON, so nothing a member names can change its shape.
+- The NixOS image (`core/compute/images`), with the guest agent, sshd and
+  /home built in; its NICs from the seed.
+- A computer's private networks (`attach.rs`, `qmp::nic`): its saved
+  settings name each network and its node there (`name.owner`, at most 4,
+  one NIC each). At start the box asks its network service's attach socket
+  (commonty_network::vm) for each: the settings go in the seed, and QEMU,
+  started waiting (`-S`), takes its end of each link over QMP (`getfd`,
+  then a stream netdev and a virtio-net NIC on a waiting PCIe port) from a
+  helper running as the computer's user, before the guest runs. A node the
+  records do not place on this box is refused, and so is the start. The
+  attach socket's group is the compute service's.
+- Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
+  strictly increasing sequence, so never twice; no two computers on a box
+  share a user, and each user is the range's; disks only grow.
+- The `compute-boot` VM test: the controller's orders make and start a real
+  NixOS guest on its owner's private network; SSH from her laptop to
+  `craft.alice.internal` over it, and from inside, the internet answers while
+  10.0.2.2, the box's LAN and WAN addresses, its home's LAN, port 25 and a
+  mining port do not; then save now through the guest agent, a service
+  restart, a socket swapped for a link by the computer's user (refused),
+  rebuild keeping /home, resize, a node not placed on this box refused, a
+  second computer's own user,
+  Trash and back, a forged and a replayed order.
 
 - The private network's core (`core/network`, `commonty-network`): the
   networks from the records (`records::networks`: members', organisations'
@@ -529,9 +599,10 @@ Built:
   forged or stale record changes nothing; whatever arrives, from whoever,
   everything held checks; what is held for a subject only gets newer.
 
-Not yet: running VMs on boxes (the service, the firewall loaded, the disk
-chunks into storage, SSH over iroh, the console and forwarding), the
-private network on boxes and in the app (see Internal notes), the app's
+Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
+streamed into storage with the scoped save key, the controller's placement
+of computers and always-on's restart on another box, the console and
+forwarding, the private network in the app (see Internal notes), the app's
 pages, and everything after remote computers in the order above.
 
 ## Interfaces for other services
@@ -546,6 +617,9 @@ stable, and changes are noted here.
   `chip_in_allowed(may_access, own, given, more)`, `kept`, `pool`.
 - `commonty_compute_core::egress`: `verdict(ip, port, mining_listed)` and
   `nft(table, uid)`, the firewall for the hosting service's user.
+- `commonty_compute_box::order::Order` and `order::verify`: what the
+  controller may ask of a box's computers, as signed `compute-v1`
+  envelopes for `compute/box/<box id>`.
 - `commonty_network::vm`, where a VM joins a private network: the compute
   service connects to the box's attach socket and calls
   `request(attach, net, node)` (`net` the network's id, `node` its
@@ -571,12 +645,28 @@ stable, and changes are noted here.
 - `commonty_network::kept::sign_invites(device, &Invites)`: a game server's
   invite list, offered on the feed by the owner's device.
 - `commonty_compute_box::computer::Computer`: the saved settings
-  (`check`, `resize`, `needs`); `qemu::Installed` (`make_root`,
-  `make_home`, `grow`, `launch(computer, dirs, vsock_cid)`, `memory_max`) and `qemu::Dirs`, and
+  (`check`, `resize`, `needs`); `qemu::Installed` (`make_root(computer,
+  image, dirs)`,
+  `make_home`, `grow`, `launch(computer, dirs)` (each of `computer.networks` a waiting
+  port), `qemu::nic`, `unit`, `memory_max`) and `qemu::Dirs`, and
   `qemu::save_now`. A game server is a `Computer` whose image is the
   game's.
 
 ## Internal notes
+
+Remote computers, 2026-12-10 (branch `compute-boot`, PR #136):
+
+- Architecture choices (how a computer is reached, what runs beside its
+  VM, what the box trusts) go to David before they are built. Vsock was
+  dropped by his decision after vhost-device-vsock 0.3.0 proved unreliable:
+  it drops a guest's packets over 32 KiB (Linux 6.18 sends them in pieces),
+  closes a connection whose CONNECT line arrives in two reads, and stalls
+  SSH when both ends send at once.
+- Next: the changed blocks streamed into storage with the scoped save key,
+  then the controller's placement (orders carry each computer's networks
+  and its node names; games need the same for server records), always-on's
+  restart elsewhere, and a NIC put back when the box's network service
+  restarts (QEMU keeps its end; the router's end goes with the service).
 
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
