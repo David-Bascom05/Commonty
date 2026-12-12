@@ -53,7 +53,18 @@ export function play(video, source, url, cannot, turned = () => {}) {
 const held = new Map();
 const MOST_HELD = 2;
 
-const drop = (h) => { h.p.stop(); h.video.remove(); URL.revokeObjectURL(h.video.src); };
+const drop = (h) => { h.p.stop(); h.video.remove(); };
+
+/// The window's player behind `video` let go now: its decoders, sound output
+/// and MediaSource. A closed player left to the garbage collector kept them
+/// all running (WebKitGTK: about 10 threads and 40 MB each, never collected).
+export function release(video) {
+  const src = video.getAttribute("src");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  if (src?.startsWith("blob:")) URL.revokeObjectURL(src);
+}
 
 /// Hold `url`, paused, until `takeHeld` or newer holds, in the `{ video, source }`
 /// `make()` gives (the video with the source's address and in the page, so
@@ -249,6 +260,7 @@ function player(video, source, url) {
     file.stop();
     video.removeEventListener("seeking", seeking);
     video.removeEventListener("timeupdate", trim);
+    release(video);
   }
   source.addEventListener("sourceopen", () => phase("open"), { once: true });
   if (source.readyState === "open") pump();

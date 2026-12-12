@@ -177,3 +177,45 @@ fn a_download_plays_offline_and_makes_room_only_from_watched() {
     assert!(m.downloads().is_empty());
     assert!(m.video_range(&lib, &v, 0, 10).is_err(), "gone from this device");
 }
+
+// The player closed while reads are still keeping what they brought: the
+// close's write (its place) and the cache's writer never wait on each other.
+// As the app holds the library: reads share it, the place takes it alone;
+// pictures kept behind reads and put at once, past a small cap that trims
+#[test]
+fn a_close_while_the_cache_writes_never_waits_on_it() {
+    let lib = std::sync::Arc::new(Mem::default());
+    let mine = Mem::default();
+    let d1 = tempfile::tempdir().unwrap();
+    let one = Movies::open(d1.path(), [1; 32], [2; 32], "family1").unwrap();
+    let names: Vec<String> = (0..300).map(|i| one.put_art(lib.as_ref(), &format!("poster {i}"), &bytes(64 << 10, i as u8)).unwrap()).collect();
+    let d2 = tempfile::tempdir().unwrap();
+    let two = Movies::open_with(d2.path(), [3; 32], [2; 32], "family1", 2 << 20).unwrap();
+    two.settle();
+    let two = std::sync::Arc::new(std::sync::RwLock::new(two));
+    let (done, finished) = std::sync::mpsc::channel();
+    let readers: Vec<_> = (0..3).map(|r| {
+        let (two, lib, names) = (two.clone(), lib.clone(), names.clone());
+        std::thread::spawn(move || {
+            for (i, n) in names.iter().enumerate().filter(|(i, _)| i % 3 == r) {
+                let m = two.read().unwrap();
+                assert_eq!(*m.art(lib.as_ref(), n).unwrap(), bytes(64 << 10, i as u8));
+                if i % 10 == 0 { m.put_art(lib.as_ref(), &format!("still {i}"), &bytes(32 << 10, 9)).unwrap(); }
+            }
+        })
+    }).collect();
+    std::thread::spawn(move || {
+        for at in 0..300 {
+            two_place(&two, &mine, at);
+        }
+        for r in readers { r.join().unwrap(); }
+        two.read().unwrap().flush_kept();
+        assert!(two.read().unwrap().recent_bytes() <= 2 << 20);
+        done.send(()).unwrap();
+    });
+    finished.recv_timeout(std::time::Duration::from_secs(60)).expect("a close waited on the cache's writes");
+}
+
+fn two_place(two: &std::sync::RwLock<Movies>, mine: &Mem, at: u32) {
+    let _ = two.write().unwrap().set_place(&Mine(mine), "00000000000000000000000000000001", Place::new(at, Some(6000), i64::from(at), "laptop"), at % 50 == 0);
+}

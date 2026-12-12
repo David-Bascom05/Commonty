@@ -973,6 +973,10 @@ fn desktop() -> Vec<Step> {
         s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-r-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
         s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-ribbon')"),
+        // closed while a seek's bytes are still on their way: the window's
+        // player is let go at once (2026-12-12: closed players kept their
+        // decoders and sound output running, about 40 MB each)
+        s("MoviesCloseMidRead", "(async () => { window.__mvClosed = null; [...document.querySelectorAll('.mv-r-actions button')].find((b) => b.textContent === 'Start over').click(); for (let i = 0; i < 500 && !(document.querySelector('.mv-player video')?.currentTime > 0.1); i++) await new Promise((r) => setTimeout(r, 10)); const v = document.querySelector('.mv-player video'); v.currentTime = 7; window.__mvClosed = v; document.querySelector('.mv-player .mv-p-top button').click(); })()", "=window.__mvClosed && !document.querySelector('.mv-player') && document.querySelector('.mv-ribbon') && !window.__mvClosed.getAttribute('src') && window.__mvClosed.networkState === HTMLMediaElement.NETWORK_EMPTY"),
         // Movies never blank (2026-12-11: an empty library stayed blank while
         // the client was out on a sync): TMDB slow then failing changes
         // nothing drawn and says nothing; a library slow to open shows its

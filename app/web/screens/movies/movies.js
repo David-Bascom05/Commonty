@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, size } from "../../app.js";
-import { play as playVideo, hold, takeHeld, letGo } from "../photos/video.js";
+import { play as playVideo, hold, takeHeld, letGo, release } from "../photos/video.js";
 import { currentSpace } from "../../space.js";
 
 const scheme = (() => {
@@ -657,7 +657,7 @@ function stopPlaying() {
   playing = null;
   p.save(true);
   p.stop?.();
-  p.video.pause();
+  release(p.video);
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   p.overlay.remove();
 }
