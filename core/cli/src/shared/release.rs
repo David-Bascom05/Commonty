@@ -18,6 +18,12 @@ const SIGNER: &str = "admin";
 /// The GitHub release whose files say which release of each kind is newest
 pub const INDEX_TAG: &str = "index";
 pub const OS_INDEX: &str = "os.json";
+/// The index and its signature in one file (`envelope`): one download, so a
+/// cache can never hand out the new index with the old signature or the
+/// other way round. `os.json` and `os.json.sig` stay beside it for agents
+/// from before it (docs/internal/releases.md)
+pub const OS_SIGNED: &str = "os.signed";
+const ARMOUR: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
 /// An index and its signature are a few hundred bytes
 pub const MOST_INDEX: u64 = 64 * 1024;
 /// A release lists each box's system: far less than this
@@ -185,6 +191,73 @@ pub fn index_url(source: &str) -> String {
     format!("{source}/download/{INDEX_TAG}/{OS_INDEX}")
 }
 
+pub fn signed_index_url(source: &str) -> String {
+    format!("{source}/download/{INDEX_TAG}/{OS_SIGNED}")
+}
+
+/// An index and its SSH signature as one file: the index's bytes exactly,
+/// then the signature's armour
+pub fn envelope(message: &[u8], signature: &[u8]) -> Vec<u8> {
+    [message, signature].concat()
+}
+
+/// The index and the signature an envelope holds; None when it holds no
+/// signature, or one that does not run to its end
+pub fn open_envelope(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let at = bytes.windows(ARMOUR.len()).position(|w| w == ARMOUR)?;
+    let (message, signature) = bytes.split_at(at);
+    let tail = std::str::from_utf8(signature).ok()?.trim_end();
+    tail.ends_with("-----END SSH SIGNATURE-----").then_some((message, signature))
+}
+
+/// What a check of a signature found: no release key signed exactly this.
+/// A cache serving an index or release beside an older signature looks the
+/// same, so the agent asks again shortly (`retrying`)
+#[derive(Debug)]
+pub struct NotSigned;
+
+impl std::fmt::Display for NotSigned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("not signed by a release key")
+    }
+}
+
+impl std::error::Error for NotSigned {}
+
+pub fn not_signed(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<NotSigned>())
+}
+
+/// How long the agent waits before asking again after a signature that did
+/// not check out, a few minutes in all
+pub const SIGNATURE_RETRIES: [std::time::Duration; 3] = [
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(45),
+    std::time::Duration::from_secs(120),
+];
+
+/// `f`, again after each of `waits` while what it fetched was not signed;
+/// any other failure, or the last one, is the answer
+pub fn retrying<T>(
+    waits: &[std::time::Duration],
+    sleep: impl Fn(std::time::Duration),
+    mut f: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    let mut waits = waits.iter();
+    loop {
+        match f() {
+            Err(e) if not_signed(&e) => match waits.next() {
+                Some(w) => {
+                    println!("{e:#}: asking again in {}s", w.as_secs());
+                    sleep(*w);
+                }
+                None => return Err(e),
+            },
+            other => return other,
+        }
+    }
+}
+
 pub fn tag(counter: u64) -> String {
     format!("v0.{counter}")
 }
@@ -251,7 +324,7 @@ fn verified(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -
     // a refusal can close the pipe before it has been written
     let _ = child.stdin.take().context("no stdin")?.write_all(message);
     if !child.wait()?.success() {
-        bail!("not signed by a release key");
+        return Err(NotSigned.into());
     }
     Ok(())
 }
@@ -281,9 +354,23 @@ pub fn locate(
     }
     let message = work.join("index.json");
     let signature = work.join("index.json.sig");
-    let url = index_url(source);
-    let got = get(&url, &message, MOST_INDEX)
-        .and_then(|()| get(&format!("{url}.sig"), &signature, MOST_INDEX));
+    let enveloped = work.join("index.signed");
+    // the index and its signature in one file; the pair where the source has
+    // no envelope yet (published before it)
+    let got = match get(&signed_index_url(source), &enveloped, MOST_INDEX) {
+        Ok(()) => {
+            let bytes = fs::read(&enveloped)?;
+            let (m, s) = open_envelope(&bytes).context("an index envelope with no signature")?;
+            fs::write(&message, m)?;
+            fs::write(&signature, s)?;
+            Ok(())
+        }
+        Err(_) => {
+            let url = index_url(source);
+            get(&url, &message, MOST_INDEX)
+                .and_then(|()| get(&format!("{url}.sig"), &signature, MOST_INDEX))
+        }
+    };
     if let Err(why) = got {
         // until every box reads the index (docs/internal/releases.md)
         println!("{source}: no index ({why:#}); trying the release marked latest");
@@ -823,6 +910,81 @@ mod tests {
         let place = at(&mixed, None).unwrap();
         let disagree = fetch_at(&place, serve(&mixed), &k.dir, &signers).unwrap_err();
         assert!(disagree.to_string().contains("disagree"), "{disagree}");
+    }
+
+    // The index and its signature in one file: read first, so an old
+    // signature beside a new os.json (a cache between the two uploads) is
+    // never what a box checks; a source with only the pair (published before
+    // the envelope) still reads; an envelope whose halves disagree is refused
+    #[test]
+    fn the_index_envelope_is_one_fetch_and_the_pair_still_reads() {
+        let k = Keys::new("envelope");
+        let signers = k.dir.join("signers");
+        let at = |files: &Served| locate(SOURCE, Some(6), serve(files), &k.dir, &signers);
+        let index8 = serde_json::to_vec(&Newest::os(SOURCE, 8)).unwrap();
+        let sig8 = k.sign("key", INDEX_NAMESPACE, &index8);
+
+        // a cache serving release 8's os.json beside 7's signature, and the envelope
+        let mut files = published(&k, &Newest::os(SOURCE, 7), "key", INDEX_NAMESPACE, 7);
+        files.extend(published(&k, &Newest::os(SOURCE, 8), "key", INDEX_NAMESPACE, 8));
+        let mut mismatched = files.clone();
+        mismatched.insert(index_url(SOURCE), index8.clone());
+        mismatched.insert(format!("{}.sig", index_url(SOURCE)), k.sign("key", INDEX_NAMESPACE, &serde_json::to_vec(&Newest::os(SOURCE, 7)).unwrap()));
+        let paired = at(&mismatched).unwrap_err();
+        assert!(not_signed(&paired), "{paired:#}");
+        mismatched.insert(signed_index_url(SOURCE), envelope(&index8, &sig8));
+        assert_eq!(at(&mismatched).unwrap().counter, Some(8), "the envelope is read first");
+
+        // only the pair, as published before the envelope
+        assert_eq!(at(&files).unwrap().counter, Some(8));
+
+        // an envelope whose signature is over another index, or that has none
+        let mut torn = files.clone();
+        let sig7 = k.sign("key", INDEX_NAMESPACE, &serde_json::to_vec(&Newest::os(SOURCE, 7)).unwrap());
+        torn.insert(signed_index_url(SOURCE), envelope(&index8, &sig7));
+        assert!(not_signed(&at(&torn).unwrap_err()));
+        torn.insert(signed_index_url(SOURCE), index8.clone());
+        assert!(at(&torn).is_err());
+        // one a stranger signed
+        torn.insert(signed_index_url(SOURCE), envelope(&index8, &k.sign("stranger", INDEX_NAMESPACE, &index8)));
+        assert!(not_signed(&at(&torn).unwrap_err()));
+
+        // the envelope's halves are the index and signature exactly
+        let e = envelope(&index8, &sig8);
+        assert_eq!(open_envelope(&e), Some((&index8[..], &sig8[..])));
+        assert_eq!(open_envelope(&e[..e.len() - 10]), None, "cut short");
+    }
+
+    // A signature that does not check out is asked again after each wait,
+    // then given up; anything else is the answer at once
+    #[test]
+    fn a_signature_failure_is_asked_again_and_nothing_else_is() {
+        use std::cell::{Cell, RefCell};
+        let waits = [std::time::Duration::from_secs(1), std::time::Duration::from_secs(2)];
+        let slept = RefCell::new(Vec::new());
+        let sleep = |d| slept.borrow_mut().push(d);
+        let calls = Cell::new(0);
+        let got = retrying(&waits, sleep, || {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 { Err(anyhow::Error::new(NotSigned).context("index")) } else { Ok(7) }
+        });
+        assert_eq!((got.unwrap(), calls.get()), (7, 3));
+        assert_eq!(*slept.borrow(), waits.to_vec());
+
+        calls.set(0);
+        let never = retrying(&waits, |_| {}, || -> Result<u8> {
+            calls.set(calls.get() + 1);
+            Err(NotSigned.into())
+        });
+        assert!(not_signed(&never.unwrap_err()));
+        assert_eq!(calls.get(), 3, "once, then once after each wait");
+
+        calls.set(0);
+        let other = retrying(&waits, |_| panic!("waited"), || -> Result<u8> {
+            calls.set(calls.get() + 1);
+            bail!("404")
+        });
+        assert!(other.is_err() && calls.get() == 1);
     }
 
     #[test]

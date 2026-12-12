@@ -59,6 +59,7 @@ let
         fleet.alertsUrl != null && config.commonty.unlock.enable
       ) "--rollout=${config.commonty.tpm.run} ${lib.getExe ask}"
       ++ lib.optional (!cfg.proveBoot) "--no-boot-proof"
+      ++ map (w: "--signature-retry=${toString w}") cfg.signatureRetries
       ++ lib.optional config.commonty.tunnel.enable "--tunnel=http://${config.commonty.tunnel.metrics}/ready"
       ++ extra
       ++ [ step ]
@@ -119,6 +120,15 @@ in
       type = lib.types.bool;
       default = true;
       description = "Restart, in the window, into a release that was switched to: it is not healthy until it has booted. Off only in tests of other things.";
+    };
+    signatureRetries = lib.mkOption {
+      type = lib.types.listOf lib.types.ints.unsigned;
+      default = [
+        15
+        45
+        120
+      ];
+      description = "Seconds to wait before each new try after a signature that does not check out: right after a release, a cache can serve a new file beside an old signature. Empty: the agent's own (15, 45 and 120).";
     };
     deadline = lib.mkOption {
       type = lib.types.ints.positive;
