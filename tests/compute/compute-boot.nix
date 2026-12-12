@@ -57,6 +57,8 @@ egress
         commonty.compute = {
           inherit pins;
           attach = "/run/privnet.sock";
+          # what a box builds itself (os/services/compute/images.nix)
+          images = "${pkgs.callPackage ../../core/compute/images { }}";
           capacity = { cpuMillis = 2000; memory = 1610612736; };
         };
         environment.systemPackages = [ sign pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];

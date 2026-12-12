@@ -56,6 +56,10 @@ pub struct Config {
     /// what this box gives computers at once
     pub cpu_millis: u64,
     pub memory: u64,
+    /// the group whose members hand orders on (the control agent's): the
+    /// orders socket is root's alone without one
+    #[serde(default)]
+    pub orders_gid: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

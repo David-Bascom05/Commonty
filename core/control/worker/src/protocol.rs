@@ -64,6 +64,10 @@ pub struct Observed {
     /// attached phones, each as digest(box key, serial): no serial leaves the box
     #[serde(default)]
     pub android: Vec<String>,
+    /// the OS images it has built for remote computers, sorted
+    /// (os/services/compute/images.nix)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compute_images: Vec<String>,
 }
 impl Observed {
     pub fn is_empty(&self) -> bool {
@@ -77,6 +81,8 @@ impl Observed {
             || self.android.windows(2).any(|w| w[0] >= w[1])
             || self.android.iter().any(|a| !reference(a))
             || (self.windows_edition.is_some() && !self.msdm)
+            || self.compute_images.windows(2).any(|w| w[0] >= w[1])
+            || self.compute_images.iter().any(|i| !crate::compute::OSES.contains(&i.as_str()))
         {
             return Err("invalid observations".into());
         }

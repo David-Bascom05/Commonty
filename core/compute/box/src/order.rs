@@ -232,4 +232,36 @@ pub mod tests {
         assert!(verify(&p, &e, 0, 1000).is_err(), "nothing unknown is taken");
         assert_eq!(bare_keys(&[SSH.into()]), vec![SSH.rsplit_once(' ').unwrap().0.to_string()]);
     }
+
+    // the controller's own orders (commonty-control-worker, compute.rs) are
+    // what this box takes, in their order
+    #[test]
+    fn the_controllers_orders_are_taken() {
+        use commonty_control_worker::compute::{Ask, Candidate, Computers};
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let p = pins(&key);
+        let mut c = Computers::default();
+        let on = Candidate {
+            id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: false, genuine: true,
+            capabilities: vec![], kvm: true, images: vec!["nixos".into()],
+        };
+        let ask = Ask {
+            id: "0123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), cpu_millis: 1000, memory: GIB,
+            root_bytes: 8 * GIB, home_bytes: GIB, place: "any".into(), user: "dana".into(), ssh_keys: vec![SSH.into()],
+        };
+        c.create(&[1; 32], "Dana", &ask, &on, 1000).unwrap();
+        c.change(&[1; 32], "0123456789abcdef", "delete", 1001).unwrap();
+        let orders = c.answer(p.box_id, 0, &p.fleet, p.controller_epoch, 1000, &key).unwrap();
+        let mut last = 0;
+        let mut taken = vec![];
+        for e in &orders {
+            taken.push(verify(&p, e, last, 1000).unwrap());
+            last = e.sequence;
+        }
+        let Order::Create { settings, user, .. } = &taken[0] else { panic!("{taken:?}") };
+        assert_eq!((settings.name.as_str(), user.as_str(), settings.place), ("dev", "dana", Where::Any));
+        assert_eq!(settings.networks[0].node, "dev.dana");
+        assert_eq!(taken[1], Order::Start { id: "0123456789abcdef".into() });
+        assert_eq!(taken[2], Order::Delete { id: "0123456789abcdef".into() });
+    }
 }

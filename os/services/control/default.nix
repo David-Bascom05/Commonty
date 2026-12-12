@@ -339,7 +339,10 @@ in
             ];
             # the storage box's live change feed socket (/run/commonty-feed,
             # its group's): CI job states and owner events are told there
-            SupplementaryGroups = lib.optional (config.commonty.storage.enable or false) "commonty-storage";
+            SupplementaryGroups = lib.optional (config.commonty.storage.enable or false) "commonty-storage"
+              # the controller's orders for this box's computers, handed to
+              # the compute service, which checks each (os/services/compute)
+              ++ lib.optional (config.commonty.compute.enable or false) "commonty-compute-orders";
             PrivateTmp = true;
             PrivateDevices = true;
             NoNewPrivileges = true;

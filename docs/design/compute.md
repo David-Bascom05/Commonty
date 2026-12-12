@@ -1,7 +1,7 @@
 # Remote computers and hosting
 
-Status: designed 2026-12-08 (David, in conversation), nothing built. Open
-questions are listed near the end.
+Status: designed 2026-12-08 (David, in conversation); remote computers
+being built (Built and not yet). Open questions are listed near the end.
 
 This page covers members running their own code on the fleet: remote
 computers (a persistent Linux machine of their own, reached over SSH) and
@@ -601,11 +601,54 @@ Built:
   forged or stale record changes nothing; whatever arrives, from whoever,
   everything held checks; what is held for a subject only gets newer.
 
+- Which boxes host computers (`os/services/compute/capability.nix`,
+  decided by David 2026-12-12: from a box's facts, never by hand): an x86
+  box with 12 GiB or more. Computers get a quarter of its cores and of its
+  memory. The release names it in the box's signed capabilities (`compute`,
+  `compute-cpu:<thousandths>`, `compute-memory:<MiB>`). KVM and the OS images
+  it has built the box reports as what it sees on itself
+  (`Observed.compute_images`).
+- The OS images are built on the box, not shipped in releases (David,
+  2026-12-12): `commonty-compute-images` (`os/services/compute/images.nix`)
+  builds `checks.<system>.compute-image-nixos` from the revision in
+  `core/compute/images/pin.json`, as CI's runner images are built: at idle
+  priority, on one core and in 3 GiB, every six hours and after boot, only
+  while a quarter of the disk stays free, never failing the unit. The ready
+  image is `/var/lib/commonty-compute-images/<os>.qcow2`; the one before
+  goes once the next is in, since each computer's disk has its own copy.
+  Move the pin when the image recipe or what the guest expects of the seed
+  changes.
+- The controller's placement (`core/control/worker`, compute.rs): a
+  member's device asks `computer-create` (the app's settings, an id it
+  made, a name on the private network, the login and SSH keys). The
+  controller picks a box: one that hosts computers, has KVM and the image,
+  and may run it by the member's choice. That means the member's own boxes
+  always. Other people's boxes count only for Any box, and only the fleet's
+  own (the admin's pinned inventory) for now, until boxes attest. The box
+  needs room for what runs there (QEMU's own memory included), pinned work
+  under the fleet's pin share, and on others' boxes the always-on allowance
+  (the deployment's `compute`, fleet.json's numbers). The member's own box
+  comes first, then the most memory free. It places the computer on the
+  member's network as `<name>.<member>` (network.rs) and keeps a create
+  and a start for that box, each with the box's next count.
+  `computer-change` starts, stops or deletes it (a delete ends its
+  placement with a tombstone), and `computers` lists them.
+- A box's agent asks `compute-orders` past the last order it handed on:
+  on the `compute-v1` hint, hourly, and again after each order. It gets at
+  most four, signed afresh for that box and epoch to last two minutes. It
+  hands them one at a time, on a thread of its own, to the compute
+  service's socket (group `commonty-compute-orders`, the agent's only).
+  Orders wait a day at most; nothing is written per ask (cost.rs
+  `ROWS_PER_COMPUTE_ASK = 0`, and 6 rows per `computer-create`, measured in
+  `controller_rows_written_a_day`).
+
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
-streamed into storage with the scoped save key, the controller's placement
-of computers and always-on's restart on another box, the console and
-forwarding, the private network in the app (see Internal notes), the app's
-pages, and everything after remote computers in the order above.
+streamed into storage with the scoped save key, always-on's restart on
+another box, the box telling the controller an order failed (a create that
+fails on the box today leaves the controller's record running), the
+console and forwarding, the private network in the app (see Internal
+notes), the app's pages, and everything after remote computers in the
+order above.
 
 ## Interfaces for other services
 

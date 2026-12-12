@@ -41,6 +41,9 @@
       # and reports to the control Worker, which places what it runs, once
       # the fleet names one and the box runs a service it places
       controls = stores && fleet ? controlUrl && fleet ? controlKey && readsUsers;
+      compute = import ../services/compute/capability.nix { inherit lib; };
+      ramGiB = (facts.memory or 0) / (1024 * 1024 * 1024);
+      hosts = compute.hosts { inherit (facts) system; memoryGiB = ramGiB; };
     in
     lib.nixosSystem {
       specialArgs = { inherit inputs; };
@@ -66,6 +69,7 @@
         ../services/git
         ../services/control
         ../services/ci
+        ../services/compute
         (
           { config, ... }:
           {
@@ -155,6 +159,25 @@
                   guestProtocol = pin.guest_protocol;
                   cpus = facts.ci.buildCpus or 1;
                   memoryGiB = ci.buildMemoryGiB { memoryGiB = ram; windowsLean = lean; };
+                };
+              }
+            );
+            # hosts members' remote computers once it reports to the
+            # controller and its facts qualify (capability.nix), never by
+            # hand; it builds their OS images itself (docs/design/compute.md)
+            commonty.compute = lib.mkIf (controls && hosts) (
+              let
+                c = compute.capacity { inherit (facts) cpus; memoryGiB = ramGiB; };
+              in
+              {
+                enable = true;
+                capacity = {
+                  inherit (c) cpuMillis;
+                  memory = c.memoryMiB * 1024 * 1024;
+                };
+                imageBuild = {
+                  revision = (lib.importJSON ../../core/compute/images/pin.json).revision;
+                  memoryGiB = compute.imageBuildMemoryGiB;
                 };
               }
             );
