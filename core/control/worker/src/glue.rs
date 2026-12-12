@@ -621,6 +621,19 @@ impl Controller {
         let row = rows.to_array::<TextRow>().ok()?.into_iter().next()?;
         serde_json::from_str(&row.value).ok()
     }
+    /// Hints to one box's sockets
+    fn send_hints(&self, engine: &Engine, box_key: &str, what: &[&'static str]) {
+        if what.is_empty() {
+            return;
+        }
+        if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
+            for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
+                for w in what {
+                    let _ = socket.send_with_str(w);
+                }
+            }
+        }
+    }
     /// The alarm in `seconds`, unless one is set sooner already
     async fn arm_in(&self, seconds: u64) -> Result<()> {
         let at = (Date::now().as_millis() as i64).saturating_add((seconds as i64).saturating_mul(1000));
@@ -1512,19 +1525,6 @@ impl DurableObject for Controller {
         };
         self.arm().await?;
         Response::from_json(&reply)
-    }
-    /// Hints to one box's sockets
-    fn send_hints(&self, engine: &Engine, box_key: &str, what: &[&'static str]) {
-        if what.is_empty() {
-            return;
-        }
-        if let Some(n) = engine.state.nodes.values().find(|n| n.key == box_key) {
-            for socket in self.state.get_websockets_with_tag(&format!("box/{}", n.id)) {
-                for w in what {
-                    let _ = socket.send_with_str(w);
-                }
-            }
-        }
     }
     async fn alarm(&self) -> Result<Response> {
         let config = self.config()?;
