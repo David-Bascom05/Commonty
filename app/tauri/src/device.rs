@@ -616,19 +616,28 @@ impl Device {
 
     /// A signal from the box followed (feed.rs): what changed synced at
     /// once, mail taken in, the window told. Only while unlocked; a sync
-    /// already under way is waited for, and covers it. True when it synced
-    pub fn sync_on_signal(&self, p: &crate::feed::Pending) -> bool {
+    /// already under way is waited for, and covers it. True when it synced.
+    /// `taken`: called once what changed is taken in and readable, before it
+    /// is saved and told to the boxes (`Client::sync_take`), so the window
+    /// draws it without waiting for the disk
+    pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool {
         if !p.any() || !self.is_unlocked_now() {
             return false;
         }
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
-            let Some(result) = self.with_client_away(|client| client.sync().map(|_| ())) else {
+            let Some(took) = self.with_client_away(|client| client.sync_take()) else {
                 return false;
             };
-            if let Err(e) = result {
-                eprintln!("sync on a signal: {e}");
+            match took {
+                Ok(t) => {
+                    taken();
+                    if let Some(Err(e)) = self.with_client_away(|client| client.sync_finish(t)) {
+                        eprintln!("sync on a signal: {e}");
+                    }
+                }
+                Err(e) => eprintln!("sync on a signal: {e}"),
             }
         }
         // an album read again into Photos' cache; a shared library or

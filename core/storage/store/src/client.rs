@@ -99,6 +99,15 @@ pub struct SyncReport {
     pub resynced: bool,
 }
 
+/// What a sync took in, still to save and tell (`sync_finish`): the lists
+/// each place gave, and whether it stopped before taking anything in.
+#[derive(Debug, Default)]
+pub struct Taken {
+    pub report: SyncReport,
+    listed: HashMap<u64, Vec<String>>,
+    done: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct GcReport {
     // mostly-unused bundles whose live chunks moved to a new bundle
@@ -224,6 +233,10 @@ pub struct Client {
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
     saved: Option<[u8; 32]>,
+    // a sync took in what the catalog on the disk does not hold yet
+    // (`sync_take`, before `sync_finish`): the next commit saves the whole
+    // catalog, flushed, not a log record on the older one
+    unsaved_intake: bool,
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
@@ -665,6 +678,7 @@ impl Client {
             taken: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
+            unsaved_intake: false,
             local: None,
             cat,
             stores: HashMap::new(),
@@ -1921,6 +1935,7 @@ impl Client {
     // holds everything. Saves in between only append to the log (`commit_log`).
     pub fn save(&mut self) -> Result<(), Error> {
         self.pending.clear();
+        self.unsaved_intake = false;
         self.cat.snapshot += 1;
         let plain = self.cat.encode(false);
         let bytes = match &self.local {
@@ -1960,7 +1975,7 @@ impl Client {
     // A crash part way leaves a record that fails its checksum on reopening.
     fn commit_log(&mut self) -> Result<(), Error> {
         let entries = std::mem::take(&mut self.pending);
-        if self.log_len == 0 || self.log_len > LOG_LIMIT {
+        if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
             return self.save();
         }
         let rec = match &self.local {
@@ -3904,7 +3919,23 @@ impl Client {
     // Devices
 
     pub fn sync(&mut self) -> Result<SyncReport, Error> {
+        let taken = self.sync_take()?;
+        self.sync_finish(taken)
+    }
+
+    /// A sync's first half: the account read, this device's bundles sent,
+    /// and every other device's catalog taken in, in memory. What it took in
+    /// can be read at once; it is on the disk and told to the places only by
+    /// `sync_finish`, in that order (a place is never told what this device
+    /// could forget in a crash: its marks of what others may delete). A
+    /// commit in between saves the whole catalog, flushed. A client dropped
+    /// in between takes it all in again at its next sync.
+    pub fn sync_take(&mut self) -> Result<Taken, Error> {
         let mut report = SyncReport::default();
+        // an earlier take not finished yet: on the disk before anything is told
+        if self.unsaved_intake {
+            self.save()?;
+        }
         self.refresh_account()?;
         if self.resync || self.dir.join("resync").exists() {
             // records signed again by this device, and what boxes hold read
@@ -3949,7 +3980,7 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 {
-            return Ok(report);
+            return Ok(Taken { report, listed, done: true });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
@@ -4020,11 +4051,24 @@ impl Client {
         }
         self.rebuild_parents();
         self.sign_keeps();
+        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+            self.unsaved_intake = true;
+        }
+        Ok(Taken { report, listed, done: false })
+    }
+
+    /// A sync's second half (`sync_take`): what it took in saved, flushed,
+    /// then this device's catalog told to every place, as `sync` always did.
+    pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
+        let Taken { mut report, listed, done } = taken;
+        if done {
+            return Ok(report);
+        }
         // nothing new but the times places answered (which move every sync
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        if self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.save()?;
         }
         // bundles under an older generation stay as they are: a revoke
