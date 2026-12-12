@@ -705,6 +705,8 @@ impl Device {
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        // where Photos' and Movies' files are, with their keys: gone with the lock
+        crate::plans::forget(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
