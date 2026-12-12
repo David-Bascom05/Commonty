@@ -22,18 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 1 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 2 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 3 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 4 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 5 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 6 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 7 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 8 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 9 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 10 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 11 }
-          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 12 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 1 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 2 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 3 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 4 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 5 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 6 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 7 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 8 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 9 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 10 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 11 }
+          - { rev: dcbece0dd11b4eb500da09b8a3c6f9445cc6cf17, arm: split, rep: 12 }
     runs-on: ubuntu-24.04
     defaults:
       run:
