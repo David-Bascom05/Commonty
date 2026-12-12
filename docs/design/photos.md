@@ -161,6 +161,16 @@ at the size it is shown. It is met by making loading and drawing fast:
   viewed (Nothing keeps none). The map's tiles and Movies' pictures share
   that budget. Everything else is fetched from the boxes when it is looked
   at, read with no client held while the boxes answer.
+- Reads never wait for the client (2026-12-11: Photos went blank while a
+  sync held it). Where each picture is, and the key that opens it, is taken
+  from the client at an unlock (the grid's packs) and at each sync
+  (everything), while it is in hand (app plans.rs, storage plan.rs). A
+  picture is read from this device's storage cache when its bundle is not
+  on the boxes yet, else from the boxes. Opening the timeline answers from
+  the records alone; the newest month's tiles are fetched behind it.
+- A picture leaves the recent cache only once storage says its other copy
+  is Stored on the boxes; nothing leaves it before this version has opened
+  and answered, so going back to an older version finds what it left.
 - The timeline's index loads first, from the device's disk: the first screen
   is instant, offline too.
 - Grid: real thumbnails at the grid's display size, and a 2x size for hi-dpi

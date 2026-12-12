@@ -103,26 +103,25 @@ pub(crate) fn forget(device: &Device) {
 
 struct Store<'a>(&'a Device);
 impl Blobs for Store<'_> {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.0.with_client(|c| c.get(name).map_err(|e| e.to_string())) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string())) }
-    fn delete(&self, name: &str) -> Result<(), String> { self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string())) }
+    // read with no client held while the boxes answer (plans.rs)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-        use std::io::{Read, Seek, SeekFrom};
-        self.0.with_client(|c| {
-            let mut r = c.reader(name).map_err(|e| e.to_string())?;
-            r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-            let mut out = Vec::new();
-            r.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
-            Ok(out)
-        })
-    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| crate::device::now().saturating_sub(synced) as i64)
@@ -390,6 +389,8 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     // the person's own library where it always was; each organisation's beside it
     let cache = if space == ME { dir.join("cache") } else { dir.join("s").join(space) };
     let lib = Arc::new(RwLock::new(Movies::open_with(&cache, *key, *fp_key, space, recent_cap(device))?));
+    // a picture here goes only once its other copy is Stored on the boxes
+    lib.read().unwrap_or_else(|e| e.into_inner()).set_safe(crate::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(k, o.clone());
@@ -489,7 +490,12 @@ impl Device {
         let held = || self.movies_rights_held(&space);
         let home_now = |converts: bool, rights: Value| home(&o.lib.read().unwrap_or_else(|e| e.into_inner()), &o.token, now, converts, rights);
         match what {
-            "open" => Ok(home_now(self.movies_converts(false), held())),
+            "open" => {
+                let home = home_now(self.movies_converts(false), held());
+                // this version opened and answered: what an older one kept may go now
+                o.lib.read().unwrap_or_else(|e| e.into_inner()).settle();
+                Ok(home)
+            }
             "refresh" => {
                 let rights = if space == ME { held() } else { self.movies_rights(&space).unwrap_or_else(|_| held()) };
                 // a shared library nobody has added to yet has no namespace: nothing to read

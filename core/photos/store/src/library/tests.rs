@@ -440,6 +440,7 @@ fn a_device_keeps_records_and_recently_viewed_pictures_only() {
     let n = b.1.lock().unwrap().len();
     three.image(&b, Size::Screen, &a[1], false).unwrap();
     assert_eq!(b.1.lock().unwrap().len(), n, "read from the recent cache");
+    three.settle();
     three.set_recent(0);
     assert_eq!(on_disk(d2.path()), vec!["photos_state".to_string()]);
 }
@@ -527,4 +528,37 @@ fn an_upload_sent_in_a_session_given_up_is_never_committed() {
     // the import tried again: stored and committed
     let again = vec![send(&p, up("a.jpg", jpeg(1), T)).unwrap(), send(&p, up("c.jpg", jpeg(3), T)).unwrap()];
     assert_eq!(ids(&p.finish(&b, again, T).unwrap()).len(), 2);
+}
+
+// Going back to an older version works: the record this version writes
+// reads as #221's (its fields, the new ones left aside), and a refresh of
+// an older version's record keeps its packs' copies when they are current
+// rather than forgetting them all
+#[test]
+fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
+    #[derive(serde::Deserialize)]
+    struct OldPacks { names: BTreeMap<String, Vec<String>>, at: BTreeMap<String, String> }
+    #[derive(serde::Deserialize)]
+    struct OldLocal { lib: Library, packs: OldPacks, stamps: BTreeMap<String, String>, #[serde(default)] seen_marks: BTreeMap<String, i64>, #[serde(default)] last_weekly: i64 }
+    let b = Mem::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut p = device(d.path());
+    let a = ids(&p.add(&b, (0..4).map(|i| up(&format!("{i}.jpg"), jpeg(i), T + i64::from(i))).collect(), T).unwrap());
+    p.refresh(&b).unwrap();
+    let disk = Disk::new(d.path(), [3; 32]).unwrap();
+    let old: OldLocal = serde_json::from_slice(&disk.get(STATE).unwrap()).expect("#221 reads the record");
+    assert_eq!(old.lib.items.len(), 4);
+    assert!(!old.packs.names.is_empty() && old.packs.at.len() >= 4 && !old.stamps.is_empty());
+    let _ = (old.seen_marks, old.last_weekly);
+    // an older version's record: no pack stamps
+    drop(p);
+    let mut rec: serde_json::Value = serde_json::from_slice(&disk.get(STATE).unwrap()).unwrap();
+    rec["packs"].as_object_mut().unwrap().remove("stamps");
+    disk.put(STATE, &serde_json::to_vec(&rec).unwrap()).unwrap();
+    let packs: Vec<String> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("photos_p_")).collect();
+    assert!(!packs.is_empty());
+    let mut p = device(d.path());
+    p.refresh(&b).unwrap();
+    for n in &packs { assert!(d.path().join(n).exists(), "{n} was forgotten at the first refresh"); }
+    assert!(!p.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
 }

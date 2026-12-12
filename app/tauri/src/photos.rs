@@ -147,40 +147,27 @@ pub(crate) fn recap(device: &Device) {
 
 pub(crate) struct Store<'a>(pub(crate) &'a Device);
 
-impl Store<'_> {
-    // A file read from the boxes with no client held while they answer:
-    // where its chunks are is taken from the client, then the boxes alone
-    // (shared::RefReader). One not yet on the boxes, or a box that fails,
-    // is read the client's way.
-    fn detached(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-        let at = self.0.with_client(|c| Ok(c.keyed_file(name).ok().map(|f| (f, c.stores()))))?;
-        if let Some((f, stores)) = at {
-            if let Ok(b) = commonty_storage::shared::RefReader::new(f.signers.owner, stores).range_keyed(&f, offset, len) { return Ok(b); }
-        }
-        use std::io::{Read, Seek, SeekFrom};
-        self.0.with_client(|c| {
-            let mut r = c.reader(name).map_err(|e| e.to_string())?;
-            r.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-            let mut out = Vec::new();
-            r.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
-            Ok(out)
-        })
-    }
-}
-
 impl Blobs for Store<'_> {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.detached(name, 0, u64::MAX) }
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string())) }
-    fn delete(&self, name: &str) -> Result<(), String> { self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string())) }
+    // read with no client held while the boxes answer (plans.rs)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        crate::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
 
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { self.detached(name, offset, len) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| crate::device::now().saturating_sub(synced) as i64)
@@ -242,6 +229,7 @@ impl Blobs for Sending<'_> {
 
     fn put_source(&self, name: &str, r: &mut dyn std::io::Read, len: u64) -> Result<(), String> {
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
+        crate::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
         if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
         let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
@@ -333,15 +321,9 @@ fn opened(device: &Device) -> Result<Opened, String> {
         }
     };
     let (key, fp_key) = (*key, *fp_key);
-    // shared albums' pictures were kept whole here before they moved into
-    // the recent cache: let go
-    if let Ok(d) = std::fs::read_dir(dir.join("cache")) {
-        for e in d.filter_map(|e| e.ok()) {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if ["local_shared_t_", "local_shared_s_", "local_shared_m_"].iter().any(|p| n.starts_with(p)) { let _ = std::fs::remove_file(e.path()); }
-        }
-    }
     let p = Arc::new(RwLock::new(Photos::open_with(&dir.join("cache"), key, fp_key, recent_cap(device))?));
+    // a picture here goes only once its other copy is Stored on the boxes
+    p.read().unwrap_or_else(|e| e.into_inner()).set_safe(crate::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let weak = Arc::downgrade(&p);
     let fitted = Fitted::new(MOST_FITTED, Box::new(move |id, size| {
@@ -353,6 +335,22 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let o = Opened { lib: p, token, fitted };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
     Ok(o)
+}
+
+// This version opened the library and answered: what an older version kept
+// here may go now (never before, so going back to it finds what it left),
+// within the cap and only what is on the boxes (cache.rs, Recent)
+fn settle(device: &Device, lib: &Photos) {
+    if lib.settled() { return; }
+    lib.settle();
+    // shared albums' pictures were kept whole here before they moved into
+    // the recent cache: copies of files on the boxes, let go
+    if let Ok(d) = std::fs::read_dir(device.dir.join("photos").join("cache")) {
+        for e in d.filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if ["local_shared_t_", "local_shared_s_", "local_shared_m_"].iter().any(|p| n.starts_with(p)) { let _ = std::fs::remove_file(e.path()); }
+        }
+    }
 }
 
 fn view(v: &Value) -> Result<View, String> {
@@ -492,6 +490,21 @@ impl Device {
         }).collect::<Vec<_>>()))
     }
 
+    /// The tiles of the month the window opened or asked for, fetched
+    /// behind its answer (`open`, `month`): what the screen draws next.
+    pub(crate) fn photos_prefetch(&self, action: &Value) {
+        let Ok(p) = photos(self) else { return };
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let shown = self.hidden_open();
+        let Ok(v) = view(action) else { return };
+        let month = match action["month"].as_u64().and_then(|m| u32::try_from(m).ok()) {
+            Some(m) => m,
+            None => match lib.summary(v, shown).first() { Some(m) => m.month, None => return },
+        };
+        let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
+        lib.prefetch(&Store(self), size, month);
+    }
+
     /// The window's Photos requests. Hidden photos ask the device's own
     /// check first (photos.md, Browsing), as the window cannot.
     pub fn photos(&self, action: &Value) -> Result<Value, String> {
@@ -523,24 +536,21 @@ impl Device {
             return match what {
                 "session" => Ok(json!({ "token": opened(self)?.token })),
                 // the timeline's first screen in one call: token, months and
-                // the newest month's photos
+                // the newest month's photos, from this device's records alone;
+                // the month's tiles are fetched behind it (`photos_prefetch`)
                 "open" => {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
-                    let first = months.first().map(|m| {
-                        let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
-                        lib.prefetch(&b, size, m.month);
-                        json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(entry).collect::<Vec<_>>() })
-                    });
-                    Ok(json!({ "token": opened(self)?.token,
-                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first }))
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(entry).collect::<Vec<_>>() }));
+                    let answer = json!({ "token": opened(self)?.token,
+                        "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
+                    settle(self, &lib);
+                    Ok(answer)
                 }
                 "summary" => Ok(json!(lib.summary(view(action)?, shown).iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>())),
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    let size = if action["dpr"].as_f64().unwrap_or(1.0) > 1.5 { Size::Grid2x } else { Size::Grid };
-                    lib.prefetch(&b, size, month);
                     Ok(json!(lib.month(v, month, shown).iter().map(entry).collect::<Vec<_>>()))
                 }
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),

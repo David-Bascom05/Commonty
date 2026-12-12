@@ -638,6 +638,119 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
 }
 
+// An older version's library, upgraded (2026-12-11: Photos went blank on
+// David's laptop): a library made before the device kept no copy (every
+// pack, screen and half kept here whole), its import interrupted with its
+// bundles only in this device's storage cache (no boxes took them), then
+// part of that copy gone as the version that trimmed it left it. The new
+// version opens, while a sync holds the client, and draws every tile at
+// once, from the storage cache, with no client; it deletes nothing before
+// it has opened (going back finds what was left), and after, nothing whose
+// other copy is not Stored on the boxes, however small the cap
+#[test]
+fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    // pictures that do not shrink, over six months
+    let noisy = |seed: u32| {
+        let mut s = seed.wrapping_mul(2_654_435_761) | 1;
+        let img = image::RgbImage::from_fn(1600, 1200, |_, _| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; image::Rgb([s as u8, (s >> 8) as u8, (s >> 16) as u8]) });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(&img).unwrap();
+        out
+    };
+    let files: Vec<(String, Vec<u8>, i64)> = (0..8u32).map(|i| (format!("IMG_{i}.jpg"), noisy(i), 1_700_000_000 - i64::from(i) * 2_700_000)).collect();
+    let added = laptop.photos_add(files).unwrap();
+    let ids: Vec<String> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 8);
+    // the older version's copy: every picture kept here whole (it kept each
+    // pack and screen picture it wrote or read)
+    let token = laptop.photos(&serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
+    for id in &ids { laptop.photo_bytes(&format!("/{token}/s/{id}")).unwrap(); }
+    // "Keep recently viewed" now far below what the older version kept
+    laptop.set_setting("cacheMb", &serde_json::json!(1)).unwrap();
+    let cache = laptop.dir.join("photos/cache");
+    let names = || -> std::collections::BTreeSet<String> { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
+    let size = || -> u64 { std::fs::read_dir(&cache).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum() };
+    assert!(names().iter().filter(|n| n.starts_with("photos_s_")).count() == 8 && size() > 2 << 20, "the older version's whole copy: {:?}", names());
+    // as the trimming version left it: the grid's packs gone from here
+    for n in names().iter().filter(|n| n.starts_with("photos_p_")) { std::fs::remove_file(cache.join(n)).unwrap(); }
+    let left = names();
+
+    // a restart: locked, unlocked, Photos not opened yet
+    crate::photos::close_library(&laptop);
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::photos::keys_kept(&laptop.dir) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::photos::close_library(&laptop);
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let waited = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let laptop = &laptop;
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }));
+        rx.recv().unwrap();
+        let t = std::time::Instant::now();
+        let o = ask(serde_json::json!({ "do": "open", "view": "timeline", "dpr": 2 })).unwrap();
+        let token = o["token"].as_str().unwrap().to_string();
+        let total: u64 = o["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum();
+        assert_eq!(total, 8);
+        for id in &ids {
+            for size in ["g", "g2"] {
+                let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/{size}/{id}")).unwrap();
+                assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg", "{size} {id}");
+            }
+        }
+        let waited = t.elapsed();
+        assert!(away.join().unwrap().is_some());
+        waited
+    });
+    assert!(waited < std::time::Duration::from_millis(100), "Photos waited {waited:?} for a sync");
+    // opened: settled, yet nothing went, for nothing here is on the boxes
+    let now = names();
+    for n in &left { assert!(now.contains(n), "{n} was deleted, with no other copy on the boxes"); }
+    // and a lock and unlock later, still all there
+    laptop.lock(Why::Asked);
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    crate::photos::close_library(&laptop);
+    for _ in 0..50 { if ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    let now = names();
+    for n in &left { assert!(now.contains(n), "{n} was deleted after a restart"); }
+
+    // plans hold keys: a lock during a slow renew keeps none from coming
+    // back after it, and nothing reads by a plan while locked
+    let pack = laptop.with_client(|c| Ok(c.list().into_iter().find(|l| l.name.starts_with("photos/p/")).unwrap().name)).unwrap();
+    assert!(crate::plans::read(&laptop, &pack, 0, 16).is_ok());
+    assert!(crate::plans::count(&laptop.dir) > 0);
+    let epoch = laptop.session().unwrap();
+    let fresh = laptop.with_client(|c| Ok(c.plans(crate::plans::PREFIXES))).unwrap();
+    laptop.lock(Why::Asked);
+    assert_eq!(crate::plans::count(&laptop.dir), 0, "the lock took every plan");
+    crate::plans::keep(&laptop, epoch, fresh);
+    assert_eq!(crate::plans::count(&laptop.dir), 0, "a renew that began before the lock kept its plans");
+    assert!(crate::plans::read(&laptop, &pack, 0, 16).is_err(), "read while locked");
+}
+
 // Importing: the old system's Ente files with its records, with the master
 // key's albums, captions and places, and a Takeout folder; a wrong key
 // stops the import before anything is stored

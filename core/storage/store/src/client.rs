@@ -4,6 +4,9 @@ pub use upload::{Prepared, Upload};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
+#[path = "plan.rs"]
+mod plan;
+pub use plan::{FilePlan, Plans};
 use crate::account::{newer, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{

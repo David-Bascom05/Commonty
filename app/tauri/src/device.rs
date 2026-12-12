@@ -332,6 +332,7 @@ impl Device {
         let epoch = inner.lock.epoch();
         if let Some(c) = &inner.client {
             crate::photos::keep_keys(&self.dir, c, epoch);
+            crate::plans::at_unlock(&self.dir, c, epoch);
             crate::movies::keep_keys(&self.dir, c, epoch);
         }
         drop(inner);
@@ -359,6 +360,8 @@ impl Device {
             self.learn_boxes(client);
             self.net.connect(client);
             self.net.locate(client);
+            // the boxes reached: Photos and Movies read with no client from here
+            crate::plans::renew(self, client);
             if content {
                 if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
@@ -522,6 +525,7 @@ impl Device {
         // device's own key once listed
         self.learn_boxes(client);
         self.net.connect(client);
+        crate::plans::renew(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -633,7 +637,13 @@ impl Device {
             match took {
                 Ok(t) => {
                     taken();
-                    if let Some(Err(e)) = self.with_client_away(|client| client.sync_finish(t)) {
+                    // what changed read by plans from here on (plans.rs)
+                    let finished = self.with_client_away(|client| {
+                        let r = client.sync_finish(t);
+                        crate::plans::renew(self, client);
+                        r
+                    });
+                    if let Some(Err(e)) = finished {
                         eprintln!("sync on a signal: {e}");
                     }
                 }
@@ -679,6 +689,7 @@ impl Device {
         if locked {
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
             self.net.stop_transport(inner.lock.epoch());
@@ -694,6 +705,8 @@ impl Device {
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        // where Photos' and Movies' files are, with their keys: gone with the lock
+        crate::plans::forget(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);

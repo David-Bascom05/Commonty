@@ -384,6 +384,15 @@ pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value
 pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String> {
     device.activity();
     match action["do"].as_str() {
+        // answered from this device's records; the month's tiles fetched behind
+        Some("open" | "month") => {
+            let r = device.photos(&action);
+            if r.is_ok() {
+                let app = app.clone();
+                std::thread::spawn(move || tauri::Manager::state::<Device>(&app).photos_prefetch(&action));
+            }
+            r
+        }
         Some("ahead") => {
             let r = device.photos(&action);
             let app = app.clone();

@@ -242,7 +242,7 @@ impl RefReader {
 
     // the stripe with the holders the boxes list now; only its unsigned
     // holder list is taken, and only from a record with the same signed facts
-    fn fresher(&self, known: &Stripe) -> Stripe {
+    pub(crate) fn fresher(&self, known: &Stripe) -> Stripe {
         let mut best = known.clone();
         let name = stripe_name(&known.bundle, known.k, known.m);
         for s in self.stores.values() {
@@ -266,7 +266,7 @@ impl RefReader {
 
     // [offset, offset+len) of the bundle (checked inside it): from its data
     // pieces, else rebuilt from any k pieces
-    fn bundle_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+    pub(crate) fn bundle_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
         let end = offset.checked_add(len).filter(|e| *e <= stripe.len).ok_or(Error::Tampered("range beyond its bundle"))?;
         let mut out = Vec::with_capacity(len as usize);

@@ -430,6 +430,13 @@ impl Photos {
 
     /// The recent cache's cap changed (Settings): what is past it goes now.
     pub fn set_recent(&self, bytes: u64) { self.recent.set_cap(bytes); }
+    /// This version opened the library and answered: what an older one
+    /// kept here may now go, within the cap (cache.rs, Recent).
+    pub fn settle(&self) { self.recent.settle(); }
+    pub fn settled(&self) -> bool { self.recent.settled() }
+    /// Who says a picture's other copy is on the boxes: only then does this
+    /// device's copy go.
+    pub fn set_safe(&self, safe: crate::cache::Safe) { self.recent.set_safe(safe); }
     /// What the recent cache holds on disk now, in bytes.
     pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 
@@ -523,10 +530,15 @@ impl Photos {
             if self.packs.stamps.get(name) == Some(stamp) {
                 for at in held.get(name.as_str()).into_iter().flatten() { packs.at.insert(at.to_string(), name.clone()); }
             } else {
-                // changed: what this device held of it is old
-                self.recent.forget(name);
-                self.tiles.forget(name);
-                for id in Self::pack_ids(b, name)? { packs.at.insert(format!("{size}/{}", hex::encode(id)), name.clone()); }
+                let ids = Self::pack_ids(b, name)?;
+                // an older version kept no stamps: its copy is kept when it
+                // holds the same pictures, else it is old
+                let same = self.packs.stamps.is_empty() && self.recent.get(name).is_some_and(|have| pack::table(&have).is_ok_and(|t| t.iter().map(|(i, _)| *i).eq(ids.iter().copied())));
+                if !same {
+                    self.recent.forget(name);
+                    self.tiles.forget(name);
+                }
+                for id in ids { packs.at.insert(format!("{size}/{}", hex::encode(id)), name.clone()); }
             }
             packs.stamps.insert(name.clone(), stamp.clone());
         }

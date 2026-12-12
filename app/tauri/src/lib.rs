@@ -16,6 +16,7 @@ mod mail;
 mod map;
 mod org;
 mod photos;
+mod plans;
 mod photos_agent;
 mod photos_albums;
 mod movies;
