@@ -338,8 +338,17 @@ static MOVED: std::sync::Mutex<Moves> = std::sync::Mutex::new((0, BTreeMap::new(
 // every copy's card forgotten in memory, as after a restart (the UI walk's
 // cold start); the cards kept on the device stay
 pub fn forget_all() {
+    let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    listed.0 += 1;
+    listed.1.clear();
     MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
+
+// The git folders whose copies' cards in MIRRORED are every repository the
+// member has: a list read whole since the last `forget_all` (its count, so a
+// list read across one does not count). Until then the list is read whole,
+// never drawn from the few copies opened since
+static LISTED: std::sync::Mutex<(u64, BTreeSet<PathBuf>)> = std::sync::Mutex::new((0, BTreeSet::new()));
 
 // how long a mirror took, and where: said when it was slow
 #[derive(Default)]
@@ -833,7 +842,11 @@ impl Local {
             Action::Repos | Action::Refresh { repo: None } => {
                 let fresh = matches!(a, Action::Refresh { .. });
                 let repos = self.dir.join("repos");
-                let mut cards: Vec<Card> = if fresh {
+                let (forgets, whole) = {
+                    let l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+                    (l.0, l.1.contains(&repos))
+                };
+                let mut cards: Vec<Card> = if fresh || !whole {
                     Vec::new()
                 } else {
                     // the cards of the copies this app has, at once
@@ -851,6 +864,13 @@ impl Local {
                     // a repository gone since (deleted on another device) leaves the list
                     let names: BTreeSet<PathBuf> = listed.iter().map(|m| self.bare(&m.repo)).collect();
                     MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d));
+                    // every one read: the cards are the whole list from now on
+                    if cards.len() == listed.len() {
+                        let mut l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+                        if l.0 == forgets {
+                            l.1.insert(repos.clone());
+                        }
+                    }
                 }
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
                 // once, from a fresh look with every box answering: every

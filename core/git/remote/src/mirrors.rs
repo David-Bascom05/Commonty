@@ -16,10 +16,42 @@ pub fn using() -> RwLockReadGuard<'static, ()> {
     USE.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A copy just read or written, for the least recently used order.
+// the last use stamped, so two uses are never the same however coarse the clock
+static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A copy just read or written, for the least recently used order: a count
+/// that only goes up, written into its `used` stamp (the clock's
+/// nanoseconds, or one past the last stamp if the clock has not moved),
+/// never the file's time, which a coarse file system (HFS+, FAT) keeps to
+/// the second or two.
 pub fn used(kept: &Path) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let n = stamp_after(now);
     let _ = std::fs::create_dir_all(kept);
-    let _ = std::fs::File::create(kept.join("used"));
+    let _ = std::fs::write(kept.join("used"), n.to_string());
+}
+
+// the next stamp: the clock, or one past the last if it has not moved past it
+fn stamp_after(now: u64) -> u64 {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut last = LAST.load(SeqCst);
+    loop {
+        let next = now.max(last + 1);
+        match LAST.compare_exchange(last, next, SeqCst, SeqCst) {
+            Ok(_) => return next,
+            Err(seen) => last = seen,
+        }
+    }
+}
+
+// a copy's last use: its stamp, else (one stamped before stamps held a
+// count) its folder's time, older than any count
+fn last_use(bare: &Path, kept: &Path) -> (u64, u64) {
+    if let Some(n) = std::fs::read_to_string(kept.join("used")).ok().and_then(|t| t.trim().parse::<u64>().ok()) {
+        return (1, n);
+    }
+    let t = std::fs::metadata(bare).and_then(|m| m.modified()).ok();
+    (0, t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64))
 }
 
 fn size(p: &Path) -> u64 {
@@ -31,7 +63,7 @@ fn size(p: &Path) -> u64 {
 }
 
 // each copy under these git folders: (its folder, its kept folder, when last used)
-fn copies(dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf, std::time::SystemTime)> {
+fn copies(dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf, (u64, u64))> {
     let mut out = Vec::new();
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(d.join("repos")) else { continue };
@@ -39,10 +71,7 @@ fn copies(dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf, std::time::SystemTime)> {
             let bare = e.path();
             let Some(key) = bare.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".git")).map(str::to_string) else { continue };
             let kept = d.join("kept").join(&key);
-            let when = std::fs::metadata(kept.join("used"))
-                .or_else(|_| std::fs::metadata(&bare))
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
+            let when = last_use(&bare, &kept);
             out.push((bare, kept, when));
         }
     }
@@ -63,7 +92,7 @@ pub fn trim(dirs: &[PathBuf], cap: u64) -> u64 {
 
 fn trim_under(lock: &RwLock<()>, dirs: &[PathBuf], cap: u64) -> u64 {
     let Ok(_alone) = lock.try_write() else { return 0 };
-    let mut all: Vec<(PathBuf, PathBuf, std::time::SystemTime, u64)> =
+    let mut all: Vec<(PathBuf, PathBuf, (u64, u64), u64)> =
         copies(dirs).into_iter().map(|(b, k, w)| { let s = size(&b); (b, k, w, s) }).collect();
     all.sort_by_key(|c| c.2);
     let mut total: u64 = all.iter().map(|c| c.3).sum();
@@ -87,7 +116,8 @@ fn trim_under(lock: &RwLock<()>, dirs: &[PathBuf], cap: u64) -> u64 {
 mod tests {
     use super::*;
 
-    fn copy(dir: &Path, key: &str, bytes: usize, age: u64) {
+    // made in order: each later one used more recently
+    fn copy(dir: &Path, key: &str, bytes: usize) {
         let bare = dir.join("repos").join(format!("{key}.git"));
         std::fs::create_dir_all(bare.join("objects/pack")).unwrap();
         std::fs::write(bare.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
@@ -97,17 +127,21 @@ mod tests {
         std::fs::write(kept.join("packs"), b"p\n").unwrap();
         std::fs::write(kept.join("seen"), b"marks").unwrap();
         used(&kept);
-        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
-        std::fs::File::options().write(true).open(kept.join("used")).unwrap().set_modified(t).unwrap();
     }
 
     #[test]
     fn the_least_recently_used_copies_go_first_and_keep_what_was_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let (own, shared) = (tmp.path().join("git"), tmp.path().join("git-shared/r/t"));
-        copy(&own, "old", 3000, 300);
-        copy(&shared, "mid", 3000, 200);
-        copy(&own, "new", 3000, 100);
+        copy(&own, "old", 3000);
+        copy(&shared, "mid", 3000);
+        copy(&own, "new", 3000);
+        // the files' times say the opposite (a coarse file system, or a
+        // clock set back): the stamps' order is what counts
+        for (d, k, ago) in [(&own, "old", 0), (&shared, "mid", 100), (&own, "new", 200)] {
+            let t = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+            std::fs::File::options().write(true).open(d.join("kept").join(k).join("used")).unwrap().set_modified(t).unwrap();
+        }
         let dirs = vec![own.clone(), shared.clone()];
         let lock = RwLock::new(());
         let trim = |d: &[PathBuf], cap| trim_under(&lock, d, cap);
@@ -130,8 +164,8 @@ mod tests {
     fn a_copy_in_use_is_never_taken_away() {
         let tmp = tempfile::tempdir().unwrap();
         let own = tmp.path().join("git");
-        copy(&own, "a", 1000, 200);
-        copy(&own, "b", 1000, 100);
+        copy(&own, "a", 1000);
+        copy(&own, "b", 1000);
         let dirs = vec![own.clone()];
         let lock = RwLock::new(());
         let trim = |d: &[PathBuf], cap| trim_under(&lock, d, cap);
@@ -142,5 +176,15 @@ mod tests {
         }
         assert!(trim(&dirs, 0) > 0);
         assert!(!own.join("repos/a.git").exists());
+    }
+
+    // a clock that does not move between uses (coarse, or stepped back)
+    // still orders them
+    #[test]
+    fn stamps_only_go_up() {
+        let a = stamp_after(5);
+        let b = stamp_after(5);
+        let c = stamp_after(0);
+        assert!(a < b && b < c, "{a} {b} {c}");
     }
 }
