@@ -22,6 +22,7 @@ pub enum Service {
     Files,
     Mail,
     Photos,
+    Computers,
 }
 
 impl Service {
@@ -31,6 +32,7 @@ impl Service {
             Service::Files => "Files",
             Service::Mail => "Mail",
             Service::Photos => "Photos",
+            Service::Computers => "Computers",
         }
     }
 }
@@ -318,6 +320,21 @@ pub enum Request {
     /// to Trash (asked every time)
     #[serde(rename = "photos.trash")]
     PhotosTrash { ids: Vec<String> },
+    /// the member's computers: name, state, its address and login
+    #[serde(rename = "computers.list")]
+    ComputersList,
+    /// how this computer reaches one's SSH: its `.internal` name when the
+    /// device is on the network through the system, else a forward on the
+    /// loopback through the app's own network stack
+    #[serde(rename = "computers.reach")]
+    ComputersReach { name: String },
+    /// this device's SSH public key, the one its computers let in
+    #[serde(rename = "computers.key")]
+    ComputersKey,
+    /// a signature with that key over one SSH login (an ssh-agent's sign
+    /// request), hex; the app signs only a public-key login for its key
+    #[serde(rename = "computers.sign")]
+    ComputersSign { data: String },
     #[serde(rename = "mail.send")]
     MailSend {
         to: String,
@@ -589,6 +606,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
+            ComputersList | ComputersReach { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
         }
     }
 
@@ -640,6 +658,10 @@ impl Request {
             PhotosAlbumAdd { .. } => "photos.albumAdd",
             PhotosAlbumRemove { .. } => "photos.albumRemove",
             PhotosTrash { .. } => "photos.trash",
+            ComputersList => "computers.list",
+            ComputersReach { .. } => "computers.reach",
+            ComputersKey => "computers.key",
+            ComputersSign { .. } => "computers.sign",
         }
     }
 
@@ -933,6 +955,21 @@ impl Request {
                 photo_ids(ids)
             }
             PhotosTrash { ids } => photo_ids(ids),
+            ComputersList | ComputersKey => Ok(()),
+            ComputersReach { name } => {
+                let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
+                    && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+                if !ok {
+                    return Err("a computer's name: lowercase letters, digits and -, at most 40".into());
+                }
+                Ok(())
+            }
+            ComputersSign { data } => {
+                if data.is_empty() || data.len() > MOST_SIGN * 2 || data.len() % 2 != 0 || !data.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("what to sign: hex, at most 8 KB".into());
+                }
+                Ok(())
+            }
             MailRead { id } => {
                 if !hex(id, 32) {
                     return Err("a message id is 32 hex digits".into());
@@ -960,6 +997,9 @@ impl Request {
         }
     }
 }
+
+/// the most bytes a computer's SSH login asks signed
+pub const MOST_SIGN: usize = 8192;
 
 /// What came in, read at the edge: a request on the list with every name
 /// checked, or why not. Anything not on the list is answered
@@ -1092,6 +1132,25 @@ mod tests {
         assert!(p(json!({ "do": "mail.send", "to": "shop.x7f2", "confirm": "alice", "subject": "s", "body": "" })).is_ok());
         assert!(p(json!({ "do": "git.private", "repo": "a", "loseMissing": true })).unwrap().risk().is_some());
         assert!(p(json!({ "do": "git.private", "repo": "a" })).unwrap().risk().is_none());
+    }
+
+    // Computers' requests: a computer's name as the network takes it, and
+    // only hex to sign, of a login's size
+    #[test]
+    fn computers_requests_are_checked() {
+        assert_eq!(p(json!({ "do": "computers.list" })).unwrap().service(), Service::Computers);
+        assert!(p(json!({ "do": "computers.key" })).is_ok());
+        assert!(p(json!({ "do": "computers.reach", "name": "dev-1" })).is_ok());
+        for bad in ["Dev", "-dev", "a--b", "dev.alice", "", &"a".repeat(41)] {
+            assert!(p(json!({ "do": "computers.reach", "name": bad })).is_err(), "{bad}");
+        }
+        assert!(p(json!({ "do": "computers.sign", "data": "00ff" })).is_ok());
+        assert!(p(json!({ "do": "computers.sign", "data": "0g" })).is_err());
+        assert!(p(json!({ "do": "computers.sign", "data": "abc" })).is_err());
+        assert!(p(json!({ "do": "computers.sign", "data": "" })).is_err());
+        assert!(p(json!({ "do": "computers.sign", "data": "00".repeat(MOST_SIGN + 1) })).is_err());
+        assert!(p(json!({ "do": "computers.key", "extra": 1 })).is_err());
+        assert!(p(json!({ "do": "computers.create" })).is_err(), "making one is the app's");
     }
 
     // Photos' requests: every id, album, date and word checked at the edge;

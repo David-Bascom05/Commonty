@@ -620,7 +620,10 @@ impl Device {
     }
 
     /// set up and unlocked with this client
-    fn signed_in(&self, client: Client, b: Bound) -> Result<(), String> {
+    /// `transport`: the device's transport key, which an unlock starts the
+    /// transport with; a sign-in starts it as an unlock does, so the feed
+    /// and the private networks run from the first sitting
+    fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
         let mut client = client;
         self.learn_boxes(&mut client);
@@ -638,10 +641,12 @@ impl Device {
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
+        let epoch = inner.lock.epoch();
         drop(inner);
         // the sitting known at once: reads that never wait go by it
         let _ = self.session();
         let _ = self.fresh_state();
+        self.net.start_transport(&transport, &self.cfg.transport_relays, epoch);
         Ok(())
     }
 
@@ -736,6 +741,7 @@ impl Device {
         };
         let ik = invite_key(&secret);
         let device = self.device_key(p)?;
+        let transport = device.transport_secret();
         let root = Keys::generate().map_err(|e| e.to_string())?;
         let recovery = Zeroizing::new(root.recovery_key());
         let users = self.users()?;
@@ -754,6 +760,7 @@ impl Device {
                 account: hex::encode(account),
                 joining: false,
             },
+            transport,
         )?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
         Ok(Step {
@@ -811,6 +818,7 @@ impl Device {
         let b = self.bound().filter(|b| b.joining).ok_or("this device is not joining")?;
         let users = self.users()?;
         let device = self.device_key(p)?;
+        let transport = device.transport_secret();
         let mailbox = Mailbox(users);
         let connect = |r: &BoxRec, a: Access| reach(r, &a);
         match finish_join_in(&self.storage_dir(), Arc::new(device), &mailbox, &connect) {
@@ -821,6 +829,7 @@ impl Device {
                         joining: false,
                         ..b
                     },
+                    transport,
                 )?;
                 *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
                 Ok(Step {
@@ -853,11 +862,16 @@ impl Device {
         }
         let storage = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
+        let transport = device.transport_secret();
         let dir = self.storage_dir();
         let mut client =
             Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
                 .map_err(|e| e.to_string())?;
+        // each box kept by its own record (how it is reached), not as a
+        // store in memory: the feed and the private networks follow boxes
+        // by that record (net.rs, connect)
         for (b, s) in self.known_boxes(&client.access()) {
+            client.know_box(b.place, &b.path, &b.name).map_err(|e| e.to_string())?;
             client.attach(b.place, &b.region, &b.home, &b.name, s);
         }
         self.net.connect(&mut client);
@@ -874,6 +888,7 @@ impl Device {
                 account: hex::encode(account),
                 joining: false,
             },
+            transport,
         )?;
         Ok(Step {
             done: true,
@@ -951,6 +966,7 @@ impl Device {
         // the account's name at the boxes: its first root, whatever root is in force
         let root = st.signin.accounts[i].storage;
         let device = Arc::new(self.device_key(p)?);
+        let transport = device.transport_secret();
         let access = Access {
             signer: way.clone(),
             owner: Some(root),
@@ -974,6 +990,7 @@ impl Device {
                 account: hex::encode(account),
                 joining: false,
             },
+            transport,
         )?;
         Ok(Step {
             done: true,
