@@ -22,18 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 1 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 2 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 3 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 4 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 5 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 6 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 7 }
-          - { rev: 70dcec7c47dc38084969288a54e304afdcd75616, arm: fix, rep: 8 }
-          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 1 }
-          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 2 }
-          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 3 }
-          - { rev: f03f39c2bbd8d261652236aa41aec3cd1bfb1bf0, arm: main, rep: 4 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 1 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 2 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 3 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 4 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 5 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 6 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 7 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 8 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 9 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 10 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 11 }
+          - { rev: 6e0093461caf374354dffac702a587035c34d276, arm: main, rep: 12 }
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -60,6 +60,6 @@ jobs:
           sed '/run_case agent-test/,$d' check-native-ui.sh > walk-only.sh
           for k in 1 2; do
             bash walk-only.sh > /dev/null 2>&1 || true
-            grep -v 'ALSA\|alsa' "$RUNNER_TEMP/commonty-native-ui/walk.log" | grep -h -A1 'screens, no errors\|did not show\|walk: PhotoEditText\|panicked' | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
+            grep -v 'ALSA\|alsa' "$RUNNER_TEMP/commonty-native-ui/walk.log" | grep -h 'screens, no errors\|did not show\|text export\|panicked' | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
           done
           echo "WALKS DONE"
