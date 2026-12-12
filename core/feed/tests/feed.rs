@@ -448,3 +448,53 @@ async fn a_flood_of_follows_is_cut_off() {
     assert!(ended.is_ok());
     assert_eq!(w.rules.follows.load(std::sync::atomic::Ordering::SeqCst), before);
 }
+
+// A carry that keeps every record it is given, the same one again too (as
+// the box's keeper kept an account chain it already held)
+#[derive(Default)]
+struct KeepsAll {
+    taken: std::sync::atomic::AtomicUsize,
+}
+
+impl commonty_feed::hub::Carry for KeepsAll {
+    fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.taken.fetch_add(recs.len(), std::sync::atomic::Ordering::SeqCst);
+        recs
+    }
+    fn all(&self) -> Vec<Vec<u8>> {
+        vec![b"held".to_vec()]
+    }
+    fn for_device(&self, _: &Key) -> Vec<Vec<u8>> {
+        vec![]
+    }
+}
+
+// Three linked boxes pass a record on once each: never back and forth
+// without end (2026-12-12: an account chain went round the fleet until each
+// box's queues took all its memory)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn records_do_not_go_round_the_boxes() {
+    let w = World::new();
+    let keys = [key(1), key(2), key(3)];
+    let addrs: Vec<NodeAddr> = keys.iter().map(|k| NodeAddr::new(nk(k))).collect();
+    let boxes: Vec<BoxNode> = keys.iter().map(|k| w.boxed(k, addrs.clone())).collect();
+    let carries: Vec<Arc<KeepsAll>> = boxes
+        .iter()
+        .map(|b| {
+            let c = Arc::new(KeepsAll::default());
+            b.hub.set_carry(c.clone());
+            c
+        })
+        .collect();
+    let taken = || carries.iter().map(|c| c.taken.load(std::sync::atomic::Ordering::SeqCst)).sum::<usize>();
+    // the boxes link and send each other what they hold
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let h = boxes[0].hub.clone();
+    tokio::task::spawn_blocking(move || h.offer(vec![b"new".to_vec()])).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let settled = taken();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(taken(), settled, "records still going round");
+    // each box hears each record from at most each other link, once
+    assert!(settled <= 100, "{settled} records taken");
+}

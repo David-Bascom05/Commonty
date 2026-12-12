@@ -378,6 +378,10 @@ in
         ExecStart = "${cfg.package}/bin/commonty-storage-box serve";
         # a thread stuck on a failed disk does not hold up a shutdown for long
         TimeoutStopSec = "20s";
+        # the piece server never takes the box down: past a quarter of its
+        # memory it is stopped and started again, never swapped
+        MemoryMax = "25%";
+        MemorySwapMax = 0;
         User = "commonty-storage";
         Group = "commonty-storage";
         # the attach socket is handed to the compute service's group, which
