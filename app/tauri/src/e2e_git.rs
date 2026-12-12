@@ -126,14 +126,17 @@ fn a_copy_taken_away_for_room_comes_back_whole_from_storage() {
     let local = w.local();
     let dirs = vec![local.dir.clone()];
     let seen = std::fs::read(local.kept("old-orchard").join("seen")).ok();
-    // the older one is touched first, so the newer is the one kept
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // the newer one read last: the one kept (by the use stamps' order alone)
     ask(&w, json!({ "do": "tree", "repo": "new-orchard" }));
     assert!(commonty_git::mirrors::held(&dirs) > 0);
     assert!(commonty_git::mirrors::trim(&dirs, 0) > 0);
     assert!(!local.bare("old-orchard").exists(), "the least recently used copy went");
     assert!(local.bare("new-orchard").join("HEAD").exists(), "the copy just used stays");
     assert_eq!(std::fs::read(local.kept("old-orchard").join("seen")).ok(), seen, "the tips seen stay");
+    // nothing of Git's in memory (as after a lock, or another test's
+    // forget_all), the kept list gone: the copy opened first is not the list
+    commonty_git::app::forget_all();
+    local.forget_cards();
     // read again: mirrored from storage, as pushed
     let tree = ask(&w, json!({ "do": "tree", "repo": "old-orchard" }));
     let names: Vec<&str> = tree["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
