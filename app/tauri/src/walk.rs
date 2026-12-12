@@ -157,7 +157,7 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "apps": ["mail", "files", "photos", "movies", "git", "games", "computers"],
     })
 }
 
@@ -384,6 +384,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             crate::walk_org::org(args["action"].clone(), pin)
         }
         "games" => crate::walk_games::games(&args["action"]),
+        "computers" => crate::walk_computers::computers(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
         "apps" => apps(&args["action"]),

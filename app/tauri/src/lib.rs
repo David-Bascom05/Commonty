@@ -58,6 +58,8 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_computers;
+mod computers;
 mod walk_movies;
 
 use commonty_app_core::lock::Why;
@@ -106,6 +108,7 @@ fn handler() -> Handler {
         commands::apps,
         commands::agent,
         commands::network,
+        commands::computers,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]

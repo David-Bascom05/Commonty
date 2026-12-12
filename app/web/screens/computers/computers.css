@@ -1,0 +1,52 @@
+/* Computers: Games' page and panel, a laptop tile where Games has a cover */
+
+.computers-page { padding: var(--s8) var(--s6) var(--s14); width: 100%; }
+.computers-page h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+.computers-page h2 { font-size: 18px; margin: 0 0 var(--s3); }
+.computers-page section { margin-top: var(--s8); }
+.computers-page .empty { color: var(--ink-4); }
+.ctop { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s6); }
+
+.computers-page button:not(.computer) { display: inline-flex; align-items: center; gap: 6px; padding: 10px 16px; border: 0;
+  border-radius: var(--r-sm); background: var(--navy); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.computers-page button.quiet { background: var(--panel); color: var(--ink); font-weight: 500; }
+.computers-page button:disabled { opacity: .6; cursor: default; }
+
+.computers-page .tile { display: grid; place-items: center; flex: none; width: 52px; height: 52px; border-radius: var(--r-md);
+  color: #fff; background: linear-gradient(160deg, var(--navy-2), var(--green)); }
+.computers-page .tile.big { width: 120px; height: 120px; }
+
+.computers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s4); }
+.computer { display: flex; gap: 14px; align-items: center; padding: 14px; border: 0; text-align: left; cursor: pointer; font: inherit;
+  background: var(--paper); color: var(--ink); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.computer:hover, .computer:focus-visible { box-shadow: var(--shadow-pop); }
+.computer .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.computer .name { font-weight: 700; font-size: 16px; overflow-wrap: anywhere; }
+.computers-page .spec { font-size: 13px; color: var(--ink-4); }
+
+/* a new computer: one row of fields across the page */
+.cnew { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s4); padding: 20px 24px; margin-bottom: var(--s6);
+  background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.cfield { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.cfield.wide { flex: 1 1 220px; }
+.cfield .lab { font-weight: 600; }
+.computers-page input[type=text], .computers-page select { padding: 9px 12px; font: inherit; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: var(--r-sm); }
+.cnew input:invalid:not(:placeholder-shown) { border-color: var(--danger); }
+.cacts { display: flex; gap: 8px; margin-left: auto; }
+
+.ctrash c-row { margin-bottom: 4px; }
+
+/* a computer's page */
+.computer-page .back { margin-bottom: var(--s4); }
+.cpanel { display: flex; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card); margin-bottom: var(--s6); }
+.cpanel .body { min-width: 0; flex: 1; }
+.cpanel h2 { font-size: 24px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.cpanel .desc { color: var(--ink-4); margin: 0 0 12px; }
+.cpanel .why { color: var(--danger); margin: 0 0 12px; overflow-wrap: anywhere; }
+.cpanel .join .lab { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+.computers-page .copy { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.computers-page .copy input { min-width: 0; max-width: 100%; font-family: var(--mono); font-size: 13.5px; background: var(--panel); border-color: transparent; }
+.cpanel .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+@media (max-width: 720px) { .cpanel { flex-direction: column; } }
