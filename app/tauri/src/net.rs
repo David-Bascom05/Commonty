@@ -812,7 +812,14 @@ mod tests {
         let mut worst = std::time::Duration::ZERO;
         for i in 0..5 {
             let name = format!("notes/{i}.txt");
-            laptop.put(&name, b"from the laptop").unwrap();
+            // bytes of its own each time: the same bytes would be found in
+            // the first bundle and only the first change would upload one
+            let body = format!("from the laptop, change {i}");
+            laptop.put(&name, body.as_bytes()).unwrap();
+            // on the boxes before the timer, as the app's uploader does it
+            // apart from the sync that tells (upload_loop): pieces and
+            // stripe records make no signal, the index told next does
+            laptop.flush().unwrap();
             let t0 = std::time::Instant::now();
             laptop.sync().unwrap();
             // a sync writes several index names: each is a signal, and the
@@ -835,7 +842,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             };
             eprintln!("{name}: on the phone after {syncs} sync(s), {shown:?} (saved and told by {:?})", t0.elapsed());
-            assert_eq!(phone.get(&name).unwrap(), b"from the laptop");
+            assert_eq!(phone.get(&name).unwrap(), body.as_bytes());
             worst = worst.max(shown);
         }
         eprintln!("a change on the phone's screen within {worst:?}");
