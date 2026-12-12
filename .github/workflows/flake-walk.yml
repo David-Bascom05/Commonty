@@ -60,6 +60,6 @@ jobs:
           sed '/run_case agent-test/,$d' check-native-ui.sh > walk-only.sh
           for k in 1 2; do
             bash walk-only.sh > /dev/null 2>&1 || true
-            grep -h 'screens, no errors\|did not show\|^walk: StatusRace\|error\|failed' "$RUNNER_TEMP/commonty-native-ui/walk.log" | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
+            grep -v 'ALSA\|alsa' "$RUNNER_TEMP/commonty-native-ui/walk.log" | grep -h 'screens, no errors\|did not show\|StatusRace\|walk: .*error\|panicked\|verdict' | head -40 | sed "s/^/${{ matrix.arm }} $k /" || true
           done
           echo "WALKS DONE"
