@@ -380,6 +380,9 @@ in
         TimeoutStopSec = "20s";
         User = "commonty-storage";
         Group = "commonty-storage";
+        # the attach socket is handed to the compute service's group, which
+        # only a member may give a file to
+        SupplementaryGroups = lib.optional (cfg.networkAttachGroup != null) cfg.networkAttachGroup;
         # the live change feed's local socket: the box's other programs (mail,
         # git, CI), all of this group, tell it what they stored
         RuntimeDirectory = [
