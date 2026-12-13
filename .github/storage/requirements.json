@@ -323,6 +323,10 @@
         {
           "id": "strict_walk_refuses_symlinks_anywhere_on_the_path",
           "path": "core/storage/store/src/nofollow.rs"
+        },
+        {
+          "id": "strict_listing_exists_and_remove_use_the_walked_descriptor",
+          "path": "core/storage/store/src/nofollow.rs"
         }
       ],
       "gaps": [

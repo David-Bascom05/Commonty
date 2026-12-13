@@ -15,7 +15,7 @@ fn read_bounded(path:impl AsRef<Path>)->io::Result<Vec<u8>>{crate::retention::re
 #[derive(Clone)]
 struct Entry {inode:Inode,owner:String,payload:bool,version:bool,directory:bool,cost:usize}
 struct Group {paths:BTreeSet<PathBuf>,size:u64}
-struct Scan {entries:fs::ReadDir}
+struct Scan {entries:crate::nofollow::ReadDir}
 enum Report<'a>{All,Namespace(&'a str),None}
 static NEXT_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
 struct Index {#[cfg(test)] injected_flags:Option<ReadFlags>,#[cfg(test)] updates:usize,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,limit:usize,byte_limit:usize,bytes:usize,identity:Inode,fd:rustix::fd::OwnedFd,watches:BTreeMap<i32,PathBuf>,watched:BTreeSet<PathBuf>,entries:BTreeMap<PathBuf,Entry>,inodes:BTreeMap<Inode,Group>,rows:BTreeMap<String,Usage>}
@@ -99,7 +99,7 @@ impl Index {
             let wd=inotify::add_watch(&self.fd,path,flags).map_err(io::Error::from)?;self.watches.insert(wd,path.into());self.watched.insert(path.into());
         }
         self.update(path,&m)?;
-        if m.is_dir(){if self.pending.len()>=64{return Err(bad("accounting directory depth exceeds 64"));}self.pending.push(Scan{entries:fs::read_dir(path)?});}
+        if m.is_dir(){if self.pending.len()>=64{return Err(bad("accounting directory depth exceeds 64"));}self.pending.push(Scan{entries:crate::nofollow::read_dir(path)?});}
         Ok(())
     }
     fn remove_tree(&mut self,path:&Path)->io::Result<()> {
@@ -140,7 +140,7 @@ impl Index {
                         // Scope files are small directories. Enumerate them in
                         // the same resumable scanner, never a hidden full walk.
                         if self.pending.len()>=64{return Err(bad("accounting directory depth exceeds 64"));}
-                        self.pending.push(Scan{entries:fs::read_dir(parent)?});
+                        self.pending.push(Scan{entries:crate::nofollow::read_dir(parent)?});
                     }}
                 },
                 Err(e) if e.kind()==io::ErrorKind::NotFound=>self.remove_tree(&path)?,Err(e)=>return Err(e),
