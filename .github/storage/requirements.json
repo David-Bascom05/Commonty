@@ -319,6 +319,10 @@
         {
           "id": "stalled_or_verbose_commands_are_killed_and_fail_closed",
           "path": "core/storage/net/src/bin/retention/snapshots.rs"
+        },
+        {
+          "id": "strict_walk_refuses_symlinks_anywhere_on_the_path",
+          "path": "core/storage/store/src/nofollow.rs"
         }
       ],
       "gaps": [
@@ -457,10 +461,22 @@
         {
           "id": "admission_after_a_small_write_does_not_rescan_history",
           "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "interrupted_legacy_capture_resumes_after_its_last_checkpoint",
+          "path": "core/storage/store/src/boxes.rs"
+        },
+        {
+          "id": "held_snapshot_sizes_are_listed_once_and_pruned_with_the_snapshot",
+          "path": "core/storage/net/src/bin/retention/snapshots.rs"
+        },
+        {
+          "id": "unreadable_or_oversized_size_caches_fall_back_to_listing",
+          "path": "core/storage/net/src/bin/retention/snapshots.rs"
         }
       ],
       "gaps": [
-        "Hardware audit HW-05 residual: snapshot usage accounting is a metadata pass over every held snapshot per maintenance run, the one-time legacy capture is not resumable mid-walk, and byte reserves do not budget inodes."
+        "Hardware audit HW-05 residual: byte reserves do not budget inodes, and large-history metadata throughput on real ZFS is unmeasured."
       ]
     },
     {
