@@ -93,7 +93,7 @@ in `core/storage/store/src` unless a path is given; `retention.py` is the
 | RH-14 P2 ZFS commands without deadline or output bound | `stalled_or_verbose_commands_are_killed_and_fail_closed` (net, snapshots) | OS |
 | RH-15 P2 startup capture walks the whole store | `interrupted_legacy_capture_resumes_after_its_last_checkpoint` (boxes.rs: lexical walk, cursor every 256 names, no walk once finished), `values_from_an_old_writer_after_bootstrap_are_captured_before_mutation` | Bounds |
 | RH-16 P2 one root connection can stall the custodian | `progress_does_not_extend_the_request_deadline`, `a_full_accept_backlog_is_refused_without_a_blocking_connect` (coverage.rs) | Bounds |
-| Root writes through daemon-planted symlinks (found 2026-12-13): proofs were written with path-based rename and chmod under the retention UID's tree | `planted_symlinks_never_redirect_root_writes_reads_or_modes` (net, rootfs), `planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs` (net, custodian), `strict_walk_refuses_symlinks_anywhere_on_the_path` (nofollow.rs) | OS |
+| Root writes through daemon-planted symlinks (found 2026-12-13): proofs were written with path-based rename and chmod under the retention UID's tree | `planted_symlinks_never_redirect_root_writes_reads_or_modes` (net, rootfs), `planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs` (net, custodian), `strict_walk_refuses_symlinks_anywhere_on_the_path`, `strict_listing_exists_and_remove_use_the_walked_descriptor` (nofollow.rs) | OS |
 
 Remaining gaps, stated rather than closed:
 
@@ -107,9 +107,9 @@ Remaining gaps, stated rather than closed:
   changes and removals go through `retention/rootfs.rs`, and once the
   custodian, its migration or the snapshot job starts, the storage library's
   file and directory opens walk from / with O_NOFOLLOW (`nofollow.rs`).
-  Directory listings are reached that way and then listed by path, so a
-  directory swapped in between can reveal names but every file read from it
-  is walked again.
+  Listings come from the walked directory descriptor, entry metadata is
+  taken relative to it without following, and existence checks and removals
+  use the strictly walked parent.
 - The live store is still listed once per snapshot maintenance run to find
   which snapshot-held versions are still live.
 - Owned by the network work (retention-b; per-instance budget, backpressure,

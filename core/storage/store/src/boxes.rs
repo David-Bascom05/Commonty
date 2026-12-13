@@ -297,7 +297,7 @@ impl DirStore {
         let tmp = root.join("tmp");
         if let Ok(entries) = crate::nofollow::read_dir(&tmp) {
             for e in entries.flatten() {
-                let _ = fs::remove_file(e.path());
+                let _ = crate::nofollow::remove_file(e.path());
             }
         }
         let store = DirStore {
@@ -500,7 +500,7 @@ impl DirStore {
             Ok(())
         }))?;
         atomic_write(&self.root, &marker, b"capture-on-write v1\n", None)?;
-        match fs::remove_file(self.root.join(&cursor_name)) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+        match crate::nofollow::remove_file(self.root.join(&cursor_name)) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
         crate::retention::sync_parents(&self.root, &self.root.join(crate::retention::DIRECTORY))
     }
 
@@ -630,7 +630,7 @@ impl PieceStore for DirStore {
         }
         // Only remove the live alias. Capture occurred on write (or during
         // bootstrap); no deletion callback is needed to preserve recovery.
-        match fs::remove_file(self.root.join(name)) {
+        match crate::nofollow::remove_file(self.root.join(name)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             r => r,
         }
