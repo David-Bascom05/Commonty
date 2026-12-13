@@ -190,7 +190,8 @@ fn key_bytes(bytes:&[u8])->String {blake3::hash(bytes).to_hex().to_string()}
 
 #[derive(Clone,Debug,Default,Serialize,Deserialize)]
 pub struct Status {pub pending:usize,pub reclaimed:usize,pub warnings:Vec<String>,#[serde(default)]pub pending_is_lower_bound:bool,#[serde(default)]pub reconciliation_pending:bool}
-thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,fs::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,(Vec<Task>,usize,retention::PinAudit)>>=Default::default();}
+type AuditBatches=std::collections::BTreeMap<std::path::PathBuf,(Vec<Task>,usize,retention::PinAudit)>;
+thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,fs::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<AuditBatches>=Default::default();}
 fn tasks(root:&Path,limit:usize)->io::Result<(Vec<Task>,usize)> {
     let directory=retention::checked(root,TASKS)?;
     let read=|entries:&mut fs::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
@@ -221,7 +222,8 @@ fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])-
     }};
     let mut status=Status{pending:total,pending_is_lower_bound:scheduled,..Status::default()};
     let mut pace=ReadPacer::new(if scheduled{10*1024*1024}else{0});
-    loop {if audit.advance(store.root(),&mut |n|pace.charge(n))?{break;}if scheduled{
+    loop {if audit.advance(store.root(),&mut |n|pace.charge(n))?{break;}
+    if scheduled{
         AUDIT_BATCHES.with(|b|b.borrow_mut().insert(store.root().to_path_buf(),(pending,total,audit)));
         status.reconciliation_pending=true;status.warnings.push("independent pin audit reconciliation pending".into());
         store.with_authority_lock(|s|{let bytes=encoded(&status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})?;return Ok(status);

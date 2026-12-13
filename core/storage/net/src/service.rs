@@ -696,7 +696,7 @@ impl Repairer {
         } else { r.waiting += 1; }
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         if let Ok(bytes) = serde_json::to_vec(scan) {
-            if let Err(e) = commonty_storage::boxes::atomic_write(&self.cfg.state(), "repair-scan.json", &bytes, None) {
+            if let Err(e) = commonty_storage::boxes::atomic_write(self.cfg.state(), "repair-scan.json", &bytes, None) {
                 eprintln!("repair scan progress not durable: {e}"); r.waiting += 1; r.scrub_pending = true;
             }
         }

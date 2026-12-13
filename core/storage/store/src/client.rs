@@ -250,6 +250,9 @@ pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Optio
     !by_device || anchor.is_some_and(|k| offered.root() == k)
 }
 
+/// Places as an admission saw them: id, home, region, up, authority, latched.
+type Topology = Vec<(u64, u64, u64, bool, [u8; 32], bool)>;
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -293,7 +296,7 @@ pub struct Client {
     recovery_revalidation_failed: bool,
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
-    recovery_admission: Option<(String, Vec<(u64, u64, u64, bool, [u8; 32], bool)>)>,
+    recovery_admission: Option<(String, Topology)>,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     // a box's other disks, each a place of its own beside the box's

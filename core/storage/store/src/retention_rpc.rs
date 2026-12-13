@@ -222,7 +222,7 @@ fn append_external_usage_scoped(store:&DirStore,mut out:BTreeMap<String,Usage>,s
     }
     if let Ok(bytes)=std::fs::read("/var/lib/commonty-retention-snapshots/custody-usage.json") {
         let report:BTreeMap<PathBuf,BTreeMap<String,u64>>=serde_json::from_slice(&bytes).map_err(invalid)?;
-        if let Some(rows)=report.get(root) {for (namespace,bytes) in rows {if scope.is_none_or(|s|s==namespace){out.entry(namespace.clone()).or_default().custody_metadata_bytes=*bytes;}}}
+        if let Some(rows)=report.get(root) {for (namespace,bytes) in rows {if scope.is_none_or(|s|s==namespace){out.entry(namespace.clone()).or_default().custody_metadata_bytes= *bytes;}}}
     }
     let grants=crate::retention::grants(root)?;
     for (namespace, row) in &mut out { row.granted_bytes = grants.get(namespace).copied().unwrap_or(0); }

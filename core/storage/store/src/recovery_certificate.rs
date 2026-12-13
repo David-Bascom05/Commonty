@@ -226,6 +226,7 @@ impl Certificate {
     pub fn issue(owner:[u8;32],commit:[u8;32],assignment:Assignment,requirements:Vec<RequiredGroup>,groups:Vec<Group>,receipts:Vec<Receipt>,key:&dyn KeySigner)->Result<Self,Error> {
         Self::issue_mode(true,owner,commit,assignment,requirements,groups,receipts,key)
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn issue_mode(protected:bool,owner:[u8;32],commit:[u8;32],assignment:Assignment,requirements:Vec<RequiredGroup>,groups:Vec<Group>,receipts:Vec<Receipt>,key:&dyn KeySigner)->Result<Self,Error> {
         Self::issue_mode_with(protected,owner,commit,assignment,requirements,groups,receipts,key,&recovery_list::no_chunks)
     }

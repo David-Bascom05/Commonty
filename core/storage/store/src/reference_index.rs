@@ -79,7 +79,8 @@ impl ReferenceIndex {
         self.db.execute_batch("PRAGMA incremental_vacuum(64)").map_err(bad)?;Ok(ledgers.len())
     }
     /// Maintenance only: release at most256 unused database pages per pass.
-    pub fn compact(&self,pages:usize)->io::Result<()>{if !self.is_compactable()?{return Err(bad("legacy index requires bounded rebuild before compaction"));}if pages==0||pages>256{return Err(bad("invalid index compaction budget"));}self.db.execute_batch(&format!("PRAGMA incremental_vacuum({pages})")).map_err(bad)}
+    pub fn compact(&self,pages:usize)->io::Result<()>{if !self.is_compactable()?{return Err(bad("legacy index requires bounded rebuild before compaction"));}
+    if pages==0||pages>256{return Err(bad("invalid index compaction budget"));}self.db.execute_batch(&format!("PRAGMA incremental_vacuum({pages})")).map_err(bad)}
     pub fn ownership_share(&self,owner:&str)->io::Result<(u64,u64,u64)>{
         let weight:i64=self.db.query_row("SELECT weight FROM owners WHERE name=?1",[owner],|r|r.get(0)).optional().map_err(bad)?.unwrap_or(0);
         let (total,count):(i64,i64)=self.db.query_row("SELECT COALESCE(SUM(weight),0),COUNT(*) FROM owners WHERE weight>0",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(bad)?;

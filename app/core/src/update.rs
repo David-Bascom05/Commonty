@@ -117,6 +117,33 @@ pub fn check_package_from(
     check.finalize().map_err(|_| "not signed with the update key".to_string())
 }
 
+/// Validate an exact downloaded artifact against independent, installed CI
+/// trust. Other platform entries are authenticated by the same aggregate;
+/// this platform and listed version must match the bytes being installed.
+pub fn check_validation(
+    installed_policy: &serde_json::Value, evidence: &[u8], listed: Version,
+    platform: &str, mut package: impl std::io::Read,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let policy:commonty_ci_evidence::Policy=serde_json::from_value(installed_policy.clone())
+        .map_err(|e|format!("invalid installed validation policy: {e}"))?;
+    let bundle:commonty_ci_evidence::Bundle=serde_json::from_slice(evidence)
+        .map_err(|e|format!("invalid release validation evidence: {e}"))?;
+    let candidate=&bundle.statement.candidate;
+    commonty_ci_evidence::verify_bundle(&bundle,&policy,candidate)?;
+    let mut hash=Sha256::new(); let mut buffer=[0u8;65536];
+    loop {
+        let n=package.read(&mut buffer).map_err(|e|e.to_string())?;
+        if n==0 {break;} hash.update(&buffer[..n]);
+    }
+    let digest=format!("{:x}",hash.finalize());
+    let name=format!("app/{}/{platform}",listed.semver());
+    if candidate.artifacts.get(&name)!=Some(&digest) {
+        return Err("validation evidence does not cover this exact app package and version".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,31 +241,4 @@ mod tests {
         .unwrap();
         assert_eq!(seen, apk);
     }
-}
-
-/// Validate an exact downloaded artifact against independent, installed CI
-/// trust. Other platform entries are authenticated by the same aggregate;
-/// this platform and listed version must match the bytes being installed.
-pub fn check_validation(
-    installed_policy: &serde_json::Value, evidence: &[u8], listed: Version,
-    platform: &str, mut package: impl std::io::Read,
-) -> Result<(), String> {
-    use sha2::{Digest, Sha256};
-    let policy:commonty_ci_evidence::Policy=serde_json::from_value(installed_policy.clone())
-        .map_err(|e|format!("invalid installed validation policy: {e}"))?;
-    let bundle:commonty_ci_evidence::Bundle=serde_json::from_slice(evidence)
-        .map_err(|e|format!("invalid release validation evidence: {e}"))?;
-    let candidate=&bundle.statement.candidate;
-    commonty_ci_evidence::verify_bundle(&bundle,&policy,candidate)?;
-    let mut hash=Sha256::new(); let mut buffer=[0u8;65536];
-    loop {
-        let n=package.read(&mut buffer).map_err(|e|e.to_string())?;
-        if n==0 {break;} hash.update(&buffer[..n]);
-    }
-    let digest=format!("{:x}",hash.finalize());
-    let name=format!("app/{}/{platform}",listed.semver());
-    if candidate.artifacts.get(&name)!=Some(&digest) {
-        return Err("validation evidence does not cover this exact app package and version".into());
-    }
-    Ok(())
 }

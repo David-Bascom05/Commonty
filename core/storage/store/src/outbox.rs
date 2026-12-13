@@ -29,7 +29,8 @@ fn lock(base:&Path,wait:bool)->Result<Option<fs::File>,Error>{
 }
 /// Reclaim one indexed orphan, at most 32 chunk files. No age or wall-clock
 /// claim is used. The publication lock excludes active staging and root writes.
-pub fn reclaim(base:&Path,intents:&Path,validate:&mut dyn FnMut(&Path,[u8;32])->Result<(),Error>)->Result<usize,Error>{
+type Validate<'a>=&'a mut dyn FnMut(&Path,[u8;32])->Result<(),Error>;
+pub fn reclaim(base:&Path,intents:&Path,validate:Validate)->Result<usize,Error>{
     use rusqlite::OptionalExtension;
     let Some(_lock)=lock(base,false)?else{return Ok(0);};let db=index(base)?;
     let after:String=db.query_row("SELECT after FROM cursor WHERE id=1",[],|row|row.get(0)).optional().map_err(sql_error)?.unwrap_or_default();
