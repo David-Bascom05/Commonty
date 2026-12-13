@@ -560,6 +560,18 @@ mod tests {
         let (empty,large)=(measure(0),measure(300));
         assert!(large<empty+32*1024,"absent-name lookup read {empty} bytes with no ledgers, {large} with 300 unrelated");
     }
+    // audit-retention-hardware P2: every pass queried signed time for every pending obligation
+    #[test]
+    fn scheduled_passes_bound_and_defer_signed_time_requests() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        for i in 0..5{let name=format!("o/a/{i}");store.put(&name,name.as_bytes()).unwrap();store.delete(&name).unwrap();}
+        let calls=std::cell::Cell::new(0usize);
+        let pass=||{let before=calls.get();poll_internal(&store,|p,n|{calls.set(calls.get()+1);Ok(evidence(p,n,1000))},true).unwrap();let made=calls.get()-before;assert!(made<=3,"one pass made {made} signed-time requests");};
+        for _ in 0..10{if calls.get()==5{break;}pass();}
+        assert_eq!(calls.get(),5,"every obligation is anchored once");
+        for _ in 0..4{pass();}
+        assert_eq!(calls.get(),5,"anchored obligations are not queried again within their retry delay");
+    }
     #[test]
     fn omitted_accelerator_reference_cannot_authorize_deletion() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();let name="o/a/piece";let bytes=b"keep independently pinned";let digest=key_bytes(bytes);
