@@ -47,6 +47,20 @@ class CoverageTests(unittest.TestCase):
                 errors, _ = coverage.validate(self.catalogue)
                 self.assertTrue(any("proofs file is missing" in error for error in errors))
 
+    def test_mapped_names_must_be_declared_in_their_files(self):
+        cases = (
+            ("implementation_checks", "renamed_or_deleted_test", "core/storage/store/src/retention_lifecycle.rs"),
+            ("implementation_checks", "read_bounded", "core/storage/store/src/retention_lifecycle.rs"),
+            ("proofs", "StorageCore.retention.no_such_spec", "proofs/code/core-lean/CoreProofs/Retention.lean"),
+            ("implementation_checks", "storage-boxes", "tests/storage/retention.py"),
+        )
+        for field, name, path in cases:
+            with self.subTest(name=name):
+                catalogue = copy.deepcopy(self.catalogue)
+                catalogue["requirements"][0][field].append({"id": name, "path": path})
+                errors, _ = coverage.validate(catalogue)
+                self.assertTrue(any(f"{name} is not declared" in error for error in errors), errors)
+
     def test_candidate_cannot_claim_pass_in_a_declaration(self):
         self.catalogue["requirements"][0]["passed"] = True
         errors, _ = coverage.validate(self.catalogue)

@@ -229,7 +229,7 @@
           "path": "core/storage/store/tests/retention.rs"
         },
         {
-          "id": "storage-retention-vm",
+          "id": "storage-retention",
           "path": "tests/storage/retention.py"
         },
         {
@@ -387,7 +387,7 @@
           "path": "core/storage/store/tests/retention.rs"
         },
         {
-          "id": "storage-retention-vm",
+          "id": "storage-retention",
           "path": "tests/storage/retention.py"
         },
         {
