@@ -59,7 +59,7 @@ pub trait PieceStore: Send + Sync {
 /// Bound allocation even for sparse/corrupt legacy files. The limit includes
 /// historical 64 MiB pieces; callers with smaller wire frames use a tighter cap.
 pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
-    let file=File::open(path)?;let size=file.metadata()?.len();
+    let file=crate::nofollow::open(path)?;let size=file.metadata()?.len();
     if size>limit{return Err(io::Error::new(io::ErrorKind::InvalidData,"stored blob exceeds supported read budget"));}
     let mut bytes=Vec::with_capacity(size as usize);file.take(limit+1).read_to_end(&mut bytes)?;
     if bytes.len() as u64>limit{return Err(io::Error::new(io::ErrorKind::InvalidData,"stored blob grew past read budget"));}Ok(bytes)
@@ -284,7 +284,7 @@ impl DirStore {
         }
         let _disk_lock = mutation_lock(root)?;
         let tmp = root.join("tmp");
-        if let Ok(entries) = fs::read_dir(&tmp) {
+        if let Ok(entries) = crate::nofollow::read_dir(&tmp) {
             for e in entries.flatten() {
                 let _ = fs::remove_file(e.path());
             }
@@ -376,7 +376,7 @@ impl DirStore {
     }
     pub fn retention_status(&self) -> io::Result<serde_json::Value> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::LifecycleStatus, ""); }
-        match fs::read(crate::retention::checked(&self.root, ".retained-v1/lifecycle-status")?) {
+        match crate::nofollow::read(&crate::retention::checked(&self.root, ".retained-v1/lifecycle-status")?) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": ["retention cleanup has not yet been checked"]})),
             Err(e) => Err(e),
@@ -571,7 +571,7 @@ impl PieceStore for DirStore {
         }
         self.checked_name(name)?;
         self.up()?;
-        let mut f = File::open(self.root.join(name))?;
+        let mut f = crate::nofollow::open(&self.root.join(name))?;
         f.seek(SeekFrom::Start(offset))?;
         let remaining=f.metadata()?.len().saturating_sub(offset).min(len);
         if remaining>30*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidInput,"range exceeds 30 MiB; split the read"));}
@@ -608,7 +608,7 @@ impl PieceStore for DirStore {
                 let bytes=self.read_retained(name,&hex::encode(digest))?;
                 if original.is_none(){original=Some(bytes);}
             }
-            let current=fs::read(self.root.join(name))?;
+            let current=crate::nofollow::read(&self.root.join(name))?;
             if !pins.contains(blake3::hash(&current).as_bytes()) {
                 let bytes=original.expect("nonempty pins");
                 let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
@@ -692,7 +692,7 @@ impl PieceStore for DirStore {
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>> {
         if let Some(remote)=&self.remote {return remote.call(remote.request(crate::retention_rpc::Op::ProtectionReceipt,namespace),&[]);}
         if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Protection{namespace:namespace.into()});}
-        if !self.writable {return fs::read(self.root.join(format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())));}
+        if !self.writable {return crate::nofollow::read(&self.root.join(format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())));}
         self.with_authority_lock(|_| {
             if !crate::retention::protected(&self.root,namespace)? {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"protection not established"));}
             let key=crate::retention::authority_key(&self.root,self.writable)?;
@@ -719,7 +719,7 @@ impl PieceStore for DirStore {
             return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Identity)?.try_into().map_err(|_|io::Error::other("invalid custodian identity"));
         }
         if !self.writable {
-            match fs::read(self.root.join(".retained-v1/authority-public")) {
+            match crate::nofollow::read(&self.root.join(".retained-v1/authority-public")) {
                 Ok(bytes)=>return bytes.try_into().map_err(|_|io::Error::other("invalid retained authority identity")),
                 Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
             }
@@ -734,7 +734,7 @@ impl PieceStore for DirStore {
         self.checked_name(name)?;
         if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Expiry{name:name.into()});}
         if !self.writable {
-            match fs::read(self.root.join(format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex()))) {
+            match crate::nofollow::read(&self.root.join(format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex()))) {
                 Ok(bytes)=>return Ok(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
             }
             return serde_json::to_vec(&crate::retention_lifecycle::retirement_proof(&self.root,name)?).map_err(io::Error::other);
@@ -804,7 +804,7 @@ pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
 }
 
 fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
-    let entries = match fs::read_dir(dir) {
+    let entries = match crate::nofollow::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -832,7 +832,7 @@ thread_local! {
 // Preorder with each directory's entries sorted: names arrive in component-wise
 // lexical order, so everything at or before `after` can be skipped on resume.
 fn walk_sorted(root:&Path,dir:&Path,resume:Option<&str>,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
-    let mut entries = match fs::read_dir(dir) {
+    let mut entries = match crate::nofollow::read_dir(dir) {
         Ok(e) => e.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -863,7 +863,7 @@ fn walk(root:&Path,dir:&Path,out:&mut Vec<String>)->io::Result<()> {walk_visit(r
 
 #[cfg(not(target_os="linux"))]
 fn walk_page(root:&Path,dir:&Path,after:&str,limit:usize,out:&mut std::collections::BTreeSet<String>)->io::Result<()> {
-    let entries=match fs::read_dir(dir){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+    let entries=match crate::nofollow::read_dir(dir){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
     for entry in entries {
         let entry=entry?;let path=entry.path();
         if path==root.join(crate::retention::DIRECTORY){continue;}

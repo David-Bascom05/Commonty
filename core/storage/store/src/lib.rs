@@ -23,6 +23,7 @@ pub mod repair;
 pub mod recovery;
 pub mod recovery_list;
 pub mod recovery_certificate;
+pub mod nofollow;
 pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
