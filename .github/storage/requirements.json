@@ -192,10 +192,22 @@
         {
           "id": "shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services",
           "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "time_needed_under_the_root_lock_is_queued_not_collected",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "only_successful_mutations_publish_accounting_and_publication_never_fails_them",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "pin_lookup_reads_do_not_grow_with_unrelated_ledgers",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
         }
       ],
       "gaps": [
-        "Hardware audit HW-04/HW-09: negative expiry lookups create held snapshots, and global maintenance locks span unbounded scans/network waits; resolve before release."
+        "Hardware audit HW-04/HW-09 remediated: the storage-retention VM checks that repeated receipts and unsuccessful expiry queries create no snapshots, and root signed-time collection runs outside the custody lock. Receipt latency behind a large real-ZFS maintenance backlog is unmeasured."
       ]
     },
     {
@@ -295,6 +307,18 @@
         {
           "id": "snapshot_clock_reset_resumes_bounded_pages_before_release",
           "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "planted_symlinks_never_redirect_root_writes_reads_or_modes",
+          "path": "core/storage/net/src/bin/retention/rootfs.rs"
+        },
+        {
+          "id": "planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "stalled_or_verbose_commands_are_killed_and_fail_closed",
+          "path": "core/storage/net/src/bin/retention/snapshots.rs"
         }
       ],
       "gaps": [
@@ -331,6 +355,10 @@
         {
           "id": "restart_delayed_anchor_and_policy_changes_cannot_shorten_retention",
           "path": "core/storage/store/src/time_evidence.rs"
+        },
+        {
+          "id": "scheduled_passes_bound_and_defer_signed_time_requests",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
         }
       ],
       "gaps": []
@@ -413,11 +441,26 @@
         {
           "id": "removed_ledgers_release_owner_rows_and_compaction_budget_is_checked",
           "path": "core/storage/store/src/reference_index.rs"
+        },
+        {
+          "id": "expiry_frees_the_payload_inode_and_its_charge",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "identical_put_reads_the_payload_once",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "retained_sizes_come_from_metadata_not_payload_reads",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "admission_after_a_small_write_does_not_rescan_history",
+          "path": "core/storage/store/src/usage_index.rs"
         }
       ],
       "gaps": [
-        "Hardware audit HW-03: authenticated expiry leaves canonical payload files allocated and shifts user payload usage into system metadata; physical reclamation and attribution are incorrect.",
-        "Hardware audit HW-04/HW-05: snapshot creation and accounting/pin scans amplify ordinary operations with total history."
+        "Hardware audit HW-05 residual: snapshot usage accounting is a metadata pass over every held snapshot per maintenance run, the one-time legacy capture is not resumable mid-walk, and byte reserves do not budget inodes."
       ]
     },
     {
