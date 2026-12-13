@@ -477,12 +477,30 @@ impl DirStore {
         crate::retention::bootstrap_pin_index(&self.root)?;
         let marker = format!("{}/bootstrapped", crate::retention::DIRECTORY);
         if self.root.join(&marker).is_file() { return Ok(()); }
-        // Migration streams names; it never retains the complete live tree.
-        crate::retention::paced_capture(||walk_visit(&self.root,&self.root,&mut |name|{
-            if name==MARKER || name.starts_with("tmp/"){return Ok(());}
-            self.checked_name(&name)?;crate::retention::capture_existing(&self.root,&name,None)
+        // Migration streams names in lexical order and durably records the last
+        // captured name, so an interrupted capture resumes there; capturing a
+        // name twice is harmless. Writes after the walk passes a name capture
+        // it themselves before replacing it.
+        let cursor_name = format!("{}/bootstrap-cursor", crate::retention::DIRECTORY);
+        let resume = match fs::read(self.root.join(&cursor_name)) {
+            Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bootstrap cursor is not a name"))?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let mut since_checkpoint = 0usize;
+        crate::retention::paced_capture(||walk_sorted(&self.root,&self.root,resume.as_deref(),&mut |name|{
+            if name!=MARKER && !name.starts_with("tmp/") {
+                self.checked_name(&name)?;crate::retention::capture_existing(&self.root,&name,None)?;
+            }
+            since_checkpoint+=1;
+            #[cfg(test)] BOOTSTRAP_VISITS.with(|v|v.set(v.get()+1));
+            if since_checkpoint>=BOOTSTRAP_CHECKPOINT {atomic_write(&self.root,&cursor_name,name.as_bytes(),None)?;since_checkpoint=0;}
+            #[cfg(test)] if BOOTSTRAP_STOP.with(|s|s.get()).is_some_and(|n|n==0){return Err(io::Error::other("test stop"));}
+            #[cfg(test)] BOOTSTRAP_STOP.with(|s|s.set(s.get().map(|n|n-1)));
+            Ok(())
         }))?;
         atomic_write(&self.root, &marker, b"capture-on-write v1\n", None)?;
+        match fs::remove_file(self.root.join(&cursor_name)) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
         crate::retention::sync_parents(&self.root, &self.root.join(crate::retention::DIRECTORY))
     }
 
@@ -810,6 +828,43 @@ fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()
             walk_visit(root, &p, visitor)?;
         } else if let Ok(rel) = p.strip_prefix(root) {
             visitor(rel.to_string_lossy().into_owned())?;
+        }
+    }
+    Ok(())
+}
+
+const BOOTSTRAP_CHECKPOINT: usize = 256;
+#[cfg(test)]
+thread_local! {
+    static BOOTSTRAP_STOP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static BOOTSTRAP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Preorder with each directory's entries sorted: names arrive in component-wise
+// lexical order, so everything at or before `after` can be skipped on resume.
+fn walk_sorted(root:&Path,dir:&Path,resume:Option<&str>,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
+    let mut entries = match fs::read_dir(dir) {
+        Ok(e) => e.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    entries.sort();
+    let after: Option<Vec<&str>> = resume.map(|a| a.split('/').collect());
+    for name in entries {
+        let p = dir.join(&name);
+        if p == root.join(crate::retention::DIRECTORY) { continue; }
+        let Ok(rel) = p.strip_prefix(root) else { continue };
+        let rel = rel.to_string_lossy().into_owned();
+        let parts: Vec<&str> = rel.split('/').collect();
+        let file_type = fs::symlink_metadata(&p)?.file_type();
+        if let Some(after) = &after {
+            let ancestor = file_type.is_dir() && after.len() > parts.len() && after[..parts.len()] == parts[..];
+            if !ancestor && parts <= *after { continue; }
+        }
+        if file_type.is_dir() {
+            walk_sorted(root, &p, resume, visitor)?;
+        } else {
+            visitor(rel)?;
         }
     }
     Ok(())
@@ -1308,4 +1363,31 @@ impl PieceStore for Scoped {
     fn reserve_capacity(&self, namespace: &str, desired: u64) -> io::Result<u64> { self.inner.reserve_capacity(&self.name(namespace), desired) }
     fn capacity_grant(&self, namespace: &str) -> io::Result<u64> { self.inner.capacity_grant(&self.name(namespace)) }
     fn charged_usage(&self, namespace: &str) -> io::Result<u64> { self.inner.charged_usage(&self.name(namespace)) }
+}
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::*;
+    // audit-retention-hardware P2: the one-time capture of an old store restarted from the beginning
+    #[test]
+    fn interrupted_legacy_capture_resumes_after_its_last_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MARKER), b"legacy").unwrap();
+        for d in 0..6 { fs::create_dir_all(dir.path().join(format!("o/a/d{d}"))).unwrap(); for f in 0..100 { fs::write(dir.path().join(format!("o/a/d{d}/f{f:03}")), format!("{d}/{f}")).unwrap(); } }
+        BOOTSTRAP_STOP.with(|s| s.set(Some(300)));
+        assert!(DirStore::open(dir.path()).is_err());
+        BOOTSTRAP_STOP.with(|s| s.set(None));
+        let cursor = fs::read_to_string(dir.path().join(".retained-v1/bootstrap-cursor")).unwrap();
+        assert_eq!(cursor, "o/a/d2/f054", "checkpoint after 256 names in lexical order, the box marker first");
+        BOOTSTRAP_VISITS.with(|v| v.set(0));
+        let store = DirStore::open(dir.path()).unwrap();
+        let resumed = BOOTSTRAP_VISITS.with(|v| v.get());
+        assert_eq!(resumed, 601 - 256, "only names after the checkpoint are walked again");
+        assert!(!dir.path().join(".retained-v1/bootstrap-cursor").exists());
+        let captured: std::collections::BTreeSet<_> = store.retained_versions().unwrap().into_iter().map(|v| v.name).collect();
+        for d in 0..6 { for f in 0..100 { assert!(captured.contains(&format!("o/a/d{d}/f{f:03}")), "{d}/{f}"); } }
+        BOOTSTRAP_VISITS.with(|v| v.set(0));
+        DirStore::open(dir.path()).unwrap();
+        assert_eq!(BOOTSTRAP_VISITS.with(|v| v.get()), 0, "a finished capture never walks again");
+    }
 }
