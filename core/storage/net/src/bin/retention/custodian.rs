@@ -3,6 +3,7 @@ use commonty_storage::{boxes::{atomic_write,DirStore},coverage::{self,Operation,
 use commonty_storage_net::config::BoxConfig;
 use ed25519_dalek::SigningKey;
 use std::{fs,io,path::{Path,PathBuf},os::unix::{fs::PermissionsExt,net::UnixListener}};
+use super::retention_rootfs as rootfs;
 fn custody_dir()->PathBuf {
     #[cfg(not(test))] {PathBuf::from("/var/lib/commonty-retention-custodian")}
     #[cfg(test)] {std::env::temp_dir().join(format!("commonty-custodian-unit-{}",std::process::id()))}
@@ -37,11 +38,10 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
     for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
         if !root.exists(){continue;}
         let root=fs::canonicalize(root)?;
-        let old=root.join(".retained-v1/authority-key");
         let target=custody_dir().join(id(&root));
-        let initialized=root.join(".retained-v1/root-custody").is_file();
+        let initialized=rootfs::is_file(&root,".retained-v1/root-custody")?;
         if initialized && (!target.is_file() || !journal(&root).join("initialized").is_file()) {return Err(bad("root custody state is missing; recovery must not reset protection"));}
-        let existing=match read_bounded(&old){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+        let existing=match rootfs::read(&root,".retained-v1/authority-key"){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
         if target.exists(){
             let held=key(&root)?;
             if existing.as_ref().is_some_and(|bytes|bytes.as_slice()!=held.as_bytes()){return Err(bad("root and legacy retention identities differ"));}
@@ -51,27 +51,25 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
             atomic_write(&custody_dir(),&id(&root),&bytes,None)?;
             fs::File::open(custody_dir())?.sync_all()?;
         }
-        if old.exists(){fs::remove_file(&old)?;fs::File::open(old.parent().unwrap())?.sync_all()?;}
+        rootfs::remove(&root,".retained-v1/authority-key")?;
         // A public record makes read-only emergency recovery possible without
         // copying the custodian's private state onto recovery disks.
-        atomic_write(&root,".retained-v1/authority-public",key(&root)?.verifying_key().as_bytes(),None)?;
-        fs::File::open(root.join(".retained-v1"))?.sync_all()?;
+        rootfs::publish(&root,".retained-v1","authority-public",key(&root)?.verifying_key().as_bytes(),None,0o644)?;
         // Existing commitments remain pins across key-custody migration.
-        match fs::read_dir(root.join(".retained-v1/pins")) {
-            Ok(entries)=>for entry in entries {
-                let pin:commonty_storage::retention::Pins=serde_json::from_slice(&read_bounded(entry?.path())?).map_err(bad)?;
+        if let Some(entries)=rootfs::names(&root,".retained-v1/pins")? {
+            for entry in entries {
+                let pin:commonty_storage::retention::Pins=serde_json::from_slice(&rootfs::read(&root,&format!(".retained-v1/pins/{entry}"))?).map_err(bad)?;
                 let digest:[u8;32]=hex::decode(&pin.digest).map_err(bad)?.try_into().map_err(|_|bad("invalid migrated commitment digest"))?;
                 let envelope=commonty_storage::boxes::PieceStore::get(&DirStore::reading_local(&root)?,&pin.name)?;
                 if blake3::hash(&envelope).as_bytes()!=&digest{return Err(bad("migrated commitment bytes mismatch"));}
                 save_commitment(&root,Commitment{name:pin.name,digest,dependencies:pin.dependencies,retired_membership:None,envelope})?;
-            },Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
+            }
         }
         migrate_namespaces(&root,cfg)?;
         if generation(&journal(&root)).is_err(){let mut nonce=[0u8;32];getrandom::getrandom(&mut nonce).map_err(bad)?;write_generation(&journal(&root),true,&nonce)?;}
         atomic_write(&journal(&root),"initialized",key(&root)?.verifying_key().as_bytes(),None)?;
         fs::File::open(journal(&root))?.sync_all()?;
-        atomic_write(&root,".retained-v1/root-custody",key(&root)?.verifying_key().as_bytes(),None)?;
-        fs::File::open(root.join(".retained-v1"))?.sync_all()?;
+        rootfs::publish(&root,".retained-v1","root-custody",key(&root)?.verifying_key().as_bytes(),None,0o644)?;
     }
     Ok(())
 }
@@ -79,7 +77,7 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
 // dependency before signing. The key includes the complete pin ledger, so
 // extending a commitment's dependencies cannot reuse incomplete coverage.
 fn receipt_snapshot(cfg:&BoxConfig,root:&Path,name:&str)->io::Result<(PathBuf,bool)> {
-    let ledger=read_bounded(root.join(format!(".retained-v1/pins/{}",blake3::hash(name.as_bytes()).to_hex())))?;
+    let ledger=rootfs::read(root,&format!(".retained-v1/pins/{}",blake3::hash(name.as_bytes()).to_hex()))?;
     let mut identity=name.as_bytes().to_vec();identity.extend(&ledger);
     let relative=format!("coverage/{}",blake3::hash(&identity).to_hex());let state=journal(root);
     if let Ok(bytes)=read_bounded(state.join(&relative)) {
@@ -140,19 +138,25 @@ fn dispatch(cfg:&BoxConfig,request:Request)->io::Result<Vec<u8>> {
             let proof=commonty_storage::retention_lifecycle::retirement_proof_with_key(&snapshot,&name,&key)?;
             proof.verify(&cfg.retention_time_policy.clone().unwrap_or_else(commonty_storage::time_evidence::Policy::public_default))?;
             let bytes=root_expiry(cfg,&root,&snapshot,proof,&key)?;
-            let path=format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex());
-            atomic_write(&root,&path,&bytes,None)?;
-            fs::set_permissions(root.join(".retained-v1/expiry-proofs"),fs::Permissions::from_mode(0o755))?;
-            fs::set_permissions(root.join(&path),fs::Permissions::from_mode(0o644))?;
-            fs::File::open(root.join(&path))?.sync_all()?;
-            fs::File::open(root.join(".retained-v1/expiry-proofs"))?.sync_all()?;
+            rootfs::publish(&root,".retained-v1/expiry-proofs",&blake3::hash(name.as_bytes()).to_hex(),&bytes,Some(0o755),0o644)?;
             Ok(bytes)
         },
     }
 }
+/// Only a successful mutation changes root journal bytes, so only it publishes
+/// accounting; a publication failure never turns its durable answer into an
+/// error, and the periodic worker publishes again. Root lock must be held.
+fn answer(cfg:&BoxConfig,request:Request,dispatch:&dyn Fn(&BoxConfig,Request)->io::Result<Vec<u8>>,publish:&dyn Fn(&BoxConfig)->io::Result<()>)->io::Result<Vec<u8>> {
+    let mutates=matches!(request.operation,Operation::Receipt{..}|Operation::Latch{..}|Operation::Expiry{..});
+    let result=dispatch(cfg,request);
+    if mutates && result.is_ok() {if let Err(error)=publish(cfg){eprintln!("custody accounting publication deferred: {error}");}}
+    result
+}
 pub fn serve(cfg:&BoxConfig)->io::Result<()> {
     let worker_cfg=cfg.clone();
-    std::thread::spawn(move||loop{if let Err(error)=collect_time_requests(&worker_cfg){eprintln!("root time collection held: {error}");}if let Err(error)=drain_checkpoint_gc(&worker_cfg){eprintln!("checkpoint compaction held: {error}");}std::thread::sleep(std::time::Duration::from_secs(60));});
+    std::thread::spawn(move||loop{if let Err(error)=collect_time_requests(&worker_cfg){eprintln!("root time collection held: {error}");}
+        if let Err(error)=lock().and_then(|_lock|publish_usage(&worker_cfg)){eprintln!("custody accounting publication held: {error}");}
+        if let Err(error)=drain_checkpoint_gc(&worker_cfg){eprintln!("checkpoint compaction held: {error}");}std::thread::sleep(std::time::Duration::from_secs(60));});
     let socket=cfg.retention_custodian_socket.as_ref().ok_or_else(||bad("custodian socket is required"))?;
     if socket.exists(){fs::remove_file(socket)?;}
     let listener=UnixListener::bind(socket)?;fs::set_permissions(socket,fs::Permissions::from_mode(0o660))?;
@@ -160,7 +164,7 @@ pub fn serve(cfg:&BoxConfig)->io::Result<()> {
     // lock with periodic cleanup; no caller can supply a shell command/path.
     for stream in listener.incoming(){
         let mut stream=coverage::DeadlineStream::new(stream?,std::time::Duration::from_secs(60));
-        let result=(||{let request:Request=serde_json::from_slice(&coverage::read_frame(&mut stream)?).map_err(bad)?;let _lock=lock()?;let result=dispatch(cfg,request);publish_usage(cfg)?;result})();
+        let result=(||{let request:Request=serde_json::from_slice(&coverage::read_frame(&mut stream)?).map_err(bad)?;let _lock=lock()?;answer(cfg,request,&dispatch,&publish_usage)})();
         let response=match result{Ok(body)=>Response{error:None,body},Err(e)=>Response{error:Some(e.to_string()),body:vec![]}};
         let _=coverage::write_frame(&mut stream,&coverage::encode_frame(&response)?);
     }
@@ -362,7 +366,7 @@ fn root_expiry(cfg:&BoxConfig,root:&Path,snapshot:&Path,mut proof:commonty_stora
     let state=journal(root);
     let accepted:Commitment=serde_json::from_slice(&read_bounded(state.join(committed_path(&proof.predecessor)))?).map_err(bad)?;
     if accepted.name!=proof.predecessor{return Err(bad("root never admitted predecessor"));}
-    let successor=read_bounded(snapshot.join(&proof.successor))?;
+    let successor=rootfs::read(snapshot,&proof.successor)?;
     if proof.predecessor.starts_with("s/") {
         let before=commonty_storage::shared_recovery::Envelope::parse(&accepted.envelope).map_err(bad)?;
         let after=commonty_storage::shared_recovery::Envelope::parse(&successor).map_err(bad)?;
@@ -583,10 +587,9 @@ pub fn refresh_retirements(cfg:&BoxConfig)->io::Result<()> {
                 if commitment.retired_membership.is_none(){let mut compact=commitment;compact.retired_membership=Some(compact_membership(&compact.dependencies));compact.dependencies.clear();compact.envelope.clear();save_commitment(&root,compact)?;}
                 continue;
             }
-            let tombstone=root.join(format!(".retained-v1/retired-commits/{}",blake3::hash(commitment.name.as_bytes()).to_hex()));
-            if !tombstone.is_file(){
+            if !rootfs::is_file(&root,&format!(".retained-v1/retired-commits/{}",blake3::hash(commitment.name.as_bytes()).to_hex()))?{
                 if let Some((record,successor))=commonty_storage::retention_lifecycle::validated_pending_retirement(&root,&commitment.name)? {
-                    let successor=read_bounded(root.join(successor))?;
+                    let successor=rootfs::read(&root,&successor)?;
                     if commitment.name.starts_with("s/") {
                         let before=commonty_storage::shared_recovery::Envelope::parse(&commitment.envelope).map_err(bad)?;
                         let after=commonty_storage::shared_recovery::Envelope::parse(&successor).map_err(bad)?;
@@ -670,8 +673,7 @@ fn migrate_namespaces(root:&Path,cfg:&BoxConfig)->io::Result<()> {
         }).or_insert(next);
     }
     for (_,mut namespace) in namespaces {
-        let policy=root.join(format!(".retained-v1/policies/{}",blake3::hash(namespace.namespace.trim_end_matches('/').as_bytes()).to_hex()));
-        if let Ok(bytes)=read_bounded(policy) {
+        if let Ok(bytes)=rootfs::read(root,&format!(".retained-v1/policies/{}",blake3::hash(namespace.namespace.trim_end_matches('/').as_bytes()).to_hex())) {
             if bytes!=namespace.namespace.trim_end_matches('/').as_bytes(){return Err(bad("corrupt migrated protection policy"));}
             namespace.protected=true;
         }
@@ -729,6 +731,49 @@ mod tests {
         let mut downgrade=envelope(&first,false,2);let bytes=downgrade.sign(&first).unwrap();assert!(check_namespace(dir.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).is_err());
         let mut forged=envelope(&next,true,2);let bytes=forged.sign(&next).unwrap();assert!(check_namespace(dir.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).is_err());
         let mut rotated=envelope(&next,true,2);rotated.sign_continuity(&first).unwrap();let bytes=rotated.sign(&next).unwrap();check_namespace(dir.path(),&commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes).unwrap();
+    }
+    // audit-retention-hardware P1: every root request rescanned and rewrote global accounting, even failed ones
+    #[test]
+    fn only_successful_mutations_publish_accounting_and_publication_never_fails_them() {
+        let dir=tempfile::tempdir().unwrap();let cfg=config(dir.path());let calls=std::cell::Cell::new(0);
+        let publish=|_:&BoxConfig|{calls.set(calls.get()+1);Err(bad("accounting unavailable"))};
+        let ok=|_:&BoxConfig,_:Request|Ok(b"answer".to_vec());let fails=|_:&BoxConfig,_:Request|Err(bad("no proof"));
+        let request=|operation|Request{root:dir.path().into(),operation};
+        for operation in [Operation::Identity,Operation::Protection{namespace:"o/a".into()}] {assert_eq!(answer(&cfg,request(operation),&ok,&publish).unwrap(),b"answer");}
+        assert!(answer(&cfg,request(Operation::Expiry{name:"o/a/recovery/commits/x".into()}),&fails,&publish).is_err());
+        assert_eq!(calls.get(),0,"read-only and failed requests publish nothing");
+        assert_eq!(answer(&cfg,request(Operation::Receipt{name:"o/a/recovery/commits/x".into(),epoch:1}),&ok,&publish).unwrap(),b"answer");
+        assert_eq!(calls.get(),1);
+    }
+    #[test]
+    fn planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs() {
+        use std::os::unix::fs::symlink;
+        let dir=tempfile::tempdir().unwrap();let outside=tempfile::tempdir().unwrap();
+        DirStore::create_local(dir.path()).unwrap();let cfg=config(dir.path());prepare(&cfg).unwrap();
+        let outside_mode=fs::metadata(outside.path()).unwrap().permissions().mode();let victim=outside.path().join("victim");fs::write(&victim,b"secret").unwrap();fs::set_permissions(&victim,fs::Permissions::from_mode(0o600)).unwrap();
+        let namespace="o/victim";let state=journal(dir.path());
+        let value=NamespaceState{namespace:format!("{namespace}/"),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],account:None,keyset:None,last_commit:String::new()};
+        atomic_write(&state,&format!("namespaces/{}",blake3::hash(format!("{namespace}/").as_bytes()).to_hex()),&serde_json::to_vec(&value).unwrap(),None).unwrap();
+        let proofs=dir.path().join(".retained-v1/protection-proofs");let file=blake3::hash(namespace.as_bytes()).to_hex().to_string();
+        // the proof directory as a symlink out of the store
+        symlink(outside.path(),&proofs).unwrap();fs::rename(&victim,outside.path().join(&file)).unwrap();
+        assert!(latch_receipt(dir.path(),namespace,&key(dir.path()).unwrap()).is_err());
+        assert_eq!(fs::read(outside.path().join(&file)).unwrap(),b"secret");
+        assert_eq!(fs::metadata(outside.path().join(&file)).unwrap().permissions().mode()&0o777,0o600);
+        assert_eq!(fs::metadata(outside.path()).unwrap().permissions().mode(),outside_mode);
+        // the proof file itself as a symlink: replaced, the target untouched
+        fs::remove_file(&proofs).unwrap();fs::create_dir(&proofs).unwrap();symlink(outside.path().join(&file),proofs.join(&file)).unwrap();
+        let bytes=latch_receipt(dir.path(),namespace,&key(dir.path()).unwrap()).unwrap();
+        assert_eq!(fs::read(outside.path().join(&file)).unwrap(),b"secret");
+        assert_eq!(fs::metadata(outside.path().join(&file)).unwrap().permissions().mode()&0o777,0o600);
+        assert!(!fs::symlink_metadata(proofs.join(&file)).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(proofs.join(&file)).unwrap(),bytes);
+        // migration's legacy key removal and public records refuse a symlinked .retained-v1
+        let moved=dir.path().join("retained-real");fs::rename(dir.path().join(".retained-v1"),&moved).unwrap();
+        symlink(&moved,dir.path().join(".retained-v1")).unwrap();
+        fs::write(moved.join("authority-key"),[1;32]).unwrap();
+        assert!(prepare(&cfg).is_err());
+        assert!(moved.join("authority-key").exists());
     }
     #[test]
     fn root_rejects_signed_protected_preparation_that_drops_original_anchor() {
@@ -921,13 +966,9 @@ fn latch_receipt(root:&Path,namespace:&str,key:&SigningKey)->io::Result<Vec<u8>>
     if value.namespace!=format!("{namespace}/") || !value.established {return Err(bad("root protection not established"));}
     let proof=commonty_storage::recovery_certificate::ProtectionLatchReceipt::issue(namespace,key).map_err(bad)?;
     let bytes=serde_json::to_vec(&proof).map_err(bad)?;
-    let path=format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.as_bytes()).to_hex());
-    if read_bounded(root.join(&path)).is_ok_and(|old|old==bytes){return Ok(bytes);}
-    atomic_write(root,&path,&bytes,None)?;
-    fs::set_permissions(root.join(".retained-v1/protection-proofs"),fs::Permissions::from_mode(0o755))?;
-    fs::set_permissions(root.join(&path),fs::Permissions::from_mode(0o644))?;
-    fs::File::open(root.join(&path))?.sync_all()?;
-    fs::File::open(root.join(".retained-v1/protection-proofs"))?.sync_all()?;
+    let file=blake3::hash(namespace.as_bytes()).to_hex();
+    if rootfs::read(root,&format!(".retained-v1/protection-proofs/{file}")).is_ok_and(|old|old==bytes){return Ok(bytes);}
+    rootfs::publish(root,".retained-v1/protection-proofs",&file,&bytes,Some(0o755),0o644)?;
     Ok(bytes)
 }
 

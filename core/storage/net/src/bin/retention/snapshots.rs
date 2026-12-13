@@ -8,15 +8,17 @@ const HOLD: &str = "commonty:retention";
 const STATE: &str = "/var/lib/commonty-retention-snapshots";
 fn read_bounded(path:impl AsRef<Path>)->io::Result<Vec<u8>>{commonty_storage::retention::read_metadata_paced(path.as_ref(),&mut |_|{})}
 fn bad(s: impl ToString) -> io::Error { io::Error::other(s.to_string()) }
-fn zfs(args: &[&str]) -> io::Result<String> {
+fn zfs(args: &[&str]) -> io::Result<String> {bounded("zfs",args,std::time::Duration::from_secs(10),16*1024*1024)}
+/// A stalled or verbose command is killed and fails closed; holds stay authoritative.
+fn bounded(program:&str,args:&[&str],budget:std::time::Duration,output_limit:u64) -> io::Result<String> {
     use std::io::Read;
     use std::process::Stdio;
-    let mut child=Command::new("zfs").args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    fn read_output(reader:impl Read,limit:u64)->io::Result<Vec<u8>> {let mut out=Vec::new();reader.take(limit+1).read_to_end(&mut out)?;if out.len() as u64>limit{return Err(bad("ZFS output budget exceeded"));}Ok(out)}
+    let mut child=Command::new(program).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    fn read_output(mut reader:impl Read,limit:u64)->io::Result<Vec<u8>> {let mut out=Vec::new();(&mut reader).take(limit+1).read_to_end(&mut out)?;if out.len() as u64>limit{io::copy(&mut reader,&mut io::sink())?;return Err(bad("ZFS output budget exceeded"));}Ok(out)}
     let stdout=child.stdout.take().unwrap();let stderr=child.stderr.take().unwrap();
-    let out=std::thread::spawn(move||read_output(stdout,16*1024*1024));let err=std::thread::spawn(move||read_output(stderr,64*1024));
-    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
-    let status=loop {match child.try_wait(){Ok(Some(status))=>break status,Ok(None)=>{},Err(error)=>{let _=child.kill();let _=child.wait();let _=out.join();let _=err.join();return Err(error);}}if std::time::Instant::now()>=deadline{let _=child.kill();let _=child.wait();let _=out.join();let _=err.join();return Err(io::Error::new(io::ErrorKind::TimedOut,"ZFS command exceeded 10-second budget; snapshot holds remain authoritative"));}std::thread::sleep(std::time::Duration::from_millis(10));};
+    let out=std::thread::spawn(move||read_output(stdout,output_limit));let err=std::thread::spawn(move||read_output(stderr,64*1024));
+    let deadline=std::time::Instant::now()+budget;
+    let status=loop {match child.try_wait(){Ok(Some(status))=>break status,Ok(None)=>{},Err(error)=>{let _=child.kill();let _=child.wait();let _=out.join();let _=err.join();return Err(error);}}if std::time::Instant::now()>=deadline{let _=child.kill();let _=child.wait();drop((out,err));return Err(io::Error::new(io::ErrorKind::TimedOut,"ZFS command exceeded 10-second budget; snapshot holds remain authoritative"));}std::thread::sleep(std::time::Duration::from_millis(10));};
     let out=out.join().map_err(|_|bad("ZFS output worker failed"))??;let err=err.join().map_err(|_|bad("ZFS error worker failed"))??;
     if !status.success(){return Err(bad(String::from_utf8_lossy(&err)));}String::from_utf8(out).map_err(bad)
 }
@@ -225,4 +227,19 @@ pub fn receipt_binding(root:&Path,snapshot_root:&Path)->io::Result<super::retent
     if view(Path::new(mount),&snapshot)?.join(relative)!=snapshot_root{return Err(bad("cached receipt scope mismatch"));}
     let mut inventory:Inventory=serde_json::from_slice(&read_bounded(Path::new(STATE).join(key(&snapshot)))?).map_err(bad)?;identify(&mut inventory,Path::new(mount),&snapshot)?;ensure_hold(&snapshot)?;
     memo_binding(&inventory,Path::new(mount),&snapshot,relative)
+}
+
+#[cfg(test)]
+mod tests {
+    // audit-retention-hardware P2: ZFS commands had no deadline and kept all output
+    #[test]
+    fn stalled_or_verbose_commands_are_killed_and_fail_closed() {
+        let start=std::time::Instant::now();
+        let stalled=super::bounded("sh",&["-c","sleep 30"],std::time::Duration::from_millis(300),1024).unwrap_err();
+        assert_eq!(stalled.kind(),std::io::ErrorKind::TimedOut);
+        assert!(start.elapsed()<std::time::Duration::from_secs(10));
+        assert!(super::bounded("sh",&["-c","head -c 100000 /dev/zero"],std::time::Duration::from_secs(10),1024).is_err());
+        assert!(super::bounded("sh",&["-c","echo held >&2; exit 1"],std::time::Duration::from_secs(10),1024).unwrap_err().to_string().contains("held"));
+        assert_eq!(super::bounded("sh",&["-c","echo ok"],std::time::Duration::from_secs(10),1024).unwrap(),"ok\n");
+    }
 }
