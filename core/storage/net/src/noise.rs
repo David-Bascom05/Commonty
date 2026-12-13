@@ -118,7 +118,8 @@ fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, adm
     loop {
         let msg = receive_until(stream, deadline)?;
         if let (Some(budget), None) = (admitted, &permit) {
-            permit = Some(budget.frame_until(deadline).ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
+            let wait = deadline.min(Instant::now() + budget.busy_wait);
+            permit = Some(budget.frame_until(wait).ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
         }
         let n = t.read_message(&msg, &mut buf).map_err(err)?;
         let mut bytes = &buf[..n];
@@ -233,6 +234,11 @@ pub fn serve_connection_with(
         let (frame, _permit) = match read_frame_admitted(&mut stream, &mut t, Some(budget)) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
+            // the rest of this frame is unread: say busy, then end the connection
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let _ = write_frame(&mut stream, &mut t, crate::wire::BUSY);
+                return Err(e);
+            }
             Err(e) => return Err(e),
         };
         write_frame(&mut stream, &mut t, &handle(&frame))?;
@@ -312,6 +318,24 @@ mod tests {
             s.spawn(move || Client::connect(url, public).and_then(|mut c| c.exchange(&[i]))) }).collect::<Vec<_>>()
             .into_iter().map(|h| h.join().unwrap()).collect());
         for (i, answer) in answers.into_iter().enumerate() { assert_eq!(answer.unwrap(), vec![i as u8]); }
+    }
+
+    // Past its bounded wait a busy box answers busy and ends the connection:
+    // the caller learns to try again, not that the piece is missing.
+    #[test]
+    fn past_the_wait_a_busy_server_says_busy() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let key = SigningKey::from_bytes(&[73; 32]);
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = std::sync::Arc::new(|frame: &[u8]| { std::thread::sleep(Duration::from_millis(500)); frame.to_vec() });
+        rt.spawn(serve_with(listener, key.clone(), slow, crate::resource::Budget::new(1, 8).with_busy_wait(Duration::from_millis(50))));
+        let url = format!("http://{addr}"); let public = key.verifying_key().to_bytes();
+        let answers: Vec<_> = std::thread::scope(|s| (0..2u8).map(|i| { let (url, public) = (&url, &public);
+            s.spawn(move || { std::thread::sleep(Duration::from_millis(100 * i as u64)); Client::connect(url, public).and_then(|mut c| c.exchange(&[i])) }) }).collect::<Vec<_>>()
+            .into_iter().map(|h| h.join().unwrap()).collect());
+        assert_eq!(answers[0].as_ref().unwrap(), &vec![0u8]);
+        assert_eq!(answers[1].as_ref().unwrap(), crate::wire::BUSY);
     }
 
     #[cfg(target_os = "linux")]

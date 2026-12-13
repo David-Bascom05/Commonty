@@ -112,6 +112,9 @@ impl Ranker for Nearest {
 
 // A box somewhere else, as a PieceStore: every call one signed request, and
 // every answer checked to be that box's, to that request.
+/// How long a caller keeps asking a busy box before giving up on this route.
+const BUSY_RETRY: Duration = Duration::from_secs(60);
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -296,9 +299,25 @@ impl RemoteStore {
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
             let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-            let id = request_id(&frame).map_err(other)?;
+            let mut id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
-            match self.send(at, &frame) {
+            let mut sent = self.send(at, &frame);
+            // A busy box has not taken the request: wait and ask it again,
+            // doubling the pause, for at most BUSY_RETRY. It is never an answer
+            // and never a missing piece.
+            let mut pause = Duration::from_millis(50);
+            while sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) && started.elapsed() < BUSY_RETRY {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(2));
+                let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
+                id = request_id(&frame).map_err(other)?;
+                sent = self.send(at, &frame);
+            }
+            if sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) {
+                last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");
+                continue;
+            }
+            match sent {
                 Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);

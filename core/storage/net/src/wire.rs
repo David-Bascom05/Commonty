@@ -19,6 +19,10 @@ const ANSWER_CONTEXT: &[u8] = b"commonty storage answer v1\0";
 // the relay carries a frame as one WebSocket message; Cloudflare takes up to
 // 32 MiB in one, and a piece of a 16 MiB bundle fits
 pub const MOST_FRAME: usize = 30 << 20;
+/// What a box at its frame limit answers in place of a signed answer, after a
+/// bounded wait for a slot. Unsigned: it can only ever make a caller try
+/// again later, never stand for an answer or for a missing piece.
+pub const BUSY: &[u8] = b"commonty storage box busy v1";
 pub const MOST_NAME: usize = 512;
 
 pub type Key = [u8; 32];
