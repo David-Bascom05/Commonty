@@ -210,7 +210,13 @@ nor plaintext recovery opens the surviving sources for mutation.
 - Small-file saves log only their new chunks, not the open bundle's whole
   chunk list: 50,000 puts take 2 s with 3 catalog saves (was minutes).
 - Direct storage servers admit frames against their own budget; one
-  process-wide budget let parallel servers refuse each other's frames.
+  process-wide budget let parallel servers refuse each other's frames. A
+  connection whose box is at its frame limit now waits for a slot until the
+  frame deadline instead of being dropped: refusal turned load into
+  `NotEnoughPieces` on readers (the net suite's intermittent failure). Only
+  the first Noise message, at most 64 KiB, is held while waiting, and
+  connections stay capped at 64. The relay and transport paths still refuse
+  at once.
 - `tests/recovery_memory.rs` bounds the heap of commit, offline recovery,
   ciphertext and plaintext verification.
 
@@ -228,3 +234,8 @@ Open items:
 - Shared envelopes and certificates are not chunked (8 MiB each).
 - Client list chunks for certificates sit outside the record metadata set,
   so the local cache collector drops them; they are refetched from holders.
+- Under two parallel 8-thread runs of the net suite (6 runs),
+  `files_survive_a_box_going_away_and_coming_back` now passes every time;
+  `a_relay_passes_only_when_a_box_of_another_home_reaches_it` failed once
+  (transport relay readiness past its 20 s wait, net.rs:2704). Not yet
+  root-caused.
