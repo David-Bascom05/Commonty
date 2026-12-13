@@ -72,6 +72,7 @@ pub fn run(cfg: &BoxConfig) -> io::Result<()> {
     let policy = cfg.retention_time_policy.clone().unwrap_or_else(Policy::public_default);
     let mut usage = BTreeMap::new();
     let mut any_pending=false;
+    let mut kept_sizes=std::collections::BTreeSet::new();let mut complete_listing=true;
     let mut reader_budget=ReadPacer::new(10*1024*1024);
     let mut pace=|bytes:usize|reader_budget.charge(bytes);
 
@@ -112,7 +113,7 @@ pub fn run(cfg: &BoxConfig) -> io::Result<()> {
             }
             coverage_complete&=complete;
         }
-        if !coverage_complete {any_pending=true;continue;}
+        if !coverage_complete {any_pending=true;complete_listing=false;continue;}
         let cursor_path=format!("cleanup-cursors/{}",key(&dataset));
         let cursor=fs::read_to_string(Path::new(STATE).join(&cursor_path)).unwrap_or_default();
         let mut candidates:Vec<_>=old.into_iter().filter(|old|old!=&name).collect();candidates.sort();
@@ -158,11 +159,12 @@ pub fn run(cfg: &BoxConfig) -> io::Result<()> {
             if index == 0 { report.physical_bytes = physical; }
             for snapshot in snapshots.lines().filter(|s|s.starts_with(&prefix)) {
                 let source = view(&mount,snapshot)?.join(relative);
-                let archived = commonty_storage::boxes::DirStore::reading(&source)?;
-                for version in archived.retained_versions()? {
-                    if present.contains(&version.digest) || !counted.insert(version.digest.clone()) { continue; }
-                    let bytes = version.bytes;
-                    *report.namespaces.entry(commonty_storage::retention_rpc::namespace(&version.name)).or_default() += bytes;
+                let id = format!("{}-{}",key(&format!("{snapshot}#{}",guid(snapshot)?)),key(&relative.to_string_lossy()));
+                let rows = held_sizes(Path::new(STATE),&id,||Ok(commonty_storage::boxes::DirStore::reading(&source)?.retained_versions()?.into_iter().map(|v|(commonty_storage::retention_rpc::namespace(&v.name),v.digest,v.bytes)).collect()))?;
+                kept_sizes.insert(id);
+                for (namespace, digest, bytes) in rows {
+                    if present.contains(&digest) || !counted.insert(digest) { continue; }
+                    *report.namespaces.entry(namespace).or_default() += bytes;
                 }
             }
             usage.insert(mount.join(relative),report);
@@ -173,11 +175,35 @@ pub fn run(cfg: &BoxConfig) -> io::Result<()> {
             fs::File::open(Path::new(STATE).join("pending-maintenance"))?.sync_all()?;
         }
     }
+    if complete_listing {prune_sizes(Path::new(STATE),&kept_sizes)?;}
     atomic_write(Path::new(STATE),"usage.json",&serde_json::to_vec(&usage).map_err(bad)?,None)?;
     fs::set_permissions(Path::new(STATE).join("usage.json"),fs::Permissions::from_mode(0o644))?;
     {let _root_lock=super::retention_custodian::lock()?;super::retention_custodian::publish_usage(cfg)?;}
     atomic_write(Path::new(STATE),"status",if any_pending{b"pending"}else{b"complete"},None)?;
     fs::set_permissions(Path::new(STATE).join("status"),fs::Permissions::from_mode(0o644))?;
+    Ok(())
+}
+type SizeRows = Vec<(String,String,u64)>;
+/// A held snapshot never changes, so its retained versions (namespace, digest,
+/// bytes) are listed once per snapshot GUID and root, then read from STATE.
+fn held_sizes(state:&Path,id:&str,list:impl FnOnce()->io::Result<SizeRows>)->io::Result<SizeRows> {
+    let file=format!("sizes/{id}");
+    match read_bounded(state.join(&file)) {
+        Ok(bytes)=>return serde_json::from_slice(&bytes).map_err(bad),
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
+        Err(e)=>return Err(e),
+    }
+    let rows=list()?;
+    atomic_write(state,&file,&serde_json::to_vec(&rows).map_err(bad)?,None)?;
+    Ok(rows)
+}
+/// Size lists of snapshots that are no longer held go away with them.
+fn prune_sizes(state:&Path,kept:&std::collections::BTreeSet<String>)->io::Result<()> {
+    let entries=match fs::read_dir(state.join("sizes")){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+    for entry in entries {
+        let entry=entry?;
+        if !kept.contains(&entry.file_name().to_string_lossy().into_owned()) {fs::remove_file(entry.path())?;}
+    }
     Ok(())
 }
 fn ensure_hold(name: &str) -> io::Result<()> {
@@ -231,6 +257,18 @@ pub fn receipt_binding(root:&Path,snapshot_root:&Path)->io::Result<super::retent
 
 #[cfg(test)]
 mod tests {
+    // audit-retention-hardware: snapshot accounting re-listed every held snapshot on every run
+    #[test]
+    fn held_snapshot_sizes_are_listed_once_and_pruned_with_the_snapshot() {
+        let state=tempfile::tempdir().unwrap();let listed=std::cell::Cell::new(0);
+        let rows=||{listed.set(listed.get()+1);Ok(vec![("o/a".to_string(),"d".repeat(64),5u64)])};
+        for _ in 0..3 {assert_eq!(super::held_sizes(state.path(),"one",rows).unwrap()[0].2,5);}
+        assert_eq!(listed.get(),1,"an immutable snapshot is listed once");
+        super::held_sizes(state.path(),"two",rows).unwrap();assert_eq!(listed.get(),2);
+        super::prune_sizes(state.path(),&std::collections::BTreeSet::from(["two".to_string()])).unwrap();
+        assert!(!state.path().join("sizes/one").exists()&&state.path().join("sizes/two").exists());
+        super::held_sizes(state.path(),"two",rows).unwrap();assert_eq!(listed.get(),2);
+    }
     // audit-retention-hardware P2: ZFS commands had no deadline and kept all output
     #[test]
     fn stalled_or_verbose_commands_are_killed_and_fail_closed() {
