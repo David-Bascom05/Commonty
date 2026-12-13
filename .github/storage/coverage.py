@@ -9,6 +9,7 @@ minted here, and declaration completeness does not establish passing checks.
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -37,6 +38,30 @@ def local_file(root, reference):
         return False
     target = (root / path).resolve()
     return target.is_relative_to(root.resolve()) and target.is_file()
+
+
+def declares(root, reference, name):
+    """The mapped file itself names the check: a Rust test function, a Lean
+    theorem (or audited #print axioms), or the flake VM check running a script."""
+    path = Path(reference.split("#", 1)[0])
+    text = (root / path).read_text(encoding="utf-8")
+    word = re.escape(name)
+    if path.suffix == ".rs":
+        return re.search(r"#\[(?:tokio::)?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+" + word + r"\s*\(", text) is not None
+    if path.suffix == ".lean":
+        if re.search(r"#print\s+axioms\s+" + word + r"(?![\w.])", text):
+            return True
+        for namespace in re.findall(r"^namespace\s+([\w.]+)", text, re.M):
+            if name.startswith(namespace + "."):
+                rest = re.escape(name[len(namespace) + 1:])
+                if re.search(r"\btheorem\s+" + rest + r"(?![\w.])", text):
+                    return True
+        return False
+    if path.suffix == ".py" and len(path.parts) == 3 and path.parts[0] == "tests":
+        checks = (root / "tests/default.nix").read_text(encoding="utf-8")
+        call = r'vm\s+"' + re.escape(path.parts[1]) + r'"\s+"' + re.escape(path.stem) + r'"'
+        return re.search(r"^\s*" + word + r"\s*=\s*" + call, checks, re.M) is not None
+    return False
 
 
 def validate(catalogue, root=ROOT):
@@ -93,6 +118,8 @@ def validate(catalogue, root=ROOT):
                     names.add(name)
                 if not local_file(root, declaration["path"]):
                     errors.append(f"{identity}: {field} file is missing or outside the repository")
+                elif nonempty(name) and not declares(root, declaration["path"], name):
+                    errors.append(f"{identity}: {field} {name} is not declared in {declaration['path']}")
     for identity in sorted(REQUIREMENTS - found):
         errors.append(f"missing required storage obligation: {identity}")
     for identity in sorted(found - REQUIREMENTS):
