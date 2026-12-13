@@ -772,6 +772,7 @@ fn read_pieces_budgeted(boxes:&[BoxStore],prefix:&str,c:&Chunk,remaining:&mut u6
     }
     Ok(Some(pieces))
 }
+#[allow(clippy::too_many_arguments)]
 fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk, remaining:&mut u64,requests:&mut usize) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     let Some(pieces)=read_pieces_budgeted(boxes,prefix,c,remaining,requests)?else{return Ok(None);};
     let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;

@@ -213,7 +213,8 @@ pub(crate) fn list_page(store:&DirStore,prefix:&str,after:&str,limit:usize)->io:
         for (path,entry) in index.entries.range(start..) {
             if !path.starts_with(&base){break;}
             if path<=&cursor || entry.directory || path.starts_with(store.root().join(".retained-v1")){continue;}
-            if let Ok(relative)=path.strip_prefix(store.root()){out.push(relative.to_string_lossy().into_owned());}if out.len()==limit{break;}
+            if let Ok(relative)=path.strip_prefix(store.root()){out.push(relative.to_string_lossy().into_owned());}
+            if out.len()==limit{break;}
         }out
     }).map(|(_,page)|page)
 }

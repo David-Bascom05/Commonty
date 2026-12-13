@@ -653,6 +653,7 @@ pub fn run_box(
 
 /// Bounded, resumable scan. The cursor advances only after the whole selected
 /// stripe work finishes. A failed listing is not an empty/completed inventory.
+#[allow(clippy::too_many_arguments)]
 pub fn run_box_batch(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, after: &str, limit: usize, read_budget: u64,
@@ -706,10 +707,10 @@ fn run_box_names(
         }
     };
     for listed in names {
-        let Some(named) = parse_stripe_name(&listed) else {
+        let Some(named) = parse_stripe_name(listed) else {
             continue;
         };
-        let Ok(bytes) = mine.get(&listed) else {
+        let Ok(bytes) = mine.get(listed) else {
             report.waiting += 1; report.scrub_pending = true; continue;
         };
         let Ok(mut st) = Stripe::decode(&bytes) else {

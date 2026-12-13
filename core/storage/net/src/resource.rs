@@ -109,7 +109,8 @@ pub fn peer_observation(key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() 
     use std::sync::Mutex;
     use std::time::Instant;
     type Entry = Arc<Mutex<Option<(Instant, PeerObservation)>>>;
-    static PEERS: OnceLock<Mutex<HashMap<(crate::wire::Key, [u8; 32]), Entry>>> = OnceLock::new();
+    type Peers = Mutex<HashMap<(crate::wire::Key, [u8; 32]), Entry>>;
+    static PEERS: OnceLock<Peers> = OnceLock::new();
     let entry = {
         let mut peers = PEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         if peers.len() >= 1024 && !peers.contains_key(&key) {

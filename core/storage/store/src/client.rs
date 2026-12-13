@@ -206,6 +206,9 @@ fn quiet_hash(c: &Catalog) -> [u8; 32] {c.quiet_digest(false)}
 
 fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
 
+/// Places as an admission saw them: id, home, region, up, authority, latched.
+type Topology = Vec<(u64, u64, u64, bool, [u8; 32], bool)>;
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -243,7 +246,7 @@ pub struct Client {
     recovery_revalidation_failed: bool,
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
-    recovery_admission: Option<(String, Vec<(u64, u64, u64, bool, [u8; 32], bool)>)>,
+    recovery_admission: Option<(String, Topology)>,
     pub cat: Catalog,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     // a box's other disks, each a place of its own beside the box's

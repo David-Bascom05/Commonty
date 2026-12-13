@@ -199,7 +199,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert!(ann.things().unwrap().iter().all(|t| !t.name.starts_with("mail/")), "the inbox's files stay in the inbox");
     // Fresh signup is allowed on one home, but never reports protected mail.
     // Queue handoff occurs only after its immutable recovery commit exists.
-    assert_eq!(ann.with_client(|c|Ok(c.protection_established())).unwrap(), false);
+    assert!(!ann.with_client(|c|Ok(c.protection_established())).unwrap());
     assert!(l["protectionWarning"].as_str().unwrap().contains("Best effort"));
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 

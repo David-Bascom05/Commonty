@@ -108,7 +108,7 @@ pub fn receipt_with_verified_paths(store:&DirStore,name:&str,epoch:u64,key:&ed25
     let bytes = store.get(name)?;
     check_commit_put(store.root(), name, &bytes)?;
     let (owner, prefix) = owner_and_prefix(name, &bytes)?;
-    verified(&store.root().join(name),&blake3::hash(&bytes).to_hex().to_string())?;
+    verified(&store.root().join(name),blake3::hash(&bytes).to_hex().as_str())?;
     let pins: Pins = serde_json::from_slice(&read_bounded(checked(store.root(), &pin_path(name))?)?).map_err(io::Error::other)?;
     if !name.starts_with("s/"){let(envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(io::Error::other)?;for(relative,digest)in envelope.metadata_dependencies(){if !pins.dependencies.iter().any(|(name,expected)|name==&format!("{prefix}{relative}")&&expected==&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"receipt omits a signed metadata chunk"));}}}
     for (dependency,digest) in &pins.dependencies {
@@ -447,7 +447,8 @@ pub fn audit_pins(root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut
 
 pub fn read_metadata_paced(path:&Path,pace:&mut dyn FnMut(usize))->io::Result<Vec<u8>>{
     let mut file=File::open(path)?;if file.metadata()?.len()>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata exceeds 64 MiB recovery budget"));}
-    let mut out=Vec::new();let mut chunk=[0u8;64*1024];loop{let n=file.read(&mut chunk)?;if n==0{break;}if out.len()+n>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata grew past recovery budget"));}out.extend_from_slice(&chunk[..n]);pace(n);}Ok(out)
+    let mut out=Vec::new();let mut chunk=[0u8;64*1024];loop{let n=file.read(&mut chunk)?;if n==0{break;}
+    if out.len()+n>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata grew past recovery budget"));}out.extend_from_slice(&chunk[..n]);pace(n);}Ok(out)
 }
 pub fn pinned(root: &Path, name: &str, digest: &[u8; 32]) -> io::Result<bool> {
     audit_pins(root,&std::collections::BTreeSet::from([name.to_string()]),&mut |_|{})?.pinned(root,name,digest)
@@ -642,7 +643,7 @@ pub(crate) fn captured_unchanged(root:&Path,name:&str,bytes:&[u8])->io::Result<b
             if !m.is_file() || m.len()!=bytes.len() as u64 || identity.is_some_and(|old|old!=current){return Ok(false);}
             identity=Some(current);
         }
-        return Ok(digest_file(&object)?==digest);
+        Ok(digest_file(&object)?==digest)
     }
     #[cfg(not(unix))] {let _=(root,name,bytes);Ok(false)}
 }
@@ -750,7 +751,8 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
             for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if entry?.path().join(digest).try_exists()?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
             Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"))
         })?;
-        if !done{return Ok(());}if crate::usage_index::capture_epoch(root,digest)?!=epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed before canonical collection"));}
+        if !done{return Ok(());}
+        if crate::usage_index::capture_epoch(root,digest)?!=epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed before canonical collection"));}
     }
     #[cfg(not(target_os="linux"))]
     {return Err(io::Error::new(io::ErrorKind::Unsupported,"canonical negative proof requires kernel capture notifications"));}
