@@ -126,18 +126,21 @@ impl Envelope {
         Self::create_covering(catalog, ring, account, device, protected, Vec::new(),Vec::new(),catalog.seq.max(1),Vec::new())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_covering(catalog: &Catalog, ring: &Ring, account: &Account, device: &dyn DeviceKey,
         protected: bool, covers: Vec<String>, predecessors:Vec<String>,sequence:u64,
         requirements:Vec<crate::recovery_certificate::RequiredGroup>) -> Result<Vec<u8>, Error> {
         Self::create_complete(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,&BTreeMap::new())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_complete(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>)->Result<Vec<u8>,Error> {
         Self::create_anchored(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,&[],&[])
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_anchored(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
@@ -145,6 +148,7 @@ impl Envelope {
         Self::create_retaining(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,bootstrap_anchors,protection_witnesses,vec![])
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_retaining(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
@@ -155,19 +159,21 @@ impl Envelope {
     #[cfg(test)]
     fn signed_by_clone(&self)->Vec<u8> {let mut u=self.clone();u.signature.clear();let mut out=DOMAIN.to_vec();out.extend(serde_json::to_vec(&u).unwrap());out}
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_retaining_chunked(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>,
-        sink:&mut dyn FnMut(&str,&[u8])->Result<(),Error>)->Result<Vec<u8>,Error> {
+        sink:crate::recovery_list::Sink)->Result<Vec<u8>,Error> {
         Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,bootstrap_anchors,protection_witnesses,retained_envelopes,Some(sink))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn create_retaining_inner(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
         auxiliary:&BTreeMap<String,Vec<u8>>,bootstrap_anchors:&[crate::recovery_certificate::Binding],
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>,
-        sink:Option<&mut dyn FnMut(&str,&[u8])->Result<(),Error>>)->Result<Vec<u8>,Error> {
+        sink:Option<crate::recovery_list::Sink>)->Result<Vec<u8>,Error> {
         let last = account.links.last().ok_or(Error::Corrupt("recovery account has no keys"))?;
         if !account.valid() || !account.signers().accepts(&device.public()) {
             return Err(Error::Refused("recovery commit requires an authorized device".into()));

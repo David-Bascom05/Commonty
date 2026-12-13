@@ -839,7 +839,7 @@ impl Content<'_> {
             if covered{continue;}
             let id=KeyId{place:envelope.keyset.clone(),epoch:envelope.epoch,generation:envelope.generation};
             let old=self.space_key(&id)?;
-            let plain=crypto::open(&old,&aad(&self.namespace),&envelope.payload).map_err(err)?;
+            let plain=crypto::open(old,&aad(&self.namespace),&envelope.payload).map_err(err)?;
             let mut manifest:Manifest=serde_json::from_slice(&plain).map_err(err)?;validate(&manifest)?;
             if id!=self.current {
                 for chunk in manifest.chunks.values_mut(){if chunk.key.is_none() && chunk.epoch.is_none(){chunk.epoch=Some(id.clone());}}

@@ -531,7 +531,7 @@ impl PieceStore for DirStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
         if crate::retention::captured_unchanged(&self.root,name,bytes)? {
-            crate::retention_lifecycle::observe_publish(&self.root,name,&blake3::hash(bytes).to_hex().to_string())?;
+            crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str())?;
             return Ok(());
         }
         // Reconcile values introduced by older writers after bootstrap.
@@ -606,7 +606,7 @@ impl PieceStore for DirStore {
                 let bytes=original.expect("nonempty pins");
                 let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
                 crate::retention::publish(&self.root,name,&object,self.faults.as_deref())?;
-                crate::retention_lifecycle::observe_publish(&self.root,name,&blake3::hash(&bytes).to_hex().to_string())?;
+                crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(&bytes).to_hex().as_str())?;
             }
             return Ok(());
         }

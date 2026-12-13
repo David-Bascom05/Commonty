@@ -45,7 +45,7 @@ fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
 
 #[derive(Default)]
 pub(super) struct RecoveryFacts {
-    pieces: HashMap<Hash,(Vec<Holder>,Vec<(u64,String,Hash)>)>,
+    pieces: HashMap<Hash,PieceFact>,
     requirements: HashMap<Hash,RequiredGroup>,
     plaintext: HashSet<Hash>,
     admitted: HashSet<(String,Hash)>,
@@ -54,6 +54,7 @@ pub(super) struct RecoveryFacts {
     key_state:Option<Hash>,
 }
 const FACT_LIMIT:usize=4096;
+type PieceFact=(Vec<Holder>,Vec<(u64,String,Hash)>);
 const AUX_MANIFEST_SUFFIX:&str=".manifest";
 const AUX_MANIFEST_DOMAIN:&[u8]=b"commonty recovery auxiliary manifest v1\0";
 fn aux_manifest_name(device:&[u8;32])->String{format!("shared-keys/{}{AUX_MANIFEST_SUFFIX}",hex::encode(device))}
@@ -498,8 +499,7 @@ impl Client {
         }
         for store in self.stores.values() {
             let mut cursor=String::new();
-            loop {
-                let Ok(names)=store.list_page(recovery::PREFIX,&cursor,256)else{break};
+            while let Ok(names)=store.list_page(recovery::PREFIX,&cursor,256) {
                 if names.is_empty(){break;}
                 let next=names.last().unwrap().clone();
                 if next<=cursor {return Err(Error::Tampered("recovery inventory cursor"));}
@@ -1093,7 +1093,7 @@ impl Client {
             }
         }
         let (next,_)=&versions[position];cursor.device=next.device;cursor.seq=next.seq;
-        result.cursor=position;result.pending=cursor.remaining>0;result.success=!result.pending;
+        result.cursor=position;result.pending=cursor.remaining>0;result.success= !result.pending;
         if result.success {result.last_success=cursor.started;}
         self.write_checkpoint("recovery-plaintext-cursor",&cursor)?;
         atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&result).unwrap(),None)?;
