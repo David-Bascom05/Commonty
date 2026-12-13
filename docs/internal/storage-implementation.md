@@ -115,6 +115,19 @@ Remaining gaps, stated rather than closed:
   Those reads never write, and the receipt path verifies the bytes it signs
   against the held immutable snapshot. Writes, mode changes and removals by
   root in daemon-owned trees go through `retention/rootfs.rs` only.
+- Open, needs a decision: `files_survive_a_box_going_away_and_coming_back`
+  (net/tests/net.rs) failed once at fd58290d with `NotEnoughPieces { have: 1,
+  need: 2 }` and passed at 1f60d0c1 and on GitHub at a0ab1d0e. Cause: the
+  frame budget (`resource::network()`, at most four frames) is process-wide
+  and refuses by dropping the stream (`noise.rs`, `link.rs`, `service.rs`,
+  plus two streams per connection). The test runs four boxes in one process,
+  so parallel reads can exceed it, and the client counts a refused piece as
+  missing. storage.md says an operation that cannot fit "reports pending or
+  unavailable"; a dropped stream is indistinguishable from a missing piece.
+  The same can fail real reads on a busy box. Waiting for a permit (the
+  unread stream stays under transport flow control) or a distinct busy
+  answer would fix it; either changes the asserted refusal in
+  `partial_frames_are_admitted_before_read_and_expire_without_disk_work`.
 - No HDD latency, peak RSS under mixed load or large-history throughput has
   been measured on real ZFS; the bounds above are counts, not SLOs.
 
