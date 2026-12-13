@@ -230,7 +230,7 @@ impl SharedGate {
         }
         if let Some(r) = rest.strip_prefix("ref/") { return self.read_ref(&namespace, r, req, store, now); }
         if rest.starts_with("recovery/") || (matches!(req.op,Op::List|Op::ListPage) && rest=="manifests/") {
-            let reading=matches!(req.op,Op::Get|Op::Range|Op::Exists|Op::List|Op::ListPage|Op::ProtectionState|Op::RecoveryReceipt|Op::RetirementProof|Op::CapacityGrant|Op::ChargedUsage|Op::SharedChallenge|Op::ProtectionReceipt);
+            let reading=matches!(req.op,Op::Get|Op::Range|Op::Exists|Op::List|Op::ListPage|Op::ProtectionState|Op::RecoveryReceipt|Op::RetirementProof|Op::CapacityGrant|Op::ChargedUsage|Op::ProtectionReceipt);
             self.authorize(&namespace,&req.from,if reading {Op::Get}else{Op::Put},now)?;
             let scoped=prefix(&namespace);
             return match req.op {
@@ -386,7 +386,7 @@ impl PieceStore for SharedStore {
     fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->io::Result<()>{self.write(name,false,|s|s.admit_recovery_certificate(name,bytes))}
     fn shared_challenge(&self,namespace:&str)->io::Result<[u8;32]>{
         if namespace!=prefix(&self.namespace){return Err(denied("another namespace"));}
-        self.reads.shared_challenge(namespace)
+        self.write(&format!("{namespace}recovery/challenge"),false,|s|s.shared_challenge(namespace))
     }
     fn authorize_shared(&self,namespace:&str,commit:[u8;32],authorization:&[u8])->io::Result<()> {
         if namespace!=prefix(&self.namespace){return Err(denied("another namespace"));}

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -847,7 +847,7 @@ struct MemoryRetention {
     key: Option<[u8; 32]>,
     grants: BTreeMap<String, u64>,
     shared_trust:Option<crate::shared_recovery::SharedTrust>,
-    shared_challenges:BTreeMap<String,[u8;32]>,
+    shared_challenges:BTreeMap<String,BTreeSet<[u8;32]>>,
     shared_pending:BTreeMap<[u8;32],(String,[u8;32],Vec<u8>)>,
     shared_epochs:BTreeMap<String,crate::shared_recovery::Envelope>,
     shared_bindings:BTreeMap<String,(u64,BTreeMap<[u8;32],crate::recovery_certificate::Binding>)>,
@@ -936,12 +936,15 @@ impl PieceStore for MemStore {
         self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
         if state.shared_trust.is_none(){return Err(io::Error::other("shared trust not configured"));}
         let nonce=crate::crypto::random_bytes().map_err(io::Error::other)?;
-        state.shared_challenges.insert(namespace.into(),nonce);Ok(nonce)
+        let outstanding=state.shared_challenges.entry(namespace.into()).or_default();
+        while outstanding.len()>=crate::shared_authority::MOST_CHALLENGES {outstanding.pop_first();}
+        outstanding.insert(nonce);Ok(nonce)
     }
     fn authorize_shared(&self,namespace:&str,commit:[u8;32],authorization:&[u8])->io::Result<()> {
         self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
-        let nonce=state.shared_challenges.remove(namespace).ok_or_else(||io::Error::other("no authority challenge"))?;
-        let _:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
+        let parsed:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
+        let nonce=parsed.challenge().filter(|nonce|state.shared_challenges.get_mut(namespace).is_some_and(|set|set.remove(nonce)))
+            .ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"unknown or consumed authority challenge"))?;
         state.shared_pending.insert(commit,(namespace.into(),nonce,authorization.to_vec()));Ok(())
     }
 
@@ -1049,9 +1052,10 @@ impl PieceStore for MemStore {
                 let old=blobs.get(name).ok_or_else(||io::Error::other("retained recovery metadata is missing"))?;
                 if !certificates.iter().any(|certificate| {
                     let candidate_name=format!("{prefix}recovery/commits/{}",hex::encode(certificate.commit));
+                    let fetch=|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{prefix}{}",part.name())).cloned().ok_or(crate::Error::NotFound("recovery list chunk".into()));
                     blobs.get(&candidate_name).is_some_and(|candidate|certificate.protected
-                        && ((candidate_name==*name && certificate.verify_placement_for_envelope(candidate).is_ok())
-                            || certificate.placement_covers(candidate,old)))
+                        && ((candidate_name==*name && certificate.verify_placement_for_envelope_with(candidate,&fetch).is_ok())
+                            || certificate.placement_covers_with(candidate,old,&fetch)))
                 }) {return Err(io::Error::other("protected transition has uncovered retained personal history"));}
             }
         }
@@ -1138,7 +1142,8 @@ impl PieceStore for MemStore {
         if name != format!("{prefix}{}", certificate.name().map_err(io::Error::other)?) { return Err(io::Error::new(io::ErrorKind::InvalidInput, "certificate name mismatch")); }
         let commit_name = format!("{prefix}recovery/commits/{}", hex::encode(certificate.commit));
         let commit = self.get(&commit_name)?;
-        (if certificate.upgrade {certificate.verify_placement_for_envelope(&commit)} else {certificate.verify_for_envelope(&commit)}).map_err(io::Error::other)?;
+        let fetch=|part:&crate::recovery::MetadataChunk|self.get(&format!("{prefix}{}",part.name())).map_err(|e|crate::Error::NotFound(e.to_string()));
+        (if certificate.upgrade {certificate.verify_placement_for_envelope_with(&commit,&fetch)} else {certificate.verify_for_envelope_with(&commit,&fetch)}).map_err(io::Error::other)?;
         let own: crate::recovery_certificate::Receipt = serde_json::from_slice(&self.recovery_receipt(&commit_name, certificate.assignment.epoch)?).map_err(io::Error::other)?;
         if !certificate.receipts.iter().any(|r| r.authority == own.authority && r.signature == own.signature) { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "certificate omits own durable receipt")); }
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());

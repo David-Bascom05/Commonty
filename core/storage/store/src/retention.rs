@@ -125,6 +125,15 @@ pub fn receipt_with_verified_paths(store:&DirStore,name:&str,epoch:u64,key:&ed25
     serde_json::to_vec(&receipt).map_err(io::Error::other)
 }
 
+/// Chunks of a certificate's long lists, from this store's live or retained copies.
+pub(crate) fn list_fetch<'a>(store:&'a DirStore,prefix:&'a str)->impl Fn(&crate::recovery::MetadataChunk)->Result<Vec<u8>,crate::Error>+'a {
+    move |part|{
+        let name=format!("{prefix}{}",part.name());
+        store.get_range(&name,0,crate::recovery::METADATA_CHUNK as u64+1).or_else(|_|store.read_retained(&name,&hex::encode(part.digest)))
+            .map_err(|e|crate::Error::NotFound(format!("recovery list chunk: {e}")))
+    }
+}
+
 fn certificate_path(name: &str) -> String { format!("{DIRECTORY}/certificates/{}", blake3::hash(name.as_bytes()).to_hex()) }
 
 pub(crate) fn admit_certificate(store: &DirStore, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -140,11 +149,12 @@ pub(crate) fn admit_certificate(store: &DirStore, name: &str, bytes: &[u8]) -> i
     let prefix = if namespace.is_empty() { String::new() } else { format!("{namespace}/") };
     let commit_name = format!("{prefix}recovery/commits/{}", hex::encode(certificate.commit));
     let commit = store.get(&commit_name)?;
-    (if certificate.upgrade {certificate.verify_placement_for_envelope(&commit)} else {certificate.verify_for_envelope(&commit)}).map_err(io::Error::other)?;
+    let fetch=list_fetch(store,&prefix);
+    (if certificate.upgrade {certificate.verify_placement_for_envelope_with(&commit,&fetch)} else {certificate.verify_for_envelope_with(&commit,&fetch)}).map_err(io::Error::other)?;
     let account = crate::account::Account::decode(&certificate.assignment.account).map_err(io::Error::other)?;
     observe_account(store.root(), &account, false)?;
     let own: crate::recovery_certificate::Receipt = serde_json::from_slice(&receipt(store, &commit_name, certificate.assignment.epoch)?).map_err(io::Error::other)?;
-    if !certificate.receipts.iter().any(|r| r.authority == own.authority && r.commit == own.commit && r.owner == own.owner && r.assignment_epoch == own.assignment_epoch && r.dependencies == own.dependencies && r.signature == own.signature) {
+    if !certificate.receipts.iter().any(|r| r.authority == own.authority && r.commit == own.commit && r.owner == own.owner && r.assignment_epoch == own.assignment_epoch && r.dependencies == own.dependencies && r.dependency_list == own.dependency_list && r.manifest == own.manifest && r.signature == own.signature) {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "certificate does not include this authority's exact durable admission"));
     }
     // Freeze accepted assignments. An owner cannot relabel homes at the same
@@ -895,7 +905,8 @@ pub fn protection_coverage(root:&Path,namespace:&str)->io::Result<ProtectionCove
             if !cert.protected || format!("o/{}",hex::encode(cert.owner))!=canonical{continue;}
             let prefix=if namespace.trim_end_matches('/').is_empty(){String::new()}else{format!("{canonical}/")};let name=format!("{prefix}recovery/commits/{}",hex::encode(cert.commit));
             let candidate=match read_bounded(checked(root,&name)?).or_else(|_|read(root,&name,&hex::encode(cert.commit))){Ok(bytes)=>bytes,Err(_)=>continue};
-            match cert.placement_covered_digests(&candidate){Ok(digests)=>digests,Err(_)=>continue}
+            let store=match DirStore::reading_local(root){Ok(store)=>store,Err(_)=>continue};
+            let fetch=list_fetch(&store,&prefix);let covered=cert.placement_covered_digests_with(&candidate,&fetch);match covered{Ok(digests)=>digests,Err(_)=>continue}
         }else{continue};
         for digest in digests{coverage.digests.insert(digest);if coverage.digests.len()>100_000{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"verified upgrade coverage exceeds100000 identity budget"));}}
     }Ok(coverage)
