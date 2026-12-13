@@ -61,10 +61,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 DirStore::create_local(path)?;
             }
             #[cfg(unix)]
-            if cfg.retention_custodian_socket.is_some() {retention_custodian::prepare(&cfg)?;}
+            if cfg.retention_custodian_socket.is_some() {commonty_storage::nofollow::require();retention_custodian::prepare(&cfg)?;}
         },
         Command::Custodian => {
-            #[cfg(unix)] retention_custodian::serve(&cfg)?;
+            #[cfg(unix)] {commonty_storage::nofollow::require();retention_custodian::serve(&cfg)?;}
             #[cfg(not(unix))] return Err("receipt custodian requires Unix".into());
         },
         Command::Serve => {
@@ -106,7 +106,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(not(unix))] { let _ = (socket, disks); return Err("retention daemon requires Unix".into()); }
         },
         Command::Snapshots => {
-            #[cfg(unix)] retention_snapshots::run(&cfg)?;
+            #[cfg(unix)] {commonty_storage::nofollow::require();retention_snapshots::run(&cfg)?;}
             #[cfg(not(unix))] return Err("ZFS snapshots require Unix".into());
         },
         Command::Usage => {

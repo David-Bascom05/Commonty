@@ -186,15 +186,25 @@ pub fn run(cfg: &BoxConfig) -> io::Result<()> {
 type SizeRows = Vec<(String,String,u64)>;
 /// A held snapshot never changes, so its retained versions (namespace, digest,
 /// bytes) are listed once per snapshot GUID and root, then read from STATE.
+/// A cache that cannot be read or parsed is a miss: it is removed and the
+/// snapshot listed again. A list too large to read back is not cached.
 fn held_sizes(state:&Path,id:&str,list:impl FnOnce()->io::Result<SizeRows>)->io::Result<SizeRows> {
+    held_sizes_bounded(state,id,SIZE_CACHE_LIMIT,list)
+}
+const SIZE_CACHE_LIMIT:usize=64*1024*1024;
+fn held_sizes_bounded(state:&Path,id:&str,limit:usize,list:impl FnOnce()->io::Result<SizeRows>)->io::Result<SizeRows> {
     let file=format!("sizes/{id}");
-    match read_bounded(state.join(&file)) {
-        Ok(bytes)=>return serde_json::from_slice(&bytes).map_err(bad),
+    match read_bounded(state.join(&file)).and_then(|bytes|serde_json::from_slice::<SizeRows>(&bytes).map_err(bad)) {
+        Ok(rows)=>return Ok(rows),
         Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
-        Err(e)=>return Err(e),
+        Err(error)=>{
+            eprintln!("snapshot size cache {id} unreadable, listing again: {error}");
+            match fs::remove_file(state.join(&file)){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+        },
     }
     let rows=list()?;
-    atomic_write(state,&file,&serde_json::to_vec(&rows).map_err(bad)?,None)?;
+    let bytes=serde_json::to_vec(&rows).map_err(bad)?;
+    if bytes.len()<=limit {atomic_write(state,&file,&bytes,None)?;}
     Ok(rows)
 }
 /// Size lists of snapshots that are no longer held go away with them.
@@ -268,6 +278,17 @@ mod tests {
         super::prune_sizes(state.path(),&std::collections::BTreeSet::from(["two".to_string()])).unwrap();
         assert!(!state.path().join("sizes/one").exists()&&state.path().join("sizes/two").exists());
         super::held_sizes(state.path(),"two",rows).unwrap();assert_eq!(listed.get(),2);
+    }
+    #[test]
+    fn unreadable_or_oversized_size_caches_fall_back_to_listing() {
+        let state=tempfile::tempdir().unwrap();let listed=std::cell::Cell::new(0);
+        let rows=||{listed.set(listed.get()+1);Ok(vec![("o/a".to_string(),"d".repeat(64),5u64)])};
+        std::fs::create_dir_all(state.path().join("sizes")).unwrap();std::fs::write(state.path().join("sizes/bad"),b"not json").unwrap();
+        assert_eq!(super::held_sizes(state.path(),"bad",rows).unwrap()[0].2,5);assert_eq!(listed.get(),1);
+        super::held_sizes(state.path(),"bad",rows).unwrap();assert_eq!(listed.get(),1,"the corrupt cache was replaced");
+        // a list larger than the read bound is never cached, so later runs still work
+        for expected in 2..4 {assert_eq!(super::held_sizes_bounded(state.path(),"big",10,rows).unwrap().len(),1);assert_eq!(listed.get(),expected);}
+        assert!(!state.path().join("sizes/big").exists());
     }
     // audit-retention-hardware P2: ZFS commands had no deadline and kept all output
     #[test]

@@ -316,8 +316,8 @@ fn bad_json(e: serde_json::Error) -> io::Error { bad(&e.to_string()) }
 pub fn load(root: &Path, id: &str) -> io::Result<Retirement> {
     if id.len()!=64 || !id.bytes().all(|b|b.is_ascii_hexdigit()) { return Err(bad("invalid retirement id")); }
     let base=root.join(format!(".retained-v1/retirements/{id}"));
-    let r: Retirement=serde_json::from_slice(&std::fs::read(base.join("state"))?).map_err(bad_json)?;
-    if r.id!=id || std::fs::read(base.join("record"))?!=r.record { return Err(bad("retirement journal mismatch")); }
+    let r: Retirement=serde_json::from_slice(&crate::nofollow::read(&base.join("state"))?).map_err(bad_json)?;
+    if r.id!=id || crate::nofollow::read(&base.join("record"))?!=r.record { return Err(bad("retirement journal mismatch")); }
     r.policy.validate()?; Ok(r)
 }
 /// The first accepted upper bound is immutable. Re-observation can never
@@ -350,7 +350,7 @@ pub fn new_expiry_challenge(root: &Path, id: &str) -> io::Result<[u8;32]> {
 /// live references and pins under the same mutation lock.
 pub fn authorize(root: &Path, id: &str, evidence: &Evidence) -> io::Result<bool> {
     let r=load(root,id)?;
-    let nonce: [u8;32]=std::fs::read(root.join(format!(".retained-v1/retirements/{id}/expiry-nonce")))?
+    let nonce: [u8;32]=crate::nofollow::read(&root.join(format!(".retained-v1/retirements/{id}/expiry-nonce")))?
         .try_into().map_err(|_|bad("invalid expiry nonce"))?;
     if !expired(&r,&nonce,evidence)? { return Ok(false); }
     atomic_write(root,&format!(".retained-v1/retirements/{id}/expiry-evidence"),

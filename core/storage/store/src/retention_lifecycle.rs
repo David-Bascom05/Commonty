@@ -195,8 +195,8 @@ thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap
 fn tasks(root:&Path,limit:usize)->io::Result<(Vec<Task>,usize)> {
     let directory=retention::checked(root,TASKS)?;
     let read=|entries:&mut fs::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
-    if limit==usize::MAX{return match fs::read_dir(directory){Ok(mut entries)=>{let out=read(&mut entries)?;let count=out.len();Ok((out,count))},Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok((vec![],0)),Err(e)=>Err(e)};}
-    TASK_CURSORS.with(|cursors|{let mut cursors=cursors.borrow_mut();if !cursors.contains_key(root){if cursors.len()>=32{return Err(bad("lifecycle cursor root budget exceeded"));}match fs::read_dir(&directory){Ok(entries)=>{cursors.insert(root.to_path_buf(),entries);},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((vec![],0)),Err(e)=>return Err(e)}}
+    if limit==usize::MAX{return match crate::nofollow::read_dir(directory){Ok(mut entries)=>{let out=read(&mut entries)?;let count=out.len();Ok((out,count))},Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok((vec![],0)),Err(e)=>Err(e)};}
+    TASK_CURSORS.with(|cursors|{let mut cursors=cursors.borrow_mut();if !cursors.contains_key(root){if cursors.len()>=32{return Err(bad("lifecycle cursor root budget exceeded"));}match crate::nofollow::read_dir(&directory){Ok(entries)=>{cursors.insert(root.to_path_buf(),entries);},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((vec![],0)),Err(e)=>return Err(e)}}
         let out=read(cursors.get_mut(root).unwrap())?;if out.len()<limit{cursors.remove(root);}let count=out.len();Ok((out,count))})
 }
 /// This local clock only suppresses early/repeated polling. It never supplies
@@ -454,7 +454,7 @@ pub fn snapshot_release_safe_paced(old:&Path,new:&Path,trusted_policies:&[time::
     let mut expired=std::collections::BTreeSet::new();
     let dir=retention::checked(new,".retained-v1/retired-versions")?;
     if dir.exists() {
-        for entry in fs::read_dir(dir)? {
+        for entry in crate::nofollow::read_dir(dir)? {
             let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid snapshot completed retirement"));}
             let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
             let Record::Version{name,digest}=&task.record else{return Err(bad("invalid completed version record"))};
@@ -510,7 +510,7 @@ mod tests {
     #[cfg(unix)]
     fn links_to(dir:&Path,inode:(u64,u64),found:&mut Vec<std::path::PathBuf>) {
         use std::os::unix::fs::MetadataExt;
-        for entry in fs::read_dir(dir).unwrap() {
+        for entry in crate::nofollow::read_dir(dir).unwrap() {
             let path=entry.unwrap().path();let m=fs::symlink_metadata(&path).unwrap();
             if m.is_dir(){links_to(&path,inode,found);}else if (m.dev(),m.ino())==inode{found.push(path);}
         }
@@ -658,7 +658,7 @@ mod tests {
     }
     fn copy_tree(source:&Path,dest:&Path) {
         fs::create_dir_all(dest).unwrap();
-        for e in fs::read_dir(source).unwrap() {
+        for e in crate::nofollow::read_dir(source).unwrap() {
             let e=e.unwrap();let to=dest.join(e.file_name());
             if e.file_type().unwrap().is_dir() {copy_tree(&e.path(),&to)} else {fs::copy(e.path(),to).unwrap();}
         }
