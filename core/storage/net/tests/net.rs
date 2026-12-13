@@ -13,7 +13,7 @@ use commonty_storage_net::noise;
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::{direct, Repairer};
+use commonty_storage_net::service::{direct_with, Repairer};
 use commonty_storage_net::wire::{now, Answer, Op, Request, Status};
 use ed25519_dalek::SigningKey;
 use std::net::SocketAddr;
@@ -212,7 +212,9 @@ impl World {
             .unwrap();
         b.addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        let serving = direct(listener, b.server.clone(), b.key.clone());
+        // each box admits against its own budget, as each box's daemon does;
+        // one process-wide budget made parallel tests refuse each other's frames
+        let serving = direct_with(listener, b.server.clone(), b.key.clone(), commonty_storage_net::resource::per_server());
         b.done = Some(self.rt.spawn(async move {
             tokio::select! {
                 _ = serving => {}
@@ -927,7 +929,7 @@ fn hostile_box(w: &World, first: Vec<u8>) -> SocketAddr {
         part.resize(len, 7);
         Answer::ok(part).seal(&k, &id)
     });
-    w.rt.spawn(noise::serve(listener, key, handle));
+    w.rt.spawn(noise::serve_with(listener, key, handle, commonty_storage_net::resource::per_server()));
     addr
 }
 

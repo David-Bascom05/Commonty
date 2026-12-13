@@ -221,10 +221,11 @@ and already-down locations. The capacity precondition rules out allocation overf
   step as ⟨ v, hv ⟩
   split
   · have hvalid := hv.mp ‹v = true›
+    step as ⟨ e, he ⟩
     split
-    · have hz : ps.length = 0 := by scalar_tac
+    · have hz : ps.length = 0 := by simp_all
       simp [hz]
-    · have hnz : ps.length ≠ 0 := by scalar_tac
+    · have hnz : ps.length ≠ 0 := by simp_all
       step as ⟨ unique, hu ⟩
       split
       · have hnd := hu.mp ‹unique = true›

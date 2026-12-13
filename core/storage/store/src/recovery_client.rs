@@ -1128,40 +1128,51 @@ impl Client {
         let mut result=VerificationStatus{checked_at:self.now(),last_success:previous.last_success,pending:true,..Default::default()};
         atomic_write(&self.dir,"recovery-ciphertext-verification",&serde_json::to_vec(&result).unwrap(),None)?;
         let records=self.recovery_records()?;
+        let mut stores:Vec<_>=self.stores.iter().collect();stores.sort_by_key(|(id,_)|**id);
         // Signed envelope requirements already bind exact ciphertext digests.
-        // Deduplicate shared bundles across history without decoding catalogs.
-        let mut plan=BTreeMap::<String,(Hash,Option<PathBuf>)>::new();
-        for record in &records {
-            let digest:Hash=hex::decode(record.name.strip_prefix(recovery::PREFIX).unwrap()).map_err(|_|Error::Corrupt("commit digest"))?.try_into().map_err(|_|Error::Corrupt("commit digest"))?;
-            plan.insert(record.name.clone(),(digest,Some(record.path.clone())));
-            for (name,digest) in record.envelope.metadata_dependencies() {
-                if plan.len()>=65536{return Err(Error::Refused("ciphertext work index exceeds 65536 objects".into()));}
-                plan.insert(name,(digest,None));
-            }
-            let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
-            let mut groups=record.envelope.requirement_items(&fetch)?;
-            while let Some(group)=groups.read()? {
-                for (piece,digest) in group.digests.iter().enumerate() {
-                    let name=piece_name(&group.bundle,group.k,group.m,piece as u32);
-                    if let Some((old,_))=plan.get(&name) {if old!=digest{return Err(Error::Tampered("conflicting ciphertext requirements"));}}
-                    else {
-                        if plan.len()>=65536 {return Err(Error::Refused("ciphertext work index exceeds 65536 objects".into()));}
-                        plan.insert(name,(*digest,None));
+        // The plan is streamed, never materialized: each pass walks the
+        // records' metadata in a fixed order, deduplicating shared bundles by
+        // id, and keeps only the objects of this batch's window. Memory is the
+        // window plus one id per bundle, however large the library.
+        type Item=(String,(Hash,Option<PathBuf>));
+        let plan=|from:usize|->Result<(String,usize,Vec<Item>),Error> {
+            let mut identity=blake3::Hasher::new();let mut index=0usize;let mut window=Vec::new();
+            let mut push=|name:String,digest:Hash,local:Option<PathBuf>|{
+                identity.update(name.as_bytes());identity.update(&digest);
+                if index>=from && window.len()<max_objects {window.push((name,(digest,local)));}
+                index+=1;
+            };
+            let mut bundles=BTreeMap::<Hash,Hash>::new();let mut metadata=BTreeSet::<Hash>::new();
+            for record in &records {
+                let digest:Hash=hex::decode(record.name.strip_prefix(recovery::PREFIX).unwrap()).map_err(|_|Error::Corrupt("commit digest"))?.try_into().map_err(|_|Error::Corrupt("commit digest"))?;
+                push(record.name.clone(),digest,Some(record.path.clone()));
+                for (name,digest) in record.envelope.metadata_dependencies() {if metadata.insert(digest){push(name,digest,None);}}
+                let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+                let mut groups=record.envelope.requirement_items(&fetch)?;
+                while let Some(group)=groups.read()? {
+                    let mut all=blake3::Hasher::new();for d in &group.digests{all.update(d);}
+                    let all=*all.finalize().as_bytes();
+                    match bundles.get(&group.bundle) {
+                        Some(old) if *old!=all => return Err(Error::Tampered("conflicting ciphertext requirements")),
+                        Some(_) => continue,
+                        None => {bundles.insert(group.bundle,all);}
                     }
+                    for (piece,digest) in group.digests.iter().enumerate() {push(piece_name(&group.bundle,group.k,group.m,piece as u32),*digest,None);}
                 }
             }
-        }
-        let mut stores:Vec<_>=self.stores.iter().collect();stores.sort_by_key(|(id,_)|**id);
-        let mut identity=blake3::Hasher::new();
-        for (name,(digest,_)) in &plan {identity.update(name.as_bytes());identity.update(digest);}
-        for (id,_) in &stores {identity.update(&id.to_le_bytes());}
-        let inventory=identity.finalize().to_hex().to_string();
+            for (id,_) in &stores {identity.update(&id.to_le_bytes());}
+            Ok((identity.finalize().to_hex().to_string(),index,window))
+        };
         let mut cursor:Cursor=self.read_checkpoint("recovery-ciphertext-cursor");
-        if cursor.inventory!=inventory || previous.success {cursor=Cursor{inventory,item:0,store:0,started:self.now()};}
-        let items:Vec<_>=plan.into_iter().collect();
+        let (inventory,total,mut items)=plan(cursor.item)?;
+        if cursor.inventory!=inventory || previous.success || cursor.item>total {
+            cursor=Cursor{inventory,item:0,store:0,started:self.now()};
+            items=plan(0)?.2;
+        }
+        let first=cursor.item;
         let mut spent=0u64;let mut objects=0usize;let mut failure=None;
-        while cursor.item<items.len() && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20) {
-            let (name,(expected,local))=&items[cursor.item];
+        while cursor.item<total && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20) {
+            let Some((name,(expected,local)))=items.get(cursor.item-first) else {break};
             if local.is_none() && cursor.store>=stores.len() {failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));cursor.store=0;break;}
             let mut hash=blake3::Hasher::new();let mut offset=0u64;let mut valid=false;
             let read=(||->Result<(),Error>{
@@ -1183,8 +1194,8 @@ impl Client {
             else {cursor.store+=1;}
         }
         result.cursor=cursor.item;
-        result.pending=failure.is_none() && cursor.item<items.len();
-        result.skipped=items.is_empty();
+        result.pending=failure.is_none() && cursor.item<total;
+        result.skipped=total==0;
         result.success=failure.is_none() && !result.pending && !result.skipped;
         if result.success {result.last_success=cursor.started;}
         if failure.is_some(){*self.recovery_facts.lock().unwrap()=RecoveryFacts::default();}
@@ -1329,6 +1340,31 @@ mod resource_tests {
         let mut complete=false;
         for _ in 0..16 {let next=client.verify_ciphertext_batch(1).unwrap();if next.success {assert!(!next.pending);assert_eq!(next.last_success,100);complete=true;break;}}
         assert!(complete,"bounded passes must make progress to full coverage");
+    }
+
+    // The plan used to stop at 65,536 objects, leaving a large library pending
+    // forever. 25,000 bundles are 75,000 pieces in one signed record.
+    #[test]
+    fn ciphertext_verification_covers_libraries_past_65536_objects() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"large").unwrap();
+        let store=Arc::new(MemStore::retaining(1<<30));client.attach(100,"r","h0","b0",store.clone());
+        let mut requirements=Vec::new();
+        for i in 0..25_000u32 {
+            let bundle=*blake3::hash(&i.to_le_bytes()).as_bytes();
+            let digests=(0..3u32).map(|p|{let bytes=[i.to_le_bytes(),p.to_le_bytes()].concat();store.put(&piece_name(&bundle,2,1,p),&bytes).unwrap();*blake3::hash(&bytes).as_bytes()}).collect();
+            requirements.push(RequiredGroup{bundle,k:2,m:1,digests});
+        }
+        requirements.sort_by_key(|r|r.bundle);
+        let bytes=Envelope::create_retaining_chunked(&client.cat,&client.ring,&client.account,client.device.as_ref(),false,vec![],vec![],1,requirements,
+            &BTreeMap::new(),&[],&[],vec![],&mut |name,chunk|{atomic_write(&client.dir,name,chunk,None)?;store.put(name,chunk)?;Ok(())}).unwrap();
+        client.journal(&bytes).unwrap();
+        let mut checked=0;let mut passes=0;
+        loop {
+            let status=client.verify_ciphertext_batch(20_000).unwrap();checked+=status.checked_versions;passes+=1;
+            if status.success {break;}
+            assert!(status.pending && passes<8,"{status:?}");
+        }
+        assert!(checked>75_000,"{checked} objects verified");
     }
 
     #[test]

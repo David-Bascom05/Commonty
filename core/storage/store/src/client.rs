@@ -2658,6 +2658,9 @@ impl Client {
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();
         let mut bundles_touched: Vec<Hash> = Vec::new();
+        // bundles whose whole record the log must carry: new to it, or sealed
+        // now. An open bundle already in the log grows by its Chunk entries.
+        let mut whole: Vec<Hash> = Vec::new();
         for p in prepared {
             refs.push(ChunkRef {
                 id: p.id,
@@ -2686,6 +2689,9 @@ impl Client {
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
+            if rec.chunks.is_empty() && !whole.contains(&bundle) {
+                whole.push(bundle);
+            }
             self.cat.chunks.insert(
                 p.id,
                 ChunkLoc {
@@ -2703,6 +2709,9 @@ impl Client {
             });
             if rec.len >= BUNDLE_TARGET {
                 rec.state = BundleState::Sealed;
+                if !whole.contains(&bundle) {
+                    whole.push(bundle);
+                }
             }
             if let Some(loc) = self.cat.chunks.get(&p.id) {
                 self.pending.push(Entry::Chunk(p.id, *loc));
@@ -2711,7 +2720,7 @@ impl Client {
                 bundles_touched.push(bundle);
             }
         }
-        for b in bundles_touched {
+        for b in bundles_touched.into_iter().filter(|b| whole.contains(b)) {
             if let Some(rec) = self.cat.bundles.get(&b) {
                 self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
