@@ -560,6 +560,16 @@ mod tests {
         let (empty,large)=(measure(0),measure(300));
         assert!(large<empty+32*1024,"absent-name lookup read {empty} bytes with no ledgers, {large} with 300 unrelated");
     }
+    // audit-retention-hardware P2: snapshot maintenance read whole payloads to learn their sizes
+    #[test]
+    #[cfg(target_os="linux")]
+    fn retained_sizes_come_from_metadata_not_payload_reads() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        store.put("o/a/x",&vec![1;1<<20]).unwrap();store.put("o/a/x",&vec![2;1<<20]).unwrap();
+        let before=thread_read_bytes();let versions=store.retained_versions().unwrap();let read=thread_read_bytes()-before;
+        assert_eq!(versions.iter().filter(|v|v.bytes==1<<20).count(),2);
+        assert!(read<64*1024,"listing sizes read {read} bytes");
+    }
     // audit-retention-hardware P2: every pass queried signed time for every pending obligation
     #[test]
     fn scheduled_passes_bound_and_defer_signed_time_requests() {
