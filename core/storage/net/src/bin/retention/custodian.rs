@@ -745,6 +745,17 @@ mod tests {
         assert_eq!(answer(&cfg,request(Operation::Receipt{name:"o/a/recovery/commits/x".into(),epoch:1}),&ok,&publish).unwrap(),b"answer");
         assert_eq!(calls.get(),1);
     }
+    // audit-retention-hardware P1: the root lock spanned signed-time network waits
+    #[test]
+    fn time_needed_under_the_root_lock_is_queued_not_collected() {
+        let dir=tempfile::tempdir().unwrap();let state=dir.path().join("state");
+        let policy=commonty_storage::time_evidence::Policy::public_default();let nonce=[3;32];
+        let start=std::time::Instant::now();
+        for _ in 0..2 {assert_eq!(cached_time(&state,&policy,&nonce).unwrap_err().kind(),io::ErrorKind::WouldBlock);}
+        assert!(start.elapsed()<std::time::Duration::from_secs(2),"no network wait under the lock");
+        assert_eq!(fs::read_dir(state.join("time-pending")).unwrap().count(),1);
+        assert!(state.join(format!("time-pending/{}",hex::encode(nonce))).is_file());
+    }
     #[test]
     fn planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs() {
         use std::os::unix::fs::symlink;

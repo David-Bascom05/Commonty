@@ -18,7 +18,7 @@ struct Group {paths:BTreeSet<PathBuf>,size:u64}
 struct Scan {entries:fs::ReadDir}
 enum Report<'a>{All,Namespace(&'a str),None}
 static NEXT_ID:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
-struct Index {#[cfg(test)] injected_flags:Option<ReadFlags>,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,limit:usize,byte_limit:usize,bytes:usize,identity:Inode,fd:rustix::fd::OwnedFd,watches:BTreeMap<i32,PathBuf>,watched:BTreeSet<PathBuf>,entries:BTreeMap<PathBuf,Entry>,inodes:BTreeMap<Inode,Group>,rows:BTreeMap<String,Usage>}
+struct Index {#[cfg(test)] injected_flags:Option<ReadFlags>,#[cfg(test)] updates:usize,instance:u64,capture_targets:BTreeMap<String,(u64,u64)>,user_bytes:u64,pending:Vec<Scan>,changes:BTreeSet<PathBuf>,queued_bytes:usize,root:PathBuf,custody:bool,limit:usize,byte_limit:usize,bytes:usize,identity:Inode,fd:rustix::fd::OwnedFd,watches:BTreeMap<i32,PathBuf>,watched:BTreeSet<PathBuf>,entries:BTreeMap<PathBuf,Entry>,inodes:BTreeMap<Inode,Group>,rows:BTreeMap<String,Usage>}
 static CACHES:OnceLock<Mutex<BTreeMap<PathBuf,Index>>>=OnceLock::new();
 fn metadata_owner(root:&Path,path:&Path,m:&fs::Metadata,custody:bool)->io::Result<(String,bool,bool)> {
     if custody {
@@ -54,7 +54,7 @@ fn validate_notification(flags:ReadFlags,count:usize)->io::Result<()>{if count>M
 impl Index {
     fn build(root:&Path,custody:bool,limit:usize,byte_limit:usize)->io::Result<Self>{
         let m=fs::metadata(root)?;
-        let mut index=Self{#[cfg(test)] injected_flags:None,instance:NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),capture_targets:BTreeMap::new(),user_bytes:0,pending:Vec::new(),changes:BTreeSet::new(),queued_bytes:0,root:root.into(),custody,limit,byte_limit,bytes:0,identity:(m.dev(),m.ino()),fd:inotify::init(CreateFlags::NONBLOCK|CreateFlags::CLOEXEC).map_err(io::Error::from)?,watches:BTreeMap::new(),watched:BTreeSet::new(),entries:BTreeMap::new(),inodes:BTreeMap::new(),rows:BTreeMap::new()};
+        let mut index=Self{#[cfg(test)] injected_flags:None,#[cfg(test)] updates:0,instance:NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),capture_targets:BTreeMap::new(),user_bytes:0,pending:Vec::new(),changes:BTreeSet::new(),queued_bytes:0,root:root.into(),custody,limit,byte_limit,bytes:0,identity:(m.dev(),m.ino()),fd:inotify::init(CreateFlags::NONBLOCK|CreateFlags::CLOEXEC).map_err(io::Error::from)?,watches:BTreeMap::new(),watched:BTreeSet::new(),entries:BTreeMap::new(),inodes:BTreeMap::new(),rows:BTreeMap::new()};
         index.scan(root)?;match index.reconcile(){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>return Err(e)}Ok(index)
     }
     fn contribution(&self,inode:Inode)->Option<(String,bool,u64)>{
@@ -77,6 +77,7 @@ impl Index {
         if path.starts_with(self.root.join(".retained-v1/names")){if let Some(name)=path.file_name().and_then(|name|name.to_str()){if let Some((_,epoch))=self.capture_targets.get_mut(name){*epoch=epoch.checked_add(1).ok_or_else(||bad("capture generation exhausted"))?;}}}Ok(())
     }
     fn update(&mut self,path:&Path,m:&fs::Metadata)->io::Result<()> {
+        #[cfg(test)] {self.updates+=1;}
         self.touch_capture(path)?;
         self.remove(path)?;if self.entries.len()>=self.limit{return Err(bad("accounting entry budget exhausted (100000); capacity admission held"));}
         let inode=(m.dev(),m.ino());let(owner,payload,version)=metadata_owner(&self.root,path,m,self.custody)?;
@@ -234,6 +235,21 @@ mod tests {
         assert_eq!(accounted(&ready.expect("bounded scan makes progress")),actual_bytes(dir.path()));
         let mut names=Vec::new();let mut after=String::new();loop{let page=list_page(&store,"",&after,31).unwrap();if page.is_empty(){break;}after=page.last().unwrap().clone();names.extend(page);}
         assert_eq!(names.iter().filter(|n|n.starts_with("file-")).count(),700);
+    }
+    // audit-retention-hardware P1: write admission rescanned the whole store for every write
+    #[test]
+    fn admission_after_a_small_write_does_not_rescan_history(){
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        for i in 0..40{store.put(&format!("o/a/version-{i}"),format!("history {i}").as_bytes()).unwrap();store.put(&format!("o/a/version-{i}"),b"replaced").unwrap();}
+        for i in 0..600{fs::write(dir.path().join(format!("o/a/file-{i}")),b"data").unwrap();}
+        let ready=|store:&DirStore|{for _ in 0..200{match usage_namespace(store,"o/a"){Ok(row)=>return row,Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock)}}panic!("accounting never became ready")};
+        ready(&store);
+        let updates=||CACHES.get().unwrap().lock().unwrap().get(store.root()).unwrap().updates;
+        let before=updates();
+        store.put("o/a/new","small".as_bytes()).unwrap();let row=ready(&store);
+        assert!(updates()-before<64,"one small write re-examined {} accounting entries",updates()-before);
+        assert_eq!(accounted(&usage(&store).unwrap()),actual_bytes(dir.path()));
+        assert!(row.payload_bytes>0);
     }
     #[test]
     fn incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal(){
