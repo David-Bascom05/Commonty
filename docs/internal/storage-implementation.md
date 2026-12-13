@@ -211,12 +211,10 @@ nor plaintext recovery opens the surviving sources for mutation.
   chunk list: 50,000 puts take 2 s with 3 catalog saves (was minutes).
 - Direct storage servers admit frames against their own budget; one
   process-wide budget let parallel servers refuse each other's frames. A
-  connection whose box is at its frame limit now waits for a slot until the
-  frame deadline instead of being dropped: refusal turned load into
-  `NotEnoughPieces` on readers (the net suite's intermittent failure). Only
-  the first Noise message, at most 64 KiB, is held while waiting, and
-  connections stay capped at 64. The relay and transport paths still refuse
-  at once.
+  request that finds its box full now waits unread for up to 10 s, then
+  hears an explicit `busy` that callers retry for up to 60 s; a dropped
+  stream used to read as a missing piece (`NotEnoughPieces` in the net
+  suite under load). Relay messages already received are answered `busy`.
 - `tests/recovery_memory.rs` bounds the heap of commit, offline recovery,
   ciphertext and plaintext verification.
 

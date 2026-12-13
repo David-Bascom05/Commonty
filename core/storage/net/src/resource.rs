@@ -5,6 +5,9 @@ use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const FRAME_TIME: Duration = Duration::from_secs(60);
+/// How long a request waits for a frame slot before the box answers busy.
+/// Unread data waits in the transport's flow-control window meanwhile.
+pub const BUSY_WAIT: Duration = Duration::from_secs(10);
 pub const CONNECTIONS: usize = 64;
 pub const PER_CONNECTION: usize = 2;
 const FRAME_RESERVATION: usize = crate::wire::MOST_FRAME * 8;
@@ -13,11 +16,13 @@ const FRAME_RESERVATION: usize = crate::wire::MOST_FRAME * 8;
 pub struct Budget {
     pub frames: Arc<Semaphore>,
     pub connections: Arc<Semaphore>,
+    pub busy_wait: Duration,
 }
 impl Budget {
     pub fn new(frames: usize, connections: usize) -> Self {
-        Self { frames: Arc::new(Semaphore::new(frames)), connections: Arc::new(Semaphore::new(connections)) }
+        Self { frames: Arc::new(Semaphore::new(frames)), connections: Arc::new(Semaphore::new(connections)), busy_wait: BUSY_WAIT }
     }
+    pub fn with_busy_wait(mut self, wait: Duration) -> Self { self.busy_wait = wait; self }
     pub fn frame(&self) -> Option<OwnedSemaphorePermit> { self.frames.clone().try_acquire_owned().ok() }
     /// From a blocking thread: wait for a frame slot until `deadline`. A busy
     /// box makes a caller wait rather than fail its read; only the first Noise
