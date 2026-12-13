@@ -177,7 +177,7 @@ impl SharedGate {
     }
     fn authorize(&self, namespace: &Namespace, from: &Key, op: Op, now: u64) -> io::Result<()> {
         match op {
-            Op::Get | Op::Range | Op::Exists => {
+            Op::Get | Op::Range | Op::Exists | Op::List | Op::ListPage => {
                 if self.gate(namespace, now, false)?.reader() != Some(*from) { return Err(denied("not signed with the current reader key")); }
             }
             Op::Put | Op::Delete => {
@@ -211,8 +211,8 @@ impl SharedGate {
         }
         let full = format!("{}{name}", commonty_storage::boxes::owner_prefix(&storage));
         match req.op {
-            Op::Get => store.get(&full),
-            Op::Range => store.get_range(&full, req.a, req.b),
+            Op::Get => crate::resource::get(store, &full),
+            Op::Range => store.get_range(&full, req.a, req.b.min(crate::wire::MOST_FRAME as u64 / 2)),
             _ => Ok(vec![u8::from(store.exists(&full)?)]),
         }
     }
@@ -229,6 +229,58 @@ impl SharedGate {
             return Ok(Vec::new());
         }
         if let Some(r) = rest.strip_prefix("ref/") { return self.read_ref(&namespace, r, req, store, now); }
+        if rest.starts_with("recovery/") || (matches!(req.op,Op::List|Op::ListPage) && rest=="manifests/") {
+            let reading=matches!(req.op,Op::Get|Op::Range|Op::Exists|Op::List|Op::ListPage|Op::ProtectionState|Op::RecoveryReceipt|Op::RetirementProof|Op::CapacityGrant|Op::ChargedUsage|Op::SharedChallenge|Op::ProtectionReceipt);
+            self.authorize(&namespace,&req.from,if reading {Op::Get}else{Op::Put},now)?;
+            let scoped=prefix(&namespace);
+            return match req.op {
+                Op::Get=>crate::resource::get(store,&req.name),Op::Range=>store.get_range(&req.name,req.a,req.b.min(crate::wire::MOST_FRAME as u64 / 2)),
+                Op::Exists=>store.exists(&req.name).map(|v|vec![v as u8]),
+                Op::List => {
+                    let page = store.list_page(&req.name, "", 1024)?;
+                    if page.len() == 1024 { return Err(denied("inventory requires ListPage")); }
+                    Ok(crate::wire::names_body(&page))
+                },
+                Op::ListPage => {
+                    let after = std::str::from_utf8(&req.body).map_err(denied)?;
+                    if req.a == 0 || req.a > 1024 || after.len() > crate::wire::MOST_NAME
+                        || (!after.is_empty() && (!after.starts_with(&req.name) || !crate::server::name_ok(after))) {
+                        return Err(denied("invalid inventory cursor or page size"));
+                    }
+                    store.list_page(&req.name, after, req.a as usize).map(|v| crate::wire::names_body(&v))
+                },
+                Op::ProtectionReceipt=>store.protection_receipt(&scoped),
+                Op::ProtectionState=>store.retention_protected(&scoped).map(|v|vec![v as u8]),
+                Op::ProtectionLatch=>store.latch_protection(&scoped).map(|_|vec![]),
+                Op::CapacityGrant=>store.capacity_grant(&scoped).map(|v|v.to_le_bytes().to_vec()),
+                Op::ChargedUsage=>store.charged_usage(&scoped).map(|v|v.to_le_bytes().to_vec()),
+                Op::ReserveCapacity=>store.reserve_capacity(&scoped,req.a).map(|v|v.to_le_bytes().to_vec()),
+                Op::RecoveryReceipt=>store.recovery_receipt(&req.name,req.a),
+                Op::RetirementProof=>store.retirement_proof(&req.name),
+                Op::SharedChallenge=>store.shared_challenge(&scoped).map(|v|v.to_vec()),
+                Op::SharedAuthorization=>{
+                    let commit=req.body.get(..32).ok_or_else(||denied("short shared authorization"))?.try_into().map_err(denied)?;
+                    store.authorize_shared(&scoped,commit,&req.body[32..]).map(|_|vec![])
+                },
+                Op::RecoveryCommit=>{
+                    let mut reader=commonty_storage::codec::Reader::new(&req.body);
+                    let bytes=reader.bytes().map_err(denied)?.to_vec();
+                    let envelope=commonty_storage::shared_recovery::Envelope::parse(&bytes).map_err(denied)?;
+                    if envelope.namespace!=scoped {return Err(denied("recovery commit belongs to another namespace"));}
+                    let count=reader.count(40).map_err(denied)?;let mut deps=Vec::with_capacity(count);
+                    for _ in 0..count {
+                        let name=reader.string().map_err(denied)?;
+                        let relative=name.strip_prefix(&scoped).unwrap_or(&name);
+                        if !relative.starts_with("pieces/") || relative.split('/').any(|s|s.is_empty() || s=="." || s=="..") {return Err(denied("invalid shared recovery dependency"));}
+                        deps.push((format!("{scoped}{relative}"),reader.hash().map_err(denied)?));
+                    }
+                    if !reader.done(){return Err(denied("trailing recovery request"));}
+                    store.commit_recovery(&req.name,&bytes,&deps).map(|_|vec![])
+                },
+                Op::RecoveryCertificate=>store.admit_recovery_certificate(&req.name,&req.body).map(|_|vec![]),
+                _=>Err(denied("not a recovery operation")),
+            };
+        }
         let (kind, hash) = rest.split_once('/').ok_or_else(|| denied("not a shared blob"))?;
         if !matches!(kind, "manifests" | "pieces" | "notes") || hex::decode(hash).map_or(true, |b| b.len() != 32) || hash != hash.to_ascii_lowercase() {
             return Err(denied("not a shared blob"));
@@ -240,8 +292,8 @@ impl SharedGate {
         }
         self.authorize(&namespace, &req.from, req.op, now)?;
         match req.op {
-            Op::Get => store.get(&req.name),
-            Op::Range => store.get_range(&req.name, req.a, req.b),
+            Op::Get => crate::resource::get(store, &req.name),
+            Op::Range => store.get_range(&req.name, req.a, req.b.min(crate::wire::MOST_FRAME as u64 / 2)),
             Op::Exists => Ok(vec![u8::from(store.exists(&req.name)?)]),
             Op::Put => {
                 if hex::encode(blake3::hash(&req.body).as_bytes()) != hash { return Err(denied("shared ciphertext digest mismatch")); }
@@ -326,12 +378,45 @@ impl SharedStore {
     }
 }
 impl PieceStore for SharedStore {
+    fn protection_receipt(&self,_:&str)->io::Result<Vec<u8>>{self.reads.protection_receipt(&prefix(&self.namespace))}
+    fn retention_capability(&self)->io::Result<bool>{self.reads.retention_capability()}
+    fn authority_key(&self)->io::Result<[u8;32]>{self.reads.authority_key()}
+    fn retention_protected(&self,_:&str)->io::Result<bool>{self.reads.retention_protected(&prefix(&self.namespace))}
+    fn latch_protection(&self,_:&str)->io::Result<()>{let ns=prefix(&self.namespace);self.write(&format!("{ns}recovery/policy"),false,|s|s.latch_protection(&ns))}
+    fn capacity_grant(&self,_:&str)->io::Result<u64>{self.reads.capacity_grant(&prefix(&self.namespace))}
+    fn charged_usage(&self,_:&str)->io::Result<u64>{self.reads.charged_usage(&prefix(&self.namespace))}
+    fn reserve_capacity(&self,_:&str,desired:u64)->io::Result<u64>{let ns=prefix(&self.namespace);self.write(&format!("{ns}recovery/policy"),false,|s|s.reserve_capacity(&ns,desired))}
+    fn recovery_receipt(&self,name:&str,epoch:u64)->io::Result<Vec<u8>>{self.check(name)?;self.reads.recovery_receipt(name,epoch)}
+    fn retirement_proof(&self,name:&str)->io::Result<Vec<u8>>{self.check(name)?;self.reads.retirement_proof(name)}
+    fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->io::Result<()>{self.write(name,false,|s|s.admit_recovery_certificate(name,bytes))}
+    fn shared_challenge(&self,namespace:&str)->io::Result<[u8;32]>{
+        if namespace!=prefix(&self.namespace){return Err(denied("another namespace"));}
+        self.reads.shared_challenge(namespace)
+    }
+    fn authorize_shared(&self,namespace:&str,commit:[u8;32],authorization:&[u8])->io::Result<()> {
+        if namespace!=prefix(&self.namespace){return Err(denied("another namespace"));}
+        self.write(&format!("{namespace}recovery/authorization"),false,|s|s.authorize_shared(namespace,commit,authorization))
+    }
+    fn commit_recovery(&self,name:&str,bytes:&[u8],deps:&[(String,[u8;32])])->io::Result<()> {
+        self.write(name,false,|s|s.commit_recovery(name,bytes,deps))
+    }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get(name) }
     fn get_range(&self, name: &str, at: u64, len: u64) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get_range(name, at, len) }
     fn exists(&self, name: &str) -> io::Result<bool> { self.check(name)?; self.reads.exists(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.write(name, false, |s| s.put(name, bytes)) }
     fn delete(&self, name: &str) -> io::Result<()> { self.write(name, true, |s| s.delete(name)) }
-    fn list(&self, _: &str) -> io::Result<Vec<String>> { Err(denied("shared names are in the encrypted manifest")) }
+    fn list(&self,name:&str)->io::Result<Vec<String>> {
+        self.check(name)?;let ns=prefix(&self.namespace);
+        if name.starts_with(&format!("{ns}recovery/")) || name==format!("{ns}manifests/"){self.reads.list(name)}
+        else{Err(denied("shared names are in the encrypted manifest"))}
+    }
+    fn list_page(&self, name: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.check(name)?;
+        let ns = prefix(&self.namespace);
+        if name.starts_with(&format!("{ns}recovery/")) || name == format!("{ns}manifests/") {
+            self.reads.list_page(name, after, limit)
+        } else { Err(denied("shared names are in the encrypted manifest")) }
+    }
     fn free(&self) -> io::Result<u64> { self.reads.free() }
 }
 

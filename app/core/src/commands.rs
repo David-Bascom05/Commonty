@@ -101,6 +101,18 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
+    /// Separate from personal storage: every shared namespace needs its own admission.
+    pub shared_protection: Option<SharedProtection>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedProtection {
+    pub protected: usize,
+    pub best_effort: usize,
+    pub pending: usize,
+    pub checked_at: u64,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -431,6 +443,8 @@ pub struct MailEntry {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MailList {
+    /// Persistent warning while mail admission or home diversity is incomplete.
+    pub protection_warning: Option<String>,
     pub entries: Vec<MailEntry>,
     pub unread: usize,
     /// the member's addresses: username, earlier names, aliases

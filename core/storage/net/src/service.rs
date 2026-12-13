@@ -8,7 +8,7 @@ use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
-use commonty_storage::repair::{run_box, Arbiter, Fleet, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
+use commonty_storage::repair::{run_box_batch, Arbiter, Fleet, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
 use commonty_storage_core::disks::{disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
@@ -73,48 +73,61 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MOST_FRAME + 64))
         .max_frame_size(Some(MOST_FRAME + 64));
-    let (ws, _) = tokio_tungstenite::connect_async_with_config(url, Some(config), false)
-        .await
+    let (ws, _) = tokio::time::timeout(Duration::from_secs(20),
+        tokio_tungstenite::connect_async_with_config(url, Some(config), false))
+        .await.map_err(|_| "relay handshake timed out".to_string())?
         .map_err(|e| e.to_string())?;
     eprintln!("relay: connected to {base}");
     let (mut tx, mut rx) = ws.split();
-    let (out, mut outq) = tokio::sync::mpsc::channel::<Message>(16);
-    let writer = tokio::spawn(async move {
-        while let Some(m) = outq.recv().await {
-            if tx.send(m).await.is_err() {
+    let (out, mut outq) = tokio::sync::mpsc::channel::<(Message, Option<tokio::sync::OwnedSemaphorePermit>)>(4);
+    let mut handlers = tokio::task::JoinSet::new();
+    let mut writer = tokio::spawn(async move {
+        while let Some((m, _permit)) = outq.recv().await {
+            if !matches!(tokio::time::timeout(crate::resource::FRAME_TIME, tx.send(m)).await, Ok(Ok(()))) {
                 break;
             }
         }
     });
     let mut ping = tokio::time::interval(Duration::from_secs(30));
+    let mut incoming_deadline = tokio::time::Instant::now() + crate::resource::FRAME_TIME;
     let result = loop {
         tokio::select! {
+            _ = &mut writer => break Err("relay response writer stopped".to_string()),
+            _ = tokio::time::sleep_until(incoming_deadline) => break Err("relay receive timed out".to_string()),
             _ = ping.tick() => {
-                if out.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if out.send((Message::Ping(Vec::new().into()), None)).await.is_err() {
                     break Err("closed".to_string());
                 }
             }
-            m = rx.next() => match m {
+            _ = handlers.join_next(), if !handlers.is_empty() => {}
+            m = rx.next() => {
+                incoming_deadline = tokio::time::Instant::now() + crate::resource::FRAME_TIME;
+                match m {
                 Some(Ok(Message::Binary(data))) if data.len() > 4 => {
+                    let Some(permit) = crate::resource::network().frame() else { continue; };
                     let s = server.clone();
                     let out = out.clone();
-                    tokio::spawn(async move {
-                        let id = data.slice(..4);
+                    handlers.spawn(async move {
+                        let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
-                        let answer = tokio::task::spawn_blocking(move || s.handle(&frame))
-                            .await
-                            .unwrap_or_default();
-                        let mut msg = id.to_vec();
+                        drop(data);
+                        let Ok((answer, permit)) = tokio::task::spawn_blocking(move || (s.handle(&frame), permit)).await else { return; };
+                        if answer.len() > MOST_FRAME { return; }
+                        let mut msg = Vec::with_capacity(4 + answer.len());
+                        msg.extend_from_slice(&id);
                         msg.extend_from_slice(&answer);
-                        let _ = out.send(Message::Binary(msg.into())).await;
+                        drop(answer);
+                        let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
                     });
                 }
                 Some(Ok(Message::Close(_))) | None => break Ok(()),
                 Some(Ok(_)) => {}
                 Some(Err(e)) => break Err(e.to_string()),
+                }
             }
         }
     };
+    handlers.abort_all();
     writer.abort();
     result
 }
@@ -132,7 +145,7 @@ pub struct Repairer {
     pub arbiter: Arc<dyn Arbiter>,
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
-    pub throttle: Throttle,
+    pub throttle: Arc<Throttle>,
     started: u64,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
@@ -165,7 +178,17 @@ pub struct Repairer {
     listed_stores: Mutex<HashMap<Key, Reached>>,
     // when the last round began: the next reads in full the pieces whose
     // turn fell since (FullCheck)
-    last_round: Mutex<Option<u64>>,
+    scan: Mutex<Option<Scan>>,
+    startup_cycles: std::sync::atomic::AtomicU8,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Scan {
+    owner: String,
+    after: String,
+    completed_since: u64,
+    cycle_started: u64,
+    #[serde(default)] failed: bool,
 }
 
 // a listed box's store, and the ways it was made with
@@ -258,7 +281,7 @@ impl Repairer {
             places,
             arbiter,
             worker: worker_for(key),
-            throttle: Throttle::new(cfg.repair_rate),
+            throttle: crate::resource::repair_throttle(cfg.repair_rate),
             started: now(),
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
@@ -267,7 +290,7 @@ impl Repairer {
             names,
             located: Mutex::new(HashMap::new()),
             relay: std::sync::OnceLock::new(),
-            removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
+            removed: Arc::new(Removed::load(cfg.state(), cfg.removed_grace)?),
             users: cfg.users_log()?.map(Arc::new),
             own_disks: Vec::new(),
             peer_ways,
@@ -276,7 +299,8 @@ impl Repairer {
             link,
             listed: None,
             listed_stores: Mutex::new(HashMap::new()),
-            last_round: Mutex::new(None),
+            scan: Mutex::new(None),
+            startup_cycles: std::sync::atomic::AtomicU8::new(1),
         })
     }
 
@@ -339,15 +363,21 @@ impl Repairer {
     // owners its settings list and, with the users service, every space it
     // holds (it took writes there only for one it served; a removal is
     // learned at the start of each round)
-    pub fn serving(&self) -> Vec<Key> {
+    pub fn serving(&self) -> Vec<Key> { self.serving_checked().unwrap_or_default() }
+
+    fn serving_checked(&self) -> std::io::Result<Vec<Key>> {
         let mut all = self.owners.clone();
-        if self.users.is_some() {
-            all.extend(spaces(&self.cfg.data));
+        if self.users.is_some() { all.extend(spaces_checked(self.stores[0].as_ref())?); }
+        all.sort(); all.dedup();
+        let mut served = Vec::new();
+        for owner in all {
+            if self.removed.has(&owner) { continue; }
+            if let Some(users) = &self.users {
+                if !users.allows(&owner, commonty_accounts_core::policy::Purpose::InternalRepair, now()).map_err(std::io::Error::other)? { continue; }
+            }
+            served.push(owner);
         }
-        all.sort();
-        all.dedup();
-        all.into_iter().filter(|o| !self.removed.has(o) && self.users.as_ref().is_none_or(|u|
-            u.allows(o, commonty_accounts_core::policy::Purpose::InternalRepair, now()).unwrap_or(false))).collect()
+        Ok(served)
     }
 
     // Members an admin removed, from the users service's log checked whole:
@@ -404,14 +434,19 @@ impl Repairer {
     // which boxes answer, and with how much room, asked all at once
     pub fn fleet(&self) -> Fleet {
         let members = self.members();
-        let free: Vec<Option<u64>> = std::thread::scope(|s| {
-            let asks: Vec<_> = members
-                .stores
-                .iter()
-                .map(|st| s.spawn(move || st.free().ok()))
-                .collect();
-            asks.into_iter().map(|a| a.join().ok().flatten()).collect()
+        let indices: Vec<_> = (0..members.stores.len()).collect();
+        let observed = crate::resource::poll(&indices, |i| {
+            let st = &members.stores[*i];
+            if *i == 0 { return (st.free().ok(), None); }
+            let (key, routes) = &members.ways[*i - 1];
+            let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
+            crate::resource::peer_observation((*key, route_id), || {
+                let free = st.free().ok();
+                let disks = if free.is_some() { st.disks().ok() } else { None };
+                (free, disks)
+            })
         });
+        let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
         let t = now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut places = members.places.clone();
@@ -444,17 +479,9 @@ impl Repairer {
             stores.push(st.clone());
         }
         // what each peer box says of its disks, or nothing from one that is down
-        let said: Vec<Option<Vec<DiskSaid>>> = std::thread::scope(|s| {
-            let asks: Vec<_> = (1..members.stores.len())
-                .map(|i| {
-                    let st = &members.stores[i];
-                    let up = base[i].up;
-                    s.spawn(move || if up { st.disks().ok() } else { None })
-                })
-                .collect();
-            asks.into_iter().map(|a| a.join().ok().flatten()).collect()
-        });
+        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|(_, disks)| disks).collect();
         let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|(pk, _), _| members.ways.iter().any(|(key, _)| key == pk));
         for (i, said) in (1..members.stores.len()).zip(said) {
             let (pk, routes) = &members.ways[i - 1];
             if let Some(disks) = &said {
@@ -565,14 +592,27 @@ impl Repairer {
         self.relocate();
         let fleet = self.fleet();
         let t = now();
-        // each piece read in full once a week, those whose turn fell since the
-        // last round began; the first round after a start reads every piece in
-        // full (what changed while the box was down is found at once)
-        let full = {
-            let mut last = self.last_round.lock().unwrap_or_else(|e| e.into_inner());
-            let since = last.unwrap_or(0);
-            *last = Some(t);
-            FullCheck { since, every: WEEK }
+        // Persist only completed batches. Restarting resumes its lexical
+        // cursor; two startup cycle boundaries cover a partially resumed cycle
+        // plus one complete validation of everything changed while offline.
+        let mut scan_guard = self.scan.lock().unwrap_or_else(|e| e.into_inner());
+        let scan = scan_guard.get_or_insert_with(|| {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            let loaded = std::fs::File::open(self.cfg.state().join("repair-scan.json")).ok()
+                .and_then(|file| file.take(4097).read_to_end(&mut bytes).ok())
+                .filter(|_| bytes.len() <= 4096)
+                .and_then(|_| serde_json::from_slice::<Scan>(&bytes).ok())
+                .filter(|s| (s.owner.is_empty() || crate::wire::unhex32(&s.owner).is_some())
+                    && (s.after.is_empty() || (s.after.starts_with("stripes/") && crate::server::name_ok(&s.after)))
+                    && s.completed_since <= t && s.cycle_started <= t).unwrap_or_default();
+            if !loaded.owner.is_empty() { self.startup_cycles.store(2, std::sync::atomic::Ordering::Relaxed); }
+            loaded
+        });
+        if scan.cycle_started == 0 { scan.cycle_started = t; }
+        let full = FullCheck {
+            since: if self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0 { 0 } else { scan.completed_since },
+            every: WEEK,
         };
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let scale = self.cfg.time_scale.max(1);
@@ -584,7 +624,19 @@ impl Repairer {
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
         // a removed owner's space is left as it is until it is erased
-        for owner in &self.serving() {
+        let mut owners = match self.serving_checked() {
+            Ok(owners) => owners,
+            Err(e) => { eprintln!("repair owner inventory pending: {e}"); return Report { waiting: 1, scrub_pending: true, ..Report::default() }; }
+        };
+        owners.sort();
+        let mut left = 32usize;
+        let mut read_left = 512u64 << 20;
+        let mut complete_cycle = true;
+        for owner in &owners {
+            let owner_name = hex(owner);
+            if owner_name < scan.owner { continue; }
+            if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
+            if left == 0 { complete_cycle = false; break; }
             let helpers = Helpers {
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
@@ -604,10 +656,37 @@ impl Repairer {
             };
             let local = Scoped::new(self.stores[0].clone(), owner);
             let signers = signers_in(&local, owner);
-            r.add(&run_box(&space, 0, &signers, &silence, &helpers));
+            match run_box_batch(&space, 0, &signers, &silence, &helpers, &scan.after, left, read_left) {
+                Ok((part, next, done, bytes, visited)) => {
+                    left = left.saturating_sub(visited.max(1));
+                    read_left = read_left.saturating_sub(bytes);
+                    scan.failed |= part.scrub_pending;
+                    r.add(&part);
+                    scan.after = next;
+                    if !done { complete_cycle = false; break; }
+                }
+                Err(e) => { eprintln!("repair scan pending: {e}"); r.waiting += 1; scan.failed = true; complete_cycle = false; break; }
+            }
             // the Worker learns the owner's account (a revoke) from every box
             if let (Some(w), Ok(a)) = (&self.worker, local.get(ACCOUNT)) {
                 let _ = w.account(&a);
+            }
+        }
+        let cycle_failed = scan.failed;
+        if complete_cycle {
+            scan.owner.clear(); scan.after.clear();
+            if !cycle_failed {
+                scan.completed_since = scan.cycle_started;
+                let startup = self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed);
+                self.startup_cycles.store(startup.saturating_sub(1), std::sync::atomic::Ordering::Relaxed);
+            }
+            scan.cycle_started = t;
+            scan.failed = false;
+        } else { r.waiting += 1; }
+        r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        if let Ok(bytes) = serde_json::to_vec(scan) {
+            if let Err(e) = commonty_storage::boxes::atomic_write(&self.cfg.state(), "repair-scan.json", &bytes, None) {
+                eprintln!("repair scan progress not durable: {e}"); r.waiting += 1; r.scrub_pending = true;
             }
         }
         if let Some(w) = &self.worker {
@@ -622,14 +701,23 @@ impl Repairer {
 
 // the owners whose spaces the piece store at `data` holds ("o/<owner hex>/")
 pub fn spaces(data: &std::path::Path) -> Vec<Key> {
-    let mut out: Vec<Key> = std::fs::read_dir(data.join("o"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| crate::wire::unhex32(&e.file_name().to_string_lossy()))
-        .collect();
-    out.sort();
-    out
+    let Ok(store) = commonty_storage::boxes::DirStore::reading(data) else { return Vec::new() };
+    spaces_in(&store)
+}
+
+pub fn spaces_in(store: &dyn PieceStore) -> Vec<Key> { spaces_checked(store).unwrap_or_default() }
+fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
+    let mut owners = std::collections::BTreeSet::new();
+    let mut after = String::new();
+    loop {
+        let page = store.list_page("o/", &after, 1024)?;
+        let Some(last) = page.last() else { return Ok(owners.into_iter().collect()); };
+        if last <= &after { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "nonprogressing owner inventory")); }
+        after = last.clone();
+        for name in page {
+            if let Some(owner) = name.strip_prefix("o/").and_then(|rest| rest.split('/').next()).and_then(crate::wire::unhex32) { owners.insert(owner); }
+        }
+    }
 }
 
 // who signs for `owner`, by the account in `store`: its root alone when the

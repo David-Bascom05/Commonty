@@ -1,6 +1,11 @@
 { inputs, self }:
 { pkgs, lib, ... }:
 let
+  testAttestor = pkgs.writeShellApplication {
+    name = "commonty-test-attest";
+    runtimeInputs = [ (pkgs.python3.withPackages (p: [ p.cryptography ])) ];
+    text = ''exec python3 ${./attest.py} "$@"'';
+  };
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
   alerts = pkgs.runCommand "alerts-service" { } ''
@@ -98,6 +103,11 @@ let
 in
 {
   nodes = installed.nodes // {
+    laptop = {
+      imports = [ installed.nodes.laptop ];
+      environment.systemPackages = [ testAttestor ];
+      environment.etc."commonty-ci/release-policy.json".source = ./validation-policy.json;
+    };
     # with a hardware watchdog, which resets the machine
     box = {
       imports = [ installed.nodes.box ];
@@ -106,7 +116,9 @@ in
     worker = {
       imports = [ installed.nodes.worker ];
       # also where releases are published, and a builder
+      environment.etc."commonty-ci/release-policy.json".source = ./validation-policy.json;
       environment.systemPackages = [
+        testAttestor
         self.packages.${pkgs.stdenv.hostPlatform.system}.commonty
         pkgs.git
         pkgs.jq

@@ -7,6 +7,31 @@ with subtest("a signed release is tried and kept, without a restart"):
     assert state()["counter"] == n and state()["trial"] is None, state()
     assert boot_id() == before
 
+# A release-key holder cannot bypass the independently installed CI policy.
+# Deliberately sign outside the production command to exercise the installer.
+for fault in ["missing", "forged", "wrong-artifact"]:
+    with subtest(f"release key cannot bypass {fault} CI evidence"):
+        publish("broken")
+        document = json.loads(laptop.succeed("cat /tmp/release/release.json"))
+        if fault == "missing":
+            document.pop("validation", None)
+        elif fault == "forged":
+            document["validation"]["approval"]["signature"] = "AA=="
+        else:
+            document["boxes"]["box"]["closure"] = "0" * 64
+        laptop.succeed(
+            f"echo {shlex.quote(json.dumps(document))} > /tmp/release/release.json",
+            "rm /tmp/release/release.json.sig",
+            "ssh-keygen -Y sign -n commonty-release -f /etc/admin-key /tmp/release/release.json",
+        )
+        put()
+        before_state = state()
+        assert update() != 0
+        assert running() == RELEASES["good"]
+        assert state() == before_state, state()
+        box.succeed("systemctl reset-failed commonty-update.service")
+
+
 with subtest("a release no release key signed is refused"):
     laptop.succeed("ssh-keygen -q -t ed25519 -N '' -f /tmp/stranger")
     publish("broken", key="/tmp/stranger")
@@ -102,7 +127,11 @@ with subtest("a release made by `commonty release`, as flat files, is fetched an
         "&& git -c user.name=t -c user.email=t@invalid commit -qm fleet",
     )
     worker.succeed(
-        "commonty release --repo /tmp/fleet --key /tmp/admin-key --yes --no-upload "
+        f"commonty manifest --rev $(git -C /tmp/fleet rev-parse HEAD) box={RELEASES['flat']} > /tmp/flat-build.json",
+        "commonty-test-attest /tmp/flat-build.json /etc/commonty-ci/release-policy.json /tmp/flat-validation.json",
+    )
+    worker.succeed(
+        "commonty release --validation /tmp/flat-validation.json --repo /tmp/fleet --key /tmp/admin-key --yes --no-upload "
         f"--out /tmp/flat --store-path box={RELEASES['flat']} >&2",
         timeout=300,
     )

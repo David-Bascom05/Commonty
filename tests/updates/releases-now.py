@@ -108,7 +108,8 @@ with subtest("signed rollback starts outside the window and preserves user data"
     worker.succeed(
         f"echo {shlex.quote(json.dumps(config))} > /tmp/rollback-fleet/fleet/fleet.json",
         f"install -m600 {nix['adminKey']} /tmp/rollback-key",
-        "commonty rollback --target /tmp/rollback-target --repo /tmp/rollback-fleet "
+        "commonty-test-attest /tmp/rollback-target/release.json /etc/commonty-ci/release-policy.json /tmp/rollback-validation.json",
+        "commonty rollback --validation /tmp/rollback-validation.json --target /tmp/rollback-target --repo /tmp/rollback-fleet "
         "--key /tmp/rollback-key --out /tmp/rollback-files --no-upload --yes --compatible",
         "cp /tmp/rollback-files/release.json* /srv/release/",
     )

@@ -1,0 +1,10 @@
+name = "ci_dependency_guard"
+version = "0.1.0"
+defaultTargets = ["DependencyClosure", "closure-guard"]
+
+[[lean_lib]]
+name = "DependencyClosure"
+
+[[lean_exe]]
+name = "closure-guard"
+root = "Main"

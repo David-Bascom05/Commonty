@@ -1,0 +1,1270 @@
+use super::*;
+use crate::recovery::{self, Envelope, Snapshot};
+use crate::recovery_certificate::{Assignment, Binding, Certificate, Group, Piece, Receipt, RequiredGroup, ProtectionLatchReceipt};
+use serde::{Deserialize, Serialize};
+
+const JOURNAL: &str = "recovery-journal";
+const POLICY: &str = "recovery-protected";
+const ACK: &str = "recovery-ack";
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct ProtectionStatus {
+    pub established: bool,
+    pub current_protected: bool,
+    pub pending: bool,
+    pub granted_bytes:u64,
+    pub charged_bytes:u64,
+    pub capacity_unavailable:usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct VerificationStatus {
+    pub checked_at: u64,
+    pub checked_versions: usize,
+    pub cursor: usize,
+    pub success: bool,
+    pub last_success: u64,
+    pub skipped: bool,
+    #[serde(default)]
+    pub pending: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+struct Homes {
+    homes: BTreeMap<u64, (String, String)>,
+    signer: String,
+    signature: String,
+}
+
+fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
+    let mut h = h.clone(); h.signature.clear();
+    let mut out = b"commonty recovery home pins v1\0".to_vec();
+    out.extend(serde_json::to_vec(&h).map_err(|_| Error::Corrupt("home pins"))?);
+    Ok(out)
+}
+
+#[derive(Default)]
+pub(super) struct RecoveryFacts {
+    pieces: HashMap<Hash,(Vec<Holder>,Vec<(u64,String,Hash)>)>,
+    requirements: HashMap<Hash,RequiredGroup>,
+    plaintext: HashSet<Hash>,
+    admitted: HashSet<(String,Hash)>,
+    piece_bytes: usize,
+    requirement_bytes: usize,
+    key_state:Option<Hash>,
+}
+const FACT_LIMIT:usize=4096;
+
+struct Checked {
+    dependencies: HashMap<u64, Vec<(String, Hash)>>,
+    holders: BTreeMap<Hash, Vec<Holder>>,
+    rebuildable: bool,
+    home_safe: bool,
+}
+
+#[derive(Serialize,Deserialize)]
+struct RecordSummary {
+    envelope:Envelope,
+    retained:BTreeSet<String>,
+    state:Hash,
+}
+#[derive(Serialize,Deserialize)]
+struct SignedSummary {name:String,summary:RecordSummary,signature:Vec<u8>}
+fn snapshot_state(snapshot:&Snapshot)->Result<Hash,Error> {
+    let mut hash=blake3::Hasher::new();hash.update(&quiet_hash(&snapshot.catalog));
+    hash.update(&snapshot.account.encode());hash.update(&snapshot.ring.encode());
+    hash.update(&serde_json::to_vec(&snapshot.auxiliary).map_err(|_|Error::Corrupt("recovery state"))?);
+    Ok(*hash.finalize().as_bytes())
+}
+
+struct Record {
+    name: String,
+    path: PathBuf,
+    envelope: Envelope,
+    retained: BTreeSet<String>,
+    state:Hash,
+}
+impl Record {
+    fn bytes(&self) -> Result<Vec<u8>, Error> {
+        let bytes=recovery::read_envelope(&self.path)?;
+        if recovery::name(&bytes)!=self.name {return Err(Error::Tampered("local immutable recovery journal"));}
+        Ok(bytes)
+    }
+    fn snapshot(&self,client:&Client)->Result<Snapshot,Error> {
+        let bytes=self.bytes()?;
+        Envelope::open_member_with(&bytes,&client.ring,&|part|client.recovery_metadata_chunk(part))
+            .or_else(|_|Envelope::open_device_with(&bytes,client.device.as_ref(),&|part|client.recovery_metadata_chunk(part)))
+    }
+}
+
+impl Client {
+    fn recovery_metadata_chunk(&self,part:&recovery::MetadataChunk)->Result<Vec<u8>,Error> {
+        use std::io::Read;
+        let name=part.name();
+        let valid=|bytes:&[u8]|bytes.len()==part.len as usize && blake3::hash(bytes).as_bytes()==&part.digest;
+        if let Ok(file)=File::open(self.dir.join(&name)) {
+            let mut bytes=Vec::new();file.take(part.len as u64+1).read_to_end(&mut bytes)?;
+            if valid(&bytes){return Ok(bytes);}
+        }
+        for store in self.stores.values() {
+            if let Ok(bytes)=store.get_range(&name,0,part.len as u64+1) {
+                if valid(&bytes){atomic_write(&self.dir,&name,&bytes,self.faults.as_deref())?;return Ok(bytes);}
+            }
+        }
+        Err(Error::NotFound(format!("missing recovery metadata chunk {name}")))
+    }
+    fn recovery_sequence(&self,observed:u64)->Result<u64,Error> {
+        let stored=match fs::read_to_string(self.dir.join("recovery-sequence")) {
+            Ok(s)=>Some(s.parse::<u64>().map_err(|_|Error::Corrupt("recovery sequence"))?),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,
+            Err(e)=>return Err(e.into()),
+        };
+        let mut last=stored.unwrap_or(0).max(observed);
+        if stored.is_none() {if let Ok(entries)=fs::read_dir(self.dir.join(JOURNAL)) {
+            for entry in entries {
+                let bytes=recovery::read_envelope(&entry?.path())?;
+                let (envelope,account)=Envelope::parse(&bytes)?;
+                if account.owner==self.owner() {last=last.max(envelope.sequence);}
+            }
+        }
+        }
+        let next=last.checked_add(1).ok_or(Error::Refused("recovery sequence exhausted".into()))?;
+        atomic_write(&self.dir,"recovery-sequence",next.to_string().as_bytes(),self.faults.as_deref())?;
+        Ok(next)
+    }
+
+    fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
+        let previous:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok()
+            .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
+        if let Some(old)=&previous {old.verify(self.owner())?;}
+        let mut bindings=Vec::new();
+        for p in places.iter().filter(|p|p.up && p.home!=0) {
+            let Some(store)=self.stores.get(&p.id) else{continue};
+            if !store.retention_capability().unwrap_or(false){continue;}
+            let authority=store.authority_key()?;
+            let binding=Binding{authority,place:p.id,home:p.home,region:p.region};
+            if previous.as_ref().is_some_and(|old|old.bindings.iter().any(|b|b.place==p.id && *b!=binding)) {
+                return Err(Error::Refused("retention authority or pinned home changed; explicit safe migration required".into()));
+            }
+            bindings.push(binding);
+        }
+        // Keep identities of temporarily offline holders in the signed map;
+        // failure consumes redundancy, it does not rewrite home assignments.
+        if let Some(old)=&previous {for binding in &old.bindings {
+            if !bindings.iter().any(|b|b.place==binding.place){bindings.push(binding.clone());}
+        }}
+        bindings.sort_by_key(|b|b.authority);
+        if let Some(old)=previous.as_ref().filter(|old|old.bindings==bindings && old.account==self.account.encode()) {return Ok(old.clone());}
+        let epoch=previous.map_or(Some(1),|a|a.epoch.checked_add(1)).ok_or(Error::Corrupt("home assignment epoch exhausted"))?;
+        let assignment=Assignment::issue(epoch,&self.account,bindings,self.device.as_ref())?;
+        atomic_write(&self.dir,"recovery-assignment",&serde_json::to_vec(&assignment).unwrap(),self.faults.as_deref())?;
+        Ok(assignment)
+    }
+
+    /// Bootstrap is witnessed by a fixed authority set, not inferred from
+    /// missing remote policy. Its exact-commit receipts serialize every early
+    /// admission against the permanent transition, even for a stale creator.
+    fn bootstrap_policy(&self,places:&[Place],protected:bool,stage_only:bool,records:&[Record])->Result<(Vec<Binding>,Vec<ProtectionLatchReceipt>),Error> {
+        let path=self.dir.join("recovery-bootstrap-anchors");
+        let previous:Option<Assignment>=match fs::read(&path) {
+            Ok(bytes)=>Some(serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("bootstrap authority pins"))?),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,Err(e)=>return Err(e.into()),
+        };
+        if let Some(p)=&previous {p.verify(self.owner())?;}
+        let mut anchors=previous.as_ref().map_or(Vec::new(),|p|p.bindings.clone());
+        let mut witnesses:Vec<ProtectionLatchReceipt>=match fs::read(self.dir.join("recovery-bootstrap-witnesses")) {
+            Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("bootstrap protection witnesses"))?,
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Vec::new(),Err(e)=>return Err(e.into()),
+        };
+        for record in records {
+            for anchor in &record.envelope.bootstrap_anchors {
+                if anchors.iter().any(|a|a.authority==anchor.authority && a!=anchor || a.place==anchor.place && a!=anchor) {
+                    return Err(Error::Tampered("bootstrap authority changed identity or home"));
+                }
+                if !anchors.contains(anchor){anchors.push(anchor.clone());}
+            }
+            for witness in &record.envelope.protection_witnesses {
+                if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness.clone());}
+            }
+        }
+        // Finalization adds latch proofs to certificates over unchanged staged
+        // envelope bytes. A recovered device must be able to find those proofs
+        // after the original bootstrap home itself has been lost.
+        if anchors.iter().any(|anchor|!witnesses.iter().any(|w|w.authority==anchor.authority)) {
+        for store in self.stores.values() {
+            for name in store.list("recovery/certificates/").unwrap_or_default() {
+                let Some(certificate)=store.get(&name).ok().and_then(|bytes|serde_json::from_slice::<Certificate>(&bytes).ok())else{continue};
+                if certificate.owner!=self.owner() || certificate.verify().is_err(){continue;}
+                for witness in certificate.protection_witnesses {
+                    if !witnesses.iter().any(|w|w.authority==witness.authority){witnesses.push(witness);}
+                }
+            }
+        }
+        }
+        if anchors.is_empty() && !protected {
+            let assignment=self.recovery_assignment(places)?;
+            let anchor=assignment.bindings.into_iter().find(|a|places.iter().any(|p|p.id==a.place && p.up))
+                .ok_or(Error::Refused("best-effort admission needs a reachable pinned bootstrap authority".into()))?;
+            anchors.push(anchor);
+        }
+        anchors.sort_by_key(|a|a.authority);
+        if previous.as_ref().is_none_or(|p|p.bindings!=anchors) {
+            let epoch=previous.as_ref().map_or(Some(1),|p|p.epoch.checked_add(1)).ok_or(Error::Corrupt("bootstrap pin epoch exhausted"))?;
+            let pins=Assignment::issue(epoch,&self.account,anchors.clone(),self.device.as_ref())?;
+            atomic_write(&self.dir,"recovery-bootstrap-anchors",&serde_json::to_vec(&pins).unwrap(),self.faults.as_deref())?;
+        }
+        let namespace=format!("o/{}",hex::encode(self.owner()));
+        for witness in &witnesses {witness.verify(&namespace)?;}
+        if !protected && !witnesses.is_empty() {
+            self.latch_local()?;
+            return Err(Error::Refused("a bootstrap authority has permanently established protection; retry protected admission".into()));
+        }
+        if protected && !stage_only {
+            for anchor in &anchors {
+                if witnesses.iter().any(|w|w.authority==anchor.authority){continue;}
+                let store=self.stores.get(&anchor.place).ok_or(Error::Refused("bootstrap authority must witness protection before it can be removed".into()))?;
+                if store.authority_key()?!=anchor.authority {return Err(Error::Tampered("bootstrap authority identity changed"));}
+                store.latch_protection("")?;
+                let witness:ProtectionLatchReceipt=serde_json::from_slice(&store.protection_receipt("")?)
+                    .map_err(|_|Error::Corrupt("bootstrap protection receipt"))?;
+                witness.verify(&namespace)?;
+                if witness.authority!=anchor.authority {return Err(Error::Tampered("bootstrap protection receipt authority"));}
+                witnesses.push(witness);
+            }
+        }
+        let witness_bytes=serde_json::to_vec(&witnesses).unwrap();
+        if fs::read(self.dir.join("recovery-bootstrap-witnesses")).ok().as_deref()!=Some(witness_bytes.as_slice()) {
+            atomic_write(&self.dir,"recovery-bootstrap-witnesses",&witness_bytes,self.faults.as_deref())?;
+        }
+        Ok((anchors,witnesses))
+    }
+
+    fn recovery_topology_hash(&self,places:&[Place])->Hash {
+        let mut topology:Vec<_>=places.iter().map(|p|(p.id,p.home,p.region,p.up,
+            self.stores.get(&p.id).and_then(|s|s.authority_key().ok()).unwrap_or([0;32]))).collect();
+        topology.sort();
+        *blake3::hash(&serde_json::to_vec(&topology).unwrap()).as_bytes()
+    }
+
+    fn recovery_piece(&self,stripe:&Stripe,name:&str,budget:Option<&std::cell::Cell<u64>>)->Vec<Vec<u8>> {
+        let Some(index)=name.rsplit('.').next().and_then(|i|i.parse::<usize>().ok())else{return vec![]};
+        if index>=stripe.n() as usize || name!=piece_name(&stripe.bundle,stripe.k,stripe.m,index as u32)
+            || crate::shared::check_stripe(stripe).is_err(){return vec![];}
+        let size=stripe.piece_len.saturating_add(piece::header_size_for(stripe.piece_len) as u64);
+        for store in self.stores.values() {
+            if budget.is_some_and(|b|b.get()<size){if let Some(b)=budget{b.set(0);}return vec![];}
+            if let Some(budget)=budget{budget.set(budget.get()-size);}
+            let received=std::cell::Cell::new(0u64);
+            let read=(||->Result<Vec<u8>,Error>{
+                let mut bytes=Vec::with_capacity(size as usize);
+                while (bytes.len() as u64)<size {
+                    let part=store.get_range(name,bytes.len() as u64,(size-bytes.len() as u64).min(4<<20))?;
+                    received.set(received.get().saturating_add(part.len() as u64));
+                    if part.is_empty() || part.len() as u64>size-bytes.len() as u64 {return Err(Error::Corrupt("recovery piece range"));}
+                    bytes.extend(part);
+                }
+                recovery::verified_piece(stripe,index,&bytes)?;Ok(bytes)
+            })();
+            if let Some(budget)=budget {budget.set(budget.get().saturating_add(size.saturating_sub(received.get())));}
+            if let Ok(bytes)=read{return vec![bytes];}
+        }
+        vec![]
+    }
+    fn recovery_snapshot_piece(&self,snapshot:&Snapshot,name:&str,budget:Option<&std::cell::Cell<u64>>)->Vec<Vec<u8>> {
+        snapshot.piece_stripe(name).map_or_else(Vec::new,|(stripe,_)|self.recovery_piece(stripe,name,budget))
+    }
+
+    fn recovery_requirements(&self,snapshot:&Snapshot,checked:&Checked)->Result<Vec<RequiredGroup>,Error> {
+        let mut required=Vec::new();
+        for id in checked.holders.keys() {
+            let st=snapshot.catalog.bundles[id].stripe.as_ref().unwrap();
+            let key=*blake3::hash(&st.encode()).as_bytes();
+            if let Some(known)=self.recovery_facts.lock().unwrap().requirements.get(&key).cloned() {required.push(known);continue;}
+            let bytes=recovery::rebuild(st,&|name|self.recovery_piece(st,name,None))?;
+            let (_,files)=pipeline::pieces(id,&bytes,st.k as usize,st.m as usize)?;
+            if files.iter().map(|f|f.fingerprint).collect::<Vec<_>>()!=st.fingerprints {
+                return Err(Error::Tampered("reconstructed immutable piece manifest"));
+            }
+            let group=RequiredGroup{bundle:*id,k:st.k,m:st.m,digests:files.iter().map(|f|*blake3::hash(&f.file).as_bytes()).collect()};
+            let mut facts=self.recovery_facts.lock().unwrap();
+            let size=group.digests.len().saturating_mul(32).saturating_add(256);
+            if facts.requirements.len()>=FACT_LIMIT || facts.requirement_bytes.saturating_add(size)>4<<20 {
+                facts.requirements.clear();facts.requirement_bytes=0;
+            }
+            if size<=4<<20 {facts.requirement_bytes+=size;facts.requirements.insert(key,group.clone());}
+            required.push(group);
+        }
+        Ok(required)
+    }
+    /// Pin the owner's physical-home assignment. Worker claims are never a
+    /// source of authority for protected admission. Physical truth remains an
+    /// explicit owner responsibility; crypto cannot establish an address.
+    pub fn pin_recovery_home(&mut self, box_name: &str, region: &str, home: &str) -> Result<(), Error> {
+        if region.is_empty() || home.is_empty() || region == locate::UNKNOWN || home == locate::UNKNOWN {
+            return Err(Error::Refused("a protected home needs explicit region and home names".into()));
+        }
+        let b = self.cat.boxes.iter().find(|b| b.name == box_name).ok_or_else(|| Error::NotFound(box_name.into()))?;
+        let mut pins = self.home_pins()?;
+        if self.protection_established() && pins.homes.get(&b.place).is_some_and(|old| old != &(region.into(), home.into())) {
+            return Err(Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into()));
+        }
+        pins.homes.insert(b.place, (region.into(), home.into()));
+        pins.signer = hex(&self.device.public());
+        pins.signature = hex(&self.device.sign(&home_message(&pins)?));
+        atomic_write(&self.dir, "recovery-homes", &serde_json::to_vec(&pins).map_err(|_| Error::Corrupt("home pins"))?, self.faults.as_deref())?;
+        Ok(())
+    }
+
+    fn home_pins(&self) -> Result<Homes, Error> {
+        match fs::read(self.dir.join("recovery-homes")) {
+            Ok(bytes) => {
+                let pins: Homes = serde_json::from_slice(&bytes).map_err(|_| Error::Corrupt("home pins"))?;
+                let signer: [u8;32] = hex::decode(&pins.signer).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signer"))?;
+                let sig: [u8;64] = hex::decode(&pins.signature).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signature"))?;
+                if !self.account.signers().accepts(&signer) || !crate::keys::verify(&signer, &home_message(&pins)?, &sig) {
+                    return Err(Error::Tampered("home assignments"));
+                }
+                Ok(pins)
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // No coordination service: attach/add_box arguments are the
+                // owner's explicit local configuration, including test fleets.
+                let homes = if self.worker_key.is_none() {
+                    self.cat.boxes.iter().map(|b| (b.place, (b.region.clone(), b.home.clone()))).collect()
+                } else { BTreeMap::new() };
+                Ok(Homes { homes, ..Homes::default() })
+            },
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
+        let pins = self.home_pins()?;
+        let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
+            .chain(self.disk_places.iter().copied());
+        Ok(all.map(|(id,base)| {
+            let space=self.stores.get(&id).and_then(|s|s.space().ok());
+            let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
+            match pins.homes.get(&base) {
+                Some((region, home)) if !region.is_empty() && !home.is_empty()
+                    && region != locate::UNKNOWN && home != locate::UNKNOWN => {
+                    p.region = hash64(region);
+                    // Home ids are global, not salted with a region claim.
+                    p.home = hash64(home);
+                },
+                _ => p.up = false,
+            }
+            p
+        }).collect())
+    }
+
+    pub fn pinned_recovery_locations(&self)->Result<BTreeMap<u64,(u64,u64)>,Error> {
+        Ok(self.protection_places()?.into_iter().filter(|p|p.home!=0).map(|p|(p.id,(p.home,p.region))).collect())
+    }
+
+    pub fn protection_established(&self) -> bool {
+        self.dir.join(POLICY).exists()
+            || self.stores.values().any(|s| s.retention_protected("").unwrap_or(false))
+    }
+
+    fn recovery_ack_hash(&self)->Result<String,Error> {
+        let mut hash=blake3::Hasher::new();
+        hash.update(b"commonty complete recovery acknowledgement v1\0");
+        hash.update(&quiet_hash(&self.cat));
+        for bytes in [self.ring.encode(),self.account.encode(),serde_json::to_vec(&self.local_recovery_auxiliary()?).map_err(|_|Error::Corrupt("recovery acknowledgement"))?] {
+            hash.update(&(bytes.len() as u64).to_le_bytes());hash.update(&bytes);
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    pub fn protection_status(&self) -> ProtectionStatus {
+        let established = self.protection_established();
+        let expected=self.recovery_ack_hash().ok();
+        let diagnostics_ok=["recovery-verification","recovery-ciphertext-verification"].iter().all(|name| {
+            let status=self.verification_record(name);status.checked_at==0 || status.success || status.skipped || status.pending
+        });
+        let current_protected=established && diagnostics_ok && !self.recovery_revalidation_failed && expected.is_some()
+            && fs::read_to_string(self.dir.join(ACK)).ok()==expected;
+        let mut granted_bytes=0u64;let mut charged_bytes=0u64;let mut capacity_unavailable=0;
+        for store in self.stores.values() {
+            match (store.capacity_grant(""),store.charged_usage("")) {
+                (Ok(grant),Ok(used))=>{granted_bytes=granted_bytes.saturating_add(grant);charged_bytes=charged_bytes.saturating_add(used);},
+                _=>capacity_unavailable+=1,
+            }
+        }
+        ProtectionStatus { established, current_protected, pending: !current_protected,granted_bytes,charged_bytes,capacity_unavailable }
+    }
+
+    pub(super) fn latch_local(&self) -> Result<(), Error> {
+        if !self.dir.join(POLICY).exists() {atomic_write(&self.dir, POLICY, b"commonty home-loss policy v1\n", self.faults.as_deref())?;}
+        Ok(())
+    }
+
+    fn journal(&self, bytes: &[u8]) -> Result<(), Error> {
+        let id = blake3::hash(bytes).to_hex();
+        let name = format!("{JOURNAL}/{id}");
+        if !self.dir.join(&name).exists() {
+            atomic_write(&self.dir, &name, bytes, self.faults.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Explicit local trust configuration; never learned from a storage box.
+    pub fn set_recovery_time_policy(&self,policy:&crate::time_evidence::Policy)->Result<(),Error> {
+        policy.validate()?;
+        atomic_write(&self.dir,"recovery-time-policy",&serde_json::to_vec(policy).unwrap(),None)?;
+        Ok(())
+    }
+
+    fn recovery_time_policy(&self)->Result<crate::time_evidence::Policy,Error> {
+        match fs::read(self.dir.join("recovery-time-policy")) {
+            Ok(bytes)=>{let policy:crate::time_evidence::Policy=serde_json::from_slice(&bytes).map_err(|_|Error::Corrupt("trusted recovery time policy"))?;policy.validate()?;Ok(policy)},
+            Err(error) if error.kind()==std::io::ErrorKind::NotFound=>Ok(crate::time_evidence::Policy::public_default()),
+            Err(error)=>Err(error.into()),
+        }
+    }
+
+    fn summary_message(&self,name:&str,summary:&RecordSummary)->Result<Vec<u8>,Error> {
+        let mut bytes=b"commonty local recovery summary v1\0".to_vec();bytes.extend(self.owner());bytes.extend(name.as_bytes());
+        bytes.extend(serde_json::to_vec(summary).map_err(|_|Error::Corrupt("recovery summary"))?);Ok(bytes)
+    }
+    fn load_summary(&self,name:&str)->Option<RecordSummary> {
+        let digest=name.strip_prefix(recovery::PREFIX)?;
+        if digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()){return None;}
+        let raw=recovery::read_envelope(&self.dir.join("recovery-index").join(digest)).ok()?;
+        let value:SignedSummary=serde_json::from_slice(&raw).ok()?;
+        let signature:[u8;64]=value.signature.try_into().ok()?;
+        if value.name!=name || !crate::keys::verify(&self.device.public(),&self.summary_message(name,&value.summary).ok()?,&signature){return None;}
+        Some(value.summary)
+    }
+    fn make_summary(&self,name:&str,bytes:&[u8])->Result<RecordSummary,Error> {
+        if recovery::name(bytes)!=name{return Err(Error::Tampered("recovery summary identity"));}
+        let (mut envelope,account)=Envelope::parse(bytes)?;
+        if account.owner!=self.owner(){return Err(Error::Tampered("another owner's recovery commit"));}
+        let snapshot=Envelope::open_member_with(bytes,&self.ring,&|part|self.recovery_metadata_chunk(part)).or_else(|_|Envelope::open_device_with(bytes,self.device.as_ref(),&|part|self.recovery_metadata_chunk(part)))?;
+        let state=snapshot_state(&snapshot)?;
+        let retained=envelope.retained_envelopes.iter().map(|b|recovery::name(b)).collect();
+        envelope.recovery=String::new();envelope.device=String::new();envelope.shared=String::new();
+        envelope.metadata_chunks=envelope.all_metadata_chunks();
+        envelope.account=String::new();envelope.signature=String::new();envelope.retained_envelopes=Vec::new();
+        let summary=RecordSummary{envelope,retained,state};
+        let signature=self.device.sign(&self.summary_message(name,&summary)?).to_vec();
+        let value=SignedSummary{name:name.into(),summary,signature};
+        let raw=serde_json::to_vec(&value).map_err(|_|Error::Corrupt("recovery summary"))?;
+        atomic_write(&self.dir,&format!("recovery-index/{}",name.strip_prefix(recovery::PREFIX).unwrap()),&raw,self.faults.as_deref())?;
+        Ok(value.summary)
+    }
+
+    fn recovery_records(&self) -> Result<Vec<Record>, Error> {
+        // Spool immutable envelopes before discovering their children. Only
+        // one encrypted catalog and one decoded catalog need be resident;
+        // the inventory holds paths and bounded signed placement summaries.
+        let mut all = BTreeMap::<String, PathBuf>::new();
+        match fs::read_dir(self.dir.join(JOURNAL)) {
+            Ok(entries) => for entry in entries {
+                let entry=entry?;
+                let digest=entry.file_name().to_string_lossy().into_owned();
+                if digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(Error::Corrupt("recovery journal name"));}
+                if all.len()>=65536 {return Err(Error::Refused("recovery inventory exceeds 65536 entries".into()));}
+                all.insert(format!("{}{digest}",recovery::PREFIX),entry.path());
+            },
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(e)=>return Err(e.into()),
+        }
+        for store in self.stores.values() {
+            let mut cursor=String::new();
+            loop {
+                let Ok(names)=store.list_page(recovery::PREFIX,&cursor,256)else{break};
+                if names.is_empty(){break;}
+                let next=names.last().unwrap().clone();
+                if next<=cursor {return Err(Error::Tampered("recovery inventory cursor"));}
+                cursor=next;
+                for name in names {
+                    if all.contains_key(&name){continue;}
+                    if let Ok(bytes)=store.get(&name) {
+                        if name!=recovery::name(&bytes){continue;}
+                        let (_,account)=Envelope::parse(&bytes)?;
+                        if account.owner!=self.owner(){continue;}
+                        if all.len()>=65536 {return Err(Error::Refused("recovery inventory exceeds 65536 entries".into()));}
+                        self.journal(&bytes)?;
+                        all.insert(name,self.dir.join(JOURNAL).join(blake3::hash(&bytes).to_hex().as_str()));
+                    }
+                }
+            }
+        }
+        let mut pending:Vec<_>=all.keys().cloned().collect();
+        while let Some(name)=pending.pop() {
+            if self.load_summary(&name).is_some_and(|summary|summary.retained.iter().all(|n|all.contains_key(n))){continue;}
+            let bytes=recovery::read_envelope(&all[&name])?;
+            if recovery::name(&bytes)!=name{return Err(Error::Tampered("local immutable recovery journal"));}
+            let (envelope,account)=Envelope::parse(&bytes)?;
+            if account.owner!=self.owner(){return Err(Error::Tampered("another owner's recovery commit"));}
+            for retained in envelope.retained_envelopes {
+                if !Envelope::parse(&retained).is_ok_and(|(_,account)|account.owner==self.owner()){continue;}
+                let name=recovery::name(&retained);
+                if all.contains_key(&name){continue;}
+                if all.len()>=65536 {return Err(Error::Refused("recovery inventory exceeds 65536 entries".into()));}
+                self.journal(&retained)?;
+                all.insert(name.clone(),self.dir.join(JOURNAL).join(blake3::hash(&retained).to_hex().as_str()));
+                pending.push(name);
+            }
+        }
+        let policy=self.recovery_time_policy()?;
+        let bootstrap=!self.protection_established();
+        let mut records=Vec::new();
+        let mut summary_bytes=0usize;
+        let mut expired_paths=Vec::new();
+        for (name,path) in &all {
+            let proofs=self.stores.values().filter_map(|s|s.retirement_proof(name).ok()).collect();
+            if recovery::expired_commit_mode(name,self.owner(),proofs,&policy,bootstrap,&|reference| {
+                let relative=reference.strip_prefix(&format!("o/{}/",hex(&self.owner()))).unwrap_or(reference);
+                let mut found=all.get(relative).and_then(|p|fs::read(p).ok()).into_iter().collect::<Vec<_>>();
+                found.extend(self.stores.values().filter_map(|s|s.get(relative).ok()));found
+            }) {expired_paths.push(path.clone());continue;}
+            let summary=match self.load_summary(name) {Some(summary)=>summary,None=>self.make_summary(name,&recovery::read_envelope(path)?)?};
+            summary_bytes=summary_bytes.saturating_add(serde_json::to_vec(&summary).map_err(|_|Error::Corrupt("recovery summary"))?.len());
+            if summary_bytes>16<<20 {return Err(Error::Refused("recovery inventory exceeds the 16 MiB admission work budget".into()));}
+            records.push(Record{name:name.clone(),path:path.clone(),envelope:summary.envelope,retained:summary.retained,state:summary.state});
+        }
+        // All graph validation finishes before deleting any source envelope.
+        // Only independently authenticated expiry permits this local compaction;
+        // a crash can leave extra journal records, never remove an obligation.
+        if !expired_paths.is_empty() {
+            for path in expired_paths {
+                if let Some(digest)=path.file_name(){let _=fs::remove_file(self.dir.join("recovery-index").join(digest));}
+                fs::remove_file(path)?;
+            }
+            File::open(self.dir.join(JOURNAL))?.sync_all()?;
+        }
+        // This is only a reconstructible client cache. Journal roots, including
+        // every unexpired embedded original, remain the reference authority.
+        // A complete validated inventory precedes any cache reclamation.
+        let required:BTreeSet<_>=records.iter().flat_map(|record|record.envelope.metadata_chunks.iter().map(|part|hex::encode(part.digest))).collect();
+        let cache=self.dir.join(recovery::METADATA_PREFIX);
+        let mut cursor=self.recovery_metadata_gc.lock().unwrap();
+        if cursor.is_none() {match fs::read_dir(&cache){Ok(entries)=>*cursor=Some(entries),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(e.into())}}
+        let mut removed=false;
+        for _ in 0..256 {
+            let Some(entry)=cursor.as_mut().and_then(Iterator::next)else{*cursor=None;break;};let entry=entry?;
+            let name=entry.file_name().to_string_lossy().into_owned();
+            if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) && !required.contains(&name) && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;removed=true;
+            }
+        }
+        if removed {File::open(cache)?.sync_all()?;}
+        Ok(records)
+    }
+
+    fn check_recovery(&self, snapshot: &Snapshot, places: &[Place], require_authority: bool, reuse:bool) -> Result<Checked, Error> {
+        let mut checked = Checked { dependencies: HashMap::new(), holders: BTreeMap::new(), rebuildable: true, home_safe: true };
+        let mut needed = BTreeSet::new();
+        for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
+            let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
+            if refs.iter().try_fold(0u64, |n, r| n.checked_add(r.len)) != Some(v.size) { return Err(Error::Corrupt("recovery manifest length")); }
+            for r in refs {
+                let loc = snapshot.catalog.chunks.get(&r.id).ok_or(Error::Corrupt("recovery chunk missing"))?;
+                needed.insert(loc.bundle);
+            }
+        }
+        let topology=self.recovery_topology_hash(places);
+        for id in needed {
+            let rec = snapshot.catalog.bundles.get(&id).ok_or(Error::Corrupt("recovery bundle missing"))?;
+            let Some(st) = &rec.stripe else { checked.rebuildable = false; checked.home_safe = false; continue };
+            let mut key=blake3::Hasher::new();key.update(&topology);key.update(&st.encode());key.update(&[u8::from(require_authority)]);
+            let key=*key.finalize().as_bytes();
+            let cached=if reuse {self.recovery_facts.lock().unwrap().pieces.get(&key).cloned()}else{None};
+            let mut holders = Vec::new();
+            let mut dependencies=Vec::new();
+            if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
+            for h in &st.holders {
+                let Some(store) = self.stores.get(&h.place) else { continue };
+                if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
+                let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+                let Ok(bytes) = store.get(&name) else { continue };
+                if recovery::verified_piece(st, h.piece as usize, &bytes).is_err() { continue; }
+                dependencies.push((h.place,name,*blake3::hash(&bytes).as_bytes()));
+                holders.push(*h);
+            }
+            // Facts certify immutable bytes previously checked in this session;
+            // fresh diagnostics bypass this map. Authority admission still pins
+            // the exact dependency digest for every new commitment.
+            if reuse && holders.len()==st.holders.len() {
+                let mut facts=self.recovery_facts.lock().unwrap();
+                let size=holders.len().saturating_mul(32).saturating_add(dependencies.iter().map(|(_,name,_)|name.len().saturating_add(96)).sum::<usize>()).saturating_add(128);
+                if facts.pieces.len()>=FACT_LIMIT || facts.piece_bytes.saturating_add(size)>4<<20 {
+                    facts.pieces.clear();facts.piece_bytes=0;
+                }
+                if size<=4<<20 {facts.piece_bytes+=size;facts.pieces.insert(key,(holders.clone(),dependencies.clone()));}
+            }
+            }
+            for (place,name,digest) in dependencies {checked.dependencies.entry(place).or_default().push((name,digest));}
+            checked.rebuildable &= commonty_storage_core::durable::rebuildable(&holders, st.k as u64, st.m as u64, &[]);
+            checked.home_safe &= commonty_storage_core::durable::survives_home_loss(&holders, places, st.k as u64, st.m as u64);
+            checked.holders.insert(id, holders);
+        }
+        Ok(checked)
+    }
+
+    fn repair_recovery(&mut self, snapshot: &mut Snapshot, places: &[Place]) -> Result<(), Error> {
+        let mut eligible = places.to_vec();
+        for p in &mut eligible {
+            p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
+        }
+        let checked = self.check_recovery(snapshot, &eligible, true,true)?;
+        for (id, holders) in checked.holders {
+            let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
+            let st = rec.stripe.as_ref().unwrap();
+            if commonty_storage_core::durable::survives_home_loss(&holders, &eligible, st.k as u64, st.m as u64) { continue; }
+            let bytes = recovery::rebuild(st, &|name| self.recovery_piece(st,name,None))?;
+            // Retained ciphertext keeps its original encoding identity. An
+            // authority can verify exact old dependencies without trusting a
+            // claimed plaintext-equivalent re-encoding.
+            let (k,m)=(st.k as u64,st.m as u64);
+            let (plen,files)=pipeline::pieces(&id,&bytes,k as usize,m as usize)?;
+            if files.iter().map(|f|f.fingerprint).collect::<Vec<_>>()!=st.fingerprints
+                || files.iter().map(|f|f.root).collect::<Vec<_>>()!=st.roots{return Err(Error::Tampered("retained encoding changed"));}
+            let size=files.first().map_or(0,|file|file.file.len() as u64);
+            let mut available:Vec<_>=eligible.iter().filter(|p|p.up && p.home!=0 && p.free>=size).collect();
+            available.sort_by_key(|p|(p.home,p.id));
+            let mut seen=BTreeSet::new();let homes:Vec<_>=available.iter().copied().filter(|p|seen.insert(p.home)).collect();
+            if homes.len()<2{return Err(Error::NoRoom{pieces:k+m});}
+            let mut next_holders:Vec<_>=match choose(&eligible,&[],k+m,size){
+                Some(chosen)=>chosen.into_iter().enumerate().map(|(i,place)|Holder{piece:i as u64,place,gen:0}).collect(),
+                None=>(0..k+m).map(|piece|Holder{piece,place:homes[piece as usize%homes.len()].id,gen:0}).collect(),
+            };
+            for piece in 0..k+m {
+                if commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){break;}
+                let home=eligible.iter().find(|p|p.id==next_holders.iter().find(|h|h.piece==piece).unwrap().place).unwrap().home;
+                let copy=homes.iter().find(|p|p.home!=home).ok_or(Error::NoRoom{pieces:k+m})?;
+                next_holders.push(Holder{piece,place:copy.id,gen:0});
+            }
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
+            let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
+            next.holders=next_holders;next.sign(self.device.as_ref());
+            for holder in &next.holders {
+                let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
+                recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
+                self.stores[&holder.place].put(&name,&file.file)?;
+            }
+            debug_assert_eq!(plen,st.piece_len);
+            // The recovery commit includes this signed stripe, so it does not
+            // depend on overwriting the live stripe/keep records.
+            snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
+        }
+        Ok(())
+    }
+
+    fn publish_snapshot(&self, snapshot: &Snapshot, protected: bool, covers: Vec<String>, places: &[Place], existing: Option<&[u8]>,records:&[Record]) -> Result<(Vec<u8>,Certificate), Error> {
+        let checked = self.check_recovery(snapshot, places, protected,true)?;
+        if !checked.rebuildable || (protected && !checked.home_safe) {
+            return Err(Error::Refused("recovery commitment is pending verified data placement".into()));
+        }
+        // Check the actual plaintext/key/dependency relationship through the
+        // same service-independent restore implementation used in emergencies.
+        let mut restored_bundle=None;
+        for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
+            let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(&snapshot.ring.encode());
+            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs {
+                hash.update(&r.id);hash.update(&r.len.to_le_bytes());
+                if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
+            }}
+            let fact=*hash.finalize().as_bytes();
+            if !self.recovery_facts.lock().unwrap().plaintext.contains(&fact) {
+                snapshot.restore_cached(v, &|name|self.recovery_snapshot_piece(snapshot,name,None), &mut std::io::sink(),&mut restored_bundle)?;
+                let mut facts=self.recovery_facts.lock().unwrap();
+                if facts.plaintext.len()>=FACT_LIMIT {facts.plaintext.clear();}
+                facts.plaintext.insert(fact);
+            }
+        }
+        let requirements=self.recovery_requirements(snapshot,&checked)?;
+        let (anchors,witnesses)=self.bootstrap_policy(places,protected,true,records)?;
+        let predecessors=if covers.is_empty() {
+            let superseded:BTreeSet<_>=records.iter().flat_map(|r|r.envelope.predecessors.iter().cloned()).collect();
+            records.iter().filter(|r|!superseded.contains(&r.name)).map(|r|r.name.clone()).collect()
+        } else {covers.clone()};
+        let retained=records.iter().filter(|r|covers.contains(&r.name)).map(|r|r.bytes()).collect::<Result<Vec<_>,_>>()?;
+        let bytes = match existing {
+            Some(bytes) if protected || Envelope::parse(bytes)?.0.bootstrap_anchors==anchors => bytes.to_vec(),
+            _ => Envelope::create_retaining_chunked(&snapshot.catalog, &snapshot.ring, &self.account, self.device.as_ref(), protected,
+                covers,predecessors,self.recovery_sequence(records.iter().map(|r|r.envelope.sequence).max().unwrap_or(0))?,requirements.clone(),&snapshot.auxiliary,&anchors,&witnesses,retained,&mut |name,chunk|Ok(atomic_write(&self.dir,name,chunk,self.faults.as_deref())?))?,
+        };
+        let metadata=Envelope::parse(&bytes)?.0.all_metadata_chunks();
+        self.journal(&bytes)?;
+        let name = recovery::name(&bytes);
+        let mut admitted = BTreeSet::new();
+        for p in places.iter().filter(|p|p.up || !protected) {
+            let Some(store) = self.stores.get(&p.id) else { continue };
+            if !store.retention_capability().unwrap_or(false) { continue; }
+            let mut deps = checked.dependencies.get(&p.id).cloned().unwrap_or_default();
+            let mut chunks_ready=true;
+            for part in &metadata {
+                let chunk=self.recovery_metadata_chunk(part)?;let chunk_name=part.name();
+                if recovery::reserve_write(store.as_ref(),&chunk_name,&chunk).and_then(|_|store.put(&chunk_name,&chunk).map_err(Error::from)).is_err(){chunks_ready=false;break;}
+                deps.push((chunk_name,part.digest));
+            }
+            if !chunks_ready {continue;}
+            if recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && store.commit_recovery(&name, &bytes, &deps).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
+                admitted.insert(p.id);
+            }
+        }
+        if admitted.is_empty() { return Err(Error::Refused("no retention authority accepted the recovery metadata".into())); }
+        if !protected && anchors.iter().any(|a|!admitted.contains(&a.place)) {
+            return Err(Error::Refused("best-effort save is pending its pinned bootstrap authority".into()));
+        }
+        {
+            let homes:BTreeSet<_> = places.iter().filter(|p|admitted.contains(&p.id)).map(|p|p.home).collect();
+            if homes.len()<if protected {2}else{1} { return Err(Error::Refused("recovery metadata lacks home-loss protection".into())); }
+            for (id, holders) in &checked.holders {
+                let st = snapshot.catalog.bundles[id].stripe.as_ref().unwrap();
+                let pinned:Vec<_> = holders.iter().copied().filter(|h|admitted.contains(&h.place)).collect();
+                if !(if protected {commonty_storage_core::durable::survives_home_loss(&pinned, places,st.k as u64,st.m as u64)}else{commonty_storage_core::durable::rebuildable(&pinned,st.k as u64,st.m as u64,&[])}) {
+                    return Err(Error::Refused("pieces are pending durable retention pins".into()));
+                }
+            }
+            let assignment=self.recovery_assignment(places)?;
+            let mut receipts=Vec::new();
+            for place in &admitted {
+                let data=self.stores[place].recovery_receipt(&name,assignment.epoch)?;
+                let receipt:Receipt=serde_json::from_slice(&data).map_err(|_|Error::Corrupt("retention receipt"))?;
+                let expected=assignment.bindings.iter().find(|b|b.place==*place).ok_or(Error::Corrupt("receipt authority assignment"))?;
+                if receipt.authority!=expected.authority {return Err(Error::Tampered("receipt from another retention authority"));}
+                receipts.push(receipt);
+            }
+            let mut groups=Vec::new();
+            for (id,holders) in &checked.holders {
+                let st=snapshot.catalog.bundles[id].stripe.as_ref().unwrap();
+                let required=requirements.iter().find(|r|r.bundle==*id).unwrap();
+                let pieces=holders.iter().filter(|h|admitted.contains(&h.place)).map(|h| {
+                    let authority=assignment.bindings.iter().find(|b|b.place==h.place).unwrap().authority;
+                    Piece{index:h.piece,authority,digest:required.digests[h.piece as usize]}
+                }).collect();
+                groups.push(Group{bundle:*id,k:st.k,m:st.m,pieces});
+            }
+            let mut certificate=Certificate::issue_mode(protected,self.owner(),*blake3::hash(&bytes).as_bytes(),assignment,requirements,groups,receipts,self.device.as_ref())?;
+            certificate.upgrade=protected;
+            certificate.sign(self.device.as_ref())?;
+            certificate.verify_placement_for_envelope(&bytes)?;
+            let certificate_bytes=serde_json::to_vec(&certificate).unwrap();
+            let certificate_name=certificate.name()?;
+            let mut certificate_homes=BTreeSet::new();
+            for p in places.iter().filter(|p|admitted.contains(&p.id)) {
+                let store=&self.stores[&p.id];
+                if store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
+                    && store.get(&certificate_name).ok().as_deref()==Some(certificate_bytes.as_slice()) {
+                    certificate_homes.insert(p.home);
+                }
+            }
+            if certificate_homes.len()<if protected {2}else{1} {return Err(Error::Refused("distributed admission certificate pending independent homes".into()));}
+            Ok((bytes,certificate))
+        }
+    }
+
+    /// Complete the data+metadata recovery commitment. A local save or a piece
+    /// upload is never itself a protected acknowledgment.
+    pub fn retain_recovery_auxiliary(&self,name:&str,bytes:&[u8])->Result<(),Error> {
+        let limit=recovery::MAX_ENVELOPE/8;
+        if !name.starts_with("shared-keys/") || name["shared-keys/".len()..].contains('/') || name.split('/').any(|p|p.is_empty() || p=="." || p=="..") {
+            return Err(Error::Refused("not an auxiliary recovery key archive".into()));
+        }
+        if bytes.len().saturating_add(name.len())>limit{return Err(Error::Refused("auxiliary recovery archive exceeds metadata budget".into()));}
+        let mut existing=self.local_recovery_auxiliary()?;
+        if existing.get(name).is_some_and(|old|old.as_slice()==bytes){return Ok(());}
+        existing.insert(name.to_string(),bytes.to_vec());
+        crate::recovery::bounded_json(&existing,limit)?;
+        atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
+        Ok(())
+    }
+    fn local_recovery_auxiliary(&self)->Result<BTreeMap<String,Vec<u8>>,Error> {
+        use std::io::Read;
+        let mut found=BTreeMap::new();let mut remaining=recovery::MAX_ENVELOPE/8;
+        let entries=match fs::read_dir(self.dir.join("recovery-auxiliary/shared-keys")) {
+            Ok(entries)=>entries,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(found),Err(e)=>return Err(e.into()),
+        };
+        for entry in entries {
+            let entry=entry?;if !entry.file_type()?.is_file(){continue;}
+            let name=format!("shared-keys/{}",entry.file_name().to_string_lossy());
+            let file=fs::File::open(entry.path())?;
+            if name.len().saturating_add(file.metadata()?.len().try_into().unwrap_or(usize::MAX))>remaining{return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
+            remaining-=name.len();let mut bytes=Vec::new();file.take(remaining as u64+1).read_to_end(&mut bytes)?;
+            if bytes.len()>remaining{return Err(Error::Refused("auxiliary recovery archive grew beyond metadata budget".into()));}
+            remaining-=bytes.len();found.insert(name,bytes);
+        }
+        Ok(found)
+    }
+    fn recovery_auxiliary(&self)->Result<BTreeMap<String,Vec<u8>>,Error> {
+        let mut found=self.local_recovery_auxiliary()?;
+        let mut remaining=(recovery::MAX_ENVELOPE/8).saturating_sub(found.iter().map(|(n,b)|n.len()+b.len()).sum::<usize>());
+        for store in self.stores.values() {
+            let mut after=String::new();
+            loop {
+                let names=match store.list_page("shared-keys/",&after,64){Ok(names)=>names,Err(_) if after.is_empty()=>break,Err(error)=>return Err(error.into())};if names.is_empty(){break;}
+                for name in names {
+                    if !name.starts_with("shared-keys/") || name<=after{return Err(Error::Refused("auxiliary inventory failed to advance".into()));}after=name.clone();
+                    if found.contains_key(&name){continue;}
+                    if name.len()>remaining{return Err(Error::Refused("auxiliary inventory exceeds metadata budget".into()));}
+                    remaining-=name.len();let bytes=store.get_range(&name,0,remaining as u64+1)?;
+                    if bytes.len()>remaining{return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
+                    remaining-=bytes.len();found.insert(name,bytes);
+                }
+            }
+        }
+        crate::recovery::bounded_json(&found,recovery::MAX_ENVELOPE/8)?;
+        Ok(found)
+    }
+    pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
+        if self.account.links.is_empty(){return Ok(self.protection_status());}
+        // A successful immutable admission remains an admission, not a fresh
+        // scrub. Reuse it only within this client session for the exact state
+        // and the exact reachable, authenticated home topology. Failure,
+        // restart, edits and topology changes all force the admission path.
+        let ack = self.recovery_ack_hash()?;
+        let mut topology = Vec::new();
+        for p in self.protection_places()? {
+            let authority = self.stores.get(&p.id).and_then(|s| s.authority_key().ok()).unwrap_or([0;32]);
+            topology.push((p.id, p.home, p.region, p.up, authority,self.stores.get(&p.id).is_some_and(|s|s.retention_protected("").unwrap_or(false))));
+        }
+        topology.sort();
+        let diagnostics_ok=["recovery-verification","recovery-ciphertext-verification"].iter().all(|name| {
+            let record=self.verification_record(name);record.checked_at==0 || record.success || record.skipped || record.pending
+        });
+        if diagnostics_ok && !self.recovery_revalidation_failed
+            && self.recovery_admission.as_ref() == Some(&(ack.clone(), topology.clone())) {
+            return Ok(self.protection_status());
+        }
+        if self.recovery_admission.as_ref().is_some_and(|(_,old)|old!=&topology) {
+            *self.recovery_facts.lock().unwrap()=RecoveryFacts::default();
+        }
+        let mut key_state=blake3::Hasher::new();key_state.update(&self.ring.encode());key_state.update(&self.account.encode());
+        let key_state=*key_state.finalize().as_bytes();
+        {
+            let mut facts=self.recovery_facts.lock().unwrap();
+            if facts.key_state!=Some(key_state){*facts=RecoveryFacts::default();facts.key_state=Some(key_state);}
+        }
+        self.recovery_admission = None;
+        // Revalidation covers retained history as well as the current catalog.
+        // Persist pending before work so a failed attempt or restart cannot
+        // keep advertising a stale successful acknowledgement.
+        self.recovery_revalidation_failed=true;
+        atomic_write(&self.dir,ACK,b"pending revalidation",self.faults.as_deref())?;
+        self.commit_recovery_inner()?;
+        self.recovery_revalidation_failed=false;
+                let mut topology:Vec<_>=self.protection_places()?.into_iter().map(|p|(p.id,p.home,p.region,p.up,
+            self.stores.get(&p.id).and_then(|s|s.authority_key().ok()).unwrap_or([0;32]),
+            self.stores.get(&p.id).is_some_and(|s|s.retention_protected("").unwrap_or(false)))).collect();
+        topology.sort();self.recovery_admission = Some((self.recovery_ack_hash()?, topology));
+        Ok(self.protection_status())
+    }
+
+    fn commit_recovery_inner(&mut self) -> Result<ProtectionStatus, Error> {
+        if self.account.links.is_empty() { return Ok(self.protection_status()); }
+        self.cat.check_encoded_budget(recovery::MAX_METADATA)?;
+        let established = self.protection_established();
+        if established { self.latch_local()?; }
+        let places = self.protection_places()?;
+        let eligible_homes:BTreeSet<_> = places.iter().filter(|p|p.up && self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false))).map(|p|p.home).collect();
+        let protect = established || eligible_homes.len()>=3;
+        let records = self.recovery_records()?;
+        let topology=self.recovery_topology_hash(&places);
+        let mut staged=Vec::new();
+        let scratch=recovery::Scratch::new()?;
+        let journal=self.dir.join(JOURNAL);
+        let stage=|(bytes,certificate):(Vec<u8>,Certificate)|->Result<(PathBuf,PathBuf),Error> {
+            let certificate=serde_json::to_vec(&certificate).map_err(|_|Error::Corrupt("staged certificate"))?;
+            Ok((journal.join(blake3::hash(&bytes).to_hex().as_str()),scratch.put(&certificate)?))
+        };
+        if protect {
+            for record in &records {
+                if self.recovery_facts.lock().unwrap().admitted.contains(&(record.name.clone(),topology)){continue;}
+                // Only byte-exact signed coverage may replace an old obligation.
+                // Prepared candidates are processed below too, so a crash before
+                // final admission cannot turn this skip into an acknowledgement.
+                let covered=records.iter().any(|other|other.envelope.protected
+                    && other.envelope.covers.contains(&record.name)
+                    && other.retained.contains(&record.name)
+                    && record.envelope.requirements.iter().all(|r|other.envelope.requirements.contains(r))
+                    && record.envelope.bootstrap_anchors.iter().all(|a|other.envelope.bootstrap_anchors.contains(a)));
+                if covered {continue;}
+                let original=record.snapshot(self)?;
+                let mut snapshot=Snapshot{catalog:original.catalog.clone(),ring:original.ring.clone(),
+                    account:original.account.clone(),auxiliary:original.auxiliary.clone()};
+                snapshot.ring.gens.extend(self.ring.gens.clone());
+                self.repair_recovery(&mut snapshot,&places)?;
+                if !snapshot.covers(&original){return Err(Error::Tampered("recovery migration lost a version"));}
+                staged.push(stage(if record.envelope.protected {
+                    self.publish_snapshot(&snapshot,true,Vec::new(),&places,Some(&record.bytes()?),&records)?
+                }else{
+                    self.publish_snapshot(&snapshot,true,vec![record.name.clone()],&places,None,&records)?
+                })?);
+            }
+        }
+        let mut snapshot = Snapshot { catalog:self.cat.clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
+        if protect { self.repair_recovery(&mut snapshot,&places)?; }
+        let current_state=snapshot_state(&snapshot)?;
+        let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;
+        let (bytes,certificate) = self.publish_snapshot(&snapshot,protect,Vec::new(),&places,existing.as_deref(),&records)?;
+        staged.push(stage((bytes.clone(),certificate))?);
+        atomic_write(&self.dir,"recovery-current",recovery::name(&bytes).as_bytes(),self.faults.as_deref())?;
+        if protect {
+            // Every old and current obligation now has home-safe placement.
+            // Each anchor independently checks its full retained inventory.
+            let (_,witnesses)=self.bootstrap_policy(&places,true,false,&records)?;
+            for (envelope_path,certificate_path) in staged {
+                let envelope=recovery::read_envelope(&envelope_path)?;
+                let mut certificate:Certificate=serde_json::from_slice(&fs::read(certificate_path)?).map_err(|_|Error::Corrupt("staged certificate"))?;
+                certificate.upgrade=false;certificate.protection_witnesses=witnesses.clone();
+                certificate.sign(self.device.as_ref())?;certificate.verify_for_envelope(&envelope)?;
+                let name=certificate.name()?;let raw=serde_json::to_vec(&certificate).unwrap();
+                let mut homes=BTreeSet::new();
+                for p in places.iter().filter(|p|p.up) {
+                    let Some(store)=self.stores.get(&p.id)else{continue};
+                    if store.admit_recovery_certificate(&name,&raw).is_ok()
+                        && store.get(&name).ok().as_deref()==Some(raw.as_slice()){homes.insert(p.home);}
+                }
+                if homes.len()<2{return Err(Error::Refused("final recovery admission is pending independent homes".into()));}
+                let mut facts=self.recovery_facts.lock().unwrap();
+                if facts.admitted.len()>=FACT_LIMIT {facts.admitted.clear();}
+                facts.admitted.insert((recovery::name(&envelope),topology));
+            }
+            let mut latched = BTreeSet::new();
+            for p in places.iter().filter(|p|p.up) {
+                let Some(store)=self.stores.get(&p.id) else {continue};
+                if store.get(&recovery::name(&bytes)).ok().as_deref()==Some(bytes.as_slice())
+                    && store.latch_protection("").is_ok() && store.retention_protected("").unwrap_or(false) { latched.insert(p.home); }
+            }
+            if latched.len()<2 { return Err(Error::Refused("protected policy is pending durable home-diverse latches".into())); }
+            self.latch_local()?;
+            atomic_write(&self.dir, ACK, self.recovery_ack_hash()?.as_bytes(),self.faults.as_deref())?;
+        }
+        Ok(self.protection_status())
+    }
+
+    /// Authorized unlocked-device sampling. Reports only counts and status;
+    /// recovered plaintext goes straight to a sink and is never sent to boxes.
+    pub fn verify_recovery_sample(&self,limit:usize)->Result<VerificationStatus,Error> {
+        match self.verify_sample_batch(limit) {
+            Ok(status)=>Ok(status),Err(error)=>{
+                *self.recovery_facts.lock().unwrap()=RecoveryFacts::default();
+                let mut status=self.verification_record("recovery-verification");status.pending=false;status.success=false;
+                atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&status).unwrap(),None)?;Err(error)
+            }
+        }
+    }
+    fn verify_sample_batch(&self, limit: usize) -> Result<VerificationStatus, Error> {
+        let previous:VerificationStatus = fs::read(self.dir.join("recovery-verification")).ok()
+            .and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let pending=VerificationStatus{checked_at:self.now(),last_success:previous.last_success,cursor:previous.cursor,skipped:limit==0,pending:limit>0,..Default::default()};
+        atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&pending).unwrap(),None)?;
+        let records=self.recovery_records()?;
+        // Store only identities and candidate record indices, never every
+        // decoded catalog. The selected snapshot is decoded on demand.
+        let mut unique=BTreeMap::new();
+        for (i,record) in records.iter().enumerate() {
+            let snapshot=record.snapshot(self)?;
+            for version in snapshot.catalog.index.versions.iter().filter(|v|!v.deleted) {
+                if unique.len()>=262144 && !unique.contains_key(&version.id) {return Err(Error::Refused("verification index exceeds 262144 versions".into()));}
+                unique.entry(version.id).or_insert_with(Vec::new).push(i);
+            }
+        }
+        let versions:Vec<_>=unique.into_iter().collect();
+        #[derive(Default,Serialize,Deserialize)]
+        struct Cursor {device:u64,seq:u64,chunk:usize,fingerprint:String,remaining:usize,started:u64}
+        let mut cursor:Cursor=self.read_checkpoint("recovery-plaintext-cursor");
+        let mut position=if cursor.remaining>0 {versions.iter().position(|(id,_)|id.device==cursor.device && id.seq==cursor.seq).unwrap_or(previous.cursor%versions.len().max(1))}else{previous.cursor%versions.len().max(1)};
+        let mut result=VerificationStatus {checked_at:self.now(),cursor:position,
+            last_success:previous.last_success,success:false,skipped:limit==0 || versions.is_empty(),..VerificationStatus::default()};
+        if result.skipped {
+            atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&result).unwrap(),None)?;return Ok(result);
+        }
+        if cursor.remaining==0 {cursor.remaining=limit.min(versions.len());cursor.chunk=0;cursor.fingerprint.clear();cursor.started=self.now();}
+        let budget=std::cell::Cell::new(256u64<<20);
+        let mut chunks=0usize;let mut cached=None;
+        while cursor.remaining>0 && chunks<32 && budget.get()>0 {
+            let (id,candidates)=&versions[position];
+            cursor.device=id.device;cursor.seq=id.seq;
+            let mut progressed=false;let mut deferred=false;
+            for index in candidates {
+                let snapshot=records[*index].snapshot(self)?;
+                let Some(version)=snapshot.catalog.index.versions.iter().find(|v|v.id==*id)else{continue};
+                let refs=snapshot.catalog.manifests.get(&version.content).ok_or(Error::Corrupt("sample manifest"))?;
+                let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
+                for r in refs {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
+                let fingerprint=identity.finalize().to_hex().to_string();
+                if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
+                if cursor.chunk>refs.len(){cursor.chunk=0;}
+                let take=(32-chunks).min(refs.len()-cursor.chunk);
+                let mut failed=false;
+                // Partial chunks are authenticated, but aren't a restored version.
+                for _ in 0..take {
+                    match snapshot.restore_chunks(version,&|name|self.recovery_snapshot_piece(&snapshot,name,Some(&budget)),&mut std::io::sink(),&mut cached,cursor.chunk,1) {
+                        Ok(())=>{cursor.chunk+=1;chunks+=1;progressed=true;},
+                        Err(_) if budget.get()==0=>{deferred=true;break;},
+                        Err(_)=>{failed=true;cached=None;break;},
+                    }
+                }
+                if deferred {break;}
+                if !failed && cursor.chunk==refs.len() {
+                    if refs.is_empty(){snapshot.restore_chunks(version,&|_|vec![],&mut std::io::sink(),&mut cached,0,0)?;}
+                    result.checked_versions+=1;cursor.remaining-=1;cursor.chunk=0;cursor.fingerprint.clear();
+                    position=(position+1)%versions.len();progressed=true;break;
+                }
+                if !failed {break;}
+            }
+            if deferred {break;}
+            if !progressed {
+                *self.recovery_facts.lock().unwrap()=RecoveryFacts::default();
+                atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+                return Err(Error::Refused("no retained recovery placement restored the sampled version".into()));
+            }
+        }
+        let (next,_)=&versions[position];cursor.device=next.device;cursor.seq=next.seq;
+        result.cursor=position;result.pending=cursor.remaining>0;result.success=!result.pending;
+        if result.success {result.last_success=cursor.started;}
+        self.write_checkpoint("recovery-plaintext-cursor",&cursor)?;
+        atomic_write(&self.dir,"recovery-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+
+        Ok(result)
+    }
+
+    pub fn recovery_verification_status(&self)->VerificationStatus {
+        fs::read(self.dir.join("recovery-verification")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Full ciphertext validation uses authenticated immutable stripe hashes;
+    /// timestamps here schedule diagnostics only, never permit destruction.
+    pub fn verify_recovery_ciphertext(&self)->Result<VerificationStatus,Error> {
+        match self.verify_ciphertext_batch(64) {
+            Ok(status)=>Ok(status),Err(error)=>{
+                *self.recovery_facts.lock().unwrap()=RecoveryFacts::default();
+                let mut status=self.verification_record("recovery-ciphertext-verification");status.pending=false;status.success=false;
+                atomic_write(&self.dir,"recovery-ciphertext-verification",&serde_json::to_vec(&status).unwrap(),None)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn verify_ciphertext_batch(&self,max_objects:usize)->Result<VerificationStatus,Error> {
+        #[derive(Default,Serialize,Deserialize)]
+        struct Cursor {inventory:String,item:usize,store:usize,started:u64}
+        const MAX_OBJECT:u64=80<<20;
+        const BATCH_BYTES:u64=128<<20;
+        const BLOCK:u64=4<<20;
+        let previous=self.verification_record("recovery-ciphertext-verification");
+        let mut result=VerificationStatus{checked_at:self.now(),last_success:previous.last_success,pending:true,..Default::default()};
+        atomic_write(&self.dir,"recovery-ciphertext-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+        let records=self.recovery_records()?;
+        // Signed envelope requirements already bind exact ciphertext digests.
+        // Deduplicate shared bundles across history without decoding catalogs.
+        let mut plan=BTreeMap::<String,(Hash,Option<PathBuf>)>::new();
+        for record in &records {
+            let digest:Hash=hex::decode(record.name.strip_prefix(recovery::PREFIX).unwrap()).map_err(|_|Error::Corrupt("commit digest"))?.try_into().map_err(|_|Error::Corrupt("commit digest"))?;
+            plan.insert(record.name.clone(),(digest,Some(record.path.clone())));
+            for (name,digest) in record.envelope.metadata_dependencies() {
+                if plan.len()>=65536{return Err(Error::Refused("ciphertext work index exceeds 65536 objects".into()));}
+                plan.insert(name,(digest,None));
+            }
+            for group in &record.envelope.requirements {
+                for (piece,digest) in group.digests.iter().enumerate() {
+                    let name=piece_name(&group.bundle,group.k,group.m,piece as u32);
+                    if let Some((old,_))=plan.get(&name) {if old!=digest{return Err(Error::Tampered("conflicting ciphertext requirements"));}}
+                    else {
+                        if plan.len()>=65536 {return Err(Error::Refused("ciphertext work index exceeds 65536 objects".into()));}
+                        plan.insert(name,(*digest,None));
+                    }
+                }
+            }
+        }
+        let mut stores:Vec<_>=self.stores.iter().collect();stores.sort_by_key(|(id,_)|**id);
+        let mut identity=blake3::Hasher::new();
+        for (name,(digest,_)) in &plan {identity.update(name.as_bytes());identity.update(digest);}
+        for (id,_) in &stores {identity.update(&id.to_le_bytes());}
+        let inventory=identity.finalize().to_hex().to_string();
+        let mut cursor:Cursor=self.read_checkpoint("recovery-ciphertext-cursor");
+        if cursor.inventory!=inventory || previous.success {cursor=Cursor{inventory,item:0,store:0,started:self.now()};}
+        let items:Vec<_>=plan.into_iter().collect();
+        let mut spent=0u64;let mut objects=0usize;let mut failure=None;
+        while cursor.item<items.len() && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20) {
+            let (name,(expected,local))=&items[cursor.item];
+            if local.is_none() && cursor.store>=stores.len() {failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));cursor.store=0;break;}
+            let mut hash=blake3::Hasher::new();let mut offset=0u64;let mut valid=false;
+            let read=(||->Result<(),Error>{
+                let mut file=local.as_ref().map(File::open).transpose()?;
+                loop {
+                    let bytes=if let Some(file)=file.as_mut() {
+                        let mut bytes=vec![0;BLOCK as usize];let n=file.read(&mut bytes)?;bytes.truncate(n);bytes
+                    } else {stores[cursor.store].1.get_range(name,offset,BLOCK)?};
+                    spent=spent.saturating_add(bytes.len() as u64);
+                    if bytes.len() as u64>BLOCK || offset.saturating_add(bytes.len() as u64)>MAX_OBJECT {return Err(Error::Corrupt("ciphertext object exceeds work budget"));}
+                    hash.update(&bytes);offset+=bytes.len() as u64;
+                    if bytes.is_empty(){valid=hash.finalize().as_bytes()==expected;break;}
+                }
+                Ok(())
+            })();
+            objects+=1;
+            if read.is_ok() && valid {cursor.item+=1;cursor.store=0;result.checked_versions+=1;}
+            else if local.is_some() {failure=Some(Error::Tampered("local recovery journal ciphertext"));break;}
+            else {cursor.store+=1;}
+        }
+        result.cursor=cursor.item;
+        result.pending=failure.is_none() && cursor.item<items.len();
+        result.skipped=items.is_empty();
+        result.success=failure.is_none() && !result.pending && !result.skipped;
+        if result.success {result.last_success=cursor.started;}
+        if failure.is_some(){*self.recovery_facts.lock().unwrap()=RecoveryFacts::default();}
+        self.write_checkpoint("recovery-ciphertext-cursor",&cursor)?;
+        atomic_write(&self.dir,"recovery-ciphertext-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+        match failure {Some(error)=>Err(error),None=>Ok(result)}
+    }
+
+    fn checkpoint_message<T:Serialize>(&self,name:&str,value:&T)->Result<Vec<u8>,Error> {
+        let mut bytes=b"commonty diagnostic checkpoint v1\0".to_vec();bytes.extend(self.owner());bytes.extend(name.as_bytes());
+        bytes.extend(serde_json::to_vec(value).map_err(|_|Error::Corrupt("verification checkpoint"))?);Ok(bytes)
+    }
+    fn read_checkpoint<T:serde::de::DeserializeOwned+Serialize+Default>(&self,name:&str)->T {
+        #[derive(Deserialize)] struct Checkpoint<T>{value:T,signature:Vec<u8>}
+        let load=(||->Option<T>{
+            let bytes=recovery::read_envelope(&self.dir.join(name)).ok()?;
+            let value:Checkpoint<T>=serde_json::from_slice(&bytes).ok()?;
+            let signature:[u8;64]=value.signature.try_into().ok()?;
+            if !crate::keys::verify(&self.device.public(),&self.checkpoint_message(name,&value.value).ok()?,&signature){return None;}
+            Some(value.value)
+        })();load.unwrap_or_default()
+    }
+    fn write_checkpoint<T:Serialize>(&self,name:&str,value:&T)->Result<(),Error> {
+        let signature=self.device.sign(&self.checkpoint_message(name,value)?).to_vec();
+        let bytes=serde_json::to_vec(&serde_json::json!({"value":value,"signature":signature})).map_err(|_|Error::Corrupt("verification checkpoint"))?;
+        atomic_write(&self.dir,name,&bytes,None)?;Ok(())
+    }
+
+    pub(super) fn verification_record(&self,name:&str)->VerificationStatus {
+        fs::read(self.dir.join(name)).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// A generated round trip exercises fresh encryption, encoded writes and
+    /// verified reconstruction without reading user plaintext.
+    pub fn verify_recovery_synthetic(&self)->Result<VerificationStatus,Error> {
+        let previous=self.verification_record("recovery-synthetic-verification");
+        let mut result=VerificationStatus{checked_at:self.now(),last_success:previous.last_success,..Default::default()};
+        atomic_write(&self.dir,"recovery-synthetic-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+        let run=(||->Result<(),Error>{
+            let plain=crypto::random_bytes::<65536>()?;
+            let key=crypto::random_bytes::<32>()?;
+            let id=crypto::random_bytes::<32>()?;
+            let sealed=crypto::seal(&key,&id,&plain)?;
+            let protected=self.protection_established();
+            let (k,m)=if protected {(2,1)}else{(1,0)};
+            let places=self.protection_places()?;
+            let (piece_len,files)=pipeline::pieces(&id,&sealed,k,m)?;
+            let chosen=choose(&places,&[],(k+m) as u64,files[0].file.len() as u64).ok_or(Error::NoRoom{pieces:(k+m) as u64})?;
+            let holders:Vec<_>=chosen.iter().enumerate().map(|(i,p)|Holder{piece:i as u64,place:*p,gen:0}).collect();
+            if protected && !commonty_storage_core::durable::survives_home_loss(&holders,&places,k as u64,m as u64) {
+                return Err(Error::Refused("synthetic recovery check lacks independent homes".into()));
+            }
+            let mut stripe=Stripe{bundle:id,k:k as u32,m:m as u32,piece_len,len:sealed.len() as u64,
+                fingerprints:files.iter().map(|f|f.fingerprint).collect(),roots:files.iter().map(|f|f.root).collect(),
+                signer:[0;32],signature:[0;64],rev:1,holders};
+            stripe.sign(self.device.as_ref());
+            for (i,(place,file)) in chosen.iter().zip(&files).enumerate() {
+                let name=piece_name(&id,k as u32,m as u32,i as u32);
+                recovery::reserve_write(self.stores[place].as_ref(),&name,&file.file)?;
+                self.stores[place].put(&name,&file.file)?;
+            }
+            let homes:BTreeSet<_>=if protected {places.iter().filter(|p|chosen.contains(&p.id)).map(|p|p.home).collect()}else{BTreeSet::from([0])};
+            for lost in homes {
+                let bytes=recovery::rebuild(&stripe,&|name|chosen.iter().filter(|p|places.iter().any(|x|x.id==**p && x.home!=lost)).filter_map(|p|self.stores[p].get(name).ok()).collect())?;
+                if crypto::open(&key,&id,&bytes)?!=plain {return Err(Error::Tampered("synthetic recovery plaintext mismatch"));}
+            }
+            for (i,place) in chosen.iter().enumerate() {self.stores[place].delete(&piece_name(&id,k as u32,m as u32,i as u32))?;}
+            Ok(())
+        })();
+        result.success=run.is_ok();result.checked_versions=usize::from(result.success);
+        if result.success {result.last_success=self.now();}
+        atomic_write(&self.dir,"recovery-synthetic-verification",&serde_json::to_vec(&result).unwrap(),None)?;
+        run?;Ok(result)
+    }
+
+    pub(super) fn verify_recovery_if_due(&self)->Result<(),Error> {
+        const WEEK:u64=7*86_400;
+        // A diagnostic failure stays visible but is retried at most hourly.
+        // Wall clock only schedules work; it never authorizes reclamation.
+        let due=|status:VerificationStatus,period| {
+            let now=self.now();
+            if status.pending {return now<status.checked_at || now.saturating_sub(status.checked_at)>=60;}
+            let retry_due=status.checked_at==0 || now<status.checked_at || now-status.checked_at>=3600;
+            retry_due && (status.last_success==0 || now<status.last_success || now-status.last_success>=period)
+        };
+        let mut failure=None;
+        if due(self.verification_record("recovery-ciphertext-verification"),86_400) {
+            if let Err(error)=self.verify_recovery_ciphertext(){failure=Some(error);}
+        }
+        if due(self.recovery_verification_status(),WEEK) {
+            if let Err(error)=self.verify_recovery_sample(16){failure=Some(error);}
+        }
+        if due(self.verification_record("recovery-synthetic-verification"),WEEK) {
+            if let Err(error)=self.verify_recovery_synthetic(){failure=Some(error);}
+        }
+        match failure {Some(error)=>Err(error),None=>Ok(())}
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    use crate::boxes::MemStore;
+    #[test]
+    fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
+        for i in 0..3 {client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(MemStore::retaining(256<<20)));}
+        client.put("file",b"retained").unwrap();client.flush().unwrap();
+        let records=client.recovery_records().unwrap();let record=&records[0];
+        let path=dir.path().join("recovery-index").join(record.name.strip_prefix(recovery::PREFIX).unwrap());
+        let mut value:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["summary"]["envelope"]["protected"]=serde_json::Value::Bool(false);
+        fs::write(&path,serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(client.load_summary(&record.name).is_none());
+        client.recovery_records().unwrap();assert!(client.load_summary(&record.name).is_some());
+        fs::write(&record.path,b"corrupt encrypted journal").unwrap();
+        assert!(client.verify_recovery_ciphertext().is_err());
+        assert!(!client.protection_status().current_protected);
+    }
+
+    #[test]
+    fn plaintext_sampling_resumes_a_bounded_cycle_without_early_success() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"plaintext cursor").unwrap();
+        for i in 0..3 {client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(MemStore::retaining(256<<20)));}
+        for i in 0..40 {client.put(&format!("file{i}"),b"retained plaintext").unwrap();}
+        client.flush().unwrap();client.clock=Some(100);
+        let first=client.verify_recovery_sample(40).unwrap();assert!(first.pending);assert!(!first.success);assert_eq!(first.checked_versions,32);assert_eq!(first.last_success,0);
+        let second=client.verify_recovery_sample(40).unwrap();assert!(second.success);assert!(!second.pending);assert_eq!(second.checked_versions,8);assert_eq!(second.last_success,100);
+    }
+
+    #[test]
+    fn ciphertext_scrub_resumes_without_reporting_partial_success() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"cursor").unwrap();
+        for i in 0..3 {client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),Arc::new(MemStore::retaining(256<<20)));}
+        client.put("file",b"retained").unwrap();client.flush().unwrap();client.clock=Some(100);
+        let first=client.verify_ciphertext_batch(1).unwrap();assert!(first.pending);assert!(!first.success);assert_eq!(first.last_success,0);
+        assert!(client.protection_status().current_protected);
+        let path=dir.path().join("recovery-ciphertext-cursor");
+        let mut corrupt:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        corrupt["value"]["item"]=serde_json::json!(u64::MAX);fs::write(path,serde_json::to_vec(&corrupt).unwrap()).unwrap();
+        assert!(client.verify_ciphertext_batch(1).unwrap().pending,"forged progress must not claim completion");
+        let mut complete=false;
+        for _ in 0..16 {let next=client.verify_ciphertext_batch(1).unwrap();if next.success {assert!(!next.pending);assert_eq!(next.last_success,100);complete=true;break;}}
+        assert!(complete,"bounded passes must make progress to full coverage");
+    }
+
+    #[test]
+    fn failed_verification_is_visible_without_retrying_each_sync() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"retry").unwrap();
+        let mut stores=Vec::new();
+        for i in 0..3 {let store=Arc::new(MemStore::retaining(256<<20));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),store.clone());stores.push(store);}
+        client.put("file",b"retained").unwrap();client.flush().unwrap();client.clock=Some(100);
+        client.verify_recovery_if_due().unwrap();
+        for store in &stores{store.offline.store(true,std::sync::atomic::Ordering::SeqCst);}
+        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due().is_err());
+        let failed=client.recovery_verification_status();assert!(!failed.success);assert_eq!(failed.last_success,100);
+        client.clock=Some(101+7*86400);client.verify_recovery_if_due().unwrap();
+        assert_eq!(client.recovery_verification_status().checked_at,failed.checked_at);
+        assert!(!client.protection_status().current_protected);
+    }
+}

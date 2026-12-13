@@ -20,9 +20,14 @@ pub mod pipeline;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod recovery;
+pub mod recovery_certificate;
+pub mod retention;
+pub mod retention_rpc;
 pub mod shared;
 pub mod spot;
 pub mod stripe;
+pub mod time_evidence;
 
 pub use client::Client;
 
@@ -70,3 +75,18 @@ impl From<std::io::Error> for Error {
         Error::Io(e)
     }
 }
+
+pub mod retention_lifecycle;
+
+pub mod shared_recovery;
+
+mod shared_authority;
+
+pub mod coverage;
+
+#[cfg(target_os="linux")]
+mod usage_index;
+
+pub mod reference_index;
+
+pub mod outbox;

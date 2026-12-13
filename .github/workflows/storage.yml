@@ -1,0 +1,73 @@
+# Developer feedback. Authoritative dependency-based reuse and signed manual
+# release validation run through the installed service (release-validation.yml).
+# This candidate-controlled workflow cannot mint release authorization.
+name: storage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test coverage validation
+        run: python3 -m unittest discover -s .github/storage -p 'test_*.py'
+      - name: Validate declarations and report incomplete guarantees
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/storage/coverage.py | tee storage-coverage.txt
+          cat storage-coverage.txt >> "$GITHUB_STEP_SUMMARY"
+      # Feedback can be reviewed while final implementation checks are pending.
+      # A manually requested readiness check must expose that incompleteness
+      # as failure, not turn a green feedback run into a protection claim.
+      - name: Require complete coverage for requested readiness validation
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 .github/storage/coverage.py --require-complete
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-feedback
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Storage core, store and network tests
+        run: cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+
+  required:
+    if: always()
+    needs: [coverage, tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require actual successful feedback checks
+        env:
+          COVERAGE: ${{ needs.coverage.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          test "$COVERAGE" = success
+          test "$TESTS" = success

@@ -20,10 +20,11 @@ def publish(name, key="/etc/admin-key", change=None, whole=None, flags=""):
         laptop.succeed(
             f"echo {shlex.quote(json.dumps(build))} > /tmp/build-{builder}.json"
         )
+    laptop.succeed("commonty-test-attest /tmp/build-a.json /etc/commonty-ci/release-policy.json /tmp/validation.json")
     number = published["counter"]
     previous = "--previous /tmp/release/release.json" if number else ""
     laptop.succeed(
-        "commonty approve --build /tmp/build-a.json --build /tmp/build-b.json "
+        "commonty approve --validation /tmp/validation.json --build /tmp/build-a.json --build /tmp/build-b.json "
         f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet {flags}"
     )
     published["counter"] += 1

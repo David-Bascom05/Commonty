@@ -100,15 +100,12 @@ pub fn pieces(
 ) -> Result<(u64, Vec<PieceFile>), Error> {
     let (len, raw) = erasure::split(bytes, k, m)?;
     let files = raw
-        .par_iter()
+        .into_par_iter()
         .enumerate()
         .map(|(i, data)| {
-            let (file, fingerprint) = piece::make(bundle, i as u32, k as u32, m as u32, data);
-            PieceFile {
-                file,
-                fingerprint,
-                root: piece::root_of(data),
-            }
+            let root=piece::root_of(&data);
+            let (file, fingerprint) = piece::make_owned(bundle, i as u32, k as u32, m as u32, data);
+            PieceFile { file, fingerprint, root }
         })
         .collect();
     Ok((len as u64, files))

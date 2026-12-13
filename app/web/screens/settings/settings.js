@@ -416,8 +416,18 @@ function storageTab() {
     }, 3000);
   };
   again();
+  const shared = status.sharedProtection;
+  const sharedOverdue = !shared || shared.checkedAt > Date.now() / 1000 || Date.now() / 1000 - shared.checkedAt > 2 * 86400;
+  const sharedPending = sharedOverdue || shared?.pending > 0;
+  const sharedRow = status.organisations ? el("c-row", {
+    icon: "file", title: "Shared storage protection",
+    badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
+    badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
+    meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
+      `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
+  }) : null;
   return el("div", { className: "tab storage-tab" }, usage,
-    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads)));
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads, sharedRow)));
 }
 
 function device() {
