@@ -1546,12 +1546,12 @@ def durable.survives_home_loss
   let b ← ratio.valid_ratio k m
   if b
   then
-    let i := Slice.len places
-    if i = 0#usize
+    let b1 ← core.slice.Slice.is_empty places
+    if b1
     then ok false
     else
-      let b1 ← durable.unique_places places
-      if b1
+      let b2 ← durable.unique_places places
+      if b2
       then
         let unavailable ← durable.unavailable_places holders places
         durable.survives_home_loss_loop holders places k m unavailable 0#usize

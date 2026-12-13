@@ -13,6 +13,8 @@ mkdir -p "$work"
 git -C "$repo" archive "$rev" Cargo.toml Cargo.lock core/mail/core | tar -x -C "$work"
 # the core alone: the rest of the workspace is not needed
 sed -i '/^members = \[/,/^\]/c\members = ["core/mail/core"]' "$work/Cargo.toml"
+# the vendored transport patch is outside the extracted core
+sed -i '/^\[patch\.crates-io\]/,/^$/d' "$work/Cargo.toml"
 cd "$work/core/mail/core"
 CARGO_TARGET_DIR=$here/target/cargo-mail FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild \
   "$bin/charon" cargo --preset=aeneas --dest-file="$here/target/mail.llbc"
