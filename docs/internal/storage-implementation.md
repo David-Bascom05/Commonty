@@ -86,36 +86,34 @@ in `core/storage/store/src` unless a path is given; `retention.py` is the
 | RH-7 P1 write admission scans the whole store under the admission lock | `admission_after_a_small_write_does_not_rescan_history` (fewer than 64 index updates after 680 entries), `cold_inventory_reconciliation_yields_and_resumes_without_exposing_partial_totals`, `incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal`, `authority_serializes_capacity_promises_and_refuses_reserve_consumption` | Protocol, capacity; Bounds |
 | RH-8 P1 frames and full-file responses exceed memory budgets | `bodyless_rpc_refuses_an_announced_payload_before_waiting_for_its_bytes`, `oversized_frame_is_rejected_from_its_prefix_without_reading_a_body`, `json_serialization_stops_before_materializing_an_oversized_request`, `authority_workers_fit_the_effective_memory_budget`; slice and memory settings asserted in `retention.py` | Bounds |
 | RH-9 P1 every old-snapshot release scrubs all retained payload | `snapshot_validation_streams_and_reuses_only_immutable_replacement_checks`, `immutable_checkpoint_resumes_and_rejects_tamper_or_changed_binding`, `root_source_audit_resumes_authenticated_directory_cookie_after_restart`, `root_source_audit_rejects_tampering_and_invalidates_changed_publication` (net, custodian) | OS; Bounds |
-| RH-10 P2 snapshot accounting reads payloads for sizes | `retained_sizes_come_from_metadata_not_payload_reads` | Bounds |
+| RH-10 P2 snapshot accounting reads payloads for sizes | `retained_sizes_come_from_metadata_not_payload_reads`; each held snapshot is listed once per GUID: `held_snapshot_sizes_are_listed_once_and_pruned_with_the_snapshot`, `unreadable_or_oversized_size_caches_fall_back_to_listing` (net, snapshots) | Bounds |
 | RH-11 P2 whole-history vectors per old snapshot and per pass | `root_source_audit_resumes_authenticated_directory_cookie_after_restart`, `immutable_pin_audit_checkpoint_is_root_authenticated_and_resumes_after_restart`, `authenticated_pin_checkpoint_resumes_exact_directory_cookie_and_scope` | Bounds |
 | RH-12 P2 a signed-time quorum per obligation per pass | `scheduled_passes_bound_and_defer_signed_time_requests` (at most three requests a pass, none again for anchored obligations) | Protocol, time evidence |
 | RH-13 P2 unbounded metadata history | `retired_dependency_compaction_preserves_exact_membership_and_rejects_loss`, `removed_ledgers_release_owner_rows_and_compaction_budget_is_checked` | Bounds |
 | RH-14 P2 ZFS commands without deadline or output bound | `stalled_or_verbose_commands_are_killed_and_fail_closed` (net, snapshots) | OS |
-| RH-15 P2 startup capture walks the whole store | `values_from_an_old_writer_after_bootstrap_are_captured_before_mutation` covers correctness only | Bounds |
+| RH-15 P2 startup capture walks the whole store | `interrupted_legacy_capture_resumes_after_its_last_checkpoint` (boxes.rs: lexical walk, cursor every 256 names, no walk once finished), `values_from_an_old_writer_after_bootstrap_are_captured_before_mutation` | Bounds |
 | RH-16 P2 one root connection can stall the custodian | `progress_does_not_extend_the_request_deadline`, `a_full_accept_backlog_is_refused_without_a_blocking_connect` (coverage.rs) | Bounds |
-| Root writes through daemon-planted symlinks (found 2026-12-13): proofs were written with path-based rename and chmod under the retention UID's tree | `planted_symlinks_never_redirect_root_writes_reads_or_modes` (net, rootfs), `planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs` (net, custodian) | OS |
+| Root writes through daemon-planted symlinks (found 2026-12-13): proofs were written with path-based rename and chmod under the retention UID's tree | `planted_symlinks_never_redirect_root_writes_reads_or_modes` (net, rootfs), `planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs` (net, custodian), `strict_walk_refuses_symlinks_anywhere_on_the_path` (nofollow.rs) | OS |
 
 Remaining gaps, stated rather than closed:
 
-- RH-15: the one-time legacy capture is paced and idempotent but not
-  resumable mid-walk; a restart walks again from the start, and the daemon
-  does not serve until it finishes. Only stores written before retention
-  existed take this path.
+- RH-15: the legacy capture resumes from its checkpoint, but the daemon
+  still does not serve until it finishes. Only stores written before
+  retention existed take this path.
 - RH-13: retirement tombstones, signed proofs and root dependency
   membership persist after envelope compaction. Byte reserves do not budget
   inodes.
-- Snapshot usage accounting (`snapshots.rs`) still lists every held
-  snapshot's retained versions on each maintenance run. It reads metadata
-  only and holds no lock, but it is a whole-inventory pass per run rather
-  than a resumable slice. Held snapshots are normally few because covered
-  ones are released.
-- Root reads through library code (`DirStore`, `retention_lifecycle`) on the
-  live store check each path component for symlinks before opening
-  (`retention::checked`), which is check-then-open, not descriptor-relative.
-  Those reads never write, and the receipt path verifies the bytes it signs
-  against the held immutable snapshot. Writes, mode changes and removals by
-  root in daemon-owned trees go through `retention/rootfs.rs` only.
-- Open, needs a decision: `files_survive_a_box_going_away_and_coming_back`
+- Root never resolves a path in a daemon-owned tree itself: writes, mode
+  changes and removals go through `retention/rootfs.rs`, and once the
+  custodian, its migration or the snapshot job starts, the storage library's
+  file and directory opens walk from / with O_NOFOLLOW (`nofollow.rs`).
+  Directory listings are reached that way and then listed by path, so a
+  directory swapped in between can reveal names but every file read from it
+  is walked again.
+- The live store is still listed once per snapshot maintenance run to find
+  which snapshot-held versions are still live.
+- Owned by the network work (retention-b; per-instance budget, backpressure,
+  explicit busy): `files_survive_a_box_going_away_and_coming_back`
   (net/tests/net.rs) failed once at fd58290d with `NotEnoughPieces { have: 1,
   need: 2 }` and passed at 1f60d0c1 and on GitHub at a0ab1d0e. Cause: the
   frame budget (`resource::network()`, at most four frames) is process-wide
@@ -124,10 +122,7 @@ Remaining gaps, stated rather than closed:
   so parallel reads can exceed it, and the client counts a refused piece as
   missing. storage.md says an operation that cannot fit "reports pending or
   unavailable"; a dropped stream is indistinguishable from a missing piece.
-  The same can fail real reads on a busy box. Waiting for a permit (the
-  unread stream stays under transport flow control) or a distinct busy
-  answer would fix it; either changes the asserted refusal in
-  `partial_frames_are_admitted_before_read_and_expire_without_disk_work`.
+  The same can fail real reads on a busy box.
 - No HDD latency, peak RSS under mixed load or large-history throughput has
   been measured on real ZFS; the bounds above are counts, not SLOs.
 
