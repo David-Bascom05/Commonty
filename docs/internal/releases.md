@@ -1,5 +1,10 @@
 # Publishing releases
 
+Release signing and installation require independently signed validation
+for the exact artifacts, under an already-installed policy. See
+[Repository CI and release validation](../design/repository-ci.md). An absent
+policy or incomplete evidence blocks release; it is not a bypass option.
+
 Releases are GitHub releases of `David-Bascom05/Commonty`:
 
 - `v0.N`: an OS release. `release.json` and its signature, and what the boxes
@@ -17,7 +22,7 @@ plain downloads.
 
 ## OS releases
 
-`commonty release --key <key>` builds every box, has the admin sign
+`commonty release --key <key> --validation <bundle.json>` builds every box, has the admin sign
 `release.json`, uploads `v0.N`, and then signs and uploads `os.json`:
 
 ```
@@ -131,13 +136,13 @@ To prepare a rollback from a directory holding an earlier `release.json` and
 
 ```
 commonty rollback --target <signed-release-directory> --key <release-key> \
-  --compatible --out <output-directory> --no-upload
+  --validation <fresh-validation.json> --compatible --out <output-directory> --no-upload
 ```
 
 The command verifies the published current release and the target, and requires
 the target's original Nix closures in the local store. It verifies their hashes;
 it does not rebuild older source. The signed target must declare updater
-security-state protocol 2, read from its original closure. Missing or unknown
+security-state protocol 3, read from its original closure. Missing or unknown
 protocols are refused by both the publisher and agent. This excludes agents
 that predate persistent authorization, withdrawals and rollback trust checks.
 The signed descriptor also binds the exact release-signers configuration in the
@@ -217,23 +222,25 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package so that its trusted comment names the
-   version: the app refuses a package whose signature does not
-   (`requireSignedVersion`). Tauri's key file is a minisign secret key in
-   base64:
+3. Prepare final package bytes before validation. For Android,
+   `app/android/sign-release.sh result/commonty.apk 0.N` performs Android's APK
+   signing first. Submit those final bytes to manual release validation; signing
+   an APK changes its bytes, so validation of the unsigned APK is insufficient.
+   The trusted artifact producer records each package as
+   `app/0.N.0/<platform>`, and required runtime checks consume that same output.
+   Download its signed `validation.json`, then authorize the update offline:
 
-   ```
-   base64 -d update.key > update.minisign
-   minisign -S -s update.minisign -m <package> \
-     -t "timestamp:$(date +%s)	file:<package>	version:0.N.0"
-   base64 -w0 <package>.minisig > <package>.sig
+   ```sh
+   app/sign-update.sh <package> 0.N <platform> validation.json <installed-policy.json>
    ```
 
-   The APK is signed twice, offline: with the APK key, which Android holds
-   every update to (an APK signed with another key does not install over
-   the app), then with the update key like the packages above.
-   `app/android/sign-release.sh result/commonty.apk 0.N` does both and
-   prints the APK's entry for `update.json`. The APK key is
+   This verifies exact bytes before reading the update key, and signs a trusted
+   version comment (`requireSignedVersion`). The installed app also verifies the
+   bundle against its bundled `plugins.commontyValidation` policy before
+   installation. Production policy pins must be provisioned before rollout;
+   the repository's test policy is never a production authority.
+
+   The APK key is
    `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
    admin's laptop 2026-12-05 for the new system; the old system's key is
    not used), its certificate beside it and in
@@ -246,7 +253,7 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    token); a new key goes there too.
 
 4. Write `update.json` with the version, and each platform's package address
-   and `.sig` contents; Android's is `android-aarch64`, the signed
+   and `.sig` contents; include `validation.json` in the same release. Android's is `android-aarch64`, the signed
    `commonty-0.N.apk`. Publish `app-v0.N` with all of it, never as latest:
    `gh release create app-v0.N --latest=false ...`.
 5. Write `app.json` and sign it the same way (any trusted comment):

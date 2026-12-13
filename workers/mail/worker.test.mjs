@@ -207,8 +207,8 @@ test('the directory steps answer as the Rust ones, in every run', () => {
     }
   }
   assert.equal(mayDrop(1, 2, false), false);
-  assert.equal(mayDrop(2, 2, false), true);
-  assert.equal(mayDrop(1, 1, false), true);
+  assert.equal(mayDrop(2, 2, false), false);
+  assert.equal(mayDrop(1, 1, false), false);
   assert.equal(mayDrop(0, 0, false), false);
   assert.equal(mayDrop(0, 3, true), true);
 });
@@ -396,7 +396,7 @@ test('a message cut off as it streams in is never listed, and is swept', async (
 
 // ---- the hold
 
-test('boxes the member named fetch and acknowledge; the hold drops once two have it', async () => {
+test('box acknowledgements preserve the incoming queue until device storage handoff', async () => {
   const { env } = service();
   await publish(env, ANN_AND_BOB());
   await worker.email(incoming('ann@commonty.org', bytes(PIECE + 5)), env);
@@ -428,7 +428,9 @@ test('boxes the member named fetch and acknowledge; the hold drops once two have
 
   assert.deepEqual((await call(env, annBox, 'ack', { account: ANN, id: m.id }))[1], { dropped: false, acks: 1 });
   assert.deepEqual((await call(env, annBox, 'ack', { account: ANN, id: m.id }))[1], { dropped: false, acks: 1 });
-  assert.deepEqual((await call(env, annBox2, 'ack', { account: ANN, id: m.id }))[1], { dropped: true });
+  assert.deepEqual((await call(env, annBox2, 'ack', { account: ANN, id: m.id }))[1], { dropped: false, acks: 2 });
+  assert.equal((await call(env, annPhone, 'list', { account: ANN }))[1].length, 1);
+  assert.deepEqual((await call(env, annPhone, 'ack', { account: ANN, id: m.id }))[1], { dropped: true });
   assert.deepEqual((await call(env, annPhone, 'list', { account: ANN }))[1], []);
   assert.deepEqual([...env.HOLD.get(ANN).kept.keys()].filter((k) => /^[mhp]:/.test(k)), []);
   // a device that took a message in itself drops it at once

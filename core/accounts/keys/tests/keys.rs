@@ -137,6 +137,11 @@ fn settle(ds: &mut [&mut Device], record: &Key) {
     }
 }
 
+fn retaining_store(w: &World, capacity:u64) -> Arc<commonty_storage::boxes::MemStore> {
+    let store=Arc::new(commonty_storage::boxes::MemStore::retaining(capacity));
+    store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();store
+}
+
 fn world() -> World {
     let fleet = Speaker::public(&key(200));
     let admins = vec![admin().public_key().to_openssh().unwrap()];
@@ -802,7 +807,7 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     let mut owner = w.honest("owner", w.david, key(2));
     let mut member = w.honest("member", ravi, key(12));
     settle(&mut [&mut owner, &mut member], &w.record);
-    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i + 1; 32], store: retaining_store(&w,32 << 20) }).collect();
     let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([9; 32]) };
     let secret = b"A private design owned by the organisation, not its founder";
     let first = {
@@ -834,7 +839,7 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
     {
         let c = Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &boxes).unwrap();
         assert_eq!(c.get("plans/private.txt").unwrap(), secret);
-        for blob in boxes[0].store.list("s/").unwrap() {
+        for blob in boxes[0].store.list("s/").unwrap().into_iter().filter(|name|!name.contains("/recovery/")) {
             let admission = c.admission(&blob).unwrap();
             let bytes = boxes[0].store.get(&blob).unwrap();
             admission.verify_blob(&blob, &bytes).unwrap();
@@ -849,7 +854,7 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
         }
     }
     // Two pieces suffice even when a whole disk is unavailable.
-    let degraded = vec![boxes[0].clone(), boxes[1].clone(), BoxStore { disk: boxes[2].disk, store: Arc::new(MemStore::new(0)) }];
+    let degraded = vec![boxes[0].clone(), boxes[1].clone(), BoxStore { home:None,region:None,disk: boxes[2].disk, store: Arc::new(MemStore::new(0)) }];
     {
         let c = Content::open(&member.users, member.t.as_ref(), ravi, &member_way, &mut member.ring, namespace.clone(), &degraded).unwrap();
         assert_eq!(c.get("plans/private.txt").unwrap(), secret);
@@ -889,7 +894,6 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
 fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
     use commonty_accounts_keys::content::{BoxStore, Content};
     use commonty_accounts_worker::content::Namespace;
-    use commonty_storage::boxes::MemStore;
     let w = world();
     let (dw, rw, gw, mw) = (key(2), key(12), key(22), key(32));
     let ravi = w.person(10, "ravi", 11, 12);
@@ -900,7 +904,7 @@ fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
     let mut member = w.honest("member", ravi, key(12));
     let mut guest = w.honest("guest", gita, key(22));
     settle(&mut [&mut owner, &mut member, &mut guest], &w.record);
-    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(64 << 20)) }).collect();
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i + 1; 32], store: retaining_store(&w,64 << 20) }).collect();
     let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([4; 32]) };
     let other = Namespace { thing: hex::encode([5; 32]), ..namespace.clone() };
     let old: Vec<u8> = (0..3 * 1024 * 1024 + 5).map(|i: usize| (i / 997 % 251) as u8).collect();
@@ -916,7 +920,7 @@ fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
     }
     // the same bytes in another namespace: no stored name in common (no
     // convergent names a box could match), dedup never crosses namespaces
-    let names = |b: &BoxStore| b.store.list("s/").unwrap().into_iter().map(|n| n.rsplit('/').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+    let names = |b: &BoxStore| b.store.list("s/").unwrap().into_iter().filter(|n|!n.contains("/recovery/")).map(|n| n.rsplit('/').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
     let before_other = names(&boxes[0]);
     {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, other.clone(), &boxes).unwrap();
@@ -1008,8 +1012,15 @@ struct GatedStore {
     seen: Arc<std::sync::Mutex<Vec<Key>>>,
 }
 impl GatedStore {
+    fn ok(&self,op:commonty_storage_net::wire::Op,name:&str,a:u64,b:u64,body:Vec<u8>)->std::io::Result<Vec<u8>>{self.request(op,name,a,b,&body)}
     fn request(&self, op: commonty_storage_net::wire::Op, name: &str, a: u64, b: u64, body: &[u8]) -> std::io::Result<Vec<u8>> {
-        use commonty_storage_net::wire::{Request, Status};
+        use commonty_storage_net::wire::{Request, Status, Op};
+        use commonty_storage::boxes::PieceStore;
+        if name.is_empty(){match op {
+            Op::RetentionCapability=>return self.disk.retention_capability().map(|v|vec![u8::from(v)]),
+            Op::RetentionAuthority=>return self.disk.authority_key().map(|v|v.to_vec()),
+            _=>{}
+        }}
         self.seen.lock().unwrap().push(self.by);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let answer = self.gate.answer(&Request { op, name: name.into(), a, b, to: [0;32], from: self.by, time: now, nonce: [0;16], disk: 0, body: body.to_vec() }, self.disk.as_ref(), now);
@@ -1018,12 +1029,70 @@ impl GatedStore {
     }
 }
 impl commonty_storage::boxes::PieceStore for GatedStore {
+    fn protection_receipt(&self,namespace:&str)->std::io::Result<Vec<u8>>{self.ok(commonty_storage_net::wire::Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
+    fn shared_challenge(&self, namespace: &str) -> std::io::Result<[u8;32]> {
+        self.ok(commonty_storage_net::wire::Op::SharedChallenge, &format!("{namespace}recovery/challenge"), 0, 0, vec![])?.try_into().map_err(|_|std::io::Error::other("invalid shared retention challenge"))
+    }
+    fn authorize_shared(&self, namespace: &str, commit: [u8;32], authorization: &[u8]) -> std::io::Result<()> {
+        let mut body=commit.to_vec(); body.extend_from_slice(authorization);
+        self.ok(commonty_storage_net::wire::Op::SharedAuthorization, &format!("{namespace}recovery/authorization"), 0, 0, body).map(|_|())
+    }
+    fn retirement_proof(&self,name:&str)->std::io::Result<Vec<u8>> {self.ok(commonty_storage_net::wire::Op::RetirementProof,name,0,0,vec![])}
+    fn reserve_capacity(&self,namespace:&str,desired:u64)->std::io::Result<u64> {
+        let bytes=self.ok(commonty_storage_net::wire::Op::ReserveCapacity,&format!("{namespace}recovery/policy"),desired,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|std::io::Error::other("invalid capacity grant"))?))
+    }
+    fn capacity_grant(&self,namespace:&str)->std::io::Result<u64> {
+        let bytes=self.ok(commonty_storage_net::wire::Op::CapacityGrant,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|std::io::Error::other("invalid capacity grant"))?))
+    }
+    fn charged_usage(&self,namespace:&str)->std::io::Result<u64> {
+        let bytes=self.ok(commonty_storage_net::wire::Op::ChargedUsage,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|std::io::Error::other("invalid charged usage"))?))
+    }
+    fn authority_key(&self)->std::io::Result<[u8;32]> {
+        self.ok(commonty_storage_net::wire::Op::RetentionAuthority,"",0,0,vec![])?.try_into().map_err(|_|std::io::Error::other("invalid retention authority key"))
+    }
+
+    fn recovery_receipt(&self,name:&str,epoch:u64)->std::io::Result<Vec<u8>> {
+        self.ok(commonty_storage_net::wire::Op::RecoveryReceipt,name,epoch,0,vec![])
+    }
+
+    fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->std::io::Result<()> {
+        self.ok(commonty_storage_net::wire::Op::RecoveryCertificate,name,0,0,bytes.to_vec()).map(|_|())
+    }
+
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.ok(commonty_storage_net::wire::Op::RetentionCapability, "", 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn retention_protected(&self, namespace: &str) -> std::io::Result<bool> {
+        self.ok(commonty_storage_net::wire::Op::ProtectionState, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn latch_protection(&self, namespace: &str) -> std::io::Result<()> {
+        self.ok(commonty_storage_net::wire::Op::ProtectionLatch, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|_| ())
+    }
+
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8;32])]) -> std::io::Result<()> {
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.u64(dependencies.len() as u64);
+        let prefix="";
+        for (dependency,digest) in dependencies {
+            let relative=dependency.strip_prefix(prefix).ok_or_else(||std::io::Error::other("dependency outside authenticated namespace"))?;
+            w.str(relative); w.raw(digest);
+        }
+        self.ok(commonty_storage_net::wire::Op::RecoveryCommit, name, 0, 0, w.buf).map(|_| ())
+    }
+
+
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Put, name, 0, 0, bytes).map(|_| ()) }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.request(commonty_storage_net::wire::Op::Get, name, 0, 0, &[]) }
     fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.request(commonty_storage_net::wire::Op::Range, name, at, len, &[]) }
     fn exists(&self, name: &str) -> std::io::Result<bool> { self.request(commonty_storage_net::wire::Op::Exists, name, 0, 0, &[]).map(|b| b == [1]) }
     fn delete(&self, name: &str) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Delete, name, 0, 0, &[]).map(|_| ()) }
-    fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Err(std::io::Error::other("encrypted index only")) }
+    fn list(&self,prefix:&str)->std::io::Result<Vec<String>>{Ok(commonty_storage_net::wire::names_of(&self.request(commonty_storage_net::wire::Op::List,prefix,0,0,&[])?))}
     fn free(&self) -> std::io::Result<u64> { commonty_storage::boxes::PieceStore::free(self.disk.as_ref()) }
 }
 
@@ -1037,7 +1106,7 @@ impl Boxes {
         use commonty_storage_net::shared::SharedGate;
         // a box asks the Worker every time here, so a moved key shows at once
         let gates = (0..3u8).map(|i| Arc::new(SharedGate::new([i + 1; 32], w.fleet, Speaker::public(&key(77)), Arc::new(w.local.clone())).remembering_for(0))).collect();
-        Boxes { gates, disks: (0..3).map(|_| Arc::new(commonty_storage::boxes::MemStore::new(32 << 20))).collect(), seen: Default::default() }
+        Boxes { gates, disks: (0..3).map(|_| retaining_store(w,32 << 20)).collect(), seen: Default::default() }
     }
     // one device's stores for a namespace, opened the way the app opens them
     fn stores(&self, w: &World, reader: &Key, account: Key, way: SigningKey, namespace: &commonty_accounts_worker::content::Namespace)
@@ -1050,7 +1119,7 @@ impl Boxes {
             let (gate, disk, seen) = (self.gates[i].clone(), disk.clone(), self.seen.clone());
             let open: Opener = Arc::new(move |signer: Arc<dyn KeySigner>| Arc::new(GatedStore { gate: gate.clone(), disk: disk.clone(), by: signer.public(), seen: seen.clone() })
                 as Arc<dyn commonty_storage::boxes::PieceStore>);
-            commonty_accounts_keys::content::BoxStore { disk: [i as u8 + 1; 32],
+            commonty_accounts_keys::content::BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i as u8 + 1; 32],
                 store: Arc::new(SharedStore::new([i as u8 + 1; 32], open, reader, users.clone(), account, Arc::new(way.clone()), namespace.clone())) }
         }).collect()
     }
@@ -1586,8 +1655,24 @@ fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
 struct Flaky {
     inner: Arc<commonty_storage::boxes::MemStore>,
     left: std::sync::Mutex<usize>,
+    hidden: Option<String>,
 }
 impl commonty_storage::boxes::PieceStore for Flaky {
+    fn protection_receipt(&self,namespace:&str)->std::io::Result<Vec<u8>>{self.inner.protection_receipt(namespace)}
+    fn shared_challenge(&self, namespace: &str)->std::io::Result<[u8;32]>{self.inner.shared_challenge(namespace)}
+    fn authorize_shared(&self, namespace: &str, commit: [u8;32], authorization: &[u8])->std::io::Result<()>{self.inner.authorize_shared(namespace,commit,authorization)}
+    fn retirement_proof(&self,name:&str)->std::io::Result<Vec<u8>>{self.inner.retirement_proof(name)}
+    fn reserve_capacity(&self,namespace:&str,desired:u64)->std::io::Result<u64>{self.inner.reserve_capacity(namespace,desired)}
+    fn capacity_grant(&self,namespace:&str)->std::io::Result<u64>{self.inner.capacity_grant(namespace)}
+    fn charged_usage(&self,namespace:&str)->std::io::Result<u64>{self.inner.charged_usage(namespace)}
+    fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
+    fn recovery_receipt(&self,name:&str,epoch:u64)->std::io::Result<Vec<u8>>{self.inner.recovery_receipt(name,epoch)}
+    fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->std::io::Result<()>{self.inner.admit_recovery_certificate(name,bytes)}
+    fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+    fn retention_protected(&self, namespace: &str)->std::io::Result<bool>{self.inner.retention_protected(namespace)}
+    fn latch_protection(&self, namespace: &str)->std::io::Result<()>{self.inner.latch_protection(namespace)}
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8;32])])->std::io::Result<()>{self.inner.commit_recovery(name,bytes,dependencies)}
+
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         let mut left = self.left.lock().unwrap();
         if *left == 0 { return Err(std::io::Error::other("the box went away")); }
@@ -1599,14 +1684,14 @@ impl commonty_storage::boxes::PieceStore for Flaky {
     fn get_range(&self, name: &str, at: u64, len: u64) -> std::io::Result<Vec<u8>> { self.inner.get_range(name, at, len) }
     fn exists(&self, name: &str) -> std::io::Result<bool> { self.inner.exists(name) }
     fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
-    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix).map(|names|names.into_iter().filter(|name|self.hidden.as_ref()!=Some(name)).collect()) }
     fn free(&self) -> std::io::Result<u64> { self.inner.free() }
 }
 
 // A rewrite after a member leaves is resumable: one cut short leaves the old
 // head whole, and the next attempt finishes, even with a disk down.
 #[test]
-fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
+fn an_interrupted_reseal_keeps_the_old_head_and_waits_for_restored_home() {
     use commonty_accounts_keys::content::{BoxStore, Content};
     use commonty_accounts_worker::content::Namespace;
     use commonty_storage::boxes::MemStore;
@@ -1616,8 +1701,8 @@ fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
     w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
     let mut owner = w.honest("owner", w.david, key(2));
     settle(&mut [&mut owner], &w.record);
-    let disks: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(32 << 20))).collect();
-    let healthy: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32], store: d.clone() as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    let disks: Vec<_> = (0..3).map(|_| retaining_store(&w,32 << 20)).collect();
+    let healthy: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i as u8 + 1; 32], store: d.clone() as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
     let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([6;32]) };
     let big = vec![9u8; 3 * 1024 * 1024 + 7];
     let first = {
@@ -1628,8 +1713,8 @@ fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
     w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
     settle(&mut [&mut owner], &w.record);
     // two boxes go away partway through the rewrite
-    let flaky: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { disk: [i as u8 + 1; 32],
-        store: Arc::new(Flaky { inner: d.clone(), left: std::sync::Mutex::new(if i == 0 { usize::MAX } else { 2 }) }) as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
+    let flaky: Vec<_> = disks.iter().enumerate().map(|(i, d)| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i as u8 + 1; 32],
+        store: Arc::new(Flaky { inner: d.clone(), hidden:None,left: std::sync::Mutex::new(if i == 0 { usize::MAX } else { 2 }) }) as Arc<dyn commonty_storage::boxes::PieceStore> }).collect();
     // the optional re-encryption, cut short: the old head stays, readable
     {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &flaky).unwrap();
@@ -1641,9 +1726,14 @@ fn an_interrupted_reseal_keeps_the_old_head_and_resumes_with_a_disk_down() {
         assert!(c.needs_reseal(), "the cut-short rewrite moved nothing");
         assert_eq!(c.get("album/big.raw").unwrap(), big);
     }
-    let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
-    let next = {
+    let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { home:None,region:None,disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
+    {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
+        assert!(c.reencrypt().is_err(), "protected replacement waits for an independent home");
+        assert_eq!(c.get("album/big.raw").unwrap(), big);
+    }
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &healthy).unwrap();
         c.reencrypt().unwrap()
     };
     assert_eq!(first.request.version.logical, next.request.version.logical);
@@ -1695,12 +1785,11 @@ fn tickets_are_rationed_per_account() {
 fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
     use commonty_accounts_keys::content::{BoxStore, Content};
     use commonty_accounts_worker::content::Namespace;
-    use commonty_storage::boxes::MemStore;
     let w = world();
     let mut old = w.honest("lost device", w.david, key(2));
     let mut other = w.honest("also lost", w.david, key(3));
     settle(&mut [&mut old, &mut other], &w.record);
-    let boxes: Vec<_> = (1..=3).map(|i| BoxStore { disk: [i;32], store: Arc::new(MemStore::new(1 << 20)) }).collect();
+    let boxes: Vec<_> = (1..=3).map(|i| BoxStore { home:Some(i as u64),region:Some(1),disk: [i;32], store: retaining_store(&w,1 << 20) }).collect();
     let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([7;32]) };
     let way = key(2);
     let first = {
@@ -1760,7 +1849,6 @@ fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
 fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_write_access() {
     use commonty_accounts_keys::content::{BoxStore, Content};
     use commonty_accounts_worker::content::Namespace;
-    use commonty_storage::boxes::MemStore;
     let w = world();
     let contractor = w.person(20, "contractor", 21, 22);
     let owner_way = key(2);
@@ -1768,7 +1856,7 @@ fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_
     let mut owner = w.honest("owner", w.david, key(2));
     let mut guest = w.honest("contractor", contractor, key(22));
     settle(&mut [&mut owner], &w.record);
-    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i + 1; 32], store: retaining_store(&w,32 << 20) }).collect();
     let shared = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([41;32]) };
     let private = Namespace { thing: hex::encode([42;32]), ..shared.clone() };
     for (ns, data) in [(shared.clone(), b"shared design".as_slice()), (private.clone(), b"private finances".as_slice())] {
@@ -1810,12 +1898,11 @@ fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_
 fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently() {
     use commonty_accounts_keys::content::{BoxStore, Content};
     use commonty_accounts_worker::content::Namespace;
-    use commonty_storage::boxes::MemStore;
     let w = world();
     let way = key(2);
     let mut owner = w.honest("owner", w.david, key(2));
     settle(&mut [&mut owner], &w.record);
-    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1;32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { home:Some(i as u64+1),region:Some(1),disk: [i + 1;32], store: retaining_store(&w,32 << 20) }).collect();
     let ns = Namespace { record:hex::encode(w.record), service:"files".into(), thing:hex::encode([43;32]) };
     let edit = {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, ns.clone(), &boxes).unwrap();
@@ -1983,4 +2070,294 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     hub.stored(&format!("{album}head"), b"h4");
     assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })));
     assert_eq!(next(&mrx, Duration::from_millis(300)), None);
+}
+
+#[test]
+fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services() {
+    use commonty_accounts_keys::content::{BoxStore,Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::{boxes::{MemStore,PieceStore},Client};
+    let w=world();let way=key(2);let mut device=w.honest("recovery owner",w.david,key(2));
+    settle(&mut [&mut device],&w.record);
+    let stores:Vec<_>=(0..3).map(|_|{let store=Arc::new(MemStore::retaining(64<<20));store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();store}).collect();
+    let boxes:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:s.clone()}).collect();
+    let namespace=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([91;32])};
+    let prefix=format!("s/{}/{}/{}/",namespace.record,namespace.service,namespace.thing);
+    let roots;
+    {
+        let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace.clone(),&boxes).unwrap();
+        content.put("folder/secret",b"retained shared plaintext",100).unwrap();content.commit().unwrap();
+        for store in &stores{assert!(store.retention_protected(&prefix).unwrap());}
+        content.remove("folder/secret").unwrap();content.commit().unwrap();
+        assert!(content.verify_recovery_sample(0).unwrap().is_some(),"deleted real plaintext remains verifiable");
+        content.verify_synthetic_recovery().unwrap();
+        roots=content.export_recovery_roots().unwrap();
+    }
+    // Back up only the recoverable exporter keys inside the personal immutable
+    // envelope, matching the app's account-bound encrypted auxiliary archive.
+    let state=tempfile::tempdir().unwrap();let (mut personal,recovery)=Client::init(state.path(),"owner").unwrap();
+    for (i,store) in stores.iter().enumerate(){personal.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());}
+    let path="shared-keys/test.sealed";let generation=personal.account().gen();
+    let key=blake3::derive_key("commonty shared recovery archive v1",&personal.ring().gen(generation).unwrap().data);
+    let mut aad=b"commonty shared recovery archive v1\0".to_vec();aad.extend(w.david);aad.extend(path.as_bytes());
+    let mut archive=b"CTYKEYS1".to_vec();archive.extend(generation.to_be_bytes());archive.extend(commonty_storage::crypto::seal(&key,&aad,&device.ring.export_keys()).unwrap());
+    personal.retain_recovery_auxiliary(path,&archive).unwrap();personal.retain_recovery_auxiliary(&format!("{path}.account"),&w.david).unwrap();
+    personal.retain_recovery_auxiliary("shared-keys/test.roots",&roots).unwrap();
+    assert!(personal.commit_recovery().unwrap().current_protected);
+    let copies=tempfile::tempdir().unwrap();let mut paths=Vec::new();
+    for (i,store) in stores.iter().enumerate().skip(1){
+        let root=copies.path().join(format!("disk{i}"));commonty_storage::boxes::DirStore::create(&root).unwrap();
+        for name in store.list("").unwrap(){let target=root.join(&name);std::fs::create_dir_all(target.parent().unwrap()).unwrap();std::fs::write(target,store.get(&name).unwrap()).unwrap();}
+        paths.push(root);
+    }
+    // Retained originals can exist only inside a newer immutable envelope.
+    // Recovery must traverse them even when the enclosing payload is unusable.
+    let retained:Vec<_>=stores[1].list(&format!("{prefix}recovery/commits/")).unwrap().iter().map(|name|stores[1].get(name).unwrap()).collect();
+    let mut wrapper=commonty_storage::shared_recovery::Envelope::parse(&retained[0]).unwrap();
+    wrapper.sequence+=100;wrapper.payload=vec![0];wrapper.retained_envelopes=retained;
+    let wrapped=wrapper.sign(&commonty_storage::keys::FileDeviceKey::from_secret([79;32])).unwrap();
+    let wrapped_name=commonty_storage::shared_recovery::name(&wrapped).unwrap();
+    for root in &paths {
+        for entry in std::fs::read_dir(root.join(format!("{prefix}recovery/commits"))).unwrap(){std::fs::remove_file(entry.unwrap().path()).unwrap();}
+        std::fs::write(root.join(&wrapped_name),&wrapped).unwrap();
+    }
+    drop(device);drop(w);drop(personal);std::fs::remove_dir_all(state.path()).unwrap();
+    let sources=commonty_storage::recovery::Disks::open(&paths).unwrap();
+    let snapshots=sources.snapshots(&commonty_storage::keys::Keys::from_recovery(&recovery).unwrap()).unwrap();
+    let output=tempfile::tempdir().unwrap();let destination=output.path().join("shared");
+    assert_eq!(commonty_accounts_keys::content::export_recovery(&sources,&snapshots,&destination).unwrap(),1);
+    let versions=destination.join(&namespace.record).join("files").join(&namespace.thing);
+    let version=std::fs::read_dir(versions).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(version.join("folder/secret")).unwrap(),b"retained shared plaintext");
+    for root in &paths{std::fs::remove_file(root.join(&wrapped_name)).unwrap();}
+    assert!(commonty_accounts_keys::content::export_recovery(&sources,&snapshots,&output.path().join("missing-known-root")).is_err(),"offline export must not silently omit checkpointed shared history");
+}
+
+#[test]
+fn shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade() {
+    use commonty_accounts_keys::content::{BoxStore,Content,Creation};
+    use commonty_storage::boxes::PieceStore;
+    let w=world();let way=key(2);let mut device=w.honest("owner",w.david,key(2));
+    settle(&mut [&mut device],&w.record);
+    let first=retaining_store(&w,64<<20);
+    let mut boxes=vec![BoxStore{disk:[1;32],home:Some(1),region:Some(1),store:first.clone()}];
+    let mut creation=Creation::new(&hex::encode(w.record),"files").unwrap();
+    creation.bind_anchors(&boxes).unwrap();
+    let namespace=creation.namespace().clone();
+    let prefix=format!("s/{}/{}/{}/",namespace.record,namespace.service,namespace.thing);
+    {
+        let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace.clone(),&boxes).unwrap();
+        content.authorize_creation(&creation).unwrap();content.put("first",b"one home",1).unwrap();content.commit().unwrap();
+        assert!(!first.retention_protected(&prefix).unwrap());
+    }
+    for i in 2..=3{boxes.push(BoxStore{disk:[i as u8;32],home:Some(i),region:Some(1),store:retaining_store(&w,64<<20)});}
+    {
+        let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace.clone(),&boxes).unwrap();
+        content.authorize_creation(&creation).unwrap();assert!(content.maintain_recovery().unwrap(),"topology upgrade needs no new user write");
+        assert!(first.retention_protected(&prefix).unwrap());
+    }
+    // A malicious router sends the original creator to a fresh authority,
+    // copying readable data but hiding every durable policy latch.
+    let fresh=retaining_store(&w,64<<20);
+    for name in first.list(&prefix).unwrap().into_iter().filter(|name|!name.contains("/recovery/")){fresh.put(&name,&first.get(&name).unwrap()).unwrap();}
+    let partition=vec![BoxStore{disk:[9;32],home:Some(9),region:Some(2),store:fresh}];
+    let mut stale=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace,&partition).unwrap();
+    stale.authorize_creation(&creation).unwrap();
+    assert!(stale.put("unsafe",b"must stay pending",3).and_then(|_|stale.commit().map(|_|())).is_err());
+}
+
+#[test]
+fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
+    use commonty_accounts_keys::content::{BoxStore,Content,Creation};
+    use commonty_storage::boxes::PieceStore;
+    let w=world();let way=key(2);let mut device=w.honest("owner",w.david,key(2));settle(&mut [&mut device],&w.record);
+    let first=retaining_store(&w,64<<20);
+    let original=BoxStore{disk:[1;32],home:Some(1),region:Some(1),store:first.clone()};
+    let mut creation=Creation::new(&hex::encode(w.record),"files").unwrap();creation.bind_anchors(std::slice::from_ref(&original)).unwrap();
+    let namespace=creation.namespace();let prefix=format!("s/{}/{}/{}/",namespace.record,namespace.service,namespace.thing);
+    {
+        let boxes=vec![original.clone()];let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace.clone(),&boxes).unwrap();
+        content.authorize_creation(&creation).unwrap();content.put("old",b"retained original",1).unwrap();content.commit().unwrap();
+        content.remove("old").unwrap();content.commit().unwrap();
+    }
+    let hidden=first.list(&format!("{prefix}recovery/commits/")).unwrap().into_iter().find(|name|
+        commonty_storage::shared_recovery::Envelope::parse(&first.get(name).unwrap()).unwrap().sequence==1).unwrap();
+    let mut boxes=vec![BoxStore{store:Arc::new(Flaky{inner:first.clone(),left:std::sync::Mutex::new(usize::MAX),hidden:Some(hidden)}),..original.clone()}];
+    for i in 2..=3{boxes.push(BoxStore{disk:[i as u8;32],home:Some(i),region:Some(1),store:retaining_store(&w,64<<20)});}
+    {
+        let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace.clone(),&boxes).unwrap();content.authorize_creation(&creation).unwrap();
+        assert!(content.maintain_recovery().unwrap(),"signed predecessor traversal recovers omitted history before authority inventory admits the upgrade");
+        assert!(first.retention_protected(&prefix).unwrap());
+        let sample=content.verify_recovery_sample_page(0,None,32<<20).unwrap();
+        assert!(sample.complete && sample.next_cursor.is_some(),"the omitted deleted file remains recoverable");
+    }
+    boxes[0]=original;
+    let mut content=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,namespace,&boxes).unwrap();content.authorize_creation(&creation).unwrap();
+    assert!(content.maintain_recovery().unwrap(),"a staged upgrade resumes after the complete history is visible");
+}
+
+#[test]
+fn shared_maintenance_and_range_reads_have_bounded_io() {
+ use commonty_accounts_keys::content::{BoxStore,Content};
+ use commonty_accounts_worker::content::Namespace;
+ use commonty_storage::boxes::MemStore;
+ let w=world();let way=key(2);let mut device=w.honest("owner",w.david,key(2));
+ settle(&mut [&mut device],&w.record);
+ let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();
+ let boxes:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:s.clone()}).collect();
+ let ns=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([91;32])};
+ let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&boxes).unwrap();
+ let mut data=vec![0u8;1<<20]; let mut x=9u64;for b in &mut data {x^=x<<13;x^=x>>7;x^=x<<17;*b=x as u8;}
+ c.put("file",&data,100).unwrap();c.commit().unwrap();
+ for pass in 0..2 {for s in &stores{s.reads.store(0,Ordering::SeqCst);s.read_bytes.store(0,Ordering::SeqCst);}
+ c.maintain_recovery().unwrap();
+ let reads:u64=stores.iter().map(|s|s.reads.load(Ordering::SeqCst)).sum();
+ let bytes:u64=stores.iter().map(|s|s.read_bytes.load(Ordering::SeqCst)).sum();
+ println!("AUDIT unchanged shared pass={pass} input={} reads={reads} read_bytes={bytes}",data.len());
+ assert!(bytes<4*data.len() as u64,"unchanged maintenance must not repeatedly read each piece: {bytes}");
+ if pass==1{assert_eq!(bytes,0,"prior exact admission must require zero payload reads");}}
+ c.scrub_recovery().unwrap();
+ assert!(stores.iter().map(|s|s.read_bytes.load(Ordering::SeqCst)).sum::<u64>()>=data.len() as u64,"explicit scrub must bypass admission memo");
+ let file=c.range_file("file").unwrap();
+ for s in &stores{s.reads.store(0,Ordering::SeqCst);s.read_bytes.store(0,Ordering::SeqCst);}
+ assert_eq!(file.read_range(1,32).unwrap(),data[1..33]);
+ let first:u64=stores.iter().map(|s|s.read_bytes.load(Ordering::SeqCst)).sum();
+ assert!(first<3*data.len() as u64/2,"healthy reads should fetch k pieces, not parity");
+ assert_eq!(file.read_range(100,32).unwrap(),data[100..132]);
+ assert_eq!(first,stores.iter().map(|s|s.read_bytes.load(Ordering::SeqCst)).sum::<u64>());
+ use commonty_storage::boxes::PieceStore;
+ let piece=stores[0].list("s/").unwrap().into_iter().find(|name|name.contains("/pieces/")).unwrap();
+ assert!(stores[0].tamper(&piece,0));
+ c.set_recovery_work_budget(0);
+ assert!(c.scrub_recovery().unwrap_err().contains("budget"),"explicit scrub must expose corruption and defer unbudgeted reconstruction");
+ c.set_recovery_work_budget(64<<20);
+ assert!(c.scrub_recovery().unwrap(),"next pass resumes and repairs the corrupted piece");
+ stores[0].wipe();
+ assert!(c.maintain_recovery().is_err(),"changed authenticated authority must invalidate admission memo");
+}
+
+#[test]
+fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
+    use commonty_accounts_keys::content::{BoxStore,Content,PlainProgress,ScrubProgress};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::{MemStore,PieceStore};
+    let w=world();let way=key(2);let mut device=w.honest("budget owner",w.david,key(2));
+    settle(&mut [&mut device],&w.record);
+    let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(128<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();
+    let boxes:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:s.clone()}).collect();
+    let ns=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([92;32])};
+    let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&boxes).unwrap();
+    let mut data=vec![0u8;20<<20];let mut x=17u64;for byte in &mut data{x^=x<<13;x^=x>>7;x^=x<<17;*byte=x as u8;}
+    c.put("large-retained-file",&data,100).unwrap();c.commit().unwrap();drop(data);
+    const BUDGET:u64=10<<20;
+    let mut scrub:Option<ScrubProgress>=None;let mut passes=0;
+    loop {
+        let step=c.scrub_recovery_page(scrub.as_ref(),BUDGET).unwrap();passes+=1;
+        assert!(step.checked_bytes<=BUDGET,"physical checking must reserve bytes before IO");
+        if step.complete{break;}
+        assert!(passes<32,"bounded scrub must make forward progress");
+        // Round-trip exactly as the app persists a continuation across restarts.
+        scrub=Some(serde_json::from_slice(&serde_json::to_vec(&step.progress).unwrap()).unwrap());
+    }
+    assert!(passes>1,"fixture must require a real continuation");
+    let mut forged=serde_json::to_value(scrub.as_ref().unwrap()).unwrap();forged["next_name"]=json!(usize::MAX);
+    let forged:ScrubProgress=serde_json::from_value(forged).unwrap();
+    assert!(!c.scrub_recovery_page(Some(&forged),0).unwrap().complete,"forged progress cannot claim a completed scrub");
+    let mut plain:Option<PlainProgress>=None;let mut cursor=0;let mut passes=0;
+    loop {
+        let step=c.verify_recovery_sample_page(cursor,plain.as_ref(),BUDGET).unwrap();passes+=1;
+        assert!(step.checked_bytes<=BUDGET);cursor=step.cursor;
+        if step.complete{assert!(step.next_cursor.is_some());break;}
+        assert!(step.next_cursor.is_none(),"a partial file must not count as recovered");
+        assert!(passes<16,"a large file must eventually finish, not be skipped each round");
+        if passes==1 {
+            let pieces:Vec<_>=stores.iter().flat_map(|store|store.list("s/").unwrap().into_iter().filter(|name|name.contains("/pieces/")).map(|name|(store.clone(),name))).collect();
+            for (store,name) in &pieces {assert!(store.tamper(name,0));}
+            assert!(c.verify_recovery_sample_page(cursor,step.progress.as_ref(),BUDGET).is_err(),"corruption after a partial check cannot become a full-file success");
+            for (store,name) in &pieces {assert!(store.tamper(name,0));}
+        }
+        plain=step.progress.map(|p|serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap());
+    }
+    assert!(passes>1);
+    let mut forged=serde_json::to_value(plain.unwrap()).unwrap();forged["chunk"]=json!(usize::MAX);
+    let forged:PlainProgress=serde_json::from_value(forged).unwrap();
+    assert!(!c.verify_recovery_sample_page(cursor,Some(&forged),0).unwrap().complete);
+}
+
+#[test]
+fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
+    use commonty_accounts_keys::content::{BoxStore,Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::{boxes::{MemStore,PieceStore},shared_recovery::Envelope,keys::FileDeviceKey};
+    struct Overlay {inner:Arc<MemStore>,name:String,bytes:Vec<u8>}
+    impl PieceStore for Overlay {
+        fn put(&self,n:&str,b:&[u8])->std::io::Result<()>{self.inner.put(n,b)}
+        fn get(&self,n:&str)->std::io::Result<Vec<u8>>{if n==self.name{Ok(self.bytes.clone())}else{self.inner.get(n)}}
+        fn get_range(&self,n:&str,at:u64,len:u64)->std::io::Result<Vec<u8>>{if n==self.name{let at=(at as usize).min(self.bytes.len());Ok(self.bytes[at..at.saturating_add(len as usize).min(self.bytes.len())].to_vec())}else{self.inner.get_range(n,at,len)}}
+        fn exists(&self,n:&str)->std::io::Result<bool>{if n==self.name{Ok(true)}else{self.inner.exists(n)}}
+        fn delete(&self,n:&str)->std::io::Result<()>{self.inner.delete(n)}
+        fn list(&self,p:&str)->std::io::Result<Vec<String>>{let mut names:Vec<_>=self.inner.list(p)?.into_iter().filter(|n|!n.contains("/recovery/commits/")).collect();if self.name.starts_with(p){names.push(self.name.clone());}names.sort();Ok(names)}
+        fn free(&self)->std::io::Result<u64>{self.inner.free()}
+        fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
+        fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+        fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+    }
+    let w=world();let way=key(2);let mut device=w.honest("nested owner",w.david,key(2));settle(&mut [&mut device],&w.record);
+    let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();
+    let boxes:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:s.clone()}).collect();
+    let ns=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([93;32])};
+    let prefix=format!("s/{}/{}/{}/",ns.record,ns.service,ns.thing);
+    {let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns.clone(),&boxes).unwrap();c.put("deleted",b"retained nested plaintext",1).unwrap();c.commit().unwrap();c.remove("deleted").unwrap();c.commit().unwrap();}
+    let mut versions:Vec<_>=stores[0].list(&format!("{prefix}recovery/commits/")).unwrap().into_iter().map(|name|{let bytes=stores[0].get(&name).unwrap();let e=Envelope::parse(&bytes).unwrap();(e.sequence,bytes,e)}).collect();versions.sort_by_key(|v|v.0);
+    let old=versions.first().unwrap().1.clone();let mut wrapper=versions.last().unwrap().2.clone();wrapper.sequence+=100;wrapper.retained_envelopes=vec![old];
+    let bytes=wrapper.sign(&FileDeviceKey::from_secret([94;32])).unwrap();let name=commonty_storage::shared_recovery::name(&bytes).unwrap();
+    let overlay:Vec<_>=stores.iter().enumerate().map(|(i,inner)|BoxStore{store:Arc::new(Overlay{inner:inner.clone(),name:name.clone(),bytes:bytes.clone()}),..boxes[i].clone()}).collect();
+    let c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&overlay).unwrap();
+    let step=c.verify_recovery_sample_page(0,None,32<<20).unwrap();
+    assert!(step.complete && step.next_cursor.is_some(),"empty wrapper must not hide its retained deleted file from sampling");
+}
+
+#[test]
+fn shared_remembered_roots_survive_omitted_inventory_and_reject_tampering() {
+    use commonty_accounts_keys::content::{BoxStore,Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w=world();let way=key(2);let mut device=w.honest("remembered owner",w.david,key(2));settle(&mut [&mut device],&w.record);
+    let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();
+    let boxes:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:s.clone()}).collect();
+    let ns=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([95;32])};
+    let checkpoint={let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns.clone(),&boxes).unwrap();c.put("remembered",b"must survive lying List",1).unwrap();c.commit().unwrap();c.export_recovery_roots().unwrap()};
+    let value:serde_json::Value=serde_json::from_slice(&checkpoint).unwrap();let hidden=value["roots"][0].as_str().unwrap().to_string();
+    let omitted:Vec<_>=stores.iter().enumerate().map(|(i,s)|BoxStore{store:Arc::new(Flaky{inner:s.clone(),left:std::sync::Mutex::new(usize::MAX),hidden:Some(hidden.clone())}),..boxes[i].clone()}).collect();
+    let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&omitted).unwrap();
+    let mut tampered=value.clone();tampered["roots"]=serde_json::json!([]);
+    assert!(c.import_recovery_roots(&serde_json::to_vec(&tampered).unwrap()).is_err());
+    c.import_recovery_roots(&checkpoint).unwrap();
+    let step=c.verify_recovery_sample_page(0,None,32<<20).unwrap();assert!(step.complete && step.next_cursor.is_some());
+    for store in &stores{store.wipe();}
+    assert!(c.verify_recovery_sample_page(0,None,32<<20).is_err(),"missing acknowledged roots cannot become an empty successful sample");
+}
+
+#[test]
+fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_conflicts() {
+    use commonty_accounts_keys::content::{BoxStore,Content,StreamingEdit};
+    use commonty_accounts_worker::content::Namespace;
+    let w=world();let way=key(2);let mut device=w.honest("stream owner",w.david,key(2));settle(&mut [&mut device],&w.record);
+    let stores:Vec<_>=(0..3).map(|_|retaining_store(&w,64<<20)).collect();
+    let boxes:Vec<_>=stores.iter().enumerate().map(|(i,store)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:store.clone()}).collect();
+    let ns=Namespace{record:hex::encode(w.record),service:"files".into(),thing:hex::encode([96;32])};
+    let mut progress={let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns.clone(),&boxes).unwrap();let edit=c.file_edit("streamed",&[],7).unwrap();c.begin_streaming_edit(edit,5*1024*1024+17).unwrap()};
+    for index in 0..6 {
+        let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns.clone(),&boxes).unwrap();
+        assert!(!c.entries().iter().any(|entry|entry.name=="streamed"));
+        let data=vec![index as u8;if index==5{17}else{1024*1024}];c.append_streaming_edit(&mut progress,&data).unwrap();
+        if index<5{assert!(c.finish_streaming_edit(&progress).is_err());}
+        let encoded=serde_json::to_vec(&progress).unwrap();assert!(encoded.len()<16384,"checkpoint contains metadata, never file plaintext");progress=serde_json::from_slice::<StreamingEdit>(&encoded).unwrap();
+    }
+    let mut c=Content::open(&device.users,device.t.as_ref(),w.david,&way,&mut device.ring,ns,&boxes).unwrap();
+    c.put("streamed",b"concurrent change",9).unwrap();c.commit().unwrap();
+    let target=c.finish_streaming_edit(&progress).unwrap();assert!(target.starts_with("streamed.conflict-"));c.commit().unwrap();
+    assert_eq!(c.finish_streaming_edit(&progress).unwrap(),target,"lost response retry must be idempotent");
+    let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
+    assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");
 }

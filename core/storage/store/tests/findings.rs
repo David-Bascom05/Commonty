@@ -167,6 +167,10 @@ fn a_lying_box_makes_no_honest_box_delete_anything() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     // now the liar joins and forges every record it can find
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
@@ -227,6 +231,10 @@ fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
     // the liar copies every piece (boxes may read each other's) and writes a

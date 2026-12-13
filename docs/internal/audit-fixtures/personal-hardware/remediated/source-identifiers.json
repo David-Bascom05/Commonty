@@ -1,0 +1,9 @@
+{
+  "core/storage/store/src/client.rs": "e27677fb93faab1a8e8a8c3e0c7fd28250effb2f9b65f38ba2ba9b890838477e",
+  "core/storage/store/src/recovery_client.rs": "620131fa780b1be20011913e151bc49ac2ea220b4ef43a890a2df9d7dac082e9",
+  "core/storage/store/src/catalog.rs": "36afc9063557f479f8f417734343b41cf3f66e2dc5f6eebf12968b86168784a8",
+  "core/storage/store/src/codec.rs": "ff957a9428b759b0ce3f8f20366195db54ed2281bceaf3dd5dbc7165a2d51edd",
+  "core/storage/store/tests/support/hardware_probe.rs": "32f2a2ad71a814aec26b357294479aabe575b70058d3a6644f1b537358631354",
+  "core/storage/store/examples/hardware-audit.rs": "a2af47d0b6959621a4b84e83fa229fca2a6ae1b7e7bfc2c9fe11cf18fc1e07c0",
+  "measured_binary_sha256": "c5a08d4f623c3f732b30d9258ad48a8abb59bb6e288583dcfc5da58d18f5f12d"
+}

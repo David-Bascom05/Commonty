@@ -1,0 +1,300 @@
+use commonty_storage::{boxes::{DirStore,MemStore,PieceStore},Client,keys::Keys,recovery::{self,Envelope}};
+use std::{sync::{Arc,atomic::Ordering},path::PathBuf};
+use tempfile::TempDir;
+
+fn attach(c:&mut Client,n:usize)->Vec<Arc<MemStore>> {
+    (0..n).map(|i|{
+        let store=Arc::new(MemStore::retaining(256<<20));
+        c.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());
+        store
+    }).collect()
+}
+
+#[test]
+fn one_home_grows_to_protection_and_authority_latch_survives_local_marker_loss() {
+    let dir=TempDir::new().unwrap();
+    let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    let first=attach(&mut c,1).pop().unwrap();
+    c.put("kept",b"first version").unwrap();
+    let report=c.flush().unwrap();
+    assert!(!c.protection_status().established,"{report:?}");
+    assert!(!first.list(recovery::PREFIX).unwrap().is_empty());
+    let mut stores=vec![first];
+    for i in 1..3 {
+        let store=Arc::new(MemStore::retaining(256<<20));
+        c.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),store.clone());stores.push(store);
+    }
+    let report=c.flush().unwrap();
+    assert!(c.protection_status().current_protected,"{report:?}");
+    for store in &stores {assert!(store.retention_protected("").unwrap());}
+    std::fs::remove_file(dir.path().join("recovery-protected")).unwrap();
+    std::fs::remove_file(dir.path().join("recovery-bootstrap-witnesses")).unwrap();
+    assert!(c.protection_status().established);
+    stores[0].offline.store(true,Ordering::SeqCst);
+    c.put("two-homes",b"additional charged copies preserve the guarantee").unwrap();
+    c.flush().unwrap();
+    assert!(c.protection_status().current_protected);
+    stores[1].offline.store(true,Ordering::SeqCst);
+    c.put("new",b"pending under degraded capacity").unwrap();
+    let _=c.flush();
+    assert!(c.protection_status().established);
+    assert!(!c.protection_status().current_protected);
+    assert_eq!(c.get("kept").unwrap(),b"first version");
+}
+
+#[test]
+fn protected_delete_and_purge_preserve_recovery_metadata_and_piece_pins() {
+    let dir=TempDir::new().unwrap();
+    let (mut c,key)=Client::init(dir.path(),"owner").unwrap();
+    let stores=attach(&mut c,3);
+    c.put("kept",b"undo this deletion").unwrap();
+    c.flush().unwrap();
+    assert!(c.protection_status().current_protected);
+    let keys=Keys::from_recovery(&key).unwrap();
+    let name=stores[0].list(recovery::PREFIX).unwrap().pop().unwrap();
+    let bytes=stores[0].get(&name).unwrap();
+    let snapshot=Envelope::open_recovery(&bytes,&keys).unwrap();
+    c.delete("kept").unwrap();c.purge("kept","kept").unwrap();c.flush().unwrap();
+    let _=c.gc();
+    let version=snapshot.catalog.index.versions.iter().find(|v|!v.deleted).unwrap();
+    let mut restored=Vec::new();
+    snapshot.restore(version,&|name|stores.iter().filter_map(|s|s.get(name).ok()).collect(),&mut restored).unwrap();
+    assert_eq!(restored,b"undo this deletion");
+    assert!(stores[0].delete(&name).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources() {
+    let dir=TempDir::new().unwrap();let disks=TempDir::new().unwrap();let out=TempDir::new().unwrap();
+    let (mut c,key)=Client::init(dir.path(),"owner").unwrap();
+    let mut paths=Vec::new();
+    for i in 0..3 {
+        let path=disks.path().join(format!("disk{i}"));
+        let authority=Arc::new(DirStore::create_local(&path).unwrap());
+        let socket=disks.path().join(format!("authority{i}.sock"));
+        let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move||commonty_storage::retention_rpc::serve_listener(listener,
+            vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority,0)))]).unwrap());
+        let store=Arc::new(DirStore::remote(&path,&socket,0));
+        c.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),store);paths.push(path);
+    }
+    c.put("folder/file",b"original bytes").unwrap();let report=c.flush().unwrap();
+    assert!(c.protection_status().current_protected,"{report:?}");
+    c.put("folder/file",b"replacement bytes").unwrap();c.flush().unwrap();
+    c.delete("folder/file").unwrap();c.purge("folder/file","folder/file").unwrap();c.flush().unwrap();
+    drop(c);std::fs::remove_dir_all(dir.path()).unwrap();
+    let surviving:Vec<PathBuf>=paths.into_iter().skip(1).collect();
+    let before:Vec<_>=surviving.iter().map(|p|DirStore::reading(p).unwrap().retained_versions().unwrap()).collect();
+    let destination=out.path().join("restored");
+    let count=recovery::export(&surviving,&Keys::from_recovery(&key).unwrap(),&destination).unwrap();
+    assert_eq!(count,2);
+    let mut contents=std::fs::read_dir(&destination).unwrap().map(|d|std::fs::read(d.unwrap().path().join("folder/file")).unwrap()).collect::<Vec<_>>();
+    contents.sort();assert_eq!(contents,vec![b"original bytes".to_vec(),b"replacement bytes".to_vec()]);
+    let after:Vec<_>=surviving.iter().map(|p|DirStore::reading(p).unwrap().retained_versions().unwrap()).collect();
+    assert_eq!(before,after);
+}
+
+#[test]
+fn zero_sample_never_reports_success_or_refreshes_success_time() {
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    attach(&mut c,3);c.clock=Some(100);
+    let empty=c.verify_recovery_sample(16).unwrap();assert!(empty.skipped);assert!(!empty.success);assert_eq!(empty.last_success,0);
+    c.put("file",b"sample me").unwrap();c.flush().unwrap();
+    let checked=c.verify_recovery_sample(1).unwrap();assert!(checked.success);assert_eq!(checked.last_success,100);
+    c.clock=Some(200);
+    let skipped=c.verify_recovery_sample(0).unwrap();assert!(skipped.skipped);assert!(!skipped.success);assert_eq!(skipped.last_success,100);
+}
+
+#[test]
+fn signed_certificates_reject_omitted_groups_replay_and_forged_receipts() {
+    use commonty_storage::recovery_certificate::Certificate;
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores=attach(&mut c,3);c.put("file",b"authenticated dependency").unwrap();c.flush().unwrap();
+    assert!(c.protection_status().current_protected);
+    let cert:Certificate=stores[0].list("recovery/certificates/").unwrap().iter()
+        .map(|name|serde_json::from_slice::<Certificate>(&stores[0].get(name).unwrap()).unwrap()).find(|cert|!cert.upgrade).unwrap();
+    let commit=stores[0].get(&format!("{}{}",recovery::PREFIX,hex::encode(cert.commit))).unwrap();
+    cert.verify_for_envelope(&commit).unwrap();
+    let mut forged=cert.clone();forged.receipts[0].dependencies.clear();assert!(forged.verify().is_err());
+    let mut replay=cert.clone();replay.commit=[42;32];assert!(replay.verify().is_err());
+    let signer=c.device_key();
+    let omitted=Certificate::issue(cert.owner,cert.commit,cert.assignment.clone(),vec![],vec![],cert.receipts.clone(),signer.as_ref()).unwrap();
+    assert!(omitted.verify_for_envelope(&commit).is_err(),"even a valid owner signature cannot omit the immutable envelope requirements");
+    let mut duplicated=cert.receipts.clone();duplicated.push(duplicated[0].clone());
+    assert!(Certificate::issue(cert.owner,cert.commit,cert.assignment.clone(),cert.requirements.clone(),cert.groups.clone(),duplicated,signer.as_ref()).is_err());
+    let mut stale=cert.receipts.clone();stale[0].assignment_epoch+=1;
+    assert!(Certificate::issue(cert.owner,cert.commit,cert.assignment,cert.requirements,cert.groups,stale,signer.as_ref()).is_err());
+}
+
+#[test]
+fn synthetic_round_trip_excludes_each_home_and_failure_preserves_prior_success() {
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores=attach(&mut c,3);c.clock=Some(100);
+    c.put("user",b"private bytes").unwrap();c.flush().unwrap();
+    let sample=c.verify_recovery_synthetic().unwrap();assert!(sample.success);assert_eq!(sample.last_success,100);
+    let cipher=c.verify_recovery_ciphertext().unwrap();assert!(cipher.success);
+    stores[0].offline.store(true,Ordering::SeqCst);c.clock=Some(200);
+    assert!(c.verify_recovery_synthetic().is_err());
+    let failed:commonty_storage::client::VerificationStatus=serde_json::from_slice(&std::fs::read(dir.path().join("recovery-synthetic-verification")).unwrap()).unwrap();
+    assert!(!failed.success);assert_eq!(failed.last_success,100);assert_eq!(failed.checked_at,200);
+}
+
+#[test]
+fn erased_client_import_cannot_bootstrap_on_a_new_unlatched_holder() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    attach(&mut c,3);c.put("protected",b"old independent homes").unwrap();c.flush().unwrap();
+    assert!(c.protection_status().established);drop(c);std::fs::remove_dir_all(original.path()).unwrap();
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    let new=attach(&mut recovered,1).pop().unwrap();assert!(!new.retention_protected("").unwrap());
+    assert!(recovered.protection_status().established);
+    assert!(!recovered.protection_status().current_protected);
+    recovered.put("new",b"must await original policy and sufficient topology").unwrap();
+    let _=recovered.flush();
+    assert!(recovered.protection_status().established);assert!(recovered.protection_status().pending);
+}
+
+#[test]
+fn supplied_owner_keys_cannot_masquerade_as_new_bootstrap() {
+    let original=tempfile::tempdir().unwrap();let (_,key)=Client::init(original.path(),"owner").unwrap();
+    let imported=tempfile::tempdir().unwrap();
+    let c=Client::init_keys_with(imported.path(),"import",&Keys::from_recovery(&key).unwrap(),
+        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32]))).unwrap();
+    assert!(c.protection_status().established);assert!(c.protection_status().pending);
+}
+
+#[test]
+fn stale_original_creator_cannot_bootstrap_again_through_new_holders() {
+    fn copy(source:&std::path::Path,dest:&std::path::Path) {
+        std::fs::create_dir_all(dest).unwrap();
+        for entry in std::fs::read_dir(source).unwrap() {
+            let entry=entry.unwrap();let target=dest.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir(){copy(&entry.path(),&target);}
+            else{std::fs::copy(entry.path(),target).unwrap();}
+        }
+    }
+    let original=TempDir::new().unwrap();let stale_dir=TempDir::new().unwrap();
+    let (mut active,_)=Client::init(original.path(),"creator").unwrap();
+    let anchor=attach(&mut active,1).pop().unwrap();
+    active.put("existing",b"complete surviving bytes").unwrap();
+    active.flush().unwrap();active.save().unwrap();
+    assert!(!active.protection_established());
+    copy(original.path(),stale_dir.path());
+    let fresh=Arc::new(MemStore::retaining(256<<20));
+    // Give the new holder all data: failure must be the missing policy
+    // witness, not unavailable file contents or an incomplete new upload.
+    for name in anchor.list("pieces/").unwrap(){fresh.put(&name,&anchor.get(&name).unwrap()).unwrap();}
+    for i in 1..3 {
+        active.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),Arc::new(MemStore::retaining(256<<20)));
+    }
+    let report=active.flush().unwrap();assert!(active.protection_status().current_protected,"{report:?}");
+    anchor.offline.store(true,Ordering::SeqCst);
+    let mut stale=Client::open(stale_dir.path()).unwrap();
+    stale.attach(200,"region","new-home","new-holder",fresh.clone());
+    for bundle in stale.cat.bundles.values_mut() {
+        if let Some(stripe)=&mut bundle.stripe {for holder in &mut stripe.holders{holder.place=200;}}
+    }
+    assert!(!stale.protection_established(),"the stale creator cannot discover hidden remote latches");
+    let error=stale.commit_recovery().unwrap_err().to_string();
+    assert!(error.contains("pinned bootstrap authority"),"{error}");
+    assert!(stale.protection_status().pending);
+    assert!(!fresh.retention_protected("").unwrap());
+}
+
+#[test]
+fn new_shared_key_archive_invalidates_acknowledgement_until_committed() {
+    let dir=TempDir::new().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores=attach(&mut c,3);c.put("file",b"protected").unwrap();c.flush().unwrap();
+    assert!(c.protection_status().current_protected);
+    c.retain_recovery_auxiliary("shared-keys/device.sealed",b"new opaque key archive").unwrap();
+    assert!(!c.protection_status().current_protected);
+    stores[0].offline.store(true,Ordering::SeqCst);
+    stores[1].offline.store(true,Ordering::SeqCst);
+    assert!(c.commit_recovery().is_err());assert!(!c.protection_status().current_protected);
+    stores[0].offline.store(false,Ordering::SeqCst);
+    stores[1].offline.store(false,Ordering::SeqCst);
+    c.commit_recovery().unwrap();assert!(c.protection_status().current_protected);
+}
+
+
+struct InterruptedAuthority {
+    inner:Arc<MemStore>,
+    hidden:std::sync::Mutex<Option<String>>,
+    reject_final:std::sync::atomic::AtomicBool,
+}
+impl PieceStore for InterruptedAuthority {
+    fn put(&self,n:&str,b:&[u8])->std::io::Result<()>{self.inner.put(n,b)}
+    fn get(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.get(n)}
+    fn get_range(&self,n:&str,o:u64,l:u64)->std::io::Result<Vec<u8>>{self.inner.get_range(n,o,l)}
+    fn exists(&self,n:&str)->std::io::Result<bool>{self.inner.exists(n)}
+    fn delete(&self,n:&str)->std::io::Result<()>{self.inner.delete(n)}
+    fn list(&self,p:&str)->std::io::Result<Vec<String>>{self.inner.list(p).map(|v|v.into_iter().filter(|n|self.hidden.lock().unwrap().as_ref()!=Some(n)).collect())}
+    fn free(&self)->std::io::Result<u64>{self.inner.free()}
+    fn space(&self)->std::io::Result<(u64,u64)>{self.inner.space()}
+    fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+    fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
+    fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+    fn latch_protection(&self,n:&str)->std::io::Result<()>{self.inner.latch_protection(n)}
+    fn protection_receipt(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.protection_receipt(n)}
+    fn commit_recovery(&self,n:&str,b:&[u8],d:&[(String,[u8;32])])->std::io::Result<()>{self.inner.commit_recovery(n,b,d)}
+    fn recovery_receipt(&self,n:&str,e:u64)->std::io::Result<Vec<u8>>{self.inner.recovery_receipt(n,e)}
+    fn reserve_capacity(&self,n:&str,b:u64)->std::io::Result<u64>{self.inner.reserve_capacity(n,b)}
+    fn capacity_grant(&self,n:&str)->std::io::Result<u64>{self.inner.capacity_grant(n)}
+    fn charged_usage(&self,n:&str)->std::io::Result<u64>{self.inner.charged_usage(n)}
+    fn admit_recovery_certificate(&self,n:&str,b:&[u8])->std::io::Result<()>{
+        let cert:commonty_storage::recovery_certificate::Certificate=serde_json::from_slice(b).unwrap();
+        if cert.protected && !cert.upgrade && self.reject_final.load(Ordering::SeqCst){return Err(std::io::Error::other("interrupted final publication"));}
+        self.inner.admit_recovery_certificate(n,b)
+    }
+}
+
+#[test]
+fn hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible() {
+    let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
+    let authority=Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(false)});
+    client.attach(100,"region","home0","box0",authority.clone());
+    client.put("old",b"retained before growth").unwrap();client.flush().unwrap();
+    let old=authority.list(recovery::PREFIX).unwrap().pop().unwrap();
+    client.delete("old").unwrap();client.purge("old","old").unwrap();client.flush().unwrap();
+    // A recovered device has no independent local copy of this old envelope;
+    // a dishonest listing must still not defeat the custodian's inventory.
+    std::fs::remove_file(dir.path().join("recovery-journal").join(old.rsplit('/').next().unwrap())).unwrap();
+    *authority.hidden.lock().unwrap()=Some(old.clone());
+    for i in 1..3{client.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),Arc::new(MemStore::retaining(256<<20)));}
+    assert!(client.commit_recovery().is_err());
+    assert!(!authority.retention_protected("").unwrap());
+    assert!(!client.protection_status().current_protected);
+    *authority.hidden.lock().unwrap()=None;
+    client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
+}
+
+#[test]
+fn interrupted_final_publication_resumes_after_anchor_latch_without_downgrading() {
+    let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores:Vec<_>=(0..3).map(|_|Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(true)})).collect();
+    client.attach(100,"region","home0","box0",stores[0].clone());
+    client.put("old",b"survives an interrupted transition").unwrap();client.flush().unwrap();
+    for i in 1..3{client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),stores[i].clone());}
+    assert!(client.commit_recovery().is_err());
+    assert!(stores[0].retention_protected("").unwrap());
+    assert!(client.protection_status().established);assert!(!client.protection_status().current_protected);
+    for store in &stores{store.reject_final.store(false,Ordering::SeqCst);}
+    client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
+    assert_eq!(client.get("old").unwrap(),b"survives an interrupted transition");
+}
+
+#[test]
+fn failed_retained_history_revalidation_invalidates_ack_even_when_live_state_is_unchanged() {
+    let dir=TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"owner").unwrap();
+    let stores=attach(&mut client,3);
+    client.put("old",b"only retained history remains").unwrap();client.flush().unwrap();
+    client.delete("old").unwrap();client.purge("old","old").unwrap();client.flush().unwrap();
+    assert!(client.protection_status().current_protected);
+    stores[0].offline.store(true,Ordering::SeqCst);stores[1].offline.store(true,Ordering::SeqCst);
+    assert!(client.commit_recovery().is_err());assert!(client.protection_status().established);
+    assert!(!client.protection_status().current_protected);
+    drop(client);let mut client=Client::open(dir.path()).unwrap();
+    assert!(client.protection_status().established);assert!(!client.protection_status().current_protected);
+    for (i,store) in stores.into_iter().enumerate(){store.offline.store(false,Ordering::SeqCst);client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store);}
+    client.commit_recovery().unwrap();assert!(client.protection_status().current_protected);
+}

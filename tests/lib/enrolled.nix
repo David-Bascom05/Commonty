@@ -39,6 +39,7 @@ import ./installed.nix {
   boxModules = [
     {
       commonty.update = {
+        validationPolicy = ../updates/validation-policy.json;
         window = null;
         # long enough for a good release's network to come up, with room
         deadline = 30;

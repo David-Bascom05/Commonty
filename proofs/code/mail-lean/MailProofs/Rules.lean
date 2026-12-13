@@ -7,8 +7,8 @@ set_option linter.deprecated false
 The small rules of `core/mail/core`, on the Lean Aeneas made of the Rust (no panic, no
 overflow, and the result):
 
-* `hold.may_drop_spec`: the hold drops a message once a device took it in, or once two boxes
-  (one, when only one is named) have it.
+* `hold.may_drop_spec`: only a device's completed storage handoff permits queue cleanup;
+  box counts cannot establish a recovery commitment.
 * `stream.take_spec`: a piece opens only before the last, at the next index, and at most
   `MOST_PIECES` of them.
 * `stream.nonce_spec`, `stream.nonce_inj`: the nonce is the index's eight bytes, big-endian,
@@ -34,12 +34,13 @@ theorem hold.acks_needed_spec (f : U64) :
   split <;> simp_all
 
 theorem hold.may_drop_spec (a f : U64) (d : Bool) :
-    hold.may_drop a f d ⦃ r => r = (d || decide ((if 2 ≤ f.val then 2 else 1) ≤ a.val)) ⦄ := by
-  unfold hold.may_drop
-  split
-  · simp_all
-  · step as ⟨ n, hn ⟩
-    simp_all
+    hold.may_drop a f d ⦃ r => r = d ⦄ := by
+  simp [hold.may_drop]
+
+/-- Any number of box acknowledgements is insufficient without device admission. -/
+theorem hold.box_counts_never_release (a f : U64) :
+    hold.may_drop a f false ⦃ r => r = false ⦄ := by
+  simp [hold.may_drop]
 
 -- ---- pieces in order
 

@@ -708,6 +708,7 @@ in
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   storage-boxes = vm "storage" "storage" { timeout = 1200; };
+  storage-retention = vm "storage" "retention" { timeout = 900; };
   # one box with four data disks beside one with one; a disk pulled out
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare

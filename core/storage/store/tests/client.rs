@@ -267,6 +267,10 @@ fn the_recovery_key_alone_recovers_everything() {
 #[test]
 fn offline_devices_keep_both_edits_and_agree() {
     let mut w = world(3);
+    // Imported devices conservatively enforce protection; this fixture models
+    // three independent retention authorities rather than unprotected blobs.
+    w.boxes=(0..3).map(|_|Arc::new(MemStore::retaining(1<<40))).collect();
+    attach(&mut w.c,&w.boxes);
     w.c.put("notes.txt", b"v1").unwrap();
     w.c.sync().unwrap();
     let (_d, mut phone) = other_device(&w, "phone");
@@ -477,6 +481,8 @@ fn one_box_says_so_loudly() {
         "{:?}",
         s.warnings
     );
+    assert!(s.warnings.iter().any(|w| w.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert!(s.warnings.iter().any(|w| w.starts_with("BEST EFFORT:")));
     assert!(
         s.warnings
             .iter()
@@ -504,6 +510,60 @@ fn one_box_says_so_loudly() {
         .warnings
         .iter()
         .any(|w| w.starts_with("NO BOXES")));
+}
+
+#[test]
+fn home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    let warnings = w.c.status().warnings;
+    assert!(!warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")), "{warnings:?}");
+    assert!(warnings.iter().any(|s| s.starts_with("BEST EFFORT:")), "{warnings:?}");
+
+    // A catalog claiming three holders of one piece is not three pieces.
+    for b in w.c.cat.bundles.values_mut() {
+        if let Some(st) = &mut b.stripe {
+            for h in &mut st.holders {
+                h.piece = 0;
+            }
+        }
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_includes_stored_bundles_with_missing_stripes() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    assert!(w.c.status().worst.unwrap().home_failures > 0);
+    let mut unknown = w.c.cat.bundles.values().next().unwrap().clone();
+    unknown.id[0] ^= 1;
+    unknown.stripe = None;
+    w.c.cat.bundles.insert(unknown.id, unknown);
+    let status = w.c.status();
+    assert!(status.warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(status.worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_does_not_treat_three_boxes_or_unknown_homes_as_protection() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    for b in &mut w.c.cat.boxes {
+        b.region = "same-region".into();
+        b.home = "same-home".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    for (i, b) in w.c.cat.boxes.iter_mut().enumerate() {
+        b.region = format!("region{i}");
+        b.home = "unknown".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
 }
 
 #[test]
@@ -565,7 +625,8 @@ fn large_files_keep_a_data_piece_at_home() {
         assert!(d.contains(&103), "no data piece at home: {d:?}");
     }
     let s = w.c.status();
-    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert!(s.warnings.iter().any(|w|w.starts_with("BEST EFFORT:")));
+    assert!(s.warnings.iter().all(|w|w.starts_with("BEST EFFORT:") || w.starts_with("RECOVERY VERIFICATION OVERDUE:")),"{:?}",s.warnings);
 
     let mut small = world(6);
     small.c.set_own_home(Some("box3")).unwrap();

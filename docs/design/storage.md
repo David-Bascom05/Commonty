@@ -3,6 +3,12 @@
 Status: built and tested on boxes in VMs, and running on one real box with
 the storage Worker. What is and is not yet is listed at the end.
 
+The protection changes agreed 2026-12-12 are implemented in the working tree
+and are not deployed. The [hardware audit](../internal/storage-hardware-audit.md)
+found release blockers, including physical reclamation and resource amplification.
+Validation evidence and explicit assumptions are tracked in
+[storage implementation status](../internal/storage-implementation.md).
+
 This page covers keeping everything an owner puts in their cloud, spread over
 boxes in different places, readable by the owner alone. It sits on top of the
 OS (os.md): each box gives it room on its ZFS data pool.
@@ -13,10 +19,108 @@ OS (os.md): each box gives it room on its ZFS data pool.
   data, backups. Services decide how they use it.
 - Only the owner can read their data. Boxes, admin boxes included, store pieces
   they cannot read.
-- Losing boxes, disks or a whole home loses nothing, up to the ratio chosen.
+- All protected files survive losing any one home, with the metadata and
+  encrypted key material needed to recover them (Home-loss protection, below).
 - It is fast enough that nobody notices it: measured, not hoped for.
 - It works from one box, and says plainly that one box is not safe.
 - No rented servers and no paid services.
+
+## Home-loss protection
+
+Requirement agreed 2026-12-12. The guarantee is conditional on the explicit
+failure and trust assumptions in the retention protocol and implementation status.
+
+- All files and retained history must survive the complete loss of any one
+  home, including every box and device there, provided the owner retains
+  recovery credentials elsewhere. Catalogs and encrypted key material must
+  survive with the pieces. This also applies to retained deletion-recovery
+  data.
+- Prefer spreading homes across geographic regions when possible. Surviving
+  the loss of an entire region is not a requirement.
+- A small fleet may start and operate at best effort, including one member
+  in one home. Saves, reads and testing remain available, with a persistent
+  warning that home-loss protection is unmet. Membership count is not the
+  threshold: capacity and its distribution across homes are.
+- When sufficient distributed capacity becomes available, automatically
+  protect existing data and verify that the pieces and recovery metadata
+  satisfy the rule. The guarantee begins after that work completes, not
+  merely when a new home joins.
+- Once established, the protection policy never falls back to best effort.
+  New uploads, cleanup and planned placement changes must preserve it.
+  A write that cannot fit safely must remain pending or be refused, with an
+  explicit protected-capacity shortage; an account allowance never permits
+  unsafe placement. A local pending save is not a protected upload.
+- Losing a home consumes redundancy but leaves the protected data
+  recoverable. Repair restores protection against another home loss; until
+  then, report degraded protection explicitly. This is a physical failure,
+  not permission to weaken the policy. Unlimited failures or withdrawals
+  cannot be covered by a finite fleet.
+
+Capacity accounting includes redundancy already (accounts.md, Storage
+limits). With 2+1 and one piece per home, in an idealized model of freely
+divisible capacity and unrestricted placement, all contributed capacity can
+be used for protected stripes exactly when no home contributes more than
+one third of total usable capacity. Contributions are aggregated by home,
+not by member. This is a mathematical feasibility condition, not a proof
+of the current placement implementation or a threshold based on fleet size.
+
+Adding capacity in an already dominant home need not add equally much
+protected capacity. Existing protection must remain enforced even if new
+contributions make it impossible for every member to fill their allowance.
+Contribution allowances, admission and reservations need a follow-up
+design: account for finite piece sizes, metadata, retained recovery data,
+working and repair space, and any rebalancing needed to find safe placement.
+Do not assume a member's allowance is fully usable merely because their
+contributed disks have that many free bytes.
+
+## Emergency recovery
+
+Requirement agreed 2026-12-12. `commonty-recover` implements offline personal
+and shared recovery; validation evidence is tracked in the implementation status.
+
+- Provide a recovery tool that takes the owner's recovery credentials and
+  access to enough surviving boxes or copies of their storage disks. It
+  restores files, retained history and data within the minimum deletion
+  recovery period without Cloudflare, account services or a working
+  Commonty app.
+- All metadata and encrypted key material needed for that recovery must
+  accompany the stored data. No additional secret may exist only on a lost
+  signed-in device; losing every signed-in device must not prevent recovery.
+- A manual emergency process is acceptable. The tool reads and exports
+  files without changing the surviving storage. Normal app operation
+  during every coordination-service outage is not required.
+
+## Recovery verification
+
+Requirement agreed 2026-12-12. Recurring verification uses three
+complementary checks:
+
+- Boxes reconstruct encrypted pieces and verify their integrity without
+  decrypting user data. This checks the stored ciphertext and redundancy,
+  not whether the owner can recover plaintext and its metadata.
+- Synthetic tests store generated files with known expected contents and
+  exercise deletion, retention, failures and emergency recovery without
+  using private user data.
+- While an authorized device is unlocked, it periodically reconstructs,
+  decrypts and verifies a rotating sample of the owner's actual current
+  files, retained history and deleted data still under protection. Exercise
+  the emergency recovery path without coordination services as part of
+  these checks. Temporary restored data is discarded after verification;
+  plaintext and keys are not sent to boxes or operators. Reports disclose
+  only verification status, not file contents or names.
+
+Show when recovery was last verified and persistently warn when checks
+fail or become overdue. If no unlocked authorized device is available,
+encrypted checks continue and plaintext recovery verification waits; do
+not report the encrypted checks as a successful full recovery test.
+Sampling gives ongoing evidence, not certification of every file.
+Implementation defaults: daily authenticated ciphertext checks; weekly rotating
+plaintext recovery samples of up to sixteen versions and weekly generated
+round-trip probes. Warn after twice the interval. Existing box-side encrypted
+checks continue independently; unlocked-device schedules run on synchronization.
+These diagnostic clocks never authorize retention expiry. See
+[retention protocol](storage-retention-protocol.md) for persisted results and
+independent expiry evidence.
 
 ## How it is built
 
@@ -452,15 +556,201 @@ No re-encryption at all:
 
 ## History
 
+Deletion-recovery requirement agreed 2026-12-12. The implementation and
+validation evidence are tracked in [storage implementation](../internal/storage-implementation.md):
+
+- Deleted data remains recoverable for at least 90 days after deletion,
+  including the metadata and encrypted key material required to restore it.
+  The period starts at deletion, not at the file's creation or last edit.
+- There is no override of this minimum, including for the account owner.
+  Permanent purge, history thinning and cleanup must not bypass it. A
+  compromised authorized device must not be able to erase both live data
+  and the retained recovery data. Protection against faulty releases and
+  malicious boxes must be addressed by the recovery design, within the
+  available failure tolerance.
+- The deletion interface remains to be designed. Retaining data through
+  the same unrestricted deletion authority is not sufficient.
+
+### Immutable commits and retained references
+
+Design agreed 2026-12-12. The concrete protocol, trust boundaries and
+retirement evidence are specified in [the retention protocol](storage-retention-protocol.md).
+
+- Store encrypted bundles once under the applicable erasure code. Live
+  files and recovery history reference the same stored data; a second full
+  erasure-coded recovery copy is not required by this mechanism.
+- Every protected save creates an immutable commit preserving the file's
+  encrypted metadata, key references and references to its data. All these
+  dependencies must be durably stored with the required home-loss
+  protection before the save is reported as protected. Updating a catalog
+  must not overwrite its only recoverable previous version.
+- Treat data, metadata and encrypted key material as one complete recovery
+  commitment (agreed 2026-12-12). Publishing pieces alone or a catalog alone
+  is not completion. A partially completed save remains pending protection;
+  interruption preserves the previous protected version, if one exists.
+  Preserve the dependency set through retention: recovery references must
+  keep the necessary metadata and encrypted keys alive with the data for
+  the entire minimum recovery period. The commit and recovery protocol must
+  establish these conditions without requiring a second full file copy.
+- A live reference keeps its data indefinitely. Deleting or replacing a
+  file, or removing a version through history thinning, retains a historical
+  reference and its recovery dependencies for at least 90 more days. This
+  is not expiry 90 days after the original write. Longer retention policies
+  continue to apply.
+- The transition from a live reference to a retained historical reference
+  must be durable and leave no gap in protection. A missing or failed
+  deletion transition retains the existing reference and data; it may
+  waste space but must not lose the recovery copy. There is no separate
+  copy-on-delete job whose failure could leave a deleted file unprotected.
+- Ordinary clients cannot physically delete or overwrite retained objects.
+  Retirement starts a durable waiting period that cannot be shortened or
+  backdated by the requesting client. The retention protocol specifies the
+  authenticated time bounds and independent authority transitions.
+- After the retention period, a historical reference may be removed. Data
+  is eligible for reclamation only when no live or retained commit needs
+  it, and no upload or other protected operation pins it. Shared chunks
+  remain while any such reference needs them. Cleanup must establish these
+  conditions before freeing space for reuse; uncertain state retains data.
+- Cleanup authority must be restricted separately from ordinary writes and
+  logical deletion. Repair, repacking, ratio changes and account erasure
+  must preserve retained references and their recoverability too.
+- Space is approximately the erasure-code overhead applied to unique
+  retained content, plus metadata, padding and packing overhead. At 2+1
+  the coding factor is 1.5, not a mandatory 3 for duplicate live and recovery
+  stores. Changed and deleted unique data still consumes capacity during
+  retention and must be included in accounting and reservations.
+- This mechanism does not protect against privileged software destroying
+  every holder's disks. Release isolation, rollout limits and protection
+  against correlated destruction require the separate OS and release
+  boundaries below. The trusted kernel and root custodian remain explicit
+  assumptions; references and retention alone do not establish isolation.
+
+### OS enforcement of retention
+
+Design agreed 2026-12-12. NixOS service isolation and the independent root
+custodian implement these boundaries; validation is tracked separately from
+mechanism implementation.
+
+- NixOS declares separate service identities, filesystem permissions and
+  systemd sandboxing so ordinary application and storage-service code
+  cannot directly overwrite or unlink committed protected objects, destroy
+  recovery snapshots, or release their holds. Writable staging is separate
+  from committed storage.
+- A small, separately permissioned retention component controls admission
+  to committed storage and physical reclamation. It enforces retained
+  references, the minimum recovery period and safe cleanup. Nix itself
+  does not evaluate the 90-day rule: the OS enforces the permissions that
+  prevent ordinary code from bypassing that component.
+- Filesystem snapshots provide an additional recovery layer with separately
+  controlled deletion. ZFS holds alone are not time-locked retention: an
+  identity allowed to release them can remove that protection. Snapshot
+  capture and expiration must preserve the same recovery guarantees, not
+  merely keep snapshots for 90 days from their creation.
+- An ordinary storage update must not be able to weaken these permissions
+  or replace the retention component unchecked. Changes to the enforcement
+  component and OS policy require separate review and validation, alongside
+  the existing staged release process. Test that a deliberately destructive
+  storage process cannot overwrite protected objects or remove recovery
+  snapshots through filesystem access or the exposed service operations.
+- This adds protection against buggy or compromised ordinary services
+  without requiring a second full copy of unchanged content. It does not
+  guarantee survival of a privileged OS change that removes the boundary,
+  a defect in the enforcement layer itself, or destruction of every
+  holder's underlying disks.
+
+### Verifiable retention time
+
+Design agreed 2026-12-12. The [retention protocol](storage-retention-protocol.md)
+specifies pinned operators, exact wire protocols, fault assumptions and
+conservative time bounds. Expiry is independent of ordinary system time.
+
+- Use signed time evidence from multiple independently operated external
+  authorities, with pinned and authenticated identities. Roughtime supplies
+  signed bounds within the complete retirement and expiry protocol.
+  Specify the quorum, maximum faulty authorities and acceptable time-error
+  bounds explicitly; signatures authenticate statements, not their truth.
+  Counting arbitrary fleet boxes as time authorities is not sufficient.
+- Neither client timestamps nor a box's OS, BIOS/RTC or bare TPM clock
+  reading authorizes expiry. TPM-signed clock values alone are insufficient:
+  authorized software can advance Clock, and power loss, resets and drift
+  require handling.
+- Bind retirement evidence to the exact immutable retirement record and
+  its accepted transition. The protocol must prevent precomputed evidence,
+  delayed submission, replay or backdating from starting retention before
+  the transition actually commits. A time signature over a proposed record
+  alone does not establish when that transition happened.
+- Cleanup requires independently verifiable evidence that at least 90 days
+  have elapsed after committed retirement, accounting conservatively for
+  the time bounds at both ends. Time authorization is necessary but not
+  sufficient: all live-reference, retained-reference and pin checks still
+  apply. Repair or migration must preserve the retention obligation.
+- The isolated retention component verifies the evidence itself; it does
+  not accept an application or peer's claim that the period elapsed.
+  Persist the retirement and evidence so restarts, rollback attempts and
+  authority-key changes cannot shorten an existing obligation. Define safe
+  key rotation and authority replacement before enabling reclamation.
+- Missing, conflicting or insufficient evidence gives one deterministic
+  outcome: no physical reclamation. Retain longer and report blocked
+  cleanup and its capacity impact. There is no fallback to unsigned time,
+  a box's clock, an administrator override or early deletion under storage
+  pressure. Ninety days is a minimum, not a promise of reclamation exactly
+  on day 90. Time-service outages must not prevent reading retained data.
+- Prove that within the stated authority-fault and clock-error assumptions,
+  no accepted expiry is early. Test forged and replayed evidence, malicious
+  authorities, forward/backward local-clock changes, restarts, delayed
+  retirement commits, authority outages and key rotation. This does not
+  prevent a malicious box from destroying its own disk; such destruction
+  remains a storage failure covered only within the redundancy tolerance.
+
+Prior art:
+
+- [Roughtime (RFC 10049)](https://www.rfc-editor.org/rfc/rfc10049.html):
+  signed, challenge-bound time intervals and multi-server inconsistency
+  evidence; external honesty assumptions still apply.
+- [NetApp ComplianceClock](https://kb.netapp.com/on-prem/ontap/DP/SnapLock/SnapLock-KBs/Why_is_there_a_time_difference_between_system_clock_and_SnapLock_Compliance_Clock):
+  retention time separate from ordinary system time; physical-appliance
+  outages delay expiry rather than shorten retention. This trusts the
+  appliance and is not directly the trust model of a household box.
+- [TPM architecture](https://trustedcomputinggroup.org/wp-content/uploads/TPM-2.0-1.83-Part-1-Architecture.pdf):
+  timing components, clock adjustment, reset and accuracy limitations.
+
+### Retained data accounting and capacity
+
+Requirement agreed 2026-12-12. Physical namespace accounting and atomic
+reservations enforce these local limits; contribution entitlements and
+cross-account allocation remain a separate follow-up.
+
+- All stored data attributable to a user counts toward their usage: live
+  content, retained history, deleted recovery data, parity pieces, catalogs,
+  manifests, encrypted key material and other associated stored metadata.
+  Shared stored bytes must not be counted repeatedly merely because several
+  versions reference them. Cross-account attribution remains part of the
+  contribution and allocation follow-up; it must not leave stored bytes
+  unaccounted for.
+- Logical deletion does not free the charged storage. Space is released
+  only when retention allows it and cleanup safely reclaims the stored data.
+- Reserve working capacity for metadata, repair and cleanup. Warn before
+  protected capacity is exhausted and stop new uploads before they endanger
+  existing protection. Neither storage pressure nor an account limit may
+  shorten the minimum recovery period or permit unsafe placement.
+- This does not settle the deferred contribution/distribution policy or
+  promise that all nominal account allowances can be filled regardless of
+  the capacity available in each home.
+
+### Existing behavior
+
+Existing history behavior (subject to the retention requirement above):
+
 - Configurable per folder.
 - The default keeps everything forever, and thins large files that change
   often: every version for 30 days, then one a day for a year, then one a
   month. Large is 8 MB or more; often is at least once a week over the last
   13 weeks. Deleted files are kept the same way.
-- Deleting something for good is possible, and needs a deliberate
-  confirmation, so a bad sync or ransomware cannot do it quietly. It is
-  recorded as a deletion that syncs like everything else, so another device
-  cannot bring the file back.
+- The current permanent-purge operation needs deliberate confirmation and
+  records a deletion that syncs, so another device cannot bring the file
+  back. Confirmation alone does not protect against malware using an
+  authorized device's credentials; this path must be changed to enforce
+  the minimum recovery period above.
 - Cleaning up chunks no version uses has a write barrier: an upload pins a
   chunk before it relies on one already stored.
 - An alert says when history takes a lot of room: 1 GB or more, and half of
@@ -584,6 +874,12 @@ No re-encryption at all:
 Revised with David 2026-12-06; not implemented. This replaces the existing
 blanket read/write refusal and fixed local deletion timer.
 
+The 2026-12-12 retention requirement also applies to account removal. An
+export deadline or terminal account-purge decision cannot authorize early
+physical reclamation. The current implementation blocks account erasure
+until independently verified retention authorization is available; see
+[implementation status](../internal/storage-implementation.md).
+
 - A checked admin ban blocks the member's uploads immediately but permits
   downloads of their existing files for 30 days. Any current admin can
   extend that deadline with a signed, ordered account-log operation. No
@@ -606,8 +902,9 @@ blanket read/write refusal and fixed local deletion timer.
   must defer irreversible erasure when it cannot establish that the deadline
   is current. Define the race between extension and deletion before enabling
   cleanup; a previously fetched log alone does not solve it.
-- After the deadline, cleanup may erase that member's encrypted pieces,
-  records and staged uploads. It erases no other member's data and cannot
+- After the deadline, and only after every applicable retention obligation
+  is verified to have expired, cleanup may erase that member's encrypted
+  pieces, records and staged uploads. It erases no other member's data and cannot
   revive a ban or shorten a deadline by replay. Extensions cannot restore
   bytes already erased. The user's own downloaded copies are unaffected.
 - The banned member's boxes count as leaving immediately, even while their
@@ -948,8 +1245,9 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
 - Device keys, generations, approving a device by code, revoke, the
   recovery key, the account chain on the boxes, replacing the recovery key
   (`Client::hand_over`; `commonty-storage devices replace-recovery --boxes-only` at the boxes alone). The storage command takes a recovery key only on stdin (`-`) or from a file only its owner can read (`@<file>`), never on the command line, where the process list and shell history would show it.
-- History, thinned by age and by how often a file changes; deleting for
-  good; deletions that sync.
+- History, thinned by age and by how often a file changes; logical purge
+  and deletions that sync. Retained recovery commitments remain subject to
+  the non-overridable minimum recovery period.
 - Sync with conflicts kept, offline first; saving while locked.
 - Cleanup with the write barrier, and repacking.
 - Repair with leases, the owner's signed keep records, a repair budget.
@@ -1020,3 +1318,15 @@ Not yet:
   (app.md), the command's are in a file.
 - Packing git objects; sharing, a friend's box, moving the old system's
   data: later.
+
+## Bounded hardware work
+
+Protection is an admission guarantee, not a promise to reconstruct every unchanged file on every save. A client may reuse a previously verified immutable commitment for the exact same state and authenticated holder topology. A cached admission must not be presented as a new integrity scan. Edits, topology changes, failed admission and failed diagnostics invalidate the applicable cache; scheduled scrubs bypass cached integrity facts. Local history summaries must be authenticated and reconstructible from the immutable envelopes. Recovery and transition staging process encrypted catalogs individually rather than retaining every catalog in memory.
+
+All storage processes, including privileged retention and snapshot authorities, share the existing aggregate 25%-RAM/no-swap budget. Incoming work reserves bounded memory before reading a frame, retains its reservation through blocking work and response transmission, and has a whole-frame deadline. Queues, nonce history, inventories, erasure jobs and maintenance batches have explicit entry/byte/work bounds. An operation that cannot fit reports pending or unavailable; it cannot weaken protection, discard history, extend an acknowledgement to an incomplete save or shorten retention. In particular, a resource failure is not evidence that a disk is empty or an obligation has expired.
+
+The current recovery protocol admits serialized envelopes up to 8 MiB, within the transport's 30 MiB frame limit including separately checked request overhead. Small personal snapshots retain the schema-1 inline encoding. Larger personal snapshots use schema 2: ordered authenticated 256 KiB encrypted metadata chunks, with their key sealed for the recovery key, device and member key in the signed root. Every metadata holder must pin every referenced chunk, including chunks referenced by embedded original envelopes, before a certificate or acknowledgement is valid. The compatibility catalog materializer has a separate 32 MiB decoded operation budget; chunking removes the former 1 MiB inline ceiling without making catalog heap growth unbounded. Embedded history still counts toward the root envelope ceiling. The personal inventory has a 16 MiB summary and 65,536-envelope bound, and sampling/export indexes have a 262,144-version bound. Exceeding those bounds is an explicit capacity/admission error. Catalogs above the decoded operation budget still require a streaming catalog representation; increasing that budget alone is not a scalability fix. These limits are new operational restrictions on the unreleased recovery implementation and must be reported when comparing implementation with the earlier specification.
+
+Resource regression oracles are part of mandatory release validation: unchanged saves and maintenance do no payload I/O, a small edit does not reread unrelated immutable payload, throttled repair does not reconstruct first, simultaneous degraded readers share reconstruction, oversized work is refused before amplified allocation, and authenticated expiry actually releases the last eligible inode. Kernel notification gaps invalidate incremental accounting rather than allowing stale undercounts. Maintenance remains resumable and bounded; local scheduling time never substitutes for independently authenticated expiry evidence.
+
+The [hardware remediation record](../internal/storage-hardware-remediation.md) tracks measured evidence and remaining validation. Physical-drive latency, endurance, thermal behavior and power-cut testing remain empirical results and must not be inferred from functional proofs or synthetic resource tests.

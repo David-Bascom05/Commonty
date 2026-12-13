@@ -1,0 +1,8 @@
+[package]
+name = "commonty-ci-source-guard"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+[dependencies]
+proc-macro2 = "1"
+toml = "0.8"

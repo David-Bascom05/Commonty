@@ -1,0 +1,1024 @@
+//! Capture-on-write storage owned by the retention authority. Every value is kept
+//! before its live name changes. Hardlinks share the payload with the live
+//! name; replacing or unlinking that name cannot remove its retained value.
+//!
+//! Recovery commitments pin their dependencies independently of live aliases.
+//! The lifecycle module alone releases expired obligations after authenticated
+//! time evidence; deployed ordinary services use the separate authority's RPC.
+
+use crate::boxes::{atomic_write, Faults};
+use crate::boxes::{DirStore, PieceStore};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+pub(crate) const DIRECTORY: &str = ".retained-v1";
+fn read_string(path:impl AsRef<Path>)->io::Result<String>{String::from_utf8(crate::boxes::read_blob(path.as_ref(),4096)?).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))}
+
+fn read_bounded(path:impl AsRef<Path>)->io::Result<Vec<u8>>{crate::boxes::read_blob(path.as_ref(),80*1024*1024)}
+
+pub(crate) fn commit_namespace(name: &str) -> Option<&str> {
+    if name.starts_with("recovery/commits/") { return Some(""); }
+    name.split_once("/recovery/commits/").map(|(prefix, _)| prefix)
+}
+
+pub(crate) fn certificate_namespace(name: &str) -> Option<&str> {
+    if name.starts_with("recovery/certificates/") { return Some(""); }
+    name.split_once("/recovery/certificates/").map(|(prefix, _)| prefix)
+}
+
+pub(crate) fn observe_account(root: &Path, account: &crate::account::Account, allow_ancestor: bool) -> io::Result<()> {
+    if !account.valid() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid account chain")); }
+    let path = format!("{DIRECTORY}/accounts/{}", hex::encode(account.owner));
+    match read_bounded(checked(root, &path)?) {
+        Ok(bytes) => {
+            let held = crate::account::Account::decode(&bytes).map_err(io::Error::other)?;
+            if !held.valid() { return Err(io::Error::new(io::ErrorKind::InvalidData, "retention account anchor is corrupt")); }
+            if bytes == account.encode() { return Ok(()); }
+            if !account.replaces_valid(&held) {
+                if allow_ancestor && held.extends(account) { return Ok(()); }
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retention authority refuses an account rollback"));
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    atomic_write(root, &path, &account.encode(), None)?;
+    sync_parents(root, root.join(path).parent().unwrap())
+}
+
+pub(crate) fn check_account_put(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let owner = if name == crate::account::ACCOUNT { None }
+        else if let Some(prefix) = name.strip_suffix("/account").and_then(|p| p.strip_prefix("o/")) { Some(prefix) }
+        else { return Ok(()); };
+    let account = crate::account::Account::decode(bytes).map_err(io::Error::other)?;
+    if owner.is_some_and(|owner| owner != hex::encode(account.owner)) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "account namespace mismatch"));
+    }
+    observe_account(root, &account, false)
+}
+
+pub fn authority_key(root: &Path, create: bool) -> io::Result<ed25519_dalek::SigningKey> {
+    let relative = format!("{DIRECTORY}/authority-key");
+    let path = checked(root, &relative)?;
+    let bytes = match read_bounded(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+            let key = crate::crypto::random_bytes::<32>().map_err(|_| io::Error::other("no secure randomness"))?;
+            atomic_write(root, &relative, &key, None)?;
+            sync_parents(root, &root.join(DIRECTORY))?;
+            key.to_vec()
+        },
+        Err(e) => return Err(e),
+    };
+    let seed: [u8; 32] = bytes.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid retention identity"))?;
+    Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
+}
+
+pub(crate) fn owner_and_prefix(name: &str, bytes: &[u8]) -> io::Result<([u8; 32], String)> {
+    if name.starts_with("s/") {
+        let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+        if !name.starts_with(&envelope.namespace) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared recovery namespace mismatch"));}
+        return Ok((envelope.owner(),envelope.namespace));
+    }
+    if let Some(rest) = name.strip_prefix("o/") {
+        if let Some((owner, _)) = rest.split_once('/') {
+            let owner: [u8; 32] = hex::decode(owner).map_err(io::Error::other)?.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid owner namespace"))?;
+            return Ok((owner, format!("o/{}/", hex::encode(owner))));
+        }
+    }
+    let envelope: serde_json::Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    let account = envelope.get("account").and_then(|v| v.as_str()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing recovery account"))?;
+    let account = crate::account::Account::decode(&hex::decode(account).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    Ok((account.owner, String::new()))
+}
+
+pub(crate) fn receipt(store: &DirStore, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+    if let Some(socket)=&store.receipt_custodian {return crate::coverage::call(socket,store.root(),crate::coverage::Operation::Receipt{name:name.into(),epoch});}
+    let key=authority_key(store.root(),true)?;
+    receipt_with_key(store,name,epoch,&key)
+}
+/// The root custodian calls this on a held, read-only snapshot. It independently
+/// checks the commit and each pinned dependency before signing any receipt.
+pub fn receipt_with_key(store: &DirStore, name: &str, epoch: u64, key:&ed25519_dalek::SigningKey) -> io::Result<Vec<u8>> {
+    receipt_with_verified_paths(store,name,epoch,key,&mut |_,_|Ok(()))
+}
+/// The root may checkpoint exactly the immutable paths whose bytes were hashed.
+pub fn receipt_with_verified_paths(store:&DirStore,name:&str,epoch:u64,key:&ed25519_dalek::SigningKey,verified:&mut dyn FnMut(&Path,&str)->io::Result<()>)->io::Result<Vec<u8>> {
+    let bytes = store.get(name)?;
+    check_commit_put(store.root(), name, &bytes)?;
+    let (owner, prefix) = owner_and_prefix(name, &bytes)?;
+    verified(&store.root().join(name),&blake3::hash(&bytes).to_hex().to_string())?;
+    let pins: Pins = serde_json::from_slice(&read_bounded(checked(store.root(), &pin_path(name))?)?).map_err(io::Error::other)?;
+    if !name.starts_with("s/"){let(envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(io::Error::other)?;for(relative,digest)in envelope.metadata_dependencies(){if !pins.dependencies.iter().any(|(name,expected)|name==&format!("{prefix}{relative}")&&expected==&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"receipt omits a signed metadata chunk"));}}}
+    for (dependency,digest) in &pins.dependencies {
+        let live=store.get(dependency).is_ok_and(|bytes|blake3::hash(&bytes).as_bytes()==digest);
+        if live{verified(&store.root().join(dependency),&hex::encode(digest))?;}
+        let valid=live || store.read_retained(dependency,&hex::encode(digest)).is_ok();
+        if !valid {return Err(io::Error::new(io::ErrorKind::InvalidData,"snapshot does not cover a recovery dependency"));}
+    }
+    let dependencies = pins.dependencies.into_iter().map(|(name, digest)| {
+        name.strip_prefix(&prefix).map(|relative| (relative.to_owned(), digest))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "dependency outside recovery namespace"))
+    }).collect::<io::Result<Vec<_>>>()?;
+    let receipt = crate::recovery_certificate::Receipt::issue(owner, *blake3::hash(&bytes).as_bytes(), epoch, dependencies, key).map_err(io::Error::other)?;
+    serde_json::to_vec(&receipt).map_err(io::Error::other)
+}
+
+fn certificate_path(name: &str) -> String { format!("{DIRECTORY}/certificates/{}", blake3::hash(name.as_bytes()).to_hex()) }
+
+pub(crate) fn admit_certificate(store: &DirStore, name: &str, bytes: &[u8]) -> io::Result<()> {
+    if name.starts_with("s/") {return admit_shared_certificate(store,name,bytes);}
+    let namespace = certificate_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery certificate name"))?;
+    let certificate: crate::recovery_certificate::Certificate = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    if protected(store.root(), namespace)? && !certificate.protected {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "established protection refuses a best-effort certificate"));
+    }
+    let relative = certificate.name().map_err(io::Error::other)?;
+    let expected = if namespace.is_empty() { relative } else { format!("{namespace}/{relative}") };
+    if expected != name { return Err(io::Error::new(io::ErrorKind::InvalidInput, "certificate digest does not match name")); }
+    let prefix = if namespace.is_empty() { String::new() } else { format!("{namespace}/") };
+    let commit_name = format!("{prefix}recovery/commits/{}", hex::encode(certificate.commit));
+    let commit = store.get(&commit_name)?;
+    (if certificate.upgrade {certificate.verify_placement_for_envelope(&commit)} else {certificate.verify_for_envelope(&commit)}).map_err(io::Error::other)?;
+    let account = crate::account::Account::decode(&certificate.assignment.account).map_err(io::Error::other)?;
+    observe_account(store.root(), &account, false)?;
+    let own: crate::recovery_certificate::Receipt = serde_json::from_slice(&receipt(store, &commit_name, certificate.assignment.epoch)?).map_err(io::Error::other)?;
+    if !certificate.receipts.iter().any(|r| r.authority == own.authority && r.commit == own.commit && r.owner == own.owner && r.assignment_epoch == own.assignment_epoch && r.dependencies == own.dependencies && r.signature == own.signature) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "certificate does not include this authority's exact durable admission"));
+    }
+    // Freeze accepted assignments. An owner cannot relabel homes at the same
+    // epoch or replace already-pinned authority identities to justify expiry.
+    let assignment_path = format!("{DIRECTORY}/assignments/{}/{}", hex::encode(certificate.owner), certificate.assignment.epoch);
+    let assignment = serde_json::to_vec(&certificate.assignment).map_err(io::Error::other)?;
+    let current_path = format!("{DIRECTORY}/assignments/{}/current", hex::encode(certificate.owner));
+    match read_bounded(checked(store.root(), &current_path)?) {
+        Ok(bytes) => {
+            let previous: crate::recovery_certificate::Assignment = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+            if certificate.assignment.epoch < previous.epoch {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "home assignment epoch cannot roll back"));
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    let bindings_path = format!("{DIRECTORY}/assignments/{}/bindings", hex::encode(certificate.owner));
+    let mut bindings: std::collections::BTreeMap<String, crate::recovery_certificate::Binding> = match read_bounded(checked(store.root(), &bindings_path)?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e),
+    };
+    for binding in &certificate.assignment.bindings {
+        let key = hex::encode(binding.authority);
+        if bindings.get(&key).is_some_and(|old| old != binding) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "an enrolled authority cannot be relabelled into another home"));
+        }
+        bindings.insert(key, binding.clone());
+    }
+    match read_bounded(checked(store.root(), &assignment_path)?) {
+        Ok(existing) if existing != assignment => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "home assignment epoch already has a different immutable value")),
+        Ok(_) => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => atomic_write(store.root(), &assignment_path, &assignment, store.faults.as_deref())?,
+        Err(e) => return Err(e),
+    }
+    sync_parents(store.root(), store.root().join(assignment_path).parent().unwrap())?;
+    atomic_write(store.root(), &bindings_path, &serde_json::to_vec(&bindings).map_err(io::Error::other)?, store.faults.as_deref())?;
+    atomic_write(store.root(), &current_path, &assignment, store.faults.as_deref())?;
+    sync_parents(store.root(), store.root().join(current_path).parent().unwrap())?;
+    let path = certificate_path(name);
+    match read_bounded(checked(store.root(), &path)?) {
+        Ok(existing) if existing != bytes => return Err(io::Error::new(io::ErrorKind::InvalidData, "certificate identity collision")),
+        Ok(_) => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => atomic_write(store.root(), &path, bytes, store.faults.as_deref())?,
+        Err(e) => return Err(e),
+    }
+    sync_parents(store.root(), store.root().join(path).parent().unwrap())
+}
+
+fn policy_path(namespace: &str) -> String {
+    format!("{DIRECTORY}/policies/{}", blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())
+}
+
+pub(crate) fn protected(root: &Path, namespace: &str) -> io::Result<bool> {
+    let path = checked(root, &policy_path(namespace))?;
+    match read_bounded(path) {
+        Ok(bytes) if bytes == namespace.trim_end_matches('/').as_bytes() => Ok(true),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "protection policy is corrupt")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn latch(root: &Path, namespace: &str) -> io::Result<()> {
+    if protected(root, namespace)? { return Ok(()); }
+    let name = policy_path(namespace);
+    atomic_write(root, &name, namespace.trim_end_matches('/').as_bytes(), None)?;
+    sync_parents(root, root.join(name).parent().unwrap())
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pins {
+    pub name: String,
+    pub digest: String,
+    pub dependencies: Vec<(String, [u8; 32])>,
+}
+
+fn pin_path(name: &str) -> String { format!("{DIRECTORY}/pins/{}", blake3::hash(name.as_bytes()).to_hex()) }
+
+fn commit_shape(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let namespace = commit_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery commit name"))?;
+    if name.rsplit('/').next() != Some(blake3::hash(bytes).to_hex().as_str()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit digest does not match its name"));
+    }
+    if namespace.starts_with("s/") {
+        let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+        if namespace!=envelope.namespace.trim_end_matches('/') || (protected(root,namespace)? && !envelope.protected) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared recovery namespace or protection mismatch"));}
+        return Ok(());
+    }
+    let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+    if !namespace.is_empty() && namespace != format!("o/{}", hex::encode(account.owner)) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery account does not own the namespace"));
+    }
+    if protected(root, namespace)? && !envelope.protected {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "established protection cannot fall back to best effort"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_commit_put(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    if certificate_namespace(name).is_some() {
+        let admitted = read_bounded(checked(root, &certificate_path(name))?)?;
+        return if admitted == bytes { Ok(()) } else { Err(io::Error::new(io::ErrorKind::PermissionDenied, "certificate was not admitted")) };
+    }
+    if commit_namespace(name).is_none() { return Ok(()); }
+    if crate::retention_lifecycle::commit_retired(root, name)? { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retired recovery commit cannot be resurrected")); }
+    commit_shape(root, name, bytes)?;
+    let pins: Pins = serde_json::from_slice(&read_bounded(checked(root, &pin_path(name))?)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if pins.name != name || pins.digest != blake3::hash(bytes).to_hex().as_str() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commit has no matching admitted dependency set"));
+    }
+    Ok(())
+}
+
+pub(crate) fn grants(root: &Path) -> io::Result<std::collections::BTreeMap<String, u64>> {
+    match read_bounded(checked(root, &format!("{DIRECTORY}/capacity-grants"))?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e),
+    }
+}
+pub(crate) fn grant(root: &Path, namespace: &str) -> io::Result<u64> { Ok(*grants(root)?.get(namespace.trim_end_matches('/')).unwrap_or(&0)) }
+
+pub(crate) fn reserve(store: &DirStore, namespace: &str, desired: u64, reserve_bytes: u64) -> io::Result<u64> {
+    let namespace = namespace.trim_end_matches('/');
+    let mut grants = grants(store.root())?;
+    let existing = *grants.get(namespace).unwrap_or(&0);
+    if desired <= existing { return Ok(existing); }
+    let charged=crate::retention_rpc::charged_local_total(store)?;
+    let budget = store.free()?.saturating_add(charged).saturating_sub(reserve_bytes).saturating_sub(64 * 1024);
+    let promised = grants.values().try_fold(0u64, |n, v| n.checked_add(*v)).ok_or_else(|| io::Error::other("capacity grant overflow"))?;
+    if promised.saturating_sub(existing).saturating_add(desired) > budget {
+        return Err(io::Error::other("protected capacity exhausted: outstanding namespace reservations and repair reserve must be preserved"));
+    }
+    grants.insert(namespace.into(), desired);
+    let path = format!("{DIRECTORY}/capacity-grants");
+    atomic_write(store.root(), &path, &serde_json::to_vec(&grants).map_err(io::Error::other)?, store.faults.as_deref())?;
+    sync_parents(store.root(), &store.root().join(DIRECTORY))?;
+    Ok(desired)
+}
+
+pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+    let root = store.root();
+    if crate::retention_lifecycle::commit_retired(root, name)? { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retired recovery commit cannot be resurrected")); }
+    commit_shape(root, name, bytes)?;
+    if name.starts_with("s/") {
+        let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+        if dependencies.iter().any(|(name,_)|!name.starts_with(&format!("{}pieces/",envelope.namespace))) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared dependency outside its namespace"));}
+        crate::shared_authority::admit(store,bytes,&envelope)?;
+    } else {
+        let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+        let prefix=name.split_once("recovery/commits/").map(|(p,_)|p).ok_or_else(||io::Error::other("invalid recovery namespace"))?;
+        for (relative,digest) in envelope.metadata_dependencies(){if !dependencies.iter().any(|(name,expected)|name==&format!("{prefix}{relative}")&&expected==&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"recovery metadata chunk missing from immutable pin set"));}}
+        let path=format!("{DIRECTORY}/bootstrap-anchors/{}",hex::encode(account.owner));
+        match read_bounded(checked(root,&path)?) {
+            Ok(bytes)=>{
+                let old:Vec<crate::recovery_certificate::Binding>=serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                if old.iter().any(|anchor|!envelope.bootstrap_anchors.contains(anchor)){return Err(io::Error::new(io::ErrorKind::PermissionDenied,"bootstrap anchors cannot be dropped"));}
+            },Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
+        }
+        observe_account(root, &account, true)?;
+        atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
+        sync_parents(root,root.join(path).parent().unwrap())?;
+    }
+    let mut pins = Pins { name: name.into(), digest: blake3::hash(bytes).to_hex().to_string(), dependencies: dependencies.to_vec() };
+    let path = pin_path(name);
+    match read_bounded(checked(root, &path)?) {
+        Ok(old) => {
+            let old: Pins = serde_json::from_slice(&old).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            if old.name != pins.name || old.digest != pins.digest { return Err(io::Error::new(io::ErrorKind::InvalidData, "recovery pin identity mismatch")); }
+            pins.dependencies.extend(old.dependencies);
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    pins.dependencies.sort(); pins.dependencies.dedup();
+    for (dependency, digest) in &pins.dependencies {
+        let valid = store.get(dependency).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == digest)
+            || store.read_retained(dependency, &hex::encode(digest)).is_ok();
+        if !valid { return Err(io::Error::new(io::ErrorKind::NotFound, format!("recovery dependency is absent or corrupt: {dependency}"))); }
+    }
+    // Reverse references become durable before the authoritative ledger.
+    // A crash can leave an extra reference, never an omitted live pin.
+    if !reconcile_pin_index(root)?{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index reconciliation pending"));}
+    index_pins(root,&path,&pins)?;
+    let data = serde_json::to_vec(&pins).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    pin_generation(root,false)?;
+    atomic_write(root, &path, &data, store.faults.as_deref())?;
+    sync_parents(root, root.join(path).parent().unwrap())?;
+    finish_pin_index(root)
+}
+
+/// Any recovery commitment keeps its dependencies alive. Time authorization
+/// alone cannot bypass this independently persisted pin ledger.
+pub(crate) fn pin_generation(root:&Path,complete:bool)->io::Result<()> {
+    let mut bytes=vec![u8::from(complete)];bytes.extend(crate::crypto::random_bytes::<32>().map_err(|_|io::Error::other("no pin generation randomness"))?);
+    atomic_write(root,".retained-v1/pin-generation",&bytes,None)?;sync_parents(root,&root.join(DIRECTORY))
+}
+fn pin_epoch(root:&Path)->io::Result<Vec<u8>> {
+    let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>{if bytes.len()!=33 || bytes[0]!=1{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin publication is incomplete"));}Some(bytes)},Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    serde_json::to_vec(&(marker,crate::reference_index::stamp(&root.join(".retained-v1/pins"))?)).map_err(io::Error::other)
+}
+#[derive(Clone)]
+pub struct PinEvidence {epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>}
+impl PinEvidence {
+    pub fn pinned(&self,root:&Path,name:&str,digest:&[u8;32])->io::Result<bool>{
+        if !self.names.contains(name){return Err(io::Error::new(io::ErrorKind::WouldBlock,"name not covered by independent pin audit"));}
+        if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"authoritative pin ledgers changed during audit"));}
+        Ok(self.pins.get(name).is_some_and(|pins|pins.contains(digest)))
+    }
+}
+/// Destructive decisions verify actual ledgers independently of the accelerator.
+/// Call outside hot mutation locks, then recheck the generation while locked.
+/// In-memory resumable independent audit. Restart discards progress and begins
+/// from authoritative files; no unsigned disk cache supplies negative evidence.
+#[cfg(all(target_os="linux",target_pointer_width="64"))]
+struct PinCursor {directory:PathBuf,reader:rustix::fs::Dir,cookie:i64,device:u64,inode:u64}
+#[cfg(all(target_os="linux",target_pointer_width="64"))]
+impl PinCursor {
+    fn open(directory:&Path)->io::Result<Self>{use std::os::unix::fs::MetadataExt;let file=File::open(directory)?;let metadata=file.metadata()?;Ok(Self{directory:directory.into(),reader:rustix::fs::Dir::read_from(&file).map_err(io::Error::from)?,cookie:0,device:metadata.dev(),inode:metadata.ino()})}
+    fn next(&mut self)->Option<io::Result<PathBuf>>{use std::os::unix::ffi::OsStrExt;loop{let entry=match self.reader.read()?{Ok(entry)=>entry,Err(error)=>return Some(Err(error.into()))};self.cookie=entry.offset();let name=entry.file_name().to_bytes();if name==b"."||name==b".."{continue;}return Some(Ok(self.directory.join(std::ffi::OsStr::from_bytes(name))));}}
+}
+#[cfg(not(all(target_os="linux",target_pointer_width="64")))]
+struct PinCursor(fs::ReadDir);
+#[cfg(not(all(target_os="linux",target_pointer_width="64")))]
+impl PinCursor{fn open(directory:&Path)->io::Result<Self>{fs::read_dir(directory).map(Self)}fn next(&mut self)->Option<io::Result<PathBuf>>{self.0.next().map(|entry|entry.map(|entry|entry.path()))}}
+/// Caller must authenticate this checkpoint before resuming a destructive audit.
+/// Opaque directory cookies are usable only with the same source inode/epoch.
+#[derive(serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinAuditCheckpoint {epoch:Vec<u8>,names_hash:[u8;32],pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,cursor:Option<(u64,u64,i64)>}
+fn pin_names_hash(names:&std::collections::BTreeSet<String>)->[u8;32]{let mut hash=blake3::Hasher::new();for name in names{hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());}*hash.finalize().as_bytes()}
+static AUDIT_READER:std::sync::Mutex<()>=std::sync::Mutex::new(());
+pub struct PinAudit {pin_bytes:usize,epoch:Vec<u8>,names:std::collections::BTreeSet<String>,pins:std::collections::BTreeMap<String,std::collections::BTreeSet<[u8;32]>>,entries:Option<PinCursor>}
+impl PinAudit {
+    pub(crate) fn completed(evidence:PinEvidence)->Self{Self{pin_bytes:evidence.pins.iter().map(|(n,d)|n.len()+128+d.len()*64).sum(),epoch:evidence.epoch,names:evidence.names,pins:evidence.pins,entries:None}}
+    pub fn begin(root:&Path,names:std::collections::BTreeSet<String>)->io::Result<Self>{
+        let epoch=pin_epoch(root)?;
+        let entries=if names.is_empty(){None}else{match PinCursor::open(&checked(root,".retained-v1/pins")?){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)}};
+        Ok(Self{pin_bytes:0,epoch,names,pins:Default::default(),entries})
+    }
+    #[cfg(all(target_os="linux",target_pointer_width="64"))]
+    pub fn checkpoint(&self)->io::Result<PinAuditCheckpoint>{Ok(PinAuditCheckpoint{epoch:self.epoch.clone(),names_hash:pin_names_hash(&self.names),pins:self.pins.clone(),cursor:self.entries.as_ref().map(|cursor|(cursor.device,cursor.inode,cursor.cookie))})}
+    #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
+    pub fn checkpoint(&self)->io::Result<PinAuditCheckpoint>{Err(io::Error::new(io::ErrorKind::Unsupported,"durable pin audit requires64-bit Linux directory cookies"))}
+    /// Only a root-authenticated checkpoint over an immutable held source may
+    /// resume here. Unsigned local caches must begin a fresh independent audit.
+    #[cfg(all(target_os="linux",target_pointer_width="64"))]
+    pub fn resume_authenticated(root:&Path,names:&std::collections::BTreeSet<String>,checkpoint:PinAuditCheckpoint)->io::Result<Self>{
+        if checkpoint.epoch!=pin_epoch(root)? || checkpoint.names_hash!=pin_names_hash(names){return Err(io::Error::new(io::ErrorKind::InvalidData,"pin checkpoint source or scope changed"));}
+        let mut audit=Self::begin(root,names.clone())?;
+        match checkpoint.cursor{Some((device,inode,cookie))=>{let cursor=audit.entries.as_mut().ok_or_else(||io::Error::other("pin checkpoint source disappeared"))?;if (cursor.device,cursor.inode)!=(device,inode){return Err(io::Error::other("pin checkpoint source inode changed"));}cursor.reader.seek(cookie).map_err(io::Error::from)?;cursor.cookie=cookie;},None=>audit.entries=None}
+        for(name,digests)in checkpoint.pins{if !names.contains(&name){return Err(io::Error::other("pin checkpoint evidence outside audited scope"));}for digest in digests{audit.remember(name.clone(),digest)?;}}Ok(audit)
+    }
+    #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
+    pub fn resume_authenticated(_root:&Path,_names:&std::collections::BTreeSet<String>,_checkpoint:PinAuditCheckpoint)->io::Result<Self>{Err(io::Error::new(io::ErrorKind::Unsupported,"durable pin audit requires64-bit Linux directory cookies"))}
+    fn remember(&mut self,name:String,digest:[u8;32])->io::Result<()>{
+        let existing=self.pins.get(&name);if existing.is_some_and(|pins|pins.contains(&digest)){return Ok(());}
+        let charge=64usize.saturating_add(if existing.is_none(){name.len()+128}else{0});
+        if charge>16*1024*1024usize-self.pin_bytes{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"independent pin evidence exceeds16MiB budget"));}
+        self.pin_bytes+=charge;self.pins.entry(name).or_default().insert(digest);Ok(())
+    }
+    /// At most eight ledgers /4MiB per slice (one existing bounded ledger may
+    /// exceed the byte target). Every completed slice checks publication epoch.
+    pub fn advance(&mut self,root:&Path,pace:&mut dyn FnMut(usize))->io::Result<bool>{
+        if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
+        let mut bytes=0usize;
+        for _ in 0..8 {
+            let next=self.entries.as_mut().and_then(|entries|entries.next());
+            let Some(entry)=next else{self.entries=None;break;};let entry=entry?;
+            // Only one background source-ledger buffer/parser is resident in
+            // this process, even when many disks reconcile concurrently.
+            let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());
+            let body=read_metadata_paced(&entry,pace)?;bytes=bytes.saturating_add(body.len());
+            let pins:Pins=serde_json::from_slice(&body).map_err(io::Error::other)?;drop(body);
+            if self.names.contains(&pins.name){let digest=hex::decode(&pins.digest).map_err(io::Error::other)?.try_into().map_err(|_|io::Error::other("invalid pin digest"))?;self.remember(pins.name,digest)?;}
+            for (name,digest) in pins.dependencies{if self.names.contains(&name){self.remember(name,digest)?;}}
+            if bytes>=4*1024*1024{break;}
+        }
+        if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
+        Ok(self.entries.is_none())
+    }
+    pub fn finish(self)->io::Result<PinEvidence>{if self.entries.is_some(){return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin audit incomplete"));}Ok(PinEvidence{epoch:self.epoch,names:self.names,pins:self.pins})}
+}
+pub fn audit_pins(root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<PinEvidence>{
+    let mut audit=PinAudit::begin(root,names.clone())?;while !audit.advance(root,pace)?{}audit.finish()
+}
+
+pub fn read_metadata_paced(path:&Path,pace:&mut dyn FnMut(usize))->io::Result<Vec<u8>>{
+    let mut file=File::open(path)?;if file.metadata()?.len()>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata exceeds 64 MiB recovery budget"));}
+    let mut out=Vec::new();let mut chunk=[0u8;64*1024];loop{let n=file.read(&mut chunk)?;if n==0{break;}if out.len()+n>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata grew past recovery budget"));}out.extend_from_slice(&chunk[..n]);pace(n);}Ok(out)
+}
+pub fn pinned(root: &Path, name: &str, digest: &[u8; 32]) -> io::Result<bool> {
+    audit_pins(root,&std::collections::BTreeSet::from([name.to_string()]),&mut |_|{})?.pinned(root,name,digest)
+}
+
+fn index_pins(root:&Path,ledger:&str,pins:&Pins)->io::Result<()> {
+    let ledger=Path::new(ledger).file_name().ok_or_else(||io::Error::other("invalid pin ledger"))?.to_string_lossy();
+    let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();
+    crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?.replace(&ledger,&crate::retention_rpc::namespace(&pins.name),&names)
+}
+fn finish_pin_index(root:&Path)->io::Result<()> {
+    crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?.mark_current(&root.join(".retained-v1/pins"))?;
+    pin_generation(root,true)
+}
+/// A missing/corrupt or stale index is rebuilt from authoritative ledgers under
+/// the mutation lock. All rebuilt rows share one durable SQLite transaction.
+pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
+    use crate::reference_index::{ReferenceIndex,path};
+    let file=path(root);
+    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){fs::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){fs::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
+    if !index.is_compactable()?{drop(index);fs::remove_file(&file)?;match fs::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
+    let directory=root.join(".retained-v1/pins");if index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
+    index.begin_rebuild()?;
+    let entries=match fs::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    if let Some(entries)=entries {for entry in entries {let entry=entry?;let pins:Pins=serde_json::from_slice(&read_bounded(entry.path())?).map_err(io::Error::other)?;let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();index.replace(&entry.file_name().to_string_lossy(),&crate::retention_rpc::namespace(&pins.name),&names)?;}}
+    index.finish_rebuild(&directory)?;pin_generation(root,true)
+}
+/// Incremental repair of a stale reconstructible index. The active index is
+/// replaced only after all authoritative sources match the starting generation.
+/// Call under the disk mutation lock. Interrupted scratch state is disposable.
+pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
+    use crate::reference_index::{ReferenceIndex,path};
+    struct Rebuild {source:Vec<u8>,entries:Option<fs::ReadDir>,scratch:PathBuf}
+    static JOBS:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<PathBuf,Rebuild>>>=std::sync::OnceLock::new();
+    let directory=root.join(".retained-v1/pins");let active=path(root);
+    let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    if marker.as_ref().is_some_and(|m|m.len()==33&&m[0]==1) && ReferenceIndex::open(&active,false).and_then(|i|i.current(&directory)).unwrap_or(false){return Ok(true);}
+    let source=serde_json::to_vec(&(crate::reference_index::stamp(&directory)?,marker)).map_err(io::Error::other)?;
+    let mut jobs=JOBS.get_or_init(||std::sync::Mutex::new(Default::default())).lock().unwrap_or_else(|e|e.into_inner());
+    jobs.retain(|root,_|root.exists());let mut job=jobs.remove(root);
+    if job.as_ref().is_some_and(|j|j.source!=source){job=None;}
+    let mut job=match job{Some(job)=>job,None=>{
+        if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index rebuild queue full"));}
+        let scratch=root.join(".retained-v1/reference-index.next.sqlite");for file in [scratch.clone(),scratch.with_file_name("reference-index.next.sqlite-journal")]{match fs::remove_file(file){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
+        let entries=match fs::read_dir(&directory){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+        Rebuild{source,entries,scratch}
+    }};
+    let mut index=ReferenceIndex::open(&job.scratch,true)?;index.begin_batch()?;let mut bytes=0usize;
+    for _ in 0..8{let Some(entry)=job.entries.as_mut().and_then(|entries|entries.next())else{job.entries=None;break};let entry=entry?;
+        let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());let body=read_metadata_paced(&entry.path(),&mut |_|{})?;bytes=bytes.saturating_add(body.len());let pins:Pins=serde_json::from_slice(&body).map_err(io::Error::other)?;
+        let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.into_iter().map(|(name,_)|name)).collect::<Vec<_>>();index.replace(&entry.file_name().to_string_lossy(),&crate::retention_rpc::namespace(&pins.name),&names)?;if bytes>=4*1024*1024{break;}
+    }
+    index.commit_batch()?;
+    if job.entries.is_some(){jobs.insert(root.to_path_buf(),job);return Ok(false);}
+    let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    if serde_json::to_vec(&(crate::reference_index::stamp(&directory)?,marker)).map_err(io::Error::other)?!=job.source{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin sources changed before index publication"));}
+    index.mark_current(&directory)?;drop(index);match fs::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(job.scratch,&active)?;File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
+}
+pub(crate) fn remove_pin_index(root:&Path,ledger:&str,previous_stamp:&[u8])->io::Result<()> {
+    let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?;
+    let current=index.matches_stamp(previous_stamp)?;
+    let ledger=Path::new(ledger).file_name().ok_or_else(||io::Error::other("invalid pin ledger"))?.to_string_lossy();index.remove(&ledger)?;
+    if current{index.mark_current(&root.join(".retained-v1/pins"))?;}Ok(())
+}
+
+pub fn pins_for_name(root: &Path, name: &str) -> io::Result<Vec<[u8; 32]>> {
+    let directory=checked(root,&format!("{DIRECTORY}/pins"))?;
+    let indexed=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),false).and_then(|index|if index.current(&directory)?{index.lookup(name).map(Some)}else{Ok(None)}).unwrap_or(None);
+    let Some(names)=indexed else{
+        static RECONCILING:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<(PathBuf,String),PinAudit>>>=std::sync::OnceLock::new();
+        let mut jobs=RECONCILING.get_or_init(||std::sync::Mutex::new(Default::default())).lock().unwrap_or_else(|e|e.into_inner());
+        jobs.retain(|(root,_),_|root.exists());let key=(root.to_path_buf(),name.to_string());
+        let mut job=match jobs.remove(&key){Some(job)=>job,None=>{if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin reconciliation queue full"));}PinAudit::begin(root,std::collections::BTreeSet::from([name.to_string()]))?}};
+        if !job.advance(root,&mut |_|{})?{jobs.insert(key,job);return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin lookup reconciliation pending"));}
+        return Ok(job.finish()?.pins.remove(name).unwrap_or_default().into_iter().collect());
+    };
+    let entries=names.into_iter().map(|name|Ok::<_,io::Error>(directory.join(name)));
+    let mut out = Vec::new();
+    for path in entries {
+        let path=path?;
+        let bytes=match read_bounded(path){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
+        let pins: Pins = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if pins.name == name {
+            let digest: [u8; 32] = hex::decode(pins.digest).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid pin digest"))?;
+            out.push(digest);
+        }
+        out.extend(pins.dependencies.into_iter().filter(|(n, _)| n == name).map(|(_, digest)| digest));
+    }
+    out.sort(); out.dedup(); Ok(out)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Version {
+    pub name: String,
+    pub digest: String,
+    pub bytes: u64,
+}
+
+// The archive is private to the storage implementation. Refuse pre-existing
+// symlink paths rather than following them out of its directory. This does
+// not defend against a privileged process racing filesystem mutations.
+pub(crate) fn checked(root: &Path, relative: &str) -> io::Result<PathBuf> {
+    if relative.starts_with('/') || relative.contains(['\\','\0']) || relative.split('/').any(|part|part=="." || part=="..") {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied,"retention path escapes its registered root"));
+    }
+    let mut path = root.to_path_buf();
+    for component in std::iter::once("").chain(relative.split('/')) {
+        if !component.is_empty() { path.push(component); }
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "symlink in retained storage path")),
+            Ok(_) => {},
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(path)
+}
+
+fn step(faults: Option<&Faults>) -> io::Result<()> {
+    faults.map_or(Ok(()), Faults::step)
+}
+
+pub(crate) fn sync_parents(root: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    for parent in path.ancestors() {
+        File::open(parent)?.sync_all()?;
+        if parent == root { break; }
+    }
+    #[cfg(not(unix))]
+    let _ = (root, path);
+    Ok(())
+}
+
+thread_local! {static CAPTURE_PACER:std::cell::RefCell<Option<crate::retention_lifecycle::ReadPacer>>=const {std::cell::RefCell::new(None)};}
+pub(crate) fn paced_capture<T>(operation:impl FnOnce()->io::Result<T>)->io::Result<T>{
+    struct Reset;impl Drop for Reset{fn drop(&mut self){CAPTURE_PACER.with(|p|*p.borrow_mut()=None);}}
+    CAPTURE_PACER.with(|p|*p.borrow_mut()=Some(crate::retention_lifecycle::ReadPacer::new(10*1024*1024)));let _reset=Reset;operation()
+}
+pub(crate) fn digest_file(path: &Path) -> io::Result<String> {digest_file_paced(path,&mut |n|CAPTURE_PACER.with(|p|if let Some(pacer)=p.borrow_mut().as_mut(){pacer.charge(n)}))}
+pub(crate) fn digest_file_paced(path:&Path,pace:&mut dyn FnMut(usize))->io::Result<String> {
+    let mut f = File::open(path)?;
+    let mut hash = blake3::Hasher::new();
+    let mut buf = [0; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        hash.update(&buf[..n]);
+        pace(n);
+    }
+    Ok(hash.finalize().to_hex().to_string())
+}
+
+fn reference(root: &Path, name: &str, digest: &str, object: &Path, faults: Option<&Faults>) -> io::Result<()> {
+    let key = blake3::hash(name.as_bytes()).to_hex();
+    let dir = format!("{DIRECTORY}/names/{key}");
+    let mapping = format!("{dir}/name");
+    match read_bounded(checked(root, &mapping)?) {
+        Ok(bytes) if bytes == name.as_bytes() => {},
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "retained name collision or corruption")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => atomic_write(root, &mapping, name.as_bytes(), faults)?,
+        Err(e) => return Err(e),
+    }
+    let target = checked(root, &format!("{dir}/{digest}"))?;
+    step(faults)?;
+    match fs::hard_link(object, &target) {
+        Ok(()) => {},
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if digest_file(&target)? != digest {
+                if digest_file(object)? != digest {return Err(io::Error::new(io::ErrorKind::InvalidData,"replacement archive does not match retained digest"));}
+                // Reattach the same immutable digest to verified restored bytes.
+                publish(root,&format!("{dir}/{digest}"),object,faults)?;
+            }
+        },
+        Err(e) => return Err(e),
+    }
+    sync_parents(root, target.parent().unwrap())?;
+    step(faults)
+}
+
+/// An idempotent publication needs one integrity read, not six. Metadata is
+/// only an identity shortcut: the shared inode is still hashed on every call.
+pub(crate) fn captured_unchanged(root:&Path,name:&str,bytes:&[u8])->io::Result<bool> {
+    #[cfg(unix)] {
+        use std::os::unix::fs::MetadataExt;
+        let digest=blake3::hash(bytes).to_hex().to_string();
+        let object=checked(root,&format!("{DIRECTORY}/objects/{digest}"))?;
+        let retained=checked(root,&format!("{DIRECTORY}/names/{}/{digest}",blake3::hash(name.as_bytes()).to_hex()))?;
+        let mut identity=None;
+        for path in [&object,&retained,&root.join(name)] {
+            let m=match fs::metadata(path){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(false),Err(e)=>return Err(e)};
+            let current=(m.dev(),m.ino());
+            if !m.is_file() || m.len()!=bytes.len() as u64 || identity.is_some_and(|old|old!=current){return Ok(false);}
+            identity=Some(current);
+        }
+        return Ok(digest_file(&object)?==digest);
+    }
+    #[cfg(not(unix))] {let _=(root,name,bytes);Ok(false)}
+}
+
+pub(crate) fn capture(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<PathBuf> {
+    let digest = blake3::hash(bytes).to_hex().to_string();
+    let relative = format!("{DIRECTORY}/objects/{digest}");
+    let object = checked(root, &relative)?;
+    if object.try_exists()? {
+        if digest_file(&object)? != digest {
+            // The path derives from these exact bytes, so this can repair only
+            // that content-addressed obligation, never replace it with new data.
+            atomic_write(root,&relative,bytes,faults)?;
+            sync_parents(root,object.parent().unwrap())?;
+        }
+    } else {
+        atomic_write(root, &relative, bytes, faults)?;
+        sync_parents(root, object.parent().unwrap())?;
+    }
+    reference(root, name, &digest, &object, faults)?;
+    Ok(object)
+}
+
+// Bootstrap old stores without copying payloads. This also makes a legacy
+// value safe before an overwrite/delete; a failed capture refuses mutation.
+pub(crate) fn capture_existing(root: &Path, name: &str, faults: Option<&Faults>) -> io::Result<()> {
+    let source = root.join(name);
+    if !source.try_exists()? { return Ok(()); }
+    let digest = digest_file(&source)?;
+    let object = checked(root, &format!("{DIRECTORY}/objects/{digest}"))?;
+    fs::create_dir_all(object.parent().unwrap())?;
+    File::open(&source)?.sync_all()?;
+    step(faults)?;
+    match fs::hard_link(&source, &object) {
+        Ok(()) => {},
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if digest_file(&object)? != digest {
+                let bytes=read_bounded(&source)?;
+                if blake3::hash(&bytes).to_hex().as_str()!=digest {return Err(io::Error::new(io::ErrorKind::InvalidData,"live source changed during verified archive restoration"));}
+                atomic_write(root,&format!("{DIRECTORY}/objects/{digest}"),&bytes,faults)?;
+            }
+        },
+        Err(e) => return Err(e),
+    }
+    sync_parents(root, object.parent().unwrap())?;
+    reference(root, name, &digest, &object, faults)
+}
+
+pub(crate) fn publish(root: &Path, name: &str, object: &Path, faults: Option<&Faults>) -> io::Result<()> {
+    let dest = root.join(name);
+    fs::create_dir_all(dest.parent().unwrap())?;
+    fs::create_dir_all(root.join("tmp"))?;
+    let nonce = crate::crypto::random_bytes::<16>().map_err(|_| io::Error::other("no randomness"))?;
+    let tmp = root.join("tmp").join(hex::encode(nonce));
+    step(faults)?;
+    fs::hard_link(object, &tmp)?;
+    step(faults)?;
+    fs::rename(&tmp, &dest)?;
+    // POSIX rename is a no-op when both names already link the same inode
+    // (an idempotent put). Remove that remaining temporary alias explicitly.
+    match fs::remove_file(&tmp) {
+        Ok(()) => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    sync_parents(root, dest.parent().unwrap())?;
+    step(faults)
+}
+
+/// Enumerate one name without traversing unrelated retained histories.
+pub(crate) fn versions_for_name(root: &Path, name: &str) -> io::Result<Vec<Version>> {
+    let dir = checked(root, &format!("{DIRECTORY}/names/{}", blake3::hash(name.as_bytes()).to_hex()))?;
+    let mapped = match read_bounded(dir.join("name")) { Ok(v) => v, Err(e) if e.kind()==io::ErrorKind::NotFound => return Ok(vec![]), Err(e)=>return Err(e) };
+    if mapped != name.as_bytes() { return Err(io::Error::new(io::ErrorKind::InvalidData,"retained name mismatch")); }
+    let mut out=Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry=entry?;let digest=entry.file_name().to_string_lossy().into_owned();
+        if digest=="name" {continue;}
+        if !entry.file_type()?.is_file() || digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid retained version"));}
+        if out.len().saturating_add(1).saturating_mul(name.len()+192)>16*1024*1024{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"retained name history exceeds 16 MiB budget"));}
+        out.push(Version{name:name.into(),digest,bytes:entry.metadata()?.len()});
+    }
+    out.sort_by(|a,b|a.digest.cmp(&b.digest));Ok(out)
+}
+
+/// Remove only an unreferenced canonical object, under the authority mutation
+/// lock. Retained names are checked too: a repaired canonical inode may differ
+/// from an older corrupt name link, and remains its recovery fallback.
+pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
+    if digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid canonical digest"));}
+    let object=checked(root,&format!("{DIRECTORY}/objects/{digest}"))?;
+    let metadata=match fs::metadata(&object){Ok(m)=>m,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+    #[cfg(unix)] { use std::os::unix::fs::MetadataExt; if metadata.nlink()>1{return Ok(());} }
+    #[cfg(not(unix))] {let _=metadata;return Ok(());}
+    #[cfg(target_os="linux")]
+    {
+        struct Sweep {epoch:(u64,u64,u64),entries:fs::ReadDir}
+        thread_local!{static SWEEPS:std::cell::RefCell<std::collections::BTreeMap<(PathBuf,String),Sweep>>=Default::default();}
+        let epoch=crate::usage_index::capture_epoch(root,digest)?;let key=(root.to_path_buf(),digest.to_string());
+        let done=SWEEPS.with(|sweeps|->io::Result<bool>{let mut sweeps=sweeps.borrow_mut();
+            if sweeps.get(&key).is_some_and(|s|s.epoch!=epoch){sweeps.remove(&key);return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed during canonical reference audit"));}
+            if !sweeps.contains_key(&key){if sweeps.len()>=32{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"canonical audit job limit reached"));}
+                match fs::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,entries});},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)}
+            }
+            for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if entry?.path().join(digest).try_exists()?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
+            Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"))
+        })?;
+        if !done{return Ok(());}if crate::usage_index::capture_epoch(root,digest)?!=epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed before canonical collection"));}
+    }
+    #[cfg(not(target_os="linux"))]
+    {return Err(io::Error::new(io::ErrorKind::Unsupported,"canonical negative proof requires kernel capture notifications"));}
+    fs::remove_file(&object)?;sync_parents(root,object.parent().unwrap())
+}
+
+// Read-only recovery operations, usable with DirStore::reading on a disk
+// copy. These return encrypted storage blobs, not a complete file restore.
+pub(crate) fn visit_versions(root:&Path,visitor:&mut dyn FnMut(Version)->io::Result<()>)->io::Result<()> {
+    let dirs = match fs::read_dir(checked(root, &format!("{DIRECTORY}/names"))?) {
+        Ok(v) => v,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for dir in dirs {
+        let dir = dir?;
+        if !dir.file_type()?.is_dir() { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid retained name directory")); }
+        let name = match read_string(dir.path().join("name")) {
+            Ok(name) => name,
+            // A crash can create the directory before committing its name.
+            // No version link can have been committed before that name.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && fs::read_dir(dir.path())?.next().is_none() => continue,
+            Err(e) => return Err(e),
+        };
+        if dir.file_name() != blake3::hash(name.as_bytes()).to_hex().as_str() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "retained name is corrupt"));
+        }
+        for entry in fs::read_dir(dir.path())? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid retained value")); }
+            let digest = entry.file_name().to_string_lossy().into_owned();
+            if digest == "name" { continue; }
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid retained digest"));
+            }
+            visitor(Version { name: name.clone(), digest, bytes: entry.metadata()?.len() })?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn versions(root:&Path)->io::Result<Vec<Version>> {
+    let mut out=Vec::new();let mut bytes=0usize;visit_versions(root,&mut |version|{bytes=bytes.saturating_add(version.name.len()+version.digest.len()+128);if bytes>16*1024*1024{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"retained inventory exceeds 16 MiB budget; use streaming visitor"));}out.push(version);Ok(())})?;
+    out.sort_by(|a,b|(&a.name,&a.digest).cmp(&(&b.name,&b.digest)));Ok(out)
+}
+
+pub(crate) fn read(root: &Path, name: &str, digest: &str) -> io::Result<Vec<u8>> {read_limited(root,name,digest,80*1024*1024)}
+pub(crate) fn read_limited(root: &Path, name: &str, digest: &str,limit:u64) -> io::Result<Vec<u8>> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid retained digest"));
+    }
+    let key = blake3::hash(name.as_bytes()).to_hex();
+    let base = checked(root, &format!("{DIRECTORY}/names/{key}"))?;
+    checked(root, &format!("{DIRECTORY}/names/{key}/name"))?;
+    checked(root, &format!("{DIRECTORY}/names/{key}/{digest}"))?;
+    if read_bounded(base.join("name"))? != name.as_bytes() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "retained name is corrupt"));
+    }
+    let bytes = crate::boxes::read_blob(&base.join(digest),limit)?;
+    if blake3::hash(&bytes).to_hex().as_str() == digest {return Ok(bytes);}
+    // Another alias may already have repaired the shared content-addressed
+    // object. Read-only recovery can use it without rewriting this reference.
+    let bytes=crate::boxes::read_blob(&checked(root,&format!("{DIRECTORY}/objects/{digest}"))?,limit)?;
+    if blake3::hash(&bytes).to_hex().as_str()!=digest {return Err(io::Error::new(io::ErrorKind::InvalidData,"retained value is corrupt"));}
+    Ok(bytes)
+}
+
+fn admit_shared_certificate(store:&DirStore,name:&str,bytes:&[u8])->io::Result<()> {
+    let bad=|s:&str|io::Error::new(io::ErrorKind::PermissionDenied,s);
+    let certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    if certificate.name().map_err(io::Error::other)?!=name {return Err(bad("shared certificate digest mismatch"));}
+    let namespace=certificate.namespace.trim_end_matches('/');
+    if protected(store.root(),namespace)? && !certificate.protected {return Err(bad("established protection refuses best-effort certificate"));}
+    let commit_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
+    let commit=store.get(&commit_name)?;
+    check_commit_put(store.root(),&commit_name,&commit)?;
+    (if certificate.upgrade {certificate.verify_placement_for_envelope(&commit)} else {certificate.verify_for_envelope(&commit)}).map_err(io::Error::other)?;
+    let own:crate::recovery_certificate::Receipt=serde_json::from_slice(&receipt(store,&commit_name,certificate.assignment_epoch)?).map_err(io::Error::other)?;
+    if !certificate.receipts.iter().any(|r|r.authority==own.authority && r.signature==own.signature && r.dependencies==own.dependencies) {return Err(bad("shared certificate omits exact durable admission"));}
+    let base=format!("{DIRECTORY}/shared-assignments/{}",hex::encode(certificate.owner()));
+    atomic_write(store.root(),&format!("{base}/namespace"),namespace.as_bytes(),store.faults.as_deref())?;
+    let epoch_path=format!("{base}/epoch");
+    match read_bounded(checked(store.root(),&epoch_path)?) {
+        Ok(bytes)=>{let previous:u64=serde_json::from_slice(&bytes).map_err(io::Error::other)?;if certificate.assignment_epoch<previous {return Err(bad("shared home assignment cannot roll back"));}},
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
+    }
+    let bindings_path=format!("{base}/bindings");
+    let mut bindings:std::collections::BTreeMap<String,crate::recovery_certificate::Binding>=match read_bounded(checked(store.root(),&bindings_path)?) {
+        Ok(bytes)=>serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Default::default(),Err(e)=>return Err(e),
+    };
+    for binding in &certificate.bindings {
+        let key=hex::encode(binding.authority);
+        if bindings.get(&key).is_some_and(|b|b!=binding) {return Err(bad("shared authority cannot be relabelled into another home"));}
+        bindings.insert(key,binding.clone());
+    }
+    let assignment_path=format!("{base}/{}",certificate.assignment_epoch);
+    let assignment=serde_json::to_vec(&certificate.bindings).map_err(io::Error::other)?;
+    match read_bounded(checked(store.root(),&assignment_path)?) {
+        Ok(bytes) if bytes!=assignment=>return Err(bad("shared assignment epoch collision")),Ok(_)=>{},
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>atomic_write(store.root(),&assignment_path,&assignment,store.faults.as_deref())?,Err(e)=>return Err(e),
+    }
+    atomic_write(store.root(),&bindings_path,&serde_json::to_vec(&bindings).map_err(io::Error::other)?,store.faults.as_deref())?;
+    atomic_write(store.root(),&epoch_path,&serde_json::to_vec(&certificate.assignment_epoch).map_err(io::Error::other)?,store.faults.as_deref())?;
+    sync_parents(store.root(),&store.root().join(base))?;
+    let path=certificate_path(name);
+    match read_bounded(checked(store.root(),&path)?) {
+        Ok(old) if old!=bytes=>return Err(bad("shared certificate identity collision")),Ok(_)=>{},
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>atomic_write(store.root(),&path,bytes,store.faults.as_deref())?,Err(e)=>return Err(e),
+    }
+    sync_parents(store.root(),store.root().join(path).parent().unwrap())
+}
+
+pub(crate) fn protection_namespace(root:&Path,namespace:&str)->io::Result<String> {
+    if !namespace.trim_end_matches('/').is_empty(){return Ok(namespace.trim_end_matches('/').into());}
+    let mut owners=std::collections::BTreeSet::new();
+    for entry in fs::read_dir(checked(root,&format!("{DIRECTORY}/accounts"))?)? {
+        let account=crate::account::Account::decode(&read_bounded(entry?.path())?).map_err(io::Error::other)?;
+        if !account.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid protection owner"));}
+        owners.insert(account.owner);
+    }
+    if owners.len()!=1{return Err(io::Error::new(io::ErrorKind::PermissionDenied,"ambiguous unscoped protection owner"));}
+    Ok(format!("o/{}",hex::encode(owners.into_iter().next().unwrap())))
+}
+
+#[cfg(test)]
+mod authority_path_tests {
+    #[test]
+    fn daemon_journal_paths_cannot_escape_root_custody_reads() {
+        let root=tempfile::tempdir().unwrap();
+        for path in ["../other-store/commit","/etc/passwd","o/owner/../../commit",".retained-v1/./certificate", "bad\\name"] {
+            assert!(super::checked(root.path(),path).is_err(),"{path}");
+        }
+        assert!(super::checked(root.path(),".retained-v1/certificates/valid").is_ok());
+    }
+}
+
+/// Upgrade witnesses attest every locally admitted, unexpired commitment,
+/// not the caller's potentially incomplete List result. A staged protected
+/// certificate proves byte coverage but cannot itself acknowledge protection.
+pub struct ProtectionCoverage {digests:std::collections::BTreeSet<[u8;32]>}
+impl ProtectionCoverage {pub fn covers(&self,bytes:&[u8])->bool{self.digests.contains(blake3::hash(bytes).as_bytes())}}
+pub fn protection_coverage(root:&Path,namespace:&str)->io::Result<ProtectionCoverage>{
+    let canonical=protection_namespace(root,namespace)?;let mut coverage=ProtectionCoverage{digests:Default::default()};
+    let entries=match fs::read_dir(checked(root,&format!("{DIRECTORY}/certificates"))?){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(coverage),Err(e)=>return Err(e)};
+    for entry in entries{let entry=entry?;if !entry.file_type()?.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid certificate inventory"));}let bytes=read_bounded(entry.path())?;
+        let digests=if let Ok(cert)=serde_json::from_slice::<crate::shared_recovery::Certificate>(&bytes){
+            if !cert.protected || cert.namespace.trim_end_matches('/')!=canonical{continue;}
+            let name=format!("{}recovery/commits/{}",cert.namespace,hex::encode(cert.commit));let candidate=match read_bounded(checked(root,&name)?).or_else(|_|read(root,&name,&hex::encode(cert.commit))){Ok(bytes)=>bytes,Err(_)=>continue};
+            match cert.placement_covered_digests(&candidate){Ok(digests)=>digests,Err(_)=>continue}
+        }else if let Ok(cert)=serde_json::from_slice::<crate::recovery_certificate::Certificate>(&bytes){
+            if !cert.protected || format!("o/{}",hex::encode(cert.owner))!=canonical{continue;}
+            let prefix=if namespace.trim_end_matches('/').is_empty(){String::new()}else{format!("{canonical}/")};let name=format!("{prefix}recovery/commits/{}",hex::encode(cert.commit));
+            let candidate=match read_bounded(checked(root,&name)?).or_else(|_|read(root,&name,&hex::encode(cert.commit))){Ok(bytes)=>bytes,Err(_)=>continue};
+            match cert.placement_covered_digests(&candidate){Ok(digests)=>digests,Err(_)=>continue}
+        }else{continue};
+        for digest in digests{coverage.digests.insert(digest);if coverage.digests.len()>100_000{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"verified upgrade coverage exceeds100000 identity budget"));}}
+    }Ok(coverage)
+}
+pub fn protected_inventory(root:&Path,namespace:&str,commits:&[(String,Vec<u8>)])->io::Result<bool>{if commits.is_empty(){return Ok(true);}let coverage=protection_coverage(root,namespace)?;Ok(commits.iter().all(|(_,bytes)|coverage.covers(bytes)))}
+
+pub(crate) fn local_protected_inventory(root:&Path,namespace:&str)->io::Result<bool> {
+    let prefix=if namespace.trim_end_matches('/').is_empty(){"recovery/commits/".into()}else{format!("{}/recovery/commits/",namespace.trim_end_matches('/'))};
+    let entries=match fs::read_dir(checked(root,&format!("{DIRECTORY}/pins"))?) {
+        Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e),
+    };
+    let mut coverage=None;
+    for entry in entries {
+        let entry=entry?;
+        if !entry.file_type()?.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid admitted inventory"));}
+        let pins:Pins=serde_json::from_slice(&read_bounded(entry.path())?).map_err(io::Error::other)?;
+        if !pins.name.starts_with(&prefix){continue;}
+        let bytes=read_bounded(checked(root,&pins.name)?).or_else(|_|read(root,&pins.name,&pins.digest))?;
+        if blake3::hash(&bytes).to_hex().as_str()!=pins.digest{return Err(io::Error::new(io::ErrorKind::InvalidData,"admitted inventory is corrupt"));}
+        if coverage.is_none(){coverage=Some(protection_coverage(root,namespace)?);}
+        if !coverage.as_ref().unwrap().covers(&bytes){return Ok(false);}
+
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod canonical_resource_tests {
+    use super::*;
+    #[cfg(target_os="linux")]
+    fn sweep_fixture()->(tempfile::TempDir,DirStore,String,PathBuf,PathBuf){
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
+        let mut last=PathBuf::new();for i in 0..300{let name=format!("o/test/pieces/{i}");last=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&last).unwrap();fs::write(last.join("name"),name).unwrap();}
+        let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();
+        for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}(dir,store,digest,object,last)
+    }
+    #[cfg(target_os="linux")]
+    #[cfg(all(target_os="linux",target_pointer_width="64"))]
+    #[test]
+    fn authenticated_pin_checkpoint_resumes_exact_directory_cookie_and_scope() {
+        let dir=tempfile::tempdir().unwrap();let _store=DirStore::create_local(dir.path()).unwrap();let pins=dir.path().join(DIRECTORY).join("pins");fs::create_dir_all(&pins).unwrap();
+        for i in 0..17u8{let row=Pins{name:"target".into(),digest:hex::encode([i;32]),dependencies:vec![]};fs::write(pins.join(i.to_string()),serde_json::to_vec(&row).unwrap()).unwrap();}
+        let names=std::collections::BTreeSet::from(["target".into()]);let mut audit=PinAudit::begin(dir.path(),names.clone()).unwrap();assert!(!audit.advance(dir.path(),&mut |_|{}).unwrap());
+        let saved=serde_json::to_vec(&audit.checkpoint().unwrap()).unwrap();drop(audit);
+        assert!(PinAudit::resume_authenticated(dir.path(),&std::collections::BTreeSet::from(["wrong".into()]),serde_json::from_slice(&saved).unwrap()).is_err());
+        let mut resumed=PinAudit::resume_authenticated(dir.path(),&names,serde_json::from_slice(&saved).unwrap()).unwrap();assert!(!resumed.advance(dir.path(),&mut |_|{}).unwrap());assert!(resumed.advance(dir.path(),&mut |_|{}).unwrap());
+        let done=serde_json::to_vec(&resumed.checkpoint().unwrap()).unwrap();let evidence=resumed.finish().unwrap();for i in 0..17{assert!(evidence.pinned(dir.path(),"target",&[i;32]).unwrap());}
+        let mut complete=PinAudit::resume_authenticated(dir.path(),&names,serde_json::from_slice(&done).unwrap()).unwrap();let mut reads=0;assert!(complete.advance(dir.path(),&mut |n|reads+=n).unwrap());assert_eq!(reads,0);
+        fs::write(pins.join("new"),b"new source publication").unwrap();assert!(PinAudit::resume_authenticated(dir.path(),&names,serde_json::from_slice(&saved).unwrap()).is_err());
+    }
+    #[test]
+    fn unrelated_writes_do_not_restart_canonical_sweep() {
+        let(dir,store,digest,object,_)=sweep_fixture();assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        store.put("o/test/pieces/unrelated",b"unrelated bytes").unwrap();for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+        collect_object(dir.path(),&digest).unwrap();assert!(!object.exists(),"unrelated capture restarted or blocked final-reference sweep");
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn moved_fallback_alias_invalidates_canonical_sweep() {
+        let(dir,store,digest,object,last)=sweep_fixture();assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        let sibling=last.parent().unwrap().read_dir().unwrap().map(|e|e.unwrap().path()).find(|p|p!=&last).unwrap();
+        fs::write(last.join(&digest),b"detached fallback").unwrap();fs::rename(last.join(&digest),sibling.join(&digest)).unwrap();for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        let mut done=false;for _ in 0..10{match collect_object(dir.path(),&digest){Ok(())=>{done=true;break},Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>panic!("{e}")}}assert!(done);assert!(object.exists());
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn notification_overflow_invalidates_canonical_sweep() {
+        let(dir,store,digest,object,_)=sweep_fixture();let churn=dir.path().join("notification-churn");fs::create_dir(&churn).unwrap();for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        // Inject the kernel's actual overflow flag through the production
+        // event validation path, independent of host queue-size tuning.
+        crate::usage_index::inject_queue_overflow(dir.path());
+        assert!(collect_object(dir.path(),&digest).is_err());assert!(object.exists());
+        for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock,"observer replacement must invalidate prior negative evidence");assert!(object.exists());
+    }
+    #[test]
+    fn stale_reference_index_rebuild_is_bounded_and_atomic() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let pins=dir.path().join(DIRECTORY).join("pins");fs::create_dir_all(&pins).unwrap();
+        let row=Pins{name:"o/test/recovery/commits/target".into(),digest:"09".repeat(32),dependencies:vec![]};
+        for i in 0..17{fs::write(pins.join(i.to_string()),serde_json::to_vec(&row).unwrap()).unwrap();}
+        // Model a legacy mode0 cache whose recorded source epoch is current.
+        // Only this isolated test constructs it with VACUUM; production must
+        // migrate via bounded scratch rebuild, never hot-path whole-DB VACUUM.
+        {let connection=rusqlite::Connection::open(crate::reference_index::path(dir.path())).unwrap();connection.execute_batch("PRAGMA auto_vacuum=NONE; VACUUM;").unwrap();}
+        {let index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),true).unwrap();index.mark_current(&pins).unwrap();assert!(!index.is_compactable().unwrap());}
+        assert!(!store.reconcile_reference_index().unwrap());assert!(!crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),false).unwrap().current(&pins).unwrap());
+        assert!(!store.reconcile_reference_index().unwrap());assert!(store.reconcile_reference_index().unwrap());
+        assert!(crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),false).unwrap().current(&pins).unwrap());
+        assert_eq!(pins_for_name(dir.path(),&row.name).unwrap(),vec![[9;32]]);
+        assert!(!dir.path().join(DIRECTORY).join("reference-index.next.sqlite").exists());
+    }
+    #[test]
+    fn independent_pin_audit_yields_and_invalidates_changed_sources() {
+        let dir=tempfile::tempdir().unwrap();let _store=DirStore::create_local(dir.path()).unwrap();let pins=dir.path().join(DIRECTORY).join("pins");fs::create_dir_all(&pins).unwrap();
+        let row=Pins{name:"target".into(),digest:"07".repeat(32),dependencies:vec![]};
+        for i in 0..17{fs::write(pins.join(i.to_string()),serde_json::to_vec(&row).unwrap()).unwrap();}
+        let mut audit=PinAudit::begin(dir.path(),std::collections::BTreeSet::from(["target".into()])).unwrap();assert!(!audit.advance(dir.path(),&mut |_|{}).unwrap());
+        fs::write(pins.join("new-publication"),serde_json::to_vec(&row).unwrap()).unwrap();assert!(audit.advance(dir.path(),&mut |_|{}).is_err());
+        let mut restarted=PinAudit::begin(dir.path(),std::collections::BTreeSet::from(["target".into()])).unwrap();let mut slices=0;while !restarted.advance(dir.path(),&mut |_|{}).unwrap(){slices+=1;}assert_eq!(slices,2);
+        assert!(restarted.finish().unwrap().pinned(dir.path(),"target",&[7;32]).unwrap());
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn canonical_reference_sweep_yields_and_rechecks_kernel_generation() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
+        let mut last=std::path::PathBuf::new();for i in 0..300{let name=format!("o/test/pieces/{i}");last=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&last).unwrap();fs::write(last.join("name"),name).unwrap();}
+        let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();
+        for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        // A repaired retained alias can be a different inode; nlink alone does
+        // not establish absence. Its creation must invalidate prior scan work.
+        fs::write(last.join(&digest),b"damaged old inode").unwrap();
+        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        let mut complete=false;for _ in 0..10{match collect_object(dir.path(),&digest){Ok(())=>{complete=true;break},Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>panic!("{e}")}}assert!(complete);assert!(object.exists());
+    }
+    #[test]
+    fn canonical_gc_preserves_payload_when_reference_directory_cannot_be_read() {
+        let root=tempfile::tempdir().unwrap();let digest=blake3::hash(b"payload").to_hex().to_string();
+        let base=root.path().join(DIRECTORY);fs::create_dir_all(base.join("objects")).unwrap();
+        let object=base.join("objects").join(&digest);fs::write(&object,b"payload").unwrap();
+        fs::write(base.join("names"),b"damaged directory").unwrap();
+        assert!(collect_object(root.path(),&digest).is_err());assert_eq!(read_bounded(&object).unwrap(),b"payload");
+    }
+}
