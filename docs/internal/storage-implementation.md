@@ -64,6 +64,60 @@ closures and authenticated equivalence evidence are reused; currently this
 covers the restricted extraction and proof checks. An unchanged runtime binary
 alone does not authorize skipping its validation.
 
+## Retention audit traceability
+
+Each finding of the [retention hardware audit](audit-retention-hardware.md)
+(RH), plus the root path finding raised after it, maps to its regression
+check and the specification it serves. "Protocol" is
+[storage-retention-protocol.md](../design/storage-retention-protocol.md);
+"OS" is [storage.md, OS enforcement](../design/storage.md#os-enforcement-of-retention);
+"Bounds" is the resource paragraph at the end of storage.md. Unit tests are
+in `core/storage/store/src` unless a path is given; `retention.py` is the
+`storage-retention` ZFS VM test.
+
+| Finding | Regression check | Spec |
+| --- | --- | --- |
+| RH-1 P1 expiry leaves the canonical payload inode allocated and charged as system | `expiry_frees_the_payload_inode_and_its_charge` (no link to the inode remains anywhere in the store; owner charge 0; not moved to system), `authorized_expiry_reclaims_canonical_only_after_last_name`, `canonical_gc_preserves_payload_when_reference_directory_cannot_be_read`, `canonical_reference_sweep_yields_and_rechecks_kernel_generation`, `unrelated_writes_do_not_restart_canonical_sweep`, `moved_fallback_alias_invalidates_canonical_sweep`, `notification_overflow_invalidates_canonical_sweep` | Protocol, physical reclamation |
+| RH-2 P2 identical write reads the payload six times | `identical_put_reads_the_payload_once` (per-thread read bytes below one payload plus 64 KiB) | Bounds |
+| RH-3 P2 every pin lookup reads every ledger | `pin_lookup_reads_do_not_grow_with_unrelated_ledgers` (300 unrelated ledgers add under 32 KiB), `stale_reference_index_rebuild_is_bounded_and_atomic`, `independent_pin_audit_yields_and_invalidates_changed_sources`, `omitted_accelerator_reference_cannot_authorize_deletion` | Protocol, physical reclamation; Bounds |
+| RH-4 P1 negative expiry lookups and repeated receipts create held snapshots | `retention.py` "root custodian signs only after held snapshot coverage": snapshot list unchanged after repeated receipts and unsuccessful expiry queries, personal and shared | Protocol, physical reclamation; OS |
+| RH-5 P1 root lock spans signed-time network waits and maintenance | `time_needed_under_the_root_lock_is_queued_not_collected` (net, custodian), `root_scheduling_cookies_visit_bounded_pages_and_cycle_without_full_scan`, `snapshot_clock_reset_resumes_bounded_pages_before_release` | Protocol, time evidence |
+| RH-6 P1 every root request rescans and rewrites global accounting | `only_successful_mutations_publish_accounting_and_publication_never_fails_them` (net, custodian) | Bounds |
+| RH-7 P1 write admission scans the whole store under the admission lock | `admission_after_a_small_write_does_not_rescan_history` (fewer than 64 index updates after 680 entries), `cold_inventory_reconciliation_yields_and_resumes_without_exposing_partial_totals`, `incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal`, `authority_serializes_capacity_promises_and_refuses_reserve_consumption` | Protocol, capacity; Bounds |
+| RH-8 P1 frames and full-file responses exceed memory budgets | `bodyless_rpc_refuses_an_announced_payload_before_waiting_for_its_bytes`, `oversized_frame_is_rejected_from_its_prefix_without_reading_a_body`, `json_serialization_stops_before_materializing_an_oversized_request`, `authority_workers_fit_the_effective_memory_budget`; slice and memory settings asserted in `retention.py` | Bounds |
+| RH-9 P1 every old-snapshot release scrubs all retained payload | `snapshot_validation_streams_and_reuses_only_immutable_replacement_checks`, `immutable_checkpoint_resumes_and_rejects_tamper_or_changed_binding`, `root_source_audit_resumes_authenticated_directory_cookie_after_restart`, `root_source_audit_rejects_tampering_and_invalidates_changed_publication` (net, custodian) | OS; Bounds |
+| RH-10 P2 snapshot accounting reads payloads for sizes | `retained_sizes_come_from_metadata_not_payload_reads` | Bounds |
+| RH-11 P2 whole-history vectors per old snapshot and per pass | `root_source_audit_resumes_authenticated_directory_cookie_after_restart`, `immutable_pin_audit_checkpoint_is_root_authenticated_and_resumes_after_restart`, `authenticated_pin_checkpoint_resumes_exact_directory_cookie_and_scope` | Bounds |
+| RH-12 P2 a signed-time quorum per obligation per pass | `scheduled_passes_bound_and_defer_signed_time_requests` (at most three requests a pass, none again for anchored obligations) | Protocol, time evidence |
+| RH-13 P2 unbounded metadata history | `retired_dependency_compaction_preserves_exact_membership_and_rejects_loss`, `removed_ledgers_release_owner_rows_and_compaction_budget_is_checked` | Bounds |
+| RH-14 P2 ZFS commands without deadline or output bound | `stalled_or_verbose_commands_are_killed_and_fail_closed` (net, snapshots) | OS |
+| RH-15 P2 startup capture walks the whole store | `values_from_an_old_writer_after_bootstrap_are_captured_before_mutation` covers correctness only | Bounds |
+| RH-16 P2 one root connection can stall the custodian | `progress_does_not_extend_the_request_deadline`, `a_full_accept_backlog_is_refused_without_a_blocking_connect` (coverage.rs) | Bounds |
+| Root writes through daemon-planted symlinks (found 2026-12-13): proofs were written with path-based rename and chmod under the retention UID's tree | `planted_symlinks_never_redirect_root_writes_reads_or_modes` (net, rootfs), `planted_symlinks_in_the_daemon_tree_never_redirect_root_proofs` (net, custodian) | OS |
+
+Remaining gaps, stated rather than closed:
+
+- RH-15: the one-time legacy capture is paced and idempotent but not
+  resumable mid-walk; a restart walks again from the start, and the daemon
+  does not serve until it finishes. Only stores written before retention
+  existed take this path.
+- RH-13: retirement tombstones, signed proofs and root dependency
+  membership persist after envelope compaction. Byte reserves do not budget
+  inodes.
+- Snapshot usage accounting (`snapshots.rs`) still lists every held
+  snapshot's retained versions on each maintenance run. It reads metadata
+  only and holds no lock, but it is a whole-inventory pass per run rather
+  than a resumable slice. Held snapshots are normally few because covered
+  ones are released.
+- Root reads through library code (`DirStore`, `retention_lifecycle`) on the
+  live store check each path component for symlinks before opening
+  (`retention::checked`), which is check-then-open, not descriptor-relative.
+  Those reads never write, and the receipt path verifies the bytes it signs
+  against the held immutable snapshot. Writes, mode changes and removals by
+  root in daemon-owned trees go through `retention/rootfs.rs` only.
+- No HDD latency, peak RSS under mixed load or large-history throughput has
+  been measured on real ZFS; the bounds above are counts, not SLOs.
+
 ## Explicit assumptions and deferred work
 
 - Physical home labels are trusted owner enrollment facts, not server claims.
