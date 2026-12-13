@@ -14,6 +14,8 @@ work=$here/target/src/ci-$(echo "$rev" | cut -c1-12)
 mkdir -p "$work"
 git -C "$repo" archive "$rev" Cargo.toml Cargo.lock core/ci/core | tar -x -C "$work"
 sed -i '/^members = \[/,/^\]/c\members = ["core/ci/core"]' "$work/Cargo.toml"
+# the vendored transport patch is outside the extracted core
+sed -i '/^\[patch\.crates-io\]/,/^$/d' "$work/Cargo.toml"
 cd "$work/core/ci/core"
 CARGO_TARGET_DIR=$here/target/cargo-ci "$bin/charon" cargo --preset=aeneas --dest-file="$here/target/ci.llbc"
 cd "$here"
