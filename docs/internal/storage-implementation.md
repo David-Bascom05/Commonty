@@ -233,15 +233,20 @@ Open items:
 - Client list chunks for certificates sit outside the record metadata set,
   so the local cache collector drops them; they are refetched from holders.
 - Handoff (net suite under load, still open). Two parallel 8-thread runs, three
-  rounds after the busy change: 5 of 6 runs pass. Reads after a box leaves no longer
-  fail. Two failures remain:
-  `files_survive_a_box_going_away_and_coming_back` failing "nothing rebuilt" at
-  net.rs:581 (repair after the box leaves), and
-  `a_relay_passes_only_when_a_box_of_another_home_reaches_it` (relay readiness
-  past 20 s, net.rs:2704). Suspects, unverified: process-wide repair state
-  shared by every World in the process, namely `resource::peer_observation`
-  (a 30 s cache keyed by box key and route, where test boxes reuse keys
-  `key(10+i)` and a box that just left still reads as up) and the single
-  `resource::repair_rounds` permit. Both are per daemon in production. Scope
-  them per Repairer/daemon as the frame budget now is, then rerun the paired
-  load runs.
+  rounds after the busy change: 4 of 6 runs pass. Reads after a box leaves no longer
+  fail. Remaining failures, each seen once:
+  - `files_survive_a_box_going_away_and_coming_back`: "nothing rebuilt"
+    (net.rs:581, repair after the box leaves).
+  - `a_relay_passes_only_when_a_box_of_another_home_reaches_it`: relay
+    readiness past 20 s (net.rs:2704).
+  - `over_the_transport_cloudflare_carries_no_frame`: "accounting
+    reconciliation pending (256-entry / 25 ms slice)" (net.rs:2235), a
+    time-sliced reconciliation answering pending under CPU load.
+
+  Suspects, unverified: process-wide repair state shared by every World in
+  the process, namely `resource::peer_observation` (a 30 s cache keyed by box
+  key and route, where test boxes reuse keys `key(10+i)` and a box that just
+  left still reads as up) and the single `resource::repair_rounds` permit.
+  Both are per daemon in production. Scope them per Repairer/daemon as the
+  frame budget now is, make callers of time-sliced reconciliation wait for
+  completion, then rerun the paired load runs.
