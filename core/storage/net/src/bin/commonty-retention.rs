@@ -4,6 +4,9 @@
 #[path = "retention/snapshots.rs"]
 mod retention_snapshots;
 #[cfg(unix)]
+#[path = "retention/rootfs.rs"]
+mod retention_rootfs;
+#[cfg(unix)]
 #[path = "retention/custodian.rs"]
 mod retention_custodian;
 use clap::{Parser, Subcommand};

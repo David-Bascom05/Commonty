@@ -499,6 +499,67 @@ mod tests {
         store.delete("o/a/two").unwrap();cycle(&store,20_000_000);assert_eq!(cycle(&store,20_000_002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(!object.exists());
         store.put("o/a/one",&bytes).unwrap();assert!(object.exists());assert_eq!(store.get("o/a/one").unwrap(),bytes);
     }
+    // bytes this thread has read through syscalls; per thread, so parallel tests do not disturb it
+    #[cfg(target_os="linux")]
+    fn thread_read_bytes()->u64 {
+        fs::read_to_string("/proc/thread-self/io").unwrap().lines().find_map(|l|l.strip_prefix("rchar:")).unwrap().trim().parse().unwrap()
+    }
+    #[cfg(unix)]
+    fn links_to(dir:&Path,inode:(u64,u64),found:&mut Vec<std::path::PathBuf>) {
+        use std::os::unix::fs::MetadataExt;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path=entry.unwrap().path();let m=fs::symlink_metadata(&path).unwrap();
+            if m.is_dir(){links_to(&path,inode,found);}else if (m.dev(),m.ino())==inode{found.push(path);}
+        }
+    }
+    // audit-retention-hardware P1: expiry left the canonical link, so the inode was never freed
+    #[test]
+    #[cfg(unix)]
+    fn expiry_frees_the_payload_inode_and_its_charge() {
+        use std::os::unix::fs::MetadataExt;
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        let bytes=vec![5;256*1024];store.put("o/a/one",&bytes).unwrap();
+        let m=fs::metadata(dir.path().join("o/a/one")).unwrap();let inode=(m.dev(),m.ino());
+        let charged=|store:&DirStore|store.retained_usage().unwrap().get("o/a").map_or(0,|u|u.payload_bytes);
+        assert!(charged(&store)>=bytes.len() as u64);
+        store.delete("o/a/one").unwrap();cycle(&store,1000);
+        assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);
+        let mut found=Vec::new();links_to(dir.path(),inode,&mut found);
+        assert!(found.is_empty(),"expired payload still linked at {found:?}");
+        assert_eq!(charged(&store),0);
+        let system=store.retained_usage().unwrap().get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
+        assert!(system<bytes.len() as u64,"expired payload moved into system accounting ({system} bytes)");
+    }
+    // audit-retention-hardware P2: an identical write read the payload six times
+    #[test]
+    #[cfg(target_os="linux")]
+    fn identical_put_reads_the_payload_once() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let bytes=vec![7;256*1024];store.put("o/a/piece",&bytes).unwrap();store.put("o/a/piece",&bytes).unwrap();
+        let before=thread_read_bytes();store.put("o/a/piece",&bytes).unwrap();let read=thread_read_bytes()-before;
+        assert!(read>=bytes.len() as u64,"the shared inode is still verified ({read} bytes)");
+        assert!(read<bytes.len() as u64+64*1024,"identical put read {read} bytes for a {} byte payload",bytes.len());
+    }
+    // audit-retention-hardware P2: every pin lookup read every recovery pin ledger
+    #[test]
+    #[cfg(target_os="linux")]
+    fn pin_lookup_reads_do_not_grow_with_unrelated_ledgers() {
+        let measure=|ledgers:usize|{
+            let dir=tempfile::tempdir().unwrap();DirStore::create_local(dir.path()).unwrap();
+            for i in 0..ledgers {
+                let pins=retention::Pins{name:format!("o/a/recovery/commits/{i}"),digest:"00".repeat(32),dependencies:(0..10u8).map(|d|(format!("o/a/dep/{i}/{d}"),[d;32])).collect()};
+                atomic_write(dir.path(),&format!(".retained-v1/pins/{i}"),&encoded(&pins).unwrap(),None).unwrap();
+            }
+            retention::bootstrap_pin_index(dir.path()).unwrap();
+            assert!(retention::pins_for_name(dir.path(),"o/a/absent").unwrap().is_empty());
+            let before=thread_read_bytes();assert!(retention::pins_for_name(dir.path(),"o/a/absent").unwrap().is_empty());
+            let read=thread_read_bytes()-before;
+            assert!(!retention::pins_for_name(dir.path(),&format!("o/a/dep/{}/3",ledgers.saturating_sub(1))).unwrap().is_empty()||ledgers==0);
+            read
+        };
+        let (empty,large)=(measure(0),measure(300));
+        assert!(large<empty+32*1024,"absent-name lookup read {empty} bytes with no ledgers, {large} with 300 unrelated");
+    }
     #[test]
     fn omitted_accelerator_reference_cannot_authorize_deletion() {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();let name="o/a/piece";let bytes=b"keep independently pinned";let digest=key_bytes(bytes);
