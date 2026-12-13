@@ -48,6 +48,9 @@ fn slots_for(ram: usize, cgroup_limit: Option<usize>) -> usize {
     (bytes / FRAME_RESERVATION).min(4)
 }
 
+/// A budget the size of one box's: what one serving daemon admits.
+pub fn per_server() -> Budget { Budget::new(frame_slots(), CONNECTIONS) }
+
 pub fn network() -> &'static Budget {
     static BUDGET: OnceLock<Budget> = OnceLock::new();
     BUDGET.get_or_init(|| Budget::new(frame_slots(), CONNECTIONS))

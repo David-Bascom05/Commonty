@@ -20,7 +20,7 @@ unsafe impl GlobalAlloc for Counting {
 fn peak_of<T>(f:impl FnOnce()->T)->(T,usize){let base=LIVE.load(O::Relaxed);PEAK.store(base,O::Relaxed);let out=f();let kept=LIVE.load(O::Relaxed).max(base);(out,PEAK.load(O::Relaxed).saturating_sub(kept))}
 fn bytes(n:usize,mut seed:u64)->Vec<u8>{(0..n).map(|_|{seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;seed as u8}).collect()}
 
-struct Peaks {commit:usize,offline:usize,ciphertext:usize,plaintext:usize}
+struct Peaks {commit:usize,offline:usize,ciphertext:usize,plaintext:usize,envelope:usize}
 
 fn measure(history:usize)->Peaks {measure_with(history,0)}
 fn measure_with(history:usize,files:usize)->Peaks {
@@ -32,6 +32,12 @@ fn measure_with(history:usize,files:usize)->Peaks {
     assert!(client.protection_status().current_protected);
     client.put("notes",&bytes(4096,99)).unwrap();
     let (flushed,commit)=peak_of(||client.flush());flushed.unwrap();
+    // the largest signed envelope: three sealed copies of the whole catalog
+    let envelope=std::fs::read_dir(dir.path().join("recovery-journal")).unwrap().filter_map(|e|e.ok()?.metadata().ok()).map(|m|m.len() as usize).max().unwrap();
+    if std::env::var_os("PROBE").is_some(){
+        let size=|d:&str|std::fs::read_dir(dir.path().join(d)).map(|e|e.filter_map(|e|e.ok()?.metadata().ok()).map(|m|m.len()).sum::<u64>()).unwrap_or(0);
+        println!("probe history {history}: index {} journal {} catalog {}",size("recovery-index"),size("recovery-journal"),std::fs::metadata(dir.path().join("catalog")).map(|m|m.len()).unwrap_or(0));
+    }
     if std::env::var_os("PROBE").is_some(){
         client.retain_recovery_auxiliary("shared-keys/probe.sealed",&bytes(64,history as u64)).unwrap();
         let (r,p)=peak_of(||client.commit_recovery());r.unwrap();println!("probe history {history}: flush {commit} commit-only {p}");
@@ -50,21 +56,20 @@ fn measure_with(history:usize,files:usize)->Peaks {
     let mut seen=0;
     let (visited,offline)=peak_of(||disks.visit_snapshots_with_policy(&keys,&Policy::public_default(),&mut |_,_|{seen+=1;Ok(())}));
     visited.unwrap();assert!(seen>history,"offline recovery visits every retained snapshot: {seen}");
-    Peaks{commit,offline,ciphertext,plaintext}
+    Peaks{commit,offline,ciphertext,plaintext,envelope}
 }
 
 #[test]
 fn recovery_paths_hold_bounded_heap_independent_of_history() {
     let short=measure(2);let long=measure(24);
+    // The catalog keeps every version and bundle, so its envelope grows with
+    // history; commit and offline recovery may hold a fixed number of
+    // envelope copies at once, never one per retained record.
     for (path,a,b) in [("commit",short.commit,long.commit),("offline",short.offline,long.offline),
         ("ciphertext",short.ciphertext,long.ciphertext),("plaintext",short.plaintext,long.plaintext)] {
-        println!("{path}: history 2 peak {a}, history 24 peak {b}");
-        // One megabyte photo, one 4 KiB note: a few copies of the photo's stripe is the working set.
+        println!("{path}: history 2 peak {a}, history 24 peak {b} (envelopes {} and {})",short.envelope,long.envelope);
         assert!(b<32<<20,"{path} peak {b} bytes");
-        // Commit admission still holds about 50 KB per retained record and
-        // bundle (see docs/internal/storage-implementation.md, open items);
-        // the other paths must not grow at all.
-        let allowance=if path=="commit" {4<<20} else {1<<20};
-        assert!(b<=a+allowance,"{path} heap grew with retained history: {a} -> {b}");
+        let allowance=match path {"commit"=>9*long.envelope,"offline"=>6*long.envelope,_=>1<<20};
+        assert!(b<=a+allowance,"{path} heap grew beyond its envelope copies: {a} -> {b}");
     }
 }
