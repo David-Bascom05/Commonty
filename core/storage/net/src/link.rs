@@ -192,9 +192,18 @@ async fn serve_all_budget(
                     stream = conn.accept() => {
                         let Ok(mut s) = stream else { break; };
                         let Ok(local) = per_connection.clone().try_acquire_owned() else { continue; };
-                        let Some(budget) = budget.frame() else { continue; };
                         let server = server.clone();
+                        let (frames, busy_wait) = (budget.frames.clone(), budget.busy_wait);
                         tasks.spawn(async move {
+                            // Wait for a slot before reading: the request stays in
+                            // QUIC's flow-control window. Past the wait, say busy.
+                            let Ok(Ok(budget)) = tokio::time::timeout(busy_wait, frames.acquire_owned()).await else {
+                                let _ = tokio::time::timeout(crate::resource::FRAME_TIME, async {
+                                    s.send.write_all(crate::wire::BUSY).await?;
+                                    s.send.shutdown().await
+                                }).await;
+                                return;
+                            };
                             let Ok(Ok(frame)) = tokio::time::timeout(crate::resource::FRAME_TIME, read_frame(&mut s.recv)).await else { return; };
                             // The blocking task owns permits: cancellation cannot free
                             // admission while disk work is still running.
@@ -359,8 +368,13 @@ mod admission_tests {
         // Larger than MemTransport's pipe, so completion proves the reader is active.
         first.send.write_all(&vec![1; 1 << 20]).await.unwrap();
         assert_eq!(budget.frames.available_permits(), 0);
+        // A second request waits for a slot without being read, then hears
+        // busy (paused time runs the bounded wait): never a dropped stream.
         let mut refused = conn.open().await.unwrap();
-        assert_eq!(refused.recv.read(&mut [0; 1]).await.unwrap(), 0);
+        refused.send.write_all(b"second request").await.unwrap();
+        let mut said = Vec::new();
+        refused.recv.read_to_end(&mut said).await.unwrap();
+        assert_eq!(said, crate::wire::BUSY);
         // Paused time advances deterministically to the incomplete-frame deadline.
         let permit = budget.frames.acquire().await.unwrap();
         assert_eq!(sink.0.load(Ordering::SeqCst), 0);

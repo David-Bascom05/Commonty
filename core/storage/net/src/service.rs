@@ -115,7 +115,13 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                 incoming_deadline = tokio::time::Instant::now() + crate::resource::FRAME_TIME;
                 match m {
                 Some(Ok(Message::Binary(data))) if data.len() > 4 => {
-                    let Some(permit) = crate::resource::network().frame() else { continue; };
+                    let Some(permit) = crate::resource::network().frame() else {
+                        // already received: holding it would be unbounded; say busy
+                        let mut msg = data[..4].to_vec();
+                        msg.extend_from_slice(crate::wire::BUSY);
+                        let _ = out.send((Message::Binary(msg.into()), None)).await;
+                        continue;
+                    };
                     let s = server.clone();
                     let out = out.clone();
                     handlers.spawn(async move {
