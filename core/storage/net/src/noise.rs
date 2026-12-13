@@ -106,9 +106,9 @@ fn write_frame(stream: &mut TcpStream, t: &mut snow::TransportState, frame: &[u8
     stream.flush()
 }
 fn read_frame(stream: &mut TcpStream, t: &mut snow::TransportState) -> io::Result<Vec<u8>> {
-    read_frame_admitted(stream, t, false).map(|(frame, _)| frame)
+    read_frame_admitted(stream, t, None).map(|(frame, _)| frame)
 }
-fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, admitted: bool) -> io::Result<(Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>)> {
+fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, admitted: Option<&crate::resource::Budget>) -> io::Result<(Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>)> {
     let deadline = Instant::now() + crate::resource::FRAME_TIME;
     let mut buf = vec![0u8; MOST_MESSAGE];
     let mut plain = Vec::new();
@@ -117,8 +117,8 @@ fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, adm
     let mut permit = None;
     loop {
         let msg = receive_until(stream, deadline)?;
-        if admitted && permit.is_none() {
-            permit = Some(crate::resource::network().frame().ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
+        if let (Some(budget), None) = (admitted, &permit) {
+            permit = Some(budget.frame().ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
         }
         let n = t.read_message(&msg, &mut buf).map_err(err)?;
         let mut bytes = &buf[..n];
@@ -201,9 +201,19 @@ impl Client {
 // The box's end of one connection: the handshake, then frames in and answers
 // out until the caller goes.
 pub fn serve_connection(
+    stream: TcpStream,
+    s: &Static,
+    handle: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> io::Result<()> {
+    serve_connection_with(stream, s, handle, crate::resource::network())
+}
+
+// The same, admitting frames against this server's own budget.
+pub fn serve_connection_with(
     mut stream: TcpStream,
     s: &Static,
     handle: &dyn Fn(&[u8]) -> Vec<u8>,
+    budget: &crate::resource::Budget,
 ) -> io::Result<()> {
     bound_socket(socket2::SockRef::from(&stream))?;
     stream.set_read_timeout(Some(Duration::from_secs(300)))?;
@@ -220,7 +230,7 @@ pub fn serve_connection(
     send(&mut stream, &buf[..n])?;
     let mut t = hs.into_transport_mode().map_err(err)?;
     loop {
-        let (frame, _permit) = match read_frame_admitted(&mut stream, &mut t, true) {
+        let (frame, _permit) = match read_frame_admitted(&mut stream, &mut t, Some(budget)) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
@@ -238,17 +248,29 @@ pub async fn serve(
     key: SigningKey,
     handle: Handler,
 ) -> io::Result<()> {
+    serve_with(listener, key, handle, crate::resource::network().clone()).await
+}
+
+// The same, with the connections and frames of this server alone: admission
+// belongs to the serving box (its daemon's one budget), never to every server
+// that happens to share a process.
+pub async fn serve_with(
+    listener: tokio::net::TcpListener,
+    key: SigningKey,
+    handle: Handler,
+    budget: crate::resource::Budget,
+) -> io::Result<()> {
     bound_socket(socket2::SockRef::from(&listener))?;
     let s = std::sync::Arc::new(Static::of(&key));
     loop {
         let (conn, _) = listener.accept().await?;
-        let Ok(connection_permit) = crate::resource::network().connections.clone().try_acquire_owned() else { continue; };
+        let Ok(connection_permit) = budget.connections.clone().try_acquire_owned() else { continue; };
         let conn = conn.into_std()?;
         conn.set_nonblocking(false)?;
-        let (s, handle) = (s.clone(), handle.clone());
+        let (s, handle, budget) = (s.clone(), handle.clone(), budget.clone());
         tokio::task::spawn_blocking(move || {
             let _connection_permit = connection_permit;
-            let _ = serve_connection(conn, &s, handle.as_ref());
+            let _ = serve_connection_with(conn, &s, handle.as_ref(), &budget);
         });
     }
 }
@@ -256,6 +278,24 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Two servers in one process (tests, or tools) must not refuse each
+    // other's frames: admission is the serving box's, not the process's.
+    #[test]
+    fn a_saturated_budget_elsewhere_does_not_refuse_this_server() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let key = SigningKey::from_bytes(&[71; 32]);
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        rt.spawn(serve_with(listener, key.clone(), std::sync::Arc::new(|frame: &[u8]| frame.to_vec()), crate::resource::per_server()));
+        // every frame permit of the process-wide budget is taken
+        let global = crate::resource::network();
+        let held: Vec<_> = std::iter::from_fn(|| global.frame()).collect();
+        assert!(global.frame().is_none() && !held.is_empty());
+        let mut client = Client::connect(&format!("http://{addr}"), &key.verifying_key().to_bytes()).unwrap();
+        assert_eq!(client.exchange(b"still admitted").unwrap(), b"still admitted");
+        drop(held);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

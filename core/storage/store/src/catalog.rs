@@ -878,6 +878,15 @@ impl Catalog {
                 self.manifests.insert(h, refs);
             }
             Entry::Chunk(id, l) => {
+                // A chunk appended at the end of a still-open bundle extends
+                // it here: the log need not repeat the bundle's whole chunk list
+                // for every small file (see Client::append_chunks).
+                if let Some(rec) = self.bundles.get_mut(&l.bundle) {
+                    if rec.state == BundleState::Open && l.offset == rec.len && !self.chunks.contains_key(&id) {
+                        rec.chunks.push(ChunkRef { id, len: l.sealed as u64 });
+                        rec.len += l.sealed as u64;
+                    }
+                }
                 self.chunks.insert(id, l);
             }
             Entry::Bundle(b) => {

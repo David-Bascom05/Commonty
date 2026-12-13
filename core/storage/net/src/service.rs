@@ -30,10 +30,21 @@ pub async fn direct(
     server: Arc<dyn crate::disks::Handle>,
     key: SigningKey,
 ) -> std::io::Result<()> {
-    crate::noise::serve(
+    direct_with(listener, server, key, crate::resource::network().clone()).await
+}
+
+// The same against a budget of this server's own.
+pub async fn direct_with(
+    listener: tokio::net::TcpListener,
+    server: Arc<dyn crate::disks::Handle>,
+    key: SigningKey,
+    budget: crate::resource::Budget,
+) -> std::io::Result<()> {
+    crate::noise::serve_with(
         listener,
         key,
         Arc::new(move |frame: &[u8]| server.handle(frame)),
+        budget,
     )
     .await
 }

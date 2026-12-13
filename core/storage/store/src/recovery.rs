@@ -97,8 +97,25 @@ fn unhex(s: &str) -> Result<Vec<u8>, Error> {
 
 impl Envelope {
     fn signed(&self) -> Result<Vec<u8>, Error> {
-        let mut unsigned = self.clone();
-        unsigned.signature.clear();
+        // The same JSON as the envelope with its signature cleared, written
+        // from borrowed fields: cloning first copied every sealed catalog.
+        #[derive(Serialize)]
+        struct Unsigned<'a> {
+            schema: u32, protected: bool, account: &'a str, signer: &'a str, recovery: &'a str, device: &'a str,
+            generation: u64, shared: &'a str, covers: &'a [String], predecessors: &'a [String], sequence: u64,
+            requirements: &'a [crate::recovery_certificate::RequiredGroup],
+            #[serde(skip_serializing_if="<[_]>::is_empty")] bootstrap_anchors: &'a [crate::recovery_certificate::Binding],
+            #[serde(skip_serializing_if="<[_]>::is_empty")] protection_witnesses: &'a [crate::recovery_certificate::ProtectionLatchReceipt],
+            #[serde(skip_serializing_if="<[_]>::is_empty")] retained_envelopes: &'a [Vec<u8>],
+            #[serde(skip_serializing_if="<[_]>::is_empty")] metadata_chunks: &'a [MetadataChunk],
+            #[serde(skip_serializing_if="Option::is_none")] requirement_list: Option<&'a crate::recovery_list::ListRef>,
+            signature: &'a str,
+        }
+        let unsigned = Unsigned { schema: self.schema, protected: self.protected, account: &self.account, signer: &self.signer,
+            recovery: &self.recovery, device: &self.device, generation: self.generation, shared: &self.shared, covers: &self.covers,
+            predecessors: &self.predecessors, sequence: self.sequence, requirements: &self.requirements, bootstrap_anchors: &self.bootstrap_anchors,
+            protection_witnesses: &self.protection_witnesses, retained_envelopes: &self.retained_envelopes, metadata_chunks: &self.metadata_chunks,
+            requirement_list: self.requirement_list.as_ref(), signature: "" };
         let mut out = DOMAIN.to_vec();
         out.extend(bounded_json(&unsigned,MAX_ENVELOPE)?);
         Ok(out)
@@ -134,6 +151,9 @@ impl Envelope {
         protection_witnesses:&[crate::recovery_certificate::ProtectionLatchReceipt],retained_envelopes:Vec<Vec<u8>>)->Result<Vec<u8>,Error> {
         Self::create_retaining_inner(catalog,ring,account,device,protected,covers,predecessors,sequence,requirements,auxiliary,bootstrap_anchors,protection_witnesses,retained_envelopes,None)
     }
+
+    #[cfg(test)]
+    fn signed_by_clone(&self)->Vec<u8> {let mut u=self.clone();u.signature.clear();let mut out=DOMAIN.to_vec();out.extend(serde_json::to_vec(&u).unwrap());out}
 
     pub fn create_retaining_chunked(catalog:&Catalog,ring:&Ring,account:&Account,device:&dyn DeviceKey,protected:bool,
         covers:Vec<String>,predecessors:Vec<String>,sequence:u64,requirements:Vec<crate::recovery_certificate::RequiredGroup>,
@@ -705,5 +725,20 @@ mod scratch_resource_tests {
         let first=scratch.put(b"one").unwrap();assert_eq!(scratch.put(b"one").unwrap(),first);
         assert!(scratch.put(b"two").is_err());assert_eq!(fs::read_dir(&scratch.path).unwrap().count(),1);
         let path=scratch.path.clone();drop(scratch);assert!(!path.exists());
+    }
+    // Signing from borrowed fields must sign exactly what the old clone signed.
+    #[test]
+    fn borrowed_signing_bytes_equal_the_cleared_clone() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=crate::Client::init(dir.path(),"sign").unwrap();
+        client.cat.device_name="m".repeat(2<<20);
+        let requirements:Vec<_>=(0..3000u32).map(|i|crate::recovery_certificate::RequiredGroup{bundle:*blake3::hash(&i.to_le_bytes()).as_bytes(),k:2,m:1,digests:vec![[1;32];3]}).collect();
+        let inline=Envelope::create(&client.cat.clone(),client.ring(),client.account(),client.device_key().as_ref(),false);
+        assert!(inline.is_err(),"a 2 MiB catalog needs chunks");
+        for requirements in [vec![],requirements] {
+            let bytes=Envelope::create_retaining_chunked(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),true,vec!["c".into()],vec!["p".into()],7,
+                requirements,&BTreeMap::new(),&[],&[],vec![],&mut |_,_|Ok(())).unwrap();
+            let (e,_)=Envelope::parse(&bytes).unwrap();
+            assert_eq!(e.signed().unwrap(),e.signed_by_clone());
+        }
     }
 }
