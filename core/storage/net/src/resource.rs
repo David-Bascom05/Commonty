@@ -19,6 +19,16 @@ impl Budget {
         Self { frames: Arc::new(Semaphore::new(frames)), connections: Arc::new(Semaphore::new(connections)) }
     }
     pub fn frame(&self) -> Option<OwnedSemaphorePermit> { self.frames.clone().try_acquire_owned().ok() }
+    /// From a blocking thread: wait for a frame slot until `deadline`. A busy
+    /// box makes a caller wait rather than fail its read; only the first Noise
+    /// message (at most 64 KiB) is held meanwhile, and connections are capped.
+    pub fn frame_until(&self, deadline: std::time::Instant) -> Option<OwnedSemaphorePermit> {
+        loop {
+            if let Some(permit) = self.frame() { return Some(permit); }
+            if std::time::Instant::now() >= deadline { return None; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 fn frame_slots() -> usize {
     // Half of the aggregate storage slice's 25% RAM allowance. Read the real

@@ -118,7 +118,7 @@ fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, adm
     loop {
         let msg = receive_until(stream, deadline)?;
         if let (Some(budget), None) = (admitted, &permit) {
-            permit = Some(budget.frame().ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
+            permit = Some(budget.frame_until(deadline).ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
         }
         let n = t.read_message(&msg, &mut buf).map_err(err)?;
         let mut bytes = &buf[..n];
@@ -295,6 +295,23 @@ mod tests {
         let mut client = Client::connect(&format!("http://{addr}"), &key.verifying_key().to_bytes()).unwrap();
         assert_eq!(client.exchange(b"still admitted").unwrap(), b"still admitted");
         drop(held);
+    }
+
+    // A box busy with its whole frame budget makes the next caller wait for a
+    // slot; refusing at once turned load into missing pieces on readers.
+    #[test]
+    fn a_busy_server_queues_frames_instead_of_dropping_them() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let key = SigningKey::from_bytes(&[72; 32]);
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = std::sync::Arc::new(|frame: &[u8]| { std::thread::sleep(Duration::from_millis(300)); frame.to_vec() });
+        rt.spawn(serve_with(listener, key.clone(), slow, crate::resource::Budget::new(1, 8)));
+        let url = format!("http://{addr}"); let public = key.verifying_key().to_bytes();
+        let answers: Vec<_> = std::thread::scope(|s| (0..4u8).map(|i| { let (url, public) = (&url, &public);
+            s.spawn(move || Client::connect(url, public).and_then(|mut c| c.exchange(&[i]))) }).collect::<Vec<_>>()
+            .into_iter().map(|h| h.join().unwrap()).collect());
+        for (i, answer) in answers.into_iter().enumerate() { assert_eq!(answer.unwrap(), vec![i as u8]); }
     }
 
     #[cfg(target_os = "linux")]
