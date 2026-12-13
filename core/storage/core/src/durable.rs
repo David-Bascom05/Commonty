@@ -103,7 +103,7 @@ fn failed_home(places: &[Place], unavailable: &[u64], home: u64) -> Vec<u64> {
 // authenticated home identities and verified holders. It does not establish
 // that catalogs, keys or retained versions have the same protection.
 pub fn survives_home_loss(holders: &[Holder], places: &[Place], k: u64, m: u64) -> bool {
-    if !valid_ratio(k, m) || places.len() == 0 || !unique_places(places) {
+    if !valid_ratio(k, m) || places.is_empty() || !unique_places(places) {
         return false;
     }
     let unavailable = unavailable_places(holders, places);
