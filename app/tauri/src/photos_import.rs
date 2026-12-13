@@ -136,7 +136,7 @@ impl Device {
         let mut all = progress().lock().unwrap_or_else(|e| e.into_inner());
         let p = all.entry(self.dir.clone()).or_default();
         if p.running && p.by_program.is_none() { return; }
-        if !p.by_program.is_some_and(|t| t.elapsed() <= PROGRAM_QUIET) {
+        if p.by_program.is_none_or(|t| t.elapsed() > PROGRAM_QUIET) {
             *p = Progress { stage: "Importing".into(), ..Progress::default() };
         }
         p.running = true;
