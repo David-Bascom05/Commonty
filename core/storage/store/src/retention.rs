@@ -380,7 +380,7 @@ impl PinCursor {
     fn next(&mut self)->Option<io::Result<PathBuf>>{use std::os::unix::ffi::OsStrExt;loop{let entry=match self.reader.read()?{Ok(entry)=>entry,Err(error)=>return Some(Err(error.into()))};self.cookie=entry.offset();let name=entry.file_name().to_bytes();if name==b"."||name==b".."{continue;}return Some(Ok(self.directory.join(std::ffi::OsStr::from_bytes(name))));}}
 }
 #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
-struct PinCursor(fs::ReadDir);
+struct PinCursor(crate::nofollow::ReadDir);
 #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
 impl PinCursor{fn open(directory:&Path)->io::Result<Self>{crate::nofollow::read_dir(directory).map(Self)}fn next(&mut self)->Option<io::Result<PathBuf>>{self.0.next().map(|entry|entry.map(|entry|entry.path()))}}
 /// Caller must authenticate this checkpoint before resuming a destructive audit.
@@ -468,8 +468,8 @@ fn finish_pin_index(root:&Path)->io::Result<()> {
 pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
     use crate::reference_index::{ReferenceIndex,path};
     let file=path(root);
-    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){fs::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){fs::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
-    if !index.is_compactable()?{drop(index);fs::remove_file(&file)?;match fs::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
+    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){crate::nofollow::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){crate::nofollow::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
+    if !index.is_compactable()?{drop(index);crate::nofollow::remove_file(&file)?;match crate::nofollow::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
     let directory=root.join(".retained-v1/pins");if index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
     index.begin_rebuild()?;
     let entries=match crate::nofollow::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
@@ -481,7 +481,7 @@ pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
 /// Call under the disk mutation lock. Interrupted scratch state is disposable.
 pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     use crate::reference_index::{ReferenceIndex,path};
-    struct Rebuild {source:Vec<u8>,entries:Option<fs::ReadDir>,scratch:PathBuf}
+    struct Rebuild {source:Vec<u8>,entries:Option<crate::nofollow::ReadDir>,scratch:PathBuf}
     static JOBS:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<PathBuf,Rebuild>>>=std::sync::OnceLock::new();
     let directory=root.join(".retained-v1/pins");let active=path(root);
     let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
@@ -492,7 +492,7 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     if job.as_ref().is_some_and(|j|j.source!=source){job=None;}
     let mut job=match job{Some(job)=>job,None=>{
         if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index rebuild queue full"));}
-        let scratch=root.join(".retained-v1/reference-index.next.sqlite");for file in [scratch.clone(),scratch.with_file_name("reference-index.next.sqlite-journal")]{match fs::remove_file(file){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
+        let scratch=root.join(".retained-v1/reference-index.next.sqlite");for file in [scratch.clone(),scratch.with_file_name("reference-index.next.sqlite-journal")]{match crate::nofollow::remove_file(file){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
         let entries=match crate::nofollow::read_dir(&directory){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
         Rebuild{source,entries,scratch}
     }};
@@ -505,7 +505,7 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     if job.entries.is_some(){jobs.insert(root.to_path_buf(),job);return Ok(false);}
     let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
     if serde_json::to_vec(&(crate::reference_index::stamp(&directory)?,marker)).map_err(io::Error::other)?!=job.source{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin sources changed before index publication"));}
-    index.mark_current(&directory)?;drop(index);match fs::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(job.scratch,&active)?;File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
+    index.mark_current(&directory)?;drop(index);match crate::nofollow::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(job.scratch,&active)?;File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
 }
 pub(crate) fn remove_pin_index(root:&Path,ledger:&str,previous_stamp:&[u8])->io::Result<()> {
     let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?;
@@ -652,7 +652,7 @@ pub(crate) fn capture(root: &Path, name: &str, bytes: &[u8], faults: Option<&Fau
     let digest = blake3::hash(bytes).to_hex().to_string();
     let relative = format!("{DIRECTORY}/objects/{digest}");
     let object = checked(root, &relative)?;
-    if object.try_exists()? {
+    if crate::nofollow::exists(&object)? {
         if digest_file(&object)? != digest {
             // The path derives from these exact bytes, so this can repair only
             // that content-addressed obligation, never replace it with new data.
@@ -671,7 +671,7 @@ pub(crate) fn capture(root: &Path, name: &str, bytes: &[u8], faults: Option<&Fau
 // value safe before an overwrite/delete; a failed capture refuses mutation.
 pub(crate) fn capture_existing(root: &Path, name: &str, faults: Option<&Faults>) -> io::Result<()> {
     let source = root.join(name);
-    if !source.try_exists()? { return Ok(()); }
+    if !crate::nofollow::exists(&source)? { return Ok(()); }
     let digest = digest_file(&source)?;
     let object = checked(root, &format!("{DIRECTORY}/objects/{digest}"))?;
     fs::create_dir_all(object.parent().unwrap())?;
@@ -704,7 +704,7 @@ pub(crate) fn publish(root: &Path, name: &str, object: &Path, faults: Option<&Fa
     fs::rename(&tmp, &dest)?;
     // POSIX rename is a no-op when both names already link the same inode
     // (an idempotent put). Remove that remaining temporary alias explicitly.
-    match fs::remove_file(&tmp) {
+    match crate::nofollow::remove_file(&tmp) {
         Ok(()) => {},
         Err(e) if e.kind() == io::ErrorKind::NotFound => {},
         Err(e) => return Err(e),
@@ -740,7 +740,7 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
     #[cfg(not(unix))] {let _=metadata;return Ok(());}
     #[cfg(target_os="linux")]
     {
-        struct Sweep {epoch:(u64,u64,u64),entries:fs::ReadDir}
+        struct Sweep {epoch:(u64,u64,u64),entries:crate::nofollow::ReadDir}
         thread_local!{static SWEEPS:std::cell::RefCell<std::collections::BTreeMap<(PathBuf,String),Sweep>>=Default::default();}
         let epoch=crate::usage_index::capture_epoch(root,digest)?;let key=(root.to_path_buf(),digest.to_string());
         let done=SWEEPS.with(|sweeps|->io::Result<bool>{let mut sweeps=sweeps.borrow_mut();
@@ -748,7 +748,7 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
             if !sweeps.contains_key(&key){if sweeps.len()>=32{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"canonical audit job limit reached"));}
                 match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,entries});},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)}
             }
-            for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if entry?.path().join(digest).try_exists()?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
+            for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if crate::nofollow::exists(entry?.path().join(digest))?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
             Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"))
         })?;
         if !done{return Ok(());}
@@ -756,7 +756,7 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
     }
     #[cfg(not(target_os="linux"))]
     {return Err(io::Error::new(io::ErrorKind::Unsupported,"canonical negative proof requires kernel capture notifications"));}
-    fs::remove_file(&object)?;sync_parents(root,object.parent().unwrap())
+    crate::nofollow::remove_file(&object)?;sync_parents(root,object.parent().unwrap())
 }
 
 // Read-only recovery operations, usable with DirStore::reading on a disk

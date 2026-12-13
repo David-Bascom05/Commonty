@@ -4,7 +4,7 @@
 //! that lock and all barriers are checked again before unlinking.
 use crate::{boxes::{atomic_write, DirStore}, retention, time_evidence as time};
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 const TASKS: &str = ".retained-v1/lifecycle";
 fn read_string(path:impl AsRef<Path>)->io::Result<String>{String::from_utf8(crate::boxes::read_blob(path.as_ref(),4096)?).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))}
@@ -15,7 +15,7 @@ fn key(name:&str)->String {blake3::hash(name.as_bytes()).to_hex().to_string()}
 fn encoded<T:Serialize>(v:&T)->io::Result<Vec<u8>> {serde_json::to_vec(v).map_err(bad)}
 fn remove(root:&Path,name:&str)->io::Result<()> {
     let path=retention::checked(root,name)?;
-    match fs::remove_file(&path) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)}
+    match crate::nofollow::remove_file(&path) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)}
     retention::sync_parents(root,path.parent().unwrap())
 }
 fn read_optional(root:&Path,name:&str)->io::Result<Option<Vec<u8>>> {
@@ -191,10 +191,10 @@ fn key_bytes(bytes:&[u8])->String {blake3::hash(bytes).to_hex().to_string()}
 #[derive(Clone,Debug,Default,Serialize,Deserialize)]
 pub struct Status {pub pending:usize,pub reclaimed:usize,pub warnings:Vec<String>,#[serde(default)]pub pending_is_lower_bound:bool,#[serde(default)]pub reconciliation_pending:bool}
 type AuditBatches=std::collections::BTreeMap<std::path::PathBuf,(Vec<Task>,usize,retention::PinAudit)>;
-thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,fs::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<AuditBatches>=Default::default();}
+thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,crate::nofollow::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<AuditBatches>=Default::default();}
 fn tasks(root:&Path,limit:usize)->io::Result<(Vec<Task>,usize)> {
     let directory=retention::checked(root,TASKS)?;
-    let read=|entries:&mut fs::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
+    let read=|entries:&mut crate::nofollow::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
     if limit==usize::MAX{return match crate::nofollow::read_dir(directory){Ok(mut entries)=>{let out=read(&mut entries)?;let count=out.len();Ok((out,count))},Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok((vec![],0)),Err(e)=>Err(e)};}
     TASK_CURSORS.with(|cursors|{let mut cursors=cursors.borrow_mut();if !cursors.contains_key(root){if cursors.len()>=32{return Err(bad("lifecycle cursor root budget exceeded"));}match crate::nofollow::read_dir(&directory){Ok(entries)=>{cursors.insert(root.to_path_buf(),entries);},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((vec![],0)),Err(e)=>return Err(e)}}
         let out=read(cursors.get_mut(root).unwrap())?;if out.len()<limit{cursors.remove(root);}let count=out.len();Ok((out,count))})
@@ -453,7 +453,7 @@ pub fn snapshot_release_safe_paced(old:&Path,new:&Path,trusted_policies:&[time::
     let new_versions:std::collections::BTreeSet<_>=retention::versions(new)?.into_iter().map(|v|(v.name,v.digest)).collect();
     let mut expired=std::collections::BTreeSet::new();
     let dir=retention::checked(new,".retained-v1/retired-versions")?;
-    if dir.exists() {
+    if crate::nofollow::exists(&dir)? {
         for entry in crate::nofollow::read_dir(dir)? {
             let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid snapshot completed retirement"));}
             let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
@@ -488,6 +488,7 @@ pub fn snapshot_release_safe_paced(old:&Path,new:&Path,trusted_policies:&[time::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use crate::boxes::PieceStore;
     use crate::time_evidence::tests::{policy,evidence};
     fn cycle(store:&DirStore,mid:u64)->Status {
