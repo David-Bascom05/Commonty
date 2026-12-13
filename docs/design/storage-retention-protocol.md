@@ -176,6 +176,12 @@ repair reports a removal only when the live alias was actually removed.
 A root-owned custodian owns durable-receipt signing keys. Before issuing a
 receipt it creates and holds a ZFS snapshot, verifies the exact committed bytes
 and dependencies in that snapshot, and persists its own reference ledger.
+A later receipt for the same commitment with an unchanged pin ledger may reuse
+that held snapshot instead of creating another. It still verifies the committed
+bytes and every dependency in the held view, and checks the current capture
+before signing. A changed ledger, such as an extended dependency list, needs a
+new snapshot. Queries that cannot produce a proof, such as an expiry lookup for
+an unretired commitment, create no snapshot.
 The retention daemon cannot issue a durable receipt by skipping this barrier.
 Root also preserves the protection latch and shared-key continuity independently
 of daemon metadata.
