@@ -215,7 +215,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             if let (Some(n), Some(list)) = (limit, v["entries"].as_array_mut()) {
                 list.truncate(n as usize);
             }
-            Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take() })))
+            Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take(), "protectionWarning": v["protectionWarning"].take() })))
         }
         Request::MailRead { id } => {
             let v = device.mail(&Mail::Open { id })?;

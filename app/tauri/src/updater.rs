@@ -107,13 +107,17 @@ const MOST_INDEX: usize = 64 * 1024;
 
 #[cfg(desktop)]
 async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    get_limit(client,url,MOST_INDEX).await
+}
+#[cfg(desktop)]
+async fn get_limit(client: &reqwest::Client, url: &str, cap:usize) -> Result<Vec<u8>, String> {
     let response = client
         .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("{url}: {e}"))?;
-    read_capped(response, MOST_INDEX).await.map_err(|e| format!("{url}: {e}"))
+    read_capped(response, cap).await.map_err(|e| format!("{url}: {e}"))
 }
 
 #[cfg(desktop)]
@@ -163,12 +167,15 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let Some(found) = updater.check().await.map_err(|e| e.to_string())? else {
         return Ok(format!("{listed} is listed but not an update for this one"));
     };
-    // the bytes are checked against the release key and the version before
-    // anything is installed
-    found
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| format!("{listed}: {e}"))?;
+    let policy=app.config().plugins.0.get("commontyValidation")
+        .ok_or("this installed app has no independent validation policy")?.clone();
+    let evidence_url=release::download_url(&repo, &release::Kind::App.tag(listed), "validation.json");
+    let evidence=get_limit(&client,&evidence_url,1024*1024).await?;
+    // Tauri verifies the release signature during download. Independent CI
+    // evidence checks the exact same bytes before the installation call.
+    let package=found.download(|_, _| {}, || {}).await.map_err(|e|format!("{listed}: {e}"))?;
+    update::check_validation(&policy,&evidence,listed,&found.target,package.as_slice())?;
+    found.install(package).map_err(|e|format!("{listed}: {e}"))?;
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     // restart into it once nothing is open
     while app.state::<Device>().status().unlocked {
@@ -270,6 +277,12 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     if !kept {
         download(&package, &apk, &package_sig, &key, listed)?;
     }
+    let policy=app.config().plugins.0.get("commontyValidation")
+        .ok_or("this installed app has no independent validation policy")?;
+    let evidence_url=release::download_url(&repo, &release::Kind::App.tag(listed), "validation.json");
+    let evidence=fetch(&evidence_url, 1024*1024)?;
+    update::check_validation(policy,&evidence,listed,update::ANDROID_PLATFORM,
+        std::fs::File::open(&apk).map_err(|e|e.to_string())?)?;
     crate::android::offer_update(&apk)?;
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     Ok(format!("{listed} is ready to install"))

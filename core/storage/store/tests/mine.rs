@@ -514,6 +514,11 @@ fn removing_a_box_that_is_away_waits_and_loses_nothing() {
     second.sync().unwrap();
     my_boxes(&mut second, &board).unwrap();
     second.put("from the second", &data(900_000, 90)).unwrap();
+    // Imported policy cannot treat legacy unisolated stores as safe new
+    // admission. Add independently retaining homes before this new write.
+    assert!(second.flush().is_err());
+    assert!(second.protection_status().pending);
+    for i in 0..3 {second.attach(1000+i,"new-region",&format!("new-home{i}"),&format!("new-box{i}"),Arc::new(MemStore::retaining(1<<40)));}
     second.flush().unwrap();
     assert_eq!(pieces(&w.boxes[x]), 0);
     // and it can be added back

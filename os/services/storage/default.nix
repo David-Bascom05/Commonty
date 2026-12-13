@@ -57,6 +57,11 @@ let
     relay_check_every = cfg.publicRelay.checkEvery;
     listen = "${cfg.address}:${toString cfg.port}";
     data = cfg.dataDir;
+    state_dir = cfg.stateDir;
+    retention_socket = cfg.retentionSocket;
+    retention_custodian_socket = cfg.retentionCustodianSocket;
+    retention_reserve_bytes = cfg.retentionReserveBytes;
+    retention_time_policy = cfg.retentionTimePolicy;
     disks = cfg.diskDirs;
     disk_states = cfg.diskStates;
     key_file = cfg.keyFile;
@@ -75,6 +80,69 @@ let
     network_attach_group = cfg.networkAttachGroup;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
+  snapshotAncestors = path:
+    [ "-${if path == "/" then "" else path}/.zfs" ] ++ lib.optionals (path != "/") (snapshotAncestors (dirOf path));
+  retentionMappings = lib.imap0 (disk: root: {
+    inherit disk root;
+    socket = cfg.retentionSocket;
+    state = if disk == 0 then cfg.stateDir else "${cfg.stateDir}/disk-${toString disk}";
+  }) ([ cfg.dataDir ] ++ cfg.diskDirs);
+  migrateRetention = pkgs.writeShellScript "commonty-retention-migrate" ''
+    set -eu
+    needs_migration=0
+    ${lib.concatMapStrings (d: ''
+      if [ -d ${lib.escapeShellArg d} ] && [ ! -f ${lib.escapeShellArg "${d}/.retention-isolated-v1"} ]; then needs_migration=1; fi
+      if [ -e ${lib.escapeShellArg d} ] && [ -n "$(${pkgs.findutils}/bin/find ${lib.escapeShellArg d} -xdev -type l -print -quit)" ]; then
+        echo "retention migration refuses symlinks in ${d}" >&2; exit 1
+      fi
+    '') ([ cfg.dataDir ] ++ cfg.diskDirs)}
+    # Stop every old writer before changing ownership. Killing the cgroups
+    # also closes writable descriptors opened before the new permissions.
+    # Their replacements are ordered after the retention service.
+    if [ "$needs_migration" = 1 ]; then
+      ${pkgs.systemd}/bin/systemctl kill --kill-whom=all --signal=KILL commonty-storage.service commonty-mail.service commonty-git.service 2>/dev/null || true
+      for service in commonty-storage.service commonty-mail.service commonty-git.service; do
+        group=$(${pkgs.systemd}/bin/systemctl show --property=ControlGroup --value "$service" 2>/dev/null || true)
+        attempts=0
+        while [ -n "$group" ] && [ -f "/sys/fs/cgroup$group/cgroup.events" ] && ${pkgs.gnugrep}/bin/grep -q '^populated 1$' "/sys/fs/cgroup$group/cgroup.events"; do
+          attempts=$((attempts + 1))
+          if [ "$attempts" -ge 80 ]; then
+            echo "retention migration refused: old writer cgroup $service still populated" >&2
+            exit 1
+          fi
+          ${pkgs.coreutils}/bin/sleep 0.25
+        done
+      done
+    fi
+    ${pkgs.coreutils}/bin/install -d -o commonty-storage -g commonty-storage -m 0700 ${lib.escapeShellArg cfg.stateDir}
+    ${lib.concatMapStrings (d: ''
+      if ${pkgs.util-linux}/bin/mountpoint -q ${lib.escapeShellArg (dirOf d)}; then
+        ${pkgs.coreutils}/bin/install -d -o commonty-retention -g commonty-retention -m 0700 ${lib.escapeShellArg d}
+      fi
+    '') cfg.diskDirs}
+    # Recheck after old cgroups have exited: an old writer could have changed
+    # a path between the first scan and being stopped.
+    ${lib.concatMapStrings (d: ''
+      if [ -d ${lib.escapeShellArg d} ] && [ -n "$(${pkgs.findutils}/bin/find ${lib.escapeShellArg d} -xdev -type l -print -quit)" ]; then
+        echo "retention migration refuses a changed symlink path" >&2; exit 1
+      fi
+    '') ([ cfg.dataDir ] ++ cfg.diskDirs)}
+    ${cfg.package}/bin/commonty-retention --config ${file} prepare
+    ${lib.concatMapStrings (d: ''
+      if [ -d ${lib.escapeShellArg d} ]; then
+        if [ -n "$(${pkgs.findutils}/bin/find ${lib.escapeShellArg d} -xdev -type l -print -quit)" ]; then
+          echo "retention migration refuses symlinks in ${d}" >&2
+          exit 1
+        fi
+        ${pkgs.coreutils}/bin/chown -R commonty-retention:commonty-retention ${lib.escapeShellArg d}
+        ${pkgs.coreutils}/bin/chmod -R u+rwX,go-rwx ${lib.escapeShellArg d}
+        ${pkgs.coreutils}/bin/touch ${lib.escapeShellArg "${d}/.retention-isolated-v1"}
+        ${pkgs.coreutils}/bin/chown commonty-retention:commonty-retention ${lib.escapeShellArg "${d}/.retention-isolated-v1"}
+      fi
+    '') ([ cfg.dataDir ] ++ cfg.diskDirs)}
+    ${pkgs.coreutils}/bin/chown -R commonty-storage:commonty-storage ${lib.escapeShellArg cfg.stateDir}
+    ${pkgs.coreutils}/bin/chmod -R u+rwX,go-rwx ${lib.escapeShellArg cfg.stateDir}
+  '';
   bind = pkgs.writeShellApplication {
     name = "commonty-storage-bind";
     runtimeInputs = [
@@ -141,6 +209,31 @@ in
       type = lib.types.str;
       default = "/data/storage";
       description = "The piece store, on the encrypted data dataset.";
+    };
+    stateDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/data/storage-state";
+      description = "Ordinary service policy/cache state; committed payloads stay in the separately owned dataDir.";
+    };
+    retentionSocket = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/commonty-retention/store.sock";
+      description = "Local socket of the separate committed-storage authority.";
+    };
+    retentionCustodianSocket = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/commonty-retention-custodian/sign.sock";
+      description = "Root custodian signs durable receipts only after independent held snapshot coverage.";
+    };
+    retentionReserveBytes = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 64 * 1024 * 1024;
+      description = "Per-disk capacity unavailable to ordinary uploads, reserved for retention metadata and recovery work.";
+    };
+    retentionTimePolicy = lib.mkOption {
+      type = lib.types.nullOr lib.types.attrs;
+      default = null;
+      description = "Root-controlled independent signed-time authority policy. null selects pinned defaults; existing obligations retain their original policy.";
     };
     diskDirs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -254,7 +347,7 @@ in
           fleet.usersUrl
         else
           "https://users.commonty.org";
-      description = "The users service, whose names log the box reads and checks whole for members an admin removed: it serves them nothing from then on, and erases their pieces after removedGrace.";
+      description = "The users service, whose names log the box reads and checks for member authorization. Account removal does not bypass storage retention; physical erasure is blocked until verified retention authorization exists.";
     };
     usersOwner = lib.mkOption {
       type = lib.types.nullOr (lib.types.strMatching "[0-9a-f]{64}");
@@ -296,7 +389,7 @@ in
     removedGrace = lib.mkOption {
       type = lib.types.ints.unsigned;
       default = 30 * 24 * 60 * 60;
-      description = "Seconds a removed member's pieces stay, refused, before the box erases them.";
+      description = "Legacy removal grace in seconds. Expiry does not authorize physical deletion: storage retention must independently permit reclamation, which is currently blocked.";
     };
     # tests only: silence counts this many times faster
     timeScale = lib.mkOption {
@@ -307,6 +400,10 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = lib.all (d: cfg.stateDir != d && !(lib.hasPrefix "${d}/" cfg.stateDir)) ([ cfg.dataDir ] ++ cfg.diskDirs);
+        message = "commonty.storage.stateDir must be outside every protected data directory";
+      }
       {
         assertion = cfg.worker == null || cfg.workerKey != null;
         message = "commonty.storage.worker needs workerKey, to trust its receipts";
@@ -321,8 +418,18 @@ in
       group = "commonty-storage";
     };
     users.groups.commonty-storage = { };
+    users.users.commonty-retention = {
+      isSystemUser = true;
+      group = "commonty-retention";
+    };
+    users.groups.commonty-retention = { };
     systemd.tmpfiles.settings.commonty-storage = {
       ${cfg.dataDir}.d = {
+        user = "commonty-retention";
+        group = "commonty-retention";
+        mode = "0700";
+      };
+      ${cfg.stateDir}.d = {
         user = "commonty-storage";
         group = "commonty-storage";
         mode = "0700";
@@ -343,34 +450,147 @@ in
       lib.optional (cfg.openFirewall && cfg.transport) 7481
       ++ lib.optional (cfg.publicRelay.enable && cfg.transport) 7842;
     # restarted with backoff, and the last service shed for memory
-    commonty.shed.commonty-storage = {
+    commonty.shed = lib.genAttrs [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" ] (_: {
       keep = true;
-      cover = "the other boxes serve its pieces (2+1) and repair rebuilds what it held";
+      cover = "the other boxes serve committed pieces and repair rebuilds missing copies";
+    });
+    # All processes serving storage share the original quarter-of-RAM ceiling.
+    # Child limits are additional isolation, not additive entitlements.
+    systemd.slices.commonty-storage.sliceConfig = {
+      MemoryMax = "25%";
+      MemorySwapMax = 0;
+      TasksMax = 256;
+      CPUWeight = 50;
+      IOWeight = 50;
     };
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-storage/box.json".source = file;
+    environment.etc."commonty-storage/retention.json".text = builtins.toJSON retentionMappings;
+    systemd.services.commonty-retention = {
+      description = "Isolated committed-storage and retention authority";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "commonty-storage.service" "commonty-mail.service" "commonty-git.service" ];
+      after = [ "systemd-tmpfiles-setup.service" "commonty-retention-custodian.service" ];
+      requires = [ "commonty-retention-custodian.service" ];
+      unitConfig.RequiresMountsFor = [ cfg.dataDir cfg.stateDir ];
+      environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
+      environment.RAYON_NUM_THREADS = "2";
+      serviceConfig = {
+        Slice = lib.mkForce "commonty-storage.slice";
+        MemoryMax = "20%";
+        MemorySwapMax = 0;
+        TasksMax = 96;
+        ExecStartPre = "+${migrateRetention}";
+        ExecStart = "${cfg.package}/bin/commonty-retention serve";
+        User = "commonty-retention";
+        SupplementaryGroups = [ "commonty-retention" ];
+        # Old snapshots can contain pre-migration receipt keys. Only the root
+        # custodian may access snapshot views after the identity moves.
+        InaccessiblePaths = lib.unique (lib.concatMap snapshotAncestors ([ cfg.dataDir ] ++ cfg.diskDirs));
+        # The socket is reachable by the ordinary services, but committed
+        # directories are 0700 and owned by the distinct retention UID.
+        Group = "commonty-storage";
+        RuntimeDirectory = "commonty-retention";
+        RuntimeDirectoryMode = "0750";
+        UMask = "0077";
+        Restart = "on-failure";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ReadWritePaths = [ cfg.dataDir cfg.stateDir ] ++ map (d: "-${d}") cfg.diskDirs;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        # Signed-time authorities are contacted by the authority itself.
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+        RestrictNamespaces = true;
+        CapabilityBoundingSet = "";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        SystemCallArchitectures = "native";
+      };
+    };
+    systemd.services.commonty-retention-custodian = {
+      description = "Root-held storage snapshot coverage and receipt signer";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "commonty-retention.service" ];
+      after = [ "systemd-tmpfiles-setup.service" ];
+      environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
+      environment.RAYON_NUM_THREADS = "2";
+      path = [ config.boot.zfs.package ];
+      serviceConfig = {
+        Slice = lib.mkForce "commonty-storage.slice";
+        MemoryMax = "20%";
+        MemorySwapMax = 0;
+        TasksMax = 96;
+        ExecStart = "${cfg.package}/bin/commonty-retention custodian";
+        User = "root";
+        Group = "commonty-retention";
+        RuntimeDirectory = "commonty-retention-custodian";
+        RuntimeDirectoryMode = "0750";
+        StateDirectory = "commonty-retention-custodian";
+        StateDirectoryMode = "0700";
+        UMask = "0077";
+        Restart = "on-failure";
+        NoNewPrivileges = true;
+        ProtectHome = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+      };
+    };
+    systemd.services.commonty-retention-snapshots = {
+      description = "Root-owned immutable storage snapshot holds";
+      requires = [ "commonty-retention.service" ];
+      after = [ "commonty-retention.service" ];
+      path = [ pkgs.zfs ];
+      environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
+      environment.RAYON_NUM_THREADS = "2";
+      serviceConfig = {
+        Slice = lib.mkForce "commonty-storage.slice";
+        MemoryMax = "20%";
+        MemorySwapMax = 0;
+        TasksMax = 96;
+        Type = "oneshot";
+        User = "root";
+        ExecStart = "${cfg.package}/bin/commonty-retention snapshots";
+        StateDirectory = "commonty-retention-snapshots";
+        StateDirectoryMode = "0700";
+        UMask = "0077";
+        ProtectHome = true;
+        NoNewPrivileges = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+      };
+    };
+    systemd.timers.commonty-retention-snapshots = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2m";
+        OnUnitActiveSec = "15m";
+        Unit = "commonty-retention-snapshots.service";
+      };
+    };
     systemd.services.commonty-storage = {
       description = "The piece server";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
+      requires = [ "commonty-retention.service" ];
       after = [
         "network-online.target"
         "systemd-tmpfiles-setup.service"
+        "commonty-retention.service"
       ];
       unitConfig.RequiresMountsFor = [
         cfg.dataDir
         (dirOf cfg.keyFile)
       ];
       environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
+      environment.RAYON_NUM_THREADS = "2";
       serviceConfig = {
+        Slice = lib.mkForce "commonty-storage.slice";
         ExecStartPre = [
-          # each data disk's store, set up only on the mounted disk: one not
-          # here stays absent, and is served as down
-          "+${pkgs.writeShellScript "commonty-storage-disks" (lib.concatMapStrings (d: ''
-            if ${pkgs.util-linux}/bin/mountpoint -q ${dirOf d}; then
-              ${pkgs.coreutils}/bin/install -d -o commonty-storage -g commonty-storage -m 0700 ${d}
-            fi
-          '') cfg.diskDirs)}"
           # the key is made by the server's own user, then vouched for by the TPM
           "${cfg.package}/bin/commonty-storage-box key"
           "+${config.commonty.tpm.run} ${lib.getExe bind}"
@@ -397,10 +617,10 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [
-          cfg.dataDir
+          cfg.stateDir
           (dirOf cfg.keyFile)
-        ]
-        ++ map (d: "-${d}") cfg.diskDirs;
+        ];
+        InaccessiblePaths = [ cfg.dataDir ] ++ map (d: "-${d}") cfg.diskDirs;
         PrivateTmp = true;
         PrivateDevices = true;
         # the vouching step before the server (with full privileges, outside the

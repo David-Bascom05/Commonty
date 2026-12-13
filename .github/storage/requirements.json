@@ -1,0 +1,582 @@
+{
+  "schema": 1,
+  "scope": "storage",
+  "requirements": [
+    {
+      "id": "home-loss",
+      "specification": "docs/design/storage.md#home-loss-protection",
+      "invariant": "Every protected live or retained recovery commitment survives loss of any one home.",
+      "assumptions": [
+        "The owner retains recovery credentials outside the lost home.",
+        "Only one home is lost before redundancy is repaired."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.durable.survives_home_loss_spec",
+          "path": "proofs/code/core-lean/CoreProofs/HomeLoss.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "disk_or_member_diversity_is_not_home_diversity",
+          "path": "core/storage/core/tests/home_loss.rs"
+        },
+        {
+          "id": "duplicated_piece_numbers_do_not_manufacture_redundancy",
+          "path": "core/storage/core/tests/home_loss.rs"
+        },
+        {
+          "id": "unknown_down_and_ambiguous_places_cannot_certify_protection",
+          "path": "core/storage/core/tests/home_loss.rs"
+        },
+        {
+          "id": "exhaustive_small_topologies_match_an_independent_failure_oracle",
+          "path": "core/storage/core/tests/home_loss.rs"
+        },
+        {
+          "id": "signed_certificates_reject_omitted_groups_replay_and_forged_receipts",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "private_git_packs_and_settings_survive_founder_leaving",
+          "path": "core/git/remote/tests/shared.rs"
+        },
+        {
+          "id": "unchanged_admission_performs_no_payload_or_recovery_metadata_io",
+          "path": "core/storage/store/tests/hardware_resources.rs"
+        },
+        {
+          "id": "one_small_edit_does_not_reread_the_unchanged_megabyte",
+          "path": "core/storage/store/tests/hardware_resources.rs"
+        },
+        {
+          "id": "concurrent_degraded_reads_reconstruct_a_bundle_once",
+          "path": "core/storage/store/tests/hardware_resources.rs"
+        },
+        {
+          "id": "high_parity_ratio_is_refused_before_gigabyte_allocation",
+          "path": "core/storage/store/src/erasure.rs"
+        },
+        {
+          "id": "full_stripe_padding_cannot_amplify_a_one_byte_bundle",
+          "path": "core/storage/store/tests/repair_budget.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-01/HW-06/HW-07: unbounded/amplified recovery work and aggregate memory admission can exhaust the storage system; production-path resource bounds remain unvalidated."
+      ]
+    },
+    {
+      "id": "protection-transition",
+      "specification": "docs/design/storage.md#home-loss-protection",
+      "invariant": "Verified protection is permanent policy; unsafe admissions and planned changes are refused.",
+      "assumptions": [
+        "Physical failure can consume redundancy and must be reported separately from policy downgrade."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.retention.advance_policy_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        },
+        {
+          "id": "StorageCore.retention.admit_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count",
+          "path": "core/storage/store/tests/client.rs"
+        },
+        {
+          "id": "one_home_grows_to_protection_and_authority_latch_survives_local_marker_loss",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "erased_client_import_cannot_bootstrap_on_a_new_unlatched_holder",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "supplied_owner_keys_cannot_masquerade_as_new_bootstrap",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "stale_original_creator_cannot_bootstrap_again_through_new_holders",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "preparation_requires_exact_history_and_final_authority_witness",
+          "path": "core/storage/store/tests/recovery_upgrade.rs"
+        },
+        {
+          "id": "shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "shared_upgrade_refuses_history_omitted_by_a_holder_list",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "hidden_root_inventory_blocks_upgrade_until_exact_old_ciphertext_is_covered",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "root_rejects_signed_protected_preparation_that_drops_original_anchor",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "hidden_history_prevents_upgrade_until_the_exact_old_envelope_is_visible",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "interrupted_final_publication_resumes_after_anchor_latch_without_downgrading",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "failed_retained_history_revalidation_invalidates_ack_even_when_live_state_is_unchanged",
+          "path": "core/storage/store/tests/recovery.rs"
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "id": "retained-references",
+      "specification": "docs/design/storage.md#immutable-commits-and-retained-references",
+      "invariant": "Live data stays referenced; retirement preserves data, metadata and keys for at least 90 further days.",
+      "assumptions": [
+        "Shared content is retained while any protected reference or pin needs it."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.retention.reclaim_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "overwritten_and_deleted_values_remain_recoverable_without_delete_capture",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "reopening_a_legacy_store_preserves_existing_values_before_mutation",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "every_write_interruption_preserves_old_recovery_and_success_has_new_recovery",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "recovery_pin_independently_blocks_valid_expiry",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "republishing_invalidates_old_deletion_and_later_delete_restarts_interval",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "old_expiry_cannot_release_republished_snapshot_bytes",
+          "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "MailCore.hold.box_counts_never_release",
+          "path": "proofs/ci/MailObligations.lean"
+        },
+        {
+          "id": "new_shared_key_archive_invalidates_acknowledgement_until_committed",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services",
+          "path": "core/accounts/keys/tests/keys.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-04/HW-09: negative expiry lookups create held snapshots, and global maintenance locks span unbounded scans/network waits; resolve before release."
+      ]
+    },
+    {
+      "id": "retention-boundary",
+      "specification": "docs/design/storage.md#os-enforcement-of-retention",
+      "invariant": "Ordinary storage processes cannot overwrite or physically reclaim protected data.",
+      "assumptions": [
+        "Privileged destruction of every holder is outside the finite fault tolerance."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.retention.reclaim_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "ordinary_names_cannot_follow_a_symlink_into_retained_storage",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "storage-retention-vm",
+          "path": "tests/storage/retention.py"
+        },
+        {
+          "id": "authority_workers_fit_the_effective_memory_budget",
+          "path": "core/storage/store/src/retention_rpc.rs"
+        },
+        {
+          "id": "oversized_frame_is_rejected_from_its_prefix_without_reading_a_body",
+          "path": "core/storage/store/src/retention_rpc.rs"
+        },
+        {
+          "id": "bodyless_rpc_refuses_an_announced_payload_before_waiting_for_its_bytes",
+          "path": "core/storage/store/src/retention_rpc.rs"
+        },
+        {
+          "id": "json_serialization_stops_before_materializing_an_oversized_request",
+          "path": "core/storage/store/src/retention_rpc.rs"
+        },
+        {
+          "id": "oversized_custodian_frame_is_rejected_before_body_reads",
+          "path": "core/storage/store/src/coverage.rs"
+        },
+        {
+          "id": "progress_does_not_extend_the_request_deadline",
+          "path": "core/storage/store/src/coverage.rs"
+        },
+        {
+          "id": "a_full_accept_backlog_is_refused_without_a_blocking_connect",
+          "path": "core/storage/store/src/coverage.rs"
+        },
+        {
+          "id": "stream_writer_is_fifo_and_queue_reservations_are_bounded",
+          "path": "core/network/src/router.rs"
+        },
+        {
+          "id": "unfinished_stream_readers_are_limited_and_cancel_with_connection",
+          "path": "core/network/src/router.rs"
+        },
+        {
+          "id": "repeated_peer_connections_cannot_multiply_connection_tasks",
+          "path": "core/network/src/router.rs"
+        },
+        {
+          "id": "preaccept_and_flow_control_config_is_bounded_before_handlers",
+          "path": "core/transport/tests/transport.rs"
+        },
+        {
+          "id": "rejected_dial_releases_pending_packet_reservations",
+          "path": "core/network/src/router.rs"
+        },
+        {
+          "id": "tcp_kernel_buffers_are_bounded_before_acceptance",
+          "path": "core/storage/net/src/noise.rs"
+        },
+        {
+          "id": "root_source_audit_resumes_authenticated_directory_cookie_after_restart",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "root_source_audit_rejects_tampering_and_invalidates_changed_publication",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "retired_dependency_compaction_preserves_exact_membership_and_rejects_loss",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "root_scheduling_cookies_visit_bounded_pages_and_cycle_without_full_scan",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "immutable_pin_audit_checkpoint_is_root_authenticated_and_resumes_after_restart",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "snapshot_clock_reset_resumes_bounded_pages_before_release",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-06: retention/custodian/snapshot units escape the existing storage memory and shedding budget; establish aggregate resource containment."
+      ]
+    },
+    {
+      "id": "retention-time",
+      "specification": "docs/design/storage.md#verifiable-retention-time",
+      "invariant": "Reclamation never occurs before independently verified minimum retention expires.",
+      "assumptions": [
+        "At most one of three pinned independent signed-time operators is faulty; accepted intervals overlap and conservative outer bounds are used.",
+        "Retirement challenges are generated after durable transition acceptance; uncertain evidence freezes cleanup."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.retention.elapsed_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        },
+        {
+          "id": "StorageCore.retention.bounds_preserve_minimum",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "account_removal_and_local_grace_cannot_bypass_retention",
+          "path": "core/storage/net/src/removed.rs"
+        },
+        {
+          "id": "signatures_quorum_nonce_and_conflicting_time_are_mandatory",
+          "path": "core/storage/store/src/time_evidence.rs"
+        },
+        {
+          "id": "restart_delayed_anchor_and_policy_changes_cannot_shorten_retention",
+          "path": "core/storage/store/src/time_evidence.rs"
+        }
+      ],
+      "gaps": []
+    },
+    {
+      "id": "stored-accounting",
+      "specification": "docs/design/storage.md#retained-data-accounting-and-capacity",
+      "invariant": "All attributable physically stored bytes count until safe reclamation, including parity and metadata.",
+      "assumptions": [
+        "The pure proof covers reclamation eligibility; actual byte accounting and reservations are verified by implementation and filesystem tests.",
+        "Cross-account attribution and a member entitlement issuer remain explicitly deferred by the storage design."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.retention.reclaim_spec",
+          "path": "proofs/code/core-lean/CoreProofs/Retention.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "live_names_and_retained_versions_share_payload_storage",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "authority_serializes_capacity_promises_and_refuses_reserve_consumption",
+          "path": "core/storage/store/tests/retention.rs"
+        },
+        {
+          "id": "storage-retention-vm",
+          "path": "tests/storage/retention.py"
+        },
+        {
+          "id": "independent_pin_audit_yields_and_invalidates_changed_sources",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "canonical_reference_sweep_yields_and_rechecks_kernel_generation",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "stale_reference_index_rebuild_is_bounded_and_atomic",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "canonical_gc_preserves_payload_when_reference_directory_cannot_be_read",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "authenticated_pin_checkpoint_resumes_exact_directory_cookie_and_scope",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "unrelated_writes_do_not_restart_canonical_sweep",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "moved_fallback_alias_invalidates_canonical_sweep",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "notification_overflow_invalidates_canonical_sweep",
+          "path": "core/storage/store/src/retention.rs"
+        },
+        {
+          "id": "cold_inventory_reconciliation_yields_and_resumes_without_exposing_partial_totals",
+          "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal",
+          "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "lost_watch_fails_closed_then_reconstructs_from_authoritative_files",
+          "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "new_subdirectory_is_watched_before_subsequent_changes",
+          "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "removed_ledgers_release_owner_rows_and_compaction_budget_is_checked",
+          "path": "core/storage/store/src/reference_index.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-03: authenticated expiry leaves canonical payload files allocated and shifts user payload usage into system metadata; physical reclamation and attribution are incorrect.",
+        "Hardware audit HW-04/HW-05: snapshot creation and accounting/pin scans amplify ordinary operations with total history."
+      ]
+    },
+    {
+      "id": "emergency-recovery",
+      "specification": "docs/design/storage.md#emergency-recovery",
+      "invariant": "Credentials and surviving storage recover live and retained files without coordination services or surviving signed-in devices.",
+      "assumptions": [
+        "Sufficient surviving storage and external recovery credentials are available."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.durable.survives_home_loss_spec",
+          "path": "proofs/code/core-lean/CoreProofs/HomeLoss.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "retained_cli_exports_without_a_device_account_and_preserves_source",
+          "path": "core/storage/net/tests/retained_cli.rs"
+        },
+        {
+          "id": "offline_export_needs_only_recovery_key_and_surviving_disks_and_never_mutates_sources",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "offline_recovery_discovers_embedded_original_catalog_when_outer_catalog_omits_it",
+          "path": "core/storage/store/tests/recovery_upgrade.rs"
+        },
+        {
+          "id": "private_git_packs_and_settings_survive_founder_leaving",
+          "path": "core/git/remote/tests/shared.rs"
+        },
+        {
+          "id": "oversized_catalog_is_refused_before_sealing_expansion",
+          "path": "core/storage/store/tests/hardware_resources.rs"
+        },
+        {
+          "id": "signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption",
+          "path": "core/storage/store/src/recovery_client.rs"
+        },
+        {
+          "id": "shared_history_spools_payloads_beyond_the_old_aggregate_limit",
+          "path": "core/accounts/keys/src/content_recovery.rs"
+        },
+        {
+          "id": "scratch_refuses_before_writing_over_budget_and_deduplicates",
+          "path": "core/storage/store/src/recovery.rs"
+        },
+        {
+          "id": "shared_encoding_refuses_oversized_frame_before_unbounded_serialization",
+          "path": "core/storage/store/src/shared_recovery.rs"
+        },
+        {
+          "id": "auxiliary_archives_refuse_before_unbounded_local_or_remote_reads",
+          "path": "core/storage/store/tests/auxiliary_budget.rs"
+        },
+        {
+          "id": "chunked_catalog_authenticates_order_and_requires_every_chunk",
+          "path": "core/storage/store/tests/recovery_metadata.rs"
+        },
+        {
+          "id": "large_catalog_is_admitted_with_chunk_pins_on_independent_homes",
+          "path": "core/storage/store/tests/recovery_metadata.rs"
+        },
+        {
+          "id": "encrypted_outbox_streams_bounded_chunks_binds_order_and_cleans_unpublished_data",
+          "path": "core/storage/store/src/outbox.rs"
+        },
+        {
+          "id": "streaming_catalog_hash_preserves_existing_acknowledgement_identity",
+          "path": "core/storage/store/tests/recovery_metadata.rs"
+        },
+        {
+          "id": "orphan_reclamation_respects_publication_lock_and_bounds_deletion",
+          "path": "core/storage/store/src/outbox.rs"
+        },
+        {
+          "id": "streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_conflicts",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "queued_intent_selection_is_indexed_and_bounds_missing_candidate_work",
+          "path": "core/storage/store/src/outbox.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-02/HW-08: whole-history memory loading is unbounded and accepted recovery metadata exceeds remote frame limits; large-history recovery/admission is not validated."
+      ]
+    },
+    {
+      "id": "recovery-verification",
+      "specification": "docs/design/storage.md#recovery-verification",
+      "invariant": "Verification reports distinguish encrypted integrity from actual plaintext recovery without exposing private data.",
+      "assumptions": [
+        "Plaintext sampling requires an unlocked authorized device and does not certify every file."
+      ],
+      "proofs": [
+        {
+          "id": "StorageCore.durable.survives_home_loss_spec",
+          "path": "proofs/code/core-lean/CoreProofs/HomeLoss.lean"
+        }
+      ],
+      "implementation_checks": [
+        {
+          "id": "zero_sample_never_reports_success_or_refreshes_success_time",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "synthetic_round_trip_excludes_each_home_and_failure_preserves_prior_success",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "failed_verification_is_visible_without_retrying_each_sync",
+          "path": "core/storage/store/src/recovery_client.rs"
+        },
+        {
+          "id": "throttled_repair_does_not_fetch_or_decode_piece_payloads",
+          "path": "core/storage/store/tests/repair_budget.rs"
+        },
+        {
+          "id": "shared_maintenance_and_range_reads_have_bounded_io",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "ciphertext_scrub_resumes_without_reporting_partial_success",
+          "path": "core/storage/store/src/recovery_client.rs"
+        },
+        {
+          "id": "plaintext_sampling_resumes_a_bounded_cycle_without_early_success",
+          "path": "core/storage/store/src/recovery_client.rs"
+        },
+        {
+          "id": "shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "shared_remembered_roots_survive_omitted_inventory_and_reject_tampering",
+          "path": "core/accounts/keys/tests/keys.rs"
+        },
+        {
+          "id": "namespace_budget_is_fair_and_never_reports_unchecked_names_complete",
+          "path": "app/core/src/recovery_schedule.rs"
+        }
+      ],
+      "gaps": [
+        "Hardware audit HW-10/HW-11/HW-16: unchanged shared maintenance rewrites content, repair budgets apply after reconstruction, and failed verification retries on every sync without a work budget."
+      ]
+    }
+  ]
+}

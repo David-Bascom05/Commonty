@@ -252,6 +252,8 @@ pub struct Fleet {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    // Incremental integrity validation has not completed its required cycle.
+    pub scrub_pending: bool,
     pub stripes: usize,
     pub rebuilt: usize,
     pub removed: usize,
@@ -277,6 +279,7 @@ impl Report {
     }
 
     pub fn add(&mut self, o: &Report) {
+        self.scrub_pending |= o.scrub_pending;
         self.stripes += o.stripes;
         self.rebuilt += o.rebuilt;
         self.removed += o.removed;
@@ -637,6 +640,54 @@ pub fn run_box(
     silence: &dyn Fn(u64) -> u64,
     h: &Helpers,
 ) -> Report {
+    let mut report = Report::default();
+    let mut after = String::new();
+    loop {
+        match run_box_batch(fleet, me, owner, silence, h, &after, 32, u64::MAX) {
+            Ok((part, next, done, _, _)) => { report.add(&part); after = next; if done { break; } }
+            Err(_) => { report.waiting += 1; break; }
+        }
+    }
+    report
+}
+
+/// Bounded, resumable scan. The cursor advances only after the whole selected
+/// stripe work finishes. A failed listing is not an empty/completed inventory.
+pub fn run_box_batch(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, after: &str, limit: usize, read_budget: u64,
+) -> std::io::Result<(Report, String, bool, u64, usize)> {
+    let mine = fleet.stores[me].as_ref().ok_or_else(|| std::io::Error::other("local disk unavailable"))?;
+    let page = mine.list_page("stripes/", after, limit.clamp(1, 32))?;
+    let done = page.len() < limit.clamp(1, 32);
+    let mut selected = Vec::new();
+    let mut estimated = 0u64;
+    for name in &page {
+        // Charge the worst full local validation for each extant local copy.
+        // Header checks, repairs and replayed work after a crash remain safe.
+        let cost = if read_budget == u64::MAX { 0 } else { match mine.get(name).ok().and_then(|b| Stripe::decode(&b).ok()) {
+            Some(st) if crate::shared::check_stripe(&st).is_ok() && st.valid(owner) => {
+                let copies = (0..st.n()).filter(|i| mine.exists(&piece_name(&st.bundle, st.k, st.m, *i)).unwrap_or(true)).count() as u64;
+                copies.saturating_mul((piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len))
+            }
+            _ => 0,
+        }};
+        if cost > read_budget.saturating_sub(estimated) { break; }
+        estimated = estimated.saturating_add(cost);
+        selected.push(name.clone());
+    }
+    if selected.is_empty() && !page.is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
+    }
+    let complete = done && selected.len() == page.len();
+    let next = selected.last().cloned().unwrap_or_else(|| after.to_owned());
+    Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
+}
+
+fn run_box_names(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, names: &[String],
+) -> Report {
     let (arbiter, now) = (h.arbiter, h.now);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
@@ -654,19 +705,19 @@ pub fn run_box(
             }
         }
     };
-    for listed in mine.list("stripes/").unwrap_or_default() {
+    for listed in names {
         let Some(named) = parse_stripe_name(&listed) else {
             continue;
         };
         let Ok(bytes) = mine.get(&listed) else {
-            continue;
+            report.waiting += 1; report.scrub_pending = true; continue;
         };
         let Ok(mut st) = Stripe::decode(&bytes) else {
-            continue;
+            report.waiting += 1; report.scrub_pending = true; continue;
         };
         // the record must be the owner's, and filed under its own name
-        if !st.valid(owner) || named != (st.bundle, st.k, st.m) {
-            continue;
+        if crate::shared::check_stripe(&st).is_err() || !st.valid(owner) || named != (st.bundle, st.k, st.m) {
+            report.waiting += 1; report.scrub_pending = true; continue;
         }
         let name = stripe_name(&st.bundle, st.k, st.m);
         report.stripes += 1;
@@ -688,7 +739,9 @@ pub fn run_box(
             if !good {
                 report.bad_pieces += 1;
                 let _ = mine.delete(&pname);
-                continue;
+                // Retention may atomically restore a pinned alias from its
+                // verified archive instead of removing it.
+                if good_piece(mine.as_ref(), &st, i).is_none() { continue; }
             }
             own_good.insert(i);
             if !st
@@ -757,13 +810,11 @@ pub fn run_box(
         }
         let tasks = tasks_for(&p, my_place);
         if !tasks.is_empty() {
-            if let Some(all) = gather(fleet, &st, &seen) {
+            // Admission precedes all full-piece reads and decode work. Keep
+            // one reconstruction for the admitted tasks in this stripe.
+            let mut reconstructed = None;
+            {
                 for t in tasks {
-                    let data = &all[t.piece as usize];
-                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
-                    if st.fingerprints.get(t.piece as usize) != Some(&fp) {
-                        continue;
-                    }
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
@@ -784,6 +835,13 @@ pub fn run_box(
                         report.lease_refused += 1;
                         continue;
                     }
+                    if reconstructed.is_none() {
+                        reconstructed = gather(fleet, &st, &seen);
+                    }
+                    let Some(all) = reconstructed.as_ref() else { continue };
+                    let data = &all[t.piece as usize];
+                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
+                    if st.fingerprints.get(t.piece as usize) != Some(&fp) { continue; }
                     let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
                     if target.put(&pname, &file).is_err() {
                         continue;
@@ -842,7 +900,7 @@ pub fn run_box(
                 changed = true;
             }
             if safe_to_drop(fleet, &st, my_place, i as u64) {
-                let _ = mine.delete(&pname);
+                if mine.delete(&pname).is_err() || mine.exists(&pname).unwrap_or(true) { continue; }
                 // the newest generation known stays in the list: claims name it
                 let lease = Lease {
                     owner: owner.owner,

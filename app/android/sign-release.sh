@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Offline, on the admin's laptop, from the repository's root: the APK of an
-# app release signed with the APK key, then signed with the update key for
+# app release prepared with the APK key, then validated before the update key authorizes
 # its version, as the other systems' packages are (docs/internal/releases.md,
 # App releases). The tools come from the repository's own pinned nixpkgs.
 #   app/android/sign-release.sh <unsigned.apk> <0.N>
-# Writes commonty-0.N.apk and commonty-0.N.apk.sig here, and prints the
-# entry for update.json's platforms.
+# Writes commonty-0.N.apk for release validation. It does not authorize publication.
 set -euo pipefail
 unsigned=$1
 version=$2
@@ -27,14 +26,8 @@ want=$(tools openssl x509 -in "$repo/app/android/release.x509.pem" -outform DER 
 tools apksigner verify --print-certs "$apk" | grep -qi "SHA-256 digest: $want" \
   || { echo "$apk is not signed with app/android/release.x509.pem's key" >&2; exit 1; }
 
-# Tauri's key file is a minisign secret key in base64, with an empty
-# password: given on stdin, so the script runs without a terminal
-echo | tools minisign -S -s <(base64 -d "$keys/app-update") -m "$apk" -x "$apk.minisig" \
-  -t "timestamp:$(date +%s)	file:$apk	version:$version.0"
-# checked against the update key the app holds
-pub=$(python3 -c 'import json,sys,base64; print(base64.b64decode(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"]).decode().splitlines()[1])' \
-  "$repo/app/tauri/tauri.conf.json")
-tools minisign -V -P "$pub" -m "$apk" -x "$apk.minisig" -q
-base64 -w0 "$apk.minisig" > "$apk.sig"
-printf '"android-aarch64": { "url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v%s/%s", "signature": "%s" }\n' \
-  "$version" "$apk" "$(cat "$apk.sig")"
+# APK signing changes its bytes. Validate this final APK, then separately
+# authorize it with the app update key. Rebuilding/re-signing after validation
+# would require new evidence; the updater also verifies the exact final bytes.
+printf 'Prepared %s. Validate this exact APK, then run:\n' "$apk" >&2
+printf 'app/sign-update.sh %q %q android-aarch64 VALIDATION.json POLICY.json\n' "$apk" "$version" >&2

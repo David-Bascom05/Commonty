@@ -7,7 +7,7 @@
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
 # read from the others, and it comes back whole. Then an admin removes the
-# second member: refused at once, erased after the grace. Last, the recovery
+# second member: refused at once, retained despite the grace. Last, the recovery
 # key replaced.
 import json
 import time
@@ -490,9 +490,8 @@ with subtest("an admin removes a member: refused at once, nothing erased without
     # the first member reads as before
     fresh_read()
 
-    # past the old grace nothing is erased either: only an admin's terminal
-    # purge in the names log lets a box drop a member's pieces
-    # (docs/design/accounts.md, Bans and download access)
+    # Past the old grace nothing is erased either. Even a terminal account
+    # purge is not evidence of expiry of the mandatory storage retention.
     import time
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
     for n, m in named.items():

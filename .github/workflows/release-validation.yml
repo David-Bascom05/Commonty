@@ -1,0 +1,49 @@
+# Manual validation only. The dedicated client never checks out candidate code,
+# executes its workflows, reads a release key, signs a release or publishes it.
+name: release-validation
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit hash to validate
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    # This runner is dedicated to this installed workflow. It only accesses
+    # the service socket; the authority and evaluator have separate UIDs.
+    runs-on: [self-hosted, commonty-validation-client]
+    timeout-minutes: 360
+    steps:
+      - name: Request independently installed required checks
+        env:
+          CANDIDATE_REVISION: ${{ inputs.revision }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, socket
+          revision = os.environ['CANDIDATE_REVISION']
+          if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', revision):
+              raise SystemExit('A full lowercase commit identity is required')
+          with socket.socket(socket.AF_UNIX) as connection:
+              connection.connect('/run/commonty-validation/authority.sock')
+              connection.sendall(json.dumps({'revision': revision}).encode() + b'\n')
+              response = connection.makefile('rb').readline(16 * 1024 * 1024 + 1)
+          if len(response) > 16 * 1024 * 1024 or not response.endswith(b'\n'):
+              raise SystemExit('Invalid validation response')
+          result = json.loads(response)
+          if 'error' in result:
+              raise SystemExit(result['error'])
+          bundle = result['bundle']
+          if bundle['statement']['candidate']['revision'] != revision:
+              raise SystemExit('Validation returned a different revision')
+          pathlib.Path('validation.json').write_text(json.dumps(bundle, sort_keys=True))
+          pathlib.Path('candidate.json').write_text(json.dumps(bundle['statement']['candidate'], sort_keys=True))
+          PY
+          /run/current-system/sw/bin/commonty-ci-evidence verify-bundle /etc/commonty-ci/release-policy.json validation.json candidate.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: validation-${{ inputs.revision }}
+          path: validation.json
+          if-no-files-found: error

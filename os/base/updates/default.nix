@@ -46,6 +46,7 @@ let
         (lib.getExe' agent "commonty-agent")
         "--name=${config.networking.hostName}"
         "--signers=${signers}"
+        "--validation-policy=/etc/commonty-ci/release-policy.json"
         "--deadline=${toString cfg.deadline}"
       ]
       ++ map (s: "--source=${s}") fleet.releaseSources
@@ -101,6 +102,11 @@ let
 in
 {
   options.commonty.update = {
+    validationPolicy = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = null;
+      description = "Independently provisioned CI attestation policy. Missing policy blocks release installation, including urgent updates and rollbacks.";
+    };
     interval = lib.mkOption {
       type = lib.types.str;
       default = "5min";
@@ -140,8 +146,11 @@ in
   config = lib.mkIf (fleet.releaseSources != [ ]) {
     # Part of the signed closure/manifest. Older agents cannot safely carry
     # the monotonic authorization and withdrawal records through a rollback.
-    environment.etc."commonty/update-state-protocol".text = "2\n";
+    environment.etc."commonty/update-state-protocol".text = "3\n";
     environment.etc."commonty/release-signers".source = signers;
+    environment.etc."commonty-ci/release-policy.json" =
+      if cfg.validationPolicy == null then { text = "{}\n"; }
+      else { source = cfg.validationPolicy; };
     # a new entry has two tries at booting well, then the one before it boots
     boot.lanzaboote.bootCounting.initialTries = 2;
 

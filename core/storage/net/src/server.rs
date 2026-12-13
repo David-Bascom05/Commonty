@@ -11,7 +11,7 @@ use commonty_storage::stripe::{
 };
 use commonty_storage_core::order::Hash;
 use ed25519_dalek::SigningKey;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,26 @@ pub const SKEW: u64 = 120;
 // a Stale answer to a request signed before the box started: this, then the
 // second it started
 pub const STARTED: &str = "signed before this box started at ";
-const MOST_NONCES: usize = 1 << 20;
+const MOST_NONCES: usize = 1 << 16;
+#[derive(Default)]
+struct ReplayCache {
+    seen: HashSet<(Key, [u8; 16])>,
+    expires: BTreeMap<u64, Vec<(Key, [u8; 16])>>,
+}
+impl ReplayCache {
+    fn admit(&mut self, key: (Key, [u8; 16]), signed: u64, now: u64, cap: usize) -> Result<(), &'static str> {
+        while self.expires.first_key_value().is_some_and(|(expiry, _)| *expiry < now) {
+            if let Some((_, keys)) = self.expires.pop_first() {
+                for key in keys { self.seen.remove(&key); }
+            }
+        }
+        if self.seen.contains(&key) { return Err("repeated request"); }
+        if self.seen.len() >= cap { return Err("request admission capacity exhausted"); }
+        self.seen.insert(key);
+        self.expires.entry(signed.saturating_add(SKEW)).or_default().push(key);
+        Ok(())
+    }
+}
 // pieces sent ahead of their stripe record wait this long for it
 pub const STAGED_FOR: u64 = 86_400;
 const STAGED: &str = "incoming/";
@@ -68,7 +87,7 @@ pub struct PieceServer {
     roles: HashMap<Key, Role>,
     // the boxes the storage Worker signed: peers too, while it lists them
     listed: Option<Arc<crate::listed::Listed>>,
-    nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
+    nonces: Mutex<ReplayCache>,
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
@@ -136,8 +155,8 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks => req.name.is_empty(),
-        Op::List => prefix_ok(&req.name),
+        Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
+        Op::List | Op::ListPage => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
 }
@@ -189,7 +208,7 @@ impl PieceServer {
             checked: Mutex::new(HashMap::new()),
             roles,
             listed: None,
-            nonces: Mutex::new(HashMap::new()),
+            nonces: Mutex::new(ReplayCache::default()),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
             arbiter: None,
@@ -335,12 +354,18 @@ impl PieceServer {
             Ok(r) => r,
             Err(e) => return Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]),
         };
-        self.answer(&req).seal(&self.key, &id)
+        self.seal_bounded(self.answer(&req), &id)
+    }
+
+    fn seal_bounded(&self, answer: Answer, id: &[u8; 32]) -> Vec<u8> {
+        if answer.body.len() > MOST_FRAME - 4096 {
+            Answer::status(Status::Bad, "response exceeds wire limit; use paginated reads").seal(&self.key, id)
+        } else { answer.seal(&self.key, id) }
     }
 
     // a request already opened, for this server's disk
     pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8> {
-        self.answer(req).seal(&self.key, id)
+        self.seal_bounded(self.answer(req), id)
     }
 
     pub fn space(&self) -> std::io::Result<(u64, u64)> {
@@ -366,13 +391,7 @@ impl PieceServer {
             return Some(format!("{STARTED}{started}"));
         }
         let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.len() >= MOST_NONCES {
-            seen.retain(|_, at| at.abs_diff(t) <= SKEW);
-        }
-        if seen.insert((req.from, req.nonce), req.time).is_some() {
-            return Some("repeated request".into());
-        }
-        None
+        seen.admit((req.from, req.nonce), req.time, t, MOST_NONCES).err().map(str::to_owned)
     }
 
     // who signs for `owner` here, by the account kept in its space; kept in
@@ -404,9 +423,13 @@ impl PieceServer {
                 let now = crate::wire::now();
                 if !g.fresh(now) {
                     let (g, owner) = (g.clone(), *owner);
-                    std::thread::spawn(move || {
-                        let _ = g.check(&owner, &root, now);
-                    });
+                    static REFRESH: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+                    if let Some(permit) = REFRESH.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(1))).clone().try_acquire_owned().ok().filter(|_| g.refresh_due(now)) {
+                        std::thread::spawn(move || {
+                            let _permit = permit;
+                            let _ = g.check(&owner, &root, now);
+                        });
+                    }
                     s.root = None;
                 } else if g.refuses_cached(owner, &root) {
                     s.root = None;
@@ -517,7 +540,7 @@ impl PieceServer {
         // a stranger may only touch join requests, and offer an owner's
         // account (it proves itself): refused before its nonce is kept
         if role == Role::Stranger
-            && req.op != Op::Binding
+            && !matches!(req.op,Op::Binding|Op::RetentionAuthority|Op::RetentionCapability)
             && join_parts(&req.name).is_none()
             && !account_put
         {
@@ -538,11 +561,12 @@ impl PieceServer {
                 Purpose::CredentialMaintenance
             } else {
                 match req.op {
-                    Op::Get | Op::Range | Op::Exists | Op::List | Op::Spot => Purpose::ReadExisting,
+                    Op::Get | Op::Range | Op::Exists | Op::List | Op::ListPage | Op::Spot
+                        | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::SharedChallenge | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks => Purpose::CredentialMaintenance,
-                    Op::Put => Purpose::ContentWrite,
+                    Op::Put | Op::RecoveryCommit | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -555,7 +579,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -588,7 +612,64 @@ impl PieceServer {
         }
         let s = &self.store;
         let r = match req.op {
-            Op::Get => s.get(&req.name),
+            Op::SharedChallenge | Op::SharedAuthorization => Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,"shared authority operation outside shared namespace")),
+            Op::RetirementProof=>s.retirement_proof(&req.name),
+            Op::ReserveCapacity | Op::CapacityGrant | Op::ChargedUsage => {
+                if inner!="recovery/policy" {return Answer::status(Status::Bad,"invalid capacity namespace");}
+                let namespace=&req.name[..req.name.len()-inner.len()];
+                match req.op {
+                    Op::ReserveCapacity=>s.reserve_capacity(namespace,req.a),
+                    Op::CapacityGrant=>s.capacity_grant(namespace),
+                    _=>s.charged_usage(namespace),
+                }.map(|v|v.to_le_bytes().to_vec())
+            }
+            Op::RetentionAuthority => s.authority_key().map(|k|k.to_vec()),
+            Op::RecoveryReceipt => s.recovery_receipt(&req.name,req.a),
+            Op::RecoveryCertificate => {
+                let certificate:commonty_storage::recovery_certificate::Certificate=match serde_json::from_slice(&req.body) {
+                    Ok(c)=>c,Err(_)=>return Answer::status(Status::Bad,"invalid admission certificate"),
+                };
+                if Some(certificate.owner)!=owner {return Answer::status(Status::Refused,"certificate belongs to another owner");}
+                s.admit_recovery_certificate(&req.name,&req.body).map(|_|vec![])
+            }
+            Op::RetentionCapability => s.retention_capability().map(|b| vec![b as u8]),
+            Op::ProtectionState | Op::ProtectionLatch | Op::ProtectionReceipt => {
+                if inner != "recovery/policy" { return Answer::status(Status::Bad, "invalid policy name"); }
+                let namespace = &req.name[..req.name.len() - inner.len()];
+                if req.op==Op::ProtectionReceipt {s.protection_receipt(namespace)} else if req.op == Op::ProtectionState {
+                    s.retention_protected(namespace).map(|b| vec![b as u8])
+                } else { s.latch_protection(namespace).map(|_| vec![]) }
+            }
+            Op::RecoveryCommit => {
+                if !inner.starts_with(commonty_storage::recovery::PREFIX) {
+                    return Answer::status(Status::Bad, "invalid recovery commit name");
+                }
+                let namespace = &req.name[..req.name.len() - inner.len()];
+                let parse = (|| -> Result<_, commonty_storage::Error> {
+                    let mut r = commonty_storage::codec::Reader::new(&req.body);
+                    let bytes = r.bytes()?.to_vec();
+                    let n = r.count(40)?;
+                    let mut dependencies = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        let name = r.string()?;
+                        if !name_ok(&name) || !matches!(top(&name), "pieces" | "stripes") {
+                            return Err(commonty_storage::Error::Corrupt("invalid recovery dependency"));
+                        }
+                        dependencies.push((format!("{namespace}{name}"), r.hash()?));
+                    }
+                    if !r.done() { return Err(commonty_storage::Error::Corrupt("trailing recovery data")); }
+                    Ok((bytes, dependencies))
+                })();
+                let (bytes, dependencies) = match parse {
+                    Ok(v) => v, Err(e) => return Answer::status(Status::Bad, &e.to_string()),
+                };
+                match commonty_storage::recovery::Envelope::parse(&bytes) {
+                    Ok((_, account)) if Some(account.owner) == owner => {},
+                    _ => return Answer::status(Status::Refused, "recovery commit is not authenticated for this owner"),
+                }
+                s.commit_recovery(&req.name, &bytes, &dependencies).map(|_| vec![])
+            }
+            Op::Get => crate::resource::get(s.as_ref(), &req.name),
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
             Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
             // free bytes, then the total: older callers read only the first
@@ -604,9 +685,32 @@ impl PieceServer {
                     .space()
                     .map(|(f, t)| crate::disks::disks_body(&[(self.disk, f, t, true)])),
             },
-            Op::List => s
-                .list(&req.name)
-                .map(|n| names_body(&n.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>())),
+            Op::List => {
+                // Legacy clients get an explicit refusal instead of a truncated
+                // inventory that might authorize an incorrect repair decision.
+                let page = match s.list_page(&req.name, "", 1024) { Ok(p) => p, Err(e) => return io_answer(e) };
+                if page.len() == 1024 { return Answer::status(Status::Bad, "inventory requires ListPage"); }
+                Ok(names_body(&page.into_iter().filter(|n| !reserved(n)).collect::<Vec<_>>()))
+            }
+            Op::ListPage => {
+                let after = match std::str::from_utf8(&req.body) {
+                    Ok(v) if v.len() <= crate::wire::MOST_NAME && (v.is_empty() || (v.starts_with(&req.name) && name_ok(v))) => v,
+                    _ => return Answer::status(Status::Bad, "invalid inventory cursor"),
+                };
+                if req.a == 0 || req.a > 1024 { return Answer::status(Status::Bad, "invalid inventory page size"); }
+                (|| -> io::Result<Vec<u8>> {
+                    let mut names = Vec::new();
+                    let mut cursor = after.to_owned();
+                    while names.len() < req.a as usize {
+                        let page = s.list_page(&req.name, &cursor, req.a as usize - names.len())?;
+                        let Some(last) = page.last() else { break; };
+                        if last <= &cursor { return Err(io::Error::new(io::ErrorKind::InvalidData, "nonprogressing inventory")); }
+                        cursor = last.clone();
+                        names.extend(page.into_iter().filter(|n| !reserved(n)));
+                    }
+                    Ok(names_body(&names))
+                })()
+            }
             Op::Delete => s.delete(&req.name).map(|_| vec![]),
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
                 return self.put_keep(owner, &req.name, inner, &req.body)
@@ -682,7 +786,7 @@ impl PieceServer {
             Op::Get | Op::Range | Op::Exists if !answer && !answerer && !owned => {
                 return Answer::status(Status::Refused, "not allowed")
             }
-            Op::Get => self.store.get(&req.name),
+            Op::Get => crate::resource::get(self.store.as_ref(), &req.name),
             Op::Range => self
                 .store
                 .get_range(&req.name, req.a, req.b.min(MOST_JOIN as u64)),
@@ -940,15 +1044,9 @@ impl PieceServer {
     }
 
     fn staged_bytes(&self) -> u64 {
-        let dir = self.store.root().join(STAGED);
-        fs::read_dir(dir)
-            .map(|d| {
-                d.flatten()
-                    .filter_map(|e| e.metadata().ok())
-                    .map(|m| m.len())
-                    .sum()
-            })
-            .unwrap_or(0)
+        self.store.list(STAGED).unwrap_or_default().iter()
+            .filter_map(|name| self.store.get(name).ok())
+            .map(|bytes| bytes.len() as u64).sum()
     }
 
     // public pieces no record keeps any more (public.rs)
@@ -956,22 +1054,15 @@ impl PieceServer {
         self.public.as_ref().map_or(0, |g| g.sweep(&self.store, crate::wire::now()))
     }
 
+    pub fn sweep_public_checked(&self) -> io::Result<usize> {
+        self.public.as_ref().map_or(Ok(0), |g| g.sweep_checked(&self.store, crate::wire::now()))
+    }
+
     // pieces that waited a day for a record that never came
     pub fn expire_staged(&self) -> usize {
-        let dir = self.store.root().join(STAGED);
-        let mut gone = 0;
-        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let old = e
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age.as_secs() > STAGED_FOR);
-            if old && fs::remove_file(e.path()).is_ok() {
-                gone += 1;
-            }
-        }
-        gone
+        // Staging also passes through retention. A local mtime is not expiry
+        // authorization; successful promotion removes only its live alias.
+        0
     }
 
     fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
@@ -1013,15 +1104,15 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     let data = under("pieces") || under("stripes") || under("receipts");
     match (role, op) {
         (Role::Owner, _) => true,
-        (_, Op::Free | Op::Binding | Op::Disks) => true,
+        (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
-        (Role::Peer, Op::Range | Op::List | Op::Put) => data,
+        (Role::Peer, Op::Range | Op::List | Op::ListPage | Op::Put) => data,
         // the Worker reads keep records too: a piece moved away is not a
         // failure; and the account, to know whose signatures count
         (Role::Checker, Op::Get) => under("stripes") || under("keep") || inner == ACCOUNT,
-        (Role::Checker, Op::List | Op::Exists) => under("stripes"),
+        (Role::Checker, Op::List | Op::ListPage | Op::Exists) => under("stripes"),
         (Role::Stranger, Op::Put | Op::Delete) => join_parts(name).is_some(),
         (Role::Stranger, Op::Get | Op::Range | Op::Exists) => {
             join_parts(name).is_some_and(|(_, answer)| answer)
@@ -1089,4 +1180,20 @@ pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result
         }
     }
     Ok(moved)
+}
+
+#[cfg(test)]
+mod replay_resource_tests {
+    use super::*;
+    #[test]
+    fn full_cache_refuses_new_work_without_forgetting_live_replays() {
+        let mut cache = ReplayCache::default();
+        let a = ([1;32], [1;16]); let b = ([1;32], [2;16]);
+        assert_eq!(cache.admit(a, 100, 100, 1), Ok(()));
+        assert!(cache.admit(b, 100, 100, 1).is_err());
+        assert_eq!(cache.seen.len(), 1);
+        assert_eq!(cache.admit(a, 100, 220, 1), Err("repeated request"));
+        assert_eq!(cache.admit(b, 221, 221, 1), Ok(()));
+        assert_eq!(cache.seen.len(), 1);
+    }
 }

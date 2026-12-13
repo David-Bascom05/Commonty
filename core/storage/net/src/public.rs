@@ -9,9 +9,27 @@ use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::public::{self, Signed};
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::io;
 
 // beside the list, and outside every name a request reaches
 const STAGERS_HIGH: &str = "public/stagers-high";
+const MAX_METADATA: usize = 32 << 20;
+const MAX_REFERENCES: usize = 1 << 18;
+fn metadata(store:&DirStore,name:&str,left:&mut usize)->io::Result<Vec<u8>> {
+    let bytes=store.get_range(name,0,(*left).min(crate::wire::MOST_FRAME) as u64+1)?;
+    if bytes.len()>*left || bytes.len()>crate::wire::MOST_FRAME {return Err(io::Error::other("public metadata inventory exceeds resource budget"));}
+    *left-=bytes.len();Ok(bytes)
+}
+fn names(store:&DirStore,prefix:&str,mut visit:impl FnMut(&str)->io::Result<()>)->io::Result<()> {
+    let mut after=String::new();
+    loop {
+        let page=store.list_page(prefix,&after,1024)?;
+        let Some(last)=page.last() else{return Ok(())};
+        if last<=&after{return Err(io::Error::other("nonprogressing public inventory"));}
+        after=last.clone();for name in page{visit(&name)?;}
+    }
+}
+
 
 /// Protomaps' build list (public::UPSTREAM), fetched by this device itself
 /// over HTTPS, for an admin's check before signing a staged planet
@@ -47,17 +65,20 @@ struct Retired {
 // the pieces this box takes, with their lengths; the staging-named ones only
 // until the stager list that let them in expires, then built again
 struct Named {
-    pieces: HashMap<String, u64>,
+    pieces: HashMap<[u8;32], u64>,
     until: u64,
 }
 
-fn lengths(r: &public::Record, into: &mut HashMap<String, u64>, replace: bool) {
+fn lengths(r: &public::Record, into: &mut HashMap<[u8;32], u64>, replace: bool) -> io::Result<()> {
     for (i, c) in r.chunks.iter().enumerate() {
         let Some(len) = public::piece_len(r, i) else { continue };
         for p in &c.pieces {
-            if replace { into.insert(p.clone(), len); } else { into.entry(p.clone()).or_insert(len); }
+            let key=crate::wire::unhex32(p).ok_or_else(||io::Error::other("invalid public piece hash"))?;
+            if into.len()>=MAX_REFERENCES && !into.contains_key(&key){return Err(io::Error::other("public reference cache exceeds resource budget"));}
+            if replace { into.insert(key, len); } else { into.entry(key).or_insert(len); }
         }
     }
+    Ok(())
 }
 
 impl PublicGate {
@@ -69,72 +90,72 @@ impl PublicGate {
         Some((s, r))
     }
 
-    fn retired(&self, store: &DirStore) -> Vec<(String, Retired)> {
-        let mut out = Vec::new();
-        for name in store.list("public/retired/").unwrap_or_default() {
-            let Ok(bytes) = store.get(&name) else { continue };
-            if let Ok(r) = serde_json::from_slice::<Retired>(&bytes) { out.push((name, r)); }
+    fn retired(&self, store: &DirStore) -> io::Result<Vec<(String, Retired)>> {
+        let mut out=Vec::new();let mut left=MAX_METADATA;
+        names(store,"public/retired/",|name|{
+            let record=serde_json::from_slice::<Retired>(&metadata(store,name,&mut left)?).map_err(io::Error::other)?;
+            record.signed.open(&self.admins).map_err(io::Error::other)?;
+            out.push((name.to_owned(),record));Ok(())
+        })?;
+        Ok(out)
+    }
+
+    // Decode one record at a time; never collect every Signed payload first.
+    fn named_signed(&self, store: &DirStore) -> io::Result<HashMap<[u8;32], u64>> { self.named_signed_at(store,None) }
+    fn named_signed_at(&self, store: &DirStore, at:Option<u64>) -> io::Result<HashMap<[u8;32], u64>> {
+        let mut all=HashMap::new();let mut left=MAX_METADATA;
+        for dir in ["public/records/","public/staged/","public/retired/"] {
+            names(store,dir,|name|{
+                let bytes=metadata(store,name,&mut left)?;
+                let (signed,expired)=if dir=="public/retired/" {
+                    let retired=serde_json::from_slice::<Retired>(&bytes).map_err(io::Error::other)?;
+                    (retired.signed,at.is_some_and(|now|now.saturating_sub(retired.at)>=public::KEEP_OLD))
+                } else {(serde_json::from_slice::<Signed>(&bytes).map_err(io::Error::other)?,false)};
+                let record=signed.open(&self.admins).map_err(io::Error::other)?;
+                if expired {Ok(())} else {lengths(&record,&mut all,true)}
+            })?;
         }
-        out
+        Ok(all)
     }
 
-    // every piece a published, staged or recently retired record names, or a staging record that waits
-    // every piece a published, staged or recently retired signed record names, with its length
-    fn named_signed(&self, store: &DirStore) -> HashMap<String, u64> {
-        let mut signed: Vec<Signed> = Vec::new();
-        for dir in ["public/records/", "public/staged/"] {
-            for name in store.list(dir).unwrap_or_default() {
-                if let Some(s) = store.get(&name).ok().and_then(|b| serde_json::from_slice(&b).ok()) { signed.push(s); }
-            }
+    fn named(&self, store: &DirStore) -> io::Result<Named> { self.named_at(store,None) }
+    fn named_at(&self, store: &DirStore, at:Option<u64>) -> io::Result<Named> {
+        let mut pieces=self.named_signed_at(store,at)?;
+        let stagings=self.stagings(store)?;
+        let until=match(stagings.is_empty(),self.stagers(store)){(false,Some(l))=>l.expires,_=>u64::MAX};
+        for (_,st) in stagings {
+            if at.is_some_and(|now|now.saturating_sub(st.at)>=public::STAGING_KEPT
+                ||self.held(store,&public::record_name(&st.staged.record.name)).is_some_and(|(_,r)|r.version>=st.staged.record.version)){continue;}
+            lengths(&st.staged.record,&mut pieces,false)?;
         }
-        signed.extend(self.retired(store).into_iter().map(|(_, r)| r.signed));
-        let mut all = HashMap::new();
-        for r in signed.iter().filter_map(|s| s.open(&self.admins).ok()) { lengths(&r, &mut all, true); }
-        all
+        Ok(Named{pieces,until})
     }
 
-    // and those a waiting staging record names, which never change a signed
-    // one's length, good until the stager list expires
-    fn named(&self, store: &DirStore) -> Named {
-        let mut pieces = self.named_signed(store);
-        let stagings = self.stagings(store);
-        let until = match (stagings.is_empty(), self.stagers(store)) {
-            (false, Some(l)) => l.expires,
-            _ => u64::MAX,
-        };
-        for (_, st) in stagings { lengths(&st.staged.record, &mut pieces, false); }
-        Named { pieces, until }
-    }
-
-    /// Drops what no record keeps any more: retired records older than a
-    /// week, staging records past their time, then the pieces no published,
-    /// staged, retired or waiting staging record names.
-    /// The box runs it with its repair rounds; it never touches a named piece.
+    /// Unreadable inventories never mean an empty keep-set. Validate all
+    /// metadata before destructive work; a resource refusal leaves it pending.
     pub fn sweep(&self, store: &DirStore, at: u64) -> usize {
-        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
-        for (name, r) in self.retired(store) {
-            if at.saturating_sub(r.at) >= public::KEEP_OLD { let _ = store.delete(&name); }
+        match self.sweep_checked(store,at) {Ok(n)=>n,Err(e)=>{eprintln!("public sweep pending: {e}");0}}
+    }
+    pub(crate) fn sweep_checked(&self,store:&DirStore,at:u64)->io::Result<usize> {
+        let mut named=self.named.lock().unwrap_or_else(|e|e.into_inner());
+        let keep=self.named_at(store,Some(at))?;
+        let retired=self.retired(store)?;
+        let stagings=self.stagings(store)?;
+        for (name,r) in retired {if at.saturating_sub(r.at)>=public::KEEP_OLD{store.delete(&name)?;}}
+        let mut live=std::collections::HashSet::new();
+        for (name,st) in stagings {
+            let newer=self.held(store,&public::record_name(&st.staged.record.name)).is_some_and(|(_,r)|r.version>=st.staged.record.version);
+            if at.saturating_sub(st.at)>=public::STAGING_KEPT || newer {store.delete(&name)?;}
+            else {live.insert(name);}
         }
-        // staging records no admin signed within their time, or that a signed record has caught up with
-        let signed_now = |name: &str| self.held(store, &public::record_name(name)).map(|(_, r)| r.version);
-        for (name, st) in self.stagings(store) {
-            if at.saturating_sub(st.at) >= public::STAGING_KEPT || signed_now(&st.staged.record.name).is_some_and(|v| v >= st.staged.record.version) {
-                let _ = store.delete(&name);
-            }
-        }
-        // and any a named stager no longer signs for (the list changed, or it never did)
-        let live: Vec<String> = self.stagings(store).into_iter().map(|(n, _)| n).collect();
-        for name in store.list("public/staging/").unwrap_or_default() {
-            if !live.contains(&name) { let _ = store.delete(&name); }
-        }
-        let keep = self.named(store);
-        let mut gone = 0;
-        for name in store.list("public/pieces/").unwrap_or_default() {
-            let hash = name.rsplit('/').next().unwrap_or_default();
-            if !keep.pieces.contains_key(hash) && store.delete(&name).is_ok() { gone += 1; }
-        }
-        *named = Some(keep);
-        gone
+        names(store,"public/staging/",|name|{if !live.contains(name){store.delete(name)?;}Ok(())})?;
+        let mut gone=0;
+        names(store,"public/pieces/",|name|{
+            let hash=name.rsplit('/').next().and_then(crate::wire::unhex32);
+            if hash.is_none_or(|h|!keep.pieces.contains_key(&h)){store.delete(name)?;gone+=1;}
+            Ok(())
+        })?;
+        *named=Some(keep);Ok(gone)
     }
 
     // a signed record put at public/records/<name> or public/staged/<name>:
@@ -234,10 +255,10 @@ impl PublicGate {
             return Answer::status(Status::Refused, "more than one stager may stage on a box");
         }
         // a hash a signed record already names keeps the length that record gives it
-        let fixed = self.named_signed(store);
+        let fixed = match self.named_signed(store) {Ok(v)=>v,Err(e)=>return Answer::status(Status::Failed,&e.to_string())};
         for (i, c) in record.chunks.iter().enumerate() {
             let len = public::piece_len(&record, i);
-            if c.pieces.iter().any(|p| fixed.get(p).is_some_and(|l| Some(*l) != len)) {
+            if c.pieces.iter().any(|p| crate::wire::unhex32(p).and_then(|key|fixed.get(&key)).is_some_and(|l| Some(*l) != len)) {
                 return Answer::status(Status::Bad, "a staging record gives a known piece another length");
             }
         }
@@ -245,7 +266,7 @@ impl PublicGate {
         if !public::plausible(name, record.version, signed, crate::wire::now()) {
             return Answer::status(Status::Refused, "only the planet is staged, at a dated version newer than the signed one");
         }
-        let held = self.stagings(store);
+        let held = match self.stagings(store) {Ok(v)=>v,Err(e)=>return Answer::status(Status::Failed,&e.to_string())};
         let others: u64 = held.iter().filter(|(n, _)| *n != req.name).map(|(_, st)| st.staged.record.size).sum();
         if others + record.size > public::MOST_STAGED_A_BOX {
             return Answer::status(Status::Refused, "this box holds as much staged as it takes");
@@ -261,11 +282,25 @@ impl PublicGate {
         a
     }
 
-    fn stagings(&self, store: &DirStore) -> Vec<(String, public::Staging)> {
-        let Some(stagers) = self.stagers(store) else { return Vec::new() };
-        store.list("public/staging/").unwrap_or_default().into_iter()
-            .filter_map(|n| { let st = serde_json::from_slice::<public::Staging>(&store.get(&n).ok()?).ok()?; st.staged.open(&stagers).ok()?; Some((n, st)) })
-            .collect()
+    fn stagings(&self, store: &DirStore) -> io::Result<Vec<(String, public::Staging)>> {
+        let mut paths=Vec::new();
+        names(store,"public/staging/",|name|{if paths.len()>=MAX_REFERENCES{return Err(io::Error::other("public staging inventory exceeds budget"));}paths.push(name.to_owned());Ok(())})?;
+        if paths.is_empty(){return Ok(vec![]);}
+        // Verify an expired list at its last valid second, distinguishing an
+        // authenticated expiry from missing/corrupt authorization metadata.
+        let signed:Signed=serde_json::from_slice(&crate::resource::get(store,public::STAGERS)?).map_err(io::Error::other)?;
+        let parsed:public::Stagers=serde_json::from_str(&signed.record).map_err(io::Error::other)?;
+        let stagers=public::open_stagers(&signed,&self.admins,parsed.expires.saturating_sub(1)).map_err(io::Error::other)?;
+        if stagers.version<Self::high_water(store){return Err(io::Error::other("public stager list rolled back"));}
+        if stagers.expires<=crate::wire::now(){return Ok(vec![]);}
+        let mut left=MAX_METADATA;let mut out=Vec::new();
+        for name in paths {
+            let st:public::Staging=serde_json::from_slice(&metadata(store,&name,&mut left)?).map_err(io::Error::other)?;
+            if !stagers.keys.contains(&st.staged.by){continue;}
+            st.staged.open(&stagers).map_err(io::Error::other)?;
+            out.push((name,st));
+        }
+        Ok(out)
     }
 
     pub fn answer(&self, req: &Request, role: Role, store: &DirStore) -> Answer {
@@ -282,16 +317,27 @@ impl PublicGate {
         let staging = req.name.strip_prefix("public/staging/").and_then(|r| r.split_once('/'))
             .filter(|(n, by)| public::name_ok(n) && by.len() == 64 && by.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         let piece = req.name.strip_prefix("public/pieces/").filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-        let listing = req.op == Op::List && (matches!(req.name.as_str(), "public/records/" | "public/staged/" | "public/pieces/" | "public/staging/")
+        let listing = matches!(req.op, Op::List | Op::ListPage) && (matches!(req.name.as_str(), "public/records/" | "public/staged/" | "public/pieces/" | "public/staging/")
             || req.name.strip_prefix("public/staging/").and_then(|n| n.strip_suffix('/')).is_some_and(public::name_ok));
         if record.is_none() && staged.is_none() && piece.is_none() && staging.is_none() && !listing && req.name != public::STAGERS {
             return Answer::status(Status::Bad, "not a public file's name");
         }
         match req.op {
-            Op::Get => io(store.get(&req.name)),
+            Op::Get => io(crate::resource::get(store, &req.name)),
             Op::Range => io(store.get_range(&req.name, req.a, req.b.min(crate::wire::MOST_FRAME as u64 / 2))),
             Op::Exists => io(store.exists(&req.name).map(|b| vec![b as u8])),
-            Op::List => io(store.list(&req.name).map(|l| l.join("\n").into_bytes())),
+            Op::List => io(store.list_page(&req.name, "", 1024).and_then(|page| {
+                if page.len() == 1024 { Err(std::io::Error::other("inventory requires ListPage")) }
+                else { Ok(crate::wire::names_body(&page)) }
+            })),
+            Op::ListPage => {
+                let Ok(after) = std::str::from_utf8(&req.body) else { return Answer::status(Status::Bad, "invalid inventory cursor"); };
+                if req.a == 0 || req.a > 1024 || after.len() > crate::wire::MOST_NAME
+                    || (!after.is_empty() && (!after.starts_with(&req.name) || !crate::server::name_ok(after))) {
+                    return Answer::status(Status::Bad, "invalid inventory cursor or page size");
+                }
+                io(store.list_page(&req.name, after, req.a as usize).map(|page| crate::wire::names_body(&page)))
+            },
             Op::Put if req.name == public::STAGERS => self.put_stagers(req, store),
             Op::Put if staging.is_some() => {
                 let (name, by) = staging.unwrap_or_default();
@@ -300,15 +346,16 @@ impl PublicGate {
             Op::Put if record.is_some() || staged.is_some() => self.put_record(req, store, record.or(staged).unwrap_or_default(), staged.is_some()),
             Op::Put => {
                 let hash = piece.unwrap_or_default();
+                let Some(hash_key)=crate::wire::unhex32(hash) else{return Answer::status(Status::Bad,"invalid public piece hash");};
                 if hex::encode(blake3::hash(&req.body).as_bytes()) != hash {
                     return Answer::status(Status::Bad, "a public piece is named by its own hash");
                 }
                 let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
                 // built again when it does not name the piece, or the stager list behind it has expired
-                if named.as_ref().is_none_or(|n| crate::wire::now() >= n.until || !n.pieces.contains_key(hash)) {
-                    *named = Some(self.named(store));
+                if named.as_ref().is_none_or(|n| crate::wire::now() >= n.until || !n.pieces.contains_key(&hash_key)) {
+                    *named = match self.named(store){Ok(v)=>Some(v),Err(e)=>return Answer::status(Status::Failed,&e.to_string())};
                 }
-                match named.as_ref().and_then(|n| n.pieces.get(hash)) {
+                match named.as_ref().and_then(|n| n.pieces.get(&hash_key)) {
                     None => return Answer::status(Status::Refused, "no signed public record or waiting staging record names this piece: nothing unencrypted is kept otherwise"),
                     // exactly the length its record gives a piece of that chunk
                     Some(len) if *len != req.body.len() as u64 => return Answer::status(Status::Bad, "a public piece of another length than its record gives"),
@@ -336,6 +383,21 @@ mod tests {
         let record = serde_json::to_string(r).unwrap();
         let signature = by.sign(public::NAMESPACE, HashAlg::Sha512, record.as_bytes()).unwrap().to_pem(LineEnding::LF).unwrap();
         serde_json::to_vec(&Signed { record, signature }).unwrap()
+    }
+
+    #[test]
+    fn unreadable_public_inventory_cannot_become_an_empty_keep_set() {
+        let dir=tempfile::tempdir().unwrap();
+        let store=DirStore::create_local(dir.path()).unwrap();
+        let piece=format!("public/pieces/{}", "11".repeat(32));
+        store.put(&piece,b"must survive an unreadable inventory").unwrap();
+        store.put("public/records/map.pmtiles",b"corrupt metadata").unwrap();
+        let gate=PublicGate::new(vec![admin(7).public_key().to_openssh().unwrap()]);
+        assert!(gate.sweep_checked(&store,crate::wire::now()).is_err());
+        assert!(store.exists(&piece).unwrap());
+        let mut left=3;
+        assert!(metadata(&store,"public/records/map.pmtiles",&mut left).is_err());
+        assert_eq!(left,3);
     }
 
     #[test]

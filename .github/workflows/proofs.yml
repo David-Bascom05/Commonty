@@ -69,20 +69,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: The extracted Lean is of the Rust in this tree
-        run: |
-          stale=0
-          for pair in core-lean:core/storage/core/src accounts-lean:core/accounts/core/src mail-lean:core/mail/core/src control-lean:core/control/core/src updates-lean:core/updates/core/src ci-lean:core/ci/core/src; do
-            lean=proofs/code/${pair%%:*}
-            src=${pair#*:}
-            rev=$(cat "$lean/SOURCE_REV")
-            if ! git diff --quiet "$rev" HEAD -- "$src"; then
-              echo "::error::$src changed since $lean/SOURCE_REV ($rev): run proofs/code/extract-*.sh"
-              git diff --stat "$rev" HEAD -- "$src"
-              stale=1
-            fi
-          done
-          exit "$stale"
+      - name: Source freshness guard tests
+        run: python3 -m unittest discover -s proofs/code -p 'test_check_source.py'
+      - name: Recorded extraction source matches this tree
+        run: python3 proofs/code/check-source.py
 
   models:
     needs: changes

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "core/ci/core",
     "core/ci/client",
+    "core/ci/evidence",
     "core/ci/workflow",
     "core/ci/executor",
   "core/ci/testing",
@@ -53,7 +54,7 @@ members = [
     "app/agent",
 ]
 # the proofs' toy crates, each its own workspace
-exclude = ["proofs/code/example", "proofs/code/probe"]
+exclude = ["proofs/code/example", "proofs/code/probe", "vendor/iroh"]
 
 [workspace.package]
 version = "0.1.0"
@@ -90,3 +91,7 @@ debug = 0
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Pinned QUIC preaccept memory ceilings; see vendor/iroh/COMMONTY-PATCH.md.
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }

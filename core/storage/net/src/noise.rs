@@ -2,7 +2,7 @@ use crate::wire::{Key, MOST_FRAME};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // Straight connections on the house network go inside Noise (the `snow`
 // crate): names, sizes and bytes are not in the clear, and only the box with
@@ -48,57 +48,95 @@ impl Static {
     }
 }
 
-fn send(stream: &mut TcpStream, msg: &[u8]) -> io::Result<()> {
-    let mut out = Vec::with_capacity(msg.len() + 2);
-    out.extend_from_slice(&(msg.len() as u16).to_be_bytes());
-    out.extend_from_slice(msg);
-    stream.write_all(&out)
+// Linux accounts twice the requested size for protocol bookkeeping. Keep
+// kernel autotuning from multiplying the application connection budget.
+const SOCKET_BUFFER: usize = 64 << 10;
+fn bound_socket(socket: socket2::SockRef<'_>) -> io::Result<()> {
+    socket.set_recv_buffer_size(SOCKET_BUFFER)?;
+    socket.set_send_buffer_size(SOCKET_BUFFER)
 }
 
-fn receive(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+fn send_until(stream: &mut TcpStream, msg: &[u8], deadline: Instant) -> io::Result<()> {
+    for mut bytes in [&(msg.len() as u16).to_be_bytes()[..], msg] {
+        while !bytes.is_empty() {
+            let remaining = deadline.checked_duration_since(Instant::now()).ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "frame write deadline"))?;
+            stream.set_write_timeout(Some(remaining))?;
+            let n = stream.write(bytes)?;
+            if n == 0 { return Err(io::ErrorKind::WriteZero.into()); }
+            bytes = &bytes[n..];
+        }
+    }
+    Ok(())
+}
+fn send(stream: &mut TcpStream, msg: &[u8]) -> io::Result<()> {
+    send_until(stream, msg, Instant::now() + crate::resource::FRAME_TIME)
+}
+fn exact_until(stream: &mut TcpStream, mut bytes: &mut [u8], deadline: Instant) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let remaining = deadline.checked_duration_since(Instant::now()).ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "frame read deadline"))?;
+        stream.set_read_timeout(Some(remaining))?;
+        let n = stream.read(bytes)?;
+        if n == 0 { return Err(io::ErrorKind::UnexpectedEof.into()); }
+        bytes = &mut bytes[n..];
+    }
+    Ok(())
+}
+fn receive_until(stream: &mut TcpStream, deadline: Instant) -> io::Result<Vec<u8>> {
     let mut len = [0u8; 2];
-    stream.read_exact(&mut len)?;
+    exact_until(stream, &mut len, deadline)?;
     let mut msg = vec![0u8; u16::from_be_bytes(len) as usize];
-    stream.read_exact(&mut msg)?;
+    exact_until(stream, &mut msg, deadline)?;
     Ok(msg)
 }
+fn receive(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    receive_until(stream, Instant::now() + crate::resource::FRAME_TIME)
+}
 
-// One frame, sealed in parts: its length, then the bytes, each part one Noise
-// message.
-fn write_frame(
-    stream: &mut TcpStream,
-    t: &mut snow::TransportState,
-    frame: &[u8],
-) -> io::Result<()> {
-    let mut plain = (frame.len() as u32).to_be_bytes().to_vec();
-    plain.extend_from_slice(frame);
+// Prefix and payload are separate Noise messages; no full-frame prefix copy.
+fn write_frame(stream: &mut TcpStream, t: &mut snow::TransportState, frame: &[u8]) -> io::Result<()> {
+    if frame.len() > MOST_FRAME + 4096 { return Err(err("frame too large")); }
+    let deadline = Instant::now() + crate::resource::FRAME_TIME;
     let mut buf = vec![0u8; MOST_MESSAGE];
-    for part in plain.chunks(MOST_MESSAGE - TAG) {
+    let n = t.write_message(&(frame.len() as u32).to_be_bytes(), &mut buf).map_err(err)?;
+    send_until(stream, &buf[..n], deadline)?;
+    for part in frame.chunks(MOST_MESSAGE - TAG) {
         let n = t.write_message(part, &mut buf).map_err(err)?;
-        send(stream, &buf[..n])?;
+        send_until(stream, &buf[..n], deadline)?;
     }
     stream.flush()
 }
-
 fn read_frame(stream: &mut TcpStream, t: &mut snow::TransportState) -> io::Result<Vec<u8>> {
+    read_frame_admitted(stream, t, false).map(|(frame, _)| frame)
+}
+fn read_frame_admitted(stream: &mut TcpStream, t: &mut snow::TransportState, admitted: bool) -> io::Result<(Vec<u8>, Option<tokio::sync::OwnedSemaphorePermit>)> {
+    let deadline = Instant::now() + crate::resource::FRAME_TIME;
     let mut buf = vec![0u8; MOST_MESSAGE];
     let mut plain = Vec::new();
+    let mut prefix = Vec::with_capacity(4);
     let mut want: Option<usize> = None;
+    let mut permit = None;
     loop {
-        let msg = receive(stream)?;
-        let n = t.read_message(&msg, &mut buf).map_err(err)?;
-        plain.extend_from_slice(&buf[..n]);
-        if want.is_none() && plain.len() >= 4 {
-            let len = u32::from_be_bytes([plain[0], plain[1], plain[2], plain[3]]) as usize;
-            if len > MOST_FRAME + 4096 {
-                return Err(err("frame too large"));
-            }
-            want = Some(len + 4);
+        let msg = receive_until(stream, deadline)?;
+        if admitted && permit.is_none() {
+            permit = Some(crate::resource::network().frame().ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "storage frame budget exhausted"))?);
         }
-        match want {
-            Some(w) if plain.len() > w => return Err(err("more than the frame")),
-            Some(w) if plain.len() == w => return Ok(plain.split_off(4)),
-            _ => {}
+        let n = t.read_message(&msg, &mut buf).map_err(err)?;
+        let mut bytes = &buf[..n];
+        if want.is_none() {
+            let take = (4 - prefix.len()).min(bytes.len());
+            prefix.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if prefix.len() == 4 {
+                let len = u32::from_be_bytes(prefix[..].try_into().unwrap()) as usize;
+                if len > MOST_FRAME + 4096 { return Err(err("frame too large")); }
+                want = Some(len);
+                plain.reserve_exact(len);
+            }
+        }
+        if let Some(w) = want {
+            if bytes.len() > w.saturating_sub(plain.len()) { return Err(err("more than the frame")); }
+            plain.extend_from_slice(bytes);
+            if plain.len() == w { return Ok((plain, permit)); }
         }
     }
 }
@@ -123,6 +161,7 @@ pub fn address(url: &str) -> io::Result<SocketAddr> {
 impl Client {
     pub fn connect(url: &str, box_key: &Key) -> io::Result<Client> {
         let mut stream = TcpStream::connect_timeout(&address(url)?, Duration::from_secs(3))?;
+        bound_socket(socket2::SockRef::from(&stream))?;
         stream.set_read_timeout(Some(Duration::from_secs(180)))?;
         stream.set_write_timeout(Some(Duration::from_secs(180)))?;
         stream.set_nodelay(true)?;
@@ -166,6 +205,7 @@ pub fn serve_connection(
     s: &Static,
     handle: &dyn Fn(&[u8]) -> Vec<u8>,
 ) -> io::Result<()> {
+    bound_socket(socket2::SockRef::from(&stream))?;
     stream.set_read_timeout(Some(Duration::from_secs(300)))?;
     stream.set_write_timeout(Some(Duration::from_secs(180)))?;
     stream.set_nodelay(true)?;
@@ -180,7 +220,7 @@ pub fn serve_connection(
     send(&mut stream, &buf[..n])?;
     let mut t = hs.into_transport_mode().map_err(err)?;
     loop {
-        let frame = match read_frame(&mut stream, &mut t) {
+        let (frame, _permit) = match read_frame_admitted(&mut stream, &mut t, true) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
@@ -198,13 +238,16 @@ pub async fn serve(
     key: SigningKey,
     handle: Handler,
 ) -> io::Result<()> {
+    bound_socket(socket2::SockRef::from(&listener))?;
     let s = std::sync::Arc::new(Static::of(&key));
     loop {
         let (conn, _) = listener.accept().await?;
+        let Ok(connection_permit) = crate::resource::network().connections.clone().try_acquire_owned() else { continue; };
         let conn = conn.into_std()?;
         conn.set_nonblocking(false)?;
         let (s, handle) = (s.clone(), handle.clone());
         tokio::task::spawn_blocking(move || {
+            let _connection_permit = connection_permit;
             let _ = serve_connection(conn, &s, handle.as_ref());
         });
     }
@@ -213,6 +256,21 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tcp_kernel_buffers_are_bounded_before_acceptance() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        bound_socket(socket2::SockRef::from(&listener)).unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        // Accepted sockets inherit the listener limits before userspace reads.
+        let socket = socket2::SockRef::from(&accepted);
+        assert!(socket.recv_buffer_size().unwrap() <= 2 * SOCKET_BUFFER);
+        assert!(socket.send_buffer_size().unwrap() <= 2 * SOCKET_BUFFER);
+        bound_socket(socket2::SockRef::from(&client)).unwrap();
+        assert!(socket2::SockRef::from(&client).recv_buffer_size().unwrap() <= 2 * SOCKET_BUFFER);
+    }
 
     #[test]
     fn the_static_key_is_bound_to_the_box_key() {

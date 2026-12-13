@@ -100,9 +100,9 @@ proptest! {
     }
 
     #[test]
-    fn the_hold_drops_once_enough_have_it(acks in 0u64..4, fetchers in 0u64..4, device in any::<bool>()) {
+    fn box_counts_cannot_substitute_for_a_device_storage_commit(acks in 0u64..4, fetchers in 0u64..4, device in any::<bool>()) {
         let d = may_drop(acks, fetchers, device);
-        prop_assert_eq!(d, device || acks >= fetchers.clamp(1, 2));
+        prop_assert_eq!(d, device);
     }
 }
 

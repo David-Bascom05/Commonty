@@ -1106,28 +1106,28 @@ def disks.disks_or_one
     disks.disks_or_one_loop list (alloc.vec.Vec.new disks.DiskSpace) 0#usize
 
 /-- [commonty_storage_core::durable::{impl core::clone::Clone for commonty_storage_core::durable::Holder}::clone]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:9-6:14
+    Source: 'core/storage/core/src/durable.rs', lines 7:9-7:14
     Visibility: public -/
 def durable.Holder.Insts.CoreCloneClone.clone
   (self : durable.Holder) : Result durable.Holder := do
   ok self
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::clone::Clone for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:9-6:14 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:9-7:14 -/
 @[reducible]
 def durable.Holder.Insts.CoreCloneClone : core.clone.Clone durable.Holder := {
   clone := durable.Holder.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::marker::Copy for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:16-6:20 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:16-7:20 -/
 @[reducible]
 def durable.Holder.Insts.CoreMarkerCopy : core.marker.Copy durable.Holder := {
   cloneInst := durable.Holder.Insts.CoreCloneClone
 }
 
 /-- [commonty_storage_core::durable::{impl core::fmt::Debug for commonty_storage_core::durable::Holder}::fmt]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:22-6:27
+    Source: 'core/storage/core/src/durable.rs', lines 7:22-7:27
     Visibility: public -/
 def durable.Holder.Insts.CoreFmtDebug.fmt
   (self : durable.Holder) (f : core.fmt.Formatter) :
@@ -1140,14 +1140,14 @@ def durable.Holder.Insts.CoreFmtDebug.fmt
     "Holder piece place gen") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::fmt::Debug for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:22-6:27 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:22-7:27 -/
 @[reducible]
 def durable.Holder.Insts.CoreFmtDebug : core.fmt.Debug durable.Holder := {
   fmt := durable.Holder.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_storage_core::durable::{impl core::cmp::PartialEq<commonty_storage_core::durable::Holder> for commonty_storage_core::durable::Holder}::eq]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:29-6:38
+    Source: 'core/storage/core/src/durable.rs', lines 7:29-7:38
     Visibility: public -/
 def durable.Holder.Insts.CoreCmpPartialEqHolder.eq
   (self : durable.Holder) (other : durable.Holder) : Result Bool := do
@@ -1158,7 +1158,7 @@ def durable.Holder.Insts.CoreCmpPartialEqHolder.eq
   else ok false
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::cmp::PartialEq<commonty_storage_core::durable::Holder> for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:29-6:38 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:29-7:38 -/
 @[reducible]
 impl_def durable.Holder.Insts.CoreCmpPartialEqHolder : core.cmp.PartialEq
   durable.Holder durable.Holder := {
@@ -1168,21 +1168,21 @@ impl_def durable.Holder.Insts.CoreCmpPartialEqHolder : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::marker::StructuralPartialEq for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:29-6:38 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:29-7:38 -/
 @[reducible]
 def durable.Holder.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq durable.Holder := {
 }
 
 /-- [commonty_storage_core::durable::{impl core::cmp::Eq for commonty_storage_core::durable::Holder}::assert_fields_are_eq]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:40-6:42
+    Source: 'core/storage/core/src/durable.rs', lines 7:40-7:42
     Visibility: public -/
 def durable.Holder.Insts.CoreCmpEq.assert_fields_are_eq
   (self : durable.Holder) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::cmp::Eq for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:40-6:42 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:40-7:42 -/
 @[reducible]
 def durable.Holder.Insts.CoreCmpEq : core.cmp.Eq durable.Holder := {
   partialEqInst := durable.Holder.Insts.CoreCmpPartialEqHolder
@@ -1190,7 +1190,7 @@ def durable.Holder.Insts.CoreCmpEq : core.cmp.Eq durable.Holder := {
 }
 
 /-- [commonty_storage_core::durable::{impl core::cmp::Ord for commonty_storage_core::durable::Holder}::cmp]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:56-6:59
+    Source: 'core/storage/core/src/durable.rs', lines 7:56-7:59
     Visibility: public -/
 def durable.Holder.Insts.CoreCmpOrd.cmp
   (self : durable.Holder) (other : durable.Holder) : Result Ordering := do
@@ -1206,7 +1206,7 @@ def durable.Holder.Insts.CoreCmpOrd.cmp
   | Ordering.gt => ok Ordering.gt
 
 /-- [commonty_storage_core::durable::{impl core::cmp::PartialOrd<commonty_storage_core::durable::Holder> for commonty_storage_core::durable::Holder}::partial_cmp]:
-    Source: 'core/storage/core/src/durable.rs', lines 6:44-6:54
+    Source: 'core/storage/core/src/durable.rs', lines 7:44-7:54
     Visibility: public -/
 def durable.Holder.Insts.CoreCmpPartialOrdHolder.partial_cmp
   (self : durable.Holder) (other : durable.Holder) :
@@ -1216,7 +1216,7 @@ def durable.Holder.Insts.CoreCmpPartialOrdHolder.partial_cmp
   ok (some o)
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::cmp::PartialOrd<commonty_storage_core::durable::Holder> for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:44-6:54 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:44-7:54 -/
 @[reducible]
 def durable.Holder.Insts.CoreCmpPartialOrdHolder : core.cmp.PartialOrd
   durable.Holder durable.Holder := {
@@ -1225,7 +1225,7 @@ def durable.Holder.Insts.CoreCmpPartialOrdHolder : core.cmp.PartialOrd
 }
 
 /-- Trait implementation: [commonty_storage_core::durable::{impl core::cmp::Ord for commonty_storage_core::durable::Holder}]
-    Source: 'core/storage/core/src/durable.rs', lines 6:56-6:59 -/
+    Source: 'core/storage/core/src/durable.rs', lines 7:56-7:59 -/
 @[reducible]
 def durable.Holder.Insts.CoreCmpOrd : core.cmp.Ord durable.Holder := {
   eqInst := durable.Holder.Insts.CoreCmpEq
@@ -1258,7 +1258,7 @@ def order.contains_u64 (list : Slice Std.U64) (x : Std.U64) : Result Bool := do
   order.contains_u64_loop list x 0#usize
 
 /-- [commonty_storage_core::durable::surviving]: loop 0:
-    Source: 'core/storage/core/src/durable.rs', lines 17:4-23:5
+    Source: 'core/storage/core/src/durable.rs', lines 18:4-24:5
     Visibility: public -/
 @[rust_loop]
 def durable.surviving_loop
@@ -1290,7 +1290,7 @@ def durable.surviving_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::durable::surviving]:
-    Source: 'core/storage/core/src/durable.rs', lines 14:0-25:1
+    Source: 'core/storage/core/src/durable.rs', lines 15:0-26:1
     Visibility: public -/
 def durable.surviving
   (holders : Slice durable.Holder) (n : Std.U64) (failed : Slice Std.U64) :
@@ -1319,7 +1319,7 @@ def ratio.valid_ratio (k : Std.U64) (m : Std.U64) : Result Bool := do
   else ok false
 
 /-- [commonty_storage_core::durable::rebuildable]:
-    Source: 'core/storage/core/src/durable.rs', lines 28:0-30:1
+    Source: 'core/storage/core/src/durable.rs', lines 29:0-31:1
     Visibility: public -/
 def durable.rebuildable
   (holders : Slice durable.Holder) (k : Std.U64) (m : Std.U64)
@@ -1335,7 +1335,7 @@ def durable.rebuildable
   else ok false
 
 /-- [commonty_storage_core::durable::spare]:
-    Source: 'core/storage/core/src/durable.rs', lines 34:0-44:1
+    Source: 'core/storage/core/src/durable.rs', lines 35:0-45:1
     Visibility: public -/
 def durable.spare
   (holders : Slice durable.Holder) (k : Std.U64) (m : Std.U64)
@@ -1351,6 +1351,212 @@ def durable.spare
     then s - k
     else ok 0#u64
   else ok 0#u64
+
+/-- [commonty_storage_core::durable::unique_places]: loop 0:
+    Source: 'core/storage/core/src/durable.rs', lines 50:4-58:1 -/
+@[rust_loop]
+def durable.unique_places_loop
+  (places : Slice place.Place) (known : alloc.vec.Vec Std.U64) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let s := alloc.vec.Vec.deref known
+    let p ← Slice.index_usize places i
+    let b ← order.contains_u64 s p.id
+    if b
+    then ok false
+    else
+      let known1 ← alloc.vec.Vec.push known p.id
+      let i2 ← i + 1#usize
+      durable.unique_places_loop places known1 i2
+  else ok true
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::unique_places]:
+    Source: 'core/storage/core/src/durable.rs', lines 47:0-58:1 -/
+@[reducible]
+def durable.unique_places (places : Slice place.Place) : Result Bool := do
+  durable.unique_places_loop places (alloc.vec.Vec.new Std.U64) 0#usize
+
+/-- [commonty_storage_core::place::find_place]: loop 0:
+    Source: 'core/storage/core/src/place.rs', lines 32:4-39:1
+    Visibility: public -/
+@[rust_loop]
+def place.find_place_loop
+  (places : Slice place.Place) (id : Std.U64) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let p ← Slice.index_usize places i
+    if p.id = id
+    then ok (some i)
+    else let i2 ← i + 1#usize
+         place.find_place_loop places id i2
+  else ok none
+partial_fixpoint
+
+/-- [commonty_storage_core::place::find_place]:
+    Source: 'core/storage/core/src/place.rs', lines 30:0-39:1
+    Visibility: public -/
+@[reducible]
+def place.find_place
+  (places : Slice place.Place) (id : Std.U64) : Result (Option Std.Usize) := do
+  place.find_place_loop places id 0#usize
+
+/-- [commonty_storage_core::durable::unavailable_places]: loop 0:
+    Source: 'core/storage/core/src/durable.rs', lines 63:4-68:5 -/
+@[rust_loop]
+def durable.unavailable_places_loop0
+  (places : Slice place.Place) (unavailable : alloc.vec.Vec Std.U64)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let p ← Slice.index_usize places i
+    let unavailable1 ←
+      if p.up
+      then ok unavailable
+      else alloc.vec.Vec.push unavailable p.id
+    let i2 ← i + 1#usize
+    durable.unavailable_places_loop0 places unavailable1 i2
+  else ok unavailable
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::unavailable_places]: loop 1:
+    Source: 'core/storage/core/src/durable.rs', lines 70:4-75:5 -/
+@[rust_loop]
+def durable.unavailable_places_loop1
+  (holders : Slice durable.Holder) (places : Slice place.Place)
+  (unavailable : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i1 := Slice.len holders
+  if i < i1
+  then
+    let h ← Slice.index_usize holders i
+    let o ← place.find_place places h.place
+    let unavailable1 ←
+      match o with
+      | none => alloc.vec.Vec.push unavailable h.place
+      | some _ => ok unavailable
+    let i2 ← i + 1#usize
+    durable.unavailable_places_loop1 holders places unavailable1 i2
+  else ok unavailable
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::unavailable_places]:
+    Source: 'core/storage/core/src/durable.rs', lines 60:0-77:1 -/
+def durable.unavailable_places
+  (holders : Slice durable.Holder) (places : Slice place.Place) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let unavailable ←
+    durable.unavailable_places_loop0 places (alloc.vec.Vec.new Std.U64) 0#usize
+  durable.unavailable_places_loop1 holders places unavailable 0#usize
+
+/-- [commonty_storage_core::durable::failed_home]: loop 0:
+    Source: 'core/storage/core/src/durable.rs', lines 82:4-85:5 -/
+@[rust_loop]
+def durable.failed_home_loop0
+  (unavailable : Slice Std.U64) (failed : alloc.vec.Vec Std.U64)
+  (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len unavailable
+  if j < i
+  then
+    let i1 ← Slice.index_usize unavailable j
+    let failed1 ← alloc.vec.Vec.push failed i1
+    let j1 ← j + 1#usize
+    durable.failed_home_loop0 unavailable failed1 j1
+  else ok failed
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::failed_home]: loop 1:
+    Source: 'core/storage/core/src/durable.rs', lines 87:4-92:5 -/
+@[rust_loop]
+def durable.failed_home_loop1
+  (places : Slice place.Place) (home : Std.U64)
+  (failed : alloc.vec.Vec Std.U64) (j : Std.Usize) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let i := Slice.len places
+  if j < i
+  then
+    let p ← Slice.index_usize places j
+    let failed1 ←
+      if p.home = home
+      then alloc.vec.Vec.push failed p.id
+      else ok failed
+    let j1 ← j + 1#usize
+    durable.failed_home_loop1 places home failed1 j1
+  else ok failed
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::failed_home]:
+    Source: 'core/storage/core/src/durable.rs', lines 79:0-94:1 -/
+def durable.failed_home
+  (places : Slice place.Place) (unavailable : Slice Std.U64) (home : Std.U64) :
+  Result (alloc.vec.Vec Std.U64)
+  := do
+  let failed ←
+    durable.failed_home_loop0 unavailable (alloc.vec.Vec.new Std.U64) 0#usize
+  durable.failed_home_loop1 places home failed 0#usize
+
+/-- [commonty_storage_core::durable::survives_home_loss]: loop 0:
+    Source: 'core/storage/core/src/durable.rs', lines 111:4-119:1
+    Visibility: public -/
+@[rust_loop]
+def durable.survives_home_loss_loop
+  (holders : Slice durable.Holder) (places : Slice place.Place) (k : Std.U64)
+  (m : Std.U64) (unavailable : alloc.vec.Vec Std.U64) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len places
+  if i < i1
+  then
+    let s := alloc.vec.Vec.deref unavailable
+    let p ← Slice.index_usize places i
+    let failed ← durable.failed_home places s p.home
+    let s1 := alloc.vec.Vec.deref failed
+    let b ← durable.rebuildable holders k m s1
+    if b
+    then
+      let i2 ← i + 1#usize
+      durable.survives_home_loss_loop holders places k m unavailable i2
+    else ok false
+  else ok true
+partial_fixpoint
+
+/-- [commonty_storage_core::durable::survives_home_loss]:
+    Source: 'core/storage/core/src/durable.rs', lines 105:0-119:1
+    Visibility: public -/
+def durable.survives_home_loss
+  (holders : Slice durable.Holder) (places : Slice place.Place) (k : Std.U64)
+  (m : Std.U64) :
+  Result Bool
+  := do
+  let b ← ratio.valid_ratio k m
+  if b
+  then
+    let i := Slice.len places
+    if i = 0#usize
+    then ok false
+    else
+      let b1 ← durable.unique_places places
+      if b1
+      then
+        let unavailable ← durable.unavailable_places holders places
+        durable.survives_home_loss_loop holders places k m unavailable 0#usize
+      else ok false
+  else ok false
 
 /-- [commonty_storage_core::order::contains_hash]: loop 0:
     Source: 'core/storage/core/src/order.rs', lines 67:4-76:1
@@ -4002,33 +4208,6 @@ impl_def place.Place.Insts.CoreCmpEq : core.cmp.Eq place.Place := {
   assert_fields_are_eq := core.cmp.Eq.assert_fields_are_eq.default
     place.Place.Insts.CoreCmpEq
 }
-
-/-- [commonty_storage_core::place::find_place]: loop 0:
-    Source: 'core/storage/core/src/place.rs', lines 32:4-39:1
-    Visibility: public -/
-@[rust_loop]
-def place.find_place_loop
-  (places : Slice place.Place) (id : Std.U64) (i : Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  let i1 := Slice.len places
-  if i < i1
-  then
-    let p ← Slice.index_usize places i
-    if p.id = id
-    then ok (some i)
-    else let i2 ← i + 1#usize
-         place.find_place_loop places id i2
-  else ok none
-partial_fixpoint
-
-/-- [commonty_storage_core::place::find_place]:
-    Source: 'core/storage/core/src/place.rs', lines 30:0-39:1
-    Visibility: public -/
-@[reducible]
-def place.find_place
-  (places : Slice place.Place) (id : Std.U64) : Result (Option Std.Usize) := do
-  place.find_place_loop places id 0#usize
 
 /-- [commonty_storage_core::place::{impl core::clone::Clone for commonty_storage_core::place::Crowding}::clone]:
     Source: 'core/storage/core/src/place.rs', lines 47:9-47:14
@@ -6682,6 +6861,63 @@ def repair.apply_remove
   := do
   repair.apply_remove_loop holders gone (alloc.vec.Vec.new durable.Holder)
     0#usize
+
+/-- [commonty_storage_core::retention::MINIMUM_SECONDS]
+    Source: 'core/storage/core/src/retention.rs', lines 4:0-4:45
+    Visibility: public -/
+@[global_simps, irreducible]
+def retention.MINIMUM_SECONDS : Result Std.U64 := 90#u64 * 86400#u64
+
+/-- [commonty_storage_core::retention::advance_policy]:
+    Source: 'core/storage/core/src/retention.rs', lines 7:0-9:1
+    Visibility: public -/
+def retention.advance_policy
+  (established : Bool) (complete_verified : Bool) : Result Bool := do
+  if established
+  then ok true
+  else ok complete_verified
+
+/-- [commonty_storage_core::retention::admit]:
+    Source: 'core/storage/core/src/retention.rs', lines 13:0-15:1
+    Visibility: public -/
+def retention.admit
+  (established : Bool) (candidate_verified : Bool) : Result Bool := do
+  if established
+  then ok candidate_verified
+  else ok true
+
+/-- [commonty_storage_core::retention::elapsed]:
+    Source: 'core/storage/core/src/retention.rs', lines 19:0-25:1
+    Visibility: public -/
+def retention.elapsed
+  (retirement_upper : Std.U64) (current_lower : Std.U64) : Result Bool := do
+  if current_lower < retirement_upper
+  then ok false
+  else
+    let i ← current_lower - retirement_upper
+    let i1 ← retention.MINIMUM_SECONDS
+    ok (i >= i1)
+
+/-- [commonty_storage_core::retention::reclaim]:
+    Source: 'core/storage/core/src/retention.rs', lines 28:0-31:1
+    Visibility: public -/
+def retention.reclaim
+  (live : Bool) (pinned : Bool) (retired : Bool) (evidence_valid : Bool)
+  (retirement_upper : Std.U64) (current_lower : Std.U64) :
+  Result Bool
+  := do
+  if live
+  then ok false
+  else
+    if pinned
+    then ok false
+    else
+      if retired
+      then
+        if evidence_valid
+        then retention.elapsed retirement_upper current_lower
+        else ok false
+      else ok false
 
 /-- [commonty_storage_core::spot::ONE]
     Source: 'core/storage/core/src/spot.rs', lines 7:0-7:29

@@ -197,7 +197,10 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(m["noReply"], "Commonty does not currently support replying to this address");
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));
     assert!(ann.things().unwrap().iter().all(|t| !t.name.starts_with("mail/")), "the inbox's files stay in the inbox");
-    // the box's copy is gone once kept on the device
+    // Fresh signup is allowed on one home, but never reports protected mail.
+    // Queue handoff occurs only after its immutable recovery commit exists.
+    assert_eq!(ann.with_client(|c|Ok(c.protection_established())).unwrap(), false);
+    assert!(l["protectionWarning"].as_str().unwrap().contains("Best effort"));
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob

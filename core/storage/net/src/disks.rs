@@ -84,6 +84,10 @@ impl PieceStore for Watched {
         self.up()?;
         self.inner.list(prefix)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.up()?;
+        self.inner.list_page(prefix, after, limit)
+    }
     fn free(&self) -> io::Result<u64> {
         self.up()?;
         self.inner.free()
@@ -153,10 +157,16 @@ pub fn disks_body(report: &[(u64, u64, u64, bool)]) -> Vec<u8> {
 }
 
 pub fn parse_disks(body: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>> {
-    if body.len() % 32 != 0 {
+    if body.len() % 32 != 0 || body.len() > commonty_storage_core::disks::MAX_DISKS as usize * 32 {
         return None;
     }
     let n = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    let mut seen = [false; commonty_storage_core::disks::MAX_DISKS as usize];
+    for chunk in body.chunks(32) {
+        let id = n(&chunk[..8]);
+        if id >= commonty_storage_core::disks::MAX_DISKS || seen[id as usize] || n(&chunk[24..]) > 1 { return None; }
+        seen[id as usize] = true;
+    }
     Some(
         body.chunks(32)
             .map(|c| (n(&c[0..8]), n(&c[8..16]), n(&c[16..24]), n(&c[24..32]) != 0))
@@ -194,6 +204,14 @@ mod tests {
     use super::*;
     use crate::wire::now;
     use commonty_storage::boxes::DirStore;
+
+    #[test]
+    fn hostile_disk_inventories_cannot_expand_the_poll_cache() {
+        assert!(parse_disks(&vec![0; (commonty_storage_core::disks::MAX_DISKS as usize + 1) * 32]).is_none());
+        assert!(parse_disks(&disks_body(&[(0,1,2,true), (0,1,2,true)])).is_none());
+        assert!(parse_disks(&disks_body(&[(16,1,2,true)])).is_none());
+        assert_eq!(parse_disks(&disks_body(&[(0,1,2,true), (1,1,2,false)])).unwrap().len(), 2);
+    }
 
     fn key(n: u8) -> SigningKey {
         SigningKey::from_bytes(&[n; 32])

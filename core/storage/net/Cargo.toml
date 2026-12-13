@@ -27,6 +27,8 @@ base64 = "0.22"
 blake3 = "1"
 curve25519-dalek = "4"
 snow = "0.9"
+socket2 = "0.6"
+rustix = { version = "1", features = ["fs"] }
 clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
@@ -40,6 +42,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+sha2 = "0.10"
 tempfile = "3"
 # a self-signed certificate for the relay in the tests
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring", "test-utils"] }
@@ -53,3 +57,7 @@ path = "src/bin/commonty-storage-box.rs"
 [[bin]]
 name = "commonty-storage"
 path = "src/bin/commonty-storage.rs"
+
+[[bin]]
+name = "commonty-retention"
+path = "src/bin/commonty-retention.rs"

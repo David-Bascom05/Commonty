@@ -384,6 +384,16 @@ function device() {
   const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
     ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
   keep.value = String(s.cacheMb);
+  const shared = status.sharedProtection;
+  const sharedOverdue = !shared || shared.checkedAt > Date.now() / 1000 || Date.now() / 1000 - shared.checkedAt > 2 * 86400;
+  const sharedPending = sharedOverdue || shared?.pending > 0;
+  const sharedRow = status.organisations ? el("c-row", {
+    icon: "file", title: "Shared storage protection",
+    badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
+    badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
+    meta: sharedOverdue ? "Unlock and connect to verify shared storage." :
+      `${shared.protected} protected · ${shared.bestEffort} best effort · ${shared.pending} pending`,
+  }) : null;
   return el("div", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
@@ -392,7 +402,7 @@ function device() {
     section("Storage", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }),
       el("c-row", { icon: "upload", title: "Uploads", meta: status.uploads?.error ?? undefined,
         badge: status.uploads?.waiting ? `${status.uploads.waiting.toLocaleString()} waiting` : "Up to date",
-        badgeTone: status.uploads?.error ? "amber" : status.uploads?.waiting ? "grey" : "green" }))),
+        badgeTone: status.uploads?.error ? "amber" : status.uploads?.waiting ? "grey" : "green" }), sharedRow)),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),

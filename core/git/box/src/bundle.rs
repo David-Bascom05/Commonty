@@ -30,7 +30,7 @@ pub fn bundle(data: &Path, owner: &Key, repo: &str, commit: &str, work: &Path, o
     let root: Arc<dyn PieceStore> = Arc::new(DirStore::reading(data).map_err(|e| e.to_string())?);
     // the owner's space, o/<owner>/; or a directory box's own top, when its
     // account is the owner's (as the scanner reads them)
-    let top = data.join("git/pub").is_dir()
+    let top = root.list("git/pub/").is_ok_and(|names| !names.is_empty())
         && root.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()).is_some_and(|a| a.owner == *owner);
     let space: Arc<dyn PieceStore> = if top { root } else { Arc::new(Scoped::new(root, owner)) };
     let signers = signers_in(space.as_ref(), owner);

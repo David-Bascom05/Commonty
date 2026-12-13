@@ -248,6 +248,7 @@ impl Device {
             developer: cfg!(desktop),
             apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
+            shared_protection: if unlocked { self.shared_protection_status() } else { None },
         }
     }
 

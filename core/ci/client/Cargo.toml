@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-ci-evidence = { path = "../evidence" }
 commonty-ci-core = { path = "../core" }
 commonty-ci-workflow = { path = "../workflow" }
 commonty-control-worker = { path = "../../control/worker" }

@@ -742,17 +742,18 @@ impl Device {
         let ik = invite_key(&secret);
         let device = self.device_key(p)?;
         let transport = device.transport_secret();
-        let root = Keys::generate().map_err(|e| e.to_string())?;
-        let recovery = Zeroizing::new(root.recovery_key());
         let users = self.users()?;
-        let account = users.sign_up(&ik, &name, root.signer(), &Speak(&device), None)?;
-        let client = Client::init_keys_with(
-            &self.storage_dir(),
-            &signin::device_name(),
-            &root,
-            Arc::new(device),
-        )
-        .map_err(|e| e.to_string())?;
+        let device=Arc::new(device);
+        let mut registered=None;
+        let (client,recovery)=Client::init_new_with(
+            &self.storage_dir(), &signin::device_name(), device.clone(), |root| {
+                registered=Some(users.sign_up(&ik,&name,root.signer(),&Speak(device.as_ref()),None)
+                    .map_err(commonty_storage::Error::Refused)?);
+                Ok(())
+            },
+        ).map_err(|e|e.to_string())?;
+        let recovery=Zeroizing::new(recovery);
+        let account=registered.ok_or("account registration did not complete")?;
         self.signed_in(
             client,
             Bound {
@@ -1273,8 +1274,17 @@ impl Device {
 #[cfg(all(test, unix))]
 impl Device {
     pub(crate) fn test_add_box(&self, path: &Path) -> Result<(), String> {
+        // Exercise actual authority RPC, rather than claiming an ordinary
+        // writable directory is an isolated retention service. Binding before
+        // spawning makes fixture readiness deterministic.
+        let authority=Arc::new(commonty_storage::boxes::DirStore::create_local(path).map_err(|e|e.to_string())?);
+        let socket=path.with_extension("retention.sock");
+        let listener=std::os::unix::net::UnixListener::bind(&socket).map_err(|e|e.to_string())?;
+        std::thread::spawn(move||commonty_storage::retention_rpc::serve_listener(listener,
+            vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority,0)))]).unwrap());
         self.with_client_mut(|c| {
-            c.add_box(path, "r", "h", "box").map_err(|e| e.to_string())?;
+            let place=c.add_box(path, "r", "h", "box").map_err(|e| e.to_string())?;
+            c.attach(place,"r","h","box",Arc::new(commonty_storage::boxes::DirStore::remote(path,&socket,0)));
             c.save().map_err(|e| e.to_string())?;
             c.sync().map(|_| ()).map_err(|e| e.to_string())
         })

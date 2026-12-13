@@ -180,7 +180,9 @@ export function switchAlias(d, account, name, on) {
 }
 
 // core/mail/core/src/hold.rs
-export const mayDrop = (acks, fetchers, deviceTook) => deviceTook || acks >= (fetchers >= 2 ? 2 : 1);
+// A raw copy count cannot establish home diversity or a complete recovery
+// commitment. The unlocked recipient acknowledges only after storage admission.
+export const mayDrop = (_acks, _fetchers, deviceTook) => deviceTook;
 
 // ---- keys and signatures
 

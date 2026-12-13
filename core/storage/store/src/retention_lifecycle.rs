@@ -1,0 +1,667 @@
+//! Authority-owned retirement journal. Call observation hooks under the same
+//! filesystem lock as publication/deletion; never accept a caller's clock or
+//! assertion that references are gone. Network evidence is collected outside
+//! that lock and all barriers are checked again before unlinking.
+use crate::{boxes::{atomic_write, DirStore}, retention, time_evidence as time};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
+
+const TASKS: &str = ".retained-v1/lifecycle";
+fn read_string(path:impl AsRef<Path>)->io::Result<String>{String::from_utf8(crate::boxes::read_blob(path.as_ref(),4096)?).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))}
+
+fn read_bounded(path:impl AsRef<Path>)->io::Result<Vec<u8>>{retention::read_metadata_paced(path.as_ref(),&mut |_|{})}
+fn bad(e: impl std::fmt::Display)->io::Error {io::Error::new(io::ErrorKind::InvalidData,e.to_string())}
+fn key(name:&str)->String {blake3::hash(name.as_bytes()).to_hex().to_string()}
+fn encoded<T:Serialize>(v:&T)->io::Result<Vec<u8>> {serde_json::to_vec(v).map_err(bad)}
+fn remove(root:&Path,name:&str)->io::Result<()> {
+    let path=retention::checked(root,name)?;
+    match fs::remove_file(&path) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)}
+    retention::sync_parents(root,path.parent().unwrap())
+}
+fn read_optional(root:&Path,name:&str)->io::Result<Option<Vec<u8>>> {
+    match read_bounded(retention::checked(root,name)?) {
+        Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e),
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Record {
+    Version {name:String,digest:String},
+    Commit {predecessor:String, successor:String, certificate:String, pins_digest:String},
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Task {record:Record, retirement:String}
+fn slot(record:&Record)->String {
+    let identity=match record {Record::Version{name,digest}=>format!("version/{name}/{digest}"),
+        Record::Commit{predecessor,..}=>format!("commit/{predecessor}")};
+    format!("{TASKS}/{}",key(&identity))
+}
+fn start(root:&Path,record:Record,policy:&time::Policy)->io::Result<()> {
+    let path=slot(&record);
+    if let Some(bytes)=read_optional(root,&path)? {
+        let previous:Task=serde_json::from_slice(&bytes).map_err(bad)?;
+        if previous.record==record {return Ok(());}
+        // A changed pin ledger/transition starts a fresh obligation; it can
+        // never inherit an older interval from the same predecessor name.
+    }
+    let retirement=time::begin(root,&encoded(&record)?,policy)?;
+    atomic_write(root,&path,&encoded(&Task{record,retirement:retirement.id})?,None)?;
+    retention::sync_parents(root,&root.join(TASKS))
+}
+fn intent(name:&str,digest:&str)->String {format!(".retained-v1/delete-intents/{}/{digest}",key(name))}
+fn validate_digest(digest:&str)->io::Result<[u8;32]> {
+    hex::decode(digest).map_err(bad)?.try_into().map_err(|_|bad("invalid retained digest"))
+}
+
+/// A fresh publication makes this digest live again. A later retirement must
+/// get a new post-commit time challenge, even if identical bytes existed before.
+pub fn observe_publish(root:&Path,name:&str,digest:&str)->io::Result<()> {
+    validate_digest(digest)?;
+    remove(root,&intent(name,digest))?;
+    remove(root,&version_retired_path(name,digest))?;
+    remove(root,&slot(&Record::Version{name:name.into(),digest:digest.into()}))
+}
+
+/// Publish the replacement first. A crash before this hook leaks storage;
+/// it cannot lose the old retained version or start its interval too early.
+pub fn observe_replacement(root:&Path,name:&str,old_digest:&str,policy:&time::Policy)->io::Result<()> {
+    validate_digest(old_digest)?;
+    let live=read_optional(root,name)?;
+    if live.as_ref().is_some_and(|b|blake3::hash(b).to_hex().as_str()==old_digest) {return Ok(());}
+    retention::read(root,name,old_digest)?;
+    start(root,Record::Version{name:name.into(),digest:old_digest.into()},policy)
+}
+
+/// Catalog deletion hides the user file. Pinned piece aliases stay readable
+/// until the last recovery commit expires; this journal records cleanup intent.
+pub fn observe_delete(root:&Path,name:&str,policy:&time::Policy)->io::Result<()> {
+    for v in retention::versions_for_name(root,name)? {
+        let path=intent(name,&v.digest);
+        if read_optional(root,&path)?.is_none() {
+            atomic_write(root,&path,name.as_bytes(),None)?;
+            retention::sync_parents(root,root.join(&path).parent().unwrap())?;
+            remove(root,&version_retired_path(name,&v.digest))?;
+            // A new delete after republishing must restart the entire interval.
+            remove(root,&slot(&Record::Version{name:name.into(),digest:v.digest.clone()}))?;
+        }
+        start(root,Record::Version{name:name.into(),digest:v.digest},policy)?;
+    }
+    Ok(())
+}
+fn pins_path(name:&str)->String {format!(".retained-v1/pins/{}",key(name))}
+fn version_retired_path(name:&str,digest:&str)->String {format!(".retained-v1/retired-versions/{}",key(&format!("{name}/{digest}")))}
+fn retired_path(name:&str)->String {format!(".retained-v1/retired-commits/{}",key(name))}
+pub(crate) fn commit_retired(root:&Path,name:&str)->io::Result<bool> {
+    Ok(read_optional(root,&retired_path(name))?.is_some())
+}
+struct Transition {
+    owner:[u8;32], successor:String, sequence:u64,
+    predecessors:Vec<String>, shared:bool,
+}
+fn admitted_certificate(root:&Path,name:&str)->io::Result<Transition> {
+    let bytes=read_optional(root,&format!(".retained-v1/certificates/{}",key(name)))?
+        .ok_or_else(||bad("retirement certificate was not admitted by this authority"))?;
+    let (owner,successor,sequence,prefix,predecessors,shared)=if name.starts_with("s/") {
+        let cert:crate::shared_recovery::Certificate=serde_json::from_slice(&bytes).map_err(bad)?;
+        if cert.name().map_err(bad)?!=name {return Err(bad("shared certificate namespace mismatch"));}
+        let successor=format!("{}recovery/commits/{}",cert.namespace,hex::encode(cert.commit));
+        let bytes=read_optional(root,&successor)?.ok_or_else(||bad("shared successor absent"))?;
+        cert.verify_for_envelope(&bytes).map_err(bad)?;
+        let envelope=crate::shared_recovery::Envelope::parse(&bytes).map_err(bad)?;
+        (cert.owner(),successor,envelope.sequence,format!("{}recovery/commits/",cert.namespace),envelope.predecessors,true)
+    } else {
+        let cert:crate::recovery_certificate::Certificate=serde_json::from_slice(&bytes).map_err(bad)?;
+        let relative=cert.name().map_err(bad)?;
+        let namespace=name.strip_suffix(&relative).ok_or_else(||bad("certificate namespace mismatch"))?;
+        if !namespace.is_empty() && namespace!=format!("o/{}/",hex::encode(cert.owner)){return Err(bad("certificate owner namespace mismatch"));}
+        let successor=format!("{namespace}recovery/commits/{}",hex::encode(cert.commit));
+        let bytes=read_optional(root,&successor)?.ok_or_else(||bad("successor commit absent"))?;
+        cert.verify_for_envelope(&bytes).map_err(bad)?;
+        let (envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(bad)?;
+        (cert.owner,successor,envelope.sequence,format!("{namespace}recovery/commits/"),
+            envelope.predecessors.iter().map(|p|format!("{namespace}{p}")).collect(),false)
+    };
+    for predecessor in &predecessors {
+        let digest=predecessor.strip_prefix(&prefix).ok_or_else(||bad("invalid predecessor namespace"))?;
+        validate_digest(digest)?;
+    }
+    Ok(Transition{owner,successor,sequence,predecessors,shared})
+}
+
+/// An independently validating custodian may anchor this accepted transition
+/// in its own state before the daemon completes expiry. This returns no claim
+/// about elapsed time; the custodian must authenticate the predecessor against
+/// its own receipt ledger and apply its own post-acceptance challenge policy.
+pub fn validated_pending_retirement(root:&Path,name:&str)->io::Result<Option<(Vec<u8>,String)>> {
+    let identity=Record::Commit{predecessor:name.into(),successor:String::new(),certificate:String::new(),pins_digest:String::new()};
+    let Some(bytes)=read_optional(root,&slot(&identity))? else{return Ok(None)};
+    let task:Task=serde_json::from_slice(&bytes).map_err(bad)?;
+    let Record::Commit{predecessor,successor,certificate,pins_digest}=&task.record else{return Err(bad("invalid pending commit retirement"))};
+    if predecessor!=name {return Err(bad("pending retirement identity mismatch"));}
+    let transition=admitted_certificate(root,certificate)?;
+    if transition.successor!=*successor || !transition.predecessors.contains(predecessor) {return Err(bad("pending successor mismatch"));}
+    let Some(pins)=read_optional(root,&pins_path(predecessor))? else{return Ok(None)};
+    if key_bytes(&pins)!=*pins_digest {return Err(bad("pending pin ledger changed"));}
+    let old=read_optional(root,predecessor)?.ok_or_else(||bad("pending predecessor missing"))?;
+    let (owner,sequence)=if transition.shared {
+        let old=crate::shared_recovery::Envelope::parse(&old).map_err(bad)?;
+        let next=read_optional(root,successor)?.ok_or_else(||bad("pending successor missing"))?;
+        let next=crate::shared_recovery::Envelope::parse(&next).map_err(bad)?;
+        if !next.verify_successor(&old) {return Err(bad("pending shared key discontinuity"));}
+        (old.owner(),old.sequence)
+    } else {
+        let (old,account)=crate::recovery::Envelope::parse(&old).map_err(bad)?;
+        (account.owner,old.sequence)
+    };
+    if owner!=transition.owner || sequence>=transition.sequence {return Err(bad("invalid pending predecessor"));}
+    Ok(Some((encoded(&task.record)?,successor.clone())))
+}
+
+/// Only an admitted certificate may retire an immutable commit. Bootstrap
+/// certificates cannot weaken an established namespace's protection policy.
+/// Signed successors name predecessors; ordinary blob deletion cannot unpin them.
+pub fn observe_certificate(root:&Path,name:&str,policy:&time::Policy)->io::Result<()> {
+    let transition=admitted_certificate(root,name)?;
+    for predecessor in &transition.predecessors {
+        if commit_retired(root,predecessor)? {continue;}
+        let Some(bytes)=read_optional(root,predecessor)? else {continue};
+        let (owner,sequence)=if transition.shared {
+            let old=crate::shared_recovery::Envelope::parse(&bytes).map_err(bad)?;
+            let successor=read_optional(root,&transition.successor)?.ok_or_else(||bad("shared successor disappeared"))?;
+            let next=crate::shared_recovery::Envelope::parse(&successor).map_err(bad)?;
+            if !next.verify_successor(&old) {return Err(bad("shared successor lacks writer continuity"));}
+            if crate::shared_recovery::name(&bytes).map_err(bad)?!=*predecessor {return Err(bad("predecessor identity changed"));}
+            (old.owner(),old.sequence)
+        } else {
+            let (old,account)=crate::recovery::Envelope::parse(&bytes).map_err(bad)?;
+            if !predecessor.ends_with(&crate::recovery::name(&bytes)) {return Err(bad("predecessor identity changed"));}
+            (account.owner,old.sequence)
+        };
+        if owner!=transition.owner || sequence>=transition.sequence {return Err(bad("invalid predecessor owner or sequence"));}
+        let Some(pins)=read_optional(root,&pins_path(predecessor))? else {return Err(bad("predecessor has no pin ledger"))};
+        start(root,Record::Version{name:predecessor.clone(),digest:key_bytes(&bytes)},policy)?;
+        start(root,Record::Commit{predecessor:predecessor.clone(),successor:transition.successor.clone(),certificate:name.into(),pins_digest:key_bytes(&pins)},policy)?;
+    }
+    Ok(())
+}
+fn key_bytes(bytes:&[u8])->String {blake3::hash(bytes).to_hex().to_string()}
+
+#[derive(Clone,Debug,Default,Serialize,Deserialize)]
+pub struct Status {pub pending:usize,pub reclaimed:usize,pub warnings:Vec<String>,#[serde(default)]pub pending_is_lower_bound:bool,#[serde(default)]pub reconciliation_pending:bool}
+thread_local! {static TASK_CURSORS:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,fs::ReadDir>>=Default::default();static AUDIT_BATCHES:std::cell::RefCell<std::collections::BTreeMap<std::path::PathBuf,(Vec<Task>,usize,retention::PinAudit)>>=Default::default();}
+fn tasks(root:&Path,limit:usize)->io::Result<(Vec<Task>,usize)> {
+    let directory=retention::checked(root,TASKS)?;
+    let read=|entries:&mut fs::ReadDir|->io::Result<Vec<Task>>{let mut out=Vec::new();for entry in entries.take(limit){let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid lifecycle journal entry"));}let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;if entry.path()!=root.join(slot(&task.record)){return Err(bad("lifecycle identity mismatch"));}out.push(task);}Ok(out)};
+    if limit==usize::MAX{return match fs::read_dir(directory){Ok(mut entries)=>{let out=read(&mut entries)?;let count=out.len();Ok((out,count))},Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok((vec![],0)),Err(e)=>Err(e)};}
+    TASK_CURSORS.with(|cursors|{let mut cursors=cursors.borrow_mut();if !cursors.contains_key(root){if cursors.len()>=32{return Err(bad("lifecycle cursor root budget exceeded"));}match fs::read_dir(&directory){Ok(entries)=>{cursors.insert(root.to_path_buf(),entries);},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok((vec![],0)),Err(e)=>return Err(e)}}
+        let out=read(cursors.get_mut(root).unwrap())?;if out.len()<limit{cursors.remove(root);}let count=out.len();Ok((out,count))})
+}
+/// This local clock only suppresses early/repeated polling. It never supplies
+/// evidence or authorizes deletion; corrupt scheduling can only delay cleanup.
+pub fn retry_due(root:&Path,id:&str)->bool {
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let until=read_string(root.join(format!(".retained-v1/retirements/{id}/retry-after"))).ok().and_then(|s|s.parse::<u64>().ok()).unwrap_or(0);
+    until<=now || until.saturating_sub(now)>86400
+}
+pub fn defer_retry(root:&Path,id:&str,seconds:u64)->io::Result<()> {
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    atomic_write(root,&format!(".retained-v1/retirements/{id}/retry-after"),now.saturating_add(seconds.min(86400)).to_string().as_bytes(),None)
+}
+/// Safe with a caller-provided collector because all returned evidence is
+/// independently authenticated using the policy frozen at retirement.
+pub fn poll_with(store:&DirStore,collect:impl FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>)->io::Result<Status> {poll_internal(store,collect,false)}
+fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])->io::Result<time::Evidence>,scheduled:bool)->io::Result<Status> {
+    let cached=if scheduled{AUDIT_BATCHES.with(|b|b.borrow_mut().remove(store.root()))}else{None};
+    let (pending,total,mut audit)=match cached{Some(batch)=>batch,None=>{
+        let (pending,total)=store.with_authority_lock(|s|tasks(s.root(),if scheduled{3}else{usize::MAX}))?;
+        let names=pending.iter().filter(|task|!scheduled || retry_due(store.root(),&task.retirement)).filter_map(|task|match &task.record{Record::Version{name,..}=>Some(name.clone()),_=>None}).collect();
+        let audit=retention::PinAudit::begin(store.root(),names)?;(pending,total,audit)
+    }};
+    let mut status=Status{pending:total,pending_is_lower_bound:scheduled,..Status::default()};
+    let mut pace=ReadPacer::new(if scheduled{10*1024*1024}else{0});
+    loop {if audit.advance(store.root(),&mut |n|pace.charge(n))?{break;}if scheduled{
+        AUDIT_BATCHES.with(|b|b.borrow_mut().insert(store.root().to_path_buf(),(pending,total,audit)));
+        status.reconciliation_pending=true;status.warnings.push("independent pin audit reconciliation pending".into());
+        store.with_authority_lock(|s|{let bytes=encoded(&status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})?;return Ok(status);
+    }}
+    let pin_evidence=audit.finish()?;
+    let mut retries=Vec::new();
+    for task in pending {
+        let result=(||->io::Result<bool>{
+            let r=store.with_authority_lock(|s|time::load(s.root(),&task.retirement))?;
+            if r.record!=encoded(&task.record)? {return Err(bad("retirement record does not match lifecycle task"));}
+            if scheduled && !retry_due(store.root(),&r.id){return Ok(false);}
+            if r.start.is_none() {
+                let evidence=collect(&r.policy,&r.nonce)?;
+                store.with_authority_lock(|s|time::anchor(s.root(),&r.id,evidence))?;
+                if scheduled{store.with_authority_lock(|s|defer_retry(s.root(),&r.id,86400))?;}
+                return Ok(false);
+            }
+            let nonce=store.with_authority_lock(|s|time::new_expiry_challenge(s.root(),&r.id))?;
+            let evidence=collect(&r.policy,&nonce)?;
+            store.with_authority_lock(|s| {
+                let root=s.root();
+                // A concurrent republish/delete may have replaced this task.
+                let Some(now)=read_optional(root,&slot(&task.record))? else{return Ok(false)};
+                let now:Task=serde_json::from_slice(&now).map_err(bad)?;
+                if now.retirement!=task.retirement || now.record!=task.record{return Ok(false);}
+                if !time::authorize(root,&r.id,&evidence)? {if scheduled{defer_retry(root,&r.id,86400)?;}return Ok(false);}
+                let anchor=r.start.as_ref().ok_or_else(||bad("missing time anchor"))?;
+                let before=time::verify(&r.policy,&r.nonce,anchor)?;
+                let after=time::verify(&r.policy,&nonce,&evidence)?;
+                let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,&pin_evidence)?;
+                if done {remove(root,&slot(&task.record))?;}
+                Ok(done)
+            })
+        })();
+        match result {Ok(true)=>{status.reclaimed+=1;status.pending-=1;},Ok(false)=>(),Err(e)=>{if e.kind()==io::ErrorKind::WouldBlock{status.reconciliation_pending=true;retries.push(task.clone());}else if scheduled{let _=store.with_authority_lock(|s|defer_retry(s.root(),&task.retirement,3600));}status.warnings.push(format!("retention held: {e}"));}}
+    }
+    if scheduled && !retries.is_empty(){AUDIT_BATCHES.with(|b|b.borrow_mut().insert(store.root().to_path_buf(),(retries,total,retention::PinAudit::completed(pin_evidence))));}
+    store.with_authority_lock(|s|{let bytes=encoded(&status)?;if read_bounded(s.root().join(".retained-v1/lifecycle-status")).is_ok_and(|old|old==bytes){return Ok(());}atomic_write(s.root(),".retained-v1/lifecycle-status",&bytes,None)})?;
+    Ok(status)
+}
+pub fn poll(store:&DirStore)->io::Result<Status> {poll_internal(store,time::collect,true)}
+
+/// Called only after signed time authorization, under the authority lock.
+fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,current_lower:u64,pins:&retention::PinEvidence)->io::Result<bool> {
+    match record {
+        Record::Version{name,digest}=>{
+            let bytes=validate_digest(digest)?;
+            let pinned=pins.pinned(root,name,&bytes)?;
+            let live=read_optional(root,name)?.is_some_and(|v|key_bytes(&v)==*digest);
+            let deleted=read_optional(root,&intent(name,digest))?.is_some_and(|v|v==name.as_bytes());
+            if !commonty_storage_core::retention::reclaim(live&&!deleted,pinned,true,true,retirement_upper,current_lower) {return Ok(false);}
+            // The independent snapshot manager accepts only this completed
+            // generation, never an arbitrary older expiry journal for the same
+            // bytes. Republish removes it before starting a later obligation.
+            let completed=version_retired_path(name,digest);
+            atomic_write(root,&completed,&encoded(&Task{record:record.clone(),retirement:retirement_id.into()})?,None)?;
+            retention::sync_parents(root,root.join(&completed).parent().unwrap())?;
+            if live {remove(root,name)?;}
+            let path=format!(".retained-v1/names/{}/{digest}",key(name));
+            remove(root,&path)?;
+            remove(root,&intent(name,digest))?;
+            retention::collect_object(root,digest)?;
+            Ok(true)
+        },
+        Record::Commit{predecessor,successor,certificate,pins_digest}=>{
+            if !commonty_storage_core::retention::reclaim(false,false,true,true,retirement_upper,current_lower) {return Ok(false);}
+            let transition=admitted_certificate(root,certificate)?;
+            if &transition.successor!=successor {return Err(bad("successor identity changed"));}
+            if !transition.predecessors.contains(predecessor) {return Err(bad("successor no longer retires predecessor"));}
+            let path=pins_path(predecessor);
+            if let Some(pins)=read_optional(root,&path)? {
+                if key_bytes(&pins)!=*pins_digest {return Err(bad("predecessor pin ledger changed; retention must restart"));}
+                // Durable tombstone precedes pin release; replay cannot revive
+                // an old commit and make its already-expired interval reusable.
+                atomic_write(root,&retired_path(predecessor),&encoded(&Task{record:record.clone(),retirement:retirement_id.into()})?,None)?;
+                retention::sync_parents(root,root.join(retired_path(predecessor)).parent().unwrap())?;
+                let index_stamp=crate::reference_index::stamp(&root.join(".retained-v1/pins"))?;
+                retention::pin_generation(root,false)?;
+                remove(root,&path)?;
+                retention::remove_pin_index(root,&path,&index_stamp)?;
+                retention::pin_generation(root,true)?;
+            } else if !commit_retired(root,predecessor)? {return Err(bad("unexplained missing pin ledger"));}
+            // Dependency version tasks hold their own intervals. No data is
+            // removed here while another commit or live alias still needs it.
+            remove(root,predecessor)?;
+            Ok(true)
+        }
+    }
+}
+
+const EXPIRY_DOMAIN:&[u8]=b"commonty durable retirement expiry v1\0";
+#[derive(Clone,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpiryProof {
+    pub authority:[u8;32],
+    pub predecessor:String,
+    pub successor:String,
+    pub certificate:String,
+    pub retirement:time::Retirement,
+    pub expiry_nonce:[u8;32],
+    pub expiry:time::Evidence,
+    pub signature:Vec<u8>,
+}
+impl ExpiryProof {
+    fn message(&self)->io::Result<Vec<u8>> {
+        let mut unsigned=self.clone();unsigned.signature.clear();
+        let mut message=EXPIRY_DOMAIN.to_vec();message.extend(encoded(&unsigned)?);Ok(message)
+    }
+    /// This proves one authority's assertion. A protected client must obtain
+    /// matching assertions from at least two independently pinned homes.
+    pub fn verify(&self,trusted_policy:&time::Policy)->io::Result<()> {
+        use ed25519_dalek::{Signature,VerifyingKey};
+        if &self.retirement.policy!=trusted_policy {return Err(bad("expiry uses untrusted time policy"));}
+        let record:Record=serde_json::from_slice(&self.retirement.record).map_err(bad)?;
+        match record {
+            Record::Commit{predecessor,successor,certificate,..} if predecessor==self.predecessor && successor==self.successor && certificate==self.certificate=>(),
+            _=>return Err(bad("expiry assertion does not match exact retirement")),
+        }
+        let key=VerifyingKey::from_bytes(&self.authority).map_err(bad)?;
+        key.verify_strict(&self.message()?,&Signature::from_slice(&self.signature).map_err(bad)?).map_err(bad)?;
+        if !time::expired(&self.retirement,&self.expiry_nonce,&self.expiry)? {return Err(bad("retirement interval has not elapsed"));}
+        Ok(())
+    }
+}
+/// Read under the authority lock. A proof is issued only after a durable
+/// completed retirement tombstone, and contains independent signed time evidence.
+pub fn retirement_proof(root:&Path,name:&str)->io::Result<ExpiryProof> {
+    let key=retention::authority_key(root,false)?;
+    retirement_proof_with_key(root,name,&key)
+}
+/// Root custodian entry point: independently revalidates the completed
+/// transition before signing with a key unavailable to the retention daemon.
+/// The caller must additionally pin the frozen time policy to its own config.
+pub fn retirement_proof_with_key(root:&Path,name:&str,key:&ed25519_dalek::SigningKey)->io::Result<ExpiryProof> {
+    use ed25519_dalek::Signer;
+    let task:Task=serde_json::from_slice(&read_optional(root,&retired_path(name))?
+        .ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"commit has not expired"))?).map_err(bad)?;
+    let Record::Commit{predecessor,successor,certificate,..}=&task.record else{return Err(bad("not a commit retirement"))};
+    if predecessor!=name {return Err(bad("retirement tombstone identity mismatch"));}
+    let transition=admitted_certificate(root,certificate)?;
+    if transition.successor!=*successor || !transition.predecessors.contains(predecessor)
+        || read_optional(root,&pins_path(predecessor))?.is_some() {
+        return Err(bad("commit retirement is not complete or its successor changed"));
+    }
+    let retirement=time::load(root,&task.retirement)?;
+    if retirement.record!=encoded(&task.record)? {return Err(bad("retirement tombstone mismatch"));}
+    let base=format!(".retained-v1/retirements/{}",task.retirement);
+    let expiry_nonce=read_bounded(retention::checked(root,&format!("{base}/expiry-nonce"))?)?.try_into().map_err(|_|bad("invalid expiry nonce"))?;
+    let expiry=serde_json::from_slice(&read_bounded(retention::checked(root,&format!("{base}/expiry-evidence"))?)?).map_err(bad)?;
+    let mut proof=ExpiryProof{authority:key.verifying_key().to_bytes(),predecessor:predecessor.clone(),successor:successor.clone(),certificate:certificate.clone(),retirement,expiry_nonce,expiry,signature:vec![]};
+    proof.signature=key.sign(&proof.message()?).to_bytes().to_vec();
+    proof.verify(&proof.retirement.policy)?;
+    Ok(proof)
+}
+
+/// Snapshot replacement uses content coverage, not snapshot age. An old
+/// immutable version must either exist byte-for-byte in the next held snapshot
+/// or have independently valid expiry evidence plus no live reference or pin.
+/// Both roots must be read-only snapshot views selected by the root-owned manager.
+/// Token bucket with a bounded 8 MiB burst; time controls throughput only.
+pub struct ReadPacer {rate:u64,tokens:f64,last:std::time::Instant}
+impl ReadPacer {
+    pub fn new(rate:u64)->Self{Self{rate,tokens:(8*1024*1024) as f64,last:std::time::Instant::now()}}
+    pub fn charge(&mut self,bytes:usize){if self.rate==0{return;}let now=std::time::Instant::now();self.tokens=(self.tokens+now.duration_since(self.last).as_secs_f64()*self.rate as f64).min((8*1024*1024) as f64);if bytes as f64>self.tokens{std::thread::sleep(std::time::Duration::from_secs_f64((bytes as f64-self.tokens)/self.rate as f64));self.tokens=0.0;}else{self.tokens-=bytes as f64;}self.last=std::time::Instant::now();}
+}
+
+pub trait SnapshotMemo {
+    /// Root implementations may resume authenticated source-ledger evidence.
+    /// None requests a fresh independent audit; unsigned negative caches are
+    /// never sufficient to implement this hook.
+    fn audit_pins(&mut self,_root:&Path,_names:&std::collections::BTreeSet<String>,_pace:&mut dyn FnMut(usize))->io::Result<Option<retention::PinEvidence>>{Ok(None)}
+    fn get(&mut self,path:&Path)->io::Result<Option<String>>;
+    fn remember(&mut self,path:&Path,digest:&str)->io::Result<()>;
+    fn flush(&mut self)->io::Result<()>{Ok(())}
+}
+#[derive(Default)]
+pub struct SnapshotVerifier {verified:std::collections::BTreeSet<(std::path::PathBuf,String)>,bytes:usize,memo:Option<Box<dyn SnapshotMemo>>}
+impl SnapshotVerifier {
+    fn audit_pins(&mut self,root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<retention::PinEvidence>{if let Some(memo)=&mut self.memo{if let Some(evidence)=memo.audit_pins(root,names,pace)?{return Ok(evidence);}}retention::audit_pins(root,names,pace)}
+    pub fn with_memo(memo:Box<dyn SnapshotMemo>)->Self{Self{memo:Some(memo),..Self::default()}}
+    pub fn remember_verified(&mut self,path:&Path,digest:&str)->io::Result<()>{if let Some(memo)=&mut self.memo{memo.remember(path,digest)?;}Ok(())}
+    pub fn flush(&mut self)->io::Result<()>{if let Some(memo)=&mut self.memo{memo.flush()?;}Ok(())}
+    pub fn logical(&mut self,root:&Path,name:&str,digest:&str)->io::Result<()>{
+        if self.file(&root.join(name),digest,&mut |_|{}).unwrap_or(false){return Ok(());}self.retained(root,name,digest,&mut |_|{})
+    }
+    fn digest(&mut self,path:&Path,pace:&mut dyn FnMut(usize))->io::Result<String>{
+        if let Some(memo)=&mut self.memo{if let Some(digest)=memo.get(path)?{return Ok(digest);}}
+        let digest=retention::digest_file_paced(path,pace)?;
+        if let Some(memo)=&mut self.memo{memo.remember(path,&digest)?;}Ok(digest)
+    }
+    fn file(&mut self,path:&Path,digest:&str,pace:&mut dyn FnMut(usize))->io::Result<bool>{
+        let key=(path.to_path_buf(),digest.to_string());if self.verified.contains(&key){return Ok(true);}
+        if self.digest(path,pace)?!=digest{return Ok(false);}
+        let cost=path.as_os_str().len()+digest.len()+128;if self.bytes.saturating_add(cost)>4*1024*1024{self.verified.clear();self.bytes=0;}
+        self.bytes+=cost;self.verified.insert(key);Ok(true)
+    }
+    fn retained(&mut self,root:&Path,name:&str,digest:&str,pace:&mut dyn FnMut(usize))->io::Result<()> {
+        let base=retention::checked(root,&format!(".retained-v1/names/{}",key(name)))?;
+        if read_bounded(base.join("name"))?!=name.as_bytes(){return Err(bad("snapshot retained-name mismatch"));}
+        if self.file(&base.join(digest),digest,pace)?{return Ok(());}
+        let canonical=retention::checked(root,&format!(".retained-v1/objects/{digest}"))?;
+        if self.file(&canonical,digest,pace)?{Ok(())}else{Err(bad("snapshot replacement payload corrupt"))}
+    }
+}
+pub fn snapshot_release_safe(old:&Path,new:&Path,trusted_policies:&[time::Policy])->io::Result<bool> {
+    snapshot_release_safe_paced(old,new,trusted_policies,&mut SnapshotVerifier::default(),&mut |_|{})
+}
+/// All byte reads are streaming and paced by the maintenance caller. Verified
+/// replacement paths may be reused only within this immutable-snapshot pass.
+pub fn snapshot_release_safe_paced(old:&Path,new:&Path,trusted_policies:&[time::Policy],verifier:&mut SnapshotVerifier,pace:&mut dyn FnMut(usize))->io::Result<bool> {
+    let old_versions=retention::versions(old)?;
+    let old_keys:std::collections::BTreeSet<_>=old_versions.iter().map(|v|(v.name.as_str(),v.digest.as_str())).collect();
+    let old_names:std::collections::BTreeSet<_>=old_versions.iter().map(|v|v.name.as_str()).collect();
+    // A missed capture callback must still prevent release. Stream live names
+    // and hash bytes independently of the daemon's retained-name index.
+    let old_store=DirStore::reading(old)?;let mut complete=true;
+    old_store.visit_live_names(&mut |name|{
+        if !complete || matches!(name.as_str(),"commonty-box"|".retention-isolated-v1"){return Ok(());}
+        // Only root-private atomic-write staging files can be uncommitted.
+        // Any explicitly captured old tmp value still follows normal coverage.
+        if name.starts_with("tmp/") && !old_names.contains(name.as_str()){return Ok(());}
+        let digest=verifier.digest(&old.join(&name),pace)?;
+        if !old_keys.contains(&(name.as_str(),digest.as_str())){complete=false;}
+        Ok(())
+    })?;
+    if !complete{return Ok(false);}
+    let new_versions:std::collections::BTreeSet<_>=retention::versions(new)?.into_iter().map(|v|(v.name,v.digest)).collect();
+    let mut expired=std::collections::BTreeSet::new();
+    let dir=retention::checked(new,".retained-v1/retired-versions")?;
+    if dir.exists() {
+        for entry in fs::read_dir(dir)? {
+            let entry=entry?;if !entry.file_type()?.is_file(){return Err(bad("invalid snapshot completed retirement"));}
+            let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
+            let Record::Version{name,digest}=&task.record else{return Err(bad("invalid completed version record"))};
+            if entry.path()!=new.join(version_retired_path(name,digest)) {return Err(bad("completed version identity mismatch"));}
+            let r=time::load(new,&task.retirement)?;
+            if r.record!=encoded(&task.record)? || !trusted_policies.contains(&r.policy) {continue;}
+            let base=format!(".retained-v1/retirements/{}",task.retirement);
+            let Some(nonce)=read_optional(new,&format!("{base}/expiry-nonce"))? else {continue};
+            let Some(evidence)=read_optional(new,&format!("{base}/expiry-evidence"))? else {continue};
+            let nonce=nonce.try_into().map_err(|_|bad("invalid snapshot expiry nonce"))?;
+            let evidence=serde_json::from_slice(&evidence).map_err(bad)?;
+            if time::expired(&r,&nonce,&evidence)? {expired.insert((name.clone(),digest.clone()));}
+        }
+    }
+    let missing_names=old_versions.iter().filter(|v|!new_versions.contains(&(v.name.clone(),v.digest.clone()))).map(|v|v.name.clone()).collect();
+    let pins=verifier.audit_pins(new,&missing_names,pace)?;
+    for v in old_versions {
+        if new_versions.contains(&(v.name.clone(),v.digest.clone())) {
+            // One valid immutable replacement is sufficient; rereading the
+            // superseded archive cannot add protection once this is verified.
+            verifier.retained(new,&v.name,&v.digest,pace)?;continue;
+        }
+        let digest=validate_digest(&v.digest)?;
+        if !expired.contains(&(v.name.clone(),v.digest.clone()))
+            || pins.pinned(new,&v.name,&digest)?
+            || match retention::digest_file_paced(&new.join(&v.name),pace){Ok(digest)=>digest==v.digest,Err(e) if e.kind()==io::ErrorKind::NotFound=>false,Err(e)=>return Err(e)} {return Ok(false);}
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boxes::PieceStore;
+    use crate::time_evidence::tests::{policy,evidence};
+    fn cycle(store:&DirStore,mid:u64)->Status {
+        poll_with(store,|p,n|Ok(evidence(p,n,mid))).unwrap()
+    }
+    #[test]
+    fn authorized_expiry_reclaims_canonical_only_after_last_name() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        let bytes=vec![9;256*1024];let digest=blake3::hash(&bytes).to_hex().to_string();let object=dir.path().join(format!(".retained-v1/objects/{digest}"));
+        store.put("o/a/one",&bytes).unwrap();store.put("o/a/two",&bytes).unwrap();store.delete("o/a/one").unwrap();
+        cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(object.exists());assert_eq!(store.get("o/a/two").unwrap(),bytes);
+        store.delete("o/a/two").unwrap();cycle(&store,20_000_000);assert_eq!(cycle(&store,20_000_002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(!object.exists());
+        store.put("o/a/one",&bytes).unwrap();assert!(object.exists());assert_eq!(store.get("o/a/one").unwrap(),bytes);
+    }
+    #[test]
+    fn omitted_accelerator_reference_cannot_authorize_deletion() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();let name="o/a/piece";let bytes=b"keep independently pinned";let digest=key_bytes(bytes);
+        store.put(name,bytes).unwrap();let pins=retention::Pins{name:"o/a/recovery/commits/test".into(),digest:"00".repeat(32),dependencies:vec![(name.into(),blake3::hash(bytes).into())]};
+        atomic_write(dir.path(),".retained-v1/pins/test",&encoded(&pins).unwrap(),None).unwrap();retention::bootstrap_pin_index(dir.path()).unwrap();
+        let index=rusqlite::Connection::open(crate::reference_index::path(dir.path())).unwrap();index.execute("DELETE FROM refs",[]).unwrap();drop(index);
+        assert!(retention::pins_for_name(dir.path(),name).unwrap().is_empty());
+        store.delete(name).unwrap();cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);assert_eq!(store.read_retained(name,&digest).unwrap(),bytes);
+    }
+    #[test]
+    fn snapshot_validation_streams_and_reuses_only_immutable_replacement_checks() {
+        let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();let store=DirStore::create_local(old.path()).unwrap();let bytes=vec![4;256*1024];store.put("piece",&bytes).unwrap();copy_tree(old.path(),new.path());
+        let mut verifier=SnapshotVerifier::default();let mut first=0;assert!(snapshot_release_safe_paced(old.path(),new.path(),&[policy()],&mut verifier,&mut |n|first+=n).unwrap());
+        let mut second=0;assert!(snapshot_release_safe_paced(old.path(),new.path(),&[policy()],&mut verifier,&mut |n|second+=n).unwrap());assert_eq!(first,bytes.len()*2);assert_eq!(second,bytes.len());
+        let digest=key_bytes(&bytes);fs::write(new.path().join(format!(".retained-v1/objects/{digest}")),b"corrupt").unwrap();fs::write(new.path().join(format!(".retained-v1/names/{}/{digest}",key("piece"))),b"corrupt").unwrap();assert!(snapshot_release_safe(old.path(),new.path(),&[policy()]).is_err());
+    }
+    #[test]
+    fn deletion_needs_real_ninety_days_and_survives_restart() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        store.put("o/owner/piece",b"only copy").unwrap();
+        store.with_authority_lock(|s|observe_delete(s.root(),"o/owner/piece",&policy())).unwrap();
+        assert_eq!(cycle(&store,1000).reclaimed,0);
+        drop(store);
+        let store=DirStore::open(dir.path()).unwrap();
+        let boundary=1001+commonty_storage_core::retention::MINIMUM_SECONDS;
+        assert_eq!(cycle(&store,boundary).reclaimed,0); // radius still overlaps boundary
+        assert_eq!(store.get("o/owner/piece").unwrap(),b"only copy");
+        assert_eq!(cycle(&store,boundary+1).reclaimed,1);
+        assert!(store.get("o/owner/piece").is_err());
+        assert!(store.retained_versions().unwrap().is_empty());
+    }
+    #[test]
+    fn recovery_pin_independently_blocks_valid_expiry() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let name="o/owner/piece";let bytes=b"retained history";
+        store.put(name,bytes).unwrap();
+        let pin=retention::Pins{name:"o/owner/recovery/commits/test".into(),digest:"a".repeat(64),dependencies:vec![(name.into(),*blake3::hash(bytes).as_bytes())]};
+        store.with_authority_lock(|s| {
+            atomic_write(s.root(),&pins_path(&pin.name),&encoded(&pin)?,None)?;
+            observe_delete(s.root(),name,&policy())
+        }).unwrap();
+        cycle(&store,1000);
+        assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);
+        assert_eq!(store.get(name).unwrap(),bytes);
+    }
+    #[test]
+    fn republishing_invalidates_old_deletion_and_later_delete_restarts_interval() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let name="o/owner/piece";let bytes=b"same bytes";let digest=key_bytes(bytes);
+        store.put(name,bytes).unwrap();
+        store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();
+        cycle(&store,1000);
+        store.with_authority_lock(|s|observe_publish(s.root(),name,&digest)).unwrap();
+        assert_eq!(cycle(&store,u64::MAX-10).reclaimed,0);
+        assert_eq!(store.get(name).unwrap(),bytes);
+        store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();
+        cycle(&store,1_000_000);
+        assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);
+        assert_eq!(store.get(name).unwrap(),bytes);
+    }
+    #[test]
+    fn missing_or_tampered_time_keeps_data_and_reports_failure() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        store.put("piece",b"keep").unwrap();
+        store.with_authority_lock(|s|observe_delete(s.root(),"piece",&policy())).unwrap();
+        let status=poll_with(&store,|_,_|Err(io::Error::other("authorities unreachable"))).unwrap();
+        assert_eq!(status.reclaimed,0);assert_eq!(status.warnings.len(),1);
+        let status=poll_with(&store,|p,_|Ok(evidence(p,&[0;32],u64::MAX-10))).unwrap();
+        assert_eq!(status.reclaimed,0);assert_eq!(status.warnings.len(),1);
+        assert_eq!(store.get("piece").unwrap(),b"keep");
+    }
+    fn copy_tree(source:&Path,dest:&Path) {
+        fs::create_dir_all(dest).unwrap();
+        for e in fs::read_dir(source).unwrap() {
+            let e=e.unwrap();let to=dest.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {copy_tree(&e.path(),&to)} else {fs::copy(e.path(),to).unwrap();}
+        }
+    }
+    #[test]
+    fn snapshots_require_complete_coverage_or_verified_object_expiry() {
+        let dir=tempfile::tempdir().unwrap();let old=tempfile::tempdir().unwrap();
+        let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
+        store.put("piece",b"old recovery data").unwrap();
+        copy_tree(dir.path(),old.path());
+        assert!(snapshot_release_safe(old.path(),dir.path(),&[policy()]).unwrap());
+        store.delete("piece").unwrap();
+        cycle(&store,1000);
+        assert!(snapshot_release_safe(old.path(),dir.path(),&[policy()]).unwrap()); // archived bytes still cover it
+        cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS);
+        assert!(store.retained_versions().unwrap().is_empty());
+        assert!(!snapshot_release_safe(old.path(),dir.path(),&[]).unwrap());
+        assert!(snapshot_release_safe(old.path(),dir.path(),&[policy()]).unwrap());
+        // A valid inventory must also cover live files whose capture failed.
+        fs::write(old.path().join("uncaptured"),b"missed callback").unwrap();
+        assert!(!snapshot_release_safe(old.path(),dir.path(),&[policy()]).unwrap());
+    }
+    #[test]
+    fn snapshot_age_and_missing_indexes_never_authorize_release() {
+        let old=tempfile::tempdir().unwrap();let new=tempfile::tempdir().unwrap();
+        let store=DirStore::create_local(old.path()).unwrap();store.put("piece",b"keep").unwrap();
+        DirStore::create_local(new.path()).unwrap();
+        assert!(!snapshot_release_safe(old.path(),new.path(),&[policy()]).unwrap());
+    }
+
+    #[test]
+    fn old_expiry_cannot_release_republished_snapshot_bytes() {
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let name="o/owner/piece";let bytes=b"same bytes, new obligation";
+        store.put(name,bytes).unwrap();
+        store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();
+        cycle(&store,1000);
+        let end=1002+commonty_storage_core::retention::MINIMUM_SECONDS;
+        assert_eq!(cycle(&store,end).reclaimed,1);
+        store.put(name,bytes).unwrap();
+        let old=tempfile::tempdir().unwrap();copy_tree(dir.path(),old.path());
+        store.with_authority_lock(|s|observe_delete(s.root(),name,&policy())).unwrap();
+        cycle(&store,end+100);
+        // Simulate a destructive daemon bug; the root snapshot manager must
+        // retain the independent copy despite an earlier valid expiry journal.
+        let digest=key_bytes(bytes);
+        remove(dir.path(),name).unwrap();
+        remove(dir.path(),&format!(".retained-v1/names/{}/{digest}",key(name))).unwrap();
+        assert!(!snapshot_release_safe(old.path(),dir.path(),&[policy()]).unwrap());
+    }
+
+    #[test]
+    fn anonymous_signed_successor_retires_only_after_authenticated_interval() {
+        use crate::{shared_recovery as shared,recovery_certificate::{Binding,Receipt}};
+        use ed25519_dalek::SigningKey;
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        let writer=SigningKey::from_bytes(&[43;32]);let authority=SigningKey::from_bytes(&[44;32]);
+        let binding=Binding{authority:authority.verifying_key().to_bytes(),place:1,home:1,region:1};
+        let mut envelope=shared::Envelope{schema:1,namespace:"s/record/files/thing/".into(),
+            signer:writer.verifying_key().to_bytes(),keyset:"epoch-keyset".into(),epoch:1,generation:1,
+            sequence:1,assignment_epoch:1,protected:false,payload:b"sealed catalog".to_vec(),
+            requirements:vec![],bindings:vec![binding.clone()],predecessors:vec![],continuity:vec![],retained_envelopes:vec![],bootstrap_anchors:vec![binding.clone()],protection_witnesses:vec![],signature:vec![]};
+        let old=envelope.sign(&writer).unwrap();let old_name=shared::name(&old).unwrap();
+        envelope.sequence=2;envelope.predecessors.push(old_name.clone());
+        let next=envelope.sign(&writer).unwrap();let next_name=shared::name(&next).unwrap();
+        let digest=*blake3::hash(&next).as_bytes();
+        let receipt=Receipt::issue(envelope.owner(),digest,1,vec![],&authority).unwrap();
+        let mut cert=shared::Certificate{schema:1,namespace:envelope.namespace.clone(),commit:digest,
+            signer:envelope.signer,protected:false,upgrade:false,protection_witnesses:vec![],assignment_epoch:1,requirements:vec![],bindings:vec![binding],
+            placements:vec![],receipts:vec![receipt],signature:vec![]};
+        let cert_bytes=cert.sign(&writer).unwrap();let cert_name=cert.name().unwrap();
+        // Fixture models the durable outputs of independent admission; this
+        // test exercises lifecycle validation, not shared authorization itself.
+        for (name,bytes) in [(&old_name,&old),(&next_name,&next)] {
+            let object=retention::capture(dir.path(),name,bytes,None).unwrap();
+            retention::publish(dir.path(),name,&object,None).unwrap();
+            let pins=retention::Pins{name:name.clone(),digest:key_bytes(bytes),dependencies:vec![]};
+            atomic_write(dir.path(),&pins_path(name),&encoded(&pins).unwrap(),None).unwrap();
+        }
+        atomic_write(dir.path(),&format!(".retained-v1/certificates/{}",key(&cert_name)),&cert_bytes,None).unwrap();
+        store.with_authority_lock(|s|observe_certificate(s.root(),&cert_name,&policy())).unwrap();
+        cycle(&store,1000);
+        cycle(&store,1001+commonty_storage_core::retention::MINIMUM_SECONDS);
+        assert!(read_optional(dir.path(),&pins_path(&old_name)).unwrap().is_some());
+        cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS);
+        assert!(read_optional(dir.path(),&pins_path(&old_name)).unwrap().is_none());
+        let proof=retirement_proof_with_key(dir.path(),&old_name,&authority).unwrap();
+        proof.verify(&policy()).unwrap();assert_eq!(proof.successor,next_name);
+        assert!(read_optional(dir.path(),&pins_path(&next_name)).unwrap().is_some());
+    }
+
+}

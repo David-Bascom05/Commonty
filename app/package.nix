@@ -49,6 +49,7 @@ let
       fileset = lib.fileset.unions [
         (dir + "/Cargo.toml")
         (dir + "/src")
+        (lib.fileset.maybeMissing (dir + "/tests"))
       ];
     };
   pure =

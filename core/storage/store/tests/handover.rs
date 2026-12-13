@@ -707,7 +707,7 @@ fn a_thief_who_fills_the_chain_or_drops_this_device_still_loses_to_the_owner() {
 #[test]
 fn every_device_lost_the_recovery_key_alone_recovers_everything() {
     let dir = TempDir::new().unwrap();
-    let bs = mem(3);
+    let bs:Vec<_>=(0..3).map(|_|Arc::new(MemStore::retaining(1<<40))).collect();
     let (mut a, old_text) = Client::init(&dir.path().join("lost"), "lost").unwrap();
     attach(&mut a, &bs);
     let files: Vec<Vec<u8>> = (0..3).map(|i| data(120_000, 50 + i)).collect();

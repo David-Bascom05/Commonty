@@ -28,13 +28,17 @@ const ARMOUR: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
 pub const MOST_INDEX: u64 = 64 * 1024;
 /// A release lists each box's system: far less than this
 pub const MOST_RELEASE: u64 = 1_000_000;
-/// Version 2 preserves the authorization high-water mark and withdrawals and
+/// Version 3 adds independent validation evidence to the preserved security
+/// boundary. Version 2 preserves the authorization high-water mark and withdrawals and
 /// refuses rollback across release-signing trust changes. Unknown versions
 /// require a newer agent.
-pub const UPDATE_STATE_PROTOCOL: u32 = 2;
+pub const UPDATE_STATE_PROTOCOL: u32 = 3;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Release {
+    /// Independent validation evidence; release signatures cannot replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation: Option<serde_json::Value>,
     pub counter: u64,
     /// the commit of the fleet's repository it was built from
     pub rev: String,
@@ -81,6 +85,9 @@ pub struct System {
     /// signed OS descriptor binds scheduler contracts to the software closure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_contracts: Option<String>,
+    /// Installed independent CI policy. Rollback must preserve its trust.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validation_policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_capabilities: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +95,23 @@ pub struct System {
 }
 
 impl Release {
+    pub fn validation_candidate(&self) -> Result<commonty_ci_evidence::Candidate> {
+        let artifacts = self.boxes.iter().map(|(name, system)| {
+            Ok((format!("os/{name}"), commonty_ci_evidence::canonical_digest(system).map_err(anyhow::Error::msg)?))
+        }).collect::<Result<BTreeMap<_,_>>>()?;
+        Ok(commonty_ci_evidence::Candidate { revision:self.rev.clone(), artifacts })
+    }
+
+    /// Policy comes from already-installed trust, never the proposed release.
+    pub fn check_validation(&self, policy_path: &Path) -> Result<()> {
+        let policy:commonty_ci_evidence::Policy = serde_json::from_slice(
+            &fs::read(policy_path).context("reading independently pinned validation policy")?)?;
+        let evidence:commonty_ci_evidence::Bundle = serde_json::from_value(
+            self.validation.clone().context("release lacks required validation evidence")?)?;
+        commonty_ci_evidence::verify_bundle(&evidence, &policy, &self.validation_candidate()?)
+            .map_err(anyhow::Error::msg)
+    }
+
     pub fn check_rollback(&self) -> Result<()> {
         if let Some(r) = &self.rollback {
             if !commonty_updates_core::rollback_allowed(
@@ -137,11 +161,14 @@ impl Release {
         for (name, system) in &current.boxes {
             if system.release_signers.is_none()
                 || system.release_signers != target.boxes[name].release_signers
+                || system.validation_policy.is_none()
+                || system.validation_policy != target.boxes[name].validation_policy
             {
                 bail!("rollback cannot change release-signing trust for {name}; use a new forward release");
             }
         }
         let order = Release {
+            validation: None,
             counter: commonty_updates_core::next_counter(current.counter)
                 .context("release counter exhausted")?,
             rev: target.rev.clone(),
@@ -498,6 +525,11 @@ pub fn closure(system: &str) -> Result<System> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         },
+        validation_policy: match fs::read(Path::new(system).join("etc/commonty-ci/release-policy.json")) {
+            Ok(bytes) => Some(signers_digest(&bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        },
         release_signers: match fs::read(Path::new(system).join("etc/commonty/release-signers")) {
             Ok(bytes) => Some(signers_digest(&bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -704,6 +736,7 @@ mod tests {
 
     fn release(counter: u64) -> Vec<u8> {
         serde_json::to_vec(&Release {
+            validation: None,
             counter,
             rev: "r".into(),
             created: 1,
@@ -728,6 +761,7 @@ mod tests {
                 update_state_protocol: Some(UPDATE_STATE_PROTOCOL),
                 release_signers: Some("a".repeat(64)),
                 service_contracts: Some("c".repeat(64)),
+                validation_policy: Some("v".repeat(64)),
                 control_capabilities: None,
                 control_architecture: None,
             },

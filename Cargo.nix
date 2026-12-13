@@ -183,6 +183,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ci-evidence" = rec {
+      packageId = "commonty-ci-evidence";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ci-evidence";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ci-executor" = rec {
       packageId = "commonty-ci-executor";
       build = internal.buildRustCrateWithFeatures {
@@ -4086,6 +4096,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-ci-evidence";
+            packageId = "commonty-ci-evidence";
+          }
+          {
             name = "commonty-updates-core";
             packageId = "commonty-updates-core";
           }
@@ -4259,6 +4273,13 @@ rec {
         crateName = "commonty-accounts-keys";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-recover";
+            path = "src/bin/commonty-recover.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/keys; };
         libName = "commonty_accounts_keys";
         dependencies = [
@@ -4285,6 +4306,10 @@ rec {
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
           }
           {
             name = "hex";
@@ -5000,6 +5025,10 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-ci-evidence";
+            packageId = "commonty-ci-evidence";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -5157,6 +5186,13 @@ rec {
         crateName = "commonty-ci-client";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-ci-attestor";
+            path = "src/bin/commonty-ci-attestor.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/client; };
         libName = "commonty_ci_client";
         dependencies = [
@@ -5180,6 +5216,10 @@ rec {
           {
             name = "commonty-ci-core";
             packageId = "commonty-ci-core";
+          }
+          {
+            name = "commonty-ci-evidence";
+            packageId = "commonty-ci-evidence";
           }
           {
             name = "commonty-ci-workflow";
@@ -5242,6 +5282,48 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/core; };
         libName = "commonty_ci_core";
+
+      };
+      "commonty-ci-evidence" = rec {
+        crateName = "commonty-ci-evidence";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-ci-evidence";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/evidence; };
+        libName = "commonty_ci_evidence";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
 
       };
       "commonty-ci-executor" = rec {
@@ -7011,6 +7093,10 @@ rec {
         libName = "commonty_storage";
         dependencies = [
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "blake3";
             packageId = "blake3";
           }
@@ -7057,10 +7143,15 @@ rec {
             packageId = "reed-solomon-simd";
           }
           {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            features = [ "bundled" "limits" ];
+          }
+          {
             name = "rustix";
             packageId = "rustix";
             target = { target, features }: (target."unix" or false);
-            features = [ "fs" ];
+            features = [ "fs" "net" ];
           }
           {
             name = "serde";
@@ -7070,6 +7161,10 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "ssh-key";
@@ -7082,6 +7177,10 @@ rec {
             packageId = "windows-sys 0.61.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Storage_FileSystem" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
           {
             name = "zstd";
@@ -7120,6 +7219,11 @@ rec {
         version = "0.1.0";
         edition = "2021";
         crateBin = [
+          {
+            name = "commonty-retention";
+            path = "src/bin/commonty-retention.rs";
+            requiredFeatures = [ ];
+          }
           {
             name = "commonty-storage";
             path = "src/bin/commonty-storage.rs";
@@ -7216,6 +7320,11 @@ rec {
             features = [ "ecdsa" "pkcs8" ];
           }
           {
+            name = "rustix";
+            packageId = "rustix";
+            features = [ "fs" ];
+          }
+          {
             name = "rustls";
             packageId = "rustls";
             usesDefaultFeatures = false;
@@ -7233,6 +7342,10 @@ rec {
           {
             name = "snow";
             packageId = "snow";
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
           }
           {
             name = "tokio";
@@ -7260,6 +7373,10 @@ rec {
             features = [ "server" "tls-ring" "test-utils" ];
           }
           {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
             name = "ssh-key";
             packageId = "ssh-key";
             usesDefaultFeatures = false;
@@ -7268,6 +7385,11 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "test-util" ];
           }
         ];
 
@@ -9090,7 +9212,7 @@ rec {
           }
           {
             name = "syn";
-            packageId = "syn 3.0.10";
+            packageId = "syn 1.0.109";
             usesDefaultFeatures = false;
             features = [ "parsing" "proc-macro" ];
           }
@@ -10962,6 +11084,33 @@ rec {
           "std" = [ "event-listener/std" ];
         };
         resolvedDefaultFeatures = [ "default" "std" ];
+      };
+      "fallible-iterator" = rec {
+        crateName = "fallible-iterator";
+        version = "0.3.0";
+        edition = "2018";
+        sha256 = "0ja6l56yka5vn4y4pk6hn88z0bpny7a8k1919aqjzp0j1yhy9k1a";
+        libName = "fallible_iterator";
+        authors = [
+          "Steven Fackler <sfackler@gmail.com>"
+        ];
+        features = {
+          "default" = [ "alloc" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "default" ];
+      };
+      "fallible-streaming-iterator" = rec {
+        crateName = "fallible-streaming-iterator";
+        version = "0.1.9";
+        edition = "2015";
+        sha256 = "0nj6j26p71bjy8h42x6jahx1hn0ng6mc2miwpgwnp8vnwqf4jq3k";
+        libName = "fallible_streaming_iterator";
+        authors = [
+          "Steven Fackler <sfackler@gmail.com>"
+        ];
+        features = {
+        };
       };
       "fancy-regex" = rec {
         crateName = "fancy-regex";
@@ -13839,7 +13988,7 @@ rec {
           }
           {
             name = "hashbrown";
-            packageId = "hashbrown 0.17.2";
+            packageId = "hashbrown 0.16.1";
             usesDefaultFeatures = false;
             features = [ "default-hasher" "inline-more" ];
           }
@@ -16183,6 +16332,24 @@ rec {
         features = {
         };
       };
+      "hashlink" = rec {
+        crateName = "hashlink";
+        version = "0.12.2";
+        edition = "2024";
+        sha256 = "1ywhg7p92fdslbvhqv7hc1q0an3jpjp4l5hsqk55xk6j1srg35m5";
+        dependencies = [
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.17.2";
+            usesDefaultFeatures = false;
+            features = [ "default-hasher" ];
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+          "serde_impl" = [ "serde" ];
+        };
+      };
       "hax-lib" = rec {
         crateName = "hax-lib";
         version = "0.3.6";
@@ -18319,7 +18486,7 @@ rec {
         crateName = "iroh";
         version = "1.6.0";
         edition = "2024";
-        sha256 = "1bdnyy8g4cqmw3kv72009av686cgdyiqcw5ql8vs13kmji8cqz5l";type = [ "lib" "cdylib" ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./vendor/iroh; };type = [ "lib" "cdylib" ];
         authors = [
           "dignifiedquire <me@dignifiedquire.com>"
           "n0 team"
@@ -20995,6 +21162,55 @@ rec {
           "std" = [ "base" ];
         };
         resolvedDefaultFeatures = [ "base" "call" "libc" "std" ];
+      };
+      "libsqlite3-sys" = rec {
+        crateName = "libsqlite3-sys";
+        version = "0.38.2";
+        edition = "2021";
+        links = "sqlite3";
+        sha256 = "1s01ckmldqx09m71z5whsxrd173nhwqj6cj502rvj4zm2zphplpi";
+        libName = "libsqlite3_sys";
+        authors = [
+          "The rusqlite developers"
+        ];
+        buildDependencies = [
+          {
+            name = "cc";
+            packageId = "cc";
+            optional = true;
+          }
+          {
+            name = "pkg-config";
+            packageId = "pkg-config";
+            optional = true;
+          }
+          {
+            name = "vcpkg";
+            packageId = "vcpkg";
+            optional = true;
+          }
+        ];
+        features = {
+          "bindgen" = [ "dep:bindgen" ];
+          "buildtime_bindgen" = [ "bindgen" "pkg-config" "vcpkg" ];
+          "bundled" = [ "cc" "bundled_bindings" ];
+          "bundled-sqlcipher" = [ "bundled" ];
+          "bundled-sqlcipher-vendored-openssl" = [ "bundled-sqlcipher" "openssl-sys/vendored" ];
+          "bundled-windows" = [ "cc" "bundled_bindings" ];
+          "cc" = [ "dep:cc" ];
+          "default" = [ "min_sqlite_version_3_34_1" ];
+          "loadable_extension" = [ "prettyplease" "quote" "syn" ];
+          "min_sqlite_version_3_34_1" = [ "pkg-config" "vcpkg" ];
+          "openssl-sys" = [ "dep:openssl-sys" ];
+          "pkg-config" = [ "dep:pkg-config" ];
+          "prettyplease" = [ "dep:prettyplease" ];
+          "preupdate_hook" = [ "buildtime_bindgen" ];
+          "quote" = [ "dep:quote" ];
+          "session" = [ "preupdate_hook" "buildtime_bindgen" ];
+          "syn" = [ "dep:syn" ];
+          "vcpkg" = [ "dep:vcpkg" ];
+        };
+        resolvedDefaultFeatures = [ "bundled" "bundled_bindings" "cc" "default" "min_sqlite_version_3_34_1" "pkg-config" "vcpkg" ];
       };
       "link-section" = rec {
         crateName = "link-section";
@@ -30066,6 +30282,27 @@ rec {
         };
         resolvedDefaultFeatures = [ "sha2" "std" ];
       };
+      "rsqlite-vfs" = rec {
+        crateName = "rsqlite-vfs";
+        version = "0.1.1";
+        edition = "2021";
+        sha256 = "0b0rrh8qpi0gx5whhr9w7b7yqdrwz8hwdx9x211blzwavzj9l765";
+        libName = "rsqlite_vfs";
+        dependencies = [
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.16.1";
+            usesDefaultFeatures = false;
+            features = [ "default-hasher" ];
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
       "rtoolbox" = rec {
         crateName = "rtoolbox";
         version = "0.0.6";
@@ -30090,6 +30327,101 @@ rec {
         features = {
           "serde" = [ "dep:serde" "dep:serde_json" ];
         };
+      };
+      "rusqlite" = rec {
+        crateName = "rusqlite";
+        version = "0.40.2";
+        edition = "2021";
+        sha256 = "1cxmqcl6k6j9v1r8vypfn7h9bzs0bjrp2biardrkr1z3ldyskwi3";
+        authors = [
+          "The rusqlite developers"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "fallible-iterator";
+            packageId = "fallible-iterator";
+          }
+          {
+            name = "fallible-streaming-iterator";
+            packageId = "fallible-streaming-iterator";
+          }
+          {
+            name = "hashlink";
+            packageId = "hashlink";
+            optional = true;
+          }
+          {
+            name = "libsqlite3-sys";
+            packageId = "libsqlite3-sys";
+            optional = true;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+          {
+            name = "libsqlite3-sys";
+            packageId = "libsqlite3-sys";
+            target = { target, features }: (!((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null)));
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+          }
+          {
+            name = "sqlite-wasm-rs";
+            packageId = "sqlite-wasm-rs";
+            optional = true;
+            usesDefaultFeatures = false;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        devDependencies = [
+          {
+            name = "sqlite-wasm-rs";
+            packageId = "sqlite-wasm-rs";
+            usesDefaultFeatures = false;
+            target = { target, features }: ((builtins.elem "wasm" target."family") && ("unknown" == target."os" or null));
+          }
+        ];
+        features = {
+          "array" = [ "vtab" "pointer" ];
+          "buildtime_bindgen" = [ "libsqlite3-sys?/buildtime_bindgen" "sqlite-wasm-rs?/bindgen" ];
+          "bundled" = [ "libsqlite3-sys?/bundled" "modern_sqlite" ];
+          "bundled-full" = [ "modern-full" "bundled" ];
+          "bundled-sqlcipher" = [ "libsqlite3-sys?/bundled-sqlcipher" "bundled" ];
+          "bundled-sqlcipher-vendored-openssl" = [ "libsqlite3-sys?/bundled-sqlcipher-vendored-openssl" "bundled-sqlcipher" ];
+          "bundled-windows" = [ "libsqlite3-sys?/bundled-windows" ];
+          "cache" = [ "hashlink" ];
+          "chrono" = [ "dep:chrono" ];
+          "column_metadata" = [ "libsqlite3-sys?/column_metadata" ];
+          "csv" = [ "dep:csv" ];
+          "csvtab" = [ "csv" "vtab" ];
+          "default" = [ "cache" "ffi-sqlite-wasm-rs" ];
+          "ffi-sqlite-wasm-rs" = [ "dep:sqlite-wasm-rs" ];
+          "hashlink" = [ "dep:hashlink" ];
+          "in_gecko" = [ "modern_sqlite" "libsqlite3-sys?/in_gecko" ];
+          "jiff" = [ "dep:jiff" ];
+          "libsqlite3-sys" = [ "dep:libsqlite3-sys" ];
+          "loadable_extension" = [ "libsqlite3-sys?/loadable_extension" ];
+          "modern-full" = [ "array" "backup" "blob" "modern_sqlite" "chrono" "collation" "column_metadata" "column_decltype" "csvtab" "extra_check" "functions" "hooks" "i128_blob" "jiff" "limits" "load_extension" "serde_json" "serialize" "series" "time" "trace" "unlock_notify" "url" "uuid" "vtab" "window" ];
+          "modern_sqlite" = [ "libsqlite3-sys?/bundled_bindings" ];
+          "preupdate_hook" = [ "libsqlite3-sys?/preupdate_hook" "hooks" ];
+          "rusqlite-macros" = [ "dep:rusqlite-macros" ];
+          "serde_json" = [ "dep:serde_json" ];
+          "series" = [ "vtab" ];
+          "session" = [ "libsqlite3-sys?/session" "hooks" ];
+          "sqlcipher" = [ "libsqlite3-sys?/sqlcipher" ];
+          "time" = [ "dep:time" ];
+          "unlock_notify" = [ "libsqlite3-sys?/unlock_notify" ];
+          "url" = [ "dep:url" ];
+          "uuid" = [ "dep:uuid" ];
+          "wasm32-wasi-vfs" = [ "libsqlite3-sys?/wasm32-wasi-vfs" ];
+          "window" = [ "functions" ];
+          "with-asan" = [ "libsqlite3-sys?/with-asan" ];
+        };
+        resolvedDefaultFeatures = [ "bundled" "cache" "default" "ffi-sqlite-wasm-rs" "hashlink" "limits" "modern_sqlite" ];
       };
       "rustc-hash" = rec {
         crateName = "rustc-hash";
@@ -33146,6 +33478,42 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "pem" "std" ];
       };
+      "sqlite-wasm-rs" = rec {
+        crateName = "sqlite-wasm-rs";
+        version = "0.5.5";
+        edition = "2021";
+        links = "wsqlite3";
+        sha256 = "0xax662vn9vi9zmnrwqbbmjbjylczaxkn1fhrvhxfd96m06zqgnw";
+        libName = "sqlite_wasm_rs";
+        authors = [
+          "Spxg <unsafe@outlook.es>"
+        ];
+        dependencies = [
+          {
+            name = "js-sys";
+            packageId = "js-sys";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rsqlite-vfs";
+            packageId = "rsqlite-vfs";
+          }
+          {
+            name = "wasm-bindgen";
+            packageId = "wasm-bindgen";
+            usesDefaultFeatures = false;
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cc";
+            packageId = "cc";
+          }
+        ];
+        features = {
+          "bindgen" = [ "dep:bindgen" ];
+        };
+      };
       "ssh-cipher" = rec {
         crateName = "ssh-cipher";
         version = "0.2.0";
@@ -35766,7 +36134,7 @@ rec {
           }
           {
             name = "getrandom";
-            packageId = "getrandom 0.4.3";
+            packageId = "getrandom 0.3.4";
             optional = true;
             usesDefaultFeatures = false;
             target = { target, features }: ((target."unix" or false) || (target."windows" or false) || ("wasi" == target."os" or null));
@@ -38434,6 +38802,16 @@ rec {
           "valuable-derive" = [ "dep:valuable-derive" ];
         };
         resolvedDefaultFeatures = [ "alloc" "std" ];
+      };
+      "vcpkg" = rec {
+        crateName = "vcpkg";
+        version = "0.2.15";
+        edition = "2015";
+        sha256 = "09i4nf5y8lig6xgj3f7fyrvzd3nlaw4znrihw8psidvv5yk4xkdc";
+        authors = [
+          "Jim McGrath <jimmc2@gmail.com>"
+        ];
+
       };
       "version-compare" = rec {
         crateName = "version-compare";

@@ -35,5 +35,6 @@ pub mod pad;
 pub mod place;
 pub mod ratio;
 pub mod repair;
+pub mod retention;
 pub mod spot;
 pub mod throttle;

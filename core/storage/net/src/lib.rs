@@ -21,6 +21,7 @@ pub mod noise;
 pub mod public;
 pub mod removed;
 pub mod remote;
+pub mod resource;
 pub mod server;
 pub mod shared;
 pub mod service;

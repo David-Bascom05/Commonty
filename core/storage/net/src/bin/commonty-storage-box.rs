@@ -51,7 +51,7 @@ enum Command {
 
 fn open(cfg: &BoxConfig) -> Result<(Arc<DirStore>, ed25519_dalek::SigningKey), Error> {
     let key = load_or_make_key(&cfg.key_file)?;
-    Ok((Arc::new(DirStore::create(&cfg.data)?), key))
+    Ok((Arc::new(cfg.store(false)?), key))
 }
 
 // when the TPM vouched for this box's key, and its signature, written beside it before the
@@ -118,18 +118,52 @@ fn run(cli: Cli) -> Result<(), Error> {
             println!("{}", describe(&report));
         }
         Command::Status { json } => {
-            let store = Arc::new(DirStore::reading(&cfg.data)?) as Arc<dyn PieceStore>;
+            let store = Arc::new(cfg.store(true)?) as Arc<dyn PieceStore>;
             // an owner an admin removed is no one's alert: its pieces wait to be erased
-            let removed = Removed::load(&cfg.data, cfg.removed_grace)?;
+            let removed = Removed::load(cfg.state(), cfg.removed_grace)?;
             // with the users service, every member's space held here
             let mut all = cfg.owner_keys()?;
             if cfg.users.is_some() {
-                all.extend(commonty_storage_net::service::spaces(&cfg.data));
+                all.extend(commonty_storage_net::service::spaces_in(store.as_ref()));
             }
             all.sort();
             all.dedup();
             let owners: Vec<[u8; 32]> = all.into_iter().filter(|o| !removed.has(o)).collect();
-            let s = status::now_status(&cfg, store, &owners);
+            let mut s = status::now_status(&cfg, store, &owners);
+            let mut payload = 0u64;
+            let mut metadata = 0u64;
+            let mut pending = 0u64;
+            let mut snapshot_logical = 0u64;
+            let mut snapshot_physical = 0u64;
+            let mut accounting_ok = true;
+            let mut cleanup_warnings = 0usize;
+            for disk in 0..=cfg.disks.len() {
+                match cfg.on_disk(disk as u64).store(true).and_then(|store| Ok((store.retained_usage()?, store.retention_status()?))) {
+                    Ok((usage, lifecycle)) => {
+                        for row in usage.values() {
+                            accounting_ok &= row.snapshot_accounting_complete;
+                            payload = payload.saturating_add(row.payload_bytes);
+                            metadata = metadata.saturating_add(row.metadata_bytes);
+                            snapshot_logical = snapshot_logical.saturating_add(row.snapshot_bytes);
+                            snapshot_physical = snapshot_physical.saturating_add(row.snapshot_physical_bytes);
+                        }
+                        pending = pending.saturating_add(lifecycle["pending"].as_u64().unwrap_or(0));
+                        cleanup_warnings += lifecycle["warnings"].as_array().map_or(0, Vec::len);
+                    }
+                    Err(_) => accounting_ok = false,
+                }
+            }
+            s["retention"] = serde_json::json!({
+                "payload_bytes": payload, "metadata_bytes": metadata,
+                "snapshot_attributable_logical_bytes": snapshot_logical, "snapshot_dataset_physical_bytes": snapshot_physical,
+                "accounting_complete": accounting_ok, "pending_cleanup": pending,
+                "cleanup_warnings": cleanup_warnings, "reserve_bytes_per_disk": cfg.retention_reserve_bytes,
+            });
+            if !accounting_ok || cleanup_warnings > 0 {
+                if let Some(alerts) = s["alerts"].as_array_mut() {
+                    alerts.push(serde_json::json!("retention cleanup or accounting needs attention; retained bytes remain protected and charged"));
+                }
+            }
             if json {
                 println!("{s}");
             } else {
@@ -147,6 +181,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Command::Serve => {
+            if commonty_storage_net::resource::network().frames.available_permits() == 0 {
+                return Err(Error::Refused("insufficient or unknown memory for a bounded storage network frame; requires at least 1920 MiB RAM and a 480 MiB effective service limit".into()));
+            }
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
             let peers: Vec<[u8; 32]> = cfg
@@ -162,8 +199,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             let mut stores = vec![(0u64, Some(store))];
             for (i, dir) in cfg.disks.iter().enumerate() {
                 let d = i as u64 + 1;
-                let s = if dir.is_dir() {
-                    DirStore::create(dir).map_err(|e| eprintln!("disk {d} ({}): {e}", dir.display())).ok()
+                let s = if cfg.retention_socket.is_some() || dir.is_dir() {
+                    cfg.on_disk(d).store(false).map_err(|e| eprintln!("disk {d} ({}): {e}", dir.display())).ok()
                 } else {
                     eprintln!("disk {d} ({}) is not here", dir.display());
                     None
@@ -172,7 +209,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
             // the transport (docs/design/transport.md): its runtime and link
             // first, so every disk's repair reaches the other boxes on it
-            let rt = tokio::runtime::Runtime::new()?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4).max_blocking_threads(96).enable_all().build()?;
             let link = cfg.transport.then(|| commonty_storage_net::link::Link::new(rt.handle().clone()));
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
@@ -187,7 +225,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     continue;
                 };
                 let dcfg = cfg.on_disk(d);
-                let moved = commonty_storage_net::server::move_to_owner_space(&dcfg.data, &owners)?;
+                let moved = if cfg.retention_socket.is_none() { commonty_storage_net::server::move_to_owner_space(&dcfg.data, &owners)? } else { 0 };
                 if moved > 0 {
                     eprintln!("disk {d}: moved {moved} directories into the owner's space");
                 }
@@ -212,7 +250,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let s = match &repairer.users {
                     Some(log) => s.with_roots(Arc::new(
                         commonty_storage_net::removed::RootGate::new(Box::new(log.clone()), 10)
-                            .kept_in(dcfg.data.join("roots-gone")),
+                            .kept_in(dcfg.state().join("roots-gone")),
                     )),
                     None => s,
                 };
@@ -602,12 +640,19 @@ fn run(cli: Cli) -> Result<(), Error> {
                             if !commonty_storage_net::disks::healthy(state.as_deref()) {
                                 continue;
                             }
+                            let Ok(round_permit) = commonty_storage_net::resource::repair_rounds().acquire_owned().await else { break; };
                             let (r, s) = (repairer.clone(), s.clone());
                             let done = tokio::task::spawn_blocking(move || {
+                                let _round_permit = round_permit;
                                 s.expire_staged();
-                                s.sweep_public();
+                                let public = s.sweep_public_checked();
                                 s.refresh_members();
-                                r.round()
+                                let mut report = r.round();
+                                if let Err(error) = public {
+                                    eprintln!("public inventory pending: {error}");
+                                    report.waiting += 1; report.scrub_pending = true;
+                                }
+                                report
                             })
                             .await;
                             if let Ok(report) = done {

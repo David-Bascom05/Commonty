@@ -6,15 +6,39 @@ use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_keys::{content::{BoxStore, Content}, KeyRing};
 use commonty_accounts_worker::content::Namespace;
-use commonty_storage::{boxes::{atomic_write, PieceStore}, keys::{seal_to, DeviceKey}};
+use commonty_storage::{boxes::{atomic_write as durable_write, PieceStore}, keys::{seal_to, DeviceKey}};
 use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStore};
 use std::sync::Arc;
 use zeroize::Zeroizing;
+
+// Session metadata is durable when it changes, not on every read/open.
+fn atomic_write(root:&std::path::Path,name:&str,bytes:&[u8],faults:Option<&commonty_storage::boxes::Faults>)->std::io::Result<()> {
+    if faults.is_none() && std::fs::metadata(root.join(name)).is_ok_and(|meta|meta.len()==bytes.len() as u64)
+        && read_limited(&root.join(name),bytes.len()).is_ok_and(|old|old==bytes){return Ok(());}
+    durable_write(root,name,bytes,faults)
+}
+
+fn read_limited(path:&std::path::Path,limit:usize)->std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes=Vec::new();std::fs::File::open(path)?.take(limit as u64+1).read_to_end(&mut bytes)?;
+    if bytes.len()>limit{return Err(std::io::Error::other("shared metadata exceeds read budget"));}Ok(bytes)
+}
 
 struct Way(Arc<dyn DeviceKey>);
 impl Speaker for Way {
     fn public(&self) -> Key { self.0.public() }
     fn sign(&self, bytes: &[u8]) -> [u8; 64] { self.0.sign(bytes) }
+}
+
+impl Device {
+    fn create_shared_namespace(&self,record:&str,service:&str)->Result<Namespace,String>{
+        let creation=commonty_accounts_keys::content::Creation::new(record,service)?;
+        let namespace=creation.namespace();
+        let sealed=self.with_client(|client|creation.seal_local(client.device_key().as_ref()))?;
+        let path=format!("creations/{}/{}/{}",namespace.record,namespace.service,namespace.thing);
+        atomic_write(&self.dir.join("shared"),&path,&sealed,None).map_err(|e|e.to_string())?;
+        Ok(namespace)
+    }
 }
 
 impl Device {
@@ -31,14 +55,14 @@ impl Device {
         run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
-        self.with_client_mut(|client| {
+        self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
             let record = namespace.parsed().map_err(|e| e.message())?.0;
             let chain = users.access_read(&record, &account, way.as_ref())?;
-            let mut pins: std::collections::BTreeMap<String, String> = match std::fs::read(root.join("owners.json")) {
+            let mut pins: std::collections::BTreeMap<String, String> = match read_limited(&root.join("owners.json"),16*1024*1024) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
                 Err(e) => return Err(e.to_string()),
@@ -48,12 +72,12 @@ impl Device {
             pins.insert(owner, namespace.record.clone());
             atomic_write(&root, "owners.json", &serde_json::to_vec(&pins).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             let path = root.join("keyring.sealed");
-            match std::fs::read(root.join("heads.json")) {
+            match read_limited(&root.join("heads.json"),16*1024*1024) {
                 Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
                 Err(e) => return Err(e.to_string()),
             }
-            let mut ring = match std::fs::read(&path) {
+            let mut ring = match read_limited(&path,16*1024*1024+65536) {
                 Ok(sealed) => {
                     let bytes = Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
                     KeyRing::load_saved(users.owner(), account, way.clone(), &bytes)?
@@ -66,6 +90,8 @@ impl Device {
                 let root = root.clone();
                 let device = device.clone();
                 Arc::new(move |bytes: Zeroizing<Vec<u8>>| -> Result<(), String> {
+                    if read_limited(&root.join("keyring.sealed"),16*1024*1024+65536).ok().and_then(|sealed|device.unseal(&sealed).ok())
+                        .is_some_and(|old|Zeroizing::new(old).as_slice()==bytes.as_slice()){return Ok(());}
                     let sealed = seal_to(&device.seal_public(), &bytes).map_err(|e| e.to_string())?;
                     atomic_write(&root, "keyring.sealed", &sealed, None).map_err(|e| e.to_string())
                 })
@@ -77,24 +103,69 @@ impl Device {
             let prepared = Content::prepare(&users, self.cfg.transport.as_ref(), account, way.as_ref(), &mut ring, namespace.clone());
             // the reader key the Worker names now: the feed follows with it
             if let Ok(p) = &prepared { self.feed.set_reader(crate::feed::shared_prefix(&namespace), p.reader().clone()); }
+            let locations=client.pinned_recovery_locations().map_err(|e|e.to_string())?;
             let boxes: Vec<_> = match &prepared {
                 Ok(p) => client.cat.boxes.iter().filter_map(|b| {
                     let (key, routes) = parse_spec(&b.path)?;
                     if commonty_storage_net::config::place_id(&key) != b.place { return None; }
                     let open: commonty_storage_net::shared::Opener = Arc::new(move |signer| Arc::new(RemoteStore::new(key, signer, routes.clone())) as Arc<dyn PieceStore>);
                     let store = Arc::new(SharedStore::new(key, open, p.reader(), users.clone(), account, way.clone(), namespace.clone()));
-                    Some(BoxStore { disk: key, store: store as Arc<dyn PieceStore> })
+                    Some(BoxStore { disk: key, home:locations.get(&b.place).map(|p|p.0),region:locations.get(&b.place).map(|p|p.1),store: store as Arc<dyn PieceStore> })
                 }).collect(),
                 Err(_) => Vec::new(),
             };
             let opened = prepared.and_then(|p| Content::open_prepared(&users, account, way.as_ref(), &mut ring, p, &boxes));
             save(ring.save())?;
             atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
-            if opened.is_ok() && users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
+            if writing && opened.is_ok() && users.state()?.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()) {
                 let backed_up = save_archive(client, account, &device.public(), &ring.export_keys());
                 if writing { backed_up?; }
             }
-            let result = opened.and_then(|mut content| run(&mut content, client, &device));
+            let result = opened.and_then(|mut content| {
+                let creation_path=format!("creations/{}/{}/{}",namespace.record,namespace.service,namespace.thing);
+                let protected_path=format!("{creation_path}.protected");
+                let homes:std::collections::BTreeSet<_>=boxes.iter().filter(|b|b.store.retention_capability().unwrap_or(false)).filter_map(|b|b.home).collect();
+                let namespace_prefix=format!("s/{}/{}/{}/",namespace.record,namespace.service,namespace.thing);
+                if homes.len()>=3 || boxes.iter().any(|b|b.store.retention_protected(&namespace_prefix).unwrap_or(false)) {
+                    atomic_write(&root,&protected_path,b"protected policy\n",None).map_err(|e|e.to_string())?;
+                }
+                if !root.join(&protected_path).exists() {
+                    if let Ok(bytes)=read_limited(&root.join(&creation_path),1024*1024) {
+                        let mut creation=commonty_accounts_keys::content::Creation::open_local(&bytes,device.as_ref())?;
+                        creation.bind_anchors(&boxes)?;
+                        atomic_write(&root,&creation_path,&creation.seal_local(device.as_ref())?,None).map_err(|e|e.to_string())?;
+                        content.authorize_creation(&creation)?;
+                    }
+                }
+                let roots_path=format!("recovery-roots/{}/{}/{}.signed",namespace.record,namespace.service,namespace.thing);
+                let backup=format!("shared-keys/{}-{}-{}-{}.roots",hex::encode(device.public()),namespace.record,namespace.service,namespace.thing);
+                match read_limited(&root.join(&roots_path),commonty_storage::recovery::MAX_ENVELOPE/8) {
+                    Ok(bytes)=>content.import_recovery_roots(&bytes)?,
+                    Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+                        // Union all device-authenticated surviving checkpoints;
+                        // no untrusted holder chooses which history to forget.
+                        for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
+                            if let Ok(bytes)=store.get_range(&backup,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64){content.import_recovery_roots(&bytes)?;}
+                        }
+                    },
+                    Err(e)=>return Err(e.to_string()),
+                }
+                let result=run(&mut content,client,&device);
+                if writing {
+                    let bytes=content.export_recovery_roots()?;
+                    if bytes.len()>commonty_storage::recovery::MAX_ENVELOPE/8{return Err("shared root checkpoint exceeds auxiliary metadata budget".into());}
+                    atomic_write(&root,&roots_path,&bytes,None).map_err(|e|e.to_string())?;
+                    let mut accepted=0;
+                    for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
+                        if store.get_range(&backup,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64).ok().as_deref()==Some(bytes.as_slice()) || store.put(&backup,&bytes).is_ok(){accepted+=1;}
+                    }
+                    if accepted==0{return Err("shared remembered roots need a reachable recovery disk".into());}
+                    client.retain_recovery_auxiliary(&backup,&bytes).map_err(|e|e.to_string())?;
+                    let status=client.commit_recovery().map_err(|e|e.to_string())?;
+                    if status.established && !status.current_protected{return Err("shared remembered roots await protected personal admission".into());}
+                }
+                result
+            });
             atomic_write(&root, "heads.json", &serde_json::to_vec(&users.content_seen()).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             result
         })
@@ -157,38 +228,57 @@ fn open_archive(client: &commonty_storage::Client, account: Key, path: &str, byt
     commonty_storage::crypto::open(&key, &archive_aad(account, path), &bytes[16..]).map(Zeroizing::new).map_err(|e| e.to_string())
 }
 fn restore_archives(client: &commonty_storage::Client, account: Key, ring: &mut KeyRing) -> Result<(), String> {
-    let mut seen = std::collections::BTreeSet::new();
-    for store in client.cat.boxes.iter().filter_map(|b| client.store(b.place)) {
-        for path in store.list(ARCHIVES).unwrap_or_default() {
-            if !path.starts_with(ARCHIVES) { continue; }
-            let Ok(bytes) = store.get(&path) else { continue };
-            if !seen.insert((path.clone(), *blake3::hash(&bytes).as_bytes())) { continue; }
-            let Ok(plain) = open_archive(client, account, &path, &bytes) else { continue };
-            ring.import_keys(&plain)?;
+    let mut seen=std::collections::BTreeSet::new();let mut remaining=commonty_storage::recovery::MAX_ENVELOPE/8;
+    for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
+        let mut after=String::new();
+        loop {
+            let page=match store.list_page(ARCHIVES,&after,64){Ok(page)=>page,Err(_) if after.is_empty()=>break,Err(e)=>return Err(e.to_string())};
+            if page.is_empty(){break;}
+            for path in page {
+                if !path.starts_with(ARCHIVES) || path<=after{return Err("shared archive inventory did not advance".into());}after=path.clone();
+                if !path.ends_with(".sealed"){continue;}
+                if path.len()>remaining{return Err("shared archive discovery exceeds metadata budget".into());}
+                let Ok(bytes)=store.get_range(&path,0,remaining as u64+1)else{continue;};
+                if bytes.len()>remaining{return Err("shared archive discovery exceeds metadata budget".into());}
+                if !seen.insert((path.clone(),*blake3::hash(&bytes).as_bytes())){continue;}
+                if path.len().saturating_add(bytes.len())>remaining{return Err("shared archive discovery exceeds metadata budget".into());}
+                remaining-=path.len()+bytes.len();
+                let Ok(plain)=open_archive(client,account,&path,&bytes)else{continue;};ring.import_keys(&plain)?;
+            }
         }
     }
     Ok(())
 }
+
 fn save_archive(client: &mut commonty_storage::Client, account: Key, device: &Key, plain: &[u8]) -> Result<(), String> {
     let path = format!("{ARCHIVES}{}.sealed", hex::encode(device));
     let generation = client.account().gen();
-    let key = archive_key(client, generation)?;
-    let mut bytes = ARCHIVE_MAGIC.to_vec();
-    bytes.extend(generation.to_be_bytes());
-    bytes.extend(commonty_storage::crypto::seal(&key, &archive_aad(account, &path), plain).map_err(|e| e.to_string())?);
+    let existing=client.cat.boxes.iter().filter_map(|b|client.store(b.place)).find_map(|store|store.get_range(&path,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64).ok().filter(|old|
+        old.get(8..16)==Some(generation.to_be_bytes().as_slice()) && open_archive(client,account,&path,old).is_ok_and(|decoded|decoded.as_slice()==plain)));
+    let bytes=match existing {
+        Some(bytes)=>bytes,
+        None=>{
+            let key=archive_key(client,generation)?;let mut bytes=ARCHIVE_MAGIC.to_vec();bytes.extend(generation.to_be_bytes());
+            bytes.extend(commonty_storage::crypto::seal(&key,&archive_aad(account,&path),plain).map_err(|e|e.to_string())?);bytes
+        }
+    };
+    client.retain_recovery_auxiliary(&path,&bytes).map_err(|e|e.to_string())?;
+    client.retain_recovery_auxiliary(&format!("{path}.account"),&account).map_err(|e|e.to_string())?;
     // A small recovery envelope is replicated, not a catalog entry a Files
     // capability could read as plaintext. A new shared content key is not
-    // used until two independent personal stores retain its recovery copy.
+    // used until personal recovery admission covers its recovery copy.
     let mut disks = std::collections::BTreeSet::new();
     let accepted = client.cat.boxes.iter().filter(|b| disks.insert(b.place)).filter_map(|b| client.store(b.place))
         .filter(|store| {
-            if let Ok(old) = store.get(&path) {
+            if let Ok(old) = store.get_range(&path,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64) {
                 if old.get(8..16) == Some(generation.to_be_bytes().as_slice())
                     && open_archive(client, account, &path, &old).is_ok_and(|old| old.as_slice() == plain) { return true; }
             }
             store.put(&path, &bytes).is_ok()
         }).count();
-    if accepted < 2 { return Err("the shared recovery keys need two reachable storage disks".into()); }
+    if accepted < 1 { return Err("the shared recovery keys need a reachable storage disk".into()); }
+    let protection=client.commit_recovery().map_err(|e|e.to_string())?;
+    if protection.established && !protection.current_protected {return Err("shared recovery keys await protected personal admission".into());}
     Ok(())
 }
 
@@ -274,7 +364,7 @@ impl Device {
         let matching: Vec<_> = found.iter().filter(|(_, card)| card["name"].as_str() == Some(name)).collect();
         let namespace = if matches!(&action, Action::Create { .. }) {
             if !matching.is_empty() { return Err("a repository with that name is already here".into()); }
-            Namespace { record: record.into(), service: "git".into(), thing: hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?) }
+            self.create_shared_namespace(record,"git")?
         } else {
             if matching.len() != 1 { return Err("the shared repository is missing or its name conflicts".into()); }
             matching[0].0.clone()
@@ -295,32 +385,19 @@ impl Device {
         if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
         let thing = match scopes.into_iter().next() {
             Some(thing) => thing,
-            None => hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?),
+            None => return self.create_shared_namespace(record,"files"),
         };
         Ok(Namespace { record: record.into(), service: "files".into(), thing })
     }
-    pub(crate) fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let mut staged = false;
-        let result = (|| -> Result<(), String> {
-            let namespace = self.shared_file_namespace(record, name)?;
-            self.with_shared(namespace, true, |content| {
-                let edit = content.file_edit(name, bytes, now())?;
-                let id = format!("{:016x}-{}.sealed", edit.time, hex::encode(edit.id));
-                let pending = PendingFile::Ready { account: self.account_key()?, edit };
-                self.keep_shared_file(&id, &pending)?;
-                staged = true;
-                let PendingFile::Ready { edit, .. } = &pending else { unreachable!() };
-                content.apply_file_edit(edit)?;
-                content.commit()?;
-                std::fs::remove_file(self.dir.join("shared/outbox").join(id)).map_err(|e| e.to_string())
-            })
-        })();
-        if let Err(error) = result {
-            if !staged { self.queue_shared_file(record, name, bytes)?; }
-            eprintln!("shared file saved locally, awaiting sync: {error}");
-        }
-        Ok(())
+    pub(crate) fn shared_save_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
+        self.shared_save_reader(record,name,&mut std::io::Cursor::new(bytes))
     }
+    pub(crate) fn shared_save_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read)->Result<(),String>{
+        let edit=self.shared_file_namespace(record,name).and_then(|namespace|self.with_shared(namespace,false,|content|content.file_edit(name,&[],now()))).ok();
+        self.queue_shared_reader(record,name,input,edit)?;
+        if let Err(error)=self.shared_outbox(){eprintln!("shared file saved locally, awaiting sync: {error}");}Ok(())
+    }
+
 }
 
 impl Device {
@@ -402,15 +479,36 @@ impl Device {
     /// namespace is its own durable CAS checkpoint; retries reopen its current
     /// head and cannot overwrite a concurrent edit.
     pub(crate) fn shared_maintenance(&self) -> Result<(), String> {
+        let result=self.shared_maintenance_pass();
+        if let Err(error)=&result {
+            let status=commonty_app_core::commands::SharedProtection{pending:1,checked_at:now(),error:Some(error.clone()),..Default::default()};
+            let bytes=serde_json::to_vec(&status).map_err(|e|e.to_string())?;
+            atomic_write(&self.dir.join("shared"),"protection.json",&bytes,None).map_err(|e|e.to_string())?;
+        }
+        result
+    }
+    fn shared_maintenance_pass(&self) -> Result<(), String> {
         use commonty_accounts_core::access::{self, Rung, Where, Service};
+        let schedule_path=self.dir.join("shared/maintenance-cycle.json");
+        let mut cycle:commonty_app_core::recovery_schedule::RecoveryCycle=match read_limited(&schedule_path,1024*1024){
+            Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string())?,
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Default::default(),
+            Err(e)=>return Err(e.to_string()),
+        };
+        if !cycle.due(now()){return Ok(());}
         let users = self.users()?;
+        match read_limited(&self.dir.join("shared/heads.json"),16*1024*1024) {
+            Ok(bytes)=>users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e|e.to_string())?)?,
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(e)=>return Err(e.to_string()),
+        }
         let account = self.account_key()?;
-        let (listed, readers) = self.with_client_mut(|client| {
+        let (listed, readers) = self.with_client_lent(|client| {
             let device = client.device_key();
             self.shared_inbox_key(device.as_ref(), account)?;
             let way: Arc<dyn Speaker> = Arc::new(Way(device.clone()));
             let root = self.dir.join("shared");
-            let mut ring = match std::fs::read(root.join("keyring.sealed")) {
+            let mut ring = match read_limited(&root.join("keyring.sealed"),16*1024*1024+65536) {
                 Ok(sealed) => {
                     let plain = Zeroizing::new(device.unseal(&sealed).map_err(|e| e.to_string())?);
                     KeyRing::load_saved(users.owner(), account, way.clone(), &plain)?
@@ -422,6 +520,8 @@ impl Device {
             let persist = {
                 let root = root.clone(); let device = device.clone();
                 Arc::new(move |bytes: Zeroizing<Vec<u8>>| {
+                    if read_limited(&root.join("keyring.sealed"),16*1024*1024+65536).ok().and_then(|sealed|device.unseal(&sealed).ok())
+                        .is_some_and(|old|Zeroizing::new(old).as_slice()==bytes.as_slice()){return Ok(());}
                     let sealed = seal_to(&device.seal_public(), &bytes).map_err(|e| e.to_string())?;
                     atomic_write(&root, "keyring.sealed", &sealed, None).map_err(|e| e.to_string())
                 })
@@ -436,16 +536,25 @@ impl Device {
             }
             // each namespace this account reads, once; and the reader key
             // the live change feed follows it with (feed.rs)
-            let mut listed = Vec::new();
+            let mut listed = Vec::new();let mut listed_bytes=0usize;
             let mut readers = std::collections::BTreeMap::new();
             for entry in &records {
                 let chain = users.access_read(&entry.record, &account, way.as_ref())?;
                 for service in [Service::Files, Service::Git, Service::Photos, Service::Movies] {
                     if !access::sections(&chain.access, &account).iter().any(|s| access::same_service(*s, service)) { continue; }
-                    for namespace in users.content_namespaces(&entry.record, service, &account, way.as_ref())? {
+                    let mut namespaces=users.content_namespaces(&entry.record, service, &account, way.as_ref())?;
+                    for receipt in users.content_seen(){
+                        let namespace=receipt.request.namespace;
+                        if namespace.record==hex::encode(entry.record)
+                            && namespace.service==commonty_accounts_worker::orgs::service_name(service)
+                            && !namespaces.contains(&namespace){namespaces.push(namespace);}
+                    }
+                    for namespace in namespaces {
                         if let Ok(seed) = commonty_accounts_keys::content::current_reader(&ring, &chain.access, &namespace) {
                             readers.insert(crate::feed::shared_prefix(&namespace), seed);
                         }
+                        listed_bytes=listed_bytes.saturating_add(namespace.record.len()+namespace.service.len()+namespace.thing.len()+128);
+                        if listed_bytes>1024*1024{return Err("shared namespace maintenance index exceeds capacity".into());}
                         listed.push((chain.access.clone(), service, namespace));
                     }
                 }
@@ -453,16 +562,74 @@ impl Device {
             Ok((listed, readers))
         })?;
         self.feed.set_shared(readers);
+        let names:std::collections::BTreeSet<_>=listed.iter().map(|(_,_,namespace)|crate::feed::shared_prefix(namespace)).collect();
+        if names.iter().map(|name|name.len()+128).sum::<usize>()>1024*1024{return Err("shared namespace maintenance index exceeds capacity".into());}
+        let selected=cycle.select(&names,now());
         for (access_, service, namespace) in listed {
+            let namespace_name=crate::feed::shared_prefix(&namespace);
+            if selected.as_ref()!=Some(&namespace_name){continue;}
             let thing = namespace.parsed().map_err(|e| e.message())?.2;
-            if access::allows(&access_, &account, &Where::Thing(service, thing), Rung::Write) {
+            let verification_path=format!("verification/{}/{}/{}.json",namespace.record,namespace.service,namespace.thing);
+            let mut verification:serde_json::Value=read_limited(&self.dir.join("shared").join(&verification_path),1024*1024).ok()
+                .and_then(|bytes|serde_json::from_slice(&bytes).ok()).filter(|value:&serde_json::Value|value.is_object()).unwrap_or_else(||serde_json::json!({}));
+            let retry_at=verification["retryAt"].as_u64().unwrap_or(0);
+            let result=if retry_at>now() && retry_at.saturating_sub(now())<=3600 {
+                Err(verification["lastError"].as_str().unwrap_or("shared recovery retry is pending").to_string())
+            }else if access::allows(&access_, &account, &Where::Thing(service, thing), Rung::Write) {
                 self.with_shared(namespace, true, |content| {
+                    content.set_recovery_work_budget(16<<20);
                     if content.needs_reseal() { content.reseal()?; }
-                    Ok(())
-                })?;
+                    let protected=content.maintain_recovery()?;
+                    verification["continuing"]=serde_json::json!(false);
+                    let last_scrub=verification["lastPlacementSuccess"].as_u64().unwrap_or(0);
+                    if last_scrub==0 || last_scrub>now() || now().saturating_sub(last_scrub)>=86400 || !verification["placementProgress"].is_null() {
+                        let previous=serde_json::from_value::<commonty_accounts_keys::content::ScrubProgress>(verification["placementProgress"].clone()).ok();
+                        let step=content.scrub_recovery_page(previous.as_ref(),16<<20)?;
+                        if step.complete {verification["lastPlacementSuccess"]=serde_json::json!(step.started);verification["placementProgress"]=serde_json::Value::Null;}
+                        else {verification["placementProgress"]=serde_json::to_value(step.progress).map_err(|e|e.to_string())?;verification["continuing"]=serde_json::json!(true);}
+                    }
+                    let due=|last:u64|last==0 || last>now() || now().saturating_sub(last)>=7*86400;
+                    if due(verification["lastRealSuccess"].as_u64().unwrap_or(0)) || !verification["realProgress"].is_null(){
+                        let cursor=verification["cursor"].as_u64().unwrap_or(0) as usize;
+                        let previous=serde_json::from_value::<commonty_accounts_keys::content::PlainProgress>(verification["realProgress"].clone()).ok();
+                        let step=content.verify_recovery_sample_page(cursor,previous.as_ref(),16<<20)?;
+                        verification["cursor"]=serde_json::json!(step.cursor);
+                        if step.complete {
+                            verification["realProgress"]=serde_json::Value::Null;
+                            if let Some(next)=step.next_cursor {verification["cursor"]=serde_json::json!(next);verification["lastRealSuccess"]=serde_json::json!(step.started);}
+                        }else {verification["realProgress"]=serde_json::to_value(step.progress).map_err(|e|e.to_string())?;verification["continuing"]=serde_json::json!(true);}
+                    }
+                    if due(verification["lastSyntheticSuccess"].as_u64().unwrap_or(0)){
+                        content.verify_synthetic_recovery()?;verification["lastSyntheticSuccess"]=serde_json::json!(now());
+                    }
+                    if verification["continuing"].as_bool()==Some(true){Err("shared recovery verification continues within its work budget".into())}else{Ok(protected)}
+                })
+            }else{Err("shared recovery awaits verification by an authorized writer".into())};
+            if result.is_ok() {
+                verification["failures"]=serde_json::json!(0);
+                verification["retryAt"]=serde_json::json!(0);
+            }else if retry_at<=now() || retry_at.saturating_sub(now())>3600 {
+                let continuing=verification["continuing"].as_bool()==Some(true);
+                let failures=if continuing {0}else{verification["failures"].as_u64().unwrap_or(0).saturating_add(1).min(8)};
+                let delay=if continuing {60}else{(30u64.saturating_mul(1u64<<failures)).min(3600)};
+                verification["failures"]=serde_json::json!(failures);
+                verification["retryAt"]=serde_json::json!(now().saturating_add(delay));
             }
+            verification["lastError"]=serde_json::json!(result.as_ref().err());
+            atomic_write(&self.dir.join("shared"),&verification_path,&serde_json::to_vec(&verification).map_err(|e|e.to_string())?,None).map_err(|e|e.to_string())?;
+            cycle.finish(namespace_name,result,now());
+            break;
         }
+        let bytes=serde_json::to_vec(&cycle).map_err(|e|e.to_string())?;
+        if bytes.len()>1024*1024{return Err("shared namespace maintenance state exceeds capacity".into());}
+        atomic_write(&self.dir.join("shared"),"maintenance-cycle.json",&bytes,None).map_err(|e|e.to_string())?;
+        let protection=cycle.status(&names);
+        atomic_write(&self.dir.join("shared"),"protection.json",&serde_json::to_vec(&protection).map_err(|e|e.to_string())?,None).map_err(|e|e.to_string())?;
         self.shared_outbox()
+    }
+
+    pub(crate) fn shared_protection_status(&self)->Option<commonty_app_core::commands::SharedProtection>{
+        read_limited(&self.dir.join("shared/protection.json"),1024*1024).ok().and_then(|bytes|serde_json::from_slice(&bytes).ok())
     }
 }
 
@@ -500,6 +667,15 @@ enum PendingFile {
     Unresolved { account: Key, record: String, name: String, bytes: Vec<u8>, time: u64 },
     Ready { account: Key, edit: commonty_accounts_keys::content::FileEdit },
 }
+#[derive(serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamIntent {
+    account:Key,record:String,name:String,time:u64,id:Key,
+    source:commonty_storage::outbox::Source,
+    edit:Option<commonty_accounts_keys::content::FileEdit>,
+    progress:Option<commonty_accounts_keys::content::StreamingEdit>,
+    chain:Key,
+}
 impl Drop for PendingFile {
     fn drop(&mut self) {
         use zeroize::Zeroize;
@@ -514,62 +690,124 @@ impl Device {
         atomic_write(&self.dir.join("shared"), "inbox-public.json",
             &serde_json::to_vec(&(account, device.seal_public())).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())
     }
-    fn keep_shared_file(&self, id: &str, pending: &PendingFile) -> Result<(), String> {
-        let (account, public): (Key, Key) = serde_json::from_slice(&std::fs::read(self.dir.join("shared/inbox-public.json"))
-            .map_err(|_| "unlock this device once before saving shared files while locked")?).map_err(|e| e.to_string())?;
-        let wanted = match pending { PendingFile::Unresolved { account, .. } | PendingFile::Ready { account, .. } => account };
-        if account != *wanted || account != self.account_key()? { return Err("the shared inbox belongs to another account".into()); }
-        let plain = Zeroizing::new(serde_json::to_vec(pending).map_err(|e| e.to_string())?);
-        let sealed = seal_to(&public, &plain).map_err(|e| e.to_string())?;
-        atomic_write(&self.dir.join("shared/outbox"), id, &sealed, None).map_err(|e| e.to_string())
+    fn save_stream_intent(&self,name:&str,intent:&StreamIntent)->Result<(),String>{
+        let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
+        if account!=intent.account || account!=self.account_key()?{return Err("shared inbox belongs to another account".into());}
+        struct Bounded(Vec<u8>);
+        impl std::io::Write for Bounded {fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{if bytes.len()>(16*1024*1024usize).saturating_sub(self.0.len()){return Err(std::io::Error::other("shared intent metadata exceeds capacity"));}self.0.extend(bytes);Ok(bytes.len())}fn flush(&mut self)->std::io::Result<()>{Ok(())}}
+        let mut writer=Bounded(Vec::new());serde_json::to_writer(&mut writer,intent).map_err(|e|e.to_string())?;let plain=Zeroizing::new(writer.0);
+        let sealed=seal_to(&public,&plain).map_err(|e|e.to_string())?;
+        atomic_write(&self.dir.join("shared/outbox"),name,&sealed,None).map_err(|e|e.to_string())
     }
-    pub(crate) fn queue_shared_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+    pub(crate) fn queue_shared_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
+        self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),None).map(|_|())
+    }
+    fn queue_shared_reader(&self,record:&str,name:&str,input:&mut dyn std::io::Read,edit:Option<commonty_accounts_keys::content::FileEdit>)->Result<String,String>{
         commonty_accounts::users::hex32(record)?;
-        // Validate the same path grammar before accepting an unresolved local
-        // intent. No upload is attempted or authorized while locked/offline.
-        let namespace = Namespace { record: record.into(), service: "files".into(), thing: hex::encode([1;32]) };
-        let checked = commonty_accounts_keys::content::FileEdit::new(namespace, name, bytes, now())?;
-        let id = format!("{:016x}-{}.sealed", now(), hex::encode(checked.id));
-        self.keep_shared_file(&id, &PendingFile::Unresolved {
-            account: self.account_key()?, record: record.into(), name: name.into(), bytes: bytes.into(), time: checked.time,
-        })
+        let checked=commonty_accounts_keys::content::FileEdit::new(Namespace{record:record.into(),service:"files".into(),thing:hex::encode([1;32])},name,&[],now())?;
+        let (account,public):(Key,Key)=serde_json::from_slice(&read_limited(&self.dir.join("shared/inbox-public.json"),4096).map_err(|_|"unlock this device once before saving shared files while locked")?).map_err(|e|e.to_string())?;
+        if account!=self.account_key()?{return Err("shared inbox belongs to another account".into());}
+        let id=edit.as_ref().map_or(checked.id,|edit|edit.id);let time=edit.as_ref().map_or(checked.time,|edit|edit.time);
+        let staged=commonty_storage::outbox::stage(&self.dir.join("shared/outbox-data"),id,&public,input).map_err(|e|e.to_string())?;
+        let filename=format!("{}.stream",hex::encode(id));
+        let intent=StreamIntent{account,record:record.into(),name:name.into(),time,id,source:staged.source().clone(),edit,progress:None,chain:[0;32]};
+        self.save_stream_intent(&filename,&intent)?;staged.keep();Ok(filename)
+    }
+    fn stream_outbox_item(&self,path:&std::path::Path)->Result<(),String>{
+        let sealed=read_limited(path,16*1024*1024+4096).map_err(|e|e.to_string())?;
+        let mut intent:StreamIntent=self.with_client(|client|{let plain=Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e|e.to_string())?);serde_json::from_slice(&plain).map_err(|e|e.to_string())})?;
+        if intent.account!=self.account_key()? || intent.id!=intent.source.id{return Err("queued source belongs to another account or intent".into());}
+        let filename=path.file_name().and_then(|name|name.to_str()).ok_or("invalid shared outbox name")?;
+        if intent.edit.is_none(){
+            let namespace=self.shared_file_namespace(&intent.record,&intent.name)?;
+            let mut edit=commonty_accounts_keys::content::FileEdit::new(namespace,&intent.name,&[],intent.time)?;edit.id=intent.id;intent.edit=Some(edit);
+            self.save_stream_intent(filename,&intent)?;
+        }
+        let namespace=intent.edit.as_ref().unwrap().namespace.clone();
+        let complete=self.with_shared_client(namespace,true,|content,_,device|{
+            content.set_recovery_work_budget(8<<20);
+            if intent.progress.is_none(){
+                let edit=intent.edit.as_ref().unwrap();
+                let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base:edit.base,time:edit.time,bytes:vec![]};
+                intent.progress=Some(content.begin_streaming_edit(header,intent.source.bytes)?);intent.chain=[0;32];
+            }
+            let mut progress=intent.progress.take().unwrap();
+            let result=(||->Result<bool,String>{
+                for _ in 0..4 {
+                    if progress.complete(){break;}
+                    let index=progress.offset()/commonty_storage::outbox::CHUNK as u64;
+                    let plain=commonty_storage::outbox::read_chunk(&self.dir.join("shared/outbox-data"),&intent.source,index,device.as_ref()).map_err(|e|e.to_string())?;
+                    content.append_streaming_edit(&mut progress,&plain)?;intent.chain=commonty_storage::outbox::extend_chain(&intent.chain,&plain);
+                }
+                if !progress.complete(){return Ok(false);}
+                if intent.chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
+                content.finish_streaming_edit(&progress)?;content.commit()?;Ok(true)
+            })();
+            // A failed final admission may mean staged pieces disappeared.
+            // Keep the encrypted source and rebuild from it on a later turn.
+            if result.is_ok() || (!progress.complete() && result.as_ref().err().is_none_or(|error|!error.contains("context changed"))){intent.progress=Some(progress);}else{intent.progress=None;intent.chain=[0;32];}
+            self.save_stream_intent(filename,&intent)?;result
+        })?;
+        if complete {
+            commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
+        }
+        Ok(())
+    }
+    fn migrate_legacy_outbox(&self,path:&std::path::Path)->Result<(),String>{
+        // Existing all-in-one JSON remains readable within an explicit safe
+        // compatibility bound. New intents never store file bytes in JSON.
+        let sealed=read_limited(path,16*1024*1024+4096).map_err(|e|e.to_string())?;
+        let pending:PendingFile=self.with_client(|client|{let plain=Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e|e.to_string())?);serde_json::from_slice(&plain).map_err(|e|e.to_string())})?;
+        match &pending {
+            PendingFile::Unresolved{account,record,name,bytes,time}=>{if *account!=self.account_key()?{return Err("queued file belongs to another account".into());}let namespace=self.shared_file_namespace(record,name)?;let header=commonty_accounts_keys::content::FileEdit::new(namespace,name,&[],*time)?;self.queue_shared_reader(record,name,&mut std::io::Cursor::new(bytes),Some(header))?;},
+            PendingFile::Ready{account,edit}=>{
+                if *account!=self.account_key()?{return Err("queued file belongs to another account".into());}
+                let filename=format!("{}.stream",hex::encode(edit.id));
+                let migrated=self.dir.join("shared/outbox").join(&filename);
+                if migrated.exists(){
+                    // A pathname is not evidence that the replacement is safe.
+                    // Verify the complete bounded legacy source before retiring it.
+                    let sealed=read_limited(&migrated,16*1024*1024+4096).map_err(|e|e.to_string())?;
+                    self.with_client(|client|{
+                        let device=client.device_key();let plain=Zeroizing::new(device.unseal(&sealed).map_err(|e|e.to_string())?);
+                        let target:StreamIntent=serde_json::from_slice(&plain).map_err(|e|e.to_string())?;
+                        if target.account!=*account || target.id!=edit.id || target.source.id!=edit.id || target.source.bytes!=edit.bytes.len() as u64
+                            || target.edit.as_ref().is_none_or(|old|old.namespace!=edit.namespace || old.name!=edit.name || old.base!=edit.base || old.time!=edit.time){return Err("legacy queued replacement differs from its intent".into());}
+                        let expected=edit.bytes.chunks(commonty_storage::outbox::CHUNK).fold([0;32],|chain,plain|commonty_storage::outbox::extend_chain(&chain,plain));
+                        let mut actual=[0;32];
+                        for index in 0..target.source.chunks {let plain=commonty_storage::outbox::read_chunk(&self.dir.join("shared/outbox-data"),&target.source,index,device.as_ref()).map_err(|e|e.to_string())?;actual=commonty_storage::outbox::extend_chain(&actual,&plain);}
+                        if expected!=target.source.chain || actual!=expected{return Err("legacy queued replacement is incomplete or corrupt".into());}Ok(())
+                    })?;
+                }else{
+                    let header=commonty_accounts_keys::content::FileEdit{namespace:edit.namespace.clone(),id:edit.id,name:edit.name.clone(),base:edit.base,time:edit.time,bytes:vec![]};
+                    self.queue_shared_reader(&edit.namespace.record,&edit.name,&mut std::io::Cursor::new(&edit.bytes),Some(header))?;
+                }
+            },
+        }
+        std::fs::remove_file(path).map_err(|e|e.to_string())?;Ok(())
     }
     fn shared_outbox(&self) -> Result<(), String> {
+        self.with_client(|client|{
+            let device=client.device_key();
+            commonty_storage::outbox::reclaim(&self.dir.join("shared/outbox-data"),&self.dir.join("shared/outbox"),&mut |path,id|{
+                let sealed=read_limited(path,16*1024*1024+4096)?;
+                let plain=Zeroizing::new(device.unseal(&sealed)?);
+                let intent:StreamIntent=serde_json::from_slice(&plain).map_err(|_|commonty_storage::Error::Corrupt("queued source intent"))?;
+                if intent.source.id!=id || intent.id!=id{return Err(commonty_storage::Error::Corrupt("queued source intent binding"));}Ok(())
+            }).map(|_|()).map_err(|e|e.to_string())
+        })?;
         let dir = self.dir.join("shared/outbox");
-        let mut files = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-        };
-        files.sort();
+        static DISCOVERED:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<std::path::PathBuf>>>=std::sync::OnceLock::new();
+        {let mut discovered=DISCOVERED.get_or_init(Default::default).lock().map_err(|e|e.to_string())?;
+            if !discovered.contains(&self.dir){
+                if discovered.len()>=64{return Err("too many shared outbox roots in one process".into());}
+                if !commonty_storage::outbox::discover_legacy(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())?{return Ok(());}discovered.insert(self.dir.clone());
+            }
+        }
+        let files=commonty_storage::outbox::next_intent(&self.dir.join("shared/outbox-data"),&dir).map_err(|e|e.to_string())?;
         let mut failures = Vec::new();
-        for path in files {
-            let attempt = (|| -> Result<(), String> {
-                let sealed = std::fs::read(&path).map_err(|e| e.to_string())?;
-                let mut pending: PendingFile = self.with_client(|client| {
-                    let plain = Zeroizing::new(client.device_key().unseal(&sealed).map_err(|e| e.to_string())?);
-                    serde_json::from_slice(&plain).map_err(|e| e.to_string())
-                })?;
-                if let PendingFile::Unresolved { account, record, name, bytes, time } = &pending {
-                    if *account != self.account_key()? { return Err("queued shared file belongs to another account".into()); }
-                    let namespace = self.shared_file_namespace(record, name)?;
-                    // With no prior file fingerprint, an existing remote file
-                    // is always preserved under its name. The local intent is
-                    // replayed as a conflict, never an assumed latest edit.
-                    let edit = commonty_accounts_keys::content::FileEdit::new(namespace, name, bytes, *time)?;
-                    let ready = PendingFile::Ready { account: *account, edit };
-                    self.keep_shared_file(path.file_name().and_then(|n| n.to_str()).ok_or("invalid shared outbox name")?, &ready)?;
-                    pending = ready;
-                }
-                let PendingFile::Ready { account, edit } = &pending else { return Err("unresolved shared file".into()); };
-                if *account != self.account_key()? { return Err("queued shared file belongs to another account".into()); }
-                self.with_shared(edit.namespace.clone(), true, |content| {
-                    content.apply_file_edit(edit)?;
-                    content.commit()?;
-                    Ok(())
-                })?;
-                std::fs::remove_file(&path).map_err(|e| e.to_string())
-            })();
+        if let Some(path) = files {
+            let attempt=if path.extension().and_then(|extension|extension.to_str())==Some("stream"){self.stream_outbox_item(&path)}else{self.migrate_legacy_outbox(&path)};
             if let Err(error) = attempt { failures.push(error); }
         }
         if failures.is_empty() { Ok(()) } else { Err(format!("{} shared files remain safely queued: {}", failures.len(), failures.join("; "))) }

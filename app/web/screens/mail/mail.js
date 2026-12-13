@@ -79,11 +79,12 @@ export const mail = {
     show.value = view.show;
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
+    screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
       el("div", { className: "list-head" }, screen.title, el("label", { className: "show" }, icon("filter", 16), show, icon("down", 14))),
       el("div", { className: "phone-tabs" }, screen.tabs),
-      screen.items);
+      screen.protection, screen.items);
     screen.reader = el("article", { className: "reader" });
     const fab = el("button", { type: "button", className: "fab", ariaLabel: "New email", onclick: () => go("compose") }, icon("plus"));
     root.append(bar, el("div", { className: "mail-body" }, screen.folders, list, screen.reader), fab);
@@ -139,6 +140,8 @@ async function load() {
   catch (e) { fail(e); return; }
   if (!screen) return;
   screen.entries = l.entries;
+  screen.protection.hidden = !l.protectionWarning;
+  screen.protection.textContent = l.protectionWarning || "";
   screen.unread = l.unread;
   screen.addresses = l.addresses;
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);

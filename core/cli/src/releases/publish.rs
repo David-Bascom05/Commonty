@@ -21,6 +21,12 @@ const MOST_FILES: usize = 1000;
 
 #[derive(clap::Args)]
 pub struct Publish {
+    /// Signed validation bundle for these exact artifacts (including rollbacks)
+    #[arg(long)]
+    validation: PathBuf,
+    #[arg(long, default_value = "/etc/commonty-ci/release-policy.json")]
+    validation_policy: PathBuf,
+
     /// The checkout of the fleet's repository
     #[arg(long, default_value = ".")]
     repo: PathBuf,
@@ -50,6 +56,12 @@ pub struct Publish {
 
 #[derive(clap::Args)]
 pub struct Rollback {
+    /// Signed validation bundle for these exact artifacts (including rollbacks)
+    #[arg(long)]
+    validation: PathBuf,
+    #[arg(long, default_value = "/etc/commonty-ci/release-policy.json")]
+    validation_policy: PathBuf,
+
     /// Directory holding the target's release.json and release.json.sig
     #[arg(long)]
     target: PathBuf,
@@ -74,6 +86,8 @@ pub fn rollback(args: &Rollback) -> Result<()> {
         bail!("verify persistent-data and unlock compatibility before rolling back");
     }
     run(&Publish {
+        validation: args.validation.clone(),
+        validation_policy: args.validation_policy.clone(),
         repo: args.repo.clone(),
         key: args.key.clone(),
         out: args.out.clone(),
@@ -454,7 +468,8 @@ pub fn run(args: &Publish) -> Result<()> {
             &signers,
         )
         .context("the rollback target is not a previously signed release")?;
-        let order = Release::rollback_to(&current, &target, at)?;
+        let mut order = Release::rollback_to(&current, &target, at)?;
+        order.validation = Some(serde_json::from_slice(&fs::read(&args.validation)?)?);
         // A signature is not proof that the original artifacts are still
         // available. Require the exact closure, not a rebuild of old source.
         for (name, system) in &order.boxes {
@@ -484,7 +499,7 @@ pub fn run(args: &Publish) -> Result<()> {
                 bail!("nothing is signed");
             }
         }
-        approve::sign(&out, &args.key, &order)?;
+        approve::sign(&out, &args.key, &order, &args.validation_policy)?;
     } else {
         let rev = commit(&args.repo)?;
         let systems = if args.store_paths.is_empty() {
@@ -506,6 +521,8 @@ pub fn run(args: &Publish) -> Result<()> {
         fs::write(&built, serde_json::to_vec(&Build { rev, boxes })?)?;
 
         approve::approve(&Approve {
+            validation: args.validation.clone(),
+            validation_policy: args.validation_policy.clone(),
             previous,
             builds: vec![built],
             // until two admin boxes build, this machine's word is all there is
