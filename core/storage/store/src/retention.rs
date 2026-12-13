@@ -376,13 +376,13 @@ impl PinEvidence {
 struct PinCursor {directory:PathBuf,reader:rustix::fs::Dir,cookie:i64,device:u64,inode:u64}
 #[cfg(all(target_os="linux",target_pointer_width="64"))]
 impl PinCursor {
-    fn open(directory:&Path)->io::Result<Self>{use std::os::unix::fs::MetadataExt;let file=File::open(directory)?;let metadata=file.metadata()?;Ok(Self{directory:directory.into(),reader:rustix::fs::Dir::read_from(&file).map_err(io::Error::from)?,cookie:0,device:metadata.dev(),inode:metadata.ino()})}
+    fn open(directory:&Path)->io::Result<Self>{use std::os::unix::fs::MetadataExt;let file=crate::nofollow::open_dir(directory)?;let metadata=file.metadata()?;Ok(Self{directory:directory.into(),reader:rustix::fs::Dir::read_from(&file).map_err(io::Error::from)?,cookie:0,device:metadata.dev(),inode:metadata.ino()})}
     fn next(&mut self)->Option<io::Result<PathBuf>>{use std::os::unix::ffi::OsStrExt;loop{let entry=match self.reader.read()?{Ok(entry)=>entry,Err(error)=>return Some(Err(error.into()))};self.cookie=entry.offset();let name=entry.file_name().to_bytes();if name==b"."||name==b".."{continue;}return Some(Ok(self.directory.join(std::ffi::OsStr::from_bytes(name))));}}
 }
 #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
 struct PinCursor(fs::ReadDir);
 #[cfg(not(all(target_os="linux",target_pointer_width="64")))]
-impl PinCursor{fn open(directory:&Path)->io::Result<Self>{fs::read_dir(directory).map(Self)}fn next(&mut self)->Option<io::Result<PathBuf>>{self.0.next().map(|entry|entry.map(|entry|entry.path()))}}
+impl PinCursor{fn open(directory:&Path)->io::Result<Self>{crate::nofollow::read_dir(directory).map(Self)}fn next(&mut self)->Option<io::Result<PathBuf>>{self.0.next().map(|entry|entry.map(|entry|entry.path()))}}
 /// Caller must authenticate this checkpoint before resuming a destructive audit.
 /// Opaque directory cookies are usable only with the same source inode/epoch.
 #[derive(serde::Serialize,serde::Deserialize)]
@@ -446,7 +446,7 @@ pub fn audit_pins(root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut
 }
 
 pub fn read_metadata_paced(path:&Path,pace:&mut dyn FnMut(usize))->io::Result<Vec<u8>>{
-    let mut file=File::open(path)?;if file.metadata()?.len()>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata exceeds 64 MiB recovery budget"));}
+    let mut file=crate::nofollow::open(path)?;if file.metadata()?.len()>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata exceeds 64 MiB recovery budget"));}
     let mut out=Vec::new();let mut chunk=[0u8;64*1024];loop{let n=file.read(&mut chunk)?;if n==0{break;}
     if out.len()+n>64*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidData,"metadata grew past recovery budget"));}out.extend_from_slice(&chunk[..n]);pace(n);}Ok(out)
 }
@@ -472,7 +472,7 @@ pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
     if !index.is_compactable()?{drop(index);fs::remove_file(&file)?;match fs::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
     let directory=root.join(".retained-v1/pins");if index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
     index.begin_rebuild()?;
-    let entries=match fs::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    let entries=match crate::nofollow::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
     if let Some(entries)=entries {for entry in entries {let entry=entry?;let pins:Pins=serde_json::from_slice(&read_bounded(entry.path())?).map_err(io::Error::other)?;let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();index.replace(&entry.file_name().to_string_lossy(),&crate::retention_rpc::namespace(&pins.name),&names)?;}}
     index.finish_rebuild(&directory)?;pin_generation(root,true)
 }
@@ -493,7 +493,7 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     let mut job=match job{Some(job)=>job,None=>{
         if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index rebuild queue full"));}
         let scratch=root.join(".retained-v1/reference-index.next.sqlite");for file in [scratch.clone(),scratch.with_file_name("reference-index.next.sqlite-journal")]{match fs::remove_file(file){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
-        let entries=match fs::read_dir(&directory){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+        let entries=match crate::nofollow::read_dir(&directory){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
         Rebuild{source,entries,scratch}
     }};
     let mut index=ReferenceIndex::open(&job.scratch,true)?;index.begin_batch()?;let mut bytes=0usize;
@@ -589,7 +589,7 @@ pub(crate) fn paced_capture<T>(operation:impl FnOnce()->io::Result<T>)->io::Resu
 }
 pub(crate) fn digest_file(path: &Path) -> io::Result<String> {digest_file_paced(path,&mut |n|CAPTURE_PACER.with(|p|if let Some(pacer)=p.borrow_mut().as_mut(){pacer.charge(n)}))}
 pub(crate) fn digest_file_paced(path:&Path,pace:&mut dyn FnMut(usize))->io::Result<String> {
-    let mut f = File::open(path)?;
+    let mut f = crate::nofollow::open(path)?;
     let mut hash = blake3::Hasher::new();
     let mut buf = [0; 64 * 1024];
     loop {
@@ -719,7 +719,7 @@ pub(crate) fn versions_for_name(root: &Path, name: &str) -> io::Result<Vec<Versi
     let mapped = match read_bounded(dir.join("name")) { Ok(v) => v, Err(e) if e.kind()==io::ErrorKind::NotFound => return Ok(vec![]), Err(e)=>return Err(e) };
     if mapped != name.as_bytes() { return Err(io::Error::new(io::ErrorKind::InvalidData,"retained name mismatch")); }
     let mut out=Vec::new();
-    for entry in fs::read_dir(dir)? {
+    for entry in crate::nofollow::read_dir(dir)? {
         let entry=entry?;let digest=entry.file_name().to_string_lossy().into_owned();
         if digest=="name" {continue;}
         if !entry.file_type()?.is_file() || digest.len()!=64 || !digest.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid retained version"));}
@@ -746,7 +746,7 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
         let done=SWEEPS.with(|sweeps|->io::Result<bool>{let mut sweeps=sweeps.borrow_mut();
             if sweeps.get(&key).is_some_and(|s|s.epoch!=epoch){sweeps.remove(&key);return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed during canonical reference audit"));}
             if !sweeps.contains_key(&key){if sweeps.len()>=32{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"canonical audit job limit reached"));}
-                match fs::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,entries});},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)}
+                match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,entries});},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)}
             }
             for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if entry?.path().join(digest).try_exists()?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
             Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"))
@@ -762,7 +762,7 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
 // Read-only recovery operations, usable with DirStore::reading on a disk
 // copy. These return encrypted storage blobs, not a complete file restore.
 pub(crate) fn visit_versions(root:&Path,visitor:&mut dyn FnMut(Version)->io::Result<()>)->io::Result<()> {
-    let dirs = match fs::read_dir(checked(root, &format!("{DIRECTORY}/names"))?) {
+    let dirs = match crate::nofollow::read_dir(checked(root, &format!("{DIRECTORY}/names"))?) {
         Ok(v) => v,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -774,13 +774,13 @@ pub(crate) fn visit_versions(root:&Path,visitor:&mut dyn FnMut(Version)->io::Res
             Ok(name) => name,
             // A crash can create the directory before committing its name.
             // No version link can have been committed before that name.
-            Err(e) if e.kind() == io::ErrorKind::NotFound && fs::read_dir(dir.path())?.next().is_none() => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && crate::nofollow::read_dir(dir.path())?.next().is_none() => continue,
             Err(e) => return Err(e),
         };
         if dir.file_name() != blake3::hash(name.as_bytes()).to_hex().as_str() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "retained name is corrupt"));
         }
-        for entry in fs::read_dir(dir.path())? {
+        for entry in crate::nofollow::read_dir(dir.path())? {
             let entry = entry?;
             if !entry.file_type()?.is_file() { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid retained value")); }
             let digest = entry.file_name().to_string_lossy().into_owned();
@@ -869,7 +869,7 @@ fn admit_shared_certificate(store:&DirStore,name:&str,bytes:&[u8])->io::Result<(
 pub(crate) fn protection_namespace(root:&Path,namespace:&str)->io::Result<String> {
     if !namespace.trim_end_matches('/').is_empty(){return Ok(namespace.trim_end_matches('/').into());}
     let mut owners=std::collections::BTreeSet::new();
-    for entry in fs::read_dir(checked(root,&format!("{DIRECTORY}/accounts"))?)? {
+    for entry in crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/accounts"))?)? {
         let account=crate::account::Account::decode(&read_bounded(entry?.path())?).map_err(io::Error::other)?;
         if !account.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid protection owner"));}
         owners.insert(account.owner);
@@ -897,7 +897,7 @@ pub struct ProtectionCoverage {digests:std::collections::BTreeSet<[u8;32]>}
 impl ProtectionCoverage {pub fn covers(&self,bytes:&[u8])->bool{self.digests.contains(blake3::hash(bytes).as_bytes())}}
 pub fn protection_coverage(root:&Path,namespace:&str)->io::Result<ProtectionCoverage>{
     let canonical=protection_namespace(root,namespace)?;let mut coverage=ProtectionCoverage{digests:Default::default()};
-    let entries=match fs::read_dir(checked(root,&format!("{DIRECTORY}/certificates"))?){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(coverage),Err(e)=>return Err(e)};
+    let entries=match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/certificates"))?){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(coverage),Err(e)=>return Err(e)};
     for entry in entries{let entry=entry?;if !entry.file_type()?.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid certificate inventory"));}let bytes=read_bounded(entry.path())?;
         let digests=if let Ok(cert)=serde_json::from_slice::<crate::shared_recovery::Certificate>(&bytes){
             if !cert.protected || cert.namespace.trim_end_matches('/')!=canonical{continue;}
@@ -917,7 +917,7 @@ pub fn protected_inventory(root:&Path,namespace:&str,commits:&[(String,Vec<u8>)]
 
 pub(crate) fn local_protected_inventory(root:&Path,namespace:&str)->io::Result<bool> {
     let prefix=if namespace.trim_end_matches('/').is_empty(){"recovery/commits/".into()}else{format!("{}/recovery/commits/",namespace.trim_end_matches('/'))};
-    let entries=match fs::read_dir(checked(root,&format!("{DIRECTORY}/pins"))?) {
+    let entries=match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/pins"))?) {
         Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e),
     };
     let mut coverage=None;

@@ -224,7 +224,7 @@ mod tests {
     use super::*;
     use crate::boxes::PieceStore;
     fn actual_bytes(root:&Path)->u64 {
-        fn walk(path:&Path,seen:&mut BTreeSet<Inode>)->u64{let m=fs::symlink_metadata(path).unwrap();if !seen.insert((m.dev(),m.ino())){return 0;}let mut n=m.len();if m.is_dir(){for e in fs::read_dir(path).unwrap(){n+=walk(&e.unwrap().path(),seen);}}n}
+        fn walk(path:&Path,seen:&mut BTreeSet<Inode>)->u64{let m=fs::symlink_metadata(path).unwrap();if !seen.insert((m.dev(),m.ino())){return 0;}let mut n=m.len();if m.is_dir(){for e in crate::nofollow::read_dir(path).unwrap(){n+=walk(&e.unwrap().path(),seen);}}n}
         walk(root,&mut BTreeSet::new())
     }
     fn accounted(rows:&BTreeMap<String,Usage>)->u64{rows.values().map(|u|u.payload_bytes+u.metadata_bytes).sum()}
