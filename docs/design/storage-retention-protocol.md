@@ -293,3 +293,24 @@ size, ciphertext digest and AEAD before decoding; missing chunks fail recovery.
 The current compatibility Snapshot materializer has a 32 MiB decoded budget.
 A future streaming catalog representation is required above that supported
 operation size; this implementation does not claim arbitrary-size catalogs.
+
+### Chunked requirement, placement and pin lists
+
+The same mechanism carries the lists that grow with the number of bundles.
+When an envelope's encoded-piece requirements, a certificate's placement
+groups or a receipt's pin list exceed 1 MiB, the signed object holds an
+ordered index of content-addressed plaintext chunks (at most 256 KiB each,
+stored under `recovery/metadata/`) and the item count instead of the list.
+Requirements and groups are in strictly increasing bundle order; pins in name
+order. A receipt still signs the manifest hash of its complete sorted pin
+list. Its chunks are a deterministic packing, so the committing client
+recreates them from the pins it sent, checks the authority's index and stores
+them beside the certificate on every metadata home. Requirement chunks are
+pinned with the envelope; certificates name the envelope's own list.
+
+Verifiers stream groups and requirements in lockstep and merge each receipt's
+pins alongside, checking every chunk's length and digest, the count, the order
+and the pin manifest. Memory is one chunk per list. A missing, altered or
+reordered chunk fails verification; it never shortens a list. Inline lists
+remain valid, and envelopes and certificates without these fields read as
+before.

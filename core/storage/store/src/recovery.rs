@@ -78,6 +78,9 @@ pub struct Envelope {
     pub retained_envelopes:Vec<Vec<u8>>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub metadata_chunks:Vec<MetadataChunk>,
+    /// Requirements too long to stay inline: plaintext chunks pinned like metadata.
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub requirement_list:Option<crate::recovery_list::ListRef>,
     pub signature: String,
 }
 
@@ -160,8 +163,9 @@ impl Envelope {
         plain.bytes(&bounded_json(auxiliary,limit)?);
         let mut plain=plain.finish()?;
         let mut metadata_chunks=Vec::new();
+        let mut sink=sink;
         if plain.len()>MAX_ENVELOPE/8 {
-            let sink=sink.ok_or(Error::Refused("large metadata needs chunk storage".into()))?;
+            let sink=sink.as_mut().ok_or(Error::Refused("large metadata needs chunk storage".into()))?;
             let key=crypto::random_bytes::<32>()?;
             for (ordinal,chunk) in plain.chunks(METADATA_CHUNK).enumerate() {
                 let mut aad=METADATA_DOMAIN.to_vec();aad.extend((ordinal as u64).to_le_bytes());
@@ -171,6 +175,11 @@ impl Envelope {
             }
             let mut reference=b"CTYREF01".to_vec();reference.extend_from_slice(&key);plain=reference;
         }
+        let mut requirements=requirements;let mut requirement_list=None;
+        if !crate::recovery_list::fits_inline(&requirements) {
+            let sink=sink.as_mut().ok_or(Error::Refused("large requirements need chunk storage".into()))?;
+            requirement_list=Some(crate::recovery_list::split(&requirements,sink)?);requirements=Vec::new();
+        }
         let embedded_bytes=retained_envelopes.iter().try_fold(0usize,|n,b|n.checked_add(b.len().saturating_mul(4))).unwrap_or(usize::MAX);
         if embedded_bytes>MAX_ENVELOPE.saturating_sub(plain.len().saturating_mul(6)).saturating_sub(4096) {
             return Err(Error::Refused("embedded recovery metadata exceeds envelope budget".into()));
@@ -179,7 +188,7 @@ impl Envelope {
             signer: hex::encode(device.public()), recovery: hex::encode(keys::seal_to(&last.recovery, &plain)?),
             device: hex::encode(keys::seal_to(&device.seal_public(), &plain)?),
             generation: ring.current().0,
-            shared: hex::encode(crypto::seal(&ring.current().1.index, DOMAIN, &plain)?), covers,predecessors,sequence,requirements,bootstrap_anchors:bootstrap_anchors.to_vec(),protection_witnesses:protection_witnesses.to_vec(),retained_envelopes,metadata_chunks,signature: String::new() };
+            shared: hex::encode(crypto::seal(&ring.current().1.index, DOMAIN, &plain)?), covers,predecessors,sequence,requirements,bootstrap_anchors:bootstrap_anchors.to_vec(),protection_witnesses:protection_witnesses.to_vec(),retained_envelopes,metadata_chunks,requirement_list,signature: String::new() };
         envelope.signature = hex::encode(device.sign(&envelope.signed()?));
         let bytes = bounded_json(&envelope,MAX_ENVELOPE)?;
         if bytes.len() > MAX_ENVELOPE { return Err(Error::Refused("recovery metadata too large".into())); }
@@ -196,6 +205,10 @@ impl Envelope {
             || e.metadata_chunks.iter().enumerate().any(|(i,c)|c.len as usize>METADATA_CHUNK+crypto::OVERHEAD || c.len as usize<=crypto::OVERHEAD || (i+1<e.metadata_chunks.len() && c.len as usize!=METADATA_CHUNK+crypto::OVERHEAD)) || e.sequence==0 || !account.valid() || !account.signers().accepts(&signer)
             || !keys::verify(&signer, &e.signed()?, &sig) {
             return Err(Error::Tampered("recovery commit signature"));
+        }
+        if e.requirement_list.as_ref().is_some_and(|list|!e.requirements.is_empty() || list.chunks.is_empty() || list.chunks.len()>crate::recovery_list::MOST_CHUNKS
+            || list.chunks.iter().any(|c|c.len as usize>METADATA_CHUNK || c.len<2)) {
+            return Err(Error::Tampered("recovery requirement list"));
         }
         if e.bootstrap_anchors.iter().any(|a|a.home==0)
             || e.bootstrap_anchors.iter().map(|a|a.authority).collect::<BTreeSet<_>>().len()!=e.bootstrap_anchors.len()
@@ -218,8 +231,12 @@ impl Envelope {
         Ok(Snapshot { catalog, ring, account,auxiliary })
     }
 
+    /// This envelope's requirements, inline or read chunk by chunk.
+    pub fn requirement_items<'a>(&'a self,fetch:crate::recovery_list::Fetch<'a>)->Result<crate::recovery_list::Items<'a,crate::recovery_certificate::RequiredGroup>,Error> {
+        crate::recovery_list::Items::of(&self.requirements,self.requirement_list.as_ref(),fetch)
+    }
     pub fn all_metadata_chunks(&self)->Vec<MetadataChunk> {
-        let mut chunks:BTreeMap<_,_>=self.metadata_chunks.iter().map(|c|(c.digest,c.clone())).collect();
+        let mut chunks:BTreeMap<_,_>=self.metadata_chunks.iter().chain(self.requirement_list.iter().flat_map(|l|&l.chunks)).map(|c|(c.digest,c.clone())).collect();
         let mut pending:Vec<_>=self.retained_envelopes.iter().map(Vec::as_slice).collect();
         // Each nested envelope is contained in the bounded signed root body.
         while let Some(bytes)=pending.pop() {

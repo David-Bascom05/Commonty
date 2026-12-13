@@ -191,3 +191,35 @@ archives. It follows original signed catalogs embedded inside successor
 commitments, even when the successor's own catalog omits those versions.
 The destination must be new and outside all source stores. Neither inspection
 nor plaintext recovery opens the surviving sources for mutation.
+
+## Retention-b changes (2026-12-13)
+
+- Shared root checkpoints count only when an account device signed them.
+  Personal auxiliary archives from holders enter a snapshot only when a manifest
+  signed by an account device names their exact digest. Entry names are flat.
+- Shared authority challenges are writes, one random slot per caller (64 per
+  namespace). Authorization consumes only the challenge its own gate names.
+- Shared coverage uses a one-pass successor index instead of a scan per entry.
+- Requirements, placement groups and receipt pins past 1 MiB travel as chunk
+  lists (protocol: Chunked requirement, placement and pin lists). Verifying
+  50,000 bundles holds about 1.3 MiB (`tests/large_requirements.rs`). The 50,000-photo
+  catalog test (`tests/large_catalog.rs`) commits 5 MiB of chunked metadata.
+- Fleet polling from several disks shares one request per peer.
+- `tests/recovery_memory.rs` bounds the heap of commit, offline recovery,
+  ciphertext and plaintext verification.
+
+Open items:
+
+- Commit admission holds about 50 KB more per retained record (with its bundle)
+  and offline recovery about 35 KB more; the cause is not yet found. The memory
+  test allows 4 MiB and 1 MiB of growth over 22 records.
+- The ciphertext verification plan still refuses past 65,536 objects (about
+  21,000 bundles): a large library reports pending verification, not success.
+  It needs a streamed plan.
+- A commit request still carries its full pin list: about 10 MB of JSON at
+  50,000 bundles, over the 30 MiB frame at roughly 150,000.
+- Index insertion copies the version list per save (`index::insert`), so
+  importing N files is quadratic; 50,000 puts took minutes.
+- Shared envelopes and certificates are not chunked (8 MiB each).
+- Client list chunks for certificates sit outside the record metadata set,
+  so the local cache collector drops them; they are refetched from holders.

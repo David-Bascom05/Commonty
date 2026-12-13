@@ -635,11 +635,11 @@ impl PieceServer {
             } else {
                 match req.op {
                     Op::Get | Op::Range | Op::Exists | Op::List | Op::ListPage | Op::Spot
-                        | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::SharedChallenge | Op::ProtectionReceipt => Purpose::ReadExisting,
+                        | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks => Purpose::CredentialMaintenance,
-                    Op::Put | Op::RecoveryCommit | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedAuthorization => Purpose::ContentWrite,
+                    Op::Put | Op::RecoveryCommit | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
