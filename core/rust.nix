@@ -59,6 +59,8 @@ in
         [
           ../Cargo.toml
           ../Cargo.lock
+          # the [patch] iroh (vendor/iroh/COMMONTY-PATCH.md) is part of every Cargo build
+          (lib.fileset.maybeMissing ../vendor/iroh)
         ]
         ++ lib.concatMap (m: [
           (../. + "/${m}/Cargo.toml")
