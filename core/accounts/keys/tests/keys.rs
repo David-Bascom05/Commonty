@@ -1448,6 +1448,15 @@ fn an_album_shows_each_adders_copy_and_nothing_else() {
 
 // a reader key as a device holds it, to sign its proof
 struct Reader(commonty_storage::keys::FileDeviceKey);
+struct WayDevice(SigningKey,commonty_storage::keys::FileDeviceKey);
+impl commonty_storage::keys::KeySigner for WayDevice {
+    fn public(&self)->Key{Speaker::public(&self.0)}
+    fn sign(&self,message:&[u8])->[u8;64]{Speaker::sign(&self.0,message)}
+}
+impl commonty_storage::keys::DeviceKey for WayDevice {
+    fn seal_public(&self)->Key{commonty_storage::keys::DeviceKey::seal_public(&self.1)}
+    fn unseal(&self,sealed:&[u8])->Result<Vec<u8>,commonty_storage::Error>{commonty_storage::keys::DeviceKey::unseal(&self.1,sealed)}
+}
 impl Speaker for Reader {
     fn public(&self) -> Key { commonty_storage::keys::KeySigner::public(&self.0) }
     fn sign(&self, bytes: &[u8]) -> [u8; 64] { commonty_storage::keys::KeySigner::sign(&self.0, bytes) }
@@ -2095,7 +2104,9 @@ fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_ser
     }
     // Back up only the recoverable exporter keys inside the personal immutable
     // envelope, matching the app's account-bound encrypted auxiliary archive.
-    let state=tempfile::tempdir().unwrap();let (mut personal,recovery)=Client::init(state.path(),"owner").unwrap();
+    // As in the app, the shared way and the personal storage device are one key.
+    let state=tempfile::tempdir().unwrap();
+    let (mut personal,recovery)=Client::init_with(state.path(),"owner",Arc::new(WayDevice(key(2),commonty_storage::keys::FileDeviceKey::from_secret([2;32])))).unwrap();
     for (i,store) in stores.iter().enumerate(){personal.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());}
     let path="shared-keys/test.sealed";let generation=personal.account().gen();
     let key=blake3::derive_key("commonty shared recovery archive v1",&personal.ring().gen(generation).unwrap().data);
@@ -2103,6 +2114,14 @@ fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_ser
     let mut archive=b"CTYKEYS1".to_vec();archive.extend(generation.to_be_bytes());archive.extend(commonty_storage::crypto::seal(&key,&aad,&device.ring.export_keys()).unwrap());
     personal.retain_recovery_auxiliary(path,&archive).unwrap();personal.retain_recovery_auxiliary(&format!("{path}.account"),&w.david).unwrap();
     personal.retain_recovery_auxiliary("shared-keys/test.roots",&roots).unwrap();
+    // A well-signed checkpoint from a key outside the account names a root that
+    // does not exist; trusting it would make export fail on "missing" history.
+    let original:serde_json::Value=serde_json::from_slice(&roots).unwrap();
+    let checkpoint=|signature:&[u8]|format!(r#"{{"namespace":{},"signer":{},"roots":{},"signature":{}}}"#,original["namespace"],
+        serde_json::to_string(&Speaker::public(&SigningKey::from_bytes(&[9;32]))).unwrap(),serde_json::to_string(&[format!("{prefix}recovery/commits/{}","ff".repeat(32))]).unwrap(),
+        serde_json::to_string(signature).unwrap());
+    let mut message=b"commonty shared remembered roots v1\0".to_vec();message.extend(checkpoint(&[]).into_bytes());
+    personal.retain_recovery_auxiliary("shared-keys/foreign.roots",checkpoint(&Speaker::sign(&SigningKey::from_bytes(&[9;32]),&message)).as_bytes()).unwrap();
     assert!(personal.commit_recovery().unwrap().current_protected);
     let copies=tempfile::tempdir().unwrap();let mut paths=Vec::new();
     for (i,store) in stores.iter().enumerate().skip(1){

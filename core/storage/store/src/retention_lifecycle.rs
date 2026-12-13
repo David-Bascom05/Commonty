@@ -117,7 +117,8 @@ fn admitted_certificate(root:&Path,name:&str)->io::Result<Transition> {
         if !namespace.is_empty() && namespace!=format!("o/{}/",hex::encode(cert.owner)){return Err(bad("certificate owner namespace mismatch"));}
         let successor=format!("{namespace}recovery/commits/{}",hex::encode(cert.commit));
         let bytes=read_optional(root,&successor)?.ok_or_else(||bad("successor commit absent"))?;
-        cert.verify_for_envelope(&bytes).map_err(bad)?;
+        let store=crate::boxes::DirStore::reading_local(root)?;
+        cert.verify_for_envelope_with(&bytes,&crate::retention::list_fetch(&store,namespace)).map_err(bad)?;
         let (envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(bad)?;
         (cert.owner,successor,envelope.sequence,format!("{namespace}recovery/commits/"),
             envelope.predecessors.iter().map(|p|format!("{namespace}{p}")).collect(),false)

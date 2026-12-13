@@ -180,6 +180,13 @@ pub struct Authorization {
 }
 impl Authorization {
     pub fn proof_message(commit:&[u8;32],challenge:&[u8;32])->Vec<u8>{let mut b=AUTHORIZE.to_vec();b.extend(commit);b.extend(challenge);b}
+    /// The authority challenge this authorization claims to answer. Unverified:
+    /// it only selects the outstanding challenge; `verify` checks the signature.
+    pub fn challenge(&self)->Option<[u8;32]>{
+        let body=self.gate_message.get(b"commonty shared content gate v1\0".len()+32..)?;
+        let gate:serde_json::Value=serde_json::from_slice(body).ok()?;
+        hex::decode(gate["nonce"].as_str()?).ok()?.try_into().ok()
+    }
     pub fn verify(&self,trust:&SharedTrust,challenge:&[u8;32],envelope:&Envelope)->Result<(),Error>{
         let parse=|domain:&[u8],bytes:&[u8],signature:&[u8]|->Result<serde_json::Value,Error>{
             let mut prefix=domain.to_vec();prefix.extend(trust.owner);
@@ -254,6 +261,53 @@ mod tests {
         forged.sign_continuity(&old).unwrap();let bytes=forged.sign(&next).unwrap();authorize(&store,&forged,&bytes,&names,owner);
         store.commit_recovery(&name(&bytes).unwrap(),&bytes,&[]).unwrap();
         assert!(store.get(&old_name).is_ok());assert!(forged.verify_successor(&e));
+    }
+    fn authorization(store:&dyn PieceStore,challenge:[u8;32],e:&Envelope,bytes:&[u8],names:&SigningKey,owner:[u8;32])->Vec<u8> {
+        let writer=FileDeviceKey::from_secret([44;32]);let parts:Vec<_>=e.namespace.split('/').collect();
+        let gate=serde_json::json!({"record":parts[1],"service":parts[2],"thing":parts[3],"reader":hex::encode(e.signer),"keyset":e.keyset,
+            "epoch":e.epoch,"generation":e.generation,"writers":"writers","deleted":false,"nonce":hex::encode(challenge),"at":1000});
+        let ticket=serde_json::json!({"record":parts[1],"service":parts[2],"thing":parts[3],"keyset":e.keyset,"epoch":e.epoch,
+            "writers":"writers","box":hex::encode(store.authority_key().unwrap()),"key":hex::encode(writer.public()),"until":1600});
+        let signed=|domain:&[u8],value:&serde_json::Value|{let mut b=domain.to_vec();b.extend(owner);b.extend(serde_json::to_vec(value).unwrap());let sig=names.sign(&b).to_vec();(b,sig)};
+        let (gate_message,gate_signature)=signed(b"commonty shared content gate v1\0",&gate);
+        let (ticket_message,ticket_signature)=signed(b"commonty shared content ticket v1\0",&ticket);
+        let proof=writer.sign(&Authorization::proof_message(blake3::hash(bytes).as_bytes(),&challenge)).to_vec();
+        serde_json::to_vec(&Authorization{gate_message,gate_signature,ticket_message,ticket_signature,proof}).unwrap()
+    }
+    // One caller's challenge request must not knock out another's admission.
+    fn concurrent_challenges_stay_independent(store:&dyn PieceStore,names:&SigningKey,owner:[u8;32]) {
+        let key=FileDeviceKey::from_secret([35;32]);
+        let make=|sequence|{let mut e=Envelope{schema:1,namespace:"s/record/git/thing/".into(),signer:key.public(),keyset:"00".into(),epoch:1,generation:0,sequence,assignment_epoch:1,
+            protected:false,payload:vec![sequence as u8],requirements:vec![],bindings:vec![],retained_envelopes:vec![],bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors:vec![],continuity:vec![],signature:vec![]};
+            let bytes=e.sign(&key).unwrap();(e,bytes)};
+        let (a,a_bytes)=make(1);let (b,b_bytes)=make(2);
+        let first=store.shared_challenge(&a.namespace).unwrap();
+        let second=store.shared_challenge(&b.namespace).unwrap();
+        assert_ne!(first,second);
+        let forged=authorization(store,[9;32],&a,&a_bytes,names,owner);
+        assert!(store.authorize_shared(&a.namespace,*blake3::hash(&a_bytes).as_bytes(),&forged).is_err(),"a challenge nobody received is refused");
+        let late=authorization(store,second,&b,&b_bytes,names,owner);
+        store.authorize_shared(&b.namespace,*blake3::hash(&b_bytes).as_bytes(),&late).unwrap();
+        assert!(store.authorize_shared(&b.namespace,*blake3::hash(&b_bytes).as_bytes(),&late).is_err(),"a challenge is single-use");
+        let early=authorization(store,first,&a,&a_bytes,names,owner);
+        store.authorize_shared(&a.namespace,*blake3::hash(&a_bytes).as_bytes(),&early).unwrap();
+        store.commit_recovery(&name(&a_bytes).unwrap(),&a_bytes,&[]).unwrap();
+    }
+    #[test]
+    fn shared_challenges_are_per_caller_in_memory(){
+        let store=MemStore::retaining(1<<20);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
+        store.trust_shared(owner,names.public()).unwrap();
+        concurrent_challenges_stay_independent(&store,&names,owner);
+    }
+    #[test]
+    fn shared_challenges_are_per_caller_on_disk(){
+        let dir=tempfile::tempdir().unwrap();let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
+        let plain=crate::boxes::DirStore::create(dir.path()).unwrap();let box_key=plain.authority_key().unwrap();
+        let store=crate::boxes::DirStore::create(dir.path()).unwrap().with_shared_trust(SharedTrust{owner,names_key:names.public(),box_key});
+        concurrent_challenges_stay_independent(&store,&names,owner);
+        for _ in 0..crate::shared_authority::MOST_CHALLENGES+8 {store.shared_challenge("s/record/git/thing/").unwrap();}
+        let base=dir.path().join(".retained-v1/shared-admissions").join(blake3::hash(b"s/record/git/thing").to_hex().as_str()).join("challenges");
+        assert_eq!(std::fs::read_dir(base).unwrap().count(),crate::shared_authority::MOST_CHALLENGES);
     }
     #[test]
     fn shared_encoding_refuses_oversized_frame_before_unbounded_serialization(){

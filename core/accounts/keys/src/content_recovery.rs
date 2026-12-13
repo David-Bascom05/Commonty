@@ -71,9 +71,11 @@ struct History {
     scratch:commonty_storage::recovery::Scratch,
     entries:BTreeMap<String,HistoryEntry>,
     index_bytes:usize,
+    // spooled envelopes read back, so passes can be checked to stay linear
+    reads:std::cell::Cell<usize>,
 }
 impl History {
-    fn new()->Result<Self,String>{Ok(Self{scratch:commonty_storage::recovery::Scratch::new().map_err(err)?,entries:BTreeMap::new(),index_bytes:0})}
+    fn new()->Result<Self,String>{Ok(Self{scratch:commonty_storage::recovery::Scratch::new().map_err(err)?,entries:BTreeMap::new(),index_bytes:0,reads:std::cell::Cell::new(0)})}
     fn insert(&mut self,name:String,bytes:&[u8],envelope:&Envelope)->Result<(),String>{
         if self.entries.contains_key(&name){return Ok(());}
         let cost=name.len()*2+256;
@@ -83,7 +85,7 @@ impl History {
     }
     fn contains_key(&self,name:&str)->bool{self.entries.contains_key(name)}
     fn keys(&self)->impl Iterator<Item=&String>{self.entries.keys()}
-    fn raw(&self,name:&str)->Result<Vec<u8>,String>{std::fs::read(&self.entries.get(name).ok_or("shared history item unavailable")?.path).map_err(err)}
+    fn raw(&self,name:&str)->Result<Vec<u8>,String>{self.reads.set(self.reads.get()+1);std::fs::read(&self.entries.get(name).ok_or("shared history item unavailable")?.path).map_err(err)}
     fn get(&self,name:&str)->Result<(Vec<u8>,Envelope),String>{let bytes=self.raw(name)?;let envelope=Envelope::parse(&bytes).map_err(err)?;Ok((bytes,envelope))}
     fn iter(&self)->impl Iterator<Item=Result<(String,Vec<u8>,Envelope),String>>+'_ {
         self.keys().map(|name|self.get(name).map(|(bytes,e)|(name.clone(),bytes,e)))
@@ -825,14 +827,14 @@ impl Content<'_> {
                 staged.push(self.admit_recovery_snapshot(&manifest,true,true,sequence,vec![],&known)?);
                 sequence=sequence.checked_add(1).ok_or("shared recovery sequence exhausted")?;
             }}
+            let successors=successor_index(&known)?;
             for item in known.iter() {
             let (name,bytes,envelope)=item?;
             if envelope.protected && self.has_placement_certificate(&bytes) && self.recovery_placement_current(&envelope) && !self.has_final_certificate(&bytes){staged.push(name.clone());continue;}
             if self.recovery_home_safe(&envelope){continue;}
             let mut covered=false;
-            for other in known.iter(){let (_,_,other)=other?;
-                if other.predecessors.contains(&name) && other.retained_envelopes.iter().any(|old|old==&bytes)
-                    && envelope.requirements.iter().all(|group|other.requirements.contains(group)) && self.recovery_home_safe(&other){covered=true;break;}
+            for parent in successors.get(&name).into_iter().flatten(){let (_,other)=known.get(parent)?;
+                if envelope.requirements.iter().all(|group|other.requirements.contains(group)) && self.recovery_home_safe(&other){covered=true;break;}
             }
             if covered{continue;}
             let id=KeyId{place:envelope.keyset.clone(),epoch:envelope.epoch,generation:envelope.generation};
@@ -883,6 +885,21 @@ impl Content<'_> {
     }
 }
 
+/// Successors that embed a predecessor's exact signed bytes, by predecessor,
+/// built in one pass over the spooled history rather than a scan per entry.
+fn successor_index(known:&History)->Result<BTreeMap<String,Vec<String>>,String> {
+    let mut successors:BTreeMap<String,Vec<String>>=BTreeMap::new();let mut size=0usize;
+    for item in known.iter(){let (parent,_,envelope)=item?;
+        let retained:BTreeSet<String>=envelope.retained_envelopes.iter().filter_map(|b|commonty_storage::shared_recovery::name(b).ok()).collect();
+        for predecessor in envelope.predecessors.iter().filter(|p|retained.contains(*p)) {
+            size=size.saturating_add(predecessor.len()+parent.len()+64);
+            if size>RECOVERY_METADATA_BUDGET{return Err("shared successor index exceeds bounded capacity; protection remains pending".into());}
+            successors.entry(predecessor.clone()).or_default().push(parent.clone());
+        }
+    }
+    Ok(successors)
+}
+
 fn expand_retained_envelopes(known:&mut History)->Result<(),String> {
     let mut pending:Vec<_>=known.keys().cloned().collect();
     while let Some(name)=pending.pop() {
@@ -913,10 +930,12 @@ fn collect_roots(roots:&mut BTreeSet<String>,snapshot:&commonty_storage::recover
     let mut total=roots.iter().map(|n|n.len()+128).sum::<usize>();
     for (_,bytes) in snapshot.auxiliary.iter().filter(|(path,_)|path.starts_with("shared-keys/") && path.ends_with(".roots")) {
         if bytes.len()>RECOVERY_METADATA_BUDGET{return Err("shared root checkpoint exceeds capacity".into());}
-        let mut checkpoint:RootCheckpoint=serde_json::from_slice(bytes).map_err(err)?;
-        let signature=std::mem::take(&mut checkpoint.signature);let signature=<[u8;64]>::try_from(signature.as_slice()).map_err(|_|"invalid shared roots signature")?;
+        // Older snapshots may carry entries a holder injected: skip anything an
+        // account device did not sign rather than let it block recovery.
+        let Ok(mut checkpoint)=serde_json::from_slice::<RootCheckpoint>(bytes)else{continue};
+        let signature=std::mem::take(&mut checkpoint.signature);let Ok(signature)=<[u8;64]>::try_from(signature.as_slice())else{continue};
         let mut message=b"commonty shared remembered roots v1\0".to_vec();message.extend(serde_json::to_vec(&checkpoint).map_err(err)?);
-        if !commonty_storage::keys::verify(&checkpoint.signer,&message,&signature){return Err("invalid shared roots signature".into());}
+        if !commonty_storage::keys::verify(&checkpoint.signer,&message,&signature) || !snapshot.account.signers().accepts(&checkpoint.signer){continue;}
         let expected=format!("{}recovery/commits/",checkpoint.namespace);
         for name in checkpoint.roots {
             if !name.starts_with(&expected) || name.len()!=expected.len()+64 || hex::decode(&name[expected.len()..]).is_err(){return Err("invalid shared recovery root name".into());}
@@ -1064,5 +1083,25 @@ mod resource_tests {
         let mut count=0;
         for row in history.iter(){let (_,_,e)=row.unwrap();assert_eq!(e.payload.len(),400*1024);count+=1;}
         assert_eq!(count,24,"all obligations survive the bounded-memory walk");
+    }
+    #[test]
+    fn successor_coverage_reads_each_spooled_envelope_once(){
+        let signer=FileDeviceKey::from_secret([92;32]);
+        let make=|sequence:u64,predecessors:Vec<String>,retained:Vec<Vec<u8>>|{let mut envelope=Envelope{schema:1,namespace:"s/record/files/thing/".into(),signer:signer.public(),keyset:"00".into(),epoch:1,generation:0,
+            sequence,assignment_epoch:1,protected:false,payload:vec![sequence as u8],requirements:vec![],bindings:vec![],
+            retained_envelopes:retained,bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors,continuity:vec![],signature:vec![]};
+            let bytes=envelope.sign(&signer).unwrap();(envelope,bytes)};
+        let mut history=History::new().unwrap();
+        const N:u64=40;
+        for sequence in 1..=N {
+            let (_,old)=make(sequence,vec![],vec![]);let old_name=commonty_storage::shared_recovery::name(&old).unwrap();
+            let (envelope,bytes)=make(N+sequence,vec![old_name],vec![old]);
+            history.insert(commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes,&envelope).unwrap();
+        }
+        history.reads.set(0);
+        let index=successor_index(&history).unwrap();
+        assert_eq!(history.reads.get(),N as usize,"one read per envelope, not one scan per entry");
+        assert_eq!(index.len(),N as usize);
+        assert!(index.values().all(|parents|parents.len()==1));
     }
 }

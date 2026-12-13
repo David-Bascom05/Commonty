@@ -141,6 +141,18 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &second));
     }
     #[test]
+    fn disks_polling_the_same_peer_share_one_request() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let fetched = AtomicUsize::new(0);
+        let key = ([77; 32], [78; 32]);
+        // Eight disk repairers of one daemon asking the same peer at once.
+        std::thread::scope(|s| for _ in 0..8 {
+            s.spawn(|| peer_observation(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
+        });
+        assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
+        assert_eq!(peer_observation(key, || unreachable!()).0, Some(5));
+    }
+    #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let active = AtomicUsize::new(0);

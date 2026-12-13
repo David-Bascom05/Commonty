@@ -54,6 +54,31 @@ pub(super) struct RecoveryFacts {
     key_state:Option<Hash>,
 }
 const FACT_LIMIT:usize=4096;
+const AUX_MANIFEST_SUFFIX:&str=".manifest";
+const AUX_MANIFEST_DOMAIN:&[u8]=b"commonty recovery auxiliary manifest v1\0";
+fn aux_manifest_name(device:&[u8;32])->String{format!("shared-keys/{}{AUX_MANIFEST_SUFFIX}",hex::encode(device))}
+/// One flat entry under shared-keys/: no further '/', '.', '..' or control bytes.
+pub(crate) fn auxiliary_name_ok(name:&str)->bool {
+    name.strip_prefix("shared-keys/").is_some_and(|rest|!rest.is_empty() && rest!="." && rest!=".." && !rest.contains(['/','\\','\0']))
+}
+/// A device's signed list of its auxiliary archives and their exact digests.
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuxiliaryManifest {signer:[u8;32],sequence:u64,entries:BTreeMap<String,[u8;32]>,signature:Vec<u8>}
+impl AuxiliaryManifest {
+    fn message(&self)->Result<Vec<u8>,Error>{
+        let mut unsigned=AuxiliaryManifest{signer:self.signer,sequence:self.sequence,entries:self.entries.clone(),signature:vec![]};
+        unsigned.signature.clear();let mut out=AUX_MANIFEST_DOMAIN.to_vec();
+        out.extend(crate::recovery::bounded_json(&unsigned,recovery::MAX_ENVELOPE/8)?);Ok(out)
+    }
+    fn verified(bytes:&[u8],device:&[u8;32],signers:&crate::keys::Signers)->Option<Self>{
+        let manifest:Self=serde_json::from_slice(bytes).ok()?;
+        let signature=<[u8;64]>::try_from(manifest.signature.as_slice()).ok()?;
+        (manifest.signer==*device && signers.accepts(device) && crate::keys::verify(device,&manifest.message().ok()?,&signature)
+            && manifest.entries.keys().all(|n|auxiliary_name_ok(n) && !n.ends_with(AUX_MANIFEST_SUFFIX))).then_some(manifest)
+    }
+}
+
 
 struct Checked {
     dependencies: HashMap<u64, Vec<(String, Hash)>>,
@@ -691,7 +716,7 @@ impl Client {
         let metadata=Envelope::parse(&bytes)?.0.all_metadata_chunks();
         self.journal(&bytes)?;
         let name = recovery::name(&bytes);
-        let mut admitted = BTreeSet::new();
+        let mut admitted = BTreeSet::new();let mut sent=BTreeMap::new();
         for p in places.iter().filter(|p|p.up || !protected) {
             let Some(store) = self.stores.get(&p.id) else { continue };
             if !store.retention_capability().unwrap_or(false) { continue; }
@@ -704,7 +729,7 @@ impl Client {
             }
             if !chunks_ready {continue;}
             if recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && store.commit_recovery(&name, &bytes, &deps).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
-                admitted.insert(p.id);
+                admitted.insert(p.id);sent.insert(p.id,deps);
             }
         }
         if admitted.is_empty() { return Err(Error::Refused("no retention authority accepted the recovery metadata".into())); }
@@ -723,11 +748,24 @@ impl Client {
             }
             let assignment=self.recovery_assignment(places)?;
             let mut receipts=Vec::new();
+            // Long lists live beside the certificate: chunks written here and
+            // stored on every metadata home before admission.
+            let mut lists:BTreeMap<String,recovery::MetadataChunk>=BTreeMap::new();
+            let mut keep=|name:&str,chunk:&[u8]|->Result<(),Error>{
+                atomic_write(&self.dir,name,chunk,self.faults.as_deref())?;
+                lists.insert(name.to_string(),recovery::MetadataChunk{digest:*blake3::hash(chunk).as_bytes(),len:chunk.len() as u32});Ok(())
+            };
             for place in &admitted {
                 let data=self.stores[place].recovery_receipt(&name,assignment.epoch)?;
                 let receipt:Receipt=serde_json::from_slice(&data).map_err(|_|Error::Corrupt("retention receipt"))?;
                 let expected=assignment.bindings.iter().find(|b|b.place==*place).ok_or(Error::Corrupt("receipt authority assignment"))?;
                 if receipt.authority!=expected.authority {return Err(Error::Tampered("receipt from another retention authority"));}
+                if let Some(list)=&receipt.dependency_list {
+                    // The authority chunks its pins deterministically; recreate
+                    // the exact chunks from the pins this client sent.
+                    let mut pins=sent.remove(place).unwrap_or_default();pins.sort();pins.dedup();
+                    if crate::recovery_list::split(&pins,&mut keep)?!=*list {return Err(Error::Tampered("receipt pin list differs from the pins sent"));}
+                }
                 receipts.push(receipt);
             }
             let mut groups=Vec::new();
@@ -740,16 +778,24 @@ impl Client {
                 }).collect();
                 groups.push(Group{bundle:*id,k:st.k,m:st.m,pieces});
             }
-            let mut certificate=Certificate::issue_mode(protected,self.owner(),*blake3::hash(&bytes).as_bytes(),assignment,requirements,groups,receipts,self.device.as_ref())?;
+            let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+            let mut certificate=Certificate::issue_mode_with(protected,self.owner(),*blake3::hash(&bytes).as_bytes(),assignment,requirements,groups,receipts,self.device.as_ref(),&fetch)?;
+            certificate.externalize(Envelope::parse(&bytes)?.0.requirement_list.as_ref(),&mut keep)?;
             certificate.upgrade=protected;
-            certificate.sign(self.device.as_ref())?;
-            certificate.verify_placement_for_envelope(&bytes)?;
+            certificate.sign_with(self.device.as_ref(),&fetch)?;
+            certificate.verify_placement_for_envelope_with(&bytes,&fetch)?;
             let certificate_bytes=serde_json::to_vec(&certificate).unwrap();
             let certificate_name=certificate.name()?;
             let mut certificate_homes=BTreeSet::new();
             for p in places.iter().filter(|p|admitted.contains(&p.id)) {
                 let store=&self.stores[&p.id];
-                if store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
+                let mut stored=true;
+                for (chunk_name,part) in &lists {
+                    let chunk=self.recovery_metadata_chunk(part)?;
+                    if store.get_range(chunk_name,0,chunk.len() as u64+1).ok().as_deref()==Some(chunk.as_slice()) {continue;}
+                    if recovery::reserve_write(store.as_ref(),chunk_name,&chunk).and_then(|_|store.put(chunk_name,&chunk).map_err(Error::from)).is_err(){stored=false;break;}
+                }
+                if stored && store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
                     && store.get(&certificate_name).ok().as_deref()==Some(certificate_bytes.as_slice()) {
                     certificate_homes.insert(p.home);
                 }
@@ -763,15 +809,27 @@ impl Client {
     /// upload is never itself a protected acknowledgment.
     pub fn retain_recovery_auxiliary(&self,name:&str,bytes:&[u8])->Result<(),Error> {
         let limit=recovery::MAX_ENVELOPE/8;
-        if !name.starts_with("shared-keys/") || name["shared-keys/".len()..].contains('/') || name.split('/').any(|p|p.is_empty() || p=="." || p=="..") {
+        if !auxiliary_name_ok(name) || name.ends_with(AUX_MANIFEST_SUFFIX) {
             return Err(Error::Refused("not an auxiliary recovery key archive".into()));
         }
         if bytes.len().saturating_add(name.len())>limit{return Err(Error::Refused("auxiliary recovery archive exceeds metadata budget".into()));}
         let mut existing=self.local_recovery_auxiliary()?;
         if existing.get(name).is_some_and(|old|old.as_slice()==bytes){return Ok(());}
         existing.insert(name.to_string(),bytes.to_vec());
+        let own=aux_manifest_name(&self.device.public());
+        let previous=existing.remove(&own).and_then(|b|serde_json::from_slice::<AuxiliaryManifest>(&b).ok()).map_or(0,|m|m.sequence);
+        let mut manifest=AuxiliaryManifest{signer:self.device.public(),sequence:previous.saturating_add(1),
+            entries:existing.iter().filter(|(n,_)|!n.ends_with(AUX_MANIFEST_SUFFIX)).map(|(n,b)|(n.clone(),*blake3::hash(b).as_bytes())).collect(),signature:vec![]};
+        manifest.signature=self.device.sign(&manifest.message()?).to_vec();
+        let signed=crate::recovery::bounded_json(&manifest,limit)?;
+        existing.insert(own.clone(),signed.clone());
         crate::recovery::bounded_json(&existing,limit)?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
+        atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
+        // Other devices merge this device's archives only through its signed
+        // manifest. Publishing is best effort: this device's own commits carry
+        // the local copies regardless.
+        for store in self.stores.values() {let _=store.put(&own,&signed);}
         Ok(())
     }
     fn local_recovery_auxiliary(&self)->Result<BTreeMap<String,Vec<u8>>,Error> {
@@ -783,6 +841,7 @@ impl Client {
         for entry in entries {
             let entry=entry?;if !entry.file_type()?.is_file(){continue;}
             let name=format!("shared-keys/{}",entry.file_name().to_string_lossy());
+            if !auxiliary_name_ok(&name){continue;}
             let file=fs::File::open(entry.path())?;
             if name.len().saturating_add(file.metadata()?.len().try_into().unwrap_or(usize::MAX))>remaining{return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
             remaining-=name.len();let mut bytes=Vec::new();file.take(remaining as u64+1).read_to_end(&mut bytes)?;
@@ -791,20 +850,36 @@ impl Client {
         }
         Ok(found)
     }
+    /// Local archives plus other account devices' archives. A holder's listing
+    /// never chooses what enters the signed snapshot: a remote entry is merged
+    /// only when a manifest signed by an account device names its exact digest.
     fn recovery_auxiliary(&self)->Result<BTreeMap<String,Vec<u8>>,Error> {
         let mut found=self.local_recovery_auxiliary()?;
         let mut remaining=(recovery::MAX_ENVELOPE/8).saturating_sub(found.iter().map(|(n,b)|n.len()+b.len()).sum::<usize>());
-        for store in self.stores.values() {
-            let mut after=String::new();
-            loop {
-                let names=match store.list_page("shared-keys/",&after,64){Ok(names)=>names,Err(_) if after.is_empty()=>break,Err(error)=>return Err(error.into())};if names.is_empty(){break;}
-                for name in names {
-                    if !name.starts_with("shared-keys/") || name<=after{return Err(Error::Refused("auxiliary inventory failed to advance".into()));}after=name.clone();
-                    if found.contains_key(&name){continue;}
-                    if name.len()>remaining{return Err(Error::Refused("auxiliary inventory exceeds metadata budget".into()));}
-                    remaining-=name.len();let bytes=store.get_range(&name,0,remaining as u64+1)?;
-                    if bytes.len()>remaining{return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
-                    remaining-=bytes.len();found.insert(name,bytes);
+        let signers=self.account.signers();
+        for device in self.account.devices().iter().map(|d|d.sign) {
+            let name=aux_manifest_name(&device);
+            if name.len()>remaining{return Err(Error::Refused("auxiliary inventory exceeds metadata budget".into()));}
+            let mut newest:Option<(AuxiliaryManifest,Vec<u8>)>=found.get(&name).and_then(|b|AuxiliaryManifest::verified(b,&device,&signers).map(|m|(m,b.clone())));
+            for store in self.stores.values() {
+                let Ok(bytes)=store.get_range(&name,0,remaining as u64+1)else{continue};
+                if bytes.len()>remaining{return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
+                if let Some(manifest)=AuxiliaryManifest::verified(&bytes,&device,&signers) {
+                    if newest.as_ref().is_none_or(|(old,_)|manifest.sequence>old.sequence){newest=Some((manifest,bytes));}
+                }
+            }
+            let Some((manifest,bytes))=newest else{continue};
+            if found.get(&name)!=Some(&bytes) {
+                let old=found.insert(name.clone(),bytes.clone()).map_or(0,|b|b.len()+name.len());
+                remaining=remaining.saturating_add(old).checked_sub(bytes.len()+name.len()).ok_or(Error::Refused("auxiliary recovery archives exceed metadata budget".into()))?;
+            }
+            for (entry,digest) in manifest.entries {
+                if found.contains_key(&entry){continue;}
+                if entry.len()>remaining{return Err(Error::Refused("auxiliary inventory exceeds metadata budget".into()));}
+                for store in self.stores.values() {
+                    let Ok(bytes)=store.get_range(&entry,0,(remaining-entry.len()) as u64+1)else{continue};
+                    if bytes.len()>remaining-entry.len(){return Err(Error::Refused("auxiliary recovery archives exceed metadata budget".into()));}
+                    if blake3::hash(&bytes).as_bytes()==&digest {remaining-=entry.len()+bytes.len();found.insert(entry,bytes);break;}
                 }
             }
         }
@@ -881,7 +956,7 @@ impl Client {
                 let covered=records.iter().any(|other|other.envelope.protected
                     && other.envelope.covers.contains(&record.name)
                     && other.retained.contains(&record.name)
-                    && record.envelope.requirements.iter().all(|r|other.envelope.requirements.contains(r))
+                    && crate::recovery_certificate::requirements_subset(&record.envelope,&other.envelope.requirements,other.envelope.requirement_list.as_ref(),&|part|self.recovery_metadata_chunk(part)).unwrap_or(false)
                     && record.envelope.bootstrap_anchors.iter().all(|a|other.envelope.bootstrap_anchors.contains(a)));
                 if covered {continue;}
                 let original=record.snapshot(self)?;
@@ -912,7 +987,8 @@ impl Client {
                 let envelope=recovery::read_envelope(&envelope_path)?;
                 let mut certificate:Certificate=serde_json::from_slice(&fs::read(certificate_path)?).map_err(|_|Error::Corrupt("staged certificate"))?;
                 certificate.upgrade=false;certificate.protection_witnesses=witnesses.clone();
-                certificate.sign(self.device.as_ref())?;certificate.verify_for_envelope(&envelope)?;
+                let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+                certificate.sign_with(self.device.as_ref(),&fetch)?;certificate.verify_for_envelope_with(&envelope,&fetch)?;
                 let name=certificate.name()?;let raw=serde_json::to_vec(&certificate).unwrap();
                 let mut homes=BTreeSet::new();
                 for p in places.iter().filter(|p|p.up) {
@@ -1062,7 +1138,9 @@ impl Client {
                 if plan.len()>=65536{return Err(Error::Refused("ciphertext work index exceeds 65536 objects".into()));}
                 plan.insert(name,(digest,None));
             }
-            for group in &record.envelope.requirements {
+            let fetch=|part:&recovery::MetadataChunk|self.recovery_metadata_chunk(part);
+            let mut groups=record.envelope.requirement_items(&fetch)?;
+            while let Some(group)=groups.read()? {
                 for (piece,digest) in group.digests.iter().enumerate() {
                     let name=piece_name(&group.bundle,group.k,group.m,piece as u32);
                     if let Some((old,_))=plan.get(&name) {if old!=digest{return Err(Error::Tampered("conflicting ciphertext requirements"));}}
