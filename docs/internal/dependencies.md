@@ -36,7 +36,7 @@ dependency, (t) target-specific.
 | cap-std | games-runner | capability file access inside the game VM | **Keep**: path-traversal safety on untrusted mod archives |
 | chacha20 0.9 | photos-import | libsodium secretstream (Ente import) | **Keep**: crypto |
 | chacha20poly1305 0.10 | app-keystore, ci-client, ci-workflow, storage | AEAD | **Keep**: crypto |
-| clap | cli, storage, storage-net, mail-box | argument parsing: 23 derive parsers, 153 attributes | **Replace** (decided 2026-12-14): our own small argument parser; CLI parsing is UI |
+| clap | cli, storage, storage-net, mail-box | argument parsing: 23 derive parsers, 153 attributes | **Replace** (decided 2026-12-14): our own small argument parser; CLI parsing is UI; done last, after the security fixes |
 | crypto_box 0.9 | accounts, app, ci-*, feed, storage | sealed boxes | **Keep**: crypto (no stable 0.10 yet) |
 | crypto_secretbox | photos-import | libsodium secretbox (Ente import) | **Keep**: crypto (already in the tree through crypto_box) |
 | ctap-hid-fido2 | app-authn (t Linux, macOS) | security keys | **Keep**: security |
@@ -59,7 +59,7 @@ dependency, (t) target-specific.
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
 | libc | agent, compute-box, games-runner, movies-convert, network* | system calls | **Keep**: platform binding |
-| mail-builder | app-core | writing MIME messages | **Replace** (decided 2026-12-14): our own MIME writer, byte-identical where possible, tested by mail-parser round trips |
+| mail-builder | app-core | writing MIME messages | **Keep** (decided 2026-12-14): building outgoing mail is header-injection and encoding territory |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
