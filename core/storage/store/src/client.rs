@@ -2702,7 +2702,7 @@ impl Client {
         }
     }
 
-    fn set_stripe(&mut self, id: &Hash, st: Stripe) {
+    pub(crate) fn set_stripe(&mut self, id: &Hash, st: Stripe) {
         if let Some(b) = self.cat.bundles.get_mut(id) {
             b.stripe = Some(st);
         }
@@ -3973,13 +3973,13 @@ impl Client {
         gone
     }
 
-    fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
+    pub(crate) fn put_stripe_records(&self, st: &Stripe) -> Result<(), Error> {
         upload::put_stripe_records(&self.stores, st)
     }
 
     // The owner's record of where each piece is kept, signed, on every listed
     // box that does not have this list already; whether any took it
-    fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
+    pub(crate) fn put_keep(&self, st: &Stripe, kept: &[Holder], rev: u64, seen: Vec<u64>) -> bool {
         upload::put_keep(&self.stores, self.device.as_ref(), &self.signers(), st, kept, rev, seen)
     }
 
