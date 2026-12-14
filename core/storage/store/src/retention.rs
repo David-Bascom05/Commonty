@@ -1125,16 +1125,29 @@ mod canonical_resource_tests {
     #[cfg(target_os="linux")]
     #[test]
     fn canonical_reference_sweep_yields_and_rechecks_kernel_generation() {
-        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
-        let mut last=std::path::PathBuf::new();for i in 0..300{let name=format!("o/test/pieces/{i}");last=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&last).unwrap();fs::write(last.join("name"),name).unwrap();}
-        let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();
-        for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
-        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
-        // A repaired retained alias can be a different inode; nlink alone does
-        // not establish absence. Its creation must invalidate prior scan work.
-        fs::write(last.join(&digest),b"damaged old inode").unwrap();
-        assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
-        let mut complete=false;for _ in 0..10{match collect_object(dir.path(),&digest){Ok(())=>{complete=true;break},Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>panic!("{e}")}}assert!(complete);assert!(object.exists());
+        // The alias appears in a directory the sweep has already passed (the
+        // first read) or has still to read (the last): readdir order is the
+        // filesystem's, so both are tried. Either way the object stays: the
+        // sweep answers "pending" (the capture changed) or "kept" (alias found)
+        for later in [false,true] {
+            let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
+            for i in 0..300{let name=format!("o/test/pieces/{i}");let at=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&at).unwrap();fs::write(at.join("name"),name).unwrap();}
+            let mut order=crate::nofollow::read_dir(&names).unwrap().map(|e|e.unwrap().path());
+            let alias_dir=if later {order.last().unwrap()} else {order.next().unwrap()};
+            let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();
+            for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}
+            assert_eq!(collect_object(dir.path(),&digest).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+            // A repaired retained alias can be a different inode; nlink alone does
+            // not establish absence. Its creation must invalidate prior scan work.
+            fs::write(alias_dir.join(&digest),b"damaged old inode").unwrap();
+            match collect_object(dir.path(),&digest) {
+                Err(e) if e.kind()==io::ErrorKind::WouldBlock=>assert!(!later,"an alias still to be read was not found"),
+                Ok(())=>assert!(later,"an alias in a swept directory did not invalidate the sweep"),
+                Err(e)=>panic!("{e}"),
+            }
+            assert!(object.exists());
+            let mut complete=false;for _ in 0..10{match collect_object(dir.path(),&digest){Ok(())=>{complete=true;break},Err(e) if e.kind()==io::ErrorKind::WouldBlock=>(),Err(e)=>panic!("{e}")}}assert!(complete);assert!(object.exists());
+        }
     }
     #[test]
     fn canonical_gc_preserves_payload_when_reference_directory_cannot_be_read() {
