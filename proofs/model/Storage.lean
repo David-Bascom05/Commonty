@@ -22,6 +22,7 @@ import Storage.Room
 import Storage.AccountChain
 import Storage.HandOver
 import Storage.HandOverKeys
+import Storage.Checkpoint
 import Storage.Owners
 import Storage.Removal
 import Storage.Membership

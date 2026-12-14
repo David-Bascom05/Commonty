@@ -490,16 +490,33 @@ export async function keepValid(kp, signers) {
 // hand-over moves the root to a new key (docs/design/storage.md, Replacing
 // the recovery key). Its devices and the root in force sign the owner's
 // records and requests.
+// A chain with a checkpoint (CTYACCT2, docs/design/storage.md, Checkpoints)
+// says where it starts, the hash of the link before, and each link's kind
+// (1: a hand-over, 2: a checkpoint, which carries the state the rules need of
+// the links before it).
+const MOST_EVER = 65536;
+const MOST_ARCHIVE = MOST_EVER * 104 + 40;
+const CHECKPOINT = 'commonty checkpoint v1';
 export function decodeAccount(bytes) {
   const r = new Reader(bytes);
-  if (decoder.decode(r.raw(8)) !== 'CTYACCT1') throw new Error('not an account');
+  const magic = decoder.decode(r.raw(8));
+  if (magic !== 'CTYACCT1' && magic !== 'CTYACCT2') throw new Error('not an account');
+  const v2 = magic === 'CTYACCT2';
   const owner = r.raw(32);
+  const start = v2 ? r.u64() : 0;
+  const before = v2 ? r.raw(32) : new Uint8Array(32);
   const n = r.u64();
   if (n * 8 > bytes.length) throw new Error('count beyond the data');
   if (n > MOST_LINKS) throw new Error('account too long');
   const links = [];
   for (let i = 0; i < n; i += 1) {
-    const raw = r.bytes();
+    let raw = r.bytes();
+    let kind = null;
+    if (v2) {
+      if (!raw.length || raw[0] > 3) throw new Error('account link: kind');
+      kind = raw[0];
+      raw = raw.subarray(1);
+    }
     const l = new Reader(raw);
     const gen = l.big();
     const recovery = hex(l.raw(32));
@@ -534,10 +551,24 @@ export function decodeAccount(bytes) {
     let proof = null;
     let witnessed = null;
     const left = raw.length - l.at;
-    if (left === 256) {
+    const handsOver = kind === null ? left === 256 : (kind & 1) === 1;
+    if (kind === null && left !== 256 && left !== 64) throw new Error('account link');
+    if (handsOver) {
       newRoot = hex(l.raw(32));
       witness = hex(l.raw(32));
-    } else if (left !== 64) throw new Error('account link');
+    }
+    let checkpoint = null;
+    if (kind !== null && (kind & 2) === 2) {
+      if (decoder.decode(l.raw(CHECKPOINT.length)) !== CHECKPOINT) throw new Error('account link: checkpoint');
+      const root = hex(l.raw(32));
+      const lists = [64, MOST_EVER, MOST_EVER].map((most) => {
+        const c = l.u64();
+        if (c * 32 > raw.length || c > most) throw new Error('account link: checkpoint too long');
+        return Array.from({ length: c }, () => hex(l.raw(32)));
+      });
+      if (l.bytes().length > MOST_ARCHIVE) throw new Error('account link: archive too long');
+      checkpoint = { root, vouched: lists[0], roots: lists[1], devices: lists[2] };
+    }
     const body = raw.subarray(0, l.at);
     if (newRoot !== null) {
       proof = l.raw(64);
@@ -545,17 +576,44 @@ export function decodeAccount(bytes) {
     }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0 });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint });
   }
   if (r.at !== bytes.length) throw new Error('account');
   // MOST_HAND_OVERS
   if (links.filter((l) => l.newRoot !== null).length > 32) throw new Error('account: too many hand-overs');
-  return { owner, links };
+  if (start > 0 && !links[0]?.checkpoint) throw new Error('account: starts from no checkpoint');
+  return { owner, start, before, links };
+}
+
+// the checkpoint a chain starts from, if it starts from one
+function baseOf(acc) {
+  return (acc.start ?? 0) > 0 ? acc.links[0].checkpoint : null;
+}
+
+// the same chain from link `start` on (a checkpoint), or null
+export function rebasedAccount(acc, start) {
+  const i = start - (acc.start ?? 0);
+  if (i < 0) return null;
+  if (i === 0) return acc;
+  if (i >= acc.links.length || !acc.links[i].checkpoint) return null;
+  return { owner: acc.owner, start, before: blake3(acc.links[i - 1].raw), links: acc.links.slice(i) };
+}
+
+// two chains from one start, or null when they cannot be (one leaves before
+// a checkpoint the other starts from)
+function alignedAccounts(a, b) {
+  const start = Math.max(a.start ?? 0, b.start ?? 0);
+  const x = rebasedAccount(a, start);
+  const y = rebasedAccount(b, start);
+  if (!x || !y) return null;
+  if (start > 0 && x.links.length && y.links.length
+    && (hex(x.before) !== hex(y.before) || hex(x.links[0].body) !== hex(y.links[0].body))) return null;
+  return [x, y];
 }
 
 // the root in force for link `upto`: the last one handed over to before it
 export function rootAt(acc, upto) {
-  let root = hex(acc.owner);
+  let root = baseOf(acc)?.root ?? hex(acc.owner);
   for (let i = 0; i < upto && i < acc.links.length; i += 1) if (acc.links[i].newRoot !== null) root = acc.links[i].newRoot;
   return root;
 }
@@ -565,9 +623,11 @@ export function rootAt(acc, upto) {
 // device added; a link the root alone signed only takes devices away; a
 // hand-over made when none was vouched vouches for the devices it lists
 export function vouchedAt(acc, upto) {
+  const base = baseOf(acc);
+  if (base && upto === 0) return [...base.vouched];
   if (upto === 0 || !acc.links.length) return [];
-  let v = [...acc.links[0].devices];
-  let root = hex(acc.owner);
+  let v = base ? [...base.vouched] : [...acc.links[0].devices];
+  let root = base?.root ?? hex(acc.owner);
   for (let i = 1; i < upto && i < acc.links.length; i += 1) {
     const l = acc.links[i];
     const signer = hex(l.signer);
@@ -582,7 +642,7 @@ export function vouchedAt(acc, upto) {
 
 // links up to and including the last hand-over: a branch off before it is never taken
 export function pinnedOf(acc) {
-  let n = 0;
+  let n = baseOf(acc) ? 1 : 0;
   acc.links.forEach((l, i) => { if (l.newRoot !== null) n = i + 1; });
   return n;
 }
@@ -671,11 +731,14 @@ const DEVICE_RUN = 10;
 // this one extends); their signatures are not checked again
 export async function accountCheck(acc, owner, trusted = 0) {
   if (hex(acc.owner) !== owner || !acc.links.length) return null;
+  const start = acc.start ?? 0;
+  const base = baseOf(acc);
   let prev = null;
-  let root = owner;
-  const roots = new Set([owner]);
+  let root = base?.root ?? owner;
+  const roots = new Set(base ? base.roots : [owner]);
   // every key a link before listed as a device
-  const pastDevices = new Set();
+  const pastDevices = new Set(base ? base.devices : []);
+  const isSorted = (list) => list.every((k, j) => j === 0 || list[j - 1] < k);
   // device links in a row since the root last signed
   let run = 0;
   // the devices vouched for before link i (vouchedAt, carried along: linear)
@@ -684,7 +747,19 @@ export async function accountCheck(acc, owner, trusted = 0) {
     const l = acc.links[i];
     const signer = hex(l.signer);
     if (!l.sealedTo.every((t) => t === l.recovery || l.deviceSeals.includes(t))) return null;
-    if (prev === null) {
+    const cp = l.checkpoint;
+    if (cp) {
+      // the root's, at the generation it is at, sealed again to each device
+      // and the recovery half; its lists sorted
+      if (l.newRoot !== null || cp.root !== signer || signer !== root || !cp.roots.includes(cp.root)
+        || ![cp.vouched, cp.roots, cp.devices].every(isSorted)
+        || ![...l.deviceSeals, l.recovery].every((k) => l.sealedTo.includes(k))) return null;
+      if (prev === null && start === 0) return null;
+    }
+    if (prev === null && base) {
+      // the checkpoint this chain starts from: its root's word, consistent
+      if (!cp.vouched.every((d) => l.devices.includes(d)) || !l.devices.every((d) => cp.devices.includes(d))) return null;
+    } else if (prev === null) {
       if (signer !== owner || l.newRoot !== null) return null;
     } else {
       const byRoot = signer === root;
@@ -713,8 +788,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
     }
     if (l.newRoot !== null) roots.add(l.newRoot);
     if (l.devices.some((d) => roots.has(d))) return null;
-    const before = prev ? blake3(prev.raw) : new Uint8Array(32);
-    const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(i)
+    const before = prev ? blake3(prev.raw) : (start > 0 ? acc.before : new Uint8Array(32));
+    const message = new Writer().raw(encoder.encode('commonty account link v1')).raw(acc.owner).u64(start + i)
       .raw(before).raw(l.body).done();
     if (i >= trusted) {
       if (!(await verify(l.signer, message, l.signature))) return null;
@@ -722,7 +797,7 @@ export async function accountCheck(acc, owner, trusted = 0) {
       if (l.newRoot !== null && !(await verify(unhex(l.witness), message, l.witnessed))) return null;
     }
     // vouched for after this link, as vouchedAt has it
-    if (prev === null) vouched = [...l.devices];
+    if (prev === null) vouched = base ? [...base.vouched] : [...l.devices];
     else {
       const byDevice = signer !== root && vouched.includes(signer);
       if (l.newRoot !== null && vouched.length === 0) vouched = l.devices.filter((d) => d === l.witness);
@@ -730,6 +805,12 @@ export async function accountCheck(acc, owner, trusted = 0) {
     }
     if (l.newRoot !== null) root = l.newRoot;
     for (const d of l.devices) pastDevices.add(d);
+    // a checkpoint after the first: the state of the links before, exactly
+    if (cp && prev !== null) {
+      const same = (a, b) => a.length === b.length && a.every((k, j) => k === b[j]);
+      if (!same(cp.vouched, [...vouched].sort()) || !same(cp.roots, [...roots].sort())
+        || !same(cp.devices, [...pastDevices].sort())) return null;
+    }
     prev = l;
   }
   return { devices: prev.devices, root };
@@ -766,8 +847,11 @@ export function raceWins(old, next, common) {
 // account back), and it leaves `old` after the last hand-over `old` holds
 // `next` is `old` and links after it (a true extension), its devices each as
 // `old` last listed them, signing and sealing keys alike: a revoke, never an add
-export function extendsKeeping(next, old) {
-  if (hex(next.owner) !== hex(old.owner) || next.links.length < old.links.length) return false;
+export function extendsKeeping(nextWhole, oldWhole) {
+  const both = hex(nextWhole.owner) === hex(oldWhole.owner) ? alignedAccounts(nextWhole, oldWhole) : null;
+  if (!both) return false;
+  const [next, old] = both;
+  if (next.links.length < old.links.length) return false;
   for (let i = 0; i < old.links.length; i += 1) if (hex(old.links[i].body) !== hex(next.links[i].body)) return false;
   const pairs = (acc) => {
     const last = acc.links[acc.links.length - 1];
@@ -777,8 +861,25 @@ export function extendsKeeping(next, old) {
   return pairs(next).every((p) => before.has(p));
 }
 
-export function replacesAccount(next, old) {
-  if (hex(next.owner) !== hex(old.owner)) return false;
+// `logRoot`: the root the users log holds for this owner, when known
+export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
+  if (hex(nextWhole.owner) !== hex(oldWhole.owner)) return false;
+  const len = (a) => (a.start ?? 0) + a.links.length;
+  const both = alignedAccounts(nextWhole, oldWhole);
+  // a checkpoint past everything held, whose links before it are not here:
+  // only one signed by the root in force held here or by the users log's
+  // root, and going further (anyone can sign a checkpoint with a key of
+  // their own: length alone never decides)
+  if (!both) {
+    const base = baseOf(nextWhole);
+    // the checkpoint's root, or the root in force at the chain's head (which
+    // signed a hand-over in it), is the root held here or the users log's
+    const held = rootAt(oldWhole, oldWhole.links.length);
+    const head = rootAt(nextWhole, nextWhole.links.length);
+    const anchored = base !== null && [base.root, head].some((r) => r === held || (logRoot !== null && r === logRoot));
+    return anchored && (nextWhole.start ?? 0) >= len(oldWhole) && len(nextWhole) > len(oldWhole);
+  }
+  const [next, old] = both;
   let common = 0;
   while (common < old.links.length && common < next.links.length
     // a link is what its signer signed: a copy signed again is the same link
@@ -1362,7 +1463,7 @@ export class Storage {
     const stored = await this.getAccount(owner);
     const heldAcc = stored ? this.decodedHeld(owner, stored) : null;
     let trusted = 0;
-    if (heldAcc) {
+    if (heldAcc && (heldAcc.start ?? 0) === (acc.start ?? 0) && hex(heldAcc.before ?? new Uint8Array(32)) === hex(acc.before ?? new Uint8Array(32))) {
       const old = heldAcc;
       while (trusted < old.links.length && trusted < acc.links.length
         && hex(old.links[trusted].raw) === hex(acc.links[trusted].raw)) trusted += 1;
@@ -1380,7 +1481,10 @@ export class Storage {
       return text(at === null ? 503 : 409, at === null ? 'the users service cannot be read: try again' : 'not the root the users log holds');
     }
     if (stored) {
-      if (!replacesAccount(acc, heldAcc)) return text(409, 'not newer than the account here');
+      const base = baseOf(acc);
+      const logRoot = base && (await this.rootAt(owner, checked.root)) === true ? checked.root
+        : base && (await this.rootAt(owner, base.root)) === true ? base.root : null;
+      if (!replacesAccount(acc, heldAcc, logRoot)) return text(409, 'not newer than the account here');
       // the same chain: nothing to keep (a different one of the same length,
       // the race's, is kept below)
       if (hash === stored.hash) return json({ ok: true });

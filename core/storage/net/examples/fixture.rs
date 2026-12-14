@@ -79,6 +79,42 @@ fn main() {
     let handed_keys = Keys::from_master([7; 32]);
     c.hand_over(&keys, &handed_keys, false).unwrap();
     let handed = store.get(ACCOUNT).unwrap();
+    // the chain from a checkpoint the new root signs, and another root's
+    // checkpoint for this owner far past it (storage.md, Checkpoints)
+    let (checkpointed, foreign) = {
+        use commonty_storage::account::{Checkpoint, Link, Sealed};
+        use commonty_storage::keys::{seal_to, KeySigner};
+        let mut a = Account::decode(&handed).unwrap();
+        let ring = a.ring(&handed_keys.recovery_public(), &|b| handed_keys.unseal(b));
+        a.checkpoint(handed_keys.signer(), &ring).unwrap();
+        let cp = a.compacted();
+        let mallory = Keys::from_master([66; 32]);
+        let last = cp.links[0].clone();
+        let mut seals: Vec<_> = last.devices.iter().map(|d| d.seal).chain([mallory.recovery_public()]).collect();
+        seals.sort();
+        let mut forged = Account { owner: cp.owner, start: 1 << 30, before: [1; 32], links: vec![] };
+        let mut l = Link {
+            gen: 0,
+            recovery: mallory.recovery_public(),
+            devices: last.devices.clone(),
+            seals: seals.iter().map(|t| Sealed { to: *t, sealed: seal_to(t, &mallory.gen0().to_bytes()).unwrap() }).collect(),
+            prev: vec![],
+            signer: mallory.owner(),
+            hand_over: None,
+            checkpoint: Some(Checkpoint {
+                root: mallory.owner(),
+                vouched: { let mut v: Vec<_> = last.devices.iter().map(|d| d.sign).collect(); v.sort(); v },
+                roots: { let mut r = vec![mallory.owner(), cp.owner]; r.sort(); r },
+                devices: { let mut v: Vec<_> = last.devices.iter().map(|d| d.sign).collect(); v.sort(); v },
+                archive: vec![],
+            }),
+            signature: [0; 64],
+        };
+        l.signature = KeySigner::sign(mallory.signer(), &forged.link_message(0, &l));
+        forged.links.push(l);
+        assert!(forged.valid() && cp.valid());
+        (cp.encode(), forged.encode())
+    };
     let thief_keys = Keys::from_master([6; 32]);
     let mut race = commonty_storage::account::Account::decode(&revoked).unwrap();
     let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[3; 32]);
@@ -168,6 +204,7 @@ fn main() {
         "owner_seed": hex(&commonty_storage_net::config::owner_signer(&keys).to_bytes()),
         "account": { "two": hex(&two), "revoked": hex(&revoked),
                      "handed": hex(&handed), "race": hex(&race.encode()),
+                     "checkpointed": hex(&checkpointed), "foreign": hex(&foreign),
                      "handed_root_seed": hex(&commonty_storage_net::config::owner_signer(&handed_keys).to_bytes()),
                      "laptop_seed": device_seed("dev"), "phone_seed": device_seed("phone"),
                      "other_owner": hex(&other.owner()), "other": hex(&other_account),

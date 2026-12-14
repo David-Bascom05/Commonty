@@ -378,6 +378,10 @@ import Network
 #print axioms Accounts.Vouched.lost_all_recovers
 #print axioms Storage.Room.run_bounded
 #print axioms Storage.Room.root_resets
+#print axioms Storage.Checkpoint.checkpoint_keeps_readable
+#print axioms Storage.Checkpoint.checkpoint_keeps_revocation
+#print axioms Storage.Checkpoint.anchored_root_binding
+#print axioms Storage.Checkpoint.foreign_checkpoint_refused
 #print axioms Storage.Room.device_refused_at_run
 #print axioms Accounts.Guests.guest_step_keeps_things
 #print axioms Accounts.Guests.guest_invites_nobody

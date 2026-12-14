@@ -216,6 +216,35 @@ nothing it can sign and nothing new it can open.
   device's link must change the generation or the devices, and at most 10
   device links come in a row before the recovery key signs one: a stolen
   device cannot fill a chain so that no revoke or hand-over can follow it.
+- Checkpoints (decided 2026-12-14, David). The root in force signs a
+  checkpoint: a link that keeps the devices and generation as they are,
+  seals the generation again to each device and the recovery half, carries
+  what the rules need of the links before it (the root in force, the devices
+  vouched for, every key that was ever a root or a device) and seals every
+  older generation's keys under its own (the archive). Boxes, the storage
+  Worker and devices keep the chain from its newest checkpoint on (CTYACCT2;
+  a chain with none keeps the CTYACCT1 layout); the links before it are no
+  longer read. The bounds below count from the checkpoint, so an account
+  never reaches them: there is no lifetime cap.
+  - When: taking the account back, and Settings' "type it once", which the
+    app asks for once the chain is past half the bounds (and only once every
+    box says it takes checkpoints). A hand-over from a device after the wait (gap 1 of
+    the accounts review) will count as one.
+  - Old data stays readable: from the checkpoint each device and the recovery
+    key open its generation, and the archive opens every older one
+    (proofs/model `Storage/Checkpoint.lean`, `checkpoint_keeps_readable`). A
+    device revoked before it is sealed nothing at or after it
+    (`checkpoint_keeps_revocation`).
+  - Trust: a holder of the links before a checkpoint checks it states them
+    exactly. One who holds none, or a chain it cannot line up with, takes a
+    chain from a checkpoint only when that checkpoint's root is the root in
+    force of the chain it holds or the root the users log holds (boxes and
+    the storage Worker ask the log; devices go by the log's root the app
+    gives them, or the recovery key they were set up with). Anyone can make
+    a key and sign a checkpoint with it; such a chain is never taken,
+    however long (`anchored_root_binding`, `foreign_checkpoint_refused`).
+  - A checkpoint pins, as a hand-over does: no branch leaving before it is
+    taken.
 - Bounds. A box decodes at most 1024 links, 64 devices and 65 seals a link
   and 32 hand-overs a chain (an account replaces its key at most 32 times),
   checks every signature before the chain's

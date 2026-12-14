@@ -50,6 +50,28 @@ pub struct HandOver {
     pub witnessed: [u8; 64],
 }
 
+// A checkpoint (docs/design/storage.md, Checkpoints): a link the root in
+// force signs that also carries what the rules need of every link before it,
+// so a chain can start from it and the links before are no longer read. Its
+// generation is sealed to every device and the recovery half again, and the
+// older generations' keys are sealed inside it, so data of any age opens
+// from the checkpoint on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    // the root in force after it (its signer)
+    pub root: Key,
+    // the devices vouched for after it, sorted
+    pub vouched: Vec<Key>,
+    // every key that was ever the account's root, up to it, sorted
+    pub roots: Vec<Key>,
+    // every key that was ever one of its devices (signing keys), up to and
+    // with it, sorted
+    pub devices: Vec<Key>,
+    // the generations before this link's, sealed under it (`archive_aad`):
+    // each its number and its keys
+    pub archive: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub gen: u64,
@@ -64,16 +86,31 @@ pub struct Link {
     pub prev: Vec<u8>,
     pub signer: Key,
     pub hand_over: Option<HandOver>,
+    pub checkpoint: Option<Checkpoint>,
     pub signature: [u8; 64],
 }
 
+// The chain from link `start` on: the whole chain when 0; otherwise its first
+// link is a checkpoint and `before` the hash of the link before it, which
+// that checkpoint's signature covers (as every link's covers the one before)
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Account {
     pub owner: Key,
+    pub start: u64,
+    pub before: [u8; 32],
     pub links: Vec<Link>,
 }
 
 const MAGIC: &[u8; 8] = b"CTYACCT1";
+// a chain with a checkpoint: where it starts, and each link's kind before it
+const MAGIC2: &[u8; 8] = b"CTYACCT2";
+// a checkpoint's lists of every root and every device ever, and its
+// archive's generations: far beyond a lifetime (a revoke a day for 100 years
+// is 36,500), and a bound on what is decoded
+pub const MOST_EVER: usize = 65_536;
+// a generation in the archive: its number and its keys
+const ARCHIVED: usize = 8 + 96;
+pub const MOST_ARCHIVE: usize = MOST_EVER * ARCHIVED + 40;
 // links in a chain: far more than a lifetime of devices and revokes, and a
 // bound on the rule checks anyone can make a box run (they grow with the
 // square of the links and the devices, and with the hand-overs)
@@ -124,6 +161,32 @@ fn put_link_body(w: &mut Writer, l: &Link) {
         w.raw(&h.root);
         w.raw(&h.witness);
     }
+    // a checkpoint's state, after that: a link without one is laid out as
+    // before checkpoints existed
+    if let Some(c) = &l.checkpoint {
+        w.raw(b"commonty checkpoint v1");
+        w.raw(&c.root);
+        for list in [&c.vouched, &c.roots, &c.devices] {
+            w.u64(list.len() as u64);
+            for k in list {
+                w.raw(k);
+            }
+        }
+        w.bytes(&c.archive);
+    }
+}
+
+fn archive_aad(owner: &Key, gen: u64) -> Vec<u8> {
+    let mut a = b"commonty generation archive ".to_vec();
+    a.extend_from_slice(owner);
+    a.extend_from_slice(&gen.to_le_bytes());
+    a
+}
+
+fn sorted(mut v: Vec<Key>) -> Vec<Key> {
+    v.sort();
+    v.dedup();
+    v
 }
 
 fn prev_aad(owner: &Key, gen: u64) -> Vec<u8> {
@@ -137,18 +200,52 @@ impl Account {
     pub fn new(owner: Key) -> Account {
         Account {
             owner,
+            start: 0,
+            before: [0; 32],
             links: vec![],
         }
     }
 
-    // what link `i` signs: the owner, its place, the link before (by hash) and itself
+    // how many links the chain has had, from its first: the links before a
+    // checkpoint it starts from included
+    pub fn len(&self) -> usize {
+        self.start as usize + self.links.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    // the root the links here are checked from: the first root, or the root
+    // the checkpoint this chain starts from names
+    fn first(&self) -> Key {
+        match self.links.first().and_then(|l| l.checkpoint.as_ref()) {
+            Some(c) if self.start > 0 => c.root,
+            _ => self.owner,
+        }
+    }
+
+    // the checkpoint this chain starts from, if it starts from one
+    pub fn base(&self) -> Option<&Checkpoint> {
+        (self.start > 0).then(|| self.links.first().and_then(|l| l.checkpoint.as_ref())).flatten()
+    }
+
+    // links the rules see before this chain's own: one (the checkpoint's
+    // state as a link, `core_links`) when it starts from a checkpoint
+    fn off(&self) -> usize {
+        usize::from(self.start > 0)
+    }
+
+    // what link `i` (here) signs: the owner, its place in the whole chain, the
+    // link before (by hash) and itself
     fn signed(&self, i: usize, l: &Link) -> Vec<u8> {
         let mut w = Writer::default();
         w.raw(b"commonty account link v1");
         w.raw(&self.owner);
-        w.u64(i as u64);
+        w.u64(self.start + i as u64);
         let before = match i.checked_sub(1).and_then(|j| self.links.get(j)) {
             Some(p) => *blake3::hash(&link_bytes(p)).as_bytes(),
+            None if self.start > 0 => self.before,
             None => [0; 32],
         };
         w.raw(&before);
@@ -156,23 +253,40 @@ impl Account {
         w.buf
     }
 
+    // A chain with no checkpoint is laid out as before checkpoints existed
+    // (CTYACCT1), so boxes and Workers that predate them read it; one with
+    // a checkpoint says where it starts and each link's kind (CTYACCT2)
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(MAGIC);
+        let v2 = self.start > 0 || self.links.iter().any(|l| l.checkpoint.is_some());
+        w.raw(if v2 { MAGIC2 } else { MAGIC });
         w.raw(&self.owner);
+        if v2 {
+            w.u64(self.start);
+            w.raw(&self.before);
+        }
         w.u64(self.links.len() as u64);
         for l in &self.links {
-            w.bytes(&link_bytes(l));
+            if v2 {
+                let mut b = vec![u8::from(l.hand_over.is_some()) | (u8::from(l.checkpoint.is_some()) << 1)];
+                b.extend(link_bytes(l));
+                w.bytes(&b);
+            } else {
+                w.bytes(&link_bytes(l));
+            }
         }
         w.buf
     }
 
     pub fn decode(b: &[u8]) -> Result<Account, Error> {
         let mut r = Reader::new(b);
-        if r.raw(8)? != MAGIC {
-            return Err(Error::Corrupt("not an account"));
-        }
+        let v2 = match r.raw(8)? {
+            m if m == MAGIC => false,
+            m if m == MAGIC2 => true,
+            _ => return Err(Error::Corrupt("not an account")),
+        };
         let owner = r.hash()?;
+        let (start, before) = if v2 { (r.u64()?, r.hash()?) } else { (0, [0; 32]) };
         let n = r.count(8)?;
         // a bound on what a box checks for anyone who offers a chain
         if n > MOST_LINKS {
@@ -180,7 +294,16 @@ impl Account {
         }
         let mut links = Vec::with_capacity(n);
         for _ in 0..n {
-            links.push(get_link(r.bytes()?)?);
+            let b = r.bytes()?;
+            links.push(if v2 {
+                let (kind, rest) = b.split_first().ok_or(Error::Corrupt("account link"))?;
+                if *kind > 3 {
+                    return Err(Error::Corrupt("account link: kind"));
+                }
+                get_link_as(rest, kind & 1 == 1, kind & 2 == 2)?
+            } else {
+                get_link(b)?
+            });
         }
         if !r.done() {
             return Err(Error::Corrupt("account"));
@@ -188,13 +311,36 @@ impl Account {
         if links.iter().filter(|l| l.hand_over.is_some()).count() > MOST_HAND_OVERS {
             return Err(Error::Corrupt("account: too many hand-overs"));
         }
-        Ok(Account { owner, links })
+        // a chain that starts after its first link starts from a checkpoint
+        if start > 0 && links.first().is_none_or(|l| l.checkpoint.is_none()) {
+            return Err(Error::Corrupt("account: starts from no checkpoint"));
+        }
+        Ok(Account { owner, start, before, links })
     }
 
+    // The links as the rules see them. A chain that starts from a checkpoint
+    // has its state put first as a link of its own, signed by its root and
+    // listing the devices vouched for: the checkpoint after it (by the root,
+    // so it vouches for no one it adds) leaves exactly those vouched, and the
+    // root in force is its root (core::account::vouched, root_at)
     fn core_links(&self) -> Vec<CoreLink> {
-        self.links
-            .iter()
-            .map(|l| CoreLink {
+        let base = self.base().map(|c| {
+            let l = &self.links[0];
+            CoreLink {
+                signer: c.root,
+                gen: if l.prev.is_empty() { l.gen } else { l.gen.saturating_sub(1) },
+                devices: c.vouched.clone(),
+                sealed_prev: false,
+                hands_over: false,
+                new_root: [0; 32],
+                witness: [0; 32],
+                recovery: l.recovery,
+                device_seals: vec![],
+                sealed_to: vec![],
+            }
+        });
+        base.into_iter()
+            .chain(self.links.iter().map(|l| CoreLink {
                 signer: l.signer,
                 gen: l.gen,
                 devices: l.devices.iter().map(|d| d.sign).collect(),
@@ -205,7 +351,7 @@ impl Account {
                 recovery: l.recovery,
                 device_seals: l.devices.iter().map(|d| d.seal).collect(),
                 sealed_to: l.seals.iter().map(|s| s.to).collect(),
-            })
+            }))
             .collect()
     }
 
@@ -221,14 +367,74 @@ impl Account {
                 && l.hand_over.as_ref().is_none_or(|h| {
                     verify(&h.root, &msg, &h.proof) && verify(&h.witness, &msg, &h.witnessed)
                 })
-        }) && chain_ok(&self.owner, &self.core_links())
+        }) && chain_ok(&self.first(), &self.core_links())
             && self.room_ok()
+            && self.checkpoints_ok()
+    }
+
+    // Every checkpoint is the root's, carries the state the links before it
+    // make (on from the checkpoint this chain starts from, if any) and seals
+    // its generation to each of its devices and its recovery half; the one
+    // this chain starts from, which nothing here comes before, is taken for
+    // its root's word and only checked to agree with itself. After a
+    // checkpoint, no device is a key that was ever a root, and no hand-over
+    // names a key that was ever a root or a device
+    fn checkpoints_ok(&self) -> bool {
+        let (mut roots, mut ever) = match self.base() {
+            Some(c) => (c.roots.clone(), c.devices.clone()),
+            None => (vec![self.owner], vec![]),
+        };
+        for (i, l) in self.links.iter().enumerate() {
+            let sealed: Vec<Key> = l.seals.iter().map(|s| s.to).collect();
+            if l.devices.iter().any(|d| roots.contains(&d.sign)) {
+                return false;
+            }
+            if let Some(h) = &l.hand_over {
+                if roots.contains(&h.root) || ever.contains(&h.root) {
+                    return false;
+                }
+                roots.push(h.root);
+            }
+            ever.extend(l.devices.iter().map(|d| d.sign));
+            let Some(c) = &l.checkpoint else { continue };
+            let all_sealed = l.devices.iter().map(|d| d.seal).chain([l.recovery]).all(|k| sealed.contains(&k));
+            let shape = l.hand_over.is_none()
+                && c.root == l.signer
+                && c.vouched == sorted(c.vouched.clone())
+                && c.roots == sorted(c.roots.clone())
+                && c.devices == sorted(c.devices.clone())
+                && c.roots.contains(&c.root)
+                && all_sealed;
+            if !shape {
+                return false;
+            }
+            if i == 0 && self.start > 0 {
+                // the base: its own word, but consistent
+                let listed: Vec<Key> = l.devices.iter().map(|d| d.sign).collect();
+                if !c.vouched.iter().all(|k| listed.contains(k)) || !listed.iter().all(|k| c.devices.contains(k)) {
+                    return false;
+                }
+                continue;
+            }
+            if i == 0 {
+                // the first link of a whole chain is no checkpoint
+                return false;
+            }
+            let state_ok = l.signer == self.root_at(i)
+                && c.vouched == sorted(self.vouched_at(i + 1))
+                && c.roots == sorted(roots.clone())
+                && c.devices == sorted(ever.clone());
+            if !state_ok {
+                return false;
+            }
+        }
+        true
     }
 
     // device links since the root last signed one: at DEVICE_RUN, a device
     // signs no more until the recovery key does
     pub fn device_run(&self) -> usize {
-        let mut root = self.owner;
+        let mut root = self.first();
         let mut run = 0;
         for (i, l) in self.links.iter().enumerate() {
             if i > 0 {
@@ -247,7 +453,7 @@ impl Account {
     // can follow it
     fn room_ok(&self) -> bool {
         // the root in force, followed in one pass
-        let mut root = self.owner;
+        let mut root = self.first();
         let mut run = 0;
         let keys = |ds: &[Member]| {
             let mut k = ds.iter().map(|d| (d.sign, d.seal)).collect::<Vec<_>>();
@@ -283,14 +489,19 @@ impl Account {
         self.root_at(self.links.len())
     }
 
-    // the root in force for link `i`: after the links before it
+    // the root in force for link `i` (here): after the links before it
     pub fn root_at(&self, i: usize) -> Key {
-        root_at(&self.owner, &self.core_links(), i)
+        root_at(&self.first(), &self.core_links(), i + self.off())
     }
 
     // the devices a vouched device brought in (core::account::vouched)
     pub fn vouched(&self) -> Vec<Key> {
-        vouched(&self.owner, &self.core_links(), self.links.len())
+        self.vouched_at(self.links.len())
+    }
+
+    // the same, after the links here before `i`
+    fn vouched_at(&self, i: usize) -> Vec<Key> {
+        vouched(&self.first(), &self.core_links(), i + self.off())
     }
 
     // Whether a vouched device holding `held` (`me` its key) does not follow
@@ -305,26 +516,31 @@ impl Account {
         if self.owner != held.owner || !held.vouched().contains(me) {
             return false;
         }
-        // where the chains part (this one may extend `held`, or fork off it:
-        // a chain the old root signed again from an earlier link)
-        let common = self.common(held);
-        if self.links.len() <= common {
+        // compared from one start: a chain that cannot be (it leaves before
+        // a checkpoint the other starts from) is followed by nobody anyway
+        let Some((theirs, held)) = aligned(self, held) else {
+            return false;
+        };
+        let (this, held) = (&theirs, &held);
+        if this.links.len() <= this.common(held) {
             return false;
         }
-        let v0 = vouched(&self.owner, &held.core_links(), common);
-        if backed_from(&self.core_links(), common, &v0) {
+        let common = this.common(held);
+        let v0 = held.vouched_at(common);
+        if backed_from(&this.core_links(), common + this.off(), &v0) {
             return false;
         }
-        let left = self.vouched();
+        let left = this.vouched();
         let all_gone = !v0.iter().any(|k| left.contains(k));
-        let me_gone = self.member(me).is_none();
-        let full = self.links.len() > MOST_LINKS - HEADROOM;
+        let me_gone = this.member(me).is_none();
+        let full = this.links.len() > MOST_LINKS - HEADROOM;
         all_gone || me_gone || full
     }
 
-    // links up to and including the last hand-over
+    // links here up to and including the last hand-over, or the checkpoint
+    // this chain starts from
     pub fn pinned(&self) -> usize {
-        pinned(&self.core_links())
+        pinned(&self.core_links()).saturating_sub(self.off()).max(self.off())
     }
 
     pub fn last(&self) -> Option<&Link> {
@@ -351,22 +567,44 @@ impl Account {
         self.devices().iter().find(|d| d.sign == *sign)
     }
 
-    // whether this chain is `other` with links added (or the same)
+    // whether this chain is `other` with links added (or the same), from
+    // whichever starts later
     pub fn extends(&self, other: &Account) -> bool {
         self.owner == other.owner
-            && self.links.len() >= other.links.len()
-            && self.links.iter().zip(&other.links).all(|(a, b)| same_link(a, b))
+            && self.len() >= other.len()
+            && aligned(self, other).is_some_and(|(a, b)| {
+                a.links.len() >= b.links.len() && a.links.iter().zip(&b.links).all(|(x, y)| same_link(x, y))
+            })
     }
 
-    // how many links this chain shares with `other` from the start: a link is
-    // what its signer signed, so a copy signed again (another signature over
-    // the same link) is the same link and never a fork
+    // how many links (here) this chain shares with `other`, from the same
+    // start: a link is what its signer signed, so a copy signed again
+    // (another signature over the same link) is the same link and never a fork
     pub fn common(&self, other: &Account) -> usize {
+        if self.start != other.start || self.before != other.before {
+            return 0;
+        }
         self.links
             .iter()
             .zip(&other.links)
             .take_while(|(a, b)| same_link(a, b))
             .count()
+    }
+
+    // The same chain from link `start` on, which must be a checkpoint: the
+    // links before it are left out, and nothing it says changes
+    pub fn rebased(&self, start: u64) -> Option<Account> {
+        let i = usize::try_from(start.checked_sub(self.start)?).ok()?;
+        if i == 0 {
+            return Some(self.clone());
+        }
+        self.links.get(i)?.checkpoint.as_ref()?;
+        Some(Account {
+            owner: self.owner,
+            start,
+            before: *blake3::hash(&link_bytes(&self.links[i - 1])).as_bytes(),
+            links: self.links[i..].to_vec(),
+        })
     }
 
     // Whether a holder of `held` takes this chain instead (core::account::
@@ -380,13 +618,63 @@ impl Account {
     // `replaces`, for a chain already found valid (a box checks it once,
     // before its lock)
     pub fn replaces_valid(&self, held: &Account) -> bool {
+        self.replaces_anchored(held, None)
+    }
+
+    // `replaces_valid`, where `anchor` is the root in force the checked
+    // users log holds for this account (its signed head's word), if known.
+    // A chain from a checkpoint the holder cannot line up with its own (the
+    // links between are not here) is taken only when that checkpoint is
+    // signed by the root in force in the chain held or by the anchor, and
+    // goes further: anyone can make a key and sign a checkpoint with it, so
+    // length alone never decides.
+    pub fn replaces_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool {
+        if self.owner != held.owner {
+            return false;
+        }
+        let Some((this, held_from)) = aligned(self, held) else {
+            return self.base_anchored(held, anchor) && self.start as usize >= held.len() && self.len() > held.len();
+        };
+        this.replaces_aligned(&held_from)
+    }
+
+    // Whether this chain's start is one the holder of `held` (or of nothing)
+    // can stand on: the first root's own first link, or a checkpoint whose
+    // root, or the root in force at this chain's head, is a root the holder
+    // trusts: the root in force in `held`, or `anchor` (the users log's root,
+    // or the recovery key a device was set up with). A root in force other
+    // than the checkpoint's signed a hand-over in this chain (valid() checks
+    // its proof over the links before), so it vouches for them.
+    pub fn base_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool {
+        match self.base() {
+            None => true,
+            Some(c) => {
+                let trusted = |k: &Key| (!held.links.is_empty() && *k == held.root()) || anchor == Some(k);
+                trusted(&c.root) || trusted(&self.root())
+            }
+        }
+    }
+
+    // what link `i` here signs (for tests and fixtures that make links by hand)
+    #[doc(hidden)]
+    pub fn link_message(&self, i: usize, l: &Link) -> Vec<u8> {
+        self.signed(i, l)
+    }
+
+    // whether two chains line up from one start (the checkpoint the later starts from)
+    pub fn aligns_with(&self, other: &Account) -> bool {
+        aligned(self, other).is_some()
+    }
+
+    fn replaces_aligned(&self, held: &Account) -> bool {
+        let off = self.off();
         let common = self.common(held);
         let by_root = self
             .links
             .get(common)
             .is_some_and(|l| l.signer == self.root_at(common));
         // two hand-overs racing from one old root (core::account::race_wins)
-        let race = race_wins(&self.owner, &held.core_links(), &self.core_links(), common);
+        let race = race_wins(&self.first(), &held.core_links(), &self.core_links(), common + off);
         self.owner == held.owner
             && may_replace(
                 held.links.len() as u64,
@@ -402,14 +690,14 @@ impl Account {
     // links, and the last one's id (what its signer signed)
     pub fn head(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        w.u64(self.links.len() as u64);
+        w.u64(self.len() as u64);
         w.raw(&self.links.last().map_or([0; 32], link_id));
         w.buf
     }
 
     // whether a head names this chain's newest link
     pub fn is_head(&self, head: &[u8]) -> bool {
-        self.reaches(head) && head_len(head) == Some(self.links.len())
+        self.reaches(head) && head_len(head) == Some(self.len())
     }
 
     // whether this chain has the link a head names (it extends that chain);
@@ -421,7 +709,10 @@ impl Account {
         };
         match (n as usize).checked_sub(1) {
             None => true,
-            Some(i) => self.links.get(i).is_some_and(|l| {
+            // before the checkpoint this chain starts from: the root that
+            // signed the checkpoint went past it
+            Some(i) if i < self.start as usize => true,
+            Some(i) => self.links.get(i - self.start as usize).is_some_and(|l| {
                 link_id(l) == h || *blake3::hash(&link_bytes(l)).as_bytes() == h
             }),
         }
@@ -476,6 +767,7 @@ impl Account {
             prev,
             signer: signer.public(),
             hand_over: None,
+            checkpoint: None,
             signature: [0; 64],
         };
         link.signature = signer.sign(&self.signed(self.links.len(), &link));
@@ -552,6 +844,7 @@ impl Account {
                 proof: [0; 64],
                 witnessed: [0; 64],
             }),
+            checkpoint: None,
             signature: [0; 64],
         };
         let msg = self.signed(self.links.len(), &link);
@@ -571,6 +864,8 @@ impl Account {
     pub fn resigned_from(&self, from: usize, root: &dyn KeySigner) -> Account {
         let mut out = Account {
             owner: self.owner,
+            start: self.start,
+            before: self.before,
             links: self.links[..from.min(self.links.len())].to_vec(),
         };
         for l in self.links.iter().skip(from) {
@@ -580,6 +875,84 @@ impl Account {
             out.links.push(l);
         }
         out
+    }
+
+    // every key that was a root, and every device key, in the links here
+    // before `i` (and before the checkpoint this chain starts from)
+    fn ever_before(&self, i: usize) -> (Vec<Key>, Vec<Key>) {
+        let (mut roots, mut ever) = match self.base() {
+            Some(c) => (c.roots.clone(), c.devices.clone()),
+            None => (vec![self.owner], vec![]),
+        };
+        for l in self.links.iter().take(i) {
+            if let Some(h) = &l.hand_over {
+                roots.push(h.root);
+            }
+            ever.extend(l.devices.iter().map(|d| d.sign));
+        }
+        (sorted(roots), sorted(ever))
+    }
+
+    // A checkpoint (docs/design/storage.md, Checkpoints), signed by the root
+    // in force: the devices and generation as they are, the generation sealed
+    // again to each device and the recovery half, and every older generation
+    // of `ring` (whoever signs holds them all: the recovery key opens every
+    // one) sealed inside it. Then `compacted` is the chain from it.
+    pub fn checkpoint(&mut self, root: &dyn KeySigner, ring: &Ring) -> Result<(), Error> {
+        let last = self.last().cloned().ok_or(Error::Refused("an account with no links has nothing to keep".into()))?;
+        let keys = ring.gens.get(&last.gen).ok_or(Error::Refused("this generation's keys are not here".into()))?;
+        let mut plain = Vec::new();
+        for (g, k) in ring.gens.range(..last.gen) {
+            plain.extend_from_slice(&g.to_le_bytes());
+            plain.extend_from_slice(&k.to_bytes());
+        }
+        let archive = if plain.is_empty() {
+            vec![]
+        } else {
+            crypto::seal(&keys.wrap(), &archive_aad(&self.owner, last.gen), &plain)?
+        };
+        let mut to: Vec<Key> = last.devices.iter().map(|d| d.seal).chain([last.recovery]).collect();
+        to.sort();
+        to.dedup();
+        let seals = to
+            .iter()
+            .map(|t| Ok(Sealed { to: *t, sealed: seal_to(t, &keys.to_bytes())? }))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let i = self.links.len();
+        let (roots, mut devices) = self.ever_before(i);
+        devices.extend(last.devices.iter().map(|d| d.sign));
+        let mut link = Link {
+            gen: last.gen,
+            recovery: last.recovery,
+            devices: last.devices.clone(),
+            seals,
+            prev: vec![],
+            signer: root.public(),
+            hand_over: None,
+            checkpoint: Some(Checkpoint {
+                root: root.public(),
+                vouched: sorted(self.vouched()),
+                roots,
+                devices: sorted(devices),
+                archive,
+            }),
+            signature: [0; 64],
+        };
+        link.signature = root.sign(&self.signed(i, &link));
+        self.push_checked(link)
+    }
+
+    // The chain from its newest checkpoint on: what boxes keep and readers
+    // start from; the links before it are no longer read
+    pub fn compacted(&self) -> Account {
+        let at = self.links.iter().rposition(|l| l.checkpoint.is_some()).unwrap_or(0);
+        self.rebased(self.start + at as u64).unwrap_or_else(|| self.clone())
+    }
+
+    // whether a checkpoint is due: the chain here past half of what a box
+    // takes, or of the hand-overs (the app asks for the recovery key then)
+    pub fn checkpoint_due(&self) -> bool {
+        self.links.len() > MOST_LINKS / 2 || self.links.iter().filter(|l| l.hand_over.is_some()).count() > MOST_HAND_OVERS / 2
     }
 
     // The generations whoever holds `unseal` (a device's key, or the recovery
@@ -601,6 +974,18 @@ impl Account {
         };
         loop {
             ring.gens.insert(g, keys.clone());
+            // a checkpoint at this generation carries every one before it
+            if let Some(l) = self.links.iter().find(|l| l.gen == g && l.checkpoint.as_ref().is_some_and(|c| !c.archive.is_empty())) {
+                let c = l.checkpoint.as_ref().map(|c| c.archive.as_slice()).unwrap_or_default();
+                if let Ok(plain) = crypto::open(&keys.wrap(), &archive_aad(&self.owner, g), c) {
+                    for e in plain.chunks_exact(ARCHIVED) {
+                        let older = u64::from_le_bytes(e[..8].try_into().unwrap_or_default());
+                        if let (true, Ok(k)) = (older < g, GenKeys::from_bytes(&e[8..])) {
+                            ring.gens.entry(older).or_insert(k);
+                        }
+                    }
+                }
+            }
             // the link that moved to generation g carries the one before it
             let Some(i) = self
                 .links
@@ -658,7 +1043,17 @@ fn link_bytes(l: &Link) -> Vec<u8> {
     w.buf
 }
 
+// a link as chains before checkpoints laid it out: a hand-over told by its length
 fn get_link(b: &[u8]) -> Result<Link, Error> {
+    get_link_with(b, None)
+}
+
+// a link of a chain that says each link's kind
+fn get_link_as(b: &[u8], hand_over: bool, checkpoint: bool) -> Result<Link, Error> {
+    get_link_with(b, Some((hand_over, checkpoint)))
+}
+
+fn get_link_with(b: &[u8], kind: Option<(bool, bool)>) -> Result<Link, Error> {
     let mut r = Reader::new(b);
     let gen = r.u64()?;
     let recovery = r.hash()?;
@@ -700,12 +1095,48 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
     }
     let signer = r.hash()?;
     // after the signer: the signature alone, or a hand-over's new root and
-    // witness, their signatures and the signature
-    let hand_over = match r.left() {
-        64 => None,
-        256 => {
-            let root = r.hash()?;
-            let witness = r.hash()?;
+    // witness, their signatures and the signature; with the kind said, a
+    // checkpoint's state after the hand-over's keys
+    let (has_hand_over, has_checkpoint) = match kind {
+        Some(k) => k,
+        None => match r.left() {
+            64 => (false, false),
+            256 => (true, false),
+            _ => return Err(Error::Corrupt("account link")),
+        },
+    };
+    let keys = if has_hand_over { Some((r.hash()?, r.hash()?)) } else { None };
+    let checkpoint = if has_checkpoint {
+        if r.raw(22)? != b"commonty checkpoint v1" {
+            return Err(Error::Corrupt("account link: checkpoint"));
+        }
+        let root = r.hash()?;
+        let mut lists = Vec::with_capacity(3);
+        for most in [MOST_DEVICES, MOST_EVER, MOST_EVER] {
+            let n = r.count(32)?;
+            if n > most {
+                return Err(Error::Corrupt("account link: checkpoint too long"));
+            }
+            let mut v = Vec::with_capacity(n);
+            for _ in 0..n {
+                v.push(r.hash()?);
+            }
+            lists.push(v);
+        }
+        let archive = r.bytes()?.to_vec();
+        if archive.len() > MOST_ARCHIVE {
+            return Err(Error::Corrupt("account link: archive too long"));
+        }
+        let devices = lists.pop().unwrap_or_default();
+        let roots = lists.pop().unwrap_or_default();
+        let vouched = lists.pop().unwrap_or_default();
+        Some(Checkpoint { root, vouched, roots, devices, archive })
+    } else {
+        None
+    };
+    let hand_over = match keys {
+        None => None,
+        Some((root, witness)) => {
             let mut sig = || -> Result<[u8; 64], Error> {
                 r.raw(64)?
                     .try_into()
@@ -720,7 +1151,6 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
                 witnessed,
             })
         }
-        _ => return Err(Error::Corrupt("account link")),
     };
     let signature: [u8; 64] = r
         .raw(64)?
@@ -737,8 +1167,25 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
         prev,
         signer,
         hand_over,
+        checkpoint,
         signature,
     })
+}
+
+// Two chains of one owner from one start: the one that starts earlier taken
+// from the checkpoint the other starts from (both as they are when they
+// start alike). None when that cannot be: the earlier does not reach that
+// checkpoint, or holds another link there
+fn aligned(a: &Account, b: &Account) -> Option<(Account, Account)> {
+    let start = a.start.max(b.start);
+    let (a2, b2) = (a.rebased(start), b.rebased(start));
+    let (x, y) = (a2?, b2?);
+    // from a checkpoint: the same one, after the same link
+    let same = start == 0
+        || x.links.is_empty()
+        || y.links.is_empty()
+        || (x.before == y.before && same_link(&x.links[0], &y.links[0]));
+    same.then_some((x, y))
 }
 
 // whether a device takes a chain a box holds over its own: by the boxes' rule,
@@ -747,9 +1194,17 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
 // answer), never one a box names: a chain of another owner, however valid,
 // is never taken (valid() checks the first link is that owner's root)
 pub fn newer(mine: &Account, theirs: &Account) -> bool {
+    newer_anchored(mine, theirs, None)
+}
+
+// `newer`, with the root the users log holds for the account (`anchor`):
+// a chain from a checkpoint is taken only from a root this device already
+// stands on (its own chain's, or the anchor), never for its length
+pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: Option<&Key>) -> bool {
     theirs.owner == mine.owner
         && theirs != mine
-        && (mine.links.is_empty() && theirs.valid() || theirs.replaces(mine))
+        && theirs.valid()
+        && (mine.links.is_empty() && theirs.base_anchored(mine, anchor) || theirs.replaces_anchored(mine, anchor))
 }
 
 #[cfg(test)]
@@ -863,6 +1318,7 @@ mod tests {
             prev: vec![9; MOST_PREV],
             signer: [2; 32],
             hand_over: Some(HandOver { root: [3; 32], witness: [4; 32], proof: [5; 64], witnessed: [6; 64] }),
+            checkpoint: None,
             signature: [8; 64],
         };
         let b = link_bytes(&l);
@@ -976,6 +1432,197 @@ mod tests {
         assert!(!thief.replaces(&back) && !revoked.replaces(&back));
         // the head a box keeps names exactly the chain it took
         assert!(revoked.reaches(&base.head()) && !thief.reaches(&revoked.head()));
+    }
+
+    // Checkpoints (docs/design/storage.md, Checkpoints): an account far past
+    // the old caps (1024 links, 32 hand-overs) stays valid from its newest
+    // checkpoint; every generation stays readable from it by the devices and
+    // the recovery key; a device revoked before a checkpoint gets no
+    // generation at or after it; a box holding the whole chain, an older
+    // checkpoint's or none takes the newer one, never the other way
+    #[test]
+    fn an_account_past_the_old_caps_lives_on_from_its_checkpoints() {
+        let mut root = Keys::from_master([7; 32]);
+        let first = root.owner();
+        let (laptop, lm) = dev(1);
+        let (_, pm) = dev(2);
+        let g0 = root.gen0();
+        let mut a = Account::new(first);
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone(), pm.clone()], &g0, None, &[]).unwrap();
+        let whole_held = a.clone();
+        let mut ring = Ring::default();
+        ring.gens.insert(0, g0.clone());
+        let mut prev = g0.clone();
+        let mut g = 0u64;
+        let mut old_box = a.clone();
+        let (mut hand_overs, mut round) = (0, 0);
+        while a.len() < 3 * MOST_LINKS || hand_overs < MOST_HAND_OVERS + 8 {
+            round += 1;
+            // devices change the generation (the phone revoked in the first),
+            // then the root signs before their run is out
+            for _ in 0..DEVICE_RUN {
+                g += 1;
+                let next = GenKeys::from_secret(prev.naming, blake3::hash(&g.to_le_bytes()).as_bytes());
+                let rec = a.last().unwrap().recovery;
+                a.append(&laptop, g, rec, vec![lm.clone()], &next, Some(&prev), &[]).unwrap();
+                ring.gens.insert(g, next.clone());
+                prev = next;
+            }
+            if round % 2 == 0 {
+                // a hand-over, witnessed by the laptop
+                g += 1;
+                let new = Keys::from_master(*blake3::hash(&[&g.to_le_bytes()[..], b"root"].concat()).as_bytes());
+                let next = GenKeys::from_secret(prev.naming, &[round as u8; 32]);
+                a.hand_over(root.signer(), new.signer(), &laptop, new.recovery_public(), &next, &prev).unwrap();
+                ring.gens.insert(g, next.clone());
+                prev = next;
+                root = new;
+                hand_overs += 1;
+            } else {
+                let devices = a.devices().to_vec();
+                let rec = a.last().unwrap().recovery;
+                a.append(root.signer(), g, rec, devices, &prev, None, &[]).unwrap();
+            }
+            if round % 40 == 0 {
+                a.checkpoint(root.signer(), &ring).unwrap();
+                let c = a.compacted();
+                assert!(c.valid(), "the chain from its checkpoint checks");
+                // a box holding an older chain takes it at the root the users
+                // log holds (the root moved since: alone, it would not)
+                assert!(c.replaces_anchored(&old_box, Some(&root.owner())), "a box holding an older chain takes it");
+                assert!(!c.replaces(&old_box) || old_box.root() == root.owner());
+                assert!(!old_box.replaces(&c) && !whole_held.replaces(&c), "never back");
+                old_box = c.clone();
+                a = c;
+            }
+        }
+        assert!(a.len() > 3 * MOST_LINKS);
+        assert!(a.links.len() < MOST_LINKS / 2);
+        let back = Account::decode(&a.encode()).unwrap();
+        assert_eq!(back, a);
+        assert!(back.valid());
+        // from nothing, it is taken only from the root the users log holds
+        // (the checkpoint's): anyone can make a key and sign a checkpoint
+        let cp_root = back.base().unwrap().root;
+        assert!(!newer(&Account::new(first), &back));
+        assert!(newer_anchored(&Account::new(first), &back, Some(&cp_root)));
+        assert!(!newer_anchored(&Account::new(first), &back, Some(&[9; 32])));
+        // every generation readable from the checkpoint: the laptop's and the
+        // recovery key's rings open generation 0 (data from the first day)
+        let lring = back.ring(&lm.seal, &|b| crate::keys::DeviceKey::unseal(&laptop, b));
+        assert_eq!(lring.gens.len() as u64, g + 1);
+        assert!(lring.gens[&0].to_bytes() == g0.to_bytes());
+        let rring = back.ring(&root.recovery_public(), &|b| root.unseal(b));
+        assert_eq!(rring.gens.len() as u64, g + 1);
+        // the phone, revoked before any checkpoint, is sealed nothing here
+        assert!(back.links.iter().all(|l| l.seals.iter().all(|s| s.to != pm.seal)));
+        // a checkpoint that lies about who is vouched for is refused by a
+        // holder of the links before it; one a device signs, by everyone
+        let mut lie = back.clone();
+        lie.checkpoint(root.signer(), &ring).unwrap();
+        let last = lie.links.len() - 1;
+        if let Some(c) = lie.links[last].checkpoint.as_mut() {
+            c.vouched.clear();
+        }
+        let lie = lie.resigned_from(last, root.signer());
+        assert!(!lie.valid());
+        let mut by_device = back.clone();
+        assert!(by_device.checkpoint(&laptop, &ring).is_err());
+    }
+
+    // The chains of old (CTYACCT1) read and write as they did, byte for
+    // byte; a checkpoint moves one to CTYACCT2, which a box holding the old
+    // takes
+    #[test]
+    fn old_chains_keep_their_bytes_and_move_on_with_a_checkpoint() {
+        let root = Keys::from_master([9; 32]);
+        let g0 = root.gen0();
+        let (laptop, lm) = dev(1);
+        let (_, pm) = dev(2);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &g0, None, &[]).unwrap();
+        a.append(&laptop, 0, root.recovery_public(), vec![lm.clone(), pm.clone()], &g0, None, &[pm.seal]).unwrap();
+        let old = a.encode();
+        assert_eq!(&old[..8], b"CTYACCT1");
+        assert_eq!(Account::decode(&old).unwrap().encode(), old);
+        // the old layout, field by field: magic, owner, count, each link
+        let mut w = Writer::default();
+        w.raw(b"CTYACCT1");
+        w.raw(&root.owner());
+        w.u64(2);
+        for l in &a.links {
+            w.bytes(&link_bytes(l));
+        }
+        assert_eq!(w.buf, old);
+        let mut ring = Ring::default();
+        ring.gens.insert(0, g0);
+        let mut b = a.clone();
+        b.checkpoint(root.signer(), &ring).unwrap();
+        let c = b.compacted();
+        assert_eq!(&c.encode()[..8], b"CTYACCT2");
+        assert_eq!((c.start, c.links.len(), c.len()), (2, 1, 3));
+        let c2 = Account::decode(&c.encode()).unwrap();
+        assert_eq!(c2, c);
+        assert!(c2.valid() && c2.replaces(&a) && !a.replaces(&c2));
+        assert!(c2.reaches(&a.head()) && b.is_head(&c2.head()));
+        assert_eq!(c2.devices(), a.devices());
+        assert_eq!(c2.vouched(), a.vouched());
+    }
+
+    // An attacker's own root, signing a checkpoint far past the owner's chain
+    // that lists the owner's devices: refused by a device holding the chain,
+    // by one holding nothing, and by a box, whatever its length, unless the
+    // users log holds that root (which only the owner's hand-over moves)
+    #[test]
+    fn a_checkpoint_of_another_root_is_never_taken_for_its_length() {
+        let root = Keys::from_master([3; 32]);
+        let (laptop, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &root.gen0(), None, &[]).unwrap();
+        let mallory = Keys::from_master([66; 32]);
+        let mut ring = Ring::default();
+        ring.gens.insert(0, mallory.gen0());
+        // mallory's chain for this owner: a checkpoint at a huge start
+        let cp = Checkpoint {
+            root: mallory.owner(),
+            vouched: vec![lm.sign],
+            roots: sorted(vec![mallory.owner(), root.owner()]),
+            devices: vec![lm.sign],
+            archive: vec![],
+        };
+        let seals = sorted(vec![lm.seal, mallory.recovery_public()])
+            .iter()
+            .map(|t| Sealed { to: *t, sealed: seal_to(t, &mallory.gen0().to_bytes()).unwrap() })
+            .collect();
+        let mut forged = Account { owner: root.owner(), start: 1 << 40, before: [1; 32], links: vec![] };
+        let mut l = Link {
+            gen: 0,
+            recovery: mallory.recovery_public(),
+            devices: vec![lm.clone()],
+            seals,
+            prev: vec![],
+            signer: mallory.owner(),
+            hand_over: None,
+            checkpoint: Some(cp),
+            signature: [0; 64],
+        };
+        l.signature = KeySigner::sign(mallory.signer(), &forged.signed(0, &l));
+        forged.links.push(l);
+        assert!(forged.valid(), "it checks by itself: what it is anchored to decides");
+        assert!(!forged.replaces(&a) && !forged.replaces_anchored(&a, Some(&root.owner())));
+        assert!(!newer(&a, &forged) && !newer(&Account::new(root.owner()), &forged));
+        assert!(!newer_anchored(&Account::new(root.owner()), &forged, Some(&root.owner())));
+        // the owner's own checkpoint far on is taken: its root is the root held
+        let mut own = a.clone();
+        own.checkpoint(root.signer(), &{
+            let mut r = Ring::default();
+            r.gens.insert(0, root.gen0());
+            r
+        })
+        .unwrap();
+        let own = own.compacted();
+        assert!(own.replaces(&a) && newer(&a, &own));
+        let _ = laptop;
     }
 
     // The security review's crafted chain: a link that keeps the generation

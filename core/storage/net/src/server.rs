@@ -658,9 +658,10 @@ impl PieceServer {
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
             Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
             // free bytes, then the total: older callers read only the first
+            // and what it can do (boxes::FEATURE_CHECKPOINTS)
             Op::Free => s
                 .space()
-                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), commonty_storage::boxes::FEATURE_CHECKPOINTS.to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
             // after every check above, as any request: the box's disks
@@ -793,9 +794,13 @@ impl PieceServer {
             .filter(|a| a.owner == *owner && (known || a.valid()));
         // the chain held, while it is the head the box remembers; the head
         // alone otherwise, and then only its exact extension
+        // a chain from a checkpoint this box cannot line up with the one held:
+        // only when the users log holds that checkpoint's root
+        let holds = |r: &Key| self.roots.as_ref().is_some_and(|g| g.check(owner, r, crate::wire::now()) == crate::removed::RootSays::Holds);
+        let anchor = new.base().and_then(|c| [new.root(), c.root].into_iter().find(|r| holds(r)));
         let taken = match (&held, &head) {
-            (Some(old), Some(h)) if old.is_head(h) => new.replaces_valid(old),
-            (Some(old), None) => new.replaces_valid(old),
+            (Some(old), Some(h)) if old.is_head(h) => new.replaces_anchored(old, anchor.as_ref()),
+            (Some(old), None) => new.replaces_anchored(old, anchor.as_ref()),
             (_, Some(h)) => new.reaches(h),
             (None, None) => true,
         };
@@ -821,8 +826,7 @@ impl PieceServer {
                     if held.as_ref().is_some_and(|old| {
                         // a true extension of what is held, at its root, keeping
                         // each device as it was (its signing and sealing keys)
-                        new.common(old) == old.links.len()
-                            && new.links.len() >= old.links.len()
+                        new.extends(old)
                             && old.root() == new.root()
                             && new.devices().iter().all(|d| old.devices().iter().any(|o| o.sign == d.sign && o.seal == d.seal))
                     }) && !self.roots.as_ref().is_some_and(|g| g.refuses(owner, &new.root(), crate::wire::now())) =>
@@ -842,6 +846,10 @@ impl PieceServer {
         if !taken {
             return Answer::status(Status::Refused, "not newer than the account here");
         }
+        // kept from its newest checkpoint on: the links before it are no
+        // longer read (docs/design/storage.md, Checkpoints)
+        let new = new.compacted();
+        let body = &new.encode();
         if let Err(e) = self
             .store
             .put(name, body)

@@ -422,6 +422,16 @@ impl PieceStore for RemoteStore {
         Ok(u64::from_le_bytes(b))
     }
 
+    // a box that says it takes chains from a checkpoint, in the free answer's
+    // third word (older boxes say nothing, and do not)
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        let b = self.ok(Op::Free, "", 0, 0, vec![])?;
+        Ok(b.get(16..24)
+            .and_then(|w| w.try_into().ok())
+            .map(u64::from_le_bytes)
+            .is_some_and(|f| f & commonty_storage::boxes::FEATURE_CHECKPOINTS != 0))
+    }
+
     // a box that answers with its total after its free bytes (older ones do not)
     fn space(&self) -> io::Result<(u64, u64)> {
         let b = self.ok(Op::Free, "", 0, 0, vec![])?;

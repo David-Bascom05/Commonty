@@ -7,7 +7,10 @@ pub use direct::{Cached, Direct};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
-use crate::account::{newer, Account, Member, ACCOUNT};
+use crate::account::{newer_anchored, Account, Member, ACCOUNT};
+
+// how long a box's word on taking checkpoints is kept before it is asked again
+const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
@@ -227,6 +230,12 @@ pub struct Client {
     // vouched one taking part: not followed (`Account::strips_vouched`); the
     // owner answers it by replacing the recovery key from here
     pub stripped: bool,
+    // the root in force the users log holds for this account (the app sets
+    // it from the checked log): a chain from a checkpoint is taken only from
+    // this root or the root of the chain held, never for its length
+    pub root_anchor: Option<Key>,
+    // each box's word on taking chains from a checkpoint, by place
+    checkpoint_caps: HashMap<u64, (Option<bool>, std::time::Instant)>,
     // what a sync last told each place of this device's catalog (its change
     // key, when), and which of the other devices' catalogs it took in (their
     // marks): a sync with nothing new writes and reads no catalog
@@ -677,6 +686,8 @@ impl Client {
             root: None,
             held: false,
             stripped: false,
+            root_anchor: None,
+            checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
             health_told: Mutex::new(None),
@@ -1030,6 +1041,54 @@ impl Client {
     // set up with one, the generations sealed to it taken in, devices that
     // left retired, and the chain given to boxes that lack it. A device the
     // account no longer lists is refused: it was revoked.
+    // Every box this device writes to says it takes chains from a
+    // checkpoint (storage.md, Checkpoints); until then none is written, since
+    // a chain holding one is one an older box cannot read at all. Only a box's
+    // own "yes" counts: one that says no, or does not answer, holds it back
+    // (and is named, `old_boxes`). Each answer is kept for an hour, and a box
+    // attached again is asked again.
+    fn boxes_take_checkpoints(&mut self) -> bool {
+        if self.stores.is_empty() {
+            return false;
+        }
+        let places: Vec<u64> = self.stores.keys().copied().collect();
+        for p in places {
+            if self.checkpoint_caps.get(&p).is_some_and(|(_, at)| at.elapsed() < CAPS_FOR) {
+                continue;
+            }
+            let s = self.stores[&p].clone();
+            let said = (0..2).find_map(|_| s.takes_checkpoints().ok());
+            self.checkpoint_caps.insert(p, (said, std::time::Instant::now()));
+        }
+        self.old_boxes().is_empty()
+    }
+
+    // The boxes that hold checkpoints back: too old to take one, or not
+    // answering; each named with why
+    pub fn old_boxes(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .stores
+            .keys()
+            .filter_map(|p| {
+                let why = match self.checkpoint_caps.get(p).map(|(s, _)| *s) {
+                    Some(Some(true)) => return None,
+                    Some(Some(false)) => "too old",
+                    _ => "not yet confirmed",
+                };
+                let name = self.cat.boxes.iter().find(|b| b.place == *p).map_or_else(|| p.to_string(), |b| b.name.clone());
+                Some(format!("{name} ({why})"))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    // the root this device stands on besides its own chain's: the users
+    // log's, or the recovery key it was set up with
+    fn anchor(&self) -> Option<Key> {
+        self.root_anchor.or_else(|| self.root.as_ref().map(|r| r.owner()))
+    }
+
     pub fn refresh_account(&mut self) -> Result<(), Error> {
         let before = self.account.clone();
         let mut reached = false;
@@ -1039,7 +1098,7 @@ impl Client {
                     reached = true;
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
-                        if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                        if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
                             if a.strips_vouched(&self.account, &self.device.public()) {
                                 self.stripped = true;
                                 continue;
@@ -1058,7 +1117,7 @@ impl Client {
         if let Some(svc) = &self.account_service {
             for b in svc.newest() {
                 if let Ok(a) = Account::decode(&b) {
-                    if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                    if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
                         if a.strips_vouched(&self.account, &self.device.public()) {
                             self.stripped = true;
                             continue;
@@ -1107,6 +1166,7 @@ impl Client {
                 let seal = self.device.seal_public();
                 self.account
                     .append(root.signer(), g, recovery, devices, &keys, None, &[seal])?;
+
             }
             self.root = None;
         }
@@ -1278,19 +1338,28 @@ impl Client {
     // boxes refuse it from the moment they take the link and what is written
     // next uses keys it never had. Records it signed are signed again here,
     // and nothing is re-encrypted (storage.md, Key hierarchy, Revoking).
-    // The recovery key typed once: a link it signs, changing nothing, so the
-    // devices may make DEVICE_RUN changes again (account.rs, room)
+    // The recovery key typed once: a checkpoint it signs, changing nothing,
+    // so the devices may make DEVICE_RUN changes again (account.rs, room)
+    // and the chain starts from it
     pub fn renew_with_root(&mut self, root: &Keys) -> Result<(), Error> {
         self.refresh_account()?;
         if self.account.links.is_empty() || root.owner() != self.account.root() {
             return Err(Error::Refused("that is not this account's recovery key".into()));
         }
-        let (g, keys) = self.ring.current();
-        let (g, keys) = (g, keys.clone());
-        let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
-        let devices = self.account.devices().to_vec();
         let before = self.account.clone();
-        self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
+        // a checkpoint (storage.md, Checkpoints): the chain starts from it
+        // from now on, so no cap on links or hand-overs is ever reached; with
+        // a box too old to take one, a link that changes nothing, as before
+        if self.boxes_take_checkpoints() {
+            self.account.checkpoint(root.signer(), &self.ring)?;
+            self.account = self.account.compacted();
+        } else {
+            let (g, keys) = self.ring.current();
+            let (g, keys) = (g, keys.clone());
+            let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
+            let devices = self.account.devices().to_vec();
+            self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
+        }
         let (taken, why) = self.push_account_why();
         if taken == 0 {
             self.account = before;
@@ -1529,6 +1598,15 @@ impl Client {
             .values()
             .filter_map(|s| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
             .filter(|a| a.owner == mine.owner && a.valid())
+            // compared from the checkpoint this device's chain starts from: a
+            // box's chain from before it, from there (one that leaves before
+            // it is never taken back, as before a hand-over); one from a later
+            // checkpoint, this device takes at its next look
+            .filter_map(|a| match a.start.cmp(&mine.start) {
+                std::cmp::Ordering::Less => a.rebased(mine.start),
+                std::cmp::Ordering::Equal => Some(a),
+                std::cmp::Ordering::Greater => None,
+            })
             .collect();
         let mut extensions: Vec<&Account> = chains
             .iter()
@@ -1655,6 +1733,11 @@ impl Client {
             next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
         }
         self.ring.gens.insert(plan.gen, new);
+        // and a checkpoint, when every box takes one: the chain kept from it
+        if self.boxes_take_checkpoints() {
+            next.checkpoint(root.signer(), &self.ring)?;
+            next = next.compacted();
+        }
         self.account = next;
         self.save_keys()?;
         for d in &plan.removed {
@@ -2078,6 +2161,8 @@ impl Client {
         name: &str,
         store: Arc<dyn PieceStore>,
     ) {
+        // a box attached again is asked again what it takes
+        self.checkpoint_caps.remove(&place);
         if !self.cat.boxes.iter().any(|b| b.place == place) {
             self.cat.boxes.push(BoxRec {
                 place,
@@ -5213,7 +5298,10 @@ pub fn finish_join_in(
         .iter()
         .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
         .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        .max_by_key(|a| a.links.len())
+        // only a chain that opens to the keys the approving device sealed
+        // (anyone can list this device in a chain of a root of their own)
+        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
+        .max_by_key(|a| a.len())
         .ok_or(Error::Tampered(
             "no box reached has an account of that owner listing this device",
         ))?;
@@ -5276,6 +5364,21 @@ pub fn join_with_way(
     owner: Key,
     boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
 ) -> Result<Client, Error> {
+    join_with_way_at(dir, device_name, way, device, owner, None, boxes)
+}
+
+// The same, with the root in force the users log holds for the account
+// (`anchor`): a chain from a checkpoint is taken only when that root signed
+// the checkpoint; with no anchor, only a chain from the first root's link
+pub fn join_with_way_at(
+    dir: &Path,
+    device_name: &str,
+    way: Arc<dyn DeviceKey>,
+    device: Arc<dyn DeviceKey>,
+    owner: Key,
+    anchor: Option<Key>,
+    boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
+) -> Result<Client, Error> {
     let mut why = Vec::new();
     if boxes.is_empty() {
         why.push("this device knows no boxes".to_string());
@@ -5298,6 +5401,8 @@ pub fn join_with_way(
                 Some("holds another owner's account")
             } else if !a.valid() {
                 Some("holds an account that does not check")
+            } else if !a.base_anchored(&Account::new(owner), anchor.as_ref()) {
+                Some("holds an account from a checkpoint the users log's root did not sign")
             } else if a.member(&way.public()).is_none() {
                 Some("its account does not list that way in")
             } else {
@@ -5311,7 +5416,7 @@ pub fn join_with_way(
                 None => Some(a),
             }
         })
-        .max_by_key(|a| a.links.len())
+        .max_by_key(|a| a.len())
         .ok_or_else(|| {
             Error::Refused(format!(
                 "no box reached has this account listing that way in ({})",

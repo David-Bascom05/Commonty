@@ -23,7 +23,7 @@ use commonty_app_core::commands::{
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{
-    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way, request_join_in,
+    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way_at, request_join_in,
     Access, Client,
 };
 use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
@@ -304,6 +304,8 @@ impl Device {
             device_changes_left: self
                 .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
                 .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
+            checkpoint_due: self.with_client(|c| Ok(c.account().checkpoint_due())).unwrap_or(false),
+            old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
         })
     }
@@ -790,6 +792,15 @@ impl Device {
 
     /// The fleet's boxes into this device's catalog (net.rs, Net::learn)
     pub(crate) fn learn_boxes(&self, c: &mut Client) {
+        // the root the checked log holds for this account (as last read): the
+        // device takes a chain from a checkpoint only from it or its own
+        // chain's root (storage.md, Checkpoints)
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let (Some(st), Some(account)) = (seen, self.bound().and_then(|b| b.key())) {
+            if let Some(i) = rules::find(&st.signin, &account) {
+                c.root_anchor = Some(st.signin.accounts[i].root);
+            }
+        }
         let n = self.net.learn(c, self.cfg.storage_url.as_deref(), self.cfg.storage_key.as_ref());
         if n > 0 {
             eprintln!("{n} of the fleet's boxes new to this device");
@@ -1104,12 +1115,14 @@ impl Device {
             account: None,
         };
         let boxes = self.known_boxes(&access);
-        let client = join_with_way(
+        let anchor = st.signin.accounts[i].root;
+        let client = join_with_way_at(
             &self.storage_dir(),
             &signin::device_name(),
             way.clone(),
             device.clone(),
             root,
+            Some(anchor),
             boxes,
         )
         .map_err(|e| e.to_string())?;

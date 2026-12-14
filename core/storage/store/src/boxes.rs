@@ -28,7 +28,18 @@ pub trait PieceStore: Send + Sync {
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
         Ok(vec![])
     }
+    // whether the store takes account chains from a checkpoint (CTYACCT2,
+    // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
+    // too old to read them answers without saying; an error is neither (ask
+    // again). A store that checks no chain takes any
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
 }
+
+// what a box's free-space answer says it can do, in a third word after free
+// and total bytes: it takes account chains from a checkpoint
+pub const FEATURE_CHECKPOINTS: u64 = 1;
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
@@ -545,6 +556,9 @@ impl PieceStore for Scoped {
     }
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.inner.takes_checkpoints()
     }
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()
