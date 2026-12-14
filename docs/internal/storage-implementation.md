@@ -79,9 +79,19 @@ Fixed in this round:
 Open:
 
 - `git` (the blocker above).
-- `storage-boxes` (six VMs, advisory on GitHub's AMD runners) has passed its
-  record checks but not a whole run yet. The run with the silent-holder fix
-  had not finished when this was written.
+- `storage-boxes` (six VMs, advisory on GitHub's AMD runners) has not
+  passed a whole run yet. At f1a2ad6e it got through every subtest up to the
+  liar box, where:
+  - A test check written before retention expected the store to be owned by
+    the piece server's user. It is now the retention authority's; fixed at
+    84c0a171, and a run of that commit was going when this was written.
+  - One of two attempts blamed an honest box: the Worker mailed "a2 failed a
+    storage check: could not prove it holds piece 2 ... rebuilt onto it". a2
+    had given that rebuilt copy away (repair "removed"), so the Worker's
+    `movedAway` should have excused it. Likely cause, not yet confirmed: it
+    needs the keep record's seen generation for the piece to equal the
+    lease's exactly (`kp.seen[l.piece] !== e.gen`), and a piece rebuilt
+    twice leaves them different.
 - Pinned copies have no VM test for expiry. Expiry itself is unit-tested
   (`retention_lifecycle`). Which boxes admit a commit varies, so the VM sees
   either "removed" or "retained".
