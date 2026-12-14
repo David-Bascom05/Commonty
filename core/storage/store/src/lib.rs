@@ -25,6 +25,7 @@ pub mod recovery_list;
 pub mod recovery_certificate;
 pub mod nofollow;
 pub mod paged;
+pub mod paged_set;
 pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;

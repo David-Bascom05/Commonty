@@ -314,7 +314,7 @@ fn with_index<R>(root:&Path,custody:bool,report:Report<'_>,query:impl FnOnce(&In
         Report::All=>attribute_index(root,caches.get(root).unwrap().rows.clone())?,
         Report::Namespace(namespace)=>{
             let mut row=caches.get(root).unwrap().rows.get(namespace).cloned().unwrap_or_default();
-            for file in index_files(root){if file.exists(){let index=crate::reference_index::ReferenceIndex::open(&file,false)?;let(weight,total,_)=index.ownership_share(namespace)?;if total>0{row.metadata_bytes+=((index_size(&file)? as u128)*(weight as u128)/(total as u128)) as u64;}}}
+            for file in index_files(root){if file.join("root").exists(){let index=crate::reference_index::ReferenceIndex::open(&file,false)?;let(weight,total,_)=index.ownership_share(namespace)?;if total>0{row.metadata_bytes+=((index_size(&file)? as u128)*(weight as u128)/(total as u128)) as u64;}}}
             BTreeMap::from([(namespace.to_string(),row)])
         },Report::None=>BTreeMap::new(),
     };
@@ -362,14 +362,14 @@ fn usage_namespace_slice(store:&DirStore,namespace:&str)->io::Result<Usage>{
 pub(crate) fn user_bytes(store:&DirStore)->io::Result<u64>{when_reconciled(store.root(),||user_bytes_slice(store))}
 fn user_bytes_slice(store:&DirStore)->io::Result<u64>{
     let root=store.root();let (_,mut bytes)=with_index(root,false,Report::None,|index|index.user_bytes)?;
-    for path in index_files(root){if path.exists(){let index=crate::reference_index::ReferenceIndex::open(&path,false)?;let(system,total,_)=index.ownership_share("system")?;if total>0{let physical=index_size(&path)?;let shared=((physical as u128)*(total.saturating_sub(system) as u128)/(total as u128)) as u64;bytes=bytes.checked_add(shared).ok_or_else(||bad("index aggregate charge overflow"))?;}}}
+    for path in index_files(root){if path.join("root").exists(){let index=crate::reference_index::ReferenceIndex::open(&path,false)?;let(system,total,_)=index.ownership_share("system")?;if total>0{let physical=index_size(&path)?;let shared=((physical as u128)*(total.saturating_sub(system) as u128)/(total as u128)) as u64;bytes=bytes.checked_add(shared).ok_or_else(||bad("index aggregate charge overflow"))?;}}}
     Ok(bytes)
 }
 
-fn index_files(root:&Path)->[PathBuf;2]{[crate::reference_index::path(root),root.join(".retained-v1/reference-index.next.sqlite")]}
-fn index_size(path:&Path)->io::Result<u64>{let mut bytes=fs::metadata(path)?.len();let journal=path.with_file_name(format!("{}-journal",path.file_name().unwrap().to_string_lossy()));if let Ok(metadata)=fs::metadata(journal){bytes=bytes.checked_add(metadata.len()).ok_or_else(||bad("index size overflow"))?;}Ok(bytes)}
+fn index_files(root:&Path)->[PathBuf;1]{[crate::reference_index::path(root)]}
+fn index_size(path:&Path)->io::Result<u64>{crate::reference_index::size(path)}
 fn attribute_index(root:&Path,mut rows:BTreeMap<String,Usage>)->io::Result<BTreeMap<String,Usage>> {
-    for path in index_files(root){if !path.exists(){continue;}
+    for path in index_files(root){if !path.join("root").exists(){continue;}
         let index=crate::reference_index::ReferenceIndex::open(&path,false)?;let owners=index.ownership()?;
         let total=owners.values().try_fold(0u64,|sum,n|sum.checked_add(*n)).ok_or_else(||bad("reference index ownership overflow"))?;
         if total==0{continue;}let physical=index_size(&path)?;let mut attributed=0u64;

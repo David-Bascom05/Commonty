@@ -14,11 +14,16 @@ impl Staged {
     pub fn keep(self){}
 }
 
-fn index(base:&Path)->Result<rusqlite::Connection,Error>{
-    let db=rusqlite::Connection::open(base.join("sources.sqlite")).map_err(sql_error)?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-256; PRAGMA temp_store=FILE; PRAGMA max_page_count=4096; CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS intents(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS upload_cursor(id INTEGER PRIMARY KEY CHECK(id=1), after TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cursor(id INTEGER PRIMARY KEY CHECK(id=1), after TEXT NOT NULL);").map_err(sql_error)?;Ok(db)
+// the names of staged sources ("s:<id>") and queued intents ("i:<name>"),
+// with where reclamation and uploads left off: a cache of the directories
+fn index(base:&Path)->Result<crate::paged_set::PagedSet,Error>{crate::paged_set::PagedSet::open(&base.join("index")).map_err(index_error)}
+fn index_error(error:std::io::Error)->Error{Error::Refused(format!("queued source index: {error}"))}
+// the first entry after the position, or from the start again
+fn next_from(db:&crate::paged_set::PagedSet,prefix:&str,position:&str)->Result<Option<String>,Error>{
+    let after=db.position(position);
+    let next=match db.next_after(prefix,&format!("{prefix}{after}")).map_err(index_error)?{Some(n)=>Some(n),None=>db.next_after(prefix,"").map_err(index_error)?};
+    Ok(next.map(|n|n[prefix.len()..].to_string()))
 }
-fn sql_error(error:rusqlite::Error)->Error{Error::Refused(format!("queued source index: {error}"))}
 fn lock(base:&Path,wait:bool)->Result<Option<fs::File>,Error>{
     fs::create_dir_all(base)?;let file=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(base.join("staging.lock"))?;
     if wait{return crate::boxes::exclusive_file_lock(file).map(Some).map_err(Error::from);}
@@ -31,17 +36,13 @@ fn lock(base:&Path,wait:bool)->Result<Option<fs::File>,Error>{
 /// claim is used. The publication lock excludes active staging and root writes.
 type Validate<'a>=&'a mut dyn FnMut(&Path,[u8;32])->Result<(),Error>;
 pub fn reclaim(base:&Path,intents:&Path,validate:Validate)->Result<usize,Error>{
-    use rusqlite::OptionalExtension;
-    let Some(_lock)=lock(base,false)?else{return Ok(0);};let db=index(base)?;
-    let after:String=db.query_row("SELECT after FROM cursor WHERE id=1",[],|row|row.get(0)).optional().map_err(sql_error)?.unwrap_or_default();
-    let selected:Option<String>=db.query_row("SELECT id FROM sources WHERE id>?1 ORDER BY id LIMIT 1",[&after],|row|row.get(0)).optional().map_err(sql_error)?;
-    let selected=match selected{Some(id)=>Some(id),None=>db.query_row("SELECT id FROM sources ORDER BY id LIMIT 1",[],|row|row.get(0)).optional().map_err(sql_error)?};
-    let Some(id)=selected else{return Ok(0);};
+    let Some(_lock)=lock(base,false)?else{return Ok(0);};let mut db=index(base)?;
+    let Some(id)=next_from(&db,"s:","reclaim")? else{return Ok(0);};
     let key:[u8;32]=hex::decode(&id).map_err(|_|Error::Corrupt("queued source index"))?.try_into().map_err(|_|Error::Corrupt("queued source index"))?;
     let intent=intents.join(format!("{id}.stream"));
     match fs::symlink_metadata(&intent){
         Ok(_)=>{
-            db.execute("INSERT INTO cursor(id,after) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET after=excluded.after",[&id]).map_err(sql_error)?;
+            db.set_position("reclaim",&id).map_err(index_error)?;
             validate(&intent,key)?;return Ok(0);
         },
         Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
@@ -65,48 +66,44 @@ pub fn reclaim(base:&Path,intents:&Path,validate:Validate)->Result<usize,Error>{
     if empty {
         match fs::remove_dir(&path){Ok(())=>{},Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},Err(error)=>return Err(error.into())}
         crate::retention::sync_parents(base,base)?;
-        db.execute("DELETE FROM sources WHERE id=?1",[&id]).map_err(sql_error)?;
-        db.execute("DELETE FROM intents WHERE name=?1",[format!("{id}.stream")]).map_err(sql_error)?;
-        db.execute("INSERT INTO cursor(id,after) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET after=excluded.after",[&id]).map_err(sql_error)?;
+        db.apply(&std::collections::BTreeMap::from([(format!("s:{id}"),false),(format!("i:{id}.stream"),false)])).map_err(index_error)?;
+        db.set_position("reclaim",&id).map_err(index_error)?;
     }
     crate::retention::sync_parents(base,base)?;Ok(removed)
 }
 /// Rebuild the index once per app start from the files themselves: the
 /// staged source directories and the queued intents are authoritative, the
-/// SQLite index is a disposable cache of their names and the upload cursor,
-/// never consulted to decide that something may be deleted.
+/// index is a disposable cache of their names and the upload position, in
+/// our paged format, never consulted to decide that something may be deleted.
 pub fn discover_legacy(base:&Path,intents:&Path)->Result<bool,Error>{
     let Some(_lock)=lock(base,false)?else{return Ok(false);};
+    // the SQLite index of older releases
     for suffix in ["","-wal","-shm","-journal"]{match fs::remove_file(base.join(format!("sources.sqlite{suffix}"))){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}}
-    let db=index(base)?;
-    db.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;let mut batch=0;
-    let commit=|db:&rusqlite::Connection,batch:&mut usize|->Result<(),Error>{*batch+=1;if *batch==128{db.execute_batch("COMMIT; BEGIN IMMEDIATE").map_err(sql_error)?;*batch=0;}Ok(())};
-    for entry in fs::read_dir(base)? {let entry=entry?;if !entry.file_type()?.is_dir(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
-        if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) {db.execute("INSERT OR IGNORE INTO sources(id) VALUES(?1)",[name]).map_err(sql_error)?;commit(&db,&mut batch)?;}
-    }
-    match fs::read_dir(intents){
-        Ok(entries)=>for entry in entries {let entry=entry?;if !entry.file_type()?.is_file(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
-            if (name.ends_with(".sealed")||name.ends_with(".stream")) && name.len()<=255 {db.execute("INSERT OR IGNORE INTO intents(name) VALUES(?1)",[name]).map_err(sql_error)?;commit(&db,&mut batch)?;}
-        },
-        Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
-        Err(error)=>return Err(error.into()),
-    }
-    db.execute_batch("COMMIT").map_err(sql_error)?;Ok(true)
+    let mut db=index(base)?;
+    db.rebuild(&mut |add|{
+        for entry in fs::read_dir(base)? {let entry=entry?;if !entry.file_type()?.is_dir(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
+            if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) {add(format!("s:{name}"))?;}
+        }
+        match fs::read_dir(intents){
+            Ok(entries)=>for entry in entries {let entry=entry?;if !entry.file_type()?.is_file(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
+                if (name.ends_with(".sealed")||name.ends_with(".stream")) && name.len()<=255 {add(format!("i:{name}"))?;}
+            },
+            Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(error)=>return Err(error),
+        }
+        Ok(())
+    }).map_err(index_error)?;Ok(true)
 }
 /// At most 32 indexed candidate lookups, never a whole directory scan.
 pub fn next_intent(base:&Path,intents:&Path)->Result<Option<PathBuf>,Error>{
-    use rusqlite::OptionalExtension;
-    let Some(_lock)=lock(base,false)?else{return Ok(None);};let db=index(base)?;
+    let Some(_lock)=lock(base,false)?else{return Ok(None);};let mut db=index(base)?;
     let mut seen=std::collections::BTreeSet::new();
     for _ in 0..32 {
-        let after:String=db.query_row("SELECT after FROM upload_cursor WHERE id=1",[],|row|row.get(0)).optional().map_err(sql_error)?.unwrap_or_default();
-        let next:Option<String>=db.query_row("SELECT name FROM intents WHERE name>?1 ORDER BY name LIMIT 1",[&after],|row|row.get(0)).optional().map_err(sql_error)?;
-        let next=match next {Some(name)=>Some(name),None=>db.query_row("SELECT name FROM intents ORDER BY name LIMIT 1",[],|row|row.get(0)).optional().map_err(sql_error)?};
-        let Some(name)=next else{return Ok(None);};if !seen.insert(name.clone()){return Ok(None);}
+        let Some(name)=next_from(&db,"i:","upload")? else{return Ok(None);};if !seen.insert(name.clone()){return Ok(None);}
         if name.contains('/') || name.contains('\\') || name.len()>255{return Err(Error::Corrupt("queued intent index"));}
-        db.execute("INSERT INTO upload_cursor(id,after) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET after=excluded.after",[&name]).map_err(sql_error)?;
+        db.set_position("upload",&name).map_err(index_error)?;
         let path=intents.join(&name);
-        match fs::symlink_metadata(&path){Ok(meta) if meta.is_file()=>return Ok(Some(path)),Ok(_)=>return Err(Error::Corrupt("queued intent is not a file")),Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{db.execute("DELETE FROM intents WHERE name=?1",[&name]).map_err(sql_error)?;},Err(error)=>return Err(error.into())}
+        match fs::symlink_metadata(&path){Ok(meta) if meta.is_file()=>return Ok(Some(path)),Ok(_)=>return Err(Error::Corrupt("queued intent is not a file")),Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{db.remove(&format!("i:{name}")).map_err(index_error)?;},Err(error)=>return Err(error.into())}
     }Ok(None)
 }
 /// A durable remote commit permits dropping the queued intent. Its unlink is
@@ -120,11 +117,9 @@ pub fn extend_chain(previous:&[u8;32],plain:&[u8])->[u8;32]{
 }
 pub fn stage(base:&Path,id:[u8;32],public:&[u8;32],input:&mut dyn Read)->Result<Staged,Error>{
     let lock=lock(base,true)?.ok_or(Error::Corrupt("queued staging lock"))?;
-    let db=index(base)?;
-    db.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;
-    db.execute("INSERT INTO sources(id) VALUES(?1)",[hex::encode(id)]).map_err(sql_error)?;
-    db.execute("INSERT INTO intents(name) VALUES(?1)",[format!("{}.stream",hex::encode(id))]).map_err(sql_error)?;
-    db.execute_batch("COMMIT").map_err(sql_error)?;
+    let mut db=index(base)?;
+    if db.contains(&format!("s:{}",hex::encode(id))).map_err(index_error)?{return Err(Error::Refused("queued source already staged".into()));}
+    db.apply(&std::collections::BTreeMap::from([(format!("s:{}",hex::encode(id)),true),(format!("i:{}.stream",hex::encode(id)),true)])).map_err(index_error)?;
     crate::retention::sync_parents(base.parent().unwrap_or(base),base)?;
     let path=base.join(hex::encode(id));
     let mut builder=fs::DirBuilder::new();
@@ -157,7 +152,7 @@ pub fn read_chunk(base:&Path,source:&Source,index:u64,device:&dyn DeviceKey)->Re
     if frame.len()!=HEADER+want || &frame[..8]!=b"CTYOUT01" || frame[8..40]!=source.id || frame[40..48]!=index.to_be_bytes() || frame[48..52]!=(want as u32).to_be_bytes(){return Err(Error::Corrupt("queued upload source binding"));}
     frame.drain(..HEADER);Ok(frame)
 }
-#[cfg(test)]fn remove(base:&Path,source:&Source)->Result<(),Error>{let _lock=lock(base,true)?;fs::remove_dir_all(base.join(hex::encode(source.id)))?;index(base)?.execute("DELETE FROM sources WHERE id=?1",[hex::encode(source.id)]).map_err(sql_error)?;crate::retention::sync_parents(base,base)?;Ok(())}
+#[cfg(test)]fn remove(base:&Path,source:&Source)->Result<(),Error>{let _lock=lock(base,true)?;fs::remove_dir_all(base.join(hex::encode(source.id)))?;index(base)?.remove(&format!("s:{}",hex::encode(source.id))).map_err(index_error)?;crate::retention::sync_parents(base,base)?;Ok(())}
 #[cfg(test)]mod tests{
     use super::*;use crate::keys::FileDeviceKey;
     #[test]fn encrypted_outbox_streams_bounded_chunks_binds_order_and_cleans_unpublished_data(){
@@ -187,7 +182,7 @@ pub fn read_chunk(base:&Path,source:&Source,index:u64,device:&dyn DeviceKey)->Re
         let staged=stage(&base,[46;32],&device.seal_public(),&mut std::io::Cursor::new(b"queued")).unwrap();let source=staged.source().clone();
         let intent=intents.join(format!("{}.stream",hex::encode(source.id)));fs::write(&intent,b"intent").unwrap();staged.keep();
         let orphan=stage(&base,[47;32],&device.seal_public(),&mut std::io::Cursor::new(b"orphan")).unwrap();let orphan_id=orphan.source().id;orphan.keep();
-        fs::remove_file(base.join("sources.sqlite")).unwrap();let _=fs::remove_file(base.join("sources.sqlite-wal"));
+        fs::remove_dir_all(base.join("index")).unwrap();
         assert!(next_intent(&base,&intents).unwrap().is_none(),"an empty cache knows nothing");
         assert!(discover_legacy(&base,&intents).unwrap());
         assert_eq!(next_intent(&base,&intents).unwrap().unwrap(),intent);
@@ -196,9 +191,9 @@ pub fn read_chunk(base:&Path,source:&Source,index:u64,device:&dyn DeviceKey)->Re
     }
     #[test]fn queued_intent_selection_is_indexed_and_bounds_missing_candidate_work(){
         let dir=tempfile::tempdir().unwrap();let base=dir.path().join("data");let intents=dir.path().join("intents");fs::create_dir(&intents).unwrap();
-        assert!(discover_legacy(&base,&intents).unwrap());let db=index(&base).unwrap();
-        for i in 0..100{db.execute("INSERT INTO intents(name) VALUES(?1)",[format!("orphan-{i:04}.sealed")]).unwrap();}
-        assert!(next_intent(&base,&intents).unwrap().is_none());let count:i64=db.query_row("SELECT COUNT(*) FROM intents",[],|row|row.get(0)).unwrap();assert_eq!(count,68);
+        assert!(discover_legacy(&base,&intents).unwrap());let mut db=index(&base).unwrap();
+        db.apply(&(0..100).map(|i|(format!("i:orphan-{i:04}.sealed"),true)).collect()).unwrap();
+        assert!(next_intent(&base,&intents).unwrap().is_none());let db=index(&base).unwrap();let mut count=0;let mut after=String::new();while let Some(n)=db.next_after("i:",&after).unwrap(){count+=1;after=n;}assert_eq!(count,68);
         for _ in 0..3{assert!(next_intent(&base,&intents).unwrap().is_none());}
         fs::write(intents.join("a.sealed"),b"legacy").unwrap();fs::write(intents.join("b.sealed"),b"legacy").unwrap();assert!(discover_legacy(&base,&intents).unwrap());
         let first=next_intent(&base,&intents).unwrap().unwrap();let second=next_intent(&base,&intents).unwrap().unwrap();assert_ne!(first,second);assert_eq!(next_intent(&base,&intents).unwrap().unwrap(),first);

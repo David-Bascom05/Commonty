@@ -566,8 +566,11 @@ mod tests {
             assert!(!retention::pins_for_name(dir.path(),&format!("o/a/dep/{}/3",ledgers.saturating_sub(1))).unwrap().is_empty()||ledgers==0);
             read
         };
-        let (empty,large)=(measure(0),measure(300));
-        assert!(large<empty+32*1024,"absent-name lookup read {empty} bytes with no ledgers, {large} with 300 unrelated");
+        // a lookup reads a page per tree level of the index: bounded by a
+        // few pages however many ledgers there are, never each ledger
+        let (empty,some,many)=(measure(0),measure(300),measure(2000));
+        let bound=empty+3*crate::paged::PAGE as u64;
+        assert!(some<bound&&many<bound,"absent-name lookup read {empty} bytes with no ledgers, {some} with 300 unrelated, {many} with 2000");
     }
     // audit-retention-hardware P2: snapshot maintenance read whole payloads to learn their sizes
     #[test]
@@ -596,7 +599,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();let name="o/a/piece";let bytes=b"keep independently pinned";let digest=key_bytes(bytes);
         store.put(name,bytes).unwrap();let pins=retention::Pins{name:"o/a/recovery/commits/test".into(),digest:"00".repeat(32),dependencies:vec![(name.into(),blake3::hash(bytes).into())]};
         atomic_write(dir.path(),".retained-v1/pins/test",&encoded(&pins).unwrap(),None).unwrap();retention::bootstrap_pin_index(dir.path()).unwrap();
-        let index=rusqlite::Connection::open(crate::reference_index::path(dir.path())).unwrap();index.execute("DELETE FROM refs",[]).unwrap();drop(index);
+        crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),true).unwrap().remove("test").unwrap();
         assert!(retention::pins_for_name(dir.path(),name).unwrap().is_empty());
         store.delete(name).unwrap();cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,0);assert_eq!(store.read_retained(name,&digest).unwrap(),bytes);
     }
