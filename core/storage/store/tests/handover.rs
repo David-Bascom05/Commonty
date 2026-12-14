@@ -799,6 +799,7 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
 
     let new = Keys::generate().unwrap();
     let before = a.account().gen();
+    let acc_before = a.account().clone();
     let r = a.hand_over_by_device(&new, false).unwrap();
     assert_eq!(r.gen, before + 1);
     for b in &bs {
@@ -823,6 +824,17 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
     phone.sync().unwrap();
     assert_eq!(phone.account().root(), new.owner());
     assert_eq!(phone.get("f").unwrap(), data(150_000, 3));
+    // the rule itself: a device's hand-over is followed only at the anchor;
+    // with none, only by a device that holds no chain at all
+    use commonty_storage::client::follows_device_hand_over as follows;
+    let handed = a.account().clone();
+    let empty = Account::new(handed.owner);
+    assert!(follows(&empty, &handed, None), "a device being approved, no anchor yet");
+    assert!(!follows(&empty, &handed, Some(old.owner())), "an anchor known is always enforced");
+    assert!(follows(&empty, &handed, Some(new.owner())));
+    assert!(!follows(&acc_before, &handed, None), "a chain held and no anchor: refused");
+    assert!(!follows(&acc_before, &handed, Some(old.owner())));
+    assert!(follows(&acc_before, &handed, Some(new.owner())));
     // the new key signs from now on, the old one nothing
     let again = Keys::generate().unwrap();
     assert!(a.hand_over(&old, &again, false).is_err());

@@ -212,6 +212,26 @@ fn change_key_of(c: &Catalog) -> String {
     crate::stripe::hex(&blake3::hash(&quiet.encode(true)).as_bytes()[..12])
 }
 
+/// Whether a device holding `held` follows `offered`, as far as hand-overs a
+/// device signed go (a lost recovery key replaced): only at the root it stands
+/// on (`anchor`: the users log's, or the recovery key it was set up with).
+/// With no anchor such a hand-over is refused, fail closed; the one exception
+/// is a device with no chain and no anchor at all (being approved), which
+/// takes what its approver wrote
+pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Option<Key>) -> bool {
+    if held.links.is_empty() && anchor.is_none() {
+        return true;
+    }
+    let from = held.common(offered);
+    let by_device = offered
+        .links
+        .iter()
+        .enumerate()
+        .skip(from.max(1))
+        .any(|(i, l)| l.hand_over.is_some() && l.signer != offered.root_at(i));
+    !by_device || anchor.is_some_and(|k| offered.root() == k)
+}
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -1089,20 +1109,8 @@ impl Client {
         self.root_anchor.or_else(|| self.root.as_ref().map(|r| r.owner()))
     }
 
-    // a chain whose root moved by a device's hand-over past what is held here
-    // (a lost recovery key replaced): followed only at the root this device
-    // stands on (`anchor`: the users log's, or the recovery key it was set up
-    // with). With no anchor known it is refused, fail closed; a device that
-    // holds no chain yet (being approved) takes what its approver wrote
     fn handed_over_ok(&self, a: &Account) -> bool {
-        if self.account.links.is_empty() {
-            return true;
-        }
-        let from = self.account.common(a);
-        let by_device = a.links.iter().enumerate().skip(from.max(1)).any(|(i, l)| {
-            l.hand_over.is_some() && l.signer != a.root_at(i)
-        });
-        !by_device || self.anchor().is_some_and(|k| a.root() == k)
+        follows_device_hand_over(&self.account, a, self.anchor())
     }
 
     pub fn refresh_account(&mut self) -> Result<(), Error> {
