@@ -765,6 +765,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
     } else if (prev === null) {
       if (signer !== owner || l.newRoot !== null) return null;
     } else {
+      // protection is never taken back
+      if (prev.protected && !l.protected) return null;
       const byRoot = signer === root;
       if (!byRoot && !prev.devices.includes(signer)) return null;
       // the last HEADROOM links below MOST_LINKS are the root's alone, and a
@@ -773,7 +775,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
       run = byRoot ? 0 : run + 1;
       if (run > DEVICE_RUN) return null;
       const pairs = (x) => x.devices.map((d, j) => `${d}:${x.deviceSeals[j]}`).sort().join(',');
-      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev)) return null;
+      // unless its one change is the protection mark (account.rs, mark_protected)
+      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev) && !(l.protected && !prev.protected)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
       const up = byRoot ? l.gen > prev.gen : l.gen === prev.gen + 1n;
@@ -867,6 +870,8 @@ export function extendsKeeping(nextWhole, oldWhole) {
 // `logRoot`: the root the users log holds for this owner, when known
 export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   if (hex(nextWhole.owner) !== hex(oldWhole.owner)) return false;
+  // a chain that drops the protection mark never replaces one holding it
+  if (oldWhole.links.some((l) => l.protected) && !nextWhole.links.some((l) => l.protected)) return false;
   const len = (a) => (a.start ?? 0) + a.links.length;
   const both = alignedAccounts(nextWhole, oldWhole);
   // a checkpoint past everything held, whose links before it are not here:
