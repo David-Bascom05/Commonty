@@ -4176,11 +4176,6 @@ rec {
             features = [ "getrandom" ];
           }
           {
-            name = "serde";
-            packageId = "serde";
-            features = [ "derive" ];
-          }
-          {
             name = "serde_json";
             packageId = "serde_json";
           }
@@ -5173,11 +5168,6 @@ rec {
             packageId = "chacha20poly1305";
           }
           {
-            name = "commonty-accounts-worker";
-            packageId = "commonty-accounts-worker";
-            usesDefaultFeatures = false;
-          }
-          {
             name = "commonty-ci-core";
             packageId = "commonty-ci-core";
           }
@@ -5760,10 +5750,6 @@ rec {
             packageId = "blake3";
           }
           {
-            name = "bytes";
-            packageId = "bytes";
-          }
-          {
             name = "commonty-transport";
             packageId = "commonty-transport";
           }
@@ -5775,12 +5761,6 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
-          }
-          {
-            name = "futures-util";
-            packageId = "futures-util";
-            usesDefaultFeatures = false;
-            features = [ "std" ];
           }
           {
             name = "getrandom";
@@ -6053,10 +6033,6 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
-          }
-          {
-            name = "zeroize";
-            packageId = "zeroize";
           }
           {
             name = "zstd";
@@ -6399,10 +6375,6 @@ rec {
             packageId = "commonty-storage-net";
           }
           {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
-          }
-          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -6689,10 +6661,6 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/network/testing; };
         dependencies = [
           {
-            name = "base64";
-            packageId = "base64 0.22.1";
-          }
-          {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
           }
@@ -6763,11 +6731,6 @@ rec {
             packageId = "rustls";
             usesDefaultFeatures = false;
             features = [ "ring" "std" ];
-          }
-          {
-            name = "serde";
-            packageId = "serde";
-            features = [ "derive" ];
           }
           {
             name = "serde_json";
@@ -7358,10 +7321,6 @@ rec {
             packageId = "rustls";
             usesDefaultFeatures = false;
             features = [ "ring" "std" ];
-          }
-          {
-            name = "rustls-pki-types";
-            packageId = "rustls-pki-types";
           }
           {
             name = "sha2";
@@ -8458,7 +8417,7 @@ rec {
           }
           {
             name = "syn";
-            packageId = "syn 3.0.10";
+            packageId = "syn 2.0.119";
             features = [ "full" "extra-traits" ];
           }
         ];
@@ -9120,7 +9079,7 @@ rec {
           }
           {
             name = "syn";
-            packageId = "syn 3.0.10";
+            packageId = "syn 1.0.109";
             usesDefaultFeatures = false;
             features = [ "parsing" "proc-macro" ];
           }
@@ -31496,9 +31455,9 @@ rec {
       };
       "serde" = rec {
         crateName = "serde";
-        version = "1.0.229";
+        version = "1.0.230";
         edition = "2021";
-        sha256 = "1fp04fq4a79bpm61xz1zy0pbz4kpc7d771zii1k3inmszq55jj21";
+        sha256 = "1agphjlp1ay4cakcyjnniwpyc3kn3k980d3p1k771rqyc2sahdw4";
         authors = [
           "Erick Tryzelaar <erick.tryzelaar@gmail.com>"
           "David Tolnay <dtolnay@gmail.com>"
@@ -31630,9 +31589,9 @@ rec {
       };
       "serde_core" = rec {
         crateName = "serde_core";
-        version = "1.0.229";
+        version = "1.0.230";
         edition = "2021";
-        sha256 = "0j1ajiha76h3nmd976il9li6975k121xa7jb39ws8n0yqp4s5p37";
+        sha256 = "0a4xgplrx7pi5c4bhr68cgkfw90n9xg6jscnv78kin5hv7sbil8h";
         authors = [
           "Erick Tryzelaar <erick.tryzelaar@gmail.com>"
           "David Tolnay <dtolnay@gmail.com>"
@@ -31657,9 +31616,9 @@ rec {
       };
       "serde_derive" = rec {
         crateName = "serde_derive";
-        version = "1.0.229";
+        version = "1.0.230";
         edition = "2021";
-        sha256 = "0j4k63i7h1bikxwz2c89ig0hrwbnl9mz1czn85xx99x5cc9dg9g7";
+        sha256 = "0pmqrwi79ni485v1cm8pai5qyvg9kcydapahy2qij7rx9akprbmh";
         procMacro = true;
         authors = [
           "Erick Tryzelaar <erick.tryzelaar@gmail.com>"
@@ -31721,9 +31680,9 @@ rec {
       };
       "serde_json" = rec {
         crateName = "serde_json";
-        version = "1.0.154";
+        version = "1.0.157";
         edition = "2021";
-        sha256 = "1mjby21g8fxhrsfp73yz8wg6n2f4h23ah0nczds409l53f5wrsg7";
+        sha256 = "1k5rgrb1glikgq6gqn0lb9zgmj6v6gc1wp5px74xyn2bhpbhgg6y";
         dependencies = [
           {
             name = "itoa";
