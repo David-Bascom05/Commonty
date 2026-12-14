@@ -1,10 +1,12 @@
 //! A pin ledger of 1,000,000 dependencies: written, reopened (the reference
 //! index rebuilt from it), looked up and audited, with the heap's peak above
 //! the starting point asserted small, and a format 1 ledger at that format's
-//! read bound migrated the same way. One test: the allocator is global.
+//! read bound migrated the same way, and one name's 1,000,000 references in
+//! the reference index streamed. One test: the allocator is global.
 //! Run with `cargo test --release -p commonty-storage --test scale_pins -- --ignored`.
 use commonty_storage::boxes::DirStore;
 use commonty_storage::pin_ledger::{self, Dep};
+use commonty_storage::reference_index::ReferenceIndex;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering as O};
@@ -120,11 +122,34 @@ fn a_million_pin_ledger_is_written_read_and_migrated_in_bounded_memory() {
     assert_eq!(commonty_storage::retention::pins_for_name(&legacy_root, &d.0).unwrap(), vec![d.1]);
     drop(legacy);
 
-    println!("peaks: write {written}, open {opened}, lookups {looked}, audit {audited}, stream {streamed}, migrate {migrated}");
+    // one name in 1,000,000 ledgers: its references stream, never collected
+    let index_path = dir.path().join("index");
+    let base = reset();
+    timed("index 1,000,000 ledgers naming one piece", Duration::from_secs(180), || {
+        let mut index = ReferenceIndex::open(&index_path, true).unwrap();
+        index.begin_rebuild().unwrap();
+        for i in 0..PINS { index.replace(&format!("{i:064x}"), "o/a", &["shared".to_string(), format!("own/{i}")]).unwrap(); }
+        index.finish_rebuild(&dir.path().join("nothing")).unwrap();
+    });
+    let indexed = peak(base);
+    let base = reset();
+    let index = ReferenceIndex::open(&index_path, false).unwrap();
+    let mut seen = 0u64;
+    let mut last = String::new();
+    timed("stream 1,000,000 references to one name", Duration::from_secs(120), || index.each_reference("shared", &mut |ledger| {
+        assert!(ledger > last.as_str());
+        last = ledger.to_string();
+        seen += 1;
+        Ok(true)
+    }).unwrap());
+    assert_eq!(seen, PINS as u64);
+    let referenced = peak(base);
+
+    println!("peaks: write {written}, open {opened}, lookups {looked}, audit {audited}, stream {streamed}, migrate {migrated}, index {indexed}, references {referenced}");
     let resident = resident_peak();
     println!("resident peak {resident} bytes");
     assert!(resident < MEMORY, "the process peaked at {resident} bytes resident");
-    for (what, bytes) in [("write", written), ("open", opened), ("lookups", looked), ("audit", audited), ("stream", streamed), ("migrate", migrated)] {
+    for (what, bytes) in [("write", written), ("open", opened), ("lookups", looked), ("audit", audited), ("stream", streamed), ("migrate", migrated), ("index", indexed), ("references", referenced)] {
         assert!(bytes < MEMORY, "{what} peaked at {bytes} bytes");
     }
 }
