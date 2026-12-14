@@ -318,8 +318,12 @@
           "path": "core/network/src/router.rs"
         },
         {
-          "id": "preaccept_and_flow_control_config_is_bounded_before_handlers",
+          "id": "flow_control_config_is_bounded_before_handlers",
           "path": "core/transport/tests/transport.rs"
+        },
+        {
+          "id": "preaccept_memory_with_iroh_defaults_stays_under_the_storage_cap",
+          "path": "core/transport/tests/preaccept_memory.rs"
         },
         {
           "id": "rejected_dial_releases_pending_packet_reservations",

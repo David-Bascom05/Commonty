@@ -1,0 +1,29 @@
+set initial4 {
+  type ipv4_addr
+  size 65535
+  flags dynamic,timeout
+  timeout 1m
+}
+set initial6 {
+  type ipv6_addr
+  size 65535
+  flags dynamic,timeout
+  timeout 1m
+}
+
+# before reassembly (defrag is at -400): a datagram to the transport port
+# that came fragmented is over the MTU; drop its first fragment and the
+# rest never reassemble
+chain fragments {
+  type filter hook prerouting priority -450; policy accept;
+  ip frag-off & 0x2000 != 0 udp dport 7481 drop
+  exthdr frag exists udp dport 7481 drop
+}
+
+# QUIC Initial packets (long header, type Initial) start each handshake;
+# one source gets 50 a second
+chain initials {
+  type filter hook input priority filter - 10; policy accept;
+  meta nfproto ipv4 udp dport 7481 @th,64,8 & 0xf0 == 0xc0 update @initial4 { ip saddr limit rate over 50/second burst 100 packets } drop
+  meta nfproto ipv6 udp dport 7481 @th,64,8 & 0xf0 == 0xc0 update @initial6 { ip6 saddr limit rate over 50/second burst 100 packets } drop
+}

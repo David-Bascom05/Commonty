@@ -7472,6 +7472,12 @@ rec {
             usesDefaultFeatures = false;
             features = [ "server" "tls-ring" "test-utils" ];
           }
+          {
+            name = "noq";
+            packageId = "noq";
+            usesDefaultFeatures = false;
+            features = [ "ring" "rustls" "runtime-tokio" ];
+          }
         ];
         features = {
           "relay" = [ "iroh-relay/server" "dep:rcgen" "dep:portmapper" "dep:noq" ];
@@ -18486,7 +18492,7 @@ rec {
         crateName = "iroh";
         version = "1.6.0";
         edition = "2024";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./vendor/iroh; };type = [ "lib" "cdylib" ];
+        sha256 = "1bdnyy8g4cqmw3kv72009av686cgdyiqcw5ql8vs13kmji8cqz5l";type = [ "lib" "cdylib" ];
         authors = [
           "dignifiedquire <me@dignifiedquire.com>"
           "n0 team"

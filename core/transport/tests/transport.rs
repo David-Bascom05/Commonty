@@ -365,15 +365,14 @@ fn colliding_pins_are_refused_and_never_stand_for_roots() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn preaccept_and_flow_control_config_is_bounded_before_handlers() {
+async fn flow_control_config_is_bounded_before_handlers() {
     let roster = Arc::new(Roster::default());
     let transport = node(42, roster).await;
-    // This is the same StaticConfig factory used at endpoint bind and ALPN
-    // replacement, not an accept_with-only override on a received connection.
+    // the endpoint's own server config, as connections are accepted with it
+    // (pre-accept limits: tests/preaccept_memory.rs)
     let cfg = transport.endpoint().create_server_config_builder(vec![ALPN.to_vec()]).build();
     let effective = format!("{cfg:?}");
-    for setting in ["max_incoming: 64", "incoming_buffer_size: 65536", "incoming_buffer_size_total: 1048576",
-                    "stream_receive_window: 131072", "receive_window: 524288", "send_window: 524288"] {
+    for setting in ["stream_receive_window: 131072", "receive_window: 524288", "send_window: 524288"] {
         assert!(effective.split([',', '{', '}']).any(|field| field.trim() == setting), "missing {setting}: {effective}");
     }
     transport.close().await;

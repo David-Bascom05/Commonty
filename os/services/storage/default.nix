@@ -449,6 +449,16 @@ in
     networking.firewall.allowedUDPPorts =
       lib.optional (cfg.openFirewall && cfg.transport) 7481
       ++ lib.optional (cfg.publicRelay.enable && cfg.transport) 7842;
+    # iroh's default QUIC limits hold up to 65,536 handshakes before our
+    # accept loop takes them, each with its first datagram uncounted
+    # (docs/internal/audit-network-hardware.md). An MTU-sized first datagram
+    # keeps that under the piece server's MemoryMax; these rules keep larger
+    # (fragmented) datagrams and handshake floods from one source out.
+    networking.nftables.enable = lib.mkIf cfg.transport true;
+    networking.nftables.tables.commonty-transport = lib.mkIf cfg.transport {
+      family = "inet";
+      content = builtins.readFile ./transport.nft;
+    };
     # restarted with backoff, and the last service shed for memory
     commonty.shed = lib.genAttrs [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" ] (_: {
       keep = true;
