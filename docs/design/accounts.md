@@ -138,11 +138,12 @@ Decided with David 2026-12-06; not implemented yet.
     the root the boxes' copy holds, and the users Worker's step adding the
     device is signed then, kept on the device (`users-pending.json`) and
     sent at every unlock and sync until the Worker takes it.
-  - Not yet: adding a device from another with the Worker out of reach. The
-    join request and answer wait in the Worker's mailbox; boxes keep join
-    requests and answers but not the way's co-signature and box list a join
-    through the mailbox carries, so that waits for the boxes to keep those
-    too (a box release).
+  - Adding a device from another goes through the boxes too: a box keeps
+    a join as the Worker's mailbox does (the new device's request and its
+    co-signature of its way, the approving device's answer and the boxes it
+    seals to the new device), each written once by whose it is and checked
+    by whoever reads it. The approving device signs the users Worker's step
+    adding the way and keeps it, as for recovery, until the Worker takes it.
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using
@@ -846,3 +847,28 @@ Not yet:
 - Item 5 is proved for storage's keys only (`proofs/model/README.md`,
   Revoke).
 - Joining by bringing a box, and going above the limit: later.
+
+## Handoff: users log copies and checkpoints (2026-12-14)
+
+Accounts review gaps 2 and 4 (and R9), by the users-log agent.
+
+- Merged: #259 (signed heads, copies on devices and boxes, R9, boxes
+  serving the public log, recovery through the boxes). The users Worker is
+  deployed from 083e2383; its heads verify against `usersNamesKey`. #267
+  (side file without serde's derive) lands in the dependency chain (#269).
+- Open: #260 (checkpoints, storage.md Checkpoints, Lean
+  `Storage/Checkpoint.lean`) and #266 (adding a device through the boxes).
+  Rebase each onto main after #269, then merge. Deploy the storage Worker
+  (`workers/storage/worker.js`, CTYACCT2 reader) after #260, keeping every
+  binding.
+- Release order: box OS release (boxes take CTYACCT2, serve the log, keep
+  join parts), then the app. The app writes no checkpoint until every box
+  says yes in its free-space answer, and names the boxes that do not.
+- Still open:
+  - Clearing a fork once the admins have looked: nothing resets a device's
+    or box's proof yet (the side file, the keeper's `forked`).
+  - A device decides on a log at most a day old. In a Cloudflare outage
+    longer than a day, recovery through the boxes waits for a newer signed
+    head, which only the Worker can sign.
+  - The acct-recovery agent's device hand-over (AskRoot) rebases on #260
+    and gates on the client's `root_anchor`.

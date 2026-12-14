@@ -697,23 +697,38 @@ impl PieceServer {
     // box serves (`answerer`) may read a request it names and answer it,
     // once; it may not delete it, nor answer it again.
     fn join(&self, req: &Request, answerer: bool) -> Answer {
-        let Some((id, answer)) = join_parts(&req.name) else {
+        let Some((id, kind)) = join_kind(&req.name) else {
             return Answer::status(Status::Refused, "not allowed");
         };
         let mine = format!("{JOIN_KEYS}{id}");
+        let request = format!("join/{id}");
         let owner = self.store.get(&mine).ok();
         let owned = owner.as_deref() == Some(&req.from[..]);
+        let theirs = matches!(kind, JoinPart::Answer | JoinPart::Boxes);
         let r = match req.op {
-            Op::Put if answer && !answerer => {
+            Op::Put if theirs && !answerer => {
                 return Answer::status(Status::Refused, "answers are the owner's")
             }
-            Op::Put if answer => {
-                let request = req.name.trim_end_matches(".answer");
-                if !self.store.exists(request).unwrap_or(false) {
+            // the approving device's answer and boxes, once each, to a request here
+            Op::Put if theirs => {
+                if !self.store.exists(&request).unwrap_or(false) {
                     return Answer::status(Status::NotFound, "no such join request");
                 }
                 if self.store.exists(&req.name).unwrap_or(true) {
                     return Answer::status(Status::Refused, "already answered");
+                }
+                if req.body.len() > MOST_JOIN {
+                    return Answer::status(Status::Refused, "too large for a join answer");
+                }
+                self.store.put(&req.name, &req.body).map(|_| vec![])
+            }
+            // the new device's co-signature of its way, beside its own request
+            Op::Put if kind == JoinPart::Way => {
+                if !owned {
+                    return Answer::status(Status::Refused, "another device's request");
+                }
+                if req.body.len() > MOST_JOIN {
+                    return Answer::status(Status::Refused, "too large for a join request");
                 }
                 self.store.put(&req.name, &req.body).map(|_| vec![])
             }
@@ -724,7 +739,7 @@ impl PieceServer {
                 if req.body.len() > MOST_JOIN {
                     return Answer::status(Status::Refused, "too large for a join request");
                 }
-                let pending = self.store.list("join/").map(|l| l.len()).unwrap_or(0);
+                let pending = self.store.list("join/").map(|l| l.iter().filter(|n| !n.contains('.')).count()).unwrap_or(0);
                 if owner.is_none() && pending >= MOST_JOINS {
                     return Answer::status(Status::Refused, "too many join requests waiting");
                 }
@@ -737,16 +752,18 @@ impl PieceServer {
                 return Answer::status(Status::Refused, "another device's request")
             }
             Op::Delete => {
-                // clearing the request clears its answer and who owned it
+                // clearing the request clears all beside it and who owned it
                 let r = self.store.delete(&req.name);
-                if !answer {
-                    let _ = self.store.delete(&format!("{}.answer", req.name));
+                if kind == JoinPart::Request {
+                    for part in ["answer", "boxes", "way"] {
+                        let _ = self.store.delete(&format!("{request}.{part}"));
+                    }
                     let _ = self.store.delete(&mine);
                 }
                 r.map(|_| vec![])
             }
-            // the request itself: its maker, and the owner's device approving it
-            Op::Get | Op::Range | Op::Exists if !answer && !answerer && !owned => {
+            // the request and its way: its maker, and the owner's device approving it
+            Op::Get | Op::Range | Op::Exists if !theirs && !answerer && !owned => {
                 return Answer::status(Status::Refused, "not allowed")
             }
             Op::Get => self.store.get(&req.name),
@@ -1068,16 +1085,40 @@ impl PieceServer {
 
 // "join/<32 hex>" or "join/<32 hex>.answer": the request's tag, and which
 pub fn join_parts(name: &str) -> Option<(&str, bool)> {
+    join_kind(name).map(|(id, k)| (id, k != JoinPart::Request && k != JoinPart::Way))
+}
+
+// What a join name holds: the new device's request, and its co-signature of
+// the way the users Worker adds (`.way`), both its own; the approving
+// device's answer, and the boxes it seals to the new device (`.boxes`), both
+// an owner's device's. The same as the users Worker's mailbox keeps, so a
+// device is added with the Worker out of reach (accounts.md, Names: copies);
+// each is checked by whoever reads it (MACs with the code's secret, sealed
+// to the new device, the way's signature checked by the Worker)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinPart {
+    Request,
+    Way,
+    Answer,
+    Boxes,
+}
+
+pub fn join_kind(name: &str) -> Option<(&str, JoinPart)> {
     let rest = name.strip_prefix("join/")?;
-    let (id, answer) = match rest.strip_suffix(".answer") {
-        Some(id) => (id, true),
-        None => (rest, false),
+    let (id, kind) = if let Some(id) = rest.strip_suffix(".answer") {
+        (id, JoinPart::Answer)
+    } else if let Some(id) = rest.strip_suffix(".boxes") {
+        (id, JoinPart::Boxes)
+    } else if let Some(id) = rest.strip_suffix(".way") {
+        (id, JoinPart::Way)
+    } else {
+        (rest, JoinPart::Request)
     };
     let ok = id.len() == 32
         && id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
-    ok.then_some((id, answer))
+    ok.then_some((id, kind))
 }
 
 // `inner` is the name within an owner's space (the whole name outside one)

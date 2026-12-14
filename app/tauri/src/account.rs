@@ -724,6 +724,19 @@ impl Device {
         Ok(st)
     }
 
+    // The join mailbox: the users Worker's, and the fleet's boxes while it is
+    // out of reach, reached as `signer` (a device not in the account yet, or
+    // the approving one)
+    fn mailbox(&self, users: Arc<Users>, signer: Arc<dyn KeySigner>) -> crate::signin::FallbackMailbox {
+        let access = Access { signer, owner: None, account: None };
+        let boxes = self
+            .known_boxes_records(&access)
+            .iter()
+            .filter_map(|b| parse_spec(&b.path).map(|(key, routes)| Arc::new(RemoteStore::new(key, access.signer.clone(), routes)) as Arc<dyn PieceStore>))
+            .collect();
+        crate::signin::FallbackMailbox { worker: Mailbox(users), boxes }
+    }
+
     // The log for signing in: the Worker's, or with it out of reach the
     // boxes' copy, read as `signer` (a device not in any account yet)
     fn state_for_sign_in(&self, signer: Arc<dyn KeySigner>) -> Result<State, String> {
@@ -907,14 +920,14 @@ impl Device {
     // a new device of an account: its request in the mailbox, a code to show
     fn join(&self, name: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
         let users = self.users()?;
-        let st = self.fresh_state()?;
+        let device = Arc::new(self.device_key(p)?);
+        let st = self.state_for_sign_in(device.clone())?;
         let account = st
             .member_named(name)
             .ok_or("there is no account by that name")?;
-        let device = self.device_key(p)?;
-        let mailbox = Mailbox(users.clone());
+        let mailbox = self.mailbox(users.clone(), device.clone());
         let dir = self.storage_dir();
-        let code = request_join_in(&dir, &signin::device_name(), &device, &mailbox)
+        let code = request_join_in(&dir, &signin::device_name(), device.as_ref(), &mailbox)
             .map_err(|e| e.to_string())?;
         // this device's co-signature, for the approving device to send
         let w = Way {
@@ -951,11 +964,11 @@ impl Device {
     fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
         let b = self.bound().filter(|b| b.joining).ok_or("this device is not joining")?;
         let users = self.users()?;
-        let device = self.device_key(p)?;
+        let device = Arc::new(self.device_key(p)?);
         let transport = device.transport_secret();
-        let mailbox = Mailbox(users);
+        let mailbox = self.mailbox(users, device.clone());
         let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_in(&self.storage_dir(), Arc::new(device), &mailbox, &connect) {
+        match finish_join_in(&self.storage_dir(), device, &mailbox, &connect) {
             Ok((client, fingerprint)) => {
                 self.signed_in(
                     client,
@@ -1175,7 +1188,7 @@ impl Device {
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         let step = match m {
             Manage::Approve { code } => {
-                let mailbox: Arc<dyn PieceStore> = Arc::new(Mailbox(users.clone()));
+                let mailbox: Arc<dyn PieceStore> = Arc::new(self.mailbox(users.clone(), me.clone()));
                 let jname = join_mailbox_name_for(code).map_err(|e| e.to_string())?;
                 let proof = mailbox
                     .get(&format!("{jname}.way"))
@@ -1183,17 +1196,16 @@ impl Device {
                 let approved = self.with_client_mut(|c| {
                     c.approve_in(code, Some(mailbox.clone())).map_err(|e| e.to_string())
                 })?;
-                users
-                    .add_way_proven(
-                        &account,
-                        &Speak(me.as_ref()),
-                        Way {
-                            key: approved.sign,
-                            kind: DEVICE,
-                        },
-                        hex::encode(proof),
-                    )
-                    .map_err(|e| format!("{} can open the files, but the users service did not take it: {e}", approved.name))?;
+                // the users Worker's step: sent now, or with it out of reach
+                // kept here and sent once it is back
+                let w = Way { key: approved.sign, kind: DEVICE };
+                let st = self.fresh_state()?;
+                let step = users.add_way_proven_signed(&st, &account, &Speak(me.as_ref()), w, hex::encode(proof));
+                match users.send_signed(&step) {
+                    Ok(()) => {}
+                    Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
+                    Err(e) => return Err(format!("{} can open the files, but the users service did not take it: {e}", approved.name)),
+                }
                 Step {
                     fingerprint: Some(approved.fingerprint),
                     done: true,
