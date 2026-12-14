@@ -302,6 +302,10 @@ with subtest("it comes back: one copy of each stays in the records once the lapt
         assert any(p in pieces(n) for n in named), p
     said = "".join(named[n].succeed("journalctl -u commonty-storage --no-pager") for n in named)
     assert re.search(r"(removed|retained) [1-9]", said), "no box reported letting a copy go"
+    # settled: a sync places nothing again and writes no piece
+    laptop.succeed("commonty-storage sync")
+    out = laptop.succeed("commonty-storage sync 2>&1")
+    assert "placing" not in out and "moving" not in out, out
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):

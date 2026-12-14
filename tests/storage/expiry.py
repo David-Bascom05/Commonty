@@ -138,6 +138,10 @@ with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pi
     assert re.search(r"retained [1-9]", said), said
     # retained: the bytes are still on a2, outside the records
     assert moved <= held("a2"), (moved, held("a2"))
+    # settled: a sync places nothing again and writes no piece
+    laptop.succeed("commonty-storage sync")
+    out = laptop.succeed("commonty-storage sync 2>&1")
+    assert "placing" not in out and "moving" not in out, out
     laptop.succeed("commonty-storage get movie /tmp/out-movie", "cmp /tmp/movie /tmp/out-movie")
 
 with subtest("92 days of signed time on: the commit's pin expires, and the retained copies are gone"):
