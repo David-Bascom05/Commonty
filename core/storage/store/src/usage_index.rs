@@ -488,17 +488,20 @@ mod tests {
         index.update(&root.join("commits/x"),&m).unwrap();
         assert!(index.db.entry(&root.join("commits/x")).unwrap().is_none());
     }
-    // review: N concurrent listings during reconciliation must not spin
+    // review: N concurrent listings during reconciliation must not spin.
+    // The bound is CPU time, never wall time: on a loaded machine a cold scan
+    // can outlast ADMISSION_WAIT, and the answer is then "pending", which a
+    // caller asks again (the suite under load, 2026-12-14)
     #[test]
     fn concurrent_waiters_take_turns_instead_of_spinning(){
+        let listed=|store:&DirStore|loop{match list_page(store,"o/a/","",8){Ok(page)=>break page.len(),Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock)}};
         let (_one,alone)=cold_store(6000);
-        let before=thread_cpu();assert_eq!(list_page(&alone,"o/a/","",8).unwrap().len(),8);let single=thread_cpu()-before;
-        let (_many,shared)=cold_store(6000);let start=std::time::Instant::now();
+        let before=thread_cpu();assert_eq!(listed(&alone),8);let single=thread_cpu()-before;
+        let (_many,shared)=cold_store(6000);
         let spent:u64=std::thread::scope(|s|{
-            let handles:Vec<_>=(0..16).map(|_|s.spawn(||{let before=thread_cpu();assert_eq!(list_page(&shared,"o/a/","",8).unwrap().len(),8);thread_cpu()-before})).collect();
+            let handles:Vec<_>=(0..16).map(|_|s.spawn(||{let before=thread_cpu();assert_eq!(listed(&shared),8);thread_cpu()-before})).collect();
             handles.into_iter().map(|h|h.join().unwrap()).sum()
         });
-        assert!(start.elapsed()<ADMISSION_WAIT*2,"waiters finished in {:?}",start.elapsed());
         assert!(spent<=single*3+16,"16 waiters spent {spent} ticks; one alone spent {single}");
     }
     // audit-retention-hardware P1: write admission rescanned the whole store for every write
