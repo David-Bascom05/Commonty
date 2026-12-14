@@ -138,11 +138,12 @@ Decided with David 2026-12-06; not implemented yet.
     the root the boxes' copy holds, and the users Worker's step adding the
     device is signed then, kept on the device (`users-pending.json`) and
     sent at every unlock and sync until the Worker takes it.
-  - Not yet: adding a device from another with the Worker out of reach. The
-    join request and answer wait in the Worker's mailbox; boxes keep join
-    requests and answers but not the way's co-signature and box list a join
-    through the mailbox carries, so that waits for the boxes to keep those
-    too (a box release).
+  - Adding a device from another goes through the boxes too: a box keeps
+    a join as the Worker's mailbox does (the new device's request and its
+    co-signature of its way, the approving device's answer and the boxes it
+    seals to the new device), each written once by whose it is and checked
+    by whoever reads it. The approving device signs the users Worker's step
+    adding the way and keeps it, as for recovery, until the Worker takes it.
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using
