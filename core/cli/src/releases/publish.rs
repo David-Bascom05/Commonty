@@ -448,6 +448,10 @@ pub fn run(args: &Publish) -> Result<()> {
     }
 
     let previous = previous(&fleet, &work)?;
+    // A rollback does not ask GitHub: it re-signs only closures an earlier
+    // release already carried, and that release passed the gate when it was
+    // signed (docs/internal/releases.md). Its target must verify against the
+    // release keys and its closures must match their signature, below.
     if let Some(target) = &args.rollback_to {
         let current = previous
             .as_ref()
