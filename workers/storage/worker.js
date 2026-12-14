@@ -2579,10 +2579,11 @@ export async function sending(box, frame, env) {
 
 // The live change feed's wakes (docs/design/feed.md, Away and push). A box
 // sends a batch of wakes for devices that follow no box; a phone's goes to
-// FCM as the same empty ping every time, a computer's to its fallback socket
-// as a signal sealed to it. Nothing about pushes is stored here: a phone's
-// handle is its FCM token sealed under a key made from FCM_SERVICE_ACCOUNT,
-// and only this Worker opens it, only to send.
+// FCM as the same empty ping every time (with a member's preview, only that
+// preview sealed to the phone's notify key), a computer's to its fallback
+// socket as a signal sealed to it. Nothing about pushes is stored here: a
+// phone's handle is its FCM token and notify key sealed under a key made
+// from FCM_SERVICE_ACCOUNT, and only this Worker opens it, only to send.
 export const FEED_SOCKET_CONTEXT = 'commonty feed socket v1\n';
 export const MOST_WAKES = 500;
 // one wake a device in this many seconds, whatever boxes ask
@@ -2611,27 +2612,71 @@ async function handleKey(sa) {
   );
 }
 
-export async function sealHandle(env, device, token) {
+// A handle carries the phone's FCM token and, when it has one, its notify
+// key (docs/design/feed.md, Notify-only key), both under the Worker's key
+export async function sealHandle(env, device, token, notify = '') {
   const sa = serviceAccount(env);
   if (!sa) return null;
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: unhex(device) }, await handleKey(sa), encoder.encode(token));
+  const plain = notify ? JSON.stringify({ t: token, n: notify }) : token;
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: unhex(device) }, await handleKey(sa), encoder.encode(plain));
   return hex(join(iv, new Uint8Array(ct)));
 }
 
+// the handle's token and notify key ('' for none); null for one that does not open
 export async function openHandle(env, device, handle) {
   const sa = serviceAccount(env);
   if (!sa || !/^[0-9a-f]{58,2048}$/.test(handle)) return null;
+  let plain;
   try {
     const b = unhex(handle);
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: unhex(device) }, await handleKey(sa), b.slice(12));
-    return decoder.decode(plain);
+    plain = decoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12), additionalData: unhex(device) }, await handleKey(sa), b.slice(12)));
+  } catch {
+    return null;
+  }
+  // an FCM token never starts with a brace; handles from before notify keys are the token alone
+  if (!plain.startsWith('{')) return { token: plain, notify: '' };
+  try {
+    const { t, n } = JSON.parse(plain);
+    return typeof t === 'string' && NOTIFY_KEY.test(n ?? '') ? { token: t, notify: n } : null;
   } catch {
     return null;
   }
 }
 
+// a notify key as a phone gives it: 65 bytes, uncompressed, in hex
+export const NOTIFY_KEY = /^04[0-9a-f]{128}$/;
+// a notify key that is a point of P-256, as the seal will import it
+export async function notifyKeyOk(hexKey) {
+  if (!NOTIFY_KEY.test(hexKey)) return false;
+  try {
+    await crypto.subtle.importKey('raw', unhex(hexKey), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+// a shared space's preview as a member's app sealed it (core/feed notify.rs MOST_NOTE)
+export const MOST_NOTE = 768;
+
+// A preview sealed to a phone's notify key (core/feed's notify.rs seals and
+// opens the same way; workers/mail/push.js has the same): an ephemeral P-256
+// key, ECDH, HKDF-SHA256 over both public keys and the label, AES-256-GCM
+// under that once-used key
+export async function sealNotify(to, label, plain) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const eph = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const them = await crypto.subtle.importKey('raw', to, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: them }, pair.privateKey, 256));
+  const ikm = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: join(eph, to), info: encoder.encode(`commonty notify v1 ${label}`) },
+    ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt'],
+  );
+  const iv = new Uint8Array(12);
+  return join(eph, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(label) }, key, plain)));
+}
 
 // an OAuth token for FCM, kept per isolate until a minute before it ends
 async function fcmToken(env, sa) {
@@ -2655,12 +2700,14 @@ async function fcmToken(env, sa) {
   return token;
 }
 
-// one empty ping: no title, no text, no space; the same byte every time
-async function fcmPing(env, sa, token) {
+// one ping: no title, no text, no space; the same byte every time, and with
+// a preview only that preview sealed to the phone's notify key (`n`)
+async function fcmPing(env, sa, token, sealedNote = null) {
+  const data = sealedNote ? { w: '1', n: btoa(String.fromCharCode(...sealedNote)) } : { w: '1' };
   const answer = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST',
     headers: { authorization: `Bearer ${await fcmToken(env, sa)}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ message: { token, data: { w: '1' }, android: { priority: 'HIGH', collapse_key: 'w', ttl: '3600s' } } }),
+    body: JSON.stringify({ message: { token, data, android: { priority: 'HIGH', collapse_key: 'w', ttl: '3600s' } } }),
   });
   // a token Google no longer knows: the box drops the handle
   if (answer.status === 404 || answer.status === 400) return 'gone';
@@ -2689,7 +2736,11 @@ export async function pushHandle(body, env) {
   if (!got) return text(403, 'not a device of the fleet');
   const [device, msg] = got;
   if (msg.op !== 'push-handle' || typeof msg.token !== 'string' || msg.token.length < 20 || msg.token.length > 4096) return text(400, 'no token');
-  const handle = await sealHandle(env, device, msg.token);
+  // the phone's notify key, signed with the device key above: previews go
+  // to it only while the device is the account's
+  const notify = msg.notify ?? '';
+  if (typeof notify !== 'string' || (notify && !(await notifyKeyOk(notify)))) return text(400, 'not a notify key');
+  const handle = await sealHandle(env, device, msg.token, notify);
   if (!handle) return text(503, 'push is not set up');
   return json({ handle });
 }
@@ -2713,33 +2764,47 @@ export async function wakes(body, env) {
   const sa = serviceAccount(env);
   const out = { sent: 0, socket: 0, gone: [], skipped: 0 };
   let n = count;
-  for (const item of msg.items) {
-    const { device, push = '', sealed = '' } = item ?? {};
-    if (!HEX64.test(device ?? '') || typeof push !== 'string' || typeof sealed !== 'string' || sealed.length > 512) {
-      out.skipped += 1;
-      continue;
-    }
-    if (!signers.has(device) || n >= BOX_WAKES || (woken.has(device) && t - woken.get(device) < WAKE_EVERY)) {
-      out.skipped += 1;
-      continue;
-    }
-    n += 1;
-    woken.set(device, t);
-    if (push) {
-      const token = await openHandle(env, device, push);
-      if (!token || !sa) {
-        out.gone.push(device);
+  try {
+    for (const item of msg.items) {
+      const { device, push = '', sealed = '', note = '' } = item ?? {};
+      if (!HEX64.test(device ?? '') || typeof push !== 'string' || typeof sealed !== 'string' || sealed.length > 512
+        || typeof note !== 'string' || note.length > 2 * MOST_NOTE || !/^([0-9a-f]{2})*$/.test(note)) {
+        out.skipped += 1;
         continue;
       }
-      const r = await fcmPing(env, sa, token);
-      if (r === 'sent') out.sent += 1;
-      if (r === 'gone') out.gone.push(device);
-    } else if (/^[0-9a-f]+$/.test(sealed)) {
-      const answer = await object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/notify', { method: 'POST', body: unhex(sealed) });
-      if (answer.status === 200) out.socket += 1;
+      if (!signers.has(device) || n >= BOX_WAKES || (woken.has(device) && t - woken.get(device) < WAKE_EVERY)) {
+        out.skipped += 1;
+        continue;
+      }
+      n += 1;
+      woken.set(device, t);
+      // one bad item (a handle or preview that does not seal) fails only itself
+      try {
+        if (push) {
+          const opened = await openHandle(env, device, push);
+          if (!opened || !sa) {
+            out.gone.push(device);
+            continue;
+          }
+          // a preview goes only to the notify key the device itself signed for
+          // this handle; this Worker never opens it
+          const sealedNote = note && opened.notify ? await sealNotify(unhex(opened.notify), 'wake', unhex(note)) : null;
+          if (sealedNote) out.previews = (out.previews ?? 0) + 1;
+          const r = await fcmPing(env, sa, opened.token, sealedNote);
+          if (r === 'sent') out.sent += 1;
+          if (r === 'gone') out.gone.push(device);
+        } else if (/^[0-9a-f]+$/.test(sealed)) {
+          const answer = await object(env.MAILBOX, `feed:${device}`).fetch('https://mailbox/notify', { method: 'POST', body: unhex(sealed) });
+          if (answer.status === 200) out.socket += 1;
+        }
+      } catch {
+        out.skipped += 1;
+      }
     }
+  } finally {
+    // counted whatever happened to the batch
+    boxWakes.set(box, { hour, count: n });
   }
-  boxWakes.set(box, { hour, count: n });
   return json(out);
 }
 

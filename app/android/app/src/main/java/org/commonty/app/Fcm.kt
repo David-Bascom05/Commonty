@@ -1,8 +1,10 @@
 // Phone push for the live change feed (docs/design/feed.md, Push handles):
-// FCM wakes the phone with the same empty ping every time. Nothing here
-// reads anything: unlocked, the app is told and follows its box again,
-// fetching and opening what changed itself; locked, the phone says only
-// that something is new. The Firebase project is named in fleet.json
+// FCM wakes the phone with the same empty ping every time, or with a preview
+// a member's app sealed and the storage Worker sealed again to this phone's
+// notify key (`n`). Unlocked, the app is told and follows its box again,
+// fetching and opening what changed itself; locked, the notify key says what
+// the preview says (Notify.kt), and without one the phone says only that
+// something is new. The Firebase project is named in fleet.json
 // (`fcm`: projectId, appId, apiKey, senderId; none of it secret); without
 // it there is no FCM and the feed works as before.
 package org.commonty.app
@@ -91,12 +93,13 @@ object Fcm {
     }
 
     // A ping: the unlocked app is told (it follows its box again and shows
-    // the real notification); a locked one says only that something is new
-    fun wake(context: Context) {
+    // the real notification); a locked one says the preview it carries, or
+    // that something is new
+    fun wake(context: Context, preview: String?) {
         android.util.Log.i("Commonty", "fcm: woken")
         if (Phone.unlocked) {
             woken = true
-        } else {
+        } else if (preview.isNullOrEmpty() || !Notify.wake(context, preview)) {
             sayNew(context)
         }
     }
@@ -104,7 +107,7 @@ object Fcm {
 
 class FeedMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
-        Fcm.wake(applicationContext)
+        Fcm.wake(applicationContext, message.data["n"])
     }
 
     // a new token: the app asks the storage Worker for a new handle at its next sync

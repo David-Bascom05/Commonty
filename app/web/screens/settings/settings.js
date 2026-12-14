@@ -393,11 +393,24 @@ function device() {
       el("c-row", { icon: "upload", title: "Uploads", meta: status.uploads?.error ?? undefined,
         badge: status.uploads?.waiting ? `${status.uploads.waiting.toLocaleString()} waiting` : "Up to date",
         badgeTone: status.uploads?.error ? "amber" : status.uploads?.waiting ? "grey" : "green" }))),
+    lockScreen(s),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+}
+
+// A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
+// locked, each service says who and what, or only that something is new
+function lockScreen(s) {
+  if (!status.lockPreviews) return null;
+  const row = (service, icon, title) => {
+    const t = el("c-toggle", { label: title, checked: s.previews?.[service] !== false });
+    t.addEventListener("change", (e) => setting("previews", { [service]: e.detail }));
+    return el("c-row", { icon, title, end: t });
+  };
+  return section("Lock screen", rows(row("mail", "mail", "Mail previews"), row("photos", "photos", "Photos previews")));
 }
 
 // Developer settings (docs/design/agent.md): programs on this computer may

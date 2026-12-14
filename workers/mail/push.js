@@ -1,9 +1,11 @@
 // "You have mail", to a member's phones: a Web Push message (RFC 8030)
 // encrypted to the device's own push key (RFC 8291, aes128gcm), with a VAPID
-// signature (RFC 8292) when the service has a key. It says nothing but that
-// mail came: the same few bytes every time, no sender, subject, size or key.
-// The push service and the phone's distributor see only that a device was
-// woken. Devices give their push address signed (worker.js, op "push").
+// signature (RFC 8292) when the service has a key. It says that mail came:
+// the same few bytes every time, no sender, subject, size or key; for a
+// phone that left its notify key, then who wrote and the subject sealed to
+// that key (docs/design/feed.md, Notify-only key). The push service and the
+// phone's distributor see only that a device was woken. Devices give their
+// push address signed (worker.js, op "push").
 
 const encoder = new TextEncoder();
 
@@ -88,6 +90,50 @@ async function resolvesPublic(host) {
   return true;
 }
 
+/// A preview sealed to a phone's notify key (docs/design/feed.md,
+/// Notify-only key; core/feed's notify.rs seals and opens the same way): an
+/// ephemeral P-256 key, ECDH, HKDF-SHA256 over both public keys and the
+/// label, AES-256-GCM under that once-used key. `to` is the phone's key,
+/// 65 bytes uncompressed
+export async function sealNotify(to, label, plain) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const eph = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const them = await crypto.subtle.importKey('raw', to, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: them }, pair.privateKey, 256));
+  const ikm = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: concat(eph, to), info: encoder.encode(`commonty notify v1 ${label}`) },
+    ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt'],
+  );
+  const iv = new Uint8Array(12);
+  return concat(eph, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(label) }, key, plain)));
+}
+
+// a notify key as a phone gives it: 65 bytes, uncompressed, in hex
+export const NOTIFY_KEY = /^04[0-9a-f]{128}$/;
+// one that is a point of P-256, as the seal will import it
+export async function notifyKeyOk(hexKey) {
+  if (!NOTIFY_KEY.test(hexKey)) return false;
+  try {
+    await crypto.subtle.importKey('raw', Uint8Array.from(hexKey.match(/../g), (h) => parseInt(h, 16)), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+// What a mail preview says: who it is from, as the sender checks proved it
+// (the From address DMARC passed for; a display name proves nothing), and
+// its subject, cut. None when the checks did not pass: the phone then says
+// "New mail" alone, so nobody can make it say "New mail from Your Bank"
+export function mailNote(summary, at) {
+  if (summary?.checks?.dmarc !== 'pass' || !summary?.from_address) return null;
+  const clean = (s, most) => {
+    const t = String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    return t.length > most ? `${t.slice(0, most - 1)}…` : t;
+  };
+  return { v: 1, service: 'mail', who: clean(String(summary.from_address).toLowerCase(), 64), text: clean(summary.subject, 120), at };
+}
+
 /// RFC 8291: `plain` encrypted to one subscription, as one record
 export async function encrypt(plain, sub, { salt = crypto.getRandomValues(new Uint8Array(16)), local } = {}) {
   const uaPublic = unb64url(sub.p256dh);
@@ -121,11 +167,11 @@ export async function vapid(endpoint, jwk, subject, at = Math.floor(Date.now() /
 /// One wake to one subscription. Its status: 404 and 410 mean the address is
 /// gone and the caller forgets it. The host is checked again as it is now
 /// (listed, and every address it resolves to public); 0 when refused
-export async function wake(sub, env) {
+export async function wake(sub, env, payload = WAKE) {
   const url = new URL(sub.endpoint);
   if (hostRefused(url.hostname) || !hostsOf(env).includes(url.hostname) || !(await resolvesPublic(url.hostname))) return 0;
   const headers = { 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high' };
   if (env.PUSH_VAPID) headers.authorization = await vapid(sub.endpoint, JSON.parse(env.PUSH_VAPID), env.PUSH_SUBJECT ?? 'https://commonty.org');
-  const r = await fetch(sub.endpoint, { method: 'POST', headers, body: await encrypt(WAKE, sub), redirect: 'manual' });
+  const r = await fetch(sub.endpoint, { method: 'POST', headers, body: await encrypt(payload, sub), redirect: 'manual' });
   return r.status;
 }

@@ -44,6 +44,7 @@ mod oslock;
 mod signin;
 mod feed;
 mod privnet;
+mod notify;
 mod frametest;
 mod headless;
 mod smoke;
@@ -136,7 +137,11 @@ fn new_mail(_: &tauri::AppHandle, device: &Device) {
     // phone through its push distributor instead, and the phone says "New mail"
     let vapid = signin::fleet_str("mailPushVapid");
     let address = if on { android::push_address(vapid.as_deref()) } else { None };
-    if let Err(e) = device.leave_push_address(address) {
+    // with Mail's previews on, the notify key: the service then seals who
+    // wrote and the subject to it (docs/design/feed.md, Notify-only key)
+    let settings = device.settings();
+    let notify = notify::public_for("mail", &|s| settings.preview_on(s));
+    if let Err(e) = device.leave_push_address(address, notify) {
         eprintln!("push: address not left with the mail service: {e}");
     }
 }
