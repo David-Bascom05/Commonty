@@ -2007,8 +2007,8 @@ theorem signin.check_root_by_device_spec (s : signin.SignIn) (n : log.Names) (a 
   rename_i hft
   simp only [signin.MAX_ROTATIONS]
   split
-  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
-    intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ h; scalar_tac
+  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrot⟩; scalar_tac
   · rw [WP.spec_ok]; simp only [true_iff]
     exact ⟨r, h, hb.mp hbt, hb1.mp hb1t, hb2.mp hb2t, hb3.mp hb3t, hb4.mp hb4t, by scalar_tac, hp,
       by scalar_tac, by scalar_tac, hmay, hf.mp hft, by scalar_tac⟩
