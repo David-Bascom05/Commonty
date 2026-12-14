@@ -1,7 +1,8 @@
 # A recovered account over three boxes in three homes: best effort until the
 # owner's devices protect it, then protected, one piece in each home. With a
 # home gone the policy holds: a new device sees the boxes' latch, reads
-# everything, and a save waits instead of landing unprotected.
+# everything, and a save waits for a protected commit instead of landing
+# best effort.
 import json
 from typing import Any, cast
 
@@ -86,7 +87,9 @@ with subtest("a home gone: never best effort again, reads go on, a save waits"):
     assert "BEST EFFORT" not in status, status
     laptop.succeed(f"{reader} commonty-storage get movie /tmp/out-movie", "cmp /tmp/movie /tmp/out-movie")
     laptop.succeed("head -c 1000000 /dev/urandom > /tmp/later")
-    code, out = laptop.execute("commonty-storage put /tmp/later later 2>&1")
-    assert code != 0 and "pending" in out, out
+    # its pieces go home-safe (1+1 over the two homes left), and the save
+    # waits for a protected recovery commit instead of counting as one
+    out = laptop.succeed("commonty-storage put /tmp/later later 2>&1")
+    assert "RECOVERY COMMIT PENDING" in out, out
     status = laptop.succeed("commonty-storage status")
-    assert "BEST EFFORT" not in status, status
+    assert "BEST EFFORT" not in status and "PROTECTED POLICY" in status, status
