@@ -69,18 +69,6 @@ jobs:
         env:
           CHECK: ${{ inputs.check }}
         shell: bash
-        run: |
-          set -euo pipefail
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          if nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1 2>&1 | tee "$log"; then
-            exit 0
-          fi
-          # Cache throttling is infrastructure failure, not a failed test.
-          # Retry once using the public Nix cache and local source builds.
-          if grep -Eq 'rate limit exceeded|Cache throttled|substituter .*temporarily disabled' "$log"; then
-            nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1 \
-              --option substituters https://cache.nixos.org --option extra-substituters ''
-          else
-            exit 1
-          fi
+        # once: a failure is the answer. --fallback builds locally whatever a
+        # cache cannot give, in this same run
+        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1

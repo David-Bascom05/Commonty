@@ -85,7 +85,8 @@ Decided by David 2026-12-14: GitHub is the gate for the VM tests
 on a GitHub runner and builds each on the repository's own KVM runner
 (labels `self-hosted, linux, kvm`), one at a time; its `required` job is an
 ordinary required check. A failed VM test fails the check: nothing is
-advisory or inconclusive. An unchanged test is already in that runner's Nix
+advisory or inconclusive, and nothing is retried; `--fallback` builds
+locally, in the same run, whatever a cache cannot give. An unchanged test is already in that runner's Nix
 store and passes at once. [check.yml](../../.github/workflows/check.yml)
 (`ghbuild`) sends a VM test to the same runner.
 
@@ -108,8 +109,9 @@ branches reach it:
   label.
 
 The runner (`.github/runner`): an unprivileged `gh-runner` user in the `kvm`
-group, the pinned GitHub runner (hash-checked) and
-`commonty-gh-runner.service`. Each start registers a fresh ephemeral runner
+group, the pinned GitHub runner (hash-checked, never self-updating) in
+`/opt/commonty-gh-runner`, a root-owned directory jobs cannot change (they
+work in `/var/lib/gh-runner/work`), and `commonty-gh-runner.service`. Each start registers a fresh ephemeral runner
 that takes one job and leaves; the job's files and registration are removed
 before the next. The unit has `MemoryMax=6G` and no swap; the VM tests
 themselves are built by the nix-daemon under its own `MemoryMax`, which
