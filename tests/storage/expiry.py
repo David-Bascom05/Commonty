@@ -100,7 +100,7 @@ with subtest("protected over three homes, the first home's pieces all on a1"):
     moved = held("a1")
     assert moved and not held("a2"), (moved, held("a2"))
 
-with subtest("a1 away: its pieces are rebuilt on a2"):
+with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them there"):
     a1.succeed("systemctl stop commonty-storage")
     on_a2 = {(p.split("/")[-1].split(".")[0], int(p.rsplit(".", 1)[1]), str(boxes["a2"]["place"])) for p in moved}
     # held, and in the records the device reads, so its commit pins them
@@ -108,19 +108,21 @@ with subtest("a1 away: its pieces are rebuilt on a2"):
         "a2 holds the first home's pieces, and the records say so",
         lambda: moved <= held("a2") and on_a2 <= listed_places(),
     )
-    # the device learns them, and signs that both copies are kept
-    laptop.succeed("commonty-storage sync")
+    # The device learns them, and signs that both copies are kept; then a
+    # protected commit, admitted on a2 too, pins a2's rebuilt copies. Boxes
+    # admit a commit as they can (each try syncs again)
+    def pinned_on_a2():
+        laptop.succeed("commonty-storage sync")
+        if '"current_protected":true' not in laptop.execute("commonty-storage protect 2>&1")[1]:
+            return False
+        current = laptop.succeed("cat /root/.local/share/commonty-storage/recovery-current").strip().split("/")[-1]
+        return a2.execute(f"test -e /data/storage/o/{owner}/recovery/commits/{current}")[0] == 0
 
-with subtest("a1 back: a commit pins a2's copies, then a2 lets them go and keeps them while pinned"):
+    until("a protected commit admitted on a2", pinned_on_a2, timeout=240)
+
+with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
     a1.succeed("systemctl start commonty-storage")
     a1.wait_for_open_port(7480)
-    # a new protected commit (something new goes up, so there is one; no
-    # sync: the owner's record still keeps both copies), which pins a2's
-    # rebuilt copy
-    laptop.succeed("echo between > /tmp/between", "commonty-storage put /tmp/between between")
-    laptop.wait_until_succeeds(
-        "commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'", timeout=180
-    )
 
     def let_go():
         laptop.succeed("commonty-storage sync")
