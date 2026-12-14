@@ -2584,9 +2584,8 @@ impl Client {
                     }
                 };
                 // the disks that hold a piece of the stripe: a holder list is a
-                // hint, and may still name a copy repair has since removed, or
-                // a damaged one retention keeps as evidence; a box that does
-                // not answer counts as holding its piece
+                // hint, and may still name a copy repair has since removed; a
+                // box that does not answer counts as holding its piece
                 let existing: Vec<u64> = st
                     .holders
                     .iter()
@@ -2594,7 +2593,8 @@ impl Client {
                     .filter(|h| h.place != place)
                     .filter(|h| {
                         self.stores.get(&h.place).is_none_or(|s| {
-                            s.free().is_err() || repair::good_piece(s.as_ref(), &st, h.piece as u32).is_some()
+                            s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32))
+                                .unwrap_or(true)
                         })
                     })
                     .map(|h| h.place)

@@ -846,35 +846,45 @@ fn draining_moves_a_rebuild_the_catalog_missed() {
     reads_all(&mut w, &fs);
 }
 
-// A box keeps a damaged copy of a piece as evidence (retention), and an old
-// record still names it: it holds no piece of the stripe that counts, so the
-// piece of a removed box can go there (storage-boxes: "no room elsewhere")
+// Moving a piece off a removed box never puts it on a box that may hold a
+// piece of the same stripe: one an old record names, whose copy is there but
+// damaged, or which does not answer, counts as holding it (fail closed). With
+// no other box, the piece waits on the removed box ("no room elsewhere")
 #[test]
-fn a_damaged_copy_an_old_record_names_leaves_room_to_move() {
+fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
     use commonty_storage::stripe::{piece_name, stripe_name};
     use commonty_storage_core::durable::Holder;
-    let mut w = world(4);
-    w.c.set_ratio("/", 2, 1).unwrap();
-    w.c.put("f", &data(600_000, 61)).unwrap();
-    w.c.flush().unwrap();
-    let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
-    let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
-    let other = st.holders[0];
-    let gone = st.holders.iter().find(|h| h.place != other.place).unwrap().place;
-    // a damaged copy of another piece on the free box, and a record naming it there
-    let pname = piece_name(&st.bundle, st.k, st.m, other.piece as u32);
-    let mut bad = w.boxes[(other.place - 100) as usize].get(&pname).unwrap();
-    let at = bad.len() / 2;
-    bad[at] ^= 0xff;
-    w.boxes[free].put(&pname, &bad).unwrap();
-    let mut old = st.clone();
-    old.holders.push(Holder { piece: other.piece, place: 100 + free as u64, gen: 0 });
-    old.sign(w.c.device_key().as_ref());
-    w.boxes[free].put(&stripe_name(&st.bundle, st.k, st.m), &old.encode()).unwrap();
-
-    w.c.set_drained(BTreeMap::from([(gone, 0)])).unwrap();
-    let d = w.c.drain(gone).unwrap();
-    assert_eq!(d.no_room, 0, "{d:?}");
-    assert_eq!(d.moved, 1, "{d:?}");
-    assert_eq!(w.c.held_at(gone), 0);
+    for damaged in [true, false] {
+        let mut w = world(4);
+        w.c.set_ratio("/", 2, 1).unwrap();
+        w.c.put("f", &data(600_000, 61)).unwrap();
+        w.c.flush().unwrap();
+        let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+        let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
+        let other = st.holders[0];
+        let gone = st.holders.iter().find(|h| h.place != other.place).unwrap().place;
+        // a copy of another piece on the free box, and a record naming it there
+        let pname = piece_name(&st.bundle, st.k, st.m, other.piece as u32);
+        let mut copy = w.boxes[(other.place - 100) as usize].get(&pname).unwrap();
+        if damaged {
+            let at = copy.len() / 2;
+            copy[at] ^= 0xff;
+        }
+        w.boxes[free].put(&pname, &copy).unwrap();
+        let mut old = st.clone();
+        old.holders.push(Holder { piece: other.piece, place: 100 + free as u64, gen: 0 });
+        old.sign(w.c.device_key().as_ref());
+        w.boxes[free].put(&stripe_name(&st.bundle, st.k, st.m), &old.encode()).unwrap();
+        let before = w.boxes[free].list("pieces/").unwrap().len();
+        // the whole copy's box does not answer
+        if !damaged {
+            w.boxes[free].offline.store(true, Ordering::SeqCst);
+        }
+        w.c.set_drained(BTreeMap::from([(gone, 0)])).unwrap();
+        let d = w.c.drain(gone).unwrap();
+        assert_eq!((d.moved, d.no_room), (0, 1), "damaged {damaged}: {d:?}");
+        w.boxes[free].offline.store(false, Ordering::SeqCst);
+        assert_eq!(w.boxes[free].list("pieces/").unwrap().len(), before, "a second piece of the stripe on one box");
+        assert!(w.c.held_at(gone) > 0);
+    }
 }

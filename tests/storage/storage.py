@@ -423,13 +423,16 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     laptop.succeed(f"{theirs} commonty-storage mine add b1 cupboard")
     # what the other member sees, as bytes, before and after the first adds boxes
     before = laptop.succeed(f"{theirs} commonty-storage mine --json")
-    laptop.succeed("commonty-storage mine add a1 attic")
-    # the box taken off later: the one (not a1) holding most of the first
-    # owner's pieces, which repair may have moved anywhere by now
-    gone = max(["a2", "b1", "b2"], key=lambda n: len(pieces(n)))
+    # the box taken off later is the liar, honest again: the damaged copies it
+    # keeps as evidence (pinned) still take its disk, so no piece of their
+    # stripes may move onto it, while any other box can take its pieces. The
+    # box kept is a1, or a2 when a1 was the liar
+    gone = liar
+    keeper = "a2" if liar == "a1" else "a1"
+    laptop.succeed(f"commonty-storage mine add {keeper} attic")
     laptop.succeed(f"commonty-storage mine add {gone} garage")
     laptop.fail(f"commonty-storage mine add {gone} again")
-    assert named_boxes() == [("a1", "attic"), (gone, "garage")], mine()
+    assert sorted(named_boxes()) == sorted([(keeper, "attic"), (gone, "garage")]), mine()
     assert all(b["up"] for b in mine()["boxes"]), mine()
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert named_boxes(theirs) == [("b1", "cupboard")]
@@ -442,8 +445,8 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     for secret in [owner, other, "attic", "garage", "cupboard", *(boxes[n]["key"] for n in named)]:
         assert secret not in said, secret
 
-    laptop.succeed("commonty-storage mine rename a1 loft")
-    assert named_boxes() == [("a1", "loft"), (gone, "garage")]
+    laptop.succeed(f"commonty-storage mine rename {keeper} loft")
+    assert sorted(named_boxes()) == sorted([(keeper, "loft"), (gone, "garage")])
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert len(listed()) == 3
 
@@ -452,7 +455,7 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     on_b2 = pieces(gone)
     assert on_b2, f"{gone} holds pieces of the first owner"
     print(laptop.succeed(f"commonty-storage mine remove {gone}"))
-    assert named_boxes() == [("a1", "loft")]
+    assert named_boxes() == [(keeper, "loft")]
 
     # the pieces the newest records list on a box (a copy a commitment pins
     # stays on it, retained, outside the records, until the pin expires)
@@ -482,14 +485,14 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     laptop.succeed("commonty-storage sync", "commonty-storage mine")
     assert not listed_on(gone), records()
     # the spare still counts: a box lost, everything reads
-    a1.succeed("systemctl stop commonty-storage")
+    named[keeper].succeed("systemctl stop commonty-storage")
     files.append("later")
     fresh_read()
-    a1.succeed("systemctl start commonty-storage")
+    named[keeper].succeed("systemctl start commonty-storage")
 
 with subtest("a box's storage killed again and again: left down, files read, and back whole"):
-    # a1, just started again above, answering before the readers ask it
-    a1.wait_until_succeeds(
+    # the kept box, just started again above, answering before the readers ask it
+    named[keeper].wait_until_succeeds(
         "journalctl -u commonty-storage --since \"$(systemctl show -p ActiveEnterTimestamp --value commonty-storage)\" | grep -q 'serving '"
     )
     for i in (11, 12):
@@ -498,10 +501,10 @@ with subtest("a box's storage killed again and again: left down, files read, and
     def held_names():
         return {p for n in named for p in pieces(n)}
 
-    # every piece somewhere (spare copies a1's stop above left may come and go)
+    # every piece somewhere (spare copies the kept box's stop above left may come and go)
     settled = held_names()
     assert settled
-    victim = max(["a1", "a2", "b1"], key=lambda n: len(pieces(n)))
+    victim = max([n for n in named if n != gone], key=lambda n: len(pieces(n)))
     m = named[victim]
 
     def hashes():
