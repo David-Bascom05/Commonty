@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Root, before each registration and after each job: nothing of the last job
+# or its registration is left for the next.
+set -euo pipefail
+dir=/var/lib/gh-runner/actions-runner
+rm -rf "$dir/_work" "$dir/.runner" "$dir/.credentials" "$dir/.credentials_rsaparams"

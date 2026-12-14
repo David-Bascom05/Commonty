@@ -683,16 +683,14 @@ gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100
 
 ## VM tests of this repository
 
-Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in
-the CI tests a job VM inside it) gate on the laptop (bare-metal AMD, `lapbuild`,
-one VM test at a time): a VM check passes when it passes there at the same
-commit. The build PC was the gate until it became a Commonty box (2026-12-08). On GitHub's runners they run as before,
-but on an AMD runner the result is advisory only: the job says so in a
-warning titled `advisory` and in its summary, with the reason, and the job
-itself succeeds; `ghbuild` reports it as `ADVISORY` and names the lapbuild
-command to run.
+Decided 2026-12-14, replacing the laptop gate of 2026-12-07: GitHub is the
+gate for the VM tests (`vm-test-run-*` checks: a test box, and in the CI
+tests a job VM inside it). They run on the repository's own KVM runner, not
+on GitHub's runners, and pass or fail like any check
+([repository-ci.md](repository-ci.md), VM tests). Nothing is advisory or
+inconclusive.
 
-The reason, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
+Why not GitHub's own runners, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
 9V74) are Hyper-V guests, so the job VM is three levels of virtualization
 deep. The test box sees SVM with nested paging, TSC scaling and VMCB clean
 bits, `kvm_amd` loads with nested virtualization on, and the box's clock is

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Root, before each runner start: a fresh one-job registration for the
+# repository, from the fine-grained token in /etc/credstore (Administration:
+# write on this repository only). The token never reaches the gh-runner user,
+# and neither secret is put on a command line (/proc/*/cmdline).
+set -euo pipefail
+repo=David-Bascom05/Commonty
+dir=/var/lib/gh-runner/actions-runner
+key=/etc/credstore/commonty-gh-runner.token
+[ -r "$key" ] || { echo "no $key: see docs/design/repository-ci.md, VM tests" >&2; exit 1; }
+# nothing of the last job runs on: systemd stopped the unit's own processes,
+# and any other process of the user is stopped here by its exact PID
+mapfile -t left < <(ps -u gh-runner -o pid= | tr -d ' ')
+if [ "${#left[@]}" -gt 0 ]; then
+  echo "stopping leftover gh-runner processes: ${left[*]}"
+  kill -KILL "${left[@]}" 2>/dev/null || true
+fi
+/usr/local/lib/commonty-gh-runner/clean
+# the header on stdin: printf is a shell builtin, so the key is in no argv
+token=$(printf 'Authorization: Bearer %s\n' "$(<"$key")" |
+  curl -fsS -X POST -H @- -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$repo/actions/runners/registration-token" | jq -er .token)
+cd "$dir"
+# config.sh takes its registration token from this variable
+ACTIONS_RUNNER_INPUT_TOKEN=$token runuser -u gh-runner --whitelist-environment=ACTIONS_RUNNER_INPUT_TOKEN -- \
+  ./config.sh --unattended --ephemeral --replace \
+  --url "https://github.com/$repo" \
+  --name "$(hostname)-kvm" --labels kvm --work _work >/dev/null
