@@ -847,3 +847,28 @@ Not yet:
 - Item 5 is proved for storage's keys only (`proofs/model/README.md`,
   Revoke).
 - Joining by bringing a box, and going above the limit: later.
+
+## Handoff: users log copies and checkpoints (2026-12-14)
+
+Accounts review gaps 2 and 4 (and R9), by the users-log agent.
+
+- Merged: #259 (signed heads, copies on devices and boxes, R9, boxes
+  serving the public log, recovery through the boxes). The users Worker is
+  deployed from 083e2383; its heads verify against `usersNamesKey`. #267
+  (side file without serde's derive) lands in the dependency chain (#269).
+- Open: #260 (checkpoints, storage.md Checkpoints, Lean
+  `Storage/Checkpoint.lean`) and #266 (adding a device through the boxes).
+  Rebase each onto main after #269, then merge. Deploy the storage Worker
+  (`workers/storage/worker.js`, CTYACCT2 reader) after #260, keeping every
+  binding.
+- Release order: box OS release (boxes take CTYACCT2, serve the log, keep
+  join parts), then the app. The app writes no checkpoint until every box
+  says yes in its free-space answer, and names the boxes that do not.
+- Still open:
+  - Clearing a fork once the admins have looked: nothing resets a device's
+    or box's proof yet (the side file, the keeper's `forked`).
+  - A device decides on a log at most a day old. In a Cloudflare outage
+    longer than a day, recovery through the boxes waits for a newer signed
+    head, which only the Worker can sign.
+  - The acct-recovery agent's device hand-over (AskRoot) rebases on #260
+    and gates on the client's `root_anchor`.
