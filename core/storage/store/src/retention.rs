@@ -663,13 +663,10 @@ fn step(faults: Option<&Faults>) -> io::Result<()> {
 }
 
 pub(crate) fn sync_parents(root: &Path, path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
     for parent in path.ancestors() {
-        File::open(parent)?.sync_all()?;
+        crate::boxes::sync_dir(parent)?;
         if parent == root { break; }
     }
-    #[cfg(not(unix))]
-    let _ = (root, path);
     Ok(())
 }
 

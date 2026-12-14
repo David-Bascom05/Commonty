@@ -392,7 +392,7 @@ pub fn publish_next(path: &Path) -> io::Result<()> {
     fs::rename(&next, &root)?;
     crate::note_change(&next);
     crate::note_change(&root);
-    fs::File::open(path)?.sync_all()?;
+    crate::boxes::sync_dir(path)?;
     ReferenceIndex::open(path, true)?.collect()
 }
 /// Drop an index under construction.

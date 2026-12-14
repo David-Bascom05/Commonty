@@ -74,8 +74,8 @@ impl<'a> PageDir<'a> {
     pub fn seal(&self) -> io::Result<()> {
         self.step()?;
         fs::create_dir_all(&self.dir)?;
-        fs::File::open(&self.dir)?.sync_all()?;
-        if let Some(parent) = self.dir.parent() { fs::File::open(parent)?.sync_all()?; }
+        crate::boxes::sync_dir(&self.dir)?;
+        if let Some(parent) = self.dir.parent() { crate::boxes::sync_dir(parent)?; }
         self.step()
     }
 }
@@ -365,7 +365,7 @@ pub fn remove_other_generations(parent: &Path, keep: Option<&str>, budget: usize
             removed += 1;
         }
     }
-    if removed > 0 { fs::File::open(parent)?.sync_all()?; }
+    if removed > 0 { crate::boxes::sync_dir(parent)?; }
     Ok(true)
 }
 

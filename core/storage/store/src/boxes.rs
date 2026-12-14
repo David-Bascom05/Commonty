@@ -171,6 +171,25 @@ impl Faults {
 
 // The write path shared by boxes and the device's own files: a temp file
 // written, flushed to disk, renamed over the name, and the directory flushed.
+/// A directory's entries flushed to the disk. Windows opens no directory as a
+/// file (Access is denied) and NTFS journals renames itself: nothing to do
+/// there. macOS's sync_all is F_FULLFSYNC, which a directory refuses with
+/// EINVAL: plain fsync there, which is what a directory supports.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    return File::open(path)?.sync_all();
+    #[cfg(target_vendor = "apple")]
+    return match rustix::fs::fsync(&File::open(path)?) {
+        Ok(()) | Err(rustix::io::Errno::INVAL) | Err(rustix::io::Errno::NOTSUP) => Ok(()),
+        Err(e) => Err(e.into()),
+    };
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn atomic_write(
     root: &Path,
     name: &str,
@@ -226,10 +245,8 @@ fn write_whole(
     crate::note_change(&dest);
     crate::note_change(&tmp);
     step(faults)?;
-    // Windows opens no directory as a file; NTFS journals the rename itself
-    #[cfg(unix)]
     if flushed {
-        File::open(&dir)?.sync_all()?;
+        sync_dir(&dir)?;
     }
     Ok(())
 }
