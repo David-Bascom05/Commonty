@@ -351,8 +351,26 @@ EOF""".replace("OWNER", owner),
     cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
     # honest boxes are not blamed
     for n in named:
-        if n != liar:
-            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, (n, cloud.succeed("cat /tmp/mailbox"))
+        if n != liar and fleet("status")["boxes"][boxes[n]["key"]]["fail"] != 0:
+            print("leases", json.dumps(fleet("status")["leases"]))
+            for b in named:
+                print(b, "place", boxes[b].get("place"), named[b].succeed(
+                    "python3 - <<'EOF'\n"
+                    "import glob, os, struct\n"
+                    f"for p in sorted(glob.glob('/data/storage/o/{owner}/keep/*')):\n"
+                    "    b = open(p, 'rb').read()\n"
+                    "    at = 16 + 32 + 8; rev, g = struct.unpack_from('<QQ', b, at); at += 16\n"
+                    "    seen = struct.unpack_from('<%dQ' % g, b, at); at += 8 * g\n"
+                    "    n, = struct.unpack_from('<Q', b, at); at += 8\n"
+                    "    kept = [struct.unpack_from('<QQ', b, at + 16 * i) for i in range(n)]\n"
+                    "    print('keep', os.path.basename(p)[:12], 'rev', rev, 'seen', seen, 'kept', kept, 'by', b[at + 16 * n:at + 16 * n + 32].hex()[:12])\n"
+                    f"for p in sorted(glob.glob('/data/storage/o/{owner}/receipts/*')):\n"
+                    "    print('receipt', os.path.basename(p)[:12], os.path.basename(p)[64:], os.path.getsize(p))\n"
+                    "EOF"
+                ))
+                print(b, named[b].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, retained 0, bad 0' | grep repair | tail -8")[1])
+            print(laptop.succeed("commonty-storage status 2>&1"))
+            raise AssertionError((n, cloud.succeed("cat /tmp/mailbox")))
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
