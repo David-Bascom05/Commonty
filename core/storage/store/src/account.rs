@@ -1355,6 +1355,15 @@ mod tests {
         let fresh = [pm.seal];
         a.append(&laptop, 0, root.recovery_public(), vec![lm, pm], &g0, None, &fresh).unwrap();
         assert!(a.links.last().unwrap().protected);
+        // a checkpoint keeps it, and so does the chain compacted from there
+        // (CTYACCT2, the mark in each link's kind)
+        let mut ring = Ring::default();
+        ring.gens.insert(0, g0.clone());
+        a.checkpoint(root.signer(), &ring).unwrap();
+        let c = a.compacted();
+        assert!(c.protected() && c.valid());
+        let back = Account::decode(&c.encode()).unwrap();
+        assert!(back.protected() && back.valid() && back.links.len() == c.links.len());
     }
 
     #[test]
