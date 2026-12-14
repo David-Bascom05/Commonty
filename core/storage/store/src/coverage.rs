@@ -40,9 +40,18 @@ impl DeadlineStream {
     /// A full Unix accept backlog must not block before the I/O deadline even
     /// starts. Refuse saturation immediately; callers retain unacknowledged work.
     pub fn connect(path:&Path,duration:std::time::Duration)->io::Result<Self> {
-        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
         let deadline = std::time::Instant::now() + duration;
-        let socket = net::socket_with(AddressFamily::UNIX,SocketType::STREAM,SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,None)?;
+        #[cfg(target_os = "linux")]
+        let socket = net::socket_with(AddressFamily::UNIX,SocketType::STREAM,net::SocketFlags::NONBLOCK | net::SocketFlags::CLOEXEC,None)?;
+        // socket flags at creation are Linux's: elsewhere set right after
+        #[cfg(not(target_os = "linux"))]
+        let socket = {
+            let socket = net::socket(AddressFamily::UNIX,SocketType::STREAM,None)?;
+            rustix::io::fcntl_setfd(&socket,rustix::io::FdFlags::CLOEXEC)?;
+            rustix::fs::fcntl_setfl(&socket,rustix::fs::OFlags::NONBLOCK)?;
+            socket
+        };
         let address = SocketAddrUnix::new(path)?;
         if let Err(error) = net::connect(&socket,&address) {
             if error == rustix::io::Errno::AGAIN || error == rustix::io::Errno::INPROGRESS {

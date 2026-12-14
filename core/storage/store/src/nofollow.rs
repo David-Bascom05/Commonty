@@ -116,7 +116,12 @@ impl DirEntry {
             #[cfg(unix)]
             EntryInner::Fd { parent, name, .. } => {
                 use rustix::fs::{Mode, OFlags};
-                let fd = rustix::fs::openat(&**parent, name.as_os_str(), OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
+                // O_PATH is Linux's: elsewhere a read-only, non-blocking open
+                #[cfg(target_os = "linux")]
+                let how = OFlags::PATH;
+                #[cfg(not(target_os = "linux"))]
+                let how = OFlags::RDONLY | OFlags::NONBLOCK;
+                let fd = rustix::fs::openat(&**parent, name.as_os_str(), how | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
                 File::from(fd).metadata()
             },
         }
