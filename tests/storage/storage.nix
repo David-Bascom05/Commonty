@@ -407,7 +407,7 @@ in
     inherit (fixture) recovery owner owner_seed;
     inherit (fixture.account) other_owner other_recovery other_root_seed;
     boxes = lib.mapAttrs (n: b: {
-      inherit (b) key home ip;
+      inherit (b) key home ip place;
       region = region b.home;
       homeName = homeName b.home;
     }) boxes;

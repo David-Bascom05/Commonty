@@ -374,19 +374,38 @@ EOF""".replace("OWNER", owner),
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
-    # others rebuild them
+    # others rebuild them. A damaged copy a commitment pins stays on the box
+    # (its archive is the same damaged file: evidence, never erased), but
+    # leaves the records, and the piece is rebuilt elsewhere
     m.succeed("systemctl stop liar")
     # the store is the retention authority's alone (tests/storage/retention.py):
     # the liar, as the piece server's user, wrote only through it
     m.fail("find /data/storage ! -user commonty-retention | grep .")
     m.succeed("systemctl start commonty-storage")
 
+    at = {str(b["place"]): n for n, b in boxes.items()}
+
+    def whole(name, bundle, k_m, piece):
+        path = f"/data/storage/o/{owner}/pieces/{bundle[:2]}/{bundle}.{k_m}.{piece}"
+        code, out = named[name].execute(f"sha256sum {path} | cut -d' ' -f1")
+        return code == 0 and out.strip() not in tampered
+
     def whole_again():
-        now = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
-        return not (now & tampered) and sum(len(pieces(n)) for n in named) == total
+        # every piece of every stripe listed on a box whose copy is not a damaged one
+        newest = records()
+        for bundle, (n, holders) in newest.items():
+            ratio = next((p.split("/")[-1].split(".")[1] for b in named for p in pieces(b) if bundle in p), None)
+            if ratio is None:
+                return False
+            for piece in range(n):
+                if not any(at.get(str(place)) and whole(at[str(place)], bundle, ratio, piece) for i, place in holders if i == piece):
+                    return False
+        return bool(newest)
 
     until("repair puts every piece back", whole_again)
     fresh_read()
+    # from here on, what the boxes hold includes the damaged copies kept
+    total = sum(len(pieces(n)) for n in named)
 
 with subtest("this box is mine: each member sees their own boxes, renames one, removes one and loses nothing"):
     theirs = "COMMONTY_STORAGE_DIR=/tmp/other"
