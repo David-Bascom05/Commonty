@@ -13,6 +13,8 @@
 //!   asked away and removed after the week, the key replaced with the new
 //!   device as witness, and every file read again from a device that starts
 //!   from the new key alone.
+// the software TPM runs on Linux only
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::transport::Http;
