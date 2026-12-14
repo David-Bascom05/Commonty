@@ -217,8 +217,11 @@ impl Privnet {
 
     /// What this device offers its box: its users log, its organisations'
     /// access records, the guests ledger it holds, its servers' invite lists
-    pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
+    pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
         let mut out = kept::log_pages(log);
+        // the head the Worker signed: boxes count the log only up to one, and
+        // one that parts from theirs is the Worker's second history
+        out.extend(head.map(|head| kept::Rec::Head { head }.encode()));
         for (id, changes) in access {
             out.extend(kept::access_pages(id, changes));
         }

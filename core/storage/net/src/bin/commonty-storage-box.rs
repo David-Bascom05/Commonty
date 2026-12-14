@@ -304,6 +304,12 @@ fn run(cli: Cli) -> Result<(), Error> {
             let keeper = commonty_storage_net::network::signers(&cfg).map(|s| {
                 let k = Arc::new(commonty_network::kept::Keeper::new(s, cfg.key_file.parent().map(|d| d.join("network-records.json"))));
                 feed.set_carry(k.clone());
+                // the users log read from it while the Worker cannot be
+                for r in &repairers {
+                    if let Some(log) = &r.2.users {
+                        log.set_copy(k.clone());
+                    }
+                }
                 k
             });
             if keeper.is_none() {

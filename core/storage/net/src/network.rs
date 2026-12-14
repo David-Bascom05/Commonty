@@ -34,6 +34,7 @@ pub fn log_from(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<
 // the same, with the Retry-After of a refusal
 fn log_from_after(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Vec<u8>>, crate::removed::Failed> {
     let mut out = vec![];
+    let mut signed = None;
     let mut at = from;
     loop {
         let url = format!("{}/v1/log?from={at}&limit={}", base.trim_end_matches('/'), kept::PAGE);
@@ -44,7 +45,12 @@ fn log_from_after(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Ve
         let body = r.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| (e.to_string(), None))?;
         let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ("the users log is not JSON".to_string(), None))?;
         let page: Vec<Record> = serde_json::from_value(v["entries"].clone()).map_err(|_| ("the users log is not a log".to_string(), None))?;
+        // the head the Worker signed: a keeper counts the records up to it
+        if let Ok(head) = serde_json::from_value::<commonty_accounts_worker::wire::SignedHead>(v["signed"].clone()) {
+            signed = Some(kept::Rec::Head { head }.encode());
+        }
         if page.is_empty() {
+            out.extend(signed);
             return Ok(out);
         }
         let n = page.len();
@@ -53,6 +59,7 @@ fn log_from_after(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Ve
         }));
         at += n;
         if out.len() > 100_000 {
+            out.extend(signed);
             return Ok(out);
         }
     }

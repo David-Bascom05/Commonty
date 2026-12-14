@@ -103,6 +103,32 @@ Decided with David 2026-12-06; not implemented yet.
   (old names are never freed, so nobody can take one to pass as its owner). A
   member has at most 5 invite requests open; admins can decline them. Time is
   the Worker's stamp on each entry, which must never go back.
+- Copies (decided 2026-12-14, David). The users Worker orders the log and
+  nothing else does, but it is no single place the log lives:
+  - The Worker signs the log's head with its names key (fleet.json
+    `usersNamesKey`): how many records, the chain's hash after the last and
+    that record's time, with every page of `GET /v1/log`
+    (`wire::SignedHead`). A copy counts only up to a head the Worker signed,
+    so nobody else orders records or stamps their times.
+  - Boxes keep a checked copy on disk (the network keeper, `kept.rs`), fed
+    by the Worker and over the live change feed, and serve it to their
+    members' devices with its head; they only store and pass it on.
+  - Devices keep the log they checked on disk (`users-log.jsonl`, with its
+    head beside it) and refuse a log shorter than it or another history. A
+    fetch checks only the records it brings, and nothing is locked while the
+    Worker is asked.
+  - A device reads the Worker and the boxes' copy, and takes the longest
+    log under a signed head. With the Worker out of reach it reads the copy
+    alone, and boxes read their own copy for chains, roots and removals.
+  - Two signed heads that do not chain are the Worker's own two histories.
+    Devices and boxes compare heads over the feed; one that finds two keeps
+    the proof, takes no more of the log, and every device of the fleet says
+    so until the admins act.
+  - With the Worker out of reach, ordered steps wait: password sign-in,
+    replacing the recovery key, admin steps and the names log. Recovery and
+    adding a device go through the boxes at once, at the root the boxes'
+    copy holds; the users Worker's step for the new way is sent when it is
+    back. No other server orders anything.
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using

@@ -95,6 +95,10 @@ pub struct Status {
     pub uploads: Uploads,
     /// a phone: Settings shows its lock screen's previews
     pub lock_previews: bool,
+    /// the users service showed two histories, each signed (accounts.md,
+    /// Names: copies): why, in words
+    #[serde(default)]
+    pub users_forked: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]

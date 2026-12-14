@@ -32,7 +32,7 @@ use commonty_accounts_core::signin;
 use commonty_accounts_guests::{Grant, Guest, Guests};
 use commonty_accounts_worker::orgs::{Checker, Stored};
 use commonty_accounts_worker::service::{check_more, State};
-use commonty_accounts_worker::wire::Record;
+use commonty_accounts_worker::wire::{heads_part, Record, SignedHead};
 use commonty_storage::account::Account;
 use commonty_transport::NodeKey;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -57,6 +57,9 @@ const MOST_PLACEMENTS: usize = 100_000;
 #[serde(tag = "k", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Rec {
     Log { from: u64, records: Vec<Record> },
+    /// the users Worker's signed head of the log (`SignedHead`): with the
+    /// fleet's names key known, log records count only up to one
+    Head { head: SignedHead },
     /// an account chain, base64 of `Account::encode`
     Chain { chain: String },
     /// an access record's changes from `from`; `id` hex
@@ -84,6 +87,7 @@ impl Rec {
     // the order a batch is taken in: what later ones are checked against first
     fn rank(&self) -> u8 {
         match self {
+            Rec::Head { .. } => 0,
             Rec::Log { .. } => 0,
             Rec::Chain { .. } => 1,
             Rec::Access { .. } => 2,
@@ -224,10 +228,26 @@ pub struct Signers {
 }
 
 struct Log {
+    // checked, and with the names key known reaching `signed`
     records: Vec<Record>,
     st: State,
     head: [u8; 32],
+    // the newest signed head the records reach
+    signed: Option<SignedHead>,
+    // the newest signed head past them, and the records that came for it,
+    // checked when they reach it
+    want: Option<SignedHead>,
+    pending: Vec<Record>,
+    // the state and head after the records waiting: each is checked as it
+    // comes (a forged one is refused at once), and again when taken
+    pst: State,
+    phead: [u8; 32],
+    // proof the Worker signed two histories, in words: no log is taken after
+    forked: Option<String>,
 }
+
+/// log records held past the newest signed head, waiting for it, at most
+const MOST_PENDING: usize = 20_000;
 
 struct Held {
     log: Log,
@@ -299,7 +319,17 @@ impl Keeper {
             controller: strong(&signers.controller),
             names: strong(&signers.names),
             held: RwLock::new(Held {
-                log: Log { records: vec![], st: State::new(signers.owner), head: [0; 32] },
+                log: Log {
+                    records: vec![],
+                    st: State::new(signers.owner),
+                    head: [0; 32],
+                    signed: None,
+                    want: None,
+                    pending: vec![],
+                    pst: State::new(signers.owner),
+                    phead: [0; 32],
+                    forked: None,
+                },
                 chains: BTreeMap::new(),
                 access: BTreeMap::new(),
                 guests: None,
@@ -378,17 +408,47 @@ impl Keeper {
 
     fn one(&self, h: &mut Held, r: Rec, now: u64) -> Result<(), Refused> {
         match r {
+            Rec::Head { head } => {
+                let Some(names) = &self.names else { return Err(Refused::Stale) };
+                if !head.valid(&self.signers.owner, &names.to_bytes()) {
+                    return Err(Refused::Forged);
+                }
+                let l = &mut h.log;
+                if l.forked.is_some() {
+                    return Err(Refused::Forged);
+                }
+                if head.parts(&l.records) || [&l.signed, &l.want].into_iter().flatten().any(|s| heads_part(s, &head)) {
+                    l.forked = Some(format!("the users service signed two heads at record {}", head.count));
+                    return Err(Refused::Forged);
+                }
+                if head.on(&l.records) {
+                    if l.signed.as_ref().is_some_and(|s| s.count >= head.count) {
+                        return Err(Refused::Stale);
+                    }
+                    l.signed = Some(head);
+                    return Ok(());
+                }
+                if l.want.as_ref().is_some_and(|w| w.count >= head.count) {
+                    return Err(Refused::Stale);
+                }
+                l.want = Some(head);
+                self.commit(l);
+                Ok(())
+            }
             Rec::Log { from, records } => {
                 if records.is_empty() || records.len() > PAGE {
                     return Err(Refused::Malformed);
                 }
+                if h.log.forked.is_some() {
+                    return Err(Refused::Forged);
+                }
                 let have = h.log.records.len() as u64;
-                if from > have {
+                if from > have + h.log.pending.len() as u64 {
                     return Err(Refused::Early);
                 }
                 let end = from + records.len() as u64;
-                // what overlaps must be what is held, byte for byte
-                let overlap = (have.min(end) - from) as usize;
+                // what overlaps the checked log must be it, byte for byte
+                let overlap = (have.min(end).saturating_sub(from)) as usize;
                 if records[..overlap] != h.log.records[from as usize..from as usize + overlap] {
                     return Err(Refused::Forged);
                 }
@@ -396,12 +456,42 @@ impl Keeper {
                     return Err(Refused::Stale);
                 }
                 let new = &records[overlap..];
-                let mut st = h.log.st.clone();
-                let mut head = h.log.head;
-                check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have, new).map_err(|_| Refused::Forged)?;
-                h.log.records.extend_from_slice(new);
-                h.log.st = st;
-                h.log.head = head;
+                if self.names.is_none() {
+                    // no names key to order by: each record taken as it checks
+                    let mut st = h.log.st.clone();
+                    let mut head = h.log.head;
+                    check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have, new).map_err(|_| Refused::Forged)?;
+                    h.log.records.extend_from_slice(new);
+                    h.log.st = st;
+                    h.log.head = head;
+                    return Ok(());
+                }
+                // past the checked log: waiting for a signed head to reach.
+                // Another record where one waits replaces it and what follows
+                // (whichever reaches the head is taken); a copy is sent again
+                let l = &mut h.log;
+                let at = (from.max(have) - have) as usize;
+                if l.pending.len() >= at + new.len() && l.pending[at..at + new.len()] == *new {
+                    return Err(Refused::Stale);
+                }
+                if at + new.len() > MOST_PENDING {
+                    return Err(Refused::Early);
+                }
+                // checked on from the records before it: those waiting, or
+                // the log when it replaces some
+                let (mut st, mut head) = if at == l.pending.len() {
+                    (l.pst.clone(), l.phead)
+                } else {
+                    let (mut st, mut head) = (l.st.clone(), l.head);
+                    check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have, &l.pending[..at]).map_err(|_| Refused::Forged)?;
+                    (st, head)
+                };
+                check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have + at as u64, new).map_err(|_| Refused::Forged)?;
+                l.pending.truncate(at);
+                l.pending.extend_from_slice(new);
+                l.pst = st;
+                l.phead = head;
+                self.commit(l);
                 Ok(())
             }
             Rec::Chain { chain } => {
@@ -570,6 +660,59 @@ impl Keeper {
         })
     }
 
+    // the records waiting, taken when they reach the head wanted: checked on
+    // from the log, the last at the head's hash and time
+    fn commit(&self, l: &mut Log) {
+        let Some(want) = l.want.clone() else { return };
+        let have = l.records.len();
+        let Some(n) = (want.count as usize).checked_sub(have) else { return };
+        if n == 0 || l.pending.len() < n {
+            return;
+        }
+        let new = &l.pending[..n];
+        if !new.last().is_some_and(|r| r.hash == want.hash && r.at == want.at) {
+            // what waits does not reach the head: not the Worker's
+            l.pending.clear();
+            l.pst = l.st.clone();
+            l.phead = l.head;
+            return;
+        }
+        let mut st = l.st.clone();
+        let mut head = l.head;
+        if check_more(self.signers.owner, &self.signers.admins, &mut st, &mut head, have as u64, new).is_err() {
+            l.pending.clear();
+            l.pst = l.st.clone();
+            l.phead = l.head;
+            return;
+        }
+        l.records.extend_from_slice(new);
+        l.pending.drain(..n);
+        l.st = st;
+        l.head = head;
+        l.signed = l.want.take();
+        if l.pending.is_empty() {
+            l.pst = l.st.clone();
+            l.phead = l.head;
+        }
+    }
+
+    /// The newest head the Worker signed that the log held reaches.
+    pub fn signed_head(&self) -> Option<SignedHead> {
+        self.held().log.signed.clone()
+    }
+
+    /// Proof the users Worker signed two histories, in words.
+    pub fn forked(&self) -> Option<String> {
+        self.held().log.forked.clone()
+    }
+
+    /// The log held from `from` on, and the signed head it reaches.
+    pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
+        let h = self.held();
+        let s = h.log.signed.clone()?;
+        Some((h.log.records.get(from as usize..).unwrap_or_default().to_vec(), s))
+    }
+
     fn save(&self) {
         let Some(path) = &self.file else { return };
         let _g = self.saving.lock().unwrap_or_else(|e| e.into_inner());
@@ -589,6 +732,7 @@ impl Keeper {
     pub fn all(&self) -> Vec<Vec<u8>> {
         let h = self.held();
         let mut out = log_pages(&h.log.records);
+        out.extend(h.log.signed.iter().map(|head| Rec::Head { head: head.clone() }.encode()));
         out.extend(h.chains.values().map(chain_rec));
         for (id, c) in &h.access {
             out.extend(access_pages(id, &c.changes));
@@ -631,6 +775,7 @@ impl Keeper {
         }
         let h = self.held();
         let mut out = log_pages(&h.log.records);
+        out.extend(h.log.signed.iter().map(|head| Rec::Head { head: head.clone() }.encode()));
         let carriers: std::collections::HashSet<NodeKey> = mine.iter().flat_map(|n| n.nodes.iter().map(|x| x.carrier)).collect();
         for (storage, a) in &h.chains {
             let ours = h.log.st.signin.accounts.iter().any(|w| &w.storage == storage && accounts.contains(&w.account));
@@ -722,6 +867,14 @@ pub fn log_pages(records: &[Record]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The users log as records, a page each, and the head the Worker signed
+/// for it: what a keeper with the names key takes the log by.
+pub fn log_records(records: &[Record], head: Option<SignedHead>) -> Vec<Vec<u8>> {
+    let mut out = log_pages(records);
+    out.extend(head.map(|head| Rec::Head { head }.encode()));
+    out
+}
+
 /// An access record's changes as records, a page each.
 pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>> {
     changes
@@ -734,6 +887,12 @@ pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>> {
 /// An account chain as a record.
 pub fn chain_record(a: &Account) -> Vec<u8> {
     chain_rec(a)
+}
+
+impl commonty_accounts_worker::service::LogCopy for Keeper {
+    fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
+        Keeper::log_after(self, from)
+    }
 }
 
 impl Records for Keeper {

@@ -66,6 +66,10 @@ pub enum Pending {
     },
 }
 
+/// the users log as this device checked it, kept so a restart never takes
+/// a shorter or other history (docs/design/accounts.md, Names)
+pub(crate) const USERS_LOG_FILE: &str = "users-log.jsonl";
+
 fn pin(p: &Option<Zeroizing<String>>) -> Option<&str> {
     p.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty())
 }
@@ -96,11 +100,10 @@ impl Device {
             return Ok(u.clone());
         }
         let owner = owner_key(&self.cfg)?;
-        let u = Arc::new(Users::new(
-            Box::new(self.cfg.transport.clone()),
-            owner,
-            self.cfg.admins.clone(),
-        ));
+        let u = Arc::new(
+            Users::new(Box::new(self.cfg.transport.clone()), owner, self.cfg.admins.clone())
+                .kept_at(self.dir.join(USERS_LOG_FILE)),
+        );
         u.set_names_key(self.cfg.names_key);
         *slot = Some(u.clone());
         Ok(u)

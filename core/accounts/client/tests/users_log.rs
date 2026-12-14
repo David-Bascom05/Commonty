@@ -1,0 +1,265 @@
+// The users log as a device keeps it (docs/design/accounts.md, Names; R9 of
+// the accounts review): each fetch checks only what is new, nothing is
+// locked while the Worker is asked, and the log checked is kept on disk so a
+// restarted device refuses a shorter log or another history.
+use commonty_accounts::transport::{Answer, Local, Transport};
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::log::{Action, Entry};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use ed25519_dalek::SigningKey;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+fn admin() -> ssh_key::PrivateKey {
+    ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]))
+}
+
+fn key(i: u8) -> SigningKey {
+    SigningKey::from_bytes(&[i; 32])
+}
+
+fn fleet() -> [u8; 32] {
+    Speaker::public(&key(200))
+}
+
+fn admins() -> Vec<String> {
+    vec![admin().public_key().to_openssh().unwrap()]
+}
+
+fn worker() -> Local {
+    let l = Local::new(Worker::new(fleet(), admins()));
+    *l.now.lock().unwrap() = 1_800_000_000;
+    l
+}
+
+// an account `name` with invite key `i` (its key), root `i + 1`, device
+// `i + 2`: the first by the admin key, later ones invited by david (key 1)
+fn sign_up(u: &Users, i: u8, name: &str) {
+    let st = u.state().unwrap();
+    if st.account_named("david").is_some() {
+        u.invite(&Speaker::public(&key(1)), &key(3), &Speaker::public(&key(i)), None, None).unwrap();
+        u.sign_up(&key(i), name, &key(i + 1), &key(i + 2), None).unwrap();
+        return;
+    }
+    let act = Act::Names(Entry {
+        signer: fleet(),
+        seq: Users::next_names_seq(&st, &fleet()),
+        action: Action::Invite(Speaker::public(&key(i))),
+        at: 0,
+    });
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    u.sign_up(&key(i), name, &key(i + 1), &key(i + 2), None).unwrap();
+}
+
+// what the device asked, and a gate a test holds a call at
+#[derive(Clone)]
+struct Watched {
+    inner: Local,
+    asked: Arc<Mutex<Vec<String>>>,
+    gate: Arc<Mutex<()>>,
+}
+
+impl Transport for Watched {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        self.asked.lock().unwrap().push(path.to_string());
+        drop(self.gate.lock().unwrap());
+        self.inner.call(method, path, body)
+    }
+}
+
+#[test]
+fn each_fetch_checks_only_the_new_records_and_locks_nothing_while_asking() {
+    let w = worker();
+    let t = Watched { inner: w.clone(), asked: Default::default(), gate: Default::default() };
+    let u = Arc::new(Users::new(Box::new(t.clone()), fleet(), admins()));
+    sign_up(&u, 1, "david");
+    let n = u.count();
+    assert!(n >= 3);
+    t.asked.lock().unwrap().clear();
+    u.state().unwrap();
+    // asked from where it ended, once: nothing before it fetched or checked again
+    assert_eq!(*t.asked.lock().unwrap(), vec![format!("/v1/log?from={n}&limit=500&fresh=1")]);
+
+    // a fetch held at the Worker leaves the log readable meanwhile
+    let held = t.gate.lock().unwrap();
+    let bg = {
+        let u = u.clone();
+        std::thread::spawn(move || u.state().map(|_| ()))
+    };
+    while t.asked.lock().unwrap().len() < 2 {
+        std::thread::yield_now();
+    }
+    let started = std::time::Instant::now();
+    assert_eq!(u.count(), n);
+    assert_eq!(u.records().len() as u64, n);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    drop(held);
+    bg.join().unwrap().unwrap();
+}
+
+#[test]
+fn two_fetches_at_once_keep_one_log() {
+    let w = worker();
+    let u = Arc::new(Users::new(Box::new(w.clone()), fleet(), admins()));
+    sign_up(&u, 1, "david");
+    let other = Users::new(Box::new(w.clone()), fleet(), admins());
+    sign_up(&other, 10, "ravi");
+    let all: Vec<_> = (0..8)
+        .map(|_| {
+            let u = u.clone();
+            std::thread::spawn(move || u.state().map(|st| st.account_named("ravi").is_some()))
+        })
+        .collect();
+    for h in all {
+        assert!(h.join().unwrap().unwrap());
+    }
+    assert_eq!(u.records(), other.records());
+}
+
+// writes to both Workers while `on`; everything else from `a`
+#[derive(Clone)]
+struct Tee {
+    a: Local,
+    b: Local,
+    on: Arc<Mutex<bool>>,
+}
+
+impl Transport for Tee {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if method == "POST" && *self.on.lock().unwrap() {
+            self.b.call(method, path, body)?;
+        }
+        self.a.call(method, path, body)
+    }
+}
+
+#[test]
+fn a_restarted_device_refuses_a_shorter_log_or_another_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("users-log.jsonl");
+    let w = worker();
+    // a second Worker that took the same writes until the second account:
+    // the first, rolled back
+    let rolled = worker();
+    let tee = Tee { a: w.clone(), b: rolled.clone(), on: Arc::new(Mutex::new(true)) };
+    let u = Users::new(Box::new(tee.clone()), fleet(), admins()).kept_at(file.clone());
+    sign_up(&u, 1, "david");
+    let n = u.count();
+    *tee.on.lock().unwrap() = false;
+    sign_up(&u, 10, "ravi");
+    let seen = u.count();
+    assert!(seen > n);
+
+    // kept: a new run starts from the file, and asks only what is newer
+    let again = Users::new(Box::new(w.clone()), fleet(), admins()).kept_at(file.clone());
+    assert_eq!(again.count(), seen);
+    assert!(again.state().unwrap().account_named("ravi").is_some());
+
+    // the Worker rolled back: refused after a restart, and nothing is lost
+    let again = Users::new(Box::new(rolled.clone()), fleet(), admins()).kept_at(file.clone());
+    assert!(again.state().unwrap_err().contains("got shorter"));
+    assert_eq!(again.count(), seen);
+
+    // another history from that point (another name where ravi was): refused
+    let other = Users::new(Box::new(rolled.clone()), fleet(), admins());
+    sign_up(&other, 20, "anna");
+    sign_up(&other, 30, "bo");
+    assert!(other.count() > seen);
+    let again = Users::new(Box::new(rolled), fleet(), admins()).kept_at(file.clone());
+    assert!(again.state().unwrap_err().contains("different history"));
+
+    // a line cut short by a crash is dropped, and the log read on from before it
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &whole[..whole.len() - 10]).unwrap();
+    let again = Users::new(Box::new(w.clone()), fleet(), admins()).kept_at(file.clone());
+    assert_eq!(again.count(), seen - 1);
+    again.state().unwrap();
+    assert_eq!(again.count(), seen);
+    assert_eq!(std::fs::read(&file).unwrap(), whole);
+}
+
+// a Worker that can be cut off
+#[derive(Clone)]
+struct Down {
+    inner: Local,
+    down: Arc<Mutex<bool>>,
+}
+
+impl Transport for Down {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if *self.down.lock().unwrap() {
+            return Err("connection refused".into());
+        }
+        self.inner.call(method, path, body)
+    }
+}
+
+// another copy of the log: what a box holds
+struct Copy(Mutex<Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)>>);
+
+impl commonty_accounts::users::LogCopy for Copy {
+    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)> {
+        let (r, h) = self.0.lock().unwrap().clone()?;
+        Some((r.get(from as usize..).unwrap_or_default().to_vec(), h))
+    }
+}
+
+// The boxes' copy, beside the Worker (accounts.md, Names: copies): taken
+// when it goes further under a signed head, read alone while the Worker is
+// out of reach, and a head that parts from the log seen is kept as proof
+// of two histories
+#[test]
+fn a_copy_counts_up_to_a_signed_head_and_two_heads_prove_a_fork() {
+    let w = worker();
+    w.service.lock().unwrap().set_names_key(key(77));
+    let names = Speaker::public(&key(77));
+    let t = Down { inner: w.clone(), down: Default::default() };
+    let u = Users::new(Box::new(t.clone()), fleet(), admins());
+    u.set_names_key(Some(names));
+    sign_up(&u, 1, "david");
+    let n = u.count();
+    let head = u.signed_head().unwrap();
+    assert_eq!(head.count, n);
+    // more at the Worker, seen by another device only
+    let other = Users::new(Box::new(w.clone()), fleet(), admins());
+    other.set_names_key(Some(names));
+    sign_up(&other, 10, "ravi");
+    let copy = Arc::new(Copy(Mutex::new(None)));
+    u.set_copy(copy.clone());
+    *t.down.lock().unwrap() = true;
+    // the Worker down, no copy yet: the log held stands
+    assert!(u.state().unwrap().account_named("ravi").is_none());
+    // a copy whose records go past its head: only what the head covers
+    let mut records = other.records();
+    let head2 = other.signed_head().unwrap();
+    *copy.0.lock().unwrap() = Some((records[..n as usize].to_vec(), head2.clone()));
+    assert!(u.state().unwrap().account_named("ravi").is_none());
+    assert_eq!(u.count(), n);
+    // the copy reaching its head: taken, with the Worker still down
+    *copy.0.lock().unwrap() = Some((records.clone(), head2.clone()));
+    assert!(u.state().unwrap().account_named("ravi").is_some());
+    assert_eq!(u.signed_head(), Some(head2.clone()));
+    // a copy restamped (the last record's time moved on a week): it never
+    // reaches a signed head, so it is not taken
+    let fresh = Users::new(Box::new(Down { inner: w.clone(), down: Arc::new(Mutex::new(true)) }), fleet(), admins());
+    fresh.set_names_key(Some(names));
+    let last = records.len() - 1;
+    records[last].at += 7 * 86_400;
+    let restamped = Arc::new(Copy(Mutex::new(Some((records, head2.clone())))));
+    fresh.set_copy(restamped);
+    assert!(fresh.state().is_err());
+    assert_eq!(fresh.count(), 0);
+    // a head the names key signed at the same count with another hash: the
+    // Worker's second history, kept and said
+    let mut forged = head2.clone();
+    let k = key(77);
+    forged = commonty_accounts_worker::wire::SignedHead::sign(&fleet(), &k, forged.count, &[9; 32], forged.at);
+    *copy.0.lock().unwrap() = Some((vec![], forged));
+    let e = u.state().unwrap_err();
+    assert!(e.contains("different history"), "{e}");
+    assert!(u.forked().is_some());
+    *t.down.lock().unwrap() = false;
+    assert!(u.state().is_err(), "a forked log is not trusted again");
+}

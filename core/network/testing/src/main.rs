@@ -225,7 +225,7 @@ fn run_issue(a: &[String]) {
     let proof = commonty_accounts_guests::prove(&secret, &public(&gus));
     let ledger = u.guest_step(&public(&gus), &dev("23"), &GuestAct::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
     u.state().unwrap();
-    let mut recs = kept::log_pages(&u.records());
+    let mut recs = kept::log_records(&u.records(), u.signed_head());
     recs.extend(ps.iter().map(|p| kept::chain_record(&p.chain(1))));
     recs.extend(kept::access_pages(&record, &access));
     recs.push(ledger.to_string().into_bytes());
@@ -269,6 +269,7 @@ fn run_issue(a: &[String]) {
             u.state().unwrap();
             let log = u.records();
             said.push(Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode());
+            said.extend(u.signed_head().map(|head| Rec::Head { head }.encode()));
             removed = true;
             println!("removed bob");
         }

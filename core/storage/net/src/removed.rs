@@ -212,6 +212,10 @@ pub struct UsersLog {
     // request's check, the roots, removals and purges all come here
     backoff: crate::backoff::Backoff,
     clock: fn() -> u64,
+    // the box's own copy of the log (the network keeper's, which the feed
+    // keeps up to the newest head the Worker signed): read while the Worker
+    // cannot be, so chains, roots and removals still go by a checked log
+    copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>>,
 }
 
 // why a read of the log failed, and the Retry-After the Worker gave
@@ -239,6 +243,7 @@ impl UsersLog {
             agent,
             backoff: crate::backoff::Backoff::new(),
             clock: crate::wire::now,
+            copy: std::sync::OnceLock::new(),
         }
     }
 
@@ -246,6 +251,26 @@ impl UsersLog {
     pub fn clock(mut self, clock: fn() -> u64) -> UsersLog {
         self.clock = clock;
         self
+    }
+
+    /// The box's own copy of the log, read while the Worker cannot be (set
+    /// once, when the box's keeper is up)
+    pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>) {
+        let _ = self.copy.set(c);
+    }
+
+    // the copy's records past what is checked here, checked on; whether the
+    // copy could be read at all
+    fn from_copy(&self, known: &mut (State, [u8; 32], u64)) -> bool {
+        let Some(c) = self.copy.get() else { return false };
+        let Some((new, head)) = c.log_after(known.2) else { return false };
+        let (mut st, mut h, n) = known.clone();
+        let end = (head.count.saturating_sub(n) as usize).min(new.len());
+        if check_more(self.owner, &self.admins, &mut st, &mut h, n, &new[..end]).is_err() {
+            return false;
+        }
+        *known = (st, h, n + end as u64);
+        true
     }
 
     /// Seconds a fetch of the log stands before the next asks again
@@ -295,6 +320,9 @@ impl UsersLog {
         }
         let now = (self.clock)();
         if let Some(left) = self.backoff.waiting(now) {
+            if self.from_copy(&mut known) {
+                return Ok(known.0.clone());
+            }
             return Err(format!("the users service failed: asked again in {left} s"));
         }
         match self.fetch_on(&mut known) {
@@ -305,6 +333,10 @@ impl UsersLog {
             }
             Err((e, after)) => {
                 let wait = self.backoff.failed(now, after);
+                // the Worker out of reach: the box's own checked copy
+                if self.from_copy(&mut known) {
+                    return Ok(known.0.clone());
+                }
                 Err(format!("{e} (asked again in {wait} s)"))
             }
         }

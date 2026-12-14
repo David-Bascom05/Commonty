@@ -127,7 +127,7 @@ impl World {
     }
 
     fn log(&self) -> Vec<Vec<u8>> {
-        kept::log_pages(&self.u.records())
+        kept::log_records(&self.u.records(), self.u.signed_head())
     }
 
     fn access(&self) -> Vec<Vec<u8>> {
@@ -303,7 +303,8 @@ fn a_removed_member_and_a_revoked_device_drop_off_at_once() {
     w.u.state().unwrap();
     let log = w.u.records();
     let tail = Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode();
-    let (_, refused) = k.take(&[tail], now());
+    let head = Rec::Head { head: w.u.signed_head().unwrap() }.encode();
+    let (_, refused) = k.take(&[tail, head], now());
     assert!(refused.is_empty(), "{refused:?} held {held} log {}", log.len());
     assert!(!on_any(&k, &nk(w.bob.device())), "a removed member is on no network");
 }
@@ -440,7 +441,7 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     let rec = ledger.to_string().into_bytes();
     // the newer log (gus's account) and his chain, then the ledger
     w.u.state().unwrap();
-    let mut recs = kept::log_pages(&w.u.records());
+    let mut recs = kept::log_records(&w.u.records(), w.u.signed_head());
     recs.push(kept::chain_record(&gus.chain));
     recs.push(game_place(&w, &w.alice.id(), "craft", BOX2));
     recs.push(rec.clone());
@@ -832,7 +833,8 @@ fn a_removed_members_device_is_sent_nothing() {
     w.u.remove_member(&a, w.alice.device(), &w.bob.id()).unwrap();
     w.u.state().unwrap();
     let log = w.u.records();
-    assert!(k.take(&[Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode()], now()).1.is_empty());
+    let head = Rec::Head { head: w.u.signed_head().unwrap() }.encode();
+    assert!(k.take(&[Rec::Log { from: held as u64, records: log[held..].to_vec() }.encode(), head], now()).1.is_empty());
     assert!(k.for_device(&bob, now()).is_empty(), "a removed member's device is sent nothing");
     assert!(k.accounts_of(&bob).is_empty());
     assert!(!k.for_device(&public(w.alice.device()), now()).is_empty());
@@ -872,4 +874,61 @@ fn the_chain_held_again_is_not_kept() {
     let (kept, refused) = k.take(&[again], now());
     assert!(kept.is_empty());
     assert_eq!(refused, vec![Refused::Stale]);
+}
+
+// The users log counts only up to a head the users Worker signed (accounts.md,
+// Names: copies): a node takes no record past the newest signed head, so a
+// device or box that restamps times (to skip a removal's wait, say) or
+// leaves a record out is never taken; and two signed heads that do not chain
+// are kept as proof the Worker forked, after which no log is taken.
+#[test]
+fn the_log_counts_only_up_to_a_head_the_worker_signed() {
+    let w = World::new();
+    let records = w.u.records();
+    let head = w.u.signed_head().unwrap();
+    assert_eq!(head.count, records.len() as u64);
+    // pages with no head: checked, waiting, nothing counted
+    let k = w.keeper();
+    k.take(&kept::log_pages(&records), now());
+    assert_eq!(k.counts().0, 0);
+    assert!(k.signed_head().is_none());
+    // the head: counted
+    assert!(k.take(&[Rec::Head { head: head.clone() }.encode()], now()).1.is_empty());
+    assert_eq!(k.counts().0, records.len());
+    assert_eq!(k.signed_head(), Some(head.clone()));
+    // a head not signed by the names key is forged
+    let mut bad = head.clone();
+    bad.count += 1;
+    assert_eq!(k.take(&[Rec::Head { head: bad }.encode()], now()).1, vec![Refused::Forged]);
+
+    // another history the record's own signers could sign, with no record
+    // the Worker ordered: the last record restamped. Every signature and
+    // rule checks, the hash chain is made again; but it never reaches the
+    // signed head, so it waits and is never counted
+    let fresh = w.keeper();
+    let cut = records.len() - 1;
+    let mut restamped = records.clone();
+    let mut h = [0u8; 32];
+    hex::decode_to_slice(&restamped[cut - 1].hash, &mut h).unwrap();
+    restamped[cut].at += 7 * 86_400;
+    let owner = w.signers.owner;
+    let r = &restamped[cut];
+    let kind = commonty_accounts_worker::wire::Kind::from_path(&r.signed.action).unwrap();
+    let p = commonty_accounts_worker::wire::to_entry(&owner, kind, &r.signed, r.at).unwrap();
+    let again = commonty_accounts_worker::wire::chain(&h, cut as u64, r.at, &commonty_accounts_worker::wire::signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
+    restamped[cut].hash = hex::encode(again);
+    fresh.take(&kept::log_pages(&restamped), now());
+    fresh.take(&[Rec::Head { head: head.clone() }.encode()], now());
+    assert_eq!(fresh.counts().0, 0, "a log that does not reach the signed head is not counted");
+    // the Worker's own pages then: counted
+    fresh.take(&kept::log_pages(&records), now());
+    assert_eq!(fresh.counts().0, records.len());
+
+    // two signed heads at one count: the Worker's second history, kept as
+    // proof; nothing more is taken
+    let names = key(NAMES);
+    let other = commonty_accounts_worker::wire::SignedHead::sign(&owner, &names, head.count, &[9; 32], head.at);
+    assert_eq!(k.take(&[Rec::Head { head: other }.encode()], now()).1, vec![Refused::Forged]);
+    assert!(k.forked().unwrap().contains("two heads"));
+    assert_eq!(k.take(&w.log(), now()).1.iter().filter(|r| **r == Refused::Forged).count(), w.log().len());
 }
