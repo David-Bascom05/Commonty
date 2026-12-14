@@ -263,3 +263,31 @@ fn a_copy_counts_up_to_a_signed_head_and_two_heads_prove_a_fork() {
     *t.down.lock().unwrap() = false;
     assert!(u.state().is_err(), "a forked log is not trusted again");
 }
+
+// With the Worker out of reach, the log held is decided on only while it is
+// at most a day old (its newest signed head's time, or the last read of the
+// Worker); older, it is only shown, marked out of date
+#[test]
+fn a_log_older_than_a_day_is_shown_but_not_decided_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("users-log.jsonl");
+    let w = worker();
+    // the Worker's clock two days back: the head it signs is that old
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    *w.now.lock().unwrap() = real - 2 * 86_400;
+    w.service.lock().unwrap().set_names_key(key(77));
+    let names = Speaker::public(&key(77));
+    let t = Down { inner: w.clone(), down: Default::default() };
+    let u = Users::new(Box::new(t.clone()), fleet(), admins()).kept_at(file.clone());
+    u.set_names_key(Some(names));
+    sign_up(&u, 1, "david");
+    // read just now: decided on while the Worker is out of reach
+    *t.down.lock().unwrap() = true;
+    assert!(u.state().is_ok());
+    // a restart: only the old head to go by
+    let again = Users::new(Box::new(t.clone()), fleet(), admins()).kept_at(file);
+    again.set_names_key(Some(names));
+    assert!(again.state().unwrap_err().contains("more than a day old"));
+    let (st, stale) = again.display_state();
+    assert!(stale && st.account_named("david").is_some());
+}

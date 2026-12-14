@@ -216,7 +216,19 @@ pub struct UsersLog {
     // keeps up to the newest head the Worker signed): read while the Worker
     // cannot be, so chains, roots and removals still go by a checked log
     copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    // the time of the newest signed head taken from the copy
+    copy_at: Mutex<Option<u64>>,
 }
+
+// where the log a box goes by was read: the Worker, or its own copy (the
+// time of the newest signed head read from it, and whether it moved the log on)
+enum From {
+    Worker,
+    Copy { at: u64, moved: bool },
+}
+
+// how old the boxes' copy may be for taking chains at the roots it holds
+pub const ROOTS_FROM_COPY: u64 = 24 * 60 * 60;
 
 // why a read of the log failed, and the Retry-After the Worker gave
 pub type Failed = (String, Option<u64>);
@@ -244,6 +256,7 @@ impl UsersLog {
             backoff: crate::backoff::Backoff::new(),
             clock: crate::wire::now,
             copy: std::sync::OnceLock::new(),
+            copy_at: Mutex::new(None),
         }
     }
 
@@ -259,18 +272,31 @@ impl UsersLog {
         let _ = self.copy.set(c);
     }
 
-    // the copy's records past what is checked here, checked on; whether the
-    // copy could be read at all
-    fn from_copy(&self, known: &mut (State, [u8; 32], u64)) -> bool {
-        let Some(c) = self.copy.get() else { return false };
-        let Some((new, head)) = c.log_after(known.2) else { return false };
-        let (mut st, mut h, n) = known.clone();
-        let end = (head.count.saturating_sub(n) as usize).min(new.len());
-        if check_more(self.owner, &self.admins, &mut st, &mut h, n, &new[..end]).is_err() {
-            return false;
+    // The copy's records past what is checked here, checked on. The copy
+    // only ever moves the log forward, never stands in for a read of the
+    // Worker: none is read once it holds proof of a fork. Returns the time
+    // of the newest signed head it was read up to (its records' own age,
+    // which callers hold to their limits), or None when it cannot be read.
+    fn from_copy(&self, known: &mut (State, [u8; 32], u64)) -> Option<u64> {
+        let c = self.copy.get()?;
+        if c.forked() {
+            return None;
         }
-        *known = (st, h, n + end as u64);
-        true
+        let (new, head) = c.log_after(known.2)?;
+        if head.count > known.2 {
+            let (mut st, mut h, n) = known.clone();
+            let end = head.count - n;
+            if (new.len() as u64) < end
+                || !new.get(end as usize - 1).is_some_and(|r| r.hash == head.hash && r.at == head.at)
+                || check_more(self.owner, &self.admins, &mut st, &mut h, n, &new[..end as usize]).is_err()
+            {
+                return None;
+            }
+            *known = (st, h, head.count);
+            *self.copy_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(head.at);
+        }
+        // at or behind what is held: as old as the newest head taken from it
+        *self.copy_at.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Seconds a fetch of the log stands before the next asks again
@@ -313,33 +339,58 @@ impl UsersLog {
     }
 
     pub fn checked_state(&self) -> Result<State, String> {
+        self.read().and_then(|(st, from)| match from {
+            From::Worker => Ok(st),
+            // the copy, only when it brought the log on
+            From::Copy { moved: true, .. } => Ok(st),
+            From::Copy { .. } => Err("the users service cannot be read, and the boxes' copy has nothing newer".into()),
+        })
+    }
+
+    // the log, and where it was last read from
+    fn read(&self) -> Result<(State, From), String> {
         let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
         let mut fetched = self.fetched.lock().unwrap_or_else(|e| e.into_inner());
         if fetched.is_some_and(|t| t.elapsed() < self.every) {
-            return Ok(known.0.clone());
+            return Ok((known.0.clone(), From::Worker));
         }
         let now = (self.clock)();
-        if let Some(left) = self.backoff.waiting(now) {
-            if self.from_copy(&mut known) {
-                return Ok(known.0.clone());
+        let copy = |known: &mut (State, [u8; 32], u64), e: String| {
+            let n = known.2;
+            match self.from_copy(known) {
+                Some(at) => Ok((known.0.clone(), From::Copy { at, moved: known.2 > n })),
+                None => Err(e),
             }
-            return Err(format!("the users service failed: asked again in {left} s"));
+        };
+        if let Some(left) = self.backoff.waiting(now) {
+            return copy(&mut known, format!("the users service failed: asked again in {left} s"));
         }
         match self.fetch_on(&mut known) {
             Ok(st) => {
                 self.backoff.ok();
                 *fetched = Some(std::time::Instant::now());
-                Ok(st)
+                Ok((st, From::Worker))
             }
             Err((e, after)) => {
                 let wait = self.backoff.failed(now, after);
                 // the Worker out of reach: the box's own checked copy
-                if self.from_copy(&mut known) {
-                    return Ok(known.0.clone());
-                }
-                Err(format!("{e} (asked again in {wait} s)"))
+                copy(&mut known, format!("{e} (asked again in {wait} s)"))
             }
         }
+    }
+
+    /// The roots by storage name, for taking chains (RootSource): from the
+    /// Worker, or with it out of reach from the box's copy while the newest
+    /// head the copy was read up to is at most a day old (a root moves only
+    /// through the Worker, so none moved meanwhile that the copy lacks)
+    fn roots_now(&self) -> Result<BTreeMap<Key, Key>, String> {
+        let (st, from) = self.read()?;
+        if let From::Copy { at, .. } = from {
+            if (self.clock)().saturating_sub(at) > ROOTS_FROM_COPY {
+                return Err("the users service cannot be read, and the boxes' copy is more than a day old".into());
+            }
+        }
+        Ok(roots_by_storage(&st))
     }
 
     pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {
@@ -360,18 +411,31 @@ impl UsersLog {
         if purpose == Purpose::CredentialMaintenance {
             return Ok(true);
         }
-        let st = match self.checked_state() {
-            Ok(st) => {
+        let limit = if purpose == Purpose::ReadExisting { 86400 } else { 300 };
+        let st = match self.read() {
+            Ok((st, From::Worker)) => {
                 *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
                 st
             }
-            Err(e) => {
-                let at = (*self.read_at.lock().unwrap_or_else(|e| e.into_inner())).ok_or(e.clone())?;
-                let limit = if purpose == Purpose::ReadExisting { 86400 } else { 300 };
+            // the copy, or the log last read: never fresher than the newest
+            // head it holds or the last read of the Worker, whichever is newer
+            other => {
+                let copied = match &other {
+                    Ok((_, From::Copy { at, .. })) => Some(*at),
+                    _ => None,
+                };
+                let read = *self.read_at.lock().unwrap_or_else(|e| e.into_inner());
+                let at = read.max(copied).ok_or_else(|| other.as_ref().err().cloned().unwrap_or_default())?;
                 if now.saturating_sub(at) > limit {
-                    return Err(e);
+                    return Err(match other {
+                        Err(e) => e,
+                        Ok(_) => "the users service cannot be read, and the boxes' copy is too old for this".into(),
+                    });
                 }
-                self.known.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+                match other {
+                    Ok((st, _)) => st,
+                    Err(_) => self.known.lock().unwrap_or_else(|e| e.into_inner()).0.clone(),
+                }
             }
         };
         // The caller's existing membership gate separately handles legacy
@@ -419,7 +483,7 @@ impl RootSource for UsersLog {
     // a busy log is not an unreadable one (the gate reads one at a time, and
     // other requests meanwhile go by the last table)
     fn roots(&self) -> Result<BTreeMap<Key, Key>, String> {
-        self.checked().map(|st| roots_by_storage(&st))
+        self.roots_now()
     }
 }
 
@@ -808,6 +872,85 @@ mod tests {
         assert!(r.due(5000).is_empty());
         assert_eq!(r.erase(dir.path(), &gone, 5000).unwrap(), 0);
         assert!(Removed::load(dir.path(), 100).unwrap().all()[&gone].erased);
+    }
+
+    // a real users log (the Worker's logic in process), signed heads and all
+    fn a_log() -> (commonty_accounts::Users, Key, Vec<String>) {
+        use commonty_accounts::transport::Local;
+        use commonty_accounts::Speaker;
+        use commonty_accounts_core::log::{Action, Entry};
+        use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+        let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+        let admins = vec![admin.public_key().to_openssh().unwrap()];
+        let k = |i: u8| ed25519_dalek::SigningKey::from_bytes(&[i; 32]);
+        let fleet = Speaker::public(&k(200));
+        let local = Local::new(commonty_accounts_worker::service::Service::new(fleet, admins.clone()));
+        *local.now.lock().unwrap() = crate::wire::now();
+        local.service.lock().unwrap().set_names_key(k(77));
+        let u = commonty_accounts::Users::new(Box::new(local), fleet, admins.clone());
+        u.set_names_key(Some(Speaker::public(&k(77))));
+        let st = u.state().unwrap();
+        let act = Act::Names(Entry { signer: fleet, seq: commonty_accounts::Users::next_names_seq(&st, &fleet), action: Action::Invite(Speaker::public(&k(1))), at: 0 });
+        let sig = ssh_key::SshSig::sign(&admin, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+        u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
+        u.sign_up(&k(1), "david", &k(2), &k(3), None).unwrap();
+        (u, fleet, admins)
+    }
+
+    struct Copy(Option<(Vec<Record>, commonty_accounts_worker::wire::SignedHead)>, bool);
+
+    impl commonty_accounts_worker::service::LogCopy for Copy {
+        fn log_after(&self, from: u64) -> Option<(Vec<Record>, commonty_accounts_worker::wire::SignedHead)> {
+            let (r, h) = self.0.clone()?;
+            Some((r.get(from as usize..).unwrap_or_default().to_vec(), h))
+        }
+        fn forked(&self) -> bool {
+            self.1
+        }
+    }
+
+    // The box's own copy of the log, with the Worker out of reach (accounts.md,
+    // Names: copies): it only ever moves the log on, never stands in for a
+    // read of the Worker, its head's own time holds it to the limits, and a
+    // copy holding proof of a fork is never read
+    #[test]
+    fn the_boxes_copy_only_moves_the_log_on_and_is_as_old_as_its_head() {
+        let (u, fleet, admins) = a_log();
+        let records = u.records();
+        let head = u.signed_head().unwrap();
+        let storage = commonty_accounts_core::signin::find(&u.state().unwrap().signin, &commonty_accounts::Speaker::public(&ed25519_dalek::SigningKey::from_bytes(&[1; 32])))
+            .map(|i| u.state().unwrap().signin.accounts[i].storage)
+            .unwrap();
+        let now = crate::wire::now();
+        // nothing listens there: the Worker is out of reach
+        let log = |copy: Copy| {
+            let l = UsersLog::new("http://127.0.0.1:9", fleet, admins.clone());
+            l.set_copy(std::sync::Arc::new(copy));
+            l
+        };
+        // a copy that holds nothing past what was read: no read at all
+        let l = log(Copy(None, false));
+        assert!(l.checked_state().is_err() && l.roots().is_err());
+        assert!(l.allows(&storage, Purpose::ReadExisting, now).is_err());
+        // a copy that moves the log on: taken, and as old as its head
+        let l = log(Copy(Some((records.clone(), head.clone())), false));
+        assert!(l.checked_state().is_ok());
+        assert_eq!(l.roots().unwrap().len(), 1);
+        assert_eq!(l.allows(&storage, Purpose::ReadExisting, now), Ok(true));
+        assert!(l.allows(&storage, Purpose::ContentWrite, head.at + 301).is_err(), "an upload goes by a head at most five minutes old");
+        assert!(l.allows(&storage, Purpose::ReadExisting, head.at + 86_401).is_err());
+        // read again, holding nothing newer: not a fresh read
+        assert!(l.checked_state().is_err());
+        assert!(l.read_at.lock().unwrap().is_none(), "the copy never counts as a read of the Worker");
+        // records past the head, or restamped: never taken
+        let mut restamped = records.clone();
+        let last = restamped.len() - 1;
+        restamped[last].at += 7 * 86_400;
+        assert!(log(Copy(Some((restamped, head.clone())), false)).checked_state().is_err());
+        assert!(log(Copy(Some((records[..last].to_vec(), head.clone())), false)).checked_state().is_err());
+        // a copy holding proof of a fork: never read
+        let l = log(Copy(Some((records, head)), true));
+        assert!(l.checked_state().is_err() && l.roots().is_err());
     }
 
     struct Table(std::sync::Arc<std::sync::Mutex<Option<BTreeMap<Key, Key>>>>);

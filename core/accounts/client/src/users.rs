@@ -73,6 +73,8 @@ pub struct Users {
     // log shorter than it, or another history, is refused after a restart too
     file: Option<PathBuf>,
     copy: std::sync::OnceLock<std::sync::Arc<dyn LogCopy>>,
+    // when the Worker was last read to its end, on this device's clock
+    read_at: Mutex<Option<u64>>,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
@@ -129,6 +131,7 @@ impl Users {
             known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None }),
             file: None,
             copy: std::sync::OnceLock::new(),
+            read_at: Mutex::new(None),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
             content_seen: Mutex::new(std::collections::BTreeMap::new()),
@@ -256,13 +259,38 @@ impl Users {
         if let Some(why) = self.forked() {
             return Err(format!("{FORKED} ({why})"));
         }
-        match (worker, copied) {
-            (Ok(_), _) | (Err(_), Ok(true)) => Ok(self.lock().st.clone()),
-            // the Worker unreachable and no copy newer: what was checked
-            // stands, never less (a device with no log yet has nothing to go by)
-            (Err(e), _) if e.starts_with(UNREACHABLE) && from > 0 => Ok(self.lock().st.clone()),
-            (Err(e), _) => Err(e),
+        match worker {
+            Ok(_) => {
+                *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+                Ok(self.lock().st.clone())
+            }
+            // the Worker out of reach: the copy, or what was checked before,
+            // while that is at most a day old (the newest signed head's time,
+            // or the last read of the Worker); older, nothing is decided on it
+            // (`display_state` still shows it)
+            Err(e) if e.starts_with(UNREACHABLE) && (copied.unwrap_or(false) || from > 0) => {
+                let at = self.fresh_at();
+                if at.is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP) {
+                    return Err(format!("{e}, and the log this device holds is more than a day old"));
+                }
+                Ok(self.lock().st.clone())
+            }
+            Err(e) => Err(e),
         }
+    }
+
+    // how new the log held is: the newest signed head's time, or the last
+    // read of the Worker on this device's clock
+    fn fresh_at(&self) -> Option<u64> {
+        let signed = self.lock().signed.as_ref().map(|h| h.at);
+        signed.max(*self.read_at.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    // The log held, for showing only (never for deciding): and whether it is
+    // older than a day, so the screen says it may be out of date
+    pub fn display_state(&self) -> (State, bool) {
+        let stale = self.fresh_at().is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP);
+        (self.lock().st.clone(), stale)
     }
 
     // the Worker's records from `from` on, and the head it signed with them
@@ -301,6 +329,9 @@ impl Users {
     // signed head; whether anything was taken
     fn take_copy(&self) -> Result<bool, String> {
         let Some(c) = self.copy.get() else { return Ok(false) };
+        if c.forked() {
+            return Err(self.fork("the boxes hold proof the users service signed two histories".into()));
+        }
         let from = self.count();
         let Some((new, signed)) = c.log_after(from as u64) else { return Ok(false) };
         if signed.count <= from as u64 {
@@ -1240,6 +1271,10 @@ impl Users {
         }
         Ok((account, crate::ways::way_secret(PASSWORD, &export)))
     }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 const UNREACHABLE: &str = "the users service cannot be reached";

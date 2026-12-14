@@ -893,6 +893,9 @@ impl commonty_accounts_worker::service::LogCopy for Keeper {
     fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
         Keeper::log_after(self, from)
     }
+    fn forked(&self) -> bool {
+        Keeper::forked(self).is_some()
+    }
 }
 
 impl Records for Keeper {

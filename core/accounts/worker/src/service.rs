@@ -203,6 +203,10 @@ pub fn check_more(
 // every rule, the head's signature): nothing it says is taken unchecked.
 pub trait LogCopy: Send + Sync {
     fn log_after(&self, from: u64) -> Option<(Vec<Record>, crate::wire::SignedHead)>;
+    // the copy holds proof the Worker signed two histories: never read
+    fn forked(&self) -> bool {
+        false
+    }
 }
 
 pub const PAGE: u64 = 500;
