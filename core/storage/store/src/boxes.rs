@@ -171,6 +171,12 @@ impl Faults {
 
 // The write path shared by boxes and the device's own files: a temp file
 // written, flushed to disk, renamed over the name, and the directory flushed.
+// which step of a store write failed, said with its error (a box's answer
+// carries it to the device)
+fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
+}
+
 /// A directory's entries flushed to the disk. Windows opens no directory as a
 /// file (Access is denied) and NTFS journals renames itself: nothing to do
 /// there. macOS's sync_all is F_FULLFSYNC, which a directory refuses with
@@ -584,34 +590,34 @@ impl PieceStore for DirStore {
         }
         if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Put, name), bytes).map(|_| ()); }
         let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
-        let _disk_lock = mutation_lock(&self.root)?;
+        let _disk_lock = at("lock", mutation_lock(&self.root))?;
         self.checked_name(name)?;
         self.up()?;
         if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
-        crate::retention::check_commit_put(&self.root, name, bytes)?;
-        crate::retention::check_account_put(&self.root, name, bytes)?;
-        let pins = crate::retention::pins_for_name(&self.root, name)?;
+        at("commit check", crate::retention::check_commit_put(&self.root, name, bytes))?;
+        at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
+        let pins = at("pins", crate::retention::pins_for_name(&self.root, name))?;
         if pins.iter().any(|digest| digest != blake3::hash(bytes).as_bytes()) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
-        if crate::retention::captured_unchanged(&self.root,name,bytes)? {
-            crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str())?;
+        if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
             return Ok(());
         }
         // Reconcile values introduced by older writers after bootstrap.
         // New writes still capture before publication, independently of delete.
-        crate::retention::capture_existing(&self.root, name, self.faults.as_deref())?;
+        at("capture existing", crate::retention::capture_existing(&self.root, name, self.faults.as_deref()))?;
         let old_digest = match crate::retention::digest_file(&self.root.join(name)) {
             Ok(digest) => Some(digest),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            Err(e) => return at("digest", Err(e)),
         };
-        let object = crate::retention::capture(&self.root, name, bytes, self.faults.as_deref())?;
-        crate::retention::publish(&self.root, name, &object, self.faults.as_deref())?;
+        let object = at("capture", crate::retention::capture(&self.root, name, bytes, self.faults.as_deref()))?;
+        at("publish", crate::retention::publish(&self.root, name, &object, self.faults.as_deref()))?;
         let digest = blake3::hash(bytes).to_hex().to_string();
-        crate::retention_lifecycle::observe_publish(&self.root, name, &digest)?;
+        at("observe", crate::retention_lifecycle::observe_publish(&self.root, name, &digest))?;
         if let Some(old) = old_digest.filter(|old| old != &digest) {
-            crate::retention_lifecycle::observe_replacement(&self.root, name, &old, &self.retention_policy)?;
+            at("replacement", crate::retention_lifecycle::observe_replacement(&self.root, name, &old, &self.retention_policy))?;
         }
         Ok(())
     }
