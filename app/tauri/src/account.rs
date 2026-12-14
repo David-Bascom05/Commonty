@@ -1838,7 +1838,7 @@ impl Device {
 // how many groups sign-up asks to be typed back
 const CHECK_GROUPS: usize = 2;
 
-// two groups at random, in order, counted from 1; never the short last one
+// two groups at random, in order, counted from 1; never a short last one
 fn pick_groups(groups: Vec<String>) -> Result<Vec<u8>, String> {
     let whole = groups.iter().filter(|g| g.len() == 5).count();
     let mut picked: Vec<u8> = Vec::new();
@@ -1901,7 +1901,7 @@ mod recovery_check {
         for _ in 0..50 {
             let c = pick_groups(groups.clone()).unwrap();
             assert_eq!(c.len(), 2);
-            assert!(c[0] < c[1] && c[1] <= 10, "{c:?}");
+            assert!(c[0] < c[1] && c[1] as usize <= groups.len(), "{c:?}");
         }
         let typed = format!("{} {}", groups[2].to_lowercase(), groups[6]);
         assert!(typed_back(&key, &[3, 7], &typed));
