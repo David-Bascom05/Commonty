@@ -1372,7 +1372,6 @@ impl Client {
     }
 }
 
-#[cfg(test)]
 /// A placement the device writes never puts a piece where the owner's keep
 /// record lets that piece go (kept at a higher place, whose copy is whole):
 /// that copy goes to the kept place instead, or, when the placement already
@@ -1423,6 +1422,7 @@ mod let_go_tests {
     }
 }
 
+#[cfg(test)]
 mod resource_tests {
     use super::*;
     use crate::boxes::MemStore;
