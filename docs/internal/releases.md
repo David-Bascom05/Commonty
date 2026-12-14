@@ -40,7 +40,11 @@ asks the same question on its own.
 
 The release stays bound to that commit and its artifacts: `release.json`
 carries the commit and every box's exact closure, and an app package's
-signature names its version and commit. It uses `GH_TOKEN`, else
+signature names its version and commit. `commonty approve` signs only when
+two builders' manifests name the same commit, agree on every closure, and
+that commit is the one the gate passed. Only `commonty release` takes one
+builder's word (there is no flag for it), because it builds every closure
+itself from the commit it just checked. It uses `GH_TOKEN`, else
 `gh auth token`, and sends it only to api.github.com. `COMMONTY_GITHUB_API`
 (the VM tests' stand-in) may only name `http://127.0.0.1:<port>`, and no token
 is read for it. Agents may release with the spare key
@@ -241,34 +245,36 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 1. Set the version, `0.N.0`, in `app/tauri/Cargo.toml` and
    `app/tauri/tauri.conf.json`.
-2. Build the installers and updater packages (CI; each carries the
-   commands Developer settings puts on PATH, `commonty-cli`,
-   `git-remote-commonty` and `git-lfs-commonty`, beside the app), and the Android APK
-   from the same commit with Nix (`nix build .#android-apk`, or the
-   `android-apk` check on a build machine): `result/commonty.apk`,
-   unsigned. Two builds of the same commit (2026-12-05, the PC and the
-   laptop) differ only in the Rust library's two isolation identifiers,
-   which Tauri's code generation draws at random in every build (61
-   bytes); everything else is the same. A bit-for-bit match needs a patch
-   to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package once GitHub has passed the commit it
-   was built from (see "GitHub is the gate" above):
+2. Once the commit is on main and `commonty checks <commit>` passes, push
+   the tag `app-v0.N` at it. The app workflow's run for that tag push builds
+   the installers and updater packages (each carries the commands Developer
+   settings puts on PATH, `commonty-cli`, `git-remote-commonty` and
+   `git-lfs-commonty`, beside the app) as the artifacts `app-<platform>`.
+3. Offline, sign each updater package:
 
    ```
-   app/sign-update.sh <package> 0.N <commit>
+   app/sign-update.sh 0.N <commit> <platform> <file in the artifact>
    ```
 
-   It runs `commonty checks <commit>` first and stops, without reading the
-   key, unless every required workflow passed on exactly that commit. The
-   trusted comment names the version, which the app requires
-   (`requireSignedVersion`), and the commit, so the signed bytes say what
-   they were built from. Tauri's key file is a minisign secret key in base64.
+   It signs only GitHub's own bundle: `commonty checks <commit>` must pass;
+   the tag `app-v0.N` must name the commit; the app workflow's newest run for
+   that tag push, in this repository, must have finished with success; and
+   the artifact `app-<platform>` it downloads from that run must match the
+   SHA-256 digest GitHub recorded at upload. Then it takes the one file named
+   out of it and signs that. Nothing on the laptop is signed. The trusted
+   comment names the version, which the app requires
+   (`requireSignedVersion`), and the commit. Tauri's key file is a minisign
+   secret key in base64.
 
-   The APK is signed twice, offline: with the APK key, which Android holds
-   every update to (an APK signed with another key does not install over
-   the app), then with the update key like the packages above.
-   `app/android/sign-release.sh result/commonty.apk 0.N <commit>` does both
-   (the gate first) and
+   The APK is not built by the app workflow, so
+   `app/android/sign-release.sh 0.N <commit>` builds it itself with Nix from
+   exactly that commit (`git+file://<checkout>?rev=<commit>#android-apk`),
+   after the same `commonty checks`, then signs it twice, offline: with the
+   APK key, which Android holds every update to (an APK signed with another
+   key does not install over the app), then with the update key. Two builds
+   of the same commit differ only in the Rust library's two isolation
+   identifiers, which Tauri's code generation draws at random in every build
+   (61 bytes), so the APK is not compared with another build. It
    prints the APK's entry for `update.json`. The APK key is
    `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
    admin's laptop 2026-12-05 for the new system; the old system's key is
