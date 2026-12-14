@@ -7609,6 +7609,16 @@ rec {
             usesDefaultFeatures = false;
             features = [ "ring" "rustls" "runtime-tokio" ];
           }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+          }
         ];
         features = {
           "relay" = [ "iroh-relay/server" "dep:rcgen" "dep:portmapper" "dep:noq" ];
