@@ -558,15 +558,24 @@ structure signin.Pending where
   contestable : Bool
   disputed : Bool
 
+/-- [commonty_accounts_core::signin::RootAsk]
+    Source: 'core/accounts/core/src/signin.rs', lines 97:0-103:1
+    Visibility: public -/
+structure signin.RootAsk where
+  new : Array Std.U8 32#usize
+  «by» : Array Std.U8 32#usize
+  since : Std.U64
+  old : Array Std.U8 32#usize
+
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 94:0-97:1
+    Source: 'core/accounts/core/src/signin.rs', lines 106:0-109:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 100:0-134:1
+    Source: 'core/accounts/core/src/signin.rs', lines 112:0-148:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
@@ -584,15 +593,16 @@ structure signin.Ways where
   endorsed : alloc.vec.Vec (Array Std.U8 32#usize)
   contested : alloc.vec.Vec (Array Std.U8 32#usize)
   asks : alloc.vec.Vec signin.AskCount
+  root_ask : Option signin.RootAsk
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 137:0-139:1
+    Source: 'core/accounts/core/src/signin.rs', lines 151:0-153:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 142:0-157:1
+    Source: 'core/accounts/core/src/signin.rs', lines 156:0-179:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
@@ -603,9 +613,12 @@ inductive signin.Change where
 | Contest : signin.Change
 | Cancel : Array Std.U8 32#usize → signin.Change
 | Dispute : Array Std.U8 32#usize → signin.Change
+| AskRoot : Array Std.U8 32#usize → signin.Change
+| CancelRoot : signin.Change
+| RootByDevice : Array Std.U8 32#usize → signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 160:0-170:1
+    Source: 'core/accounts/core/src/signin.rs', lines 182:0-192:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -616,7 +629,7 @@ structure signin.Step where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 173:0-197:1
+    Source: 'core/accounts/core/src/signin.rs', lines 195:0-219:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where
@@ -637,7 +650,7 @@ inductive signin.SignInRefused where
 | Held : signin.SignInRefused
 
 /-- [commonty_accounts_core::signin::Power]
-    Source: 'core/accounts/core/src/signin.rs', lines 519:0-536:1
+    Source: 'core/accounts/core/src/signin.rs', lines 541:0-558:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Power where
@@ -652,7 +665,7 @@ inductive signin.Power where
 | Witness : signin.Power
 
 /-- [commonty_accounts_core::signin::HoldRef]
-    Source: 'core/accounts/core/src/signin.rs', lines 511:0-515:1
+    Source: 'core/accounts/core/src/signin.rs', lines 533:0-537:1
     Visibility: public -/
 structure signin.HoldRef where
   key : Array Std.U8 32#usize

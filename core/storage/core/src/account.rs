@@ -250,6 +250,14 @@ pub fn device_hands_over(first: &Hash, links: &[Link], i: usize) -> bool {
     same_hash(&next.signer, &next.witness) && contains_key(&v, &next.signer)
 }
 
+// signed by the root in force, or a device handing over as above
+fn root_or_device(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
+    if by_root {
+        return true;
+    }
+    device_hands_over(first, links, i)
+}
+
 // A hand-over at link `i`: by the root in force (or a vouched device, as
 // above), witnessed by a vouched device of the link before, moving the
 // generation and sealing the one before, to a key that was never a root nor
@@ -257,8 +265,7 @@ pub fn device_hands_over(first: &Hash, links: &[Link], i: usize) -> bool {
 fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
-    let by = if by_root { true } else { device_hands_over(first, links, i) };
-    by && next.gen > prev.gen
+    root_or_device(first, links, i, by_root) && next.gen > prev.gen
         && next.sealed_prev
         && witness_ok(first, links, i)
         && !was_root(first, links, i, &next.new_root)
