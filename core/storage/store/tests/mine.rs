@@ -845,3 +845,36 @@ fn draining_moves_a_rebuild_the_catalog_missed() {
     assert_eq!(pieces(&w.boxes[x]), 0);
     reads_all(&mut w, &fs);
 }
+
+// A box keeps a damaged copy of a piece as evidence (retention), and an old
+// record still names it: it holds no piece of the stripe that counts, so the
+// piece of a removed box can go there (storage-boxes: "no room elsewhere")
+#[test]
+fn a_damaged_copy_an_old_record_names_leaves_room_to_move() {
+    use commonty_storage::stripe::{piece_name, stripe_name};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
+    let other = st.holders[0];
+    let gone = st.holders.iter().find(|h| h.place != other.place).unwrap().place;
+    // a damaged copy of another piece on the free box, and a record naming it there
+    let pname = piece_name(&st.bundle, st.k, st.m, other.piece as u32);
+    let mut bad = w.boxes[(other.place - 100) as usize].get(&pname).unwrap();
+    let at = bad.len() / 2;
+    bad[at] ^= 0xff;
+    w.boxes[free].put(&pname, &bad).unwrap();
+    let mut old = st.clone();
+    old.holders.push(Holder { piece: other.piece, place: 100 + free as u64, gen: 0 });
+    old.sign(w.c.device_key().as_ref());
+    w.boxes[free].put(&stripe_name(&st.bundle, st.k, st.m), &old.encode()).unwrap();
+
+    w.c.set_drained(BTreeMap::from([(gone, 0)])).unwrap();
+    let d = w.c.drain(gone).unwrap();
+    assert_eq!(d.no_room, 0, "{d:?}");
+    assert_eq!(d.moved, 1, "{d:?}");
+    assert_eq!(w.c.held_at(gone), 0);
+}

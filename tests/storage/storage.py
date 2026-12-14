@@ -469,6 +469,7 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
         # what is left, and what the device thinks of it, for whoever reads the log
         print(named[gone].succeed(f"cd /data/storage/o/{owner} && find . -type f -printf '%p %s %TT\\n' | sort"))
         print(laptop.execute("commonty-storage mine; commonty-storage status 2>&1")[1])
+        print(records(), {n: sorted(pieces(n)) for n in named})
         raise
     assert space(gone, other) == others_on_b2
     # every stripe still has all its pieces, whole, on the other boxes
