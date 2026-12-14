@@ -40,6 +40,7 @@ fn sign_up(u: &Users, i: u8, name: &str) {
     if st.account_named("david").is_some() {
         u.invite(&Speaker::public(&key(1)), &key(3), &Speaker::public(&key(i)), None, None).unwrap();
         u.sign_up(&key(i), name, &key(i + 1), &key(i + 2), None).unwrap();
+        u.state().unwrap();
         return;
     }
     let act = Act::Names(Entry {
@@ -51,6 +52,8 @@ fn sign_up(u: &Users, i: u8, name: &str) {
     let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
     u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
     u.sign_up(&key(i), name, &key(i + 1), &key(i + 2), None).unwrap();
+    // read back: the log held, and its head, after the sign-up
+    u.state().unwrap();
 }
 
 // what the device asked, and a gate a test holds a call at
