@@ -557,8 +557,8 @@ pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
     let first=!REBUILT.lock().unwrap_or_else(|e|e.into_inner()).contains(root);
     if first {crate::pin_ledger::migrate(root,None)?;}
     let file=path(root);
-    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){crate::nofollow::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){crate::nofollow::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
-    if !index.is_compactable()?{drop(index);crate::nofollow::remove_file(&file)?;match crate::nofollow::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
+    // an unreadable cache is started again
+    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{crate::nofollow::remove_file(file.join("root"))?;ReferenceIndex::open(&file,true)?}};
     let directory=root.join(".retained-v1/pins");if !first && index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
     index.begin_rebuild()?;
     let entries=match crate::nofollow::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
@@ -572,7 +572,7 @@ pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
 /// Call under the disk mutation lock. Interrupted scratch state is disposable.
 pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     use crate::reference_index::{ReferenceIndex,path};
-    struct Rebuild {source:Vec<u8>,entries:Option<crate::nofollow::ReadDir>,scratch:PathBuf}
+    struct Rebuild {source:Vec<u8>,entries:Option<crate::nofollow::ReadDir>}
     static JOBS:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<PathBuf,Rebuild>>>=std::sync::OnceLock::new();
     let directory=root.join(".retained-v1/pins");let active=path(root);
     let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
@@ -583,11 +583,11 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     if job.as_ref().is_some_and(|j|j.source!=source){job=None;}
     let mut job=match job{Some(job)=>job,None=>{
         if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index rebuild queue full"));}
-        let scratch=root.join(".retained-v1/reference-index.next.sqlite");for file in [scratch.clone(),scratch.with_file_name("reference-index.next.sqlite-journal")]{match crate::nofollow::remove_file(file){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
+        crate::reference_index::discard_next(&active)?;
         let entries=match crate::nofollow::read_dir(&directory){Ok(entries)=>Some(entries),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
-        Rebuild{source,entries,scratch}
+        Rebuild{source,entries}
     }};
-    let mut index=ReferenceIndex::open(&job.scratch,true)?;index.begin_batch()?;let mut bytes=0usize;
+    let mut index=ReferenceIndex::open_next(&active)?;index.begin_batch()?;let mut bytes=0usize;
     for _ in 0..8{let Some(entry)=job.entries.as_mut().and_then(|entries|entries.next())else{job.entries=None;break};let entry=entry?;
         let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());let Some(stored)=crate::pin_ledger::open(root,&entry.path())? else{continue};
         bytes=bytes.saturating_add(stored.weight() as usize);index_stored(&mut index,&entry.file_name().to_string_lossy(),&stored)?;if bytes>=4*1024*1024{break;}
@@ -596,7 +596,7 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     if job.entries.is_some(){jobs.insert(root.to_path_buf(),job);return Ok(false);}
     let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
     if serde_json::to_vec(&(crate::reference_index::stamp(&directory)?,marker)).map_err(io::Error::other)?!=job.source{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin sources changed before index publication"));}
-    index.mark_current(&directory)?;drop(index);match crate::nofollow::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(&job.scratch,&active)?;crate::note_change(&job.scratch);crate::note_change(&active);File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
+    index.mark_current(&directory)?;drop(index);crate::reference_index::publish_next(&active)?;pin_generation(root,true)?;Ok(true)
 }
 pub(crate) fn remove_pin_index(root:&Path,ledger:&str,previous_stamp:&[u8])->io::Result<()> {
     let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?;
@@ -1094,16 +1094,16 @@ mod canonical_resource_tests {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let pins=dir.path().join(DIRECTORY).join("pins");fs::create_dir_all(&pins).unwrap();
         let row=Pins{name:"o/test/recovery/commits/target".into(),digest:"09".repeat(32),dependencies:vec![]};
         for i in 0..17{fs::write(pins.join(i.to_string()),serde_json::to_vec(&row).unwrap()).unwrap();}
-        // Model a legacy mode0 cache whose recorded source epoch is current.
-        // Only this isolated test constructs it with VACUUM; production must
-        // migrate via bounded scratch rebuild, never hot-path whole-DB VACUUM.
-        {let connection=rusqlite::Connection::open(crate::reference_index::path(dir.path())).unwrap();connection.execute_batch("PRAGMA auto_vacuum=NONE; VACUUM;").unwrap();}
-        {let index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),true).unwrap();index.mark_current(&pins).unwrap();assert!(!index.is_compactable().unwrap());}
+        // a SQLite index left by an older release is a cache: dropped
+        fs::write(dir.path().join(DIRECTORY).join("reference-index.sqlite"),b"old cache").unwrap();
+        // an index that predates the ledgers is stale, and rebuilt in bounded slices
+        {let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),true).unwrap();index.mark_current(&dir.path().join("elsewhere")).unwrap();}
+        assert!(!dir.path().join(DIRECTORY).join("reference-index.sqlite").exists());
         assert!(!store.reconcile_reference_index().unwrap());assert!(!crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),false).unwrap().current(&pins).unwrap());
         assert!(!store.reconcile_reference_index().unwrap());assert!(store.reconcile_reference_index().unwrap());
         assert!(crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(dir.path()),false).unwrap().current(&pins).unwrap());
         assert_eq!(pins_for_name(dir.path(),&row.name).unwrap(),vec![[9;32]]);
-        assert!(!dir.path().join(DIRECTORY).join("reference-index.next.sqlite").exists());
+        assert!(!crate::reference_index::path(dir.path()).join("next").exists());
     }
     #[test]
     fn independent_pin_audit_yields_and_invalidates_changed_sources() {

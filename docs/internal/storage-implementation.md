@@ -356,3 +356,16 @@ Open items:
 - The outbox's SQLite index was the only record of queued `.stream`
   intents. It is now rebuilt from the staged sources and intent files at app
   start (`a_lost_index_is_rebuilt_from_staged_sources_and_intents`).
+- retention-f (David, 2026-12-14): SQLite only for the usage cache. The
+  reference indexes (`reference_index.rs`) and the outbox index
+  (`paged_set.rs`) are levels of `paged.rs` trees under a small root; a
+  change is a new level, and levels merge when the newer one reaches half
+  the older one (`levels_merge_and_agree_with_a_model`,
+  `a_changing_set_agrees_with_a_model_and_walks_in_order`). A pin lookup
+  reads a page per tree level, a few 128 KiB pages at most, where SQLite
+  read 4 KiB pages; `pin_lookup_reads_do_not_grow_with_unrelated_ledgers`
+  now bounds that by pages rather than by SQLite's page size. A rebuild
+  sorts in bounded runs (`a_ledger_of_many_names_is_sorted_in_bounded_runs`);
+  the stale-index reconcile builds a `next` root beside the live one and
+  publishes it with one rename. Old `.sqlite` index files are removed on
+  first open.

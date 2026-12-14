@@ -338,7 +338,7 @@ fn migrate_commitments(root:&Path)->io::Result<usize> {
     }
     if converted>0 {
         let file=commonty_storage::reference_index::path(&state);
-        for stale in [file.clone(),file.with_file_name("reference-index.sqlite-journal")] {match commonty_storage::nofollow::remove_file(stale){Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}}
+        match commonty_storage::nofollow::remove_file(file.join("root")){Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
     }
     let pages=state.join("commit-pages");
     let entries=match fs::read_dir(&pages){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
@@ -379,8 +379,8 @@ fn bootstrap_root_index(state:&Path)->io::Result<()> {
     use commonty_storage::reference_index::{ReferenceIndex,path};let file=path(state);
     static REBUILT:std::sync::Mutex<std::collections::BTreeSet<PathBuf>>=std::sync::Mutex::new(std::collections::BTreeSet::new());
     let first=!REBUILT.lock().unwrap_or_else(|e|e.into_inner()).contains(state);
-    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){commonty_storage::nofollow::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){commonty_storage::nofollow::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
-    if !index.is_compactable()?{drop(index);commonty_storage::nofollow::remove_file(&file)?;let rollback=file.with_file_name("reference-index.sqlite-journal");if rollback.exists(){commonty_storage::nofollow::remove_file(rollback)?;}index=ReferenceIndex::open(&file,true)?;}
+    // an unreadable cache is started again
+    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{commonty_storage::nofollow::remove_file(file.join("root"))?;ReferenceIndex::open(&file,true)?}};
     let directory=state.join("commits");if !first && index.current(&directory)?{return Ok(());}
     index.begin_rebuild()?;
     match fs::read_dir(&directory){Ok(entries)=>for entry in entries{let held=load(&entry?.path())?;index_held(&mut index,&held)?;},Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
