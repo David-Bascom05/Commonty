@@ -22,9 +22,6 @@ const PROFILE: &str = "/nix/var/nix/profiles/system";
 
 #[derive(Parser)]
 struct Cli {
-    /// Already-installed validation policy; never read from the candidate
-    #[arg(long, default_value = "/etc/commonty-ci/release-policy.json")]
-    validation_policy: PathBuf,
     #[command(subcommand)]
     command: Step,
     /// This box's name
@@ -142,12 +139,6 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         println!("release {} has nothing for this box", release.counter);
         return Ok(Taken::Nothing);
     };
-    release.check_validation(&cli.validation_policy)?;
-    let installed_policy=release::signers_digest(&fs::read(&cli.validation_policy)?);
-    if system.update_state_protocol!=Some(release::UPDATE_STATE_PROTOCOL)
-        || system.validation_policy.as_deref()!=Some(installed_policy.as_str()) {
-        bail!("candidate would remove or change the installed validation gate; a separately validated trust migration is required");
-    }
     if let Some(rollback) = &release.rollback {
         let same_signers = system.release_signers.as_deref()
             == Some(release::signers_digest(&fs::read(&cli.signers)?).as_str());

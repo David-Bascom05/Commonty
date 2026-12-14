@@ -1,7 +1,7 @@
 # CI/CD
 
-For validation and release gates of Commonty itself, see
-[Repository CI and release validation](repository-ci.md).
+For the checks and release gate of Commonty itself, see
+[Repository CI](repository-ci.md).
 
 Status: designed 2026-12-05 (David, in conversation), nothing built. Open
 questions are listed near the end.

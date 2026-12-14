@@ -1,1 +1,0 @@
-{"artifact_check":"artifact-build","artifact_consumers":["artifact-runtime"],"engine_revision":"validation-gate-test","public_key":[226,138,137,112,117,51,50,189,114,254,244,19,230,176,178,239,27,74,173,218,122,162,193,65,242,51,113,42,104,118,179,81],"required_checks":["artifact-build","artifact-runtime"],"version":1}

@@ -1,11 +1,6 @@
 { inputs, self }:
 { pkgs, lib, ... }:
 let
-  testAttestor = pkgs.writeShellApplication {
-    name = "commonty-test-attest";
-    runtimeInputs = [ (pkgs.python3.withPackages (p: [ p.cryptography ])) ];
-    text = ''exec python3 ${./attest.py} "$@"'';
-  };
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   installed = import ../lib/enrolled.nix { inherit inputs self pkgs; };
   alerts = pkgs.runCommand "alerts-service" { } ''
@@ -100,13 +95,25 @@ let
       commonty.fleet.unlockUrl = lib.mkForce "http://192.168.1.250:9";
     };
   };
+  # GitHub's workflow runs, which the release commands ask before signing
+  github = {
+    systemd.services.github = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${./github.py}";
+    };
+    environment.variables = {
+      COMMONTY_GITHUB_API = "http://127.0.0.1:8099";
+      GH_TOKEN = "test";
+    };
+  };
 in
 {
   nodes = installed.nodes // {
     laptop = {
-      imports = [ installed.nodes.laptop ];
-      environment.systemPackages = [ testAttestor ];
-      environment.etc."commonty-ci/release-policy.json".source = ./validation-policy.json;
+      imports = [
+        installed.nodes.laptop
+        github
+      ];
     };
     # with a hardware watchdog, which resets the machine
     box = {
@@ -114,11 +121,12 @@ in
       virtualisation.qemu.options = [ "-device i6300esb" ];
     };
     worker = {
-      imports = [ installed.nodes.worker ];
+      imports = [
+        installed.nodes.worker
+        github
+      ];
       # also where releases are published, and a builder
-      environment.etc."commonty-ci/release-policy.json".source = ./validation-policy.json;
       environment.systemPackages = [
-        testAttestor
         self.packages.${pkgs.stdenv.hostPlatform.system}.commonty
         pkgs.git
         pkgs.jq

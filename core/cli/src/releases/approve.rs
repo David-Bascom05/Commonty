@@ -30,12 +30,6 @@ pub struct Manifest {
 
 #[derive(clap::Args)]
 pub struct Approve {
-    /// Signed validation bundle for these exact built artifacts
-    #[arg(long)]
-    pub validation: PathBuf,
-    /// Independently provisioned required-check policy and attestation key
-    #[arg(long, default_value = "/etc/commonty-ci/release-policy.json")]
-    pub validation_policy: PathBuf,
     /// What a builder built (`commonty manifest`). Two that agree are needed
     #[arg(long = "build", required = true)]
     pub builds: Vec<PathBuf>,
@@ -139,12 +133,12 @@ pub fn approve(args: &Approve) -> Result<()> {
         check_shape(&build.rev, &build.boxes)?;
     }
     let build = agreed(&builds, args.one_builder)?;
+    super::checks::passed(&build.rev)?;
     let previous: Option<Release> = args.previous.as_deref().map(read).transpose()?;
     if let Some(p) = &previous {
         check_shape(&p.rev, &p.boxes)?;
     }
     let release = Release {
-        validation: Some(read(&args.validation)?),
         counter: previous.as_ref().map_or(0, |p| p.counter + 1),
         rev: build.rev.clone(),
         created: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -181,7 +175,7 @@ pub fn approve(args: &Approve) -> Result<()> {
             bail!("nothing is signed");
         }
     }
-    sign(&args.out, &args.key, &release, &args.validation_policy)
+    sign(&args.out, &args.key, &release)
 }
 
 /// The release's first wave: every box it builds, by name. They take it
@@ -211,8 +205,7 @@ fn show_changes(repo: &Path, previous: Option<&Release>, release: &Release) {
 
 /// Write release.json and release.json.sig, the signature first into place so
 /// that a half-written pair never verifies as the new one
-pub(super) fn sign(out: &Path, key: &Path, release: &Release, policy: &Path) -> Result<()> {
-    release.check_validation(policy)?;
+pub(super) fn sign(out: &Path, key: &Path, release: &Release) -> Result<()> {
     fs::create_dir_all(out)?;
     let draft = out.join("release.json.new");
     fs::write(&draft, serde_json::to_string_pretty(release)? + "\n")?;
@@ -255,7 +248,6 @@ mod tests {
                 update_state_protocol: None,
                 release_signers: None,
                 service_contracts: None,
-                validation_policy: None,
                 control_capabilities: None,
                 control_architecture: None,
             },

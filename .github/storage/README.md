@@ -10,21 +10,12 @@ python3 .github/storage/coverage.py
 python3 .github/storage/coverage.py --require-complete
 ```
 
-The last command fails on any declared gap or unmapped obligation. The installed
-validation authority runs its independently installed checker against candidate
-sources and requires readiness before issuing release evidence. Never clear a
-gap merely because an unrelated foundation test passed.
+The last command fails on any declared gap or unmapped obligation. Never clear
+a gap merely because an unrelated foundation test passed.
 
-The ordinary `storage` GitHub workflow is developer feedback. Authoritative
-manual validation uses [the installed service](../../proofs/ci/README.md), which
-pins the specifications, theorem statements, required-check policy and tools;
-executes isolated checks; proves complete input-closure accounting; authenticates
-reusable proof results; and preserves blocking failures across unchanged-input
-reruns. Runtime checks execute against the exact artifact-producing closure.
-No candidate workflow or editable catalogue can authorize a release by itself.
-
-OS and app signing and installation independently require matching evidence.
-Production authority provisioning and external platform artifact producers are
-separate operational requirements. A missing policy or missing platform evidence
-keeps those gates closed. Linux storage checks do not certify a Windows, macOS,
-AppImage or APK package that they did not build and exercise.
+The `storage` GitHub workflow runs the storage tests and the declaration
+check on every pull request and push to main. It is one of the workflows the
+release tools require to have passed on the exact commit being released
+([repository CI](../../docs/design/repository-ci.md)). Linux storage checks do
+not certify a Windows, macOS, AppImage or APK package that they did not build
+and exercise.

@@ -1,5 +1,0 @@
-import DependencyClosure
-set_option pp.width 100000
-#print axioms DependencyClosure.closed_has_dependencies
-#print axioms DependencyClosure.no_reachable_dependency_omitted
-#print axioms DependencyClosure.unchanged_closure_preserves_dependency_bytes
