@@ -11,8 +11,8 @@ with subtest("a commit GitHub has not passed is not signed"):
     before = laptop.succeed("cat /tmp/release/release.json")
     for outcome in ["failure", "pending", "missing", "branch", "foreign", "off-main", "unprotected", "tag-main"]:
         laptop.succeed(f"echo {outcome} > /tmp/github-checks")
-        said = publish("broken", refused=True)
-        assert "Nothing is signed" in said, said
+        refusal = publish("broken", refused=True)
+        assert "Nothing is signed" in refusal, refusal
         assert laptop.succeed("cat /tmp/release/release.json") == before
     laptop.succeed("echo success > /tmp/github-checks")
     asked = laptop.succeed("cat /tmp/github-asked").split()
