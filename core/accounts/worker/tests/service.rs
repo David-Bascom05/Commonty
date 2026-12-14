@@ -2586,3 +2586,78 @@ fn a_guest_takes_a_username_with_no_mail_and_stays_until_closed() {
     assert!(!commonty_accounts_core::log::is_guest(&st.names, &public(5)));
     assert!(commonty_accounts_core::log::holder(&st.names.accounts, b"sam").is_some());
 }
+
+// App 0.12's client side of OPAQUE, as it shipped (v0.12's password.rs): the
+// crate's default Argon2id, never on the wire. The Worker it talks to now
+// limits sign-in tries; neither the files it registered nor its logins change
+mod app_0_12 {
+    use commonty_accounts_worker::password::Suite;
+    use opaque_ke::{
+        ClientLogin, ClientLoginFinishParameters, ClientRegistration,
+        ClientRegistrationFinishParameters, CredentialResponse, RegistrationResponse,
+    };
+    use rand_core::OsRng;
+
+    pub fn register_finish(state: &[u8], pw: &[u8], answer: &[u8]) -> (Vec<u8>, [u8; 64]) {
+        let st = ClientRegistration::<Suite>::deserialize(state).unwrap();
+        let resp = RegistrationResponse::<Suite>::deserialize(answer).unwrap();
+        let r = st.finish(&mut OsRng, pw, resp, ClientRegistrationFinishParameters::default()).unwrap();
+        (r.message.serialize().to_vec(), r.export_key.as_slice().try_into().unwrap())
+    }
+
+    pub fn login_finish(state: &[u8], pw: &[u8], answer: &[u8]) -> Option<(Vec<u8>, [u8; 64])> {
+        let st = ClientLogin::<Suite>::deserialize(state).unwrap();
+        let resp = CredentialResponse::<Suite>::deserialize(answer).unwrap();
+        let r = st.finish(&mut OsRng, pw, resp, ClientLoginFinishParameters::default()).ok()?;
+        Some((r.message.serialize().to_vec(), r.export_key.as_slice().try_into().unwrap()))
+    }
+}
+
+#[test]
+fn app_0_12_still_registers_and_signs_in_and_its_files_open_for_the_new_app() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let pw = b"correct horse battery staple";
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    let sig = signing(50).sign(&commonty_accounts_worker::wire::register_bytes(&fleet(), &public(OWNER), &public(50), 1, &start.message));
+    let ans = w
+        .post(
+            "/v1/password/register",
+            json!({ "account": hex::encode(public(OWNER)), "request": B64.encode(&start.message),
+                    "by": hex::encode(public(50)), "seq": 1, "signature": hex::encode(sig.to_bytes()) }),
+        )
+        .unwrap();
+    let (upload, export) =
+        app_0_12::register_finish(&start.state, pw, &B64.decode(ans["response"].as_str().unwrap()).unwrap());
+    let mut add = add_way(OWNER, 50, 2, 70, PASSWORD);
+    add.proof = Some(way_proof(public(OWNER), &Way { key: public(70), kind: PASSWORD }, 70));
+    w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": ans["cid"] })).unwrap();
+
+    // through the Worker's own entry (handle_from: counted per account and source)
+    let call = |w: &mut World, path: &str, body: Value| -> Result<Value, u16> {
+        let r = w.s.handle_from(Some("203.0.113.7"), "POST", path, None, body.to_string().as_bytes(), w.now, &mut OsRng);
+        for (k, v) in &r.writes.put {
+            w.store.0.insert(k.clone(), v.clone());
+        }
+        if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap_or(Value::Null)) } else { Err(r.status) }
+    };
+    // a household signing in on a few devices, one after another
+    for _ in 0..5 {
+        let start = password::client_login_start(&mut OsRng, pw).unwrap();
+        let a = call(&mut w, "/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) })).unwrap();
+        let (fin, got) =
+            app_0_12::login_finish(&start.state, pw, &B64.decode(a["response"].as_str().unwrap()).unwrap()).unwrap();
+        call(&mut w, "/v1/password/finish", json!({ "id": a["id"], "finalization": B64.encode(&fin) })).unwrap();
+        assert_eq!(got, export, "0.12 signs in with the key it registered");
+        w.now += 30;
+    }
+    // the new app opens the same file with the settings 0.12 used, and says so:
+    // its sign-in registers the password again under the strong settings
+    let start = password::client_login_start(&mut OsRng, pw).unwrap();
+    let a = call(&mut w, "/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) })).unwrap();
+    let (fin, got, stretch) =
+        password::client_login_finish(&mut OsRng, &start.state, pw, &B64.decode(a["response"].as_str().unwrap()).unwrap())
+            .unwrap();
+    call(&mut w, "/v1/password/finish", json!({ "id": a["id"], "finalization": B64.encode(&fin) })).unwrap();
+    assert_eq!((got, stretch), (export, password::Stretch::Legacy));
+}
