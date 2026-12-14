@@ -159,6 +159,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                 "accounting_complete": accounting_ok, "pending_cleanup": pending,
                 "cleanup_warnings": cleanup_warnings, "reserve_bytes_per_disk": cfg.retention_reserve_bytes,
             });
+            if commonty_storage::retention_rpc::below_memory_floor() || commonty_storage_net::resource::network().frames.available_permits() == 0 {
+                if let Some(alerts) = s["alerts"].as_array_mut() {
+                    alerts.push(serde_json::json!(commonty_storage::retention_rpc::MEMORY_FLOOR_MESSAGE));
+                }
+            }
             if !accounting_ok || cleanup_warnings > 0 {
                 if let Some(alerts) = s["alerts"].as_array_mut() {
                     alerts.push(serde_json::json!("retention cleanup or accounting needs attention; retained bytes remain protected and charged"));
@@ -181,8 +186,11 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Command::Serve => {
+            // below the storage memory floor the box still runs: every frame
+            // answers busy and its status alerts (capability.nix keeps such boxes
+            // from being given storage at all)
             if commonty_storage_net::resource::network().frames.available_permits() == 0 {
-                return Err(Error::Refused("insufficient or unknown memory for a bounded storage network frame; requires at least 1920 MiB RAM and a 480 MiB effective service limit".into()));
+                eprintln!("ALERT: {}", commonty_storage::retention_rpc::MEMORY_FLOOR_MESSAGE);
             }
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
@@ -238,9 +246,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     Some(st) => Arc::new(Watched { inner: store.clone(), state: st.clone() }),
                     None => store.clone(),
                 };
-                let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone());
-                repairer.peers = peer_cache.clone();
-                repairer.throttle = throttle.clone();
+                let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone()).sharing_daemon(&peer_cache, &throttle);
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
                     .with_removed(repairer.removed.clone())

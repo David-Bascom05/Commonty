@@ -448,6 +448,13 @@ impl Repairer {
         self
     }
 
+    /// One daemon's disks share its peer observations and its repair allowance.
+    pub fn sharing_daemon(mut self, peers: &Arc<crate::resource::PeerCache>, throttle: &Arc<Throttle>) -> Repairer {
+        self.peers = peers.clone();
+        self.throttle = throttle.clone();
+        self
+    }
+
     pub fn my_place(&self) -> u64 {
         self.places[0].id
     }

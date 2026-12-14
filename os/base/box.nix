@@ -31,7 +31,10 @@
       # secrets list besides (commonty storage deploy, before the service)
       ownersSecret = lib.elem "storage-owner" secretNames;
       readsUsers = (fleet.usersOwner or null) != null;
-      stores = facts ? storage && fleet ? storageUrl && (readsUsers || ownersSecret);
+      # and has the memory to store (capability.nix: 2 GiB at least)
+      storageCapability = import ../services/storage/capability.nix { inherit lib; };
+      stores = facts ? storage && fleet ? storageUrl && (readsUsers || ownersSecret)
+        && storageCapability.stores { memoryGiB = (facts.memory or 0) / (1024 * 1024 * 1024); };
       # and takes members' mail into it once the fleet has the mail service and
       # its secrets say whose (docs/design/email.md)
       mails = stores && fleet ? mailUrl && lib.elem "mail-accounts" secretNames;

@@ -64,6 +64,36 @@ closures and authenticated equivalence evidence are reused; currently this
 covers the restricted extraction and proof checks. An unchanged runtime binary
 alone does not authorize skipping its validation.
 
+## Hardware audit traceability (all three audits)
+
+The consolidated [hardware audit](storage-hardware-audit.md) numbers the
+findings of the retention, network and pipeline audits as HW-01 to HW-18;
+[storage-hardware-remediation.md](storage-hardware-remediation.md) records
+what changed. Each maps to the checks below and to storage.md's resource
+paragraph ("Bounds") unless another section is named. Retention findings are
+detailed further in the next section.
+
+| Finding | Regression checks |
+| --- | --- |
+| HW-01 unchanged saves reread and reconstruct history | `unchanged_admission_performs_no_payload_or_recovery_metadata_io`, `one_small_edit_does_not_reread_the_unchanged_megabyte` (store tests/hardware_resources.rs) |
+| HW-02 whole-history materialization | `recovery_paths_hold_bounded_heap_independent_of_history`, `fifty_thousand_bundles_verify_chunk_by_chunk_in_bounded_memory`, `ciphertext_verification_covers_libraries_past_65536_objects`, `fifty_thousand_photo_catalog_is_protected_and_recoverable_after_home_loss` |
+| HW-03 expired payload stays allocated | RH-1 below |
+| HW-04 snapshots on negative lookups, per-snapshot rereads | RH-4, RH-9 below |
+| HW-05 hot paths scan global metadata | RH-3, RH-7, RH-10 below; `admission_waits_for_reconciliation_slices_instead_of_answering_pending`, `concurrent_waiters_take_turns_instead_of_spinning`, `a_file_gone_before_its_owner_is_read_is_not_an_error` |
+| HW-06 authorities outside the memory budget | `retention.py` "storage helpers share one bounded memory and task budget"; `authority_workers_fit_the_effective_memory_budget` |
+| HW-07 no shared frame admission | `deployed_cgroup_and_ram_both_bound_admission_without_unsafe_minimum`, `partial_frames_are_admitted_before_read_and_expire_without_disk_work`, `cancelling_a_connection_does_not_release_running_disk_work_budget`, `a_busy_server_queues_frames_instead_of_dropping_them`, `past_the_wait_a_busy_server_says_busy`, `a_saturated_budget_elsewhere_does_not_refuse_this_server` |
+| HW-08 envelope larger than the frame; unpaged listings | `oversized_catalog_is_refused_before_sealing_expansion`, `signed_remote_inventory_pages_are_exclusive_and_complete`, `small_inline_limit_drives_every_list_through_chunks`, `large_catalog_is_admitted_with_chunk_pins_on_independent_homes` |
+| HW-09 root lock over scans, ZFS and time | RH-5, RH-14 below |
+| HW-10 shared maintenance rewrites healthy content | `shared_maintenance_and_range_reads_have_bounded_io` |
+| HW-11 repair decodes before its budget | `throttled_repair_does_not_fetch_or_decode_piece_payloads` |
+| HW-12 nonce cache grows past its maximum | `full_cache_refuses_new_work_without_forgetting_live_replays` |
+| HW-13 whole-payload copies in transport | none: copies are bounded by admission reservations (HW-07); no copy-count check exists |
+| HW-14 bundle and erasure buffer amplification | `full_stripe_padding_cannot_amplify_a_one_byte_bundle`, `high_parity_ratio_is_refused_before_gigabyte_allocation`, `malformed_signed_ratio_cannot_overflow_a_worker`, `encrypted_outbox_streams_bounded_chunks_binds_order_and_cleans_unpublished_data` |
+| HW-15 per-disk polling, buckets and full restart scrub | `one_daemon_shares_repair_state_and_separate_daemons_do_not`, `disks_polling_the_same_peer_share_one_request`, `repair_keeps_to_its_bytes_per_second`, `scrub_batches_resume_after_daemon_restart_and_report_pending` |
+| HW-16 failed verification due every sync | `failed_verification_is_visible_without_retrying_each_sync`, `ciphertext_scrub_resumes_without_reporting_partial_success`, `shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work` |
+| HW-17 no compaction lifecycle | RH-13 below |
+| HW-18 duplicate degraded reconstruction, whole-chunk ranges | `concurrent_degraded_reads_reconstruct_a_bundle_once`, `a_shared_file_range_reads_only_its_chunks` |
+
 ## Retention audit traceability
 
 Each finding of the [retention hardware audit](audit-retention-hardware.md)

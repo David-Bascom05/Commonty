@@ -382,6 +382,10 @@ pub(crate) fn memory_limits() -> (u64,Option<u64>) {
     (ram,cgroup)
 }
 fn authority_workers()->usize {let (ram,cgroup)=memory_limits();worker_slots(ram,cgroup)}
+/// Below about 2 GiB of RAM (or under a tight cgroup) not one maximum frame
+/// fits; such a box runs but stores nothing (os/services/storage/capability.nix).
+pub fn below_memory_floor()->bool {authority_workers()==0}
+pub const MEMORY_FLOOR_MESSAGE:&str="this box has too little memory to store (at least 2 GiB, with a quarter for storage); it keeps running and stores nothing";
 
 /// Serve an already-bound listener. Tests can establish readiness synchronously
 /// before starting their authority thread; no readiness polling is required.
@@ -391,7 +395,12 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
     // Limit body/response residency, not just pending socket count. Small
     // boxes serialize authority operations; larger boxes get two workers.
     let workers = authority_workers();
-    if workers == 0 { return Err(io::Error::new(io::ErrorKind::OutOfMemory,"retention authority frame reservation exceeds memory budget")); }
+    if workers == 0 {
+        // Not a crash loop: stay up, refuse each request before reading its
+        // body, and let the status alert say why.
+        eprintln!("ALERT: {MEMORY_FLOOR_MESSAGE}");
+        return refuse_all(listener);
+    }
     let (tx, rx) = std::sync::mpsc::sync_channel::<crate::coverage::DeadlineStream>(8);
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..workers {
@@ -424,6 +433,16 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
             Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return Err(invalid("retention workers stopped")),
         }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn refuse_all(listener:std::os::unix::net::UnixListener)->io::Result<()> {
+    for connection in listener.incoming() {
+        let mut stream=crate::coverage::DeadlineStream::new(connection?,std::time::Duration::from_secs(5));
+        let response=Response{error:Some(("unavailable".into(),MEMORY_FLOOR_MESSAGE.into()))};
+        if let Ok(header)=json(&response){let _=write_frame(&mut stream,&header).and_then(|_|write_frame(&mut stream,&[]));}
     }
     Ok(())
 }
@@ -473,6 +492,21 @@ mod resource_tests {
         assert_eq!(worker_slots(32*gib,Some(128<<20)),0);
     }
     #[cfg(unix)]
+    #[test]
+    fn a_box_below_the_memory_floor_answers_unavailable_instead_of_exiting() {
+        let dir=tempfile::tempdir().unwrap();
+        let socket=dir.path().join("authority.sock");
+        let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let server=std::thread::spawn(move||refuse_all(listener));
+        for _ in 0..2 {
+            let mut stream=crate::coverage::DeadlineStream::connect(&socket,std::time::Duration::from_secs(60)).unwrap();
+            let req=Request{disk:0,op:Op::Put,name:"o/a/x".into(),offset:0,len:0,digest:String::new(),dependencies:vec![]};
+            write_frame(&mut stream,&json_limit(&req,MAX_HEADER).unwrap()).unwrap();
+            let response:Response=serde_json::from_slice(&frame(&mut stream,MAX_HEADER).unwrap()).unwrap();
+            assert_eq!(response.error.unwrap().0,"unavailable");
+        }
+        assert!(!server.is_finished(),"the authority keeps serving");
+    }
     #[test]
     fn bodyless_rpc_refuses_an_announced_payload_before_waiting_for_its_bytes() {
         let dir=tempfile::tempdir().unwrap();
