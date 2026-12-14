@@ -14,7 +14,6 @@
 //! the CI user through a descriptor opened without following links.
 use crate::adapter::Config;
 use commonty_control_worker::protocol::reference;
-use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -133,7 +132,7 @@ pub fn admit(
         .custom_flags(O_NOFOLLOW)
         .open(disks.join(".admit.lock"))
         .map_err(|e| e.to_string())?;
-    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
     let dir = disks.join(id);
     if fs::symlink_metadata(&dir).is_ok() || fs::symlink_metadata(promises(disks).join(id)).is_ok() {
         return Err("the attempt's disk directory is there already".into());
@@ -191,10 +190,8 @@ pub fn create(config: &Config, id: &str, scratch: u64) -> Result<(), String> {
     let disks = disks_dir(config)?;
     let user = fs::metadata(&config.spool).map_err(|e| e.to_string())?;
     let space = |p: &Path| -> Result<(u64, u64), String> {
-        Ok((
-            fs2::total_space(p).map_err(|e| e.to_string())?,
-            fs2::available_space(p).map_err(|e| e.to_string())?,
-        ))
+        let s = rustix::fs::statvfs(p).map_err(|e| std::io::Error::from(e).to_string())?;
+        Ok((s.f_blocks * s.f_frsize, s.f_bavail * s.f_frsize))
     };
     admit(disks, 0, id, scratch, space, |dir| {
         let status = Command::new(zfs(config)?)

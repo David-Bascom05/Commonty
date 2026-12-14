@@ -10,7 +10,6 @@ use commonty_ci_client::{
     transport::{self, Chunk, Read, CHUNK},
 };
 use commonty_control_worker::protocol::{reference, JobAssignment};
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -74,7 +73,7 @@ fn lock(path: &Path) -> Result<File, String> {
         .truncate(false)
         .open(path)
         .map_err(|e| e.to_string())?;
-    file.lock_exclusive().map_err(|e| e.to_string())?;
+    file.lock().map_err(|e| e.to_string())?;
     Ok(file)
 }
 fn paths(config: &Config, id: &str) -> Result<(PathBuf, PathBuf), String> {

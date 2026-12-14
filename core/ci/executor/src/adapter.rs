@@ -5,7 +5,6 @@ use commonty_ci_client::{digest, Output};
 use commonty_control_worker::protocol::{
     reference, AttemptResult, EffectClass, EffectOutcome, JobAssignment,
 };
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -224,7 +223,7 @@ fn activation_lock(config: &Config) -> Result<File, String> {
         .truncate(false)
         .open(config.private_dir.join("activation.lock"))
         .map_err(|e| e.to_string())?;
-    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
     Ok(lock)
 }
 /// Persist drain before observing services. The same lock encloses every start,
@@ -305,7 +304,7 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         .truncate(false)
         .open(desired.join(format!("{id}.lock")))
         .map_err(|e| e.to_string())?;
-    lock.lock_exclusive().map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
     match File::open(&path) {
         Ok(_) => {
             let previous: JobAssignment = read_json(&path)?;
@@ -521,7 +520,7 @@ pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attem
     let path = config.private_dir.join("owner-sequence");
     let _lock = {
         let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock")).map_err(|e| e.to_string())?;
-        fs2::FileExt::lock_exclusive(&f).map_err(|e| e.to_string())?;
+        f.lock().map_err(|e| e.to_string())?;
         f
     };
     let mut marks: std::collections::BTreeMap<String, Mark> = match std::fs::read(&path) {

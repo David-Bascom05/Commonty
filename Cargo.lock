@@ -1460,9 +1460,9 @@ dependencies = [
  "commonty-control-worker",
  "crypto_box",
  "ed25519-dalek 2.2.0",
- "fs2",
  "getrandom 0.2.17",
  "hex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3335,16 +3335,6 @@ dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
  "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "fs2"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
-dependencies = [
- "libc",
- "winapi",
 ]
 
 [[package]]

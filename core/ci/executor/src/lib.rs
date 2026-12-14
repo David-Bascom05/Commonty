@@ -25,7 +25,6 @@ use commonty_ci_client::{Grant, Input, Output, Signed};
 use commonty_ci_core::{transition, Event, Phase};
 use commonty_control_worker::protocol::JobAssignment;
 use ed25519_dalek::VerifyingKey;
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -206,7 +205,7 @@ impl AttemptStore {
         // released can look held for a moment: wait a second before saying
         // another executor runs this attempt.
         let mut tries = 0;
-        while lock.try_lock_exclusive().is_err() {
+        while lock.try_lock().is_err() {
             tries += 1;
             if tries > 50 {
                 return Err("CI attempt is already running".to_string());
@@ -272,7 +271,7 @@ impl AttemptStore {
     pub(crate) fn recover_inactive(path: &Path, assignment: &JobAssignment) -> Result<(), String> {
         let root = path.parent().ok_or("missing attempt directory")?;
         let lock = private_file(&root.join("lock"), false)?;
-        if let Err(e) = lock.try_lock_exclusive() {
+        if let Err(e) = lock.try_lock().map_err(std::io::Error::from) {
             if e.kind() == std::io::ErrorKind::WouldBlock {
                 return Ok(());
             }
