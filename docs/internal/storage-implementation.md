@@ -167,8 +167,12 @@ Final reconciliation state at the head of storage-retention:
   a1 up and a2 UNREACHABLE within 0.4 s, so it is not a busy wait. The same
   test passes on main (18b280a3). Its first subtest was failing before
   because the authority started before the test's pools; that is fixed.
-  Next: find why the device cannot reach a2 (its direct route answers
-  immediately; neither box logs an alert or a refusal).
+  Lead: `Client::status` marks a box down when the Worker has not located
+  it, and the test's storage Worker answers `/storage/where` with 403 "not a
+  key this service knows" for a2 at every `boxes add` (main shows the same
+  403, but main's placement does not require a located box). Check whether
+  the Worker learns a2's key (BOXES env, relay connect order), and whether
+  placement should treat an unlocated box as down.
 - Not yet run at the head: `storage-boxes` (six VMs; use ghbuild, the
   laptop cannot hold them at 2 GiB each).
 - Memory floor in practice: a 2048 MiB VM reports MemTotal of about
