@@ -4,7 +4,7 @@
 // hold is measured, and the defaults' worst case for MTU-sized first datagrams
 // must fit the piece server's memory at the 2 GiB floor. Larger first
 // datagrams arrive fragmented and are dropped by the box's firewall
-// (os/services/storage/transport.nft).
+// (core/transport/firewall.nft).
 
 use iroh::endpoint::presets;
 use iroh::RelayMode;
@@ -38,9 +38,33 @@ const ATTEMPTS: usize = 2048;
 // the piece server's MemoryMax, 25% (os/services/storage/default.nix), on the
 // smallest box that stores: 2 GiB, which the kernel reports as about 1,927 MiB
 const CAP: u64 = (1927u64 << 20) / 4;
-// the largest first datagram the firewall lets through: IPv4's 1500-byte
-// MTU less its IP and UDP headers
-const MTU_DATAGRAM: u64 = 1472;
+// The box firewall: fragmented datagrams to the transport port are dropped,
+// so none is larger than the link MTU. Its length cannot be capped by rule:
+// UDP GRO merges datagrams before netfilter sees them.
+const FIREWALL: &str = include_str!("../firewall.nft");
+// storage's link::PORT, where boxes bind the transport
+const PORT: u16 = 7481;
+const LINK_MTU: u64 = 1500;
+// the largest first datagram through that firewall: the MTU less IPv4 and
+// UDP headers
+const MTU_DATAGRAM: u64 = LINK_MTU - 20 - 8;
+
+#[test]
+fn the_firewall_drops_fragments_and_limits_initials_on_the_transport_port() {
+    let rules: Vec<&str> = FIREWALL.lines().map(str::trim).collect();
+    for rule in [
+        format!("ip frag-off & 0x2000 != 0 udp dport {PORT} drop"),
+        format!("exthdr frag exists udp dport {PORT} drop"),
+    ] {
+        assert!(rules.contains(&rule.as_str()), "firewall.nft lacks `{rule}`");
+    }
+    for family in ["ip saddr", "ip6 saddr"] {
+        assert!(
+            rules.iter().any(|r| r.contains(&format!("udp dport {PORT} @th,64,8 & 0xf0 == 0xc0")) && r.contains(&format!("{{ {family} limit rate over"))),
+            "firewall.nft lacks the per-source Initial limit for {family}"
+        );
+    }
+}
 
 #[derive(Debug)]
 struct AnyServer;

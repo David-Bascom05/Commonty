@@ -457,7 +457,7 @@ in
     networking.nftables.enable = lib.mkIf cfg.transport true;
     networking.nftables.tables.commonty-transport = lib.mkIf cfg.transport {
       family = "inet";
-      content = builtins.readFile ./transport.nft;
+      content = builtins.readFile ../../../core/transport/firewall.nft;
     };
     # restarted with backoff, and the last service shed for memory
     commonty.shed = lib.genAttrs [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" ] (_: {
