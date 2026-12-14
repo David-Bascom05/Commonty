@@ -872,7 +872,11 @@ export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   // their own: length alone never decides)
   if (!both) {
     const base = baseOf(nextWhole);
-    const anchored = base !== null && (base.root === rootAt(oldWhole, oldWhole.links.length) || base.root === logRoot);
+    // the checkpoint's root, or the root in force at the chain's head (which
+    // signed a hand-over in it), is the root held here or the users log's
+    const held = rootAt(oldWhole, oldWhole.links.length);
+    const head = rootAt(nextWhole, nextWhole.links.length);
+    const anchored = base !== null && [base.root, head].some((r) => r === held || (logRoot !== null && r === logRoot));
     return anchored && (nextWhole.start ?? 0) >= len(oldWhole) && len(nextWhole) > len(oldWhole);
   }
   const [next, old] = both;
@@ -1478,7 +1482,8 @@ export class Storage {
     }
     if (stored) {
       const base = baseOf(acc);
-      const logRoot = base && (await this.rootAt(owner, base.root)) === true ? base.root : null;
+      const logRoot = base && (await this.rootAt(owner, checked.root)) === true ? checked.root
+        : base && (await this.rootAt(owner, base.root)) === true ? base.root : null;
       if (!replacesAccount(acc, heldAcc, logRoot)) return text(409, 'not newer than the account here');
       // the same chain: nothing to keep (a different one of the same length,
       // the race's, is kept below)

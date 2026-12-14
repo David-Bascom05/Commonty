@@ -136,10 +136,13 @@ def rootAfter : ℕ → List (ℕ × ℕ) → ℕ
   | _, (_, n) :: rest => rootAfter n rest
 
 /-- `replaces_anchored`, `newer_anchored`, `base_anchored`: a chain is taken only from the first
-root's own link, or from a checkpoint the root in force of the chain held (`held`) or the
-users log's root (`anchor`) signed. -/
-def Taken (held : ℕ) (anchor : Option ℕ) (ch : Chain) : Prop :=
-  ch.base = none ∨ ch.base = some held ∨ (∃ a, anchor = some a ∧ ch.base = some a)
+root's own link, or from a checkpoint whose signer, or the root in force at the chain's head,
+is the root in force of the chain held (`held`) or the users log's root (`anchor`). A root in
+force at the head other than the checkpoint's co-signed a hand-over in the chain. -/
+def Taken (owner held : ℕ) (anchor : Option ℕ) (ch : Chain) : Prop :=
+  ch.base = none ∨ ch.base = some held ∨ (∃ a, anchor = some a ∧ ch.base = some a) ∨
+    rootAfter (ch.start owner) ch.handOvers = held ∨
+    (∃ a, anchor = some a ∧ rootAfter (ch.start owner) ch.handOvers = a)
 
 /-- Roots reached from the trusted ones by hand-overs each signed by a root already reached. -/
 inductive Reached (trusted : Set ℕ) : ℕ → Prop
@@ -158,22 +161,29 @@ taken is reached, by hand-overs each signed by the root in force, from the first
 in force of the chain held, or the users log's root. A checkpoint signed by any other key is
 never taken, whatever it says or however long its chain is. -/
 theorem anchored_root_binding {owner held : ℕ} {anchor : Option ℕ} {ch : Chain}
-    (htaken : Taken held anchor ch) (hsigned : SignedFrom (ch.start owner) ch.handOvers) :
+    (htaken : Taken owner held anchor ch) (hsigned : SignedFrom (ch.start owner) ch.handOvers) :
     Reached ({owner, held} ∪ {a | anchor = some a}) (rootAfter (ch.start owner) ch.handOvers) := by
-  refine reached_after _ _ (Reached.trust ?_) hsigned
-  unfold Chain.start
-  rcases htaken with h | h | ⟨a, ha, h⟩ <;> rw [h]
-  · exact Or.inl (Or.inl rfl)
-  · exact Or.inl (Or.inr rfl)
-  · exact Or.inr ha
+  rcases htaken with h | h | ⟨a, ha, h⟩ | h | ⟨a, ha, h⟩
+  · refine reached_after _ _ (Reached.trust ?_) hsigned
+    unfold Chain.start; rw [h]; exact Or.inl (Or.inl rfl)
+  · refine reached_after _ _ (Reached.trust ?_) hsigned
+    unfold Chain.start; rw [h]; exact Or.inl (Or.inr rfl)
+  · refine reached_after _ _ (Reached.trust ?_) hsigned
+    unfold Chain.start; rw [h]; exact Or.inr ha
+  · rw [h]; exact Reached.trust (Or.inl (Or.inr rfl))
+  · rw [h]; exact Reached.trust (Or.inr ha)
 
 /-- And no other key's checkpoint is taken: a base outside the trusted roots is refused. -/
-theorem foreign_checkpoint_refused {held : ℕ} {anchor : Option ℕ} {ch : Chain} {k : ℕ}
-    (hbase : ch.base = some k) (hk : k ≠ held) (ha : anchor ≠ some k) :
-    ¬ Taken held anchor ch := by
-  rintro (h | h | ⟨a, ha', h⟩)
+theorem foreign_checkpoint_refused {owner held : ℕ} {anchor : Option ℕ} {ch : Chain} {k : ℕ}
+    (hbase : ch.base = some k) (hk : k ≠ held) (ha : anchor ≠ some k)
+    (hhead : rootAfter (ch.start owner) ch.handOvers ≠ held)
+    (hheada : anchor ≠ some (rootAfter (ch.start owner) ch.handOvers)) :
+    ¬ Taken owner held anchor ch := by
+  rintro (h | h | ⟨a, ha', h⟩ | h | ⟨a, ha', h⟩)
   · rw [hbase] at h; cases h
   · rw [hbase] at h; exact hk (Option.some.inj h)
   · rw [hbase] at h; cases Option.some.inj h; exact ha ha'
+  · exact hhead h
+  · exact hheada (by rw [h]; exact ha')
 
 end Storage.Checkpoint

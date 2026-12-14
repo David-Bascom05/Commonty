@@ -796,9 +796,8 @@ impl PieceServer {
         // alone otherwise, and then only its exact extension
         // a chain from a checkpoint this box cannot line up with the one held:
         // only when the users log holds that checkpoint's root
-        let anchor = new.base().map(|c| c.root).filter(|r| {
-            self.roots.as_ref().is_some_and(|g| g.check(owner, r, crate::wire::now()) == crate::removed::RootSays::Holds)
-        });
+        let holds = |r: &Key| self.roots.as_ref().is_some_and(|g| g.check(owner, r, crate::wire::now()) == crate::removed::RootSays::Holds);
+        let anchor = new.base().and_then(|c| [new.root(), c.root].into_iter().find(|r| holds(r)));
         let taken = match (&held, &head) {
             (Some(old), Some(h)) if old.is_head(h) => new.replaces_anchored(old, anchor.as_ref()),
             (Some(old), None) => new.replaces_anchored(old, anchor.as_ref()),

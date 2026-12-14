@@ -639,12 +639,19 @@ impl Account {
     }
 
     // Whether this chain's start is one the holder of `held` (or of nothing)
-    // can stand on: the first root's own first link, or a checkpoint by the
-    // root in force in `held`, or by `anchor` (the users log's root)
+    // can stand on: the first root's own first link, or a checkpoint whose
+    // root, or the root in force at this chain's head, is a root the holder
+    // trusts: the root in force in `held`, or `anchor` (the users log's root,
+    // or the recovery key a device was set up with). A root in force other
+    // than the checkpoint's signed a hand-over in this chain (valid() checks
+    // its proof over the links before), so it vouches for them.
     pub fn base_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool {
         match self.base() {
             None => true,
-            Some(c) => (!held.links.is_empty() && c.root == held.root()) || anchor == Some(&c.root),
+            Some(c) => {
+                let trusted = |k: &Key| (!held.links.is_empty() && *k == held.root()) || anchor == Some(k);
+                trusted(&c.root) || trusted(&self.root())
+            }
         }
     }
 
