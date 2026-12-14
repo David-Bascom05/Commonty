@@ -358,7 +358,9 @@ EOF""".replace("OWNER", owner),
     # it turns honest: its own round throws the damaged pieces away, and the
     # others rebuild them
     m.succeed("systemctl stop liar")
-    m.fail("find /data/storage ! -user commonty-storage | grep .")
+    # the store is the retention authority's alone (tests/storage/retention.py):
+    # the liar, as the piece server's user, wrote only through it
+    m.fail("find /data/storage ! -user commonty-retention | grep .")
     m.succeed("systemctl start commonty-storage")
 
     def whole_again():

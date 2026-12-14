@@ -2,8 +2,9 @@
 
 ## Readiness (ret-e, 2026-12-14)
 
-storage-retention is rebased on main (c8b4fc57), and PR #270 is open. It is
-held, not merged: one blocker below waits on David. The first box release
+storage-retention is rebased on main (ec6db184), and PR #271 is open (#270
+closed during a rebase). It is held, not merged: one blocker below waits on
+David. The first box release
 (format migrations) waits for the morning too.
 
 Blocker, for David: privacy of a repository made private again. The Nix `git`
@@ -26,20 +27,22 @@ plaintext is the only copy. The two options:
           the public copy                  retention (exactly git/pub/)
 ```
 
-Passed:
+Passed at f1a2ad6e (the rebase on ec6db184; the commits after it change only
+app/tauri/src/photos.rs and this file):
 
-- On GitHub at 10cee724: `storage` (crate tests), `cli`, `cargo-nix`,
-  `docs-links`, `worker`. `transport` at 5c5e20b0.
-- On GitHub, before the rebase: `storage-protected` at c8a263af (three homes:
-  protected, one piece a home, never best effort again with a home gone).
-- On the laptop at 10cee724: `storage-disks`, `storage-retention`,
-  `storage-config`. `storage-disks` also passed four times running at
-  86941bee, forced rebuilds included.
-- On the PR: `required`, `cargo-deny`, the Android check.
-- Locally at the head: the CI app clippy (`-D warnings`, rustup stable inside
+- On GitHub: `storage` (crate tests), `transport`, `accounts`, `cli`,
+  `cargo-nix`, `docs-links`, `worker`.
+- On the laptop: `storage-disks`, `storage-retention`, `storage-config`.
+  `storage-disks` also passed four times running at 86941bee, forced rebuilds
+  included.
+- `storage-protected` (three homes: protected, one piece a home, never best
+  effort again with a home gone): passed on GitHub at f1a2ad6e (an AMD
+  runner, advisory) and at c8a263af.
+- Locally: the CI app clippy (`-D warnings`, rustup stable inside
   `nix develop .#commonty-app`), `cargo check --workspace --all-targets`,
   `cargo deny --locked check`, gitleaks over origin/main..HEAD, the
-  `core/storage` crates' tests, and the storage Worker's JS tests (74/74).
+  `core/storage` crates' tests, and the storage Worker's JS tests.
+- On the PR: `cargo-deny`, and the Android check.
 
 Fixed in this round:
 
@@ -68,7 +71,10 @@ Fixed in this round:
   firewall.nft and its rustls dev-dependencies. `ci-windows-full-record`
   evaluates (`lean = false`). rusqlite 0.41 fixes RUSTSEC-2026-0459. The
   retention code is allowed as dead code off Linux, for the Windows and
-  macOS app builds.
+  macOS app builds, and `photos_add` is gated like its callers.
+- Rebasing on main: the protection mark sits beside main's account
+  checkpoints. A chain with checkpoints (CTYACCT2) says it in each link's
+  kind; a checkpoint link carries it.
 
 Open:
 
