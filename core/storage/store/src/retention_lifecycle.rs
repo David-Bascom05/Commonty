@@ -143,8 +143,8 @@ pub fn validated_pending_retirement(root:&Path,name:&str)->io::Result<Option<(Ve
     if predecessor!=name {return Err(bad("pending retirement identity mismatch"));}
     let transition=admitted_certificate(root,certificate)?;
     if transition.successor!=*successor || !transition.predecessors.contains(predecessor) {return Err(bad("pending successor mismatch"));}
-    let Some(pins)=read_optional(root,&pins_path(predecessor))? else{return Ok(None)};
-    if key_bytes(&pins)!=*pins_digest {return Err(bad("pending pin ledger changed"));}
+    let Some(pins)=retention::open_ledger(root,predecessor)? else{return Ok(None)};
+    if !pins.named_by(pins_digest) {return Err(bad("pending pin ledger changed"));}
     let old=read_optional(root,predecessor)?.ok_or_else(||bad("pending predecessor missing"))?;
     let (owner,sequence)=if transition.shared {
         let old=crate::shared_recovery::Envelope::parse(&old).map_err(bad)?;
@@ -181,9 +181,9 @@ pub fn observe_certificate(root:&Path,name:&str,policy:&time::Policy)->io::Resul
             (account.owner,old.sequence)
         };
         if owner!=transition.owner || sequence>=transition.sequence {return Err(bad("invalid predecessor owner or sequence"));}
-        let Some(pins)=read_optional(root,&pins_path(predecessor))? else {return Err(bad("predecessor has no pin ledger"))};
+        let Some(pins)=retention::open_ledger(root,predecessor)? else {return Err(bad("predecessor has no pin ledger"))};
         start(root,Record::Version{name:predecessor.clone(),digest:key_bytes(&bytes)},policy)?;
-        start(root,Record::Commit{predecessor:predecessor.clone(),successor:transition.successor.clone(),certificate:name.into(),pins_digest:key_bytes(&pins)},policy)?;
+        start(root,Record::Commit{predecessor:predecessor.clone(),successor:transition.successor.clone(),certificate:name.into(),pins_digest:pins.identity().to_string()},policy)?;
     }
     Ok(())
 }
@@ -295,8 +295,8 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
             if &transition.successor!=successor {return Err(bad("successor identity changed"));}
             if !transition.predecessors.contains(predecessor) {return Err(bad("successor no longer retires predecessor"));}
             let path=pins_path(predecessor);
-            if let Some(pins)=read_optional(root,&path)? {
-                if key_bytes(&pins)!=*pins_digest {return Err(bad("predecessor pin ledger changed; retention must restart"));}
+            if let Some(pins)=retention::open_ledger(root,predecessor)? {
+                if !pins.named_by(pins_digest) {return Err(bad("predecessor pin ledger changed; retention must restart"));}
                 // Durable tombstone precedes pin release; replay cannot revive
                 // an old commit and make its already-expired interval reusable.
                 atomic_write(root,&retired_path(predecessor),&encoded(&Task{record:record.clone(),retirement:retirement_id.into()})?,None)?;
@@ -306,6 +306,7 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
                 remove(root,&path)?;
                 retention::remove_pin_index(root,&path,&index_stamp)?;
                 retention::pin_generation(root,true)?;
+                crate::pin_ledger::collect(root,predecessor,None,usize::MAX)?;
             } else if !commit_retired(root,predecessor)? {return Err(bad("unexplained missing pin ledger"));}
             // Dependency version tasks hold their own intervals. No data is
             // removed here while another commit or live alias still needs it.
@@ -366,7 +367,7 @@ pub fn retirement_proof_with_key(root:&Path,name:&str,key:&ed25519_dalek::Signin
     if predecessor!=name {return Err(bad("retirement tombstone identity mismatch"));}
     let transition=admitted_certificate(root,certificate)?;
     if transition.successor!=*successor || !transition.predecessors.contains(predecessor)
-        || read_optional(root,&pins_path(predecessor))?.is_some() {
+        || crate::nofollow::exists(retention::checked(root,&pins_path(predecessor))?)? {
         return Err(bad("commit retirement is not complete or its successor changed"));
     }
     let retirement=time::load(root,&task.retirement)?;

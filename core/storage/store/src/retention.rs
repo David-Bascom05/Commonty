@@ -109,19 +109,23 @@ pub fn receipt_with_verified_paths(store:&DirStore,name:&str,epoch:u64,key:&ed25
     check_commit_put(store.root(), name, &bytes)?;
     let (owner, prefix) = owner_and_prefix(name, &bytes)?;
     verified(&store.root().join(name),blake3::hash(&bytes).to_hex().as_str())?;
-    let pins: Pins = serde_json::from_slice(&read_bounded(checked(store.root(), &pin_path(name))?)?).map_err(io::Error::other)?;
-    if !name.starts_with("s/"){let(envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(io::Error::other)?;for(relative,digest)in envelope.metadata_dependencies(){if !pins.dependencies.iter().any(|(name,expected)|name==&format!("{prefix}{relative}")&&expected==&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"receipt omits a signed metadata chunk"));}}}
-    for (dependency,digest) in &pins.dependencies {
-        let live=store.get(dependency).is_ok_and(|bytes|blake3::hash(&bytes).as_bytes()==digest);
-        if live{verified(&store.root().join(dependency),&hex::encode(digest))?;}
-        let valid=live || store.read_retained(dependency,&hex::encode(digest)).is_ok();
+    let ledger=open_ledger(store.root(),name)?.ok_or_else(||io::Error::new(io::ErrorKind::NotFound,"commit pins absent"))?;
+    if ledger.name()!=name {return Err(io::Error::new(io::ErrorKind::InvalidData,"recovery pin identity mismatch"));}
+    if !name.starts_with("s/"){let(envelope,_)=crate::recovery::Envelope::parse(&bytes).map_err(io::Error::other)?;for(relative,digest)in envelope.metadata_dependencies(){if !ledger.lookup(&format!("{prefix}{relative}"))?.contains(&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"receipt omits a signed metadata chunk"));}}}
+    ledger.each(&mut |crate::pin_ledger::Dep(dependency,digest)|{
+        let live = store.get(&dependency).is_ok_and(|bytes|blake3::hash(&bytes).as_bytes()==&digest);
+        if live{verified(&store.root().join(&dependency),&hex::encode(digest))?;}
+        let valid=live || store.read_retained(&dependency,&hex::encode(digest)).is_ok();
         if !valid {return Err(io::Error::new(io::ErrorKind::InvalidData,"snapshot does not cover a recovery dependency"));}
-    }
-    let dependencies = pins.dependencies.into_iter().map(|(name, digest)| {
-        name.strip_prefix(&prefix).map(|relative| (relative.to_owned(), digest))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "dependency outside recovery namespace"))
-    }).collect::<io::Result<Vec<_>>>()?;
-    let receipt = crate::recovery_certificate::Receipt::issue(owner, *blake3::hash(&bytes).as_bytes(), epoch, dependencies, key).map_err(io::Error::other)?;
+        if !dependency.starts_with(&prefix) {return Err(io::Error::new(io::ErrorKind::InvalidData, "dependency outside recovery namespace"));}
+        Ok(())
+    })?;
+    let to_error=|e:io::Error|crate::Error::Io(e);
+    let receipt = crate::recovery_certificate::Receipt::issue_streamed(owner, *blake3::hash(&bytes).as_bytes(), epoch, &mut |f|{
+        let mut failure=None;
+        let out=ledger.each(&mut |crate::pin_ledger::Dep(name,digest)|{let relative=name.strip_prefix(&prefix).ok_or_else(||io::Error::new(io::ErrorKind::InvalidData,"dependency outside recovery namespace"))?.to_owned();f((relative,digest)).map_err(|e|{let m=e.to_string();failure=Some(e);io::Error::other(m)})});
+        match (out,failure){(Ok(()),_)=>Ok(()),(Err(_),Some(e))=>Err(e),(Err(e),None)=>Err(to_error(e))}
+    }, key).map_err(io::Error::other)?;
     serde_json::to_vec(&receipt).map_err(io::Error::other)
 }
 
@@ -234,7 +238,9 @@ pub struct Pins {
     pub dependencies: Vec<(String, [u8; 32])>,
 }
 
-fn pin_path(name: &str) -> String { format!("{DIRECTORY}/pins/{}", blake3::hash(name.as_bytes()).to_hex()) }
+fn pin_path(name: &str) -> String { crate::pin_ledger::manifest_path(name) }
+/// The pin ledger of commitment `name`, either format.
+pub fn open_ledger(root:&Path,name:&str)->io::Result<Option<crate::pin_ledger::Stored>>{crate::pin_ledger::open(root,&checked(root,&pin_path(name))?)}
 
 fn commit_shape(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let namespace = commit_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery commit name"))?;
@@ -264,8 +270,8 @@ pub(crate) fn check_commit_put(root: &Path, name: &str, bytes: &[u8]) -> io::Res
     if commit_namespace(name).is_none() { return Ok(()); }
     if crate::retention_lifecycle::commit_retired(root, name)? { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retired recovery commit cannot be resurrected")); }
     commit_shape(root, name, bytes)?;
-    let pins: Pins = serde_json::from_slice(&read_bounded(checked(root, &pin_path(name))?)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if pins.name != name || pins.digest != blake3::hash(bytes).to_hex().as_str() {
+    let pins = open_ledger(root, name)?.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "recovery commit has no admitted dependency set"))?;
+    if pins.name() != name || pins.digest() != blake3::hash(bytes).to_hex().as_str() {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commit has no matching admitted dependency set"));
     }
     Ok(())
@@ -298,18 +304,41 @@ pub(crate) fn reserve(store: &DirStore, namespace: &str, desired: u64, reserve_b
     Ok(desired)
 }
 
-pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependencies: Vec<(String, [u8; 32])>) -> io::Result<()> {
+/// A commitment's dependency list as admission receives it: inline in the
+/// request, or as the committing device's stored chunk list.
+pub(crate) enum Dependencies<'a> {
+    Inline(Vec<(String,[u8;32])>),
+    Listed{prefix:&'a str,list:&'a crate::recovery_list::ListRef},
+}
+impl Dependencies<'_> {
+    // in increasing order, each once
+    fn each(&mut self,store:&DirStore,f:&mut dyn FnMut(crate::pin_ledger::Dep)->io::Result<()>)->io::Result<()> {
+        match self {
+            Dependencies::Inline(v)=>{v.sort();v.dedup();for (n,d) in v.iter(){f(crate::pin_ledger::Dep(n.clone(),*d))?;}Ok(())},
+            Dependencies::Listed{prefix,list}=>{
+                let mut failure=None;
+                let out=crate::recovery_list::each_pin(store,prefix,list,&mut |(n,d)|f(crate::pin_ledger::Dep(format!("{prefix}{n}"),d)).map_err(|e|{let m=e.to_string();failure=Some(e);crate::Error::Refused(m)}));
+                match (out,failure){(Ok(()),_)=>Ok(()),(Err(_),Some(e))=>Err(e),(Err(crate::Error::Io(e)),None)=>Err(e),(Err(e),None)=>Err(io::Error::new(io::ErrorKind::InvalidData,e.to_string()))}
+            },
+        }
+    }
+}
+
+pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], mut dependencies: Dependencies<'_>) -> io::Result<()> {
+    use crate::pin_ledger::{self as ledgers, Dep, Stored};
     let root = store.root();
     if crate::retention_lifecycle::commit_retired(root, name)? { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retired recovery commit cannot be resurrected")); }
     commit_shape(root, name, bytes)?;
+    let mut required=std::collections::BTreeSet::new();
+    let mut shared_namespace=None;
     if name.starts_with("s/") {
         let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
-        if dependencies.iter().any(|(name,_)|!name.starts_with(&format!("{}pieces/",envelope.namespace))) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared dependency outside its namespace"));}
+        shared_namespace=Some(format!("{}pieces/",envelope.namespace));
         crate::shared_authority::admit(store,bytes,&envelope)?;
     } else {
         let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
         let prefix=name.split_once("recovery/commits/").map(|(p,_)|p).ok_or_else(||io::Error::other("invalid recovery namespace"))?;
-        for (relative,digest) in envelope.metadata_dependencies(){if !dependencies.iter().any(|(name,expected)|name==&format!("{prefix}{relative}")&&expected==&digest){return Err(io::Error::new(io::ErrorKind::InvalidData,"recovery metadata chunk missing from immutable pin set"));}}
+        for (relative,digest) in envelope.metadata_dependencies(){required.insert(Dep(format!("{prefix}{relative}"),digest));}
         let path=format!("{DIRECTORY}/bootstrap-anchors/{}",hex::encode(account.owner));
         match read_bounded(checked(root,&path)?) {
             Ok(bytes)=>{
@@ -321,32 +350,72 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependenc
         atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
         sync_parents(root,root.join(path).parent().unwrap())?;
     }
-    let mut pins = Pins { name: name.into(), digest: blake3::hash(bytes).to_hex().to_string(), dependencies };
+    let digest=blake3::hash(bytes).to_hex().to_string();
     let path = pin_path(name);
-    match read_bounded(checked(root, &path)?) {
-        Ok(old) => {
-            let old: Pins = serde_json::from_slice(&old).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            if old.name != pins.name || old.digest != pins.digest { return Err(io::Error::new(io::ErrorKind::InvalidData, "recovery pin identity mismatch")); }
-            pins.dependencies.extend(old.dependencies);
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
-        Err(e) => return Err(e),
-    }
-    pins.dependencies.sort(); pins.dependencies.dedup();
-    for (dependency, digest) in &pins.dependencies {
-        let valid = store.get(dependency).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == digest)
-            || store.read_retained(dependency, &hex::encode(digest)).is_ok();
-        if !valid { return Err(io::Error::new(io::ErrorKind::NotFound, format!("recovery dependency is absent or corrupt: {dependency}"))); }
+    let old=ledgers::open(root,&checked(root,&path)?)?;
+    if let Some(old)=&old { if old.name() != name || old.digest() != digest { return Err(io::Error::new(io::ErrorKind::InvalidData, "recovery pin identity mismatch")); } }
+    if !reconcile_pin_index(root)?{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index reconciliation pending"));}
+    // The new list merged with the old, each dependency checked present, as
+    // pages of a new generation; the old generation stays until it is replaced.
+    // a failure from here on removes the pages it staged, never the live ones
+    let staged=(||->io::Result<ledgers::Ledger>{
+        let generation_key=ledgers::key(name);
+        let generation=hex::encode(crate::crypto::random_bytes::<16>().map_err(|_|io::Error::other("no generation randomness"))?);
+        let mut pages=crate::paged::PageDir::new(ledgers::pages_dir(root,&generation_key).join(&generation),store.faults.as_deref());
+        let mut builder=crate::paged::Builder::new(&mut pages);
+        let mut check=|dep:Dep|->io::Result<()>{
+            if let Some(scope)=&shared_namespace { if !dep.0.starts_with(scope.as_str()) {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"shared dependency outside its namespace"));} }
+            let valid = store.get(&dep.0).is_ok_and(|bytes| blake3::hash(&bytes).as_bytes() == &dep.1)
+                || store.read_retained(&dep.0, &hex::encode(dep.1)).is_ok();
+            if !valid { return Err(io::Error::new(io::ErrorKind::NotFound, format!("recovery dependency is absent or corrupt: {}",dep.0))); }
+            required.remove(&dep);
+            builder.push(dep)
+        };
+        let source=match &old {Some(Stored::Paged{ledger,pages,..})=>Some((ledger.dependencies.clone(),crate::paged::PageDir::new(pages,None))),_=>None};
+        let mut previous:Box<dyn Iterator<Item=io::Result<Dep>>>=match &source {
+            Some((tree,src))=>Box::new(crate::paged::Cursor::start(src,tree)?),
+            None=>Box::new(std::iter::empty()),
+        };
+        // a format 1 ledger is merged by reading it whole once: it was
+        // admitted under that format's read bound
+        let mut legacy=Vec::new();
+        if let Some(Stored::Legacy{..})=&old { old.as_ref().unwrap().each(&mut |d|{legacy.push(d);Ok(())})?; legacy.sort(); legacy.dedup(); previous=Box::new(legacy.into_iter().map(Ok)); }
+        let mut previous=previous.peekable();
+        dependencies.each(store,&mut |dep|{
+            loop {
+                match previous.peek() {
+                    Some(Ok(p)) if *p<dep=>{let p=previous.next().unwrap()?;check(p)?;},
+                    Some(Ok(p)) if *p==dep=>{previous.next();break;},
+                    Some(Err(_))=>{return Err(previous.next().unwrap().unwrap_err());},
+                    _=>break,
+                }
+            }
+            check(dep)
+        })?;
+        for p in previous { check(p?)?; }
+        drop(check);
+        let tree=builder.finish()?;
+        pages.seal()?;
+        Ok(ledgers::Ledger{format:ledgers::FORMAT,name:name.into(),digest:digest.clone(),generation,dependencies:tree,legacy:None})
+    })();
+    let staged=match staged{Ok(staged)=>staged,Err(e)=>{ledgers::collect_unnamed(root,name)?;return Err(e);}};
+    if !required.is_empty() { ledgers::collect_unnamed(root,name)?; return Err(io::Error::new(io::ErrorKind::InvalidData,"recovery metadata chunk missing from immutable pin set")); }
+    if let Some(Stored::Paged{ledger,..})=&old {
+        if ledger.dependencies==staged.dependencies { ledgers::collect(root,name,Some(&ledger.generation),usize::MAX)?; return Ok(()); }
     }
     // Reverse references become durable before the authoritative ledger.
     // A crash can leave an extra reference, never an omitted live pin.
-    if !reconcile_pin_index(root)?{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin index reconciliation pending"));}
-    index_pins(root,&path,&pins)?;
-    let data = serde_json::to_vec(&pins).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    pin_generation(root,false)?;
-    atomic_write(root, &path, &data, store.faults.as_deref())?;
-    sync_parents(root, root.join(path).parent().unwrap())?;
-    finish_pin_index(root)
+    let published=(||->io::Result<()>{
+        index_ledger(root,&ledgers::key(name),&staged)?;
+        let data = ledgers::encode(&staged)?;
+        pin_generation(root,false)?;
+        atomic_write(root, &path, &data, store.faults.as_deref())?;
+        sync_parents(root, root.join(&path).parent().unwrap())
+    })();
+    if let Err(e)=published {ledgers::collect_unnamed(root,name)?;return Err(e);}
+    finish_pin_index(root)?;
+    ledgers::collect(root,name,Some(&staged.generation),usize::MAX)?;
+    Ok(())
 }
 
 /// Any recovery commitment keeps its dependencies alive. Time authorization
@@ -430,10 +499,19 @@ impl PinAudit {
             // Only one background source-ledger buffer/parser is resident in
             // this process, even when many disks reconcile concurrently.
             let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());
-            let body=read_metadata_paced(&entry,pace)?;bytes=bytes.saturating_add(body.len());
-            let pins:Pins=serde_json::from_slice(&body).map_err(io::Error::other)?;drop(body);
-            if self.names.contains(&pins.name){let digest=hex::decode(&pins.digest).map_err(io::Error::other)?.try_into().map_err(|_|io::Error::other("invalid pin digest"))?;self.remember(pins.name,digest)?;}
-            for (name,digest) in pins.dependencies{if self.names.contains(&name){self.remember(name,digest)?;}}
+            let Some(stored)=crate::pin_ledger::open(root,&entry)? else{continue};
+            let mut read=0usize;
+            if self.names.contains(stored.name()){let digest=hex::decode(stored.digest()).map_err(io::Error::other)?.try_into().map_err(|_|io::Error::other("invalid pin digest"))?;self.remember(stored.name().to_string(),digest)?;}
+            // few names: a lookup each; many: one pass over the ledger
+            if stored.count().is_some_and(|n|(self.names.len() as u64).saturating_mul(64)<=n.max(64)) {
+                let names:Vec<String>=self.names.iter().cloned().collect();
+                for name in names {for digest in stored.lookup_paced(&name,&mut |n|{read+=n;pace(n)})?{if stored.name()!=name || hex::encode(digest)!=stored.digest(){self.remember(name.clone(),digest)?;}}}
+            } else {
+                let mut found=Vec::new();
+                stored.each_paced(&mut |d|{if self.names.contains(&d.0){found.push((d.0,d.1));}Ok(())},&mut |n|{read+=n;pace(n)})?;
+                for (name,digest) in found{self.remember(name,digest)?;}
+            }
+            bytes=bytes.saturating_add(read);
             if bytes>=4*1024*1024{break;}
         }
         if pin_epoch(root)?!=self.epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin ledger generation changed during audit"));}
@@ -454,10 +532,16 @@ pub fn pinned(root: &Path, name: &str, digest: &[u8; 32]) -> io::Result<bool> {
     audit_pins(root,&std::collections::BTreeSet::from([name.to_string()]),&mut |_|{})?.pinned(root,name,digest)
 }
 
-fn index_pins(root:&Path,ledger:&str,pins:&Pins)->io::Result<()> {
-    let ledger=Path::new(ledger).file_name().ok_or_else(||io::Error::other("invalid pin ledger"))?.to_string_lossy();
-    let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();
-    crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?.replace(&ledger,&crate::retention_rpc::namespace(&pins.name),&names)
+fn index_ledger(root:&Path,key:&str,ledger:&crate::pin_ledger::Ledger)->io::Result<()> {
+    let pages=crate::pin_ledger::pages_dir(root,key).join(&ledger.generation);
+    let stored=crate::pin_ledger::Stored::Paged{ledger:ledger.clone(),pages,manifest_digest:String::new()};
+    let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?;
+    index_stored(&mut index,key,&stored)
+}
+/// One ledger's reverse references, streamed from the ledger itself.
+pub(crate) fn index_stored(index:&mut crate::reference_index::ReferenceIndex,key:&str,stored:&crate::pin_ledger::Stored)->io::Result<()> {
+    let owner=crate::retention_rpc::namespace(stored.name());
+    index.replace_streamed(key,&owner,&mut |f|{f(stored.name())?;let mut last=String::new();stored.each(&mut |d|{if d.0!=last{f(&d.0)?;last=d.0;}Ok(())})})
 }
 fn finish_pin_index(root:&Path)->io::Result<()> {
     crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?.mark_current(&root.join(".retained-v1/pins"))?;
@@ -467,14 +551,21 @@ fn finish_pin_index(root:&Path)->io::Result<()> {
 /// the mutation lock. All rebuilt rows share one durable SQLite transaction.
 pub(crate) fn bootstrap_pin_index(root:&Path)->io::Result<()> {
     use crate::reference_index::{ReferenceIndex,path};
+    // The index is a cache: the first open of a disk in each process rebuilds
+    // it from the authoritative ledgers, whatever it held before.
+    static REBUILT:std::sync::Mutex<std::collections::BTreeSet<PathBuf>>=std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let first=!REBUILT.lock().unwrap_or_else(|e|e.into_inner()).contains(root);
+    if first {crate::pin_ledger::migrate(root,None)?;}
     let file=path(root);
     let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){crate::nofollow::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){crate::nofollow::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
     if !index.is_compactable()?{drop(index);crate::nofollow::remove_file(&file)?;match crate::nofollow::remove_file(file.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}index=ReferenceIndex::open(&file,true)?;}
-    let directory=root.join(".retained-v1/pins");if index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
+    let directory=root.join(".retained-v1/pins");if !first && index.current(&directory)? && read_bounded(root.join(".retained-v1/pin-generation")).is_ok_and(|bytes|bytes.len()==33&&bytes[0]==1){return Ok(());}
     index.begin_rebuild()?;
     let entries=match crate::nofollow::read_dir(&directory){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
-    if let Some(entries)=entries {for entry in entries {let entry=entry?;let pins:Pins=serde_json::from_slice(&read_bounded(entry.path())?).map_err(io::Error::other)?;let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();index.replace(&entry.file_name().to_string_lossy(),&crate::retention_rpc::namespace(&pins.name),&names)?;}}
-    index.finish_rebuild(&directory)?;pin_generation(root,true)
+    if let Some(entries)=entries {for entry in entries {let entry=entry?;let Some(stored)=crate::pin_ledger::open(root,&entry.path())? else{continue};index_stored(&mut index,&entry.file_name().to_string_lossy(),&stored)?;}}
+    index.finish_rebuild(&directory)?;pin_generation(root,true)?;
+    REBUILT.lock().unwrap_or_else(|e|e.into_inner()).insert(root.to_path_buf());
+    Ok(())
 }
 /// Incremental repair of a stale reconstructible index. The active index is
 /// replaced only after all authoritative sources match the starting generation.
@@ -498,14 +589,14 @@ pub(crate) fn reconcile_pin_index(root:&Path)->io::Result<bool>{
     }};
     let mut index=ReferenceIndex::open(&job.scratch,true)?;index.begin_batch()?;let mut bytes=0usize;
     for _ in 0..8{let Some(entry)=job.entries.as_mut().and_then(|entries|entries.next())else{job.entries=None;break};let entry=entry?;
-        let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());let body=read_metadata_paced(&entry.path(),&mut |_|{})?;bytes=bytes.saturating_add(body.len());let pins:Pins=serde_json::from_slice(&body).map_err(io::Error::other)?;
-        let names=std::iter::once(pins.name.clone()).chain(pins.dependencies.into_iter().map(|(name,_)|name)).collect::<Vec<_>>();index.replace(&entry.file_name().to_string_lossy(),&crate::retention_rpc::namespace(&pins.name),&names)?;if bytes>=4*1024*1024{break;}
+        let _reader=AUDIT_READER.lock().unwrap_or_else(|e|e.into_inner());let Some(stored)=crate::pin_ledger::open(root,&entry.path())? else{continue};
+        bytes=bytes.saturating_add(stored.weight() as usize);index_stored(&mut index,&entry.file_name().to_string_lossy(),&stored)?;if bytes>=4*1024*1024{break;}
     }
     index.commit_batch()?;
     if job.entries.is_some(){jobs.insert(root.to_path_buf(),job);return Ok(false);}
     let marker=match read_bounded(root.join(".retained-v1/pin-generation")){Ok(bytes)=>Some(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
     if serde_json::to_vec(&(crate::reference_index::stamp(&directory)?,marker)).map_err(io::Error::other)?!=job.source{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin sources changed before index publication"));}
-    index.mark_current(&directory)?;drop(index);match crate::nofollow::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(job.scratch,&active)?;File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
+    index.mark_current(&directory)?;drop(index);match crate::nofollow::remove_file(active.with_file_name("reference-index.sqlite-journal")){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}fs::rename(&job.scratch,&active)?;crate::note_change(&job.scratch);crate::note_change(&active);File::open(active.parent().unwrap())?.sync_all()?;pin_generation(root,true)?;Ok(true)
 }
 pub(crate) fn remove_pin_index(root:&Path,ledger:&str,previous_stamp:&[u8])->io::Result<()> {
     let mut index=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),true)?;
@@ -525,17 +616,10 @@ pub fn pins_for_name(root: &Path, name: &str) -> io::Result<Vec<[u8; 32]>> {
         if !job.advance(root,&mut |_|{})?{jobs.insert(key,job);return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin lookup reconciliation pending"));}
         return Ok(job.finish()?.pins.remove(name).unwrap_or_default().into_iter().collect());
     };
-    let entries=names.into_iter().map(|name|Ok::<_,io::Error>(directory.join(name)));
     let mut out = Vec::new();
-    for path in entries {
-        let path=path?;
-        let bytes=match read_bounded(path){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
-        let pins: Pins = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        if pins.name == name {
-            let digest: [u8; 32] = hex::decode(pins.digest).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?.try_into().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid pin digest"))?;
-            out.push(digest);
-        }
-        out.extend(pins.dependencies.into_iter().filter(|(n, _)| n == name).map(|(_, digest)| digest));
+    for ledger in names {
+        let Some(stored)=crate::pin_ledger::open(root,&directory.join(ledger))? else{continue};
+        out.extend(stored.lookup(name)?);
     }
     out.sort(); out.dedup(); Ok(out)
 }
@@ -614,7 +698,7 @@ fn reference(root: &Path, name: &str, digest: &str, object: &Path, faults: Optio
     let target = checked(root, &format!("{dir}/{digest}"))?;
     step(faults)?;
     match fs::hard_link(object, &target) {
-        Ok(()) => {},
+        Ok(()) => crate::note_change(&target),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             if digest_file(&target)? != digest {
                 if digest_file(object)? != digest {return Err(io::Error::new(io::ErrorKind::InvalidData,"replacement archive does not match retained digest"));}
@@ -678,7 +762,7 @@ pub(crate) fn capture_existing(root: &Path, name: &str, faults: Option<&Faults>)
     File::open(&source)?.sync_all()?;
     step(faults)?;
     match fs::hard_link(&source, &object) {
-        Ok(()) => {},
+        Ok(()) => crate::note_change(&object),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             if digest_file(&object)? != digest {
                 let bytes=read_bounded(&source)?;
@@ -700,8 +784,10 @@ pub(crate) fn publish(root: &Path, name: &str, object: &Path, faults: Option<&Fa
     let tmp = root.join("tmp").join(hex::encode(nonce));
     step(faults)?;
     fs::hard_link(object, &tmp)?;
+    crate::note_change(&tmp);
     step(faults)?;
     fs::rename(&tmp, &dest)?;
+    crate::note_change(&dest);
     // POSIX rename is a no-op when both names already link the same inode
     // (an idempotent put). Remove that remaining temporary alias explicitly.
     match crate::nofollow::remove_file(&tmp) {
@@ -740,22 +826,34 @@ pub(crate) fn collect_object(root:&Path,digest:&str)->io::Result<()> {
     #[cfg(not(unix))] {let _=metadata;return Ok(());}
     #[cfg(target_os="linux")]
     {
-        struct Sweep {epoch:(u64,u64,u64),entries:crate::nofollow::ReadDir}
+        // A sweep also waits for a full accounting pass begun after it started:
+        // the store notes its own captures, the pass catches any other alias.
+        struct Sweep {epoch:(u64,u64,u64),pass:u64,entries:Option<crate::nofollow::ReadDir>}
         thread_local!{static SWEEPS:std::cell::RefCell<std::collections::BTreeMap<(PathBuf,String),Sweep>>=Default::default();}
         let epoch=crate::usage_index::capture_epoch(root,digest)?;let key=(root.to_path_buf(),digest.to_string());
         let done=SWEEPS.with(|sweeps|->io::Result<bool>{let mut sweeps=sweeps.borrow_mut();
             if sweeps.get(&key).is_some_and(|s|s.epoch!=epoch){sweeps.remove(&key);return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed during canonical reference audit"));}
             if !sweeps.contains_key(&key){if sweeps.len()>=32{return Err(io::Error::new(io::ErrorKind::OutOfMemory,"canonical audit job limit reached"));}
-                match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,entries});},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)}
+                let pass=crate::usage_index::passes(root)?;
+                match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/names"))?){Ok(entries)=>{sweeps.insert(key.clone(),Sweep{epoch,pass,entries:Some(entries)});},Err(e) if e.kind()==io::ErrorKind::NotFound=>{sweeps.insert(key.clone(),Sweep{epoch,pass,entries:None});},Err(e)=>return Err(e)}
             }
-            for _ in 0..256 {match sweeps.get_mut(&key).unwrap().entries.next(){Some(entry)=>{if crate::nofollow::exists(entry?.path().join(digest))?{sweeps.remove(&key);return Ok(false);}},None=>{sweeps.remove(&key);return Ok(true);}}}
-            Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"))
+            let sweep=sweeps.get_mut(&key).unwrap();
+            if let Some(entries)=sweep.entries.as_mut() {
+                let mut finished=false;let mut found=false;
+                for _ in 0..256 {match entries.next(){Some(entry)=>{if crate::nofollow::exists(entry?.path().join(digest))?{found=true;break;}},None=>{finished=true;break;}}}
+                if found{sweeps.remove(&key);return Ok(false);}
+                if !finished{return Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit pending"));}
+                sweep.entries=None;
+            }
+            let target=sweep.pass+2;
+            if crate::usage_index::drive(root,target,4096)?<target {return Err(io::Error::new(io::ErrorKind::WouldBlock,"canonical reference audit waits for an accounting pass"));}
+            sweeps.remove(&key);Ok(true)
         })?;
         if !done{return Ok(());}
         if crate::usage_index::capture_epoch(root,digest)?!=epoch{return Err(io::Error::new(io::ErrorKind::WouldBlock,"capture changed before canonical collection"));}
     }
     #[cfg(not(target_os="linux"))]
-    {return Err(io::Error::new(io::ErrorKind::Unsupported,"canonical negative proof requires kernel capture notifications"));}
+    {return Err(io::Error::new(io::ErrorKind::Unsupported,"canonical negative proof requires the accounting index"));}
     crate::nofollow::remove_file(&object)?;sync_parents(root,object.parent().unwrap())
 }
 
@@ -929,10 +1027,10 @@ pub(crate) fn local_protected_inventory(root:&Path,namespace:&str)->io::Result<b
     for entry in entries {
         let entry=entry?;
         if !entry.file_type()?.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid admitted inventory"));}
-        let pins:Pins=serde_json::from_slice(&read_bounded(entry.path())?).map_err(io::Error::other)?;
-        if !pins.name.starts_with(&prefix){continue;}
-        let bytes=read_bounded(checked(root,&pins.name)?).or_else(|_|read(root,&pins.name,&pins.digest))?;
-        if blake3::hash(&bytes).to_hex().as_str()!=pins.digest{return Err(io::Error::new(io::ErrorKind::InvalidData,"admitted inventory is corrupt"));}
+        let Some(pins)=crate::pin_ledger::open(root,&entry.path())? else{continue};
+        if !pins.name().starts_with(&prefix){continue;}
+        let bytes=read_bounded(checked(root,pins.name())?).or_else(|_|read(root,pins.name(),pins.digest()))?;
+        if blake3::hash(&bytes).to_hex().as_str()!=pins.digest(){return Err(io::Error::new(io::ErrorKind::InvalidData,"admitted inventory is corrupt"));}
         if coverage.is_none(){coverage=Some(protection_coverage(root,namespace)?);}
         if !coverage.as_ref().unwrap().covers(&bytes){return Ok(false);}
 

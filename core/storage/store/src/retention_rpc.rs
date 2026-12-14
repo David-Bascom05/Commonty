@@ -172,9 +172,8 @@ pub fn usage(store: &DirStore) -> io::Result<BTreeMap<String, Usage>> {
         let mut owner = namespace(&relative);
         if let Some(rest) = relative.strip_prefix(".retained-v1/names/") {
             if let Some(found) = rest.split('/').next().and_then(|key| name_owners.get(key)) { owner = found.clone(); }
-        } else if relative.starts_with(".retained-v1/pins/") && metadata.is_file() {
-            let pins: crate::retention::Pins = serde_json::from_slice(&std::fs::read(&path)?).map_err(invalid)?;
-            owner = namespace(&pins.name);
+        } else if (relative.starts_with(".retained-v1/pins/") || relative.starts_with(".retained-v1/pin-pages/")) && metadata.is_file() {
+            if let Some(name) = crate::pin_ledger::commitment_of(root, &relative)? { owner = namespace(&name); }
         } else if relative.starts_with(".retained-v1/policies/") && metadata.is_file() {
             owner = namespace(&std::fs::read_to_string(&path)?);
         } else if let Some(rest) = relative.strip_prefix(".retained-v1/accounts/").or_else(||relative.strip_prefix(".retained-v1/assignments/")).or_else(||relative.strip_prefix(".retained-v1/bootstrap-anchors/")) {

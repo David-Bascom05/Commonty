@@ -72,3 +72,22 @@ fn streaming_catalog_hash_preserves_existing_acknowledgement_identity() {
     let mut quiet=client.cat.clone();quiet.seen.clear();quiet.snapshot=0;
     for shared in [false,true] {assert_eq!(client.cat.quiet_digest(shared),*blake3::hash(&quiet.encode(shared)).as_bytes());}
 }
+
+// a refused admission leaves none of the pages it staged
+#[test]
+fn a_rejected_admission_leaves_no_pages() {
+    let dir=tempfile::tempdir().unwrap();let (client,_)=Client::init(dir.path(),"refused").unwrap();
+    let root=Envelope::create(&client.cat,client.ring(),client.account(),client.device_key().as_ref(),false).unwrap();
+    let name=recovery::name(&root);let prefix=name.split_once("recovery/commits/").unwrap().0.to_string();
+    let disk=tempfile::tempdir().unwrap();let authority=commonty_storage::boxes::DirStore::create(disk.path()).unwrap();
+    // enough present dependencies to fill pages before the absent last one
+    let digest=*blake3::hash(b"here").as_bytes();
+    std::fs::create_dir_all(disk.path().join(format!("{prefix}pieces"))).unwrap();
+    let mut deps:Vec<(String,[u8;32])>=(0..5000u32).map(|i|{let n=format!("{prefix}pieces/a{i:08x}");std::fs::write(disk.path().join(&n),b"here").unwrap();(n,digest)}).collect();
+    deps.push((format!("{prefix}pieces/zz"),digest));
+    let error=authority.commit_recovery(&name,&root,&deps).unwrap_err();
+    assert!(error.to_string().contains("absent or corrupt"),"{error}");
+    let pages=disk.path().join(".retained-v1/pin-pages");
+    let left=std::fs::read_dir(&pages).map(|d|d.count()).unwrap_or(0);
+    assert_eq!(left,0,"refused admission stranded pages under {}",pages.display());
+}

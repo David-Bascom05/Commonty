@@ -150,13 +150,24 @@ fn exists_strict(path: &Path) -> io::Result<bool> {
 /// Unlinks the entry relative to its strictly walked parent under `require`.
 pub fn remove_file(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
-    #[cfg(unix)] if strict() { return remove_strict(path); }
-    std::fs::remove_file(path)
+    #[cfg(unix)] if strict() { remove_strict(path)?; crate::note_change(path); return Ok(()); }
+    std::fs::remove_file(path)?;
+    crate::note_change(path);
+    Ok(())
 }
 #[cfg(unix)]
 fn remove_strict(path: &Path) -> io::Result<()> {
     let (parent, name) = parent_and_name(path)?;
     Ok(rustix::fs::unlinkat(&parent, name, rustix::fs::AtFlags::empty())?)
+}
+
+/// Removes an empty directory relative to its strictly walked parent under `require`.
+pub fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    #[cfg(unix)] if strict() { let (parent, name) = parent_and_name(path)?; rustix::fs::unlinkat(&parent, name, rustix::fs::AtFlags::REMOVEDIR)?; crate::note_change(path); return Ok(()); }
+    std::fs::remove_dir(path)?;
+    crate::note_change(path);
+    Ok(())
 }
 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
