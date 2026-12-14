@@ -17,7 +17,6 @@ gix-pack = { version = "0.78", default-features = false, features = ["streaming-
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-core = { path = "../../storage/core" }
 commonty-accounts-keys = { path = "../../accounts/keys" }
-zeroize = "1"
 # the Commonty app's agent: the commands reach it, the app answers through serve.rs
 commonty-agent = { path = "../../../app/agent" }
 blake3 = "1"
