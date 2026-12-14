@@ -707,6 +707,13 @@ protocols need their own proofs and tests before these claims hold for them.
     written afterwards opens for them, until they are granted again.
 13. Nobody raises their own rung, whatever they sign.
 14. The last owner is never removed, demoted or let go.
+15. A lost recovery key is replaced from a device only by the vouched device
+    that asked, for the key it named, a week or more of log time after the
+    ask, with that ask standing (not called off, no rotation since)
+    (`signin.device_root_waits`); at the boxes such a hand-over is the
+    device's own, witnessed by itself and vouched at the link before, and
+    the old root then signs nothing they take (`account.old_root_refused`,
+    `device_hands_over_spec`).
 
 ## Later
 
