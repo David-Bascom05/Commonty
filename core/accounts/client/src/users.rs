@@ -838,8 +838,11 @@ impl Users {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        // the Worker's own time too: the ask was a week ago, and the log may
+        // hold nothing since
         let log_now = self.records().last().map_or(0, |r| r.at);
-        let seq = device_now.max(log_now) + ROTATION_GOOD_FOR;
+        let worker_now = self.info().ok().and_then(|v| v["now"].as_u64()).unwrap_or(0);
+        let seq = device_now.max(log_now).max(worker_now) + ROTATION_GOOD_FOR;
         let act = Act::SignIn(Step {
             account: *account,
             by: me.public(),
