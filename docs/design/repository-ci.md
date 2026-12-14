@@ -78,6 +78,64 @@ Runtime checks remain ineligible for reuse because clocks, randomness and VM
 behavior are not all fixed inputs. Their assumptions and trusted components are explicit;
 this is not an unconditional claim about arbitrary execution environments.
 
+## VM tests
+
+Decided by David 2026-12-14: GitHub is the gate for the VM tests
+(`vm-test-run-*` checks). [vm.yml](../../.github/workflows/vm.yml) lists them
+on a GitHub runner and builds each on the repository's own KVM runner
+(labels `self-hosted, linux, kvm`), one at a time; its `required` job is an
+ordinary required check. A failed VM test fails the check: nothing is
+advisory or inconclusive. An unchanged test is already in that runner's Nix
+store and passes at once. [check.yml](../../.github/workflows/check.yml)
+(`ghbuild`) sends a VM test to the same runner.
+
+The runner executes the repository's own code, so only the repository's own
+branches reach it:
+
+- Every job that runs there carries
+  `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
+  A fork's pull request never runs there, and vm.yml's `required` fails for
+  it: push the branch to the repository to test it. `check.yml` is
+  dispatch-only, which needs write access.
+- No workflow uses `pull_request_target`.
+- The repository requires approval before any fork's workflows run
+  (Settings, Actions, General, "Require approval for all external
+  contributors"). A fork's pull request can change the workflow files it
+  runs with, so the `if` alone is not enough: never approve a fork's run
+  that touches `.github/`.
+- `.github/runner/test_runner.py` (run by vm.yml) checks these guards and
+  that only vm.yml's `vm` job and check.yml's `check` job name the `kvm`
+  label.
+
+The runner (`.github/runner`): an unprivileged `gh-runner` user in the `kvm`
+group, the pinned GitHub runner (hash-checked) and
+`commonty-gh-runner.service`. Each start registers a fresh ephemeral runner
+that takes one job and leaves; the job's files and registration are removed
+before the next. The unit has `MemoryMax=6G` and no swap; the VM tests
+themselves are built by the nix-daemon under its own `MemoryMax`, which
+`setup.sh` requires. The key that fetches registration tokens is read only
+by root steps of the unit, never passed on a command line, and never visible
+to the job (`ProtectProc=invisible`).
+
+To bring the runner up (David):
+
+1. On the laptop: `sudo .github/runner/setup.sh` from a checkout.
+2. On GitHub, create a fine-grained personal access token for
+   `David-Bascom05/Commonty` only, with repository permission
+   "Administration: Read and write" (it can only mint runner registration
+   tokens and manage runners) and an expiry you are happy to renew.
+3. `sudo install -m 0600 /dev/stdin /etc/credstore/commonty-gh-runner.token`,
+   paste the token, then Ctrl-D.
+4. `sudo systemctl enable --now commonty-gh-runner`; it appears under
+   Settings, Actions, Runners as `<hostname>-kvm`, idle.
+5. Settings, Actions, General: "Require approval for all external
+   contributors".
+6. Branch protection for `main` (and any branch gated the same way): add the
+   status check `required` from the `vm` workflow.
+
+Until a runner is registered, VM jobs wait in the queue and `required`
+stays pending.
+
 ## Storage verification strategy
 
 Agreed 2026-12-12: start with the storage requirements; other subsystems can
