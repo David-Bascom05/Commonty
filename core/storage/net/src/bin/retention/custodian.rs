@@ -689,7 +689,7 @@ mod tests {
     use commonty_storage::{boxes::PieceStore,shared_recovery::Envelope};
     fn config(root:&Path)->BoxConfig {serde_json::from_value(serde_json::json!({"listen":"127.0.0.1:0","data":root,"key_file":root.join("key"),"name":"test"})).unwrap()}
     fn envelope(key:&SigningKey,protected:bool,sequence:u64)->Envelope {
-        Envelope{schema:1,namespace:"s/record/service/thing/".into(),signer:key.verifying_key().to_bytes(),keyset:"test".into(),epoch:1,generation:1,sequence,assignment_epoch:1,protected,payload:vec![],requirements:vec![],bindings:vec![],bootstrap_anchors:vec![],protection_witnesses:vec![],retained_envelopes:vec![],predecessors:vec![],continuity:vec![],signature:vec![]}
+        Envelope{schema:1,namespace:"s/record/service/thing/".into(),signer:key.verifying_key().to_bytes(),keyset:"test".into(),epoch:1,generation:1,sequence,assignment_epoch:1,protected,payload:vec![],requirements:vec![],bindings:vec![],bootstrap_anchors:vec![],protection_witnesses:vec![],retained_envelopes:vec![],predecessors:vec![],continuity:vec![],signature:vec![],requirement_list:None,loaded:None}
     }
     #[test]
     fn immutable_checkpoint_resumes_and_rejects_tamper_or_changed_binding() {
@@ -837,7 +837,7 @@ mod tests {
         let write_stage=|candidate:&mut Envelope| {
             let bytes=candidate.sign(&signer).unwrap();let name=commonty_storage::shared_recovery::name(&bytes).unwrap();atomic_write(view.path(),&name,&bytes,None).unwrap();
             let receipts=authorities.iter().enumerate().map(|(i,k)|Receipt::issue(candidate.owner(),*blake3::hash(&bytes).as_bytes(),1,vec![candidate.requirements[0].pieces[i].clone()],k).unwrap()).collect();
-            let mut certificate=Certificate{schema:1,namespace:candidate.namespace.clone(),commit:*blake3::hash(&bytes).as_bytes(),signer:signer.verifying_key().to_bytes(),protected:true,upgrade:true,protection_witnesses:vec![],assignment_epoch:1,requirements:candidate.requirements.clone(),bindings:bindings.clone(),placements:authorities.iter().enumerate().map(|(i,k)|Placement{group:0,piece:i,authority:k.verifying_key().to_bytes()}).collect(),receipts,signature:vec![]};
+            let mut certificate=Certificate{schema:1,namespace:candidate.namespace.clone(),commit:*blake3::hash(&bytes).as_bytes(),signer:signer.verifying_key().to_bytes(),protected:true,upgrade:true,protection_witnesses:vec![],assignment_epoch:1,requirements:candidate.requirements.clone(),bindings:bindings.clone(),placements:authorities.iter().enumerate().map(|(i,k)|Placement{group:0,piece:i,authority:k.verifying_key().to_bytes()}).collect(),receipts,signature:vec![],requirement_list:None,placement_list:None,loaded:None};
             let encoded=certificate.sign(&signer).unwrap();certificate.verify_placement_for_envelope(&bytes).unwrap();assert!(certificate.verify_for_envelope(&bytes).is_err());
             atomic_write(view.path(),&format!(".retained-v1/certificates/{}",blake3::hash(&encoded).to_hex()),&encoded,None).unwrap();bytes
         };
