@@ -87,6 +87,8 @@ with subtest("each box takes a piece before either takes a second, never two on 
     device("/root/.local/share/commonty-storage")
     for n in range(1, 4):
         device(f"/tmp/reader{n}")
+    # what the device sees of each box and disk, printed for a failed placement
+    print(laptop.succeed("commonty-storage status"))
     laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")
     now = held()
     stripes = {s for by in now.values() for s in by}
