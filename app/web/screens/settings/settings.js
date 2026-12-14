@@ -127,76 +127,8 @@ function rootAskRow(r) {
   return row;
 }
 
-export const finishAskRecovery = {
-  frame: "app",
-  service: "Settings",
-  sub: true,
-  render() {
-    const body = el("div", {});
-    body.append(form(async () => {
-      const r = await invoke("manage", { action: { do: "finishAskRecovery", key: take("asked-recovery"), pin: status.needsPin ? take("again") : null } });
-      await replaced(r, body);
-    },
-    el("c-field", { id: "asked-recovery", label: "New recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
-    again(),
-    el("c-button", { label: "Finish", type: "submit", full: true })));
-    return flow("New recovery key", false, body);
-  },
-  back,
-};
 
-export const askRecovery = {
-  frame: "app",
-  service: "Settings",
-  sub: true,
-  render() {
-    const body = el("div", {});
-    body.append(form(async () => {
-      const s = await invoke("manage", { action: { do: "askRecovery", pin: status.needsPin ? take("again") : null } });
-      const code = el("c-codebox", { value: s.recovery ?? "" });
-      code.classList.add("print-this");
-      const check = s.check ?? [];
-      const confirm = form(async () => {
-        const r = await invoke("manage", { action: { do: "confirmAskRecovery", check: check.map((g) => take(`group-${g}`)).join(" ") } });
-        await refresh();
-        body.replaceChildren(el("c-notice", { tone: "ok", text: r.pending ?? "Asked" }),
-          el("c-button", { label: "Back to Settings", full: true, onclick: () => go("settings", { tab: "account" }) }));
-      },
-      el("h2", { text: "Check your new key" }),
-      el("div", { className: "two" }, ...check.map((g, i) => el("c-field", { id: `group-${g}`, label: `Group ${g}`, mono: true, autofocus: i === 0 }))),
-      el("c-button", { label: "Ask", type: "submit", full: true }));
-      const saved = form(async () => { code.value = ""; body.replaceChildren(confirm); },
-        el("div", { className: "two" },
-          el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
-          el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
-      body.replaceChildren(code, saved);
-    },
-    el("c-notice", { text: "Your other devices are told. The new key takes over in 7 days unless one of them calls it off." }),
-    again(),
-    el("c-button", { label: "Continue", type: "submit", full: true })));
-    return flow("New recovery key", false, body);
-  },
-  back,
-};
 
-export const cancelAskRecovery = {
-  frame: "app",
-  service: "Settings",
-  sub: true,
-  render() {
-    const body = el("div", {});
-    body.append(form(async () => {
-      await invoke("manage", { action: { do: "cancelAskRecovery", pin: status.needsPin ? take("again") : null } });
-      await refresh();
-      toast("Called off");
-      go("settings", { tab: "account" });
-    },
-    again(),
-    el("c-button", { label: "Call off", type: "submit", full: true })));
-    return flow("Call off the new recovery key", false, body);
-  },
-  back,
-};
 
 
 // what a replacement still waits for, or the toast that it is done
@@ -788,6 +720,77 @@ export const replaceRecovery = {
 };
 
 // the periodic check: the key typed, nothing changes
+export const cancelAskRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "cancelAskRecovery", pin: status.needsPin ? take("again") : null } });
+      await refresh();
+      toast("Called off");
+      go("settings", { tab: "account" });
+    },
+    again(),
+    el("c-button", { label: "Call off", type: "submit", full: true })));
+    return flow("Call off the new recovery key", false, body);
+  },
+  back,
+};
+
+export const askRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const s = await invoke("manage", { action: { do: "askRecovery", pin: status.needsPin ? take("again") : null } });
+      const code = el("c-codebox", { value: s.recovery ?? "" });
+      code.classList.add("print-this");
+      const check = s.check ?? [];
+      const confirm = form(async () => {
+        const r = await invoke("manage", { action: { do: "confirmAskRecovery", check: check.map((g) => take(`group-${g}`)).join(" ") } });
+        await refresh();
+        body.replaceChildren(el("c-notice", { tone: "ok", text: r.pending ?? "Asked" }),
+          el("c-button", { label: "Back to Settings", full: true, onclick: () => go("settings", { tab: "account" }) }));
+      },
+      el("h2", { text: "Check your new key" }),
+      el("div", { className: "two" }, ...check.map((g, i) => el("c-field", { id: `group-${g}`, label: `Group ${g}`, mono: true, autofocus: i === 0 }))),
+      el("c-button", { label: "Ask", type: "submit", full: true }));
+      const saved = form(async () => { code.value = ""; body.replaceChildren(confirm); },
+        el("div", { className: "two" },
+          el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
+          el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
+      body.replaceChildren(code, saved);
+    },
+    el("c-notice", { text: "Your other devices are told. The new key takes over in 7 days unless one of them calls it off." }),
+    again(),
+    el("c-button", { label: "Continue", type: "submit", full: true })));
+    return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+export const finishAskRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const r = await invoke("manage", { action: { do: "finishAskRecovery", key: take("asked-recovery"), pin: status.needsPin ? take("again") : null } });
+      await replaced(r, body);
+    },
+    el("c-field", { id: "asked-recovery", label: "New recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Finish", type: "submit", full: true })));
+    return flow("New recovery key", false, body);
+  },
+  back,
+};
+
 export const checkRecovery = {
   frame: "app",
   service: "Settings",
