@@ -1169,7 +1169,7 @@ export class Mailbox {
 }
 
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
-// Storage: lease:<owner>:<name> {holder, until, gen, grants, owner}; box:<key> {pass, fail,
+// Storage: lease:<owner>:<name> {holder, until, gen, target, claimed, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
 export class Storage {
   constructor(ctx, env) {
@@ -2014,7 +2014,9 @@ export class Storage {
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
     e.until = t + LEASE_FOR;
-    e.target = place;
+    // the target the commit will name; `target` stays where the last
+    // committed rebuild went, the copy checks ask for, until then
+    e.claimed = place;
     await this.storage.put(`lease:${lease}`, e);
     return json({ granted: true });
   }
@@ -2032,6 +2034,9 @@ export class Storage {
     const gen = (e.gen ?? 0) + 1;
     e.until = 0;
     e.gen = gen;
+    // a lease claimed before claims kept their target apart has it in `target`
+    e.target = e.claimed ?? e.target;
+    delete e.claimed;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
     await this.storage.put(`lease:${lease}`, e);
     const message = receiptMessage(o, l, BigInt(e.target), gen);
