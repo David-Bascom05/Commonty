@@ -525,6 +525,9 @@ in
         TasksMax = 96;
         ExecStartPre = "+${migrateRetention}";
         ExecStart = "${cfg.package}/bin/commonty-retention serve";
+        # a thread stuck on a failed disk holds up a shutdown for seconds, not
+        # minutes: past this systemd gives up on it (tests/storage/disks.py)
+        TimeoutStopSec = "10s";
         User = "commonty-retention";
         SupplementaryGroups = [ "commonty-retention" ];
         # Old snapshots can contain pre-migration receipt keys. Only the root
@@ -572,6 +575,7 @@ in
         MemorySwapMax = 0;
         TasksMax = 96;
         ExecStart = "${cfg.package}/bin/commonty-retention custodian";
+        TimeoutStopSec = "10s";
         User = "root";
         Group = "commonty-retention";
         RuntimeDirectory = "commonty-retention-custodian";
@@ -604,6 +608,7 @@ in
         Type = "oneshot";
         User = "root";
         ExecStart = "${cfg.package}/bin/commonty-retention snapshots";
+        TimeoutStopSec = "10s";
         StateDirectory = "commonty-retention-snapshots";
         StateDirectoryMode = "0700";
         UMask = "0077";
