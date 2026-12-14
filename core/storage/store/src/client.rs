@@ -8,6 +8,9 @@ pub use direct::{Cached, Direct};
 mod plan;
 pub use plan::{FilePlan, Plans};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
+
+// how long a box's word on taking checkpoints is kept before it is asked again
+const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
@@ -232,7 +235,7 @@ pub struct Client {
     // this root or the root of the chain held, never for its length
     pub root_anchor: Option<Key>,
     // each box's word on taking chains from a checkpoint, by place
-    checkpoint_caps: HashMap<u64, bool>,
+    checkpoint_caps: HashMap<u64, (Option<bool>, std::time::Instant)>,
     // what a sync last told each place of this device's catalog (its change
     // key, when), and which of the other devices' catalogs it took in (their
     // marks): a sync with nothing new writes and reads no catalog
@@ -1038,36 +1041,46 @@ impl Client {
     // set up with one, the generations sealed to it taken in, devices that
     // left retired, and the chain given to boxes that lack it. A device the
     // account no longer lists is refused: it was revoked.
-    // Every box this device writes to takes chains from a checkpoint
-    // (storage.md, Checkpoints): until then none is written, since a chain
-    // holding one is one an older box cannot read at all. Each box's answer
-    // is kept; a box that does not answer is asked again (twice now, then at
-    // the next look) and never counts as old for it
+    // Every box this device writes to says it takes chains from a
+    // checkpoint (storage.md, Checkpoints); until then none is written, since
+    // a chain holding one is one an older box cannot read at all. Only a box's
+    // own "yes" counts: one that says no, or does not answer, holds it back
+    // (and is named, `old_boxes`). Each answer is kept for an hour, and a box
+    // attached again is asked again.
     fn boxes_take_checkpoints(&mut self) -> bool {
         if self.stores.is_empty() {
             return false;
         }
         let places: Vec<u64> = self.stores.keys().copied().collect();
         for p in places {
-            if self.checkpoint_caps.contains_key(&p) {
+            if self.checkpoint_caps.get(&p).is_some_and(|(_, at)| at.elapsed() < CAPS_FOR) {
                 continue;
             }
             let s = self.stores[&p].clone();
-            if let Some(v) = (0..2).find_map(|_| s.takes_checkpoints().ok()) {
-                self.checkpoint_caps.insert(p, v);
-            }
+            let said = (0..2).find_map(|_| s.takes_checkpoints().ok());
+            self.checkpoint_caps.insert(p, (said, std::time::Instant::now()));
         }
         self.old_boxes().is_empty()
     }
 
-    // the boxes known (by their own answer) to be too old for checkpoints:
-    // what to update or remove before the account's chain is kept short
+    // The boxes that hold checkpoints back: too old to take one, or not
+    // answering; each named with why
     pub fn old_boxes(&self) -> Vec<String> {
-        self.stores
+        let mut out: Vec<String> = self
+            .stores
             .keys()
-            .filter(|p| self.checkpoint_caps.get(p) == Some(&false))
-            .map(|p| self.cat.boxes.iter().find(|b| b.place == *p).map_or_else(|| p.to_string(), |b| b.name.clone()))
-            .collect()
+            .filter_map(|p| {
+                let why = match self.checkpoint_caps.get(p).map(|(s, _)| *s) {
+                    Some(Some(true)) => return None,
+                    Some(Some(false)) => "too old",
+                    _ => "not yet confirmed",
+                };
+                let name = self.cat.boxes.iter().find(|b| b.place == *p).map_or_else(|| p.to_string(), |b| b.name.clone());
+                Some(format!("{name} ({why})"))
+            })
+            .collect();
+        out.sort();
+        out
     }
 
     // the root this device stands on besides its own chain's: the users
@@ -2152,6 +2165,8 @@ impl Client {
         name: &str,
         store: Arc<dyn PieceStore>,
     ) {
+        // a box attached again is asked again what it takes
+        self.checkpoint_caps.remove(&place);
         if !self.cat.boxes.iter().any(|b| b.place == place) {
             self.cat.boxes.push(BoxRec {
                 place,

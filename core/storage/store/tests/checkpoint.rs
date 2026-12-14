@@ -57,5 +57,13 @@ fn a_box_too_old_for_checkpoints_is_named_and_nothing_breaks() {
     let (_tmp, mut c, keys) = setup(0, false);
     c.renew_with_root(&keys).unwrap();
     assert_eq!(c.account().start, 0, "no checkpoint while a box cannot read one");
-    assert_eq!(c.old_boxes(), vec!["box1".to_string()]);
+    assert_eq!(c.old_boxes(), vec!["box1 (too old)".to_string()]);
+}
+
+#[test]
+fn a_box_that_never_answers_holds_checkpoints_back_by_name() {
+    let (_tmp, mut c, keys) = setup(usize::MAX, true);
+    c.renew_with_root(&keys).unwrap();
+    assert_eq!(c.account().start, 0, "only a box's own yes counts");
+    assert_eq!(c.old_boxes(), vec!["box1 (not yet confirmed)".to_string()]);
 }
