@@ -72,17 +72,6 @@ pub fn network() -> &'static Budget {
 }
 
 /// Every disk in this daemon spends the same home connection allowance.
-pub fn repair_throttle(rate: u64) -> Arc<commonty_storage::repair::Throttle> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, Weak};
-    static THROTTLES: OnceLock<Mutex<HashMap<u64, Weak<commonty_storage::repair::Throttle>>>> = OnceLock::new();
-    let mut all = THROTTLES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|_, v| v.strong_count() > 0);
-    if let Some(t) = all.get(&rate).and_then(Weak::upgrade) { return t; }
-    let t = Arc::new(commonty_storage::repair::Throttle::new(rate));
-    all.insert(rate, Arc::downgrade(&t));
-    t
-}
 pub fn repair_rounds() -> Arc<Semaphore> {
     static ROUNDS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     ROUNDS.get_or_init(|| Arc::new(Semaphore::new(1))).clone()
@@ -109,27 +98,28 @@ pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
 /// Short-lived advisory poll cache shared across disks. Allocation admission
 /// still checks actual durable capacity; these observations never grant space.
-pub fn peer_observation(key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    use std::time::Instant;
-    type Entry = Arc<Mutex<Option<(Instant, PeerObservation)>>>;
-    type Peers = Mutex<HashMap<(crate::wire::Key, [u8; 32]), Entry>>;
-    static PEERS: OnceLock<Peers> = OnceLock::new();
-    let entry = {
-        let mut peers = PEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-        if peers.len() >= 1024 && !peers.contains_key(&key) {
-            if let Some(old) = peers.keys().next().copied() { peers.remove(&old); }
+/// Short-lived advisory observations of peers, shared by every disk repairer
+/// of one daemon. Each daemon (and each test world) owns its cache, so a box
+/// observed by another daemon in the same process is never reported up here.
+#[derive(Default)]
+pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>>>);
+impl PeerCache {
+    pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
+        let entry = {
+            let mut peers = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if peers.len() >= 1024 && !peers.contains_key(&key) {
+                if let Some(old) = peers.keys().next().copied() { peers.remove(&old); }
+            }
+            peers.entry(key).or_default().clone()
+        };
+        let mut cached = entry.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, value)) = &*cached {
+            if at.elapsed() < Duration::from_secs(30) { return value.clone(); }
         }
-        peers.entry(key).or_default().clone()
-    };
-    let mut cached = entry.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, value)) = &*cached {
-        if at.elapsed() < Duration::from_secs(30) { return value.clone(); }
+        let value = fetch();
+        *cached = Some((std::time::Instant::now(), value.clone()));
+        value
     }
-    let value = fetch();
-    *cached = Some((Instant::now(), value.clone()));
-    value
 }
 
 #[cfg(test)]
@@ -154,22 +144,18 @@ mod tests {
         assert!(b.frame().is_some());
     }
     #[test]
-    fn every_disk_spends_the_same_repair_allowance() {
-        let first = repair_throttle(192837);
-        let second = repair_throttle(192837);
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-    #[test]
     fn disks_polling_the_same_peer_share_one_request() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let fetched = AtomicUsize::new(0);
         let key = ([77; 32], [78; 32]);
         // Eight disk repairers of one daemon asking the same peer at once.
+        let cache = PeerCache::default();
         std::thread::scope(|s| for _ in 0..8 {
-            s.spawn(|| peer_observation(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
+            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
         });
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
-        assert_eq!(peer_observation(key, || unreachable!()).0, Some(5));
+        assert_eq!(cache.observe(key, || unreachable!()).0, Some(5));
+        assert_eq!(PeerCache::default().observe(key, || (None, None)).0, None, "another daemon's cache is its own");
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {

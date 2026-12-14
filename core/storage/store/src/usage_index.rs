@@ -127,7 +127,8 @@ impl Index {
     fn reconcile(&mut self)->io::Result<()> {
         let changed=self.events()?;self.enqueue(changed)?;
         let deadline=std::time::Instant::now()+std::time::Duration::from_millis(25);let mut work=0usize;
-        while work<256 && std::time::Instant::now()<deadline {
+        // every slice advances at least one entry, even if the thread was descheduled past its deadline
+        while work<256 && (work==0 || std::time::Instant::now()<deadline) {
             if let Some(scan)=self.pending.last_mut(){
                 match scan.entries.next(){Some(entry)=>{let path=entry?.path();self.scan(&path)?;work+=1;},None=>{self.pending.pop();}}
                 continue;
@@ -185,11 +186,26 @@ fn with_index<R>(root:&Path,custody:bool,report:Report<'_>,query:impl FnOnce(&In
     Ok((result,queried))
 }
 
-pub(crate) fn usage_namespace(store:&DirStore,namespace:&str)->io::Result<Usage>{
+/// Admission waits for bounded reconciliation slices to finish instead of
+/// answering pending to a caller that cannot tell it from a failure; past
+/// ten seconds (a cold store) it still reports pending.
+fn when_reconciled<R>(mut query:impl FnMut()->io::Result<R>)->io::Result<R> {
+    let start=std::time::Instant::now();
+    loop {
+        match query() {
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock && start.elapsed()<ADMISSION_WAIT=>std::thread::yield_now(),
+            result=>return result,
+        }
+    }
+}
+const ADMISSION_WAIT:std::time::Duration=std::time::Duration::from_secs(10);
+pub(crate) fn usage_namespace(store:&DirStore,namespace:&str)->io::Result<Usage>{when_reconciled(||usage_namespace_slice(store,namespace))}
+fn usage_namespace_slice(store:&DirStore,namespace:&str)->io::Result<Usage>{
     if namespace=="system"{return Ok(usage(store)?.remove(namespace).unwrap_or_default());}
     with_index(store.root(),false,Report::Namespace(namespace),|_|()).map(|(mut rows,_)|rows.remove(namespace).unwrap_or_default())
 }
-pub(crate) fn user_bytes(store:&DirStore)->io::Result<u64>{
+pub(crate) fn user_bytes(store:&DirStore)->io::Result<u64>{when_reconciled(||user_bytes_slice(store))}
+fn user_bytes_slice(store:&DirStore)->io::Result<u64>{
     let root=store.root();let (_,mut bytes)=with_index(root,false,Report::None,|index|index.user_bytes)?;
     for path in index_files(root){if path.exists(){let index=crate::reference_index::ReferenceIndex::open(&path,false)?;let(system,total,_)=index.ownership_share("system")?;if total>0{let physical=index_size(&path)?;let shared=((physical as u128)*(total.saturating_sub(system) as u128)/(total as u128)) as u64;bytes=bytes.checked_add(shared).ok_or_else(||bad("index aggregate charge overflow"))?;}}}
     Ok(bytes)
@@ -207,7 +223,8 @@ fn attribute_index(root:&Path,mut rows:BTreeMap<String,Usage>)->io::Result<BTree
     }Ok(rows)
 }
 
-pub(crate) fn list_page(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
+pub(crate) fn list_page(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {when_reconciled(||list_page_slice(store,prefix,after,limit))}
+fn list_page_slice(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
     with_index(store.root(),false,Report::None,|index|{
         let base=store.root().join(prefix);let cursor=store.root().join(after);let start=base.clone().max(cursor.clone());let mut out=Vec::new();
         for (path,entry) in index.entries.range(start..) {
@@ -236,6 +253,19 @@ mod tests {
         assert_eq!(accounted(&ready.expect("bounded scan makes progress")),actual_bytes(dir.path()));
         let mut names=Vec::new();let mut after=String::new();loop{let page=list_page(&store,"",&after,31).unwrap();if page.is_empty(){break;}after=page.last().unwrap().clone();names.extend(page);}
         assert_eq!(names.iter().filter(|n|n.starts_with("file-")).count(),700);
+    }
+    // net suite under load: admission answered "reconciliation pending" when a 25 ms slice ran out
+    #[test]
+    fn admission_waits_for_reconciliation_slices_instead_of_answering_pending(){
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        fs::create_dir_all(dir.path().join("o/a")).unwrap();for i in 0..2000{fs::write(dir.path().join(format!("o/a/file-{i}")),b"data").unwrap();}
+        assert_eq!(usage(&store).unwrap_err().kind(),io::ErrorKind::WouldBlock,"one slice cannot cover 2000 entries");
+        usage_namespace(&store,"o/a").unwrap();
+        assert!(user_bytes(&store).unwrap()>=8000);
+        fs::write(dir.path().join("o/a/late"),b"more").unwrap();
+        assert!(user_bytes(&store).unwrap()>=8004);
+        fs::write(dir.path().join("o/a/later"),b"more").unwrap();
+        assert!(list_page(&store,"o/a/","o/a/k",1024).unwrap().iter().any(|n|n=="o/a/later"),"a listing waits for the same slices");
     }
     // audit-retention-hardware P1: write admission rescanned the whole store for every write
     #[test]

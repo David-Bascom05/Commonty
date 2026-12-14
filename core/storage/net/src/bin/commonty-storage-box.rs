@@ -219,6 +219,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
                 _ => commonty_storage_net::listed::Listed::default(),
             });
+            // one daemon: its disks share peer observations and one repair allowance
+            let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::default());
+            let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
             for (d, store) in stores {
                 let Some(store) = store else {
                     servers.push((d, None));
@@ -236,6 +239,8 @@ fn run(cli: Cli) -> Result<(), Error> {
                     None => store.clone(),
                 };
                 let mut repairer = Repairer::linked(&dcfg, &key, local, link.clone())?.on_disk(d).with_listed(listed.clone());
+                repairer.peers = peer_cache.clone();
+                repairer.throttle = throttle.clone();
                 repairer.binding = tpm_binding(&cfg);
                 let s = PieceServer::new(store, key.clone(), &owners, &peers, &checkers, cfg.staged_limit)
                     .with_removed(repairer.removed.clone())
