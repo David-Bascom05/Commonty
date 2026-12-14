@@ -369,50 +369,85 @@ pub fn remove_other_generations(parent: &Path, keep: Option<&str>, budget: usize
     Ok(true)
 }
 
+/// A sequence a callback produces: it calls its argument once per item.
+pub type Produce<'a, T> = &'a mut dyn FnMut(&mut dyn FnMut(T) -> io::Result<()>) -> io::Result<()>;
 /// Sort any sequence into a tree, equal items once, holding at most `run`
 /// items: sorted runs go to scratch pages under `scratch` (removed after),
 /// then merge, one page per run resident.
-/// A sequence a callback produces: it calls its argument once per item.
-pub type Produce<'a, T> = &'a mut dyn FnMut(&mut dyn FnMut(T) -> io::Result<()>) -> io::Result<()>;
 pub fn sort<T: Serialize + DeserializeOwned + Ord + Clone>(sink: &mut dyn PageSink, scratch: &Path, run: usize, items: Produce<'_, T>) -> io::Result<Tree<T>> {
-    let run = run.max(1);
-    let mut runs = Vec::new();
-    let mut buffer = Vec::new();
-    let mut scratch_pages = PageDir::new(scratch, None);
-    let mut spill = |buffer: &mut Vec<T>, runs: &mut Vec<Tree<T>>| -> io::Result<()> {
-        buffer.sort();
-        buffer.dedup();
-        runs.push(build(&mut scratch_pages, buffer.drain(..).map(Ok))?);
+    let mut sorter = Sorter::new(scratch, run);
+    items(&mut |item| sorter.push(item))?;
+    sorter.finish(sink)
+}
+
+/// The same, fed one item at a time: `push` as items come, `finish` once.
+/// Dropped unfinished, it removes its scratch pages.
+pub struct Sorter<T> {
+    run: usize,
+    buffer: Vec<T>,
+    runs: Vec<Tree<T>>,
+    scratch: PathBuf,
+    pushed: u64,
+}
+impl<T: Serialize + DeserializeOwned + Ord + Clone> Sorter<T> {
+    pub fn new(scratch: &Path, run: usize) -> Self { Self { run: run.max(1), buffer: Vec::new(), runs: Vec::new(), scratch: scratch.to_path_buf(), pushed: 0 } }
+    /// Items pushed so far, repeats included.
+    pub fn pushed(&self) -> u64 { self.pushed }
+    pub fn push(&mut self, item: T) -> io::Result<()> {
+        self.buffer.push(item);
+        self.pushed += 1;
+        if self.buffer.len() >= self.run { self.spill()?; }
         Ok(())
-    };
-    items(&mut |item| { buffer.push(item); if buffer.len() >= run { spill(&mut buffer, &mut runs)?; } Ok(()) })?;
-    let tree = if runs.is_empty() {
-        buffer.sort();
-        buffer.dedup();
-        build(sink, buffer.into_iter().map(Ok))
-    } else {
-        if !buffer.is_empty() { spill(&mut buffer, &mut runs)?; }
-        let source = PageDir::new(scratch, None);
-        let mut cursors = runs.iter().map(|t| Cursor::start(&source, t).map(|c| c.peekable())).collect::<io::Result<Vec<_>>>()?;
-        let mut builder = Builder::new(sink);
-        loop {
-            let mut least: Option<T> = None;
-            for c in cursors.iter_mut() {
-                match c.peek() {
-                    Some(Err(_)) => return Err(c.next().and_then(|r| r.err()).unwrap_or_else(|| io::Error::other("paged merge"))),
-                    Some(Ok(x)) if least.as_ref().is_none_or(|l| x < l) => least = Some(x.clone()),
-                    _ => {}
+    }
+    fn spill(&mut self) -> io::Result<()> {
+        self.buffer.sort();
+        self.buffer.dedup();
+        let mut pages = PageDir::new(&self.scratch, None);
+        self.runs.push(build(&mut pages, self.buffer.drain(..).map(Ok))?);
+        Ok(())
+    }
+    pub fn finish(mut self, sink: &mut dyn PageSink) -> io::Result<Tree<T>> {
+        let tree = if self.runs.is_empty() {
+            let mut buffer = std::mem::take(&mut self.buffer);
+            buffer.sort();
+            buffer.dedup();
+            build(sink, buffer.into_iter().map(Ok))
+        } else {
+            if !self.buffer.is_empty() { self.spill()?; }
+            let source = PageDir::new(&self.scratch, None);
+            let mut cursors = self.runs.iter().map(|t| Cursor::start(&source, t).map(|c| c.peekable())).collect::<io::Result<Vec<_>>>()?;
+            let mut builder = Builder::new(sink);
+            loop {
+                let mut least: Option<T> = None;
+                for c in cursors.iter_mut() {
+                    match c.peek() {
+                        Some(Err(_)) => return Err(c.next().and_then(|r| r.err()).unwrap_or_else(|| io::Error::other("paged merge"))),
+                        Some(Ok(x)) if least.as_ref().is_none_or(|l| x < l) => least = Some(x.clone()),
+                        _ => {}
+                    }
                 }
+                let Some(least) = least else { break };
+                for c in cursors.iter_mut() { if matches!(c.peek(), Some(Ok(x)) if *x == least) { c.next(); } }
+                builder.push(least)?;
             }
-            let Some(least) = least else { break };
-            for c in cursors.iter_mut() { if matches!(c.peek(), Some(Ok(x)) if *x == least) { c.next(); } }
-            builder.push(least)?;
+            builder.finish()
+        };
+        self.clean()?;
+        tree
+    }
+    fn clean(&mut self) -> io::Result<()> {
+        self.runs.clear();
+        remove_other_generations(&self.scratch, None, usize::MAX)?;
+        match crate::nofollow::remove_dir(&self.scratch) { Ok(()) => Ok(()), Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e) }
+    }
+}
+impl<T> Drop for Sorter<T> {
+    fn drop(&mut self) {
+        if !self.runs.is_empty() {
+            let _ = remove_other_generations(&self.scratch, None, usize::MAX);
+            let _ = crate::nofollow::remove_dir(&self.scratch);
         }
-        builder.finish()
-    };
-    remove_other_generations(scratch, None, usize::MAX)?;
-    match crate::nofollow::remove_dir(scratch) { Ok(()) => {}, Err(e) if e.kind() == io::ErrorKind::NotFound => {}, Err(e) => return Err(e) }
-    tree
+    }
 }
 
 #[cfg(test)]

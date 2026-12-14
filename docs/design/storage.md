@@ -640,13 +640,16 @@ Rule (David, 2026-12-13): the file system is never put at risk.
   `atomic_write` (temp file, flush, rename, directory flush), crash-fault
   tests at every write step, strict no-follow reads on root paths, and an
   independent audit before any destructive decision.
-- SQLite is allowed only for disposable caches. They are rebuilt from the
-  authoritative files at start and are never trusted for a delete decision.
-  Today these are the pin reference index (rebuilt on a disk's first open in
-  each process), the root custodian's commitment index (likewise), the
-  accounting cache (in the process's private cache directory, created empty
-  by every build) and the app's outbox name index (rebuilt from the staged
-  sources and intent files at app start).
+- Caches are rebuilt from the authoritative files at start and are never
+  trusted for a delete decision. They are our own paged files too: the pin
+  reference index (rebuilt on a disk's first open in each process), the
+  root custodian's commitment index (likewise), both `reference_index.rs`,
+  and the app's outbox name index (`paged_set.rs`, rebuilt from the staged
+  sources and intent files at app start). A cache that changes writes each
+  change as a new level of pages under its small root, and levels merge as
+  they grow.
+- SQLite is allowed for one thing only: the accounting (usage) cache, in the
+  process's private cache directory, created empty by every build.
 - No authoritative structure has an entry cap. Lists of any length are
   sorted, content-addressed pages (`paged.rs`): a small root names its top
   pages by digest, a lookup reads one page per level, and a full read holds

@@ -419,7 +419,7 @@ impl DirStore {
     /// Run a small authority transaction. The callback must not call put,
     /// delete or other locking mutations recursively. Network work belongs
     /// outside this boundary; callbacks recheck state before authorizing it.
-    pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact(64))}
+    pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact())}
     pub fn reconcile_reference_index(&self)->io::Result<bool>{self.with_authority_lock(|store|crate::retention::reconcile_pin_index(store.root()))}
     pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T> {
         if !self.writable || self.remote.is_some() {
