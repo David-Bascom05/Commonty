@@ -4,6 +4,8 @@
 module
 public import Aeneas
 public import Accounts.Types
+-- `Option: Debug` is the storage core's (one declaration for both cores)
+public import Core.FunsExternal
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -32,14 +34,6 @@ axiom core.fmt.Formatter.debug_c_like_enum_write_str
   core.fmt.Formatter → Str → Std.Usize → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
-
-/-- [core::option::{impl core::fmt::Debug for core::option::Option<T>}::fmt]:
-    No model: `Debug` comes from derives that no proved function reaches. -/
-@[rust_fun "core::option::{core::fmt::Debug<core::option::Option<@T>>}::fmt"]
-axiom core.option.Option.Insts.CoreFmtDebug.fmt
-  {T : Type _} (fmtDebugInst : core.fmt.Debug T) :
-  Option T → core.fmt.Formatter → Result ((core.result.Result Unit
-    core.fmt.Error) × core.fmt.Formatter)
 
 /-- [core::option::{impl core::clone::Clone for core::option::Option<T>}::clone]:
     the value's own clone, inside the option. -/
