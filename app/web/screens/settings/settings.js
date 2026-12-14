@@ -67,7 +67,7 @@ function account() {
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
-    section("Recovery key", rows(recoveryRow())));
+    section("Recovery key", rows(recoveryRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())));
 }
 
 const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -106,6 +106,77 @@ function recoveryRow() {
   row.onaction = () => go(unfinished ? "finishRecovery" : renew ? "renewRecovery" : due ? "checkRecovery" : "replaceRecovery");
   return row;
 }
+
+// a lost recovery key: a new one asked from this device, taking over after
+// the wait unless any device calls it off
+function lostRow() {
+  const row = el("c-row", { icon: "recovery", title: "Lost your recovery key?", action: "New key" });
+  row.onaction = () => go("askRecovery");
+  return row;
+}
+
+function rootAskRow(r) {
+  const row = el("c-row", {
+    icon: "recovery", title: "New recovery key waiting",
+    meta: `Asked by ${r.byMe ? "this device" : `“${r.by}”`}, takes over ${removalWhen(r.until)}`,
+    action: "Call off",
+  });
+  row.onaction = () => go("cancelAskRecovery");
+  return row;
+}
+
+export const askRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const s = await invoke("manage", { action: { do: "askRecovery", pin: status.needsPin ? take("again") : null } });
+      const code = el("c-codebox", { value: s.recovery ?? "" });
+      code.classList.add("print-this");
+      const check = s.check ?? [];
+      const confirm = form(async () => {
+        const r = await invoke("manage", { action: { do: "confirmAskRecovery", check: check.map((g) => take(`group-${g}`)).join(" ") } });
+        await refresh();
+        body.replaceChildren(el("c-notice", { tone: "ok", text: r.pending ?? "Asked" }),
+          el("c-button", { label: "Back to Settings", full: true, onclick: () => go("settings", { tab: "account" }) }));
+      },
+      el("h2", { text: "Check your new key" }),
+      el("div", { className: "two" }, ...check.map((g, i) => el("c-field", { id: `group-${g}`, label: `Group ${g}`, mono: true, autofocus: i === 0 }))),
+      el("c-button", { label: "Ask", type: "submit", full: true }));
+      const saved = form(async () => { code.value = ""; body.replaceChildren(confirm); },
+        el("div", { className: "two" },
+          el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
+          el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
+      body.replaceChildren(code, saved);
+    },
+    el("c-notice", { text: "Your other devices are told. The new key takes over in 7 days unless one of them calls it off." }),
+    again(),
+    el("c-button", { label: "Continue", type: "submit", full: true })));
+    return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+export const cancelAskRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "cancelAskRecovery", pin: status.needsPin ? take("again") : null } });
+      await refresh();
+      toast("Called off");
+      go("settings", { tab: "account" });
+    },
+    again(),
+    el("c-button", { label: "Call off", type: "submit", full: true })));
+    return flow("Call off the new recovery key", false, body);
+  },
+  back,
+};
 
 
 // what a replacement still waits for, or the toast that it is done

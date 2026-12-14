@@ -1079,3 +1079,65 @@ fn an_ask_back_stops_nothing_begun() {
     apply(&mut w, &s, &at(step(key(1), key(61), 6, Change::Remove(key(62))), 100 + signin::DAY)).unwrap();
     assert!(!still_listed(&w, &key(1), &key(62)));
 }
+
+// A lost recovery key replaced from a device (accounts.md, Losing things):
+// a vouched device asks with the new key's co-signature, one ask at a time;
+// any device or the root calls it off; after WAIT that device alone
+// completes it, for the key it named and witnessing it itself; the old root
+// then speaks for nobody
+#[test]
+fn a_device_replaces_a_lost_recovery_key_after_the_wait_unless_called_off() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }))).unwrap();
+    // a second device the first approved (vouched), and a password (never vouched)
+    apply(&mut w, &s, &step(key(1), key(61), 2, Change::Add(Way { key: key(62), kind: DEVICE }))).unwrap();
+    apply(&mut w, &s, &step(key(1), key(61), 3, Change::Add(Way { key: key(63), kind: PASSWORD }))).unwrap();
+    // a device the recovery key alone added is not vouched: it asks nothing
+    apply(&mut w, &s, &step(key(1), key(60), 4, Change::Add(Way { key: key(64), kind: DEVICE }))).unwrap();
+    for by in [key(63), key(64), key(1), key(99)] {
+        assert_eq!(apply(&mut w, &s, &at(step(key(1), by, 5, Change::AskRoot(key(70))), 100)), Err(SignInRefused::NotSpeaker), "{by:?}");
+    }
+    let mut unproven = at(step(key(1), key(61), 5, Change::AskRoot(key(70))), 100);
+    unproven.proven = false;
+    assert_eq!(apply(&mut w, &s, &unproven), Err(SignInRefused::NotProven));
+    for k in [key(62), key(60), OWNER, key(2)] {
+        assert_eq!(apply(&mut w, &s, &at(step(key(1), key(61), 5, Change::AskRoot(k)), 100)), Err(SignInRefused::Taken));
+    }
+    apply(&mut w, &s, &at(step(key(1), key(61), 5, Change::AskRoot(key(70))), 100)).unwrap();
+    let i = signin::find(&w, &key(1)).unwrap();
+    assert_eq!(w.accounts[i].root_ask, Some(signin::RootAsk { new: key(70), by: key(61), since: 100 }));
+    // one at a time
+    assert_eq!(apply(&mut w, &s, &at(step(key(1), key(62), 6, Change::AskRoot(key(71))), 101)), Err(SignInRefused::Waiting));
+    // not before the wait, nor by another, nor for another key or witness
+    let done = |by: Key, k: Key, wit: Key, t: u64| at(step(key(1), by, t + 3600, Change::Root(k, wit)), t);
+    assert_eq!(apply(&mut w, &s, &done(key(61), key(70), key(61), 100 + signin::WAIT - 1)), Err(SignInRefused::NotSpeaker));
+    let after = 100 + signin::WAIT;
+    assert_eq!(apply(&mut w, &s, &done(key(62), key(70), key(62), after)), Err(SignInRefused::NotSpeaker));
+    assert_eq!(apply(&mut w, &s, &done(key(61), key(71), key(61), after)), Err(SignInRefused::NotSpeaker));
+    assert_eq!(apply(&mut w, &s, &done(key(61), key(70), key(62), after)), Err(SignInRefused::NotSpeaker));
+    // any device calls it off, even one the recovery key added; then nothing completes
+    let mut called = w.clone();
+    apply(&mut called, &s, &step(key(1), key(64), 6, Change::CancelRoot)).unwrap();
+    assert_eq!(called.accounts[i].root_ask, None);
+    assert_eq!(apply(&mut called, &s, &done(key(61), key(70), key(61), after)), Err(SignInRefused::NotSpeaker));
+    assert_eq!(apply(&mut called, &s, &step(key(1), key(63), 7, Change::CancelRoot)), Err(SignInRefused::NotSpeaker), "a password is no device");
+    // so does the recovery key
+    let mut by_root = w.clone();
+    apply(&mut by_root, &s, &step(key(1), key(60), 6, Change::CancelRoot)).unwrap();
+    assert_eq!(by_root.accounts[i].root_ask, None);
+    // the asker removed: its ask goes with it
+    let mut gone = w.clone();
+    apply(&mut gone, &s, &at(step(key(1), key(60), 6, Change::Remove(key(61))), 200)).unwrap();
+    assert!(gone.accounts[i].root_ask.is_some(), "only asked yet");
+    apply(&mut gone, &s, &at(step(key(1), key(60), 7, Change::Remove(key(61))), 200 + signin::WAIT)).unwrap();
+    assert_eq!(gone.accounts[i].root_ask, None);
+    // completed after the wait: the old root speaks no more, the ask is spent
+    apply(&mut w, &s, &done(key(61), key(70), key(61), after)).unwrap();
+    assert_eq!(w.accounts[i].root, key(70));
+    assert_eq!(w.accounts[i].root_ask, None);
+    assert!(!speaker_ok(&w, &s, &key(1), &key(60)));
+    assert!(speaker_ok(&w, &s, &key(1), &key(62)), "the vouched devices stay");
+    assert!(!speaker_ok(&w, &s, &key(1), &key(64)), "a way the old root alone added goes");
+    assert_eq!(apply(&mut w, &s, &done(key(61), key(70), key(61), after + 1)), Err(SignInRefused::NotSpeaker));
+}

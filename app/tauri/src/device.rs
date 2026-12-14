@@ -70,6 +70,8 @@ pub struct Device {
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
     pub(crate) replacing: Mutex<Option<Replacing>>,
+    // a new recovery key for a lost one, shown and not yet typed back
+    pub(crate) asking: Mutex<Option<(Keys, u64, Vec<u8>)>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
@@ -179,6 +181,7 @@ impl Device {
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
+            asking: Mutex::new(None),
             seen: Mutex::new(None),
             security,
             passkey,

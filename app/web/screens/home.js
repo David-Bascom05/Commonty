@@ -61,13 +61,20 @@ export const home = {
         ? `Your recovery key asked to remove ${asked.filter((r) => r.asker === "root").map((r) => r.name).join(", ")}. If this wasn't you, replace the recovery key in Settings.`
         : `Removal of ${asked.map((r) => r.name).join(", ")} asked. If this wasn't you, see Settings, Removals waiting.` })
       : null;
+    // a new recovery key another device asked for: on every device until it
+    // takes over or is called off
+    const ask = status.account?.rootAsk;
+    const asked = !warn && ask && !ask.byMe
+      ? el("div", { className: "home-check" }, el("c-notice", { tone: "warn", text: `“${ask.by}” asked for a new recovery key. If this wasn't you, call it off.` }),
+        el("c-button", { label: "Call off", variant: "secondary", size: "small", onclick: () => go("cancelAskRecovery") }))
+      : null;
     // the recovery key asked for now and then: still at hand?
-    const check = !warn && status.account?.recoveryCheckDue
+    const check = !warn && !asked && status.account?.recoveryCheckDue
       ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
         el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
       : null;
     return el("div", { className: "home-page" },
-      warn, check,
+      warn, asked, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

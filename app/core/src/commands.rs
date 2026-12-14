@@ -141,6 +141,19 @@ pub struct AccountView {
     /// time to check the recovery key is still at hand (RECOVERY_CHECK_DAYS
     /// since it was last typed or shown on this device), apart from `reminder`
     pub recovery_check_due: bool,
+    /// a device asked to replace the recovery key (a lost one): shown on
+    /// every device, called off from any
+    pub root_ask: Option<RootAskView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RootAskView {
+    /// the device that asked, by its name
+    pub by: String,
+    pub by_me: bool,
+    /// when it may take over, seconds since 1970
+    pub until: u64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -316,6 +329,14 @@ pub enum Manage {
     /// the recovery key typed to show it is still at hand (the periodic
     /// check): nothing changes but when it is next asked for
     CheckRecovery { key: Zeroizing<String> },
+    /// a lost recovery key: a new one made and shown (Step::recovery,
+    /// Step::check), nothing asked yet
+    AskRecovery { pin: Option<Zeroizing<String>> },
+    /// the new key's groups typed back: the ask goes to the users service,
+    /// and the key takes over after the wait unless called off
+    ConfirmAskRecovery { check: Zeroizing<String> },
+    /// a replacement asked by any device, called off from this one
+    CancelAskRecovery { pin: Option<Zeroizing<String>> },
     /// a replacement the boxes hold and the users service does not, with no
     /// saved step left to finish it: both keys typed again
     FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> },

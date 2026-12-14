@@ -90,6 +90,16 @@ pub struct Pending {
     pub disputed: bool,
 }
 
+// A replacement of the recovery key asked by a vouched device, for a lost
+// key (accounts.md, Losing things): after WAIT that device completes it,
+// unless any device or the recovery key called it off first
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootAsk {
+    pub new: Key,
+    pub by: Key,
+    pub since: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Way {
     pub key: Key,
@@ -131,6 +141,8 @@ pub struct Ways {
     // is never counted, so one way's asks never stop the recovery key or
     // another way
     pub asks: Vec<AskCount>,
+    // a replacement of the recovery key a device asked, waiting (one at a time)
+    pub root_ask: Option<RootAsk>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +166,12 @@ pub enum Change {
     // a vouched way (not the one that asked) disputes a vouched way's ask to
     // remove this way: the recovery key decides it
     Dispute(Key),
+    // a vouched device asks to replace a lost recovery key with this one,
+    // which co-signs; after WAIT the same device completes it with Root,
+    // signing as the root would and witnessing it itself
+    AskRoot(Key),
+    // any device of the account, or the recovery key, calls that ask off
+    CancelRoot,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -723,6 +741,8 @@ pub fn change_power(c: &Change) -> Power {
         Change::Contest => Power::Contest,
         Change::Cancel(_) => Power::Use,
         Change::Dispute(_) => Power::Dispute,
+        Change::AskRoot(_) => Power::Grant,
+        Change::CancelRoot => Power::Contest,
     }
 }
 
@@ -768,7 +788,7 @@ fn check_root(
     until: u64,
     legacy: bool,
 ) -> Result<(), SignInRefused> {
-    if !same_key(&s.accounts[a].root, by) {
+    if !same_key(&s.accounts[a].root, by) && !ask_matured(&s.accounts[a], k, witness, by, at) {
         return Err(SignInRefused::NotSpeaker);
     }
     if !proven {
@@ -800,6 +820,53 @@ fn check_root(
     // no cap on ways ever refuses a rotation; only the lifetime count does
     if s.accounts[a].rotations >= MAX_ROTATIONS {
         return Err(SignInRefused::TooManyRotations);
+    }
+    Ok(())
+}
+
+// a device's ask to replace the recovery key, completed by that device for
+// the key it named, witnessed by itself, once the wait is over
+fn ask_matured(w: &Ways, k: &Key, witness: &Key, by: &Key, at: u64) -> bool {
+    match w.root_ask {
+        Some(r) => {
+            same_key(&r.by, by) && same_key(&r.new, k) && same_key(witness, by) && at >= r.since.saturating_add(WAIT)
+        }
+        None => false,
+    }
+}
+
+// A vouched device asks to replace the recovery key: one ask at a time, the
+// new key co-signs and is one nobody uses or waits for, and the device may
+// grant (no removal of it asked or held)
+fn check_ask_root(s: &SignIn, names: &Names, a: usize, k: &Key, by: &Key, proven: bool) -> Result<(), SignInRefused> {
+    let w = &s.accounts[a];
+    if !device_way(&w.ways, by) || !contains_key(&w.vouched, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    may(w, &[], by, Power::Grant)?;
+    if !proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if w.root_ask.is_some() {
+        return Err(SignInRefused::Waiting);
+    }
+    if !free_way(s, names, k) {
+        return Err(SignInRefused::Taken);
+    }
+    if w.rotations >= MAX_ROTATIONS {
+        return Err(SignInRefused::TooManyRotations);
+    }
+    Ok(())
+}
+
+// any listed device, or the recovery key, calls off an ask waiting
+fn check_cancel_root(s: &SignIn, a: usize, by: &Key) -> Result<(), SignInRefused> {
+    let w = &s.accounts[a];
+    if !same_key(&w.root, by) && !device_way(&w.ways, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if w.root_ask.is_none() {
+        return Err(SignInRefused::NotListed);
     }
     Ok(())
 }
@@ -1018,6 +1085,24 @@ pub fn check_rules(s: &SignIn, names: &Names, st: &Step, legacy: bool) -> Result
             }
             None => Err(SignInRefused::NotRegistered),
         },
+        Change::AskRoot(k) => match find(s, &st.account) {
+            Some(a) => {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_ask_root(s, names, a, k, &st.by, st.proven)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
+        Change::CancelRoot => match find(s, &st.account) {
+            Some(a) => {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_cancel_root(s, a, &st.by)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
     }
 }
 
@@ -1058,6 +1143,7 @@ fn move_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, witness: &Key) {
         accounts[a].other_adds = 0;
         accounts[a].vouched_adds = 0;
         accounts[a].rotations = accounts[a].rotations.saturating_add(1);
+        accounts[a].root_ask = None;
         if accounts[a].vouched.is_empty() {
             // a hand-over with none vouched vouches for its witness alone
             let mut v = Vec::new();
@@ -1250,6 +1336,26 @@ fn unvouch(accounts: &mut Vec<Ways>, a: usize, k: &Key) {
         accounts[a].endorsed = e;
         let p = pending_free_of(&accounts[a].pending, k);
         accounts[a].pending = p;
+        // an ask of a way that is gone goes too: nobody completes it
+        if let Some(r) = accounts[a].root_ask {
+            if same_key(&r.by, k) {
+                accounts[a].root_ask = None;
+            }
+        }
+    }
+}
+
+fn ask_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, by: &Key, at: u64, seq: u64) {
+    if a < accounts.len() {
+        accounts[a].root_ask = Some(RootAsk { new: *k, by: *by, since: at });
+        accounts[a].last = seq;
+    }
+}
+
+fn cancel_root(accounts: &mut Vec<Ways>, a: usize, seq: u64) {
+    if a < accounts.len() {
+        accounts[a].root_ask = None;
+        accounts[a].last = seq;
     }
 }
 
@@ -1289,6 +1395,7 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
                 endorsed,
                 contested: Vec::new(),
                 asks: Vec::new(),
+                root_ask: None,
             });
         }
         Change::Add(w) => match find(s, &st.account) {
@@ -1325,6 +1432,14 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
         },
         Change::Dispute(k) => match find(s, &st.account) {
             Some(a) => dispute(&mut s.accounts, a, k, st.seq),
+            None => {}
+        },
+        Change::AskRoot(k) => match find(s, &st.account) {
+            Some(a) => ask_root(&mut s.accounts, a, k, &st.by, st.at, st.seq),
+            None => {}
+        },
+        Change::CancelRoot => match find(s, &st.account) {
+            Some(a) => cancel_root(&mut s.accounts, a, st.seq),
             None => {}
         },
     }

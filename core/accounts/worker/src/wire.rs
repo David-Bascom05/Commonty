@@ -50,6 +50,9 @@ pub enum Kind {
     Contest,
     CancelRemoval,
     DisputeRemoval,
+    // a lost recovery key's replacement asked by a device, and called off
+    AskRoot,
+    CancelRoot,
     // an organisation's name (docs/design/accounts.md, Organisations)
     Found,
     // a member's invite of a guest, and a guest closing its account (games.md, Guests)
@@ -77,6 +80,8 @@ pub const KINDS: &[Kind] = &[
     Kind::Contest,
     Kind::CancelRemoval,
     Kind::DisputeRemoval,
+    Kind::AskRoot,
+    Kind::CancelRoot,
     Kind::Found,
     Kind::InviteGuest,
     Kind::Close,
@@ -110,6 +115,8 @@ impl Kind {
             Kind::Contest => "contest",
             Kind::CancelRemoval => "cancel-removal",
             Kind::DisputeRemoval => "dispute-removal",
+            Kind::AskRoot => "ask-root",
+            Kind::CancelRoot => "cancel-root",
             Kind::Found => "found",
             Kind::InviteGuest => "invite-guest",
             Kind::Close => "close",
@@ -139,6 +146,8 @@ impl Kind {
             Kind::Contest => 16,
             Kind::CancelRemoval => 17,
             Kind::DisputeRemoval => 18,
+            Kind::AskRoot => 19,
+            Kind::CancelRoot => 20,
             // kept clear of the sign-in kinds that come after 14
             Kind::Found => 32,
             Kind::InviteGuest => 33,
@@ -177,6 +186,8 @@ impl Kind {
                 Change::Contest => Kind::Contest,
                 Change::Cancel(_) => Kind::CancelRemoval,
                 Change::Dispute(_) => Kind::DisputeRemoval,
+                Change::AskRoot(_) => Kind::AskRoot,
+                Change::CancelRoot => Kind::CancelRoot,
             },
         }
     }
@@ -470,6 +481,36 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 at,
             })
         }
+        Kind::AskRoot => {
+            none(&s.name)?;
+            none(&s.key)?;
+            // the new key signs ask_root_bytes: bound to this ask and its number
+            let root = key(&s.root)?;
+            match root_proof {
+                Some(p) => proofs.push((root, ask_root_bytes(owner, &signer, &by, &root, s.seq), p)),
+                None => proven = false,
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::AskRoot(root),
+                proven,
+                at,
+            })
+        }
+        Kind::CancelRoot => {
+            none(&s.name)?;
+            none(&s.key)?;
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::CancelRoot,
+                proven: true,
+                at,
+            })
+        }
         Kind::Contest => {
             none(&s.name)?;
             none(&s.key)?;
@@ -543,7 +584,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     if !matches!(kind, Kind::Register | Kind::AddWay) {
         none(&s.way)?;
     }
-    if !matches!(kind, Kind::Register | Kind::RotateRoot) {
+    if !matches!(kind, Kind::Register | Kind::RotateRoot | Kind::AskRoot) {
         none(&s.root)?;
         none(&s.root_proof)?;
     }
@@ -610,8 +651,8 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
                 b.extend_from_slice(k);
                 b.extend_from_slice(w);
             }
-            Change::Contest => {}
-            Change::Cancel(k) | Change::Dispute(k) => b.extend_from_slice(k),
+            Change::Contest | Change::CancelRoot => {}
+            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) => b.extend_from_slice(k),
         },
     }
     b
@@ -648,6 +689,20 @@ pub fn rotate_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, witness: &
     b.extend_from_slice(by);
     b.extend_from_slice(root);
     b.extend_from_slice(witness);
+    b.extend_from_slice(&seq.to_be_bytes());
+    b
+}
+
+pub const ASK_ROOT_DOMAIN: &[u8] = b"commonty-accounts-ask-root/v1\0";
+
+// what the new key signs when a device asks for it to replace a lost
+// recovery key: this account, the device that asks, the key and the step's number
+pub fn ask_root_bytes(owner: &Key, account: &Key, by: &Key, root: &Key, seq: u64) -> Vec<u8> {
+    let mut b = ASK_ROOT_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(account);
+    b.extend_from_slice(by);
+    b.extend_from_slice(root);
     b.extend_from_slice(&seq.to_be_bytes());
     b
 }
@@ -771,8 +826,9 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
                 s.root = Some(hex::encode(k));
                 s.key = Some(hex::encode(w));
             }
-            Change::Contest => {}
+            Change::Contest | Change::CancelRoot => {}
             Change::Cancel(k) | Change::Dispute(k) => s.key = Some(hex::encode(k)),
+            Change::AskRoot(k) => s.root = Some(hex::encode(k)),
         },
     }
     match sig {
@@ -861,8 +917,8 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Add(w) => vec![w.key],
             Change::Remove(k) => vec![*k],
             Change::Root(k, w) => vec![*k, *w],
-            Change::Contest => vec![],
-            Change::Cancel(k) | Change::Dispute(k) => vec![*k],
+            Change::Contest | Change::CancelRoot => vec![],
+            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) => vec![*k],
         },
     };
     if named

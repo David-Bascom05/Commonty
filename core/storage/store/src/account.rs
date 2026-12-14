@@ -438,7 +438,8 @@ impl Account {
         let mut run = 0;
         for (i, l) in self.links.iter().enumerate() {
             if i > 0 {
-                run = if l.signer == root { 0 } else { run + 1 };
+                // a hand-over starts the count again, a device's included
+                run = if l.signer == root || l.hand_over.is_some() { 0 } else { run + 1 };
             }
             if let Some(h) = &l.hand_over {
                 root = h.root;
@@ -462,7 +463,9 @@ impl Account {
         };
         for (i, l) in self.links.iter().enumerate() {
             if i > 0 {
-                if l.signer == root {
+                // the root's link, or a hand-over (a device's is taken only
+                // where the users log holds its new root, server.rs)
+                if l.signer == root || l.hand_over.is_some() {
                     run = 0;
                 } else {
                     let prev = &self.links[i - 1];
@@ -800,6 +803,33 @@ impl Account {
         keys: &GenKeys,
         prev: &GenKeys,
     ) -> Result<(), Error> {
+        self.hand_over_signed(Some(old), new, witness, new_recovery, keys, prev)
+    }
+
+    // The same with no old root: the witness, a vouched device, signs it
+    // (core::account::device_hands_over), for a lost recovery key replaced
+    // after the users log's wait
+    pub fn hand_over_by_device(
+        &mut self,
+        new: &dyn KeySigner,
+        me: &dyn KeySigner,
+        new_recovery: Key,
+        keys: &GenKeys,
+        prev: &GenKeys,
+    ) -> Result<(), Error> {
+        self.hand_over_signed(None, new, me, new_recovery, keys, prev)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hand_over_signed(
+        &mut self,
+        old: Option<&dyn KeySigner>,
+        new: &dyn KeySigner,
+        witness: &dyn KeySigner,
+        new_recovery: Key,
+        keys: &GenKeys,
+        prev: &GenKeys,
+    ) -> Result<(), Error> {
         // the new generation goes to the vouched devices only: a device the
         // root alone (an old key) listed gets nothing new. With none vouched
         // (every device lost, the recovery key alone) the witness alone stays.
@@ -837,7 +867,7 @@ impl Account {
             devices,
             seals,
             prev,
-            signer: old.public(),
+            signer: old.map_or(witness.public(), |o| o.public()),
             hand_over: Some(HandOver {
                 root: new.public(),
                 witness: witness.public(),
@@ -848,7 +878,10 @@ impl Account {
             signature: [0; 64],
         };
         let msg = self.signed(self.links.len(), &link);
-        link.signature = old.sign(&msg);
+        link.signature = match old {
+            Some(o) => o.sign(&msg),
+            None => witness.sign(&msg),
+        };
         if let Some(h) = link.hand_over.as_mut() {
             h.proof = new.sign(&msg);
             h.witnessed = witness.sign(&msg);

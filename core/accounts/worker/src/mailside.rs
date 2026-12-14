@@ -277,7 +277,7 @@ impl Service {
         }
         // a bounded batch each time: "Is this you?" first, the rest after
         let mut due: Vec<Event> = self.outbox.values().filter(|e| e.next_at <= now).cloned().collect();
-        due.sort_by_key(|e| (e.event != "removal-asked", e.n));
+        due.sort_by_key(|e| (e.event != "removal-asked" && e.event != "root-asked", e.n));
         due.truncate(MAIL_BATCH);
         for e in due {
             let msg = match (e.event.as_str(), e.step) {
@@ -319,6 +319,16 @@ impl Service {
                         "until": r.until,
                         "hold": token,
                         "contestable": r.contestable,
+                    })
+                }
+                ("root-asked", _) => {
+                    let Some(r) = &e.removal else { continue };
+                    json!({
+                        "op": "root-ask",
+                        "email": e.to,
+                        "username": e.username.clone().unwrap_or_default(),
+                        "when": e.at,
+                        "until": r.until,
                     })
                 }
                 ("address-changed", _) => json!({

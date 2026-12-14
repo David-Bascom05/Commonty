@@ -318,6 +318,11 @@ impl Device {
             old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
             recovery_check_due: self.recovery_check_due(now()),
+            root_ask: st.signin.accounts[i].root_ask.map(|r| commonty_app_core::commands::RootAskView {
+                by: names.iter().find(|(k, _)| *k == r.by).map(|(_, n)| n.clone()).unwrap_or_else(|| "a device".into()),
+                by_me: Some(r.by) == me,
+                until: r.since.saturating_add(rules::WAIT),
+            }),
         })
     }
 
@@ -1551,6 +1556,60 @@ impl Device {
                 let step = self.hand_over_both(&users, &account, &old, &new)?;
                 self.recovery_checked();
                 step
+            }
+            Manage::AskRecovery { pin } => {
+                self.ask_again(pin)?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if !st.signin.accounts[i].vouched.contains(&me.public()) {
+                    return Err("only a device another of your devices approved can ask for a new recovery key".into());
+                }
+                if st.signin.accounts[i].root_ask.is_some() {
+                    return Err("a new recovery key is already waiting".into());
+                }
+                let new = Keys::generate().map_err(|e| e.to_string())?;
+                let shown = Zeroizing::new(new.recovery_key());
+                let check = pick_groups(groups_of(&shown))?;
+                *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = Some((new, now(), check.clone()));
+                Step {
+                    recovery: Some(shown.to_string()),
+                    check: Some(check),
+                    ..Step::default()
+                }
+            }
+            Manage::ConfirmAskRecovery { check } => {
+                let mut slot = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+                let (new, at, groups) = slot.clone().ok_or("start again: no new recovery key is waiting")?;
+                if now().saturating_sub(at) > REPLACING_SECS {
+                    *slot = None;
+                    return Err("start again: the new recovery key waited too long".into());
+                }
+                if !typed_back(&new.recovery_key(), &groups, check) {
+                    return Err("those groups are not the new recovery key's: check the key you saved".into());
+                }
+                *slot = None;
+                drop(slot);
+                raced(|| users.ask_root(&account, &Speak(me.as_ref()), &Speak(new.signer())))?;
+                self.recovery_checked();
+                let until = self.fresh_state().ok().and_then(|st| {
+                    let i = rules::find(&st.signin, &account)?;
+                    st.signin.accounts[i].root_ask.map(|r| r.since.saturating_add(rules::WAIT))
+                });
+                Step {
+                    pending: Some(format!(
+                        "Your new recovery key takes over in {} days, unless one of your devices calls it off. Keep it: you type it once more then.",
+                        until.map_or(rules::WAIT, |u| u.saturating_sub(now())).div_ceil(86_400)
+                    )),
+                    ..Step::default()
+                }
+            }
+            Manage::CancelAskRecovery { pin } => {
+                self.ask_again(pin)?;
+                raced(|| users.cancel_root(&account, &Speak(me.as_ref())))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
             }
             Manage::CheckRecovery { key } => {
                 let typed = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;

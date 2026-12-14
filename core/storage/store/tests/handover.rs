@@ -772,3 +772,81 @@ fn every_device_lost_the_recovery_key_alone_recovers_everything() {
     let newer = Keys::generate().unwrap();
     c.hand_over(&new, &newer, false).unwrap();
 }
+
+// A lost recovery key replaced from a device (accounts.md, Losing things):
+// a vouched device hands over without the old key, the chain stays the
+// owner's, the new key opens every generation and the old one nothing new;
+// a device following the chain takes it only where its users log says so;
+// a device the recovery key alone added cannot
+#[test]
+fn a_vouched_device_hands_over_a_lost_recovery_key() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, old_text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    let old = Keys::from_recovery(&old_text).unwrap();
+    a.put("f", &data(150_000, 3)).unwrap();
+    a.sync().unwrap();
+    let pd = dir.path().join("phone");
+    let code = request_join(&pd, "phone", bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut phone, _) = finish_join(&pd, bs[0].clone()).unwrap();
+    attach(&mut phone, &bs);
+    phone.sync().unwrap();
+    // the phone asks its users log, which does not hold the new root yet
+    let holds = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h = holds.clone();
+    phone.root_check = Some(Arc::new(move |_| h.load(std::sync::atomic::Ordering::SeqCst)));
+
+    let new = Keys::generate().unwrap();
+    let before = a.account().gen();
+    let r = a.hand_over_by_device(&new, false).unwrap();
+    assert_eq!(r.gen, before + 1);
+    for b in &bs {
+        let acc = held(b.as_ref());
+        assert!(acc.valid());
+        assert_eq!(acc.root(), new.owner());
+        assert!(!acc.signers().accepts(&old.owner()));
+    }
+    let acc = a.account().clone();
+    let new_ring = acc.ring(&new.recovery_public(), &|b| new.unseal(b));
+    assert!((0..=r.gen).all(|g| new_ring.gens.contains_key(&g)), "{:?}", new_ring.gens.keys());
+    let old_ring = acc.ring(&old.recovery_public(), &|b| old.unseal(b));
+    assert!(old_ring.gens.keys().all(|g| *g < r.gen));
+    assert_eq!(a.get("f").unwrap(), data(150_000, 3));
+    // the phone keeps its chain until its users log holds the new root
+    phone.sync().unwrap();
+    assert_eq!(phone.account().root(), old.owner());
+    holds.store(true, std::sync::atomic::Ordering::SeqCst);
+    phone.sync().unwrap();
+    assert_eq!(phone.account().root(), new.owner());
+    assert_eq!(phone.get("f").unwrap(), data(150_000, 3));
+    // the new key signs from now on, the old one nothing
+    let again = Keys::generate().unwrap();
+    assert!(a.hand_over(&old, &again, false).is_err());
+    a.hand_over(&new, &again, false).unwrap();
+    assert_eq!(a.account().root(), again.owner());
+}
+
+#[test]
+fn a_device_the_recovery_key_alone_added_hands_nothing_over() {
+    let dir = TempDir::new().unwrap();
+    let bs = mem(3);
+    let (mut a, text) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    // a device set up from the recovery key alone is not vouched for
+    let keys = Keys::from_recovery(&text).unwrap();
+    let mut b = Client::create(&dir.path().join("found"), "found", keys).unwrap();
+    attach(&mut b, &bs);
+    b.sync().unwrap();
+    assert!(b.account().member(&b.device_key().public()).is_some());
+    let e = b.hand_over_by_device(&Keys::generate().unwrap(), false).unwrap_err();
+    assert!(e.to_string().contains("approved"), "{e}");
+    // nor does a chain a device signed that way check out
+    let mut forged = b.account().clone();
+    let secret = [7u8; 32];
+    let keys = GenKeys::from_secret([0; 32], &secret);
+    let _ = forged.hand_over_by_device(Keys::generate().unwrap().signer(), b.device_key().as_ref(), [9; 32], &keys, &keys);
+    assert!(!forged.valid() || forged.links.len() == b.account().links.len());
+}

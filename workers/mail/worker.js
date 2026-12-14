@@ -821,8 +821,26 @@ export async function sendNotice(env, msg) {
       [`Signing in with it ends at ${at(msg.until)} UTC. A device's access to files may already be cut off.`],
       link ? ["If it wasn't you, put it on hold. The removal then waits for your recovery key."] : [stop],
     ], '', link ? ["No, it wasn't me", link] : null);
+  } else if (msg.op === 'root-ask') {
+    // a device asked to replace the account's recovery key: it takes over
+    // at `until` unless a device or the recovery key calls it off
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.when) || !Number.isSafeInteger(msg.until)) {
+      return text(400, 'root-ask: username, when and until');
+    }
+    subject = 'Is this you?';
+    lines = [
+      `A device signed in to the account ${msg.username} asked to replace its recovery key, at ${at(msg.when)} UTC.`,
+      `The new key takes over at ${at(msg.until)} UTC.`,
+      '',
+      "If it wasn't you, open Commonty on any of your devices and call it off before then.",
+    ];
+    page = noticePage('Is this you?', [
+      ['A device signed in to ', { b: msg.username }, ` asked to replace its recovery key at ${at(msg.when)} UTC.`],
+      [`The new key takes over at ${at(msg.until)} UTC.`],
+      ["If this wasn't you, open Commonty on any of your devices and call it off before then."],
+    ]);
   } else {
-    return text(400, 'only invites, new devices, address changes and removals are sent');
+    return text(400, 'only invites, new devices, address changes, removals and recovery key replacements are sent');
   }
   if (!(await confirmed(env, to))) return text(409, 'that address is not confirmed yet');
   await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n`, html: page });
