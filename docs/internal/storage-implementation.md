@@ -189,6 +189,11 @@ Open:
   deletion is withdrawn, but the repeated placement costs a rewrite of
   three pieces per sync. Why the record keeps piece 1 on b1 beside piece
   2 is the next thing to find.
+- The app's macOS tests now build (the Linux-only flags are gated) and run:
+  six fail at f6b36a46 (e2e_mail, two e2e_recovery, three net tests), the
+  boxes answering "Invalid argument (os error 22)" or "away": the storage
+  engine's directory store has not been run on macOS before. Not required
+  checks.
 - The app's Windows tests fail ("Access is denied" in device.rs and net.rs
   tests), as they did before this round; they are not required checks.
 - VM tests are not a required check: the self-hosted KVM runner is not
