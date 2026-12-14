@@ -924,6 +924,19 @@ fn run_box_names(
             {
                 continue;
             }
+            // A copy rebuilt here goes only on a record whose device had seen
+            // that rebuild: one signed before it decided about another copy
+            // (the Worker excuses a dropped rebuild on no other record)
+            let lease = Lease { owner: owner.owner, bundle: st.bundle, k: st.k, m: st.m, piece: i as u64 };
+            let rebuilt_here = mine
+                .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
+                .ok()
+                .and_then(|b| Receipt::decode(&b).ok())
+                .filter(|r| r.lease == lease && r.place == my_place && arbiter.trusts(r))
+                .map_or(0, |r| r.gen);
+            if keep.as_ref().is_some_and(|kp| kp.seen.get(i as usize).copied().unwrap_or(0) < rebuilt_here) {
+                continue;
+            }
             if !st
                 .holders
                 .iter()
