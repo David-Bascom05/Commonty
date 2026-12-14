@@ -64,7 +64,7 @@ pub enum Pending {
         until: u64,
         // the recovery key shown, and the groups of it to type back: kept until
         // the account is made with it, so an error never loses it
-        root: Option<(Keys, Vec<u8>)>,
+        root: Option<Box<(Keys, Vec<u8>)>>,
     },
     Joining {
         name: String,
@@ -1071,9 +1071,9 @@ impl Device {
         if root.is_none() {
             let keys = Keys::generate().map_err(|e| e.to_string())?;
             let groups = groups_of(&keys.recovery_key());
-            *root = Some((keys, pick_groups(groups)?));
+            *root = Some(Box::new((keys, pick_groups(groups)?)));
         }
-        let (keys, check) = root.as_ref().expect("made above");
+        let (keys, check) = root.as_deref().expect("made above");
         Ok(Step {
             recovery: Some(Zeroizing::new(keys.recovery_key()).to_string()),
             check: Some(check.clone()),
@@ -1091,8 +1091,8 @@ impl Device {
                 secret,
                 name,
                 until,
-                root: Some((root, check)),
-            } if *until > now() => (secret.clone(), name.clone(), root.clone(), check.clone()),
+                root: Some(made),
+            } if *until > now() => (secret.clone(), name.clone(), made.0.clone(), made.1.clone()),
             Pending::Hold { root: None, .. } => return Err("show the recovery key first".into()),
             _ => return Err("pick a username first: the hold ran out or was never made".into()),
         };
@@ -1701,29 +1701,6 @@ impl Device {
     }
 }
 
-#[cfg(test)]
-mod recovery_check {
-    use super::*;
-
-    #[test]
-    fn two_whole_groups_are_asked_and_read_as_the_key_is() {
-        let keys = Keys::generate().unwrap();
-        let key = keys.recovery_key();
-        let groups = groups_of(&key);
-        assert_eq!(groups.len(), 11);
-        for _ in 0..50 {
-            let c = pick_groups(groups.clone()).unwrap();
-            assert_eq!(c.len(), 2);
-            assert!(c[0] < c[1] && c[1] <= 10, "{c:?}");
-        }
-        let typed = format!("{} {}", groups[2].to_lowercase(), groups[6]);
-        assert!(typed_back(&key, &[3, 7], &typed));
-        assert!(typed_back(&key, &[3, 7], &format!("{}-{}", groups[2], groups[6]).replace('0', "o")));
-        assert!(!typed_back(&key, &[3, 7], &format!("{} {}", groups[6], groups[2])));
-        assert!(!typed_back(&key, &[3, 7], &groups[2]));
-        assert!(!typed_back(&key, &[], ""));
-    }
-}
 
 #[cfg(all(test, unix))]
 impl Device {
@@ -1908,5 +1885,29 @@ fn raced(mut send: impl FnMut() -> Result<(), String>) -> Result<(), String> {
             Err(e) if e.contains("Replayed") && tries < 3 => tries += 1,
             r => return r,
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_check {
+    use super::*;
+
+    #[test]
+    fn two_whole_groups_are_asked_and_read_as_the_key_is() {
+        let keys = Keys::generate().unwrap();
+        let key = keys.recovery_key();
+        let groups = groups_of(&key);
+        assert_eq!(groups.len(), 11);
+        for _ in 0..50 {
+            let c = pick_groups(groups.clone()).unwrap();
+            assert_eq!(c.len(), 2);
+            assert!(c[0] < c[1] && c[1] <= 10, "{c:?}");
+        }
+        let typed = format!("{} {}", groups[2].to_lowercase(), groups[6]);
+        assert!(typed_back(&key, &[3, 7], &typed));
+        assert!(typed_back(&key, &[3, 7], &format!("{}-{}", groups[2], groups[6]).replace('0', "o")));
+        assert!(!typed_back(&key, &[3, 7], &format!("{} {}", groups[6], groups[2])));
+        assert!(!typed_back(&key, &[3, 7], &groups[2]));
+        assert!(!typed_back(&key, &[], ""));
     }
 }

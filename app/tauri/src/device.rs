@@ -53,6 +53,10 @@ pub(crate) struct Inner {
     lent: bool,
 }
 
+/// a recovery key being replaced: the current one, the new one, when it was
+/// shown, and the groups of it to type back
+pub(crate) type Replacing = (Keys, Keys, u64, Vec<u8>);
+
 pub struct Device {
     pub(crate) dir: PathBuf,
     pub(crate) store: Box<dyn KeyStore>,
@@ -65,7 +69,7 @@ pub struct Device {
     // memory only, between showing the new key and the person saying it is saved
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
-    pub(crate) replacing: Mutex<Option<(Keys, Keys, u64, Vec<u8>)>>,
+    pub(crate) replacing: Mutex<Option<Replacing>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
