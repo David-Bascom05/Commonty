@@ -1166,11 +1166,7 @@ impl Client {
                 let seal = self.device.seal_public();
                 self.account
                     .append(root.signer(), g, recovery, devices, &keys, None, &[seal])?;
-                // the recovery key typed: a checkpoint, the chain kept from it
-                // (when every box takes one)
-                if self.boxes_take_checkpoints() && self.account.checkpoint(root.signer(), &ring).is_ok() {
-                    self.account = self.account.compacted();
-                }
+
             }
             self.root = None;
         }

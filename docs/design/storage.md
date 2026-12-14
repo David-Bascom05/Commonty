@@ -226,9 +226,9 @@ nothing it can sign and nothing new it can open.
   a chain with none keeps the CTYACCT1 layout); the links before it are no
   longer read. The bounds below count from the checkpoint, so an account
   never reaches them: there is no lifetime cap.
-  - When: every time the recovery key is typed (recovery, taking the account
-    back, Settings' "type it once", which the app asks for once the chain is
-    past half the bounds). A hand-over from a device after the wait (gap 1 of
+  - When: taking the account back, and Settings' "type it once", which the
+    app asks for once the chain is past half the bounds (and only once every
+    box says it takes checkpoints). A hand-over from a device after the wait (gap 1 of
     the accounts review) will count as one.
   - Old data stays readable: from the checkpoint each device and the recovery
     key open its generation, and the archive opens every older one
