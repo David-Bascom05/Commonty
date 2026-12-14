@@ -710,6 +710,10 @@ impl Client {
                 let copy=homes.iter().find(|p|p.home!=home).ok_or(Error::NoRoom{pieces:k+m})?;
                 next_holders.push(Holder{piece,place:copy.id,gen:0});
             }
+            // never a copy the owner's keep record lets go: its box drops it
+            // again, and the next commit writes it back (storage-expiry)
+            let keep=self.last_keep(st).0;
+            respect_let_go(&mut next_holders,keep.as_ref(),&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
             if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
@@ -1369,6 +1373,56 @@ impl Client {
 }
 
 #[cfg(test)]
+/// A placement the device writes never puts a piece where the owner's keep
+/// record lets that piece go (kept at a higher place, whose copy is whole):
+/// that copy goes to the kept place instead, or, when the placement already
+/// has the piece there, it is left out.
+pub(crate) fn respect_let_go(holders:&mut Vec<Holder>,keep:Option<&crate::stripe::Keep>,whole:&dyn Fn(u64,u64)->bool) {
+    let Some(kp)=keep else {return};
+    let mut out:Vec<Holder>=Vec::with_capacity(holders.len());
+    for h in holders.iter() {
+        let place=match commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place) {
+            Some(y) if whole(h.piece,y)=>y,
+            _=>h.place,
+        };
+        if !out.iter().any(|o|o.piece==h.piece&&o.place==place) {out.push(Holder{place,..*h});}
+    }
+    *holders=out;
+}
+
+#[cfg(test)]
+mod let_go_tests {
+    use super::*;
+    fn keep(kept:&[(u64,u64)])->crate::stripe::Keep {
+        crate::stripe::Keep{bundle:[0;32],k:2,m:1,rev:1,seen:vec![0;3],kept:kept.iter().map(|&(piece,place)|Holder{piece,place,gen:0}).collect(),signer:[0;32],signature:[0;64]}
+    }
+    fn h(piece:u64,place:u64)->Holder {Holder{piece,place,gen:0}}
+    #[test]
+    fn a_placement_never_writes_where_the_keep_record_lets_the_piece_go() {
+        // piece 0 kept at 9 (higher), whole: a placement at 5 goes to 9
+        let kp=keep(&[(0,9),(1,7),(2,8)]);
+        let mut hs=vec![h(0,5),h(1,7),h(2,8)];
+        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        assert_eq!(hs,vec![h(0,9),h(1,7),h(2,8)]);
+        // the placement already has piece 0 at 9 too: the copy at 5 is left out
+        let mut hs=vec![h(0,5),h(0,9),h(1,7),h(2,8)];
+        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        assert_eq!(hs,vec![h(0,9),h(1,7),h(2,8)]);
+        // the kept copy is not whole: the record lets nothing go there, the placement stands
+        let mut hs=vec![h(0,5),h(1,7),h(2,8)];
+        respect_let_go(&mut hs,Some(&kp),&|piece,place|!(piece==0&&place==9));
+        assert_eq!(hs,vec![h(0,5),h(1,7),h(2,8)]);
+        // a place above the kept one, or kept itself, is not let go
+        let mut hs=vec![h(0,12),h(1,7),h(2,8)];
+        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        assert_eq!(hs,vec![h(0,12),h(1,7),h(2,8)]);
+        // no record: nothing changes
+        let mut hs=vec![h(0,5)];
+        respect_let_go(&mut hs,None,&|_,_|true);
+        assert_eq!(hs,vec![h(0,5)]);
+    }
+}
+
 mod resource_tests {
     use super::*;
     use crate::boxes::MemStore;
