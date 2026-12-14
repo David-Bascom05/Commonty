@@ -180,7 +180,9 @@ fn a_hand_over_needs_the_root_in_force_a_new_generation_and_a_fresh_key() {
     let mut other = hand(1, 1, &[1, 2], 50, 201);
     other.witness = k(2);
     assert!(!ok(vec![link(0, 0, &[1, 2]), other]));
-    assert!(!ok(vec![link(0, 0, &[1]), link(0, 0, &[1, 3]), hand(3, 1, &[1, 3], 50, 201)]));
+    let mut unvouched = hand(3, 1, &[1, 3], 50, 201);
+    unvouched.witness = k(3);
+    assert!(!ok(vec![link(0, 0, &[1]), link(0, 0, &[1, 3]), unvouched]));
     // the generation must move, and the one before be sealed under it
     assert!(!ok(vec![link(0, 0, &[1]), hand(0, 0, &[1], 50, 201)]));
     let mut unsealed = hand(0, 1, &[1], 50, 201);
