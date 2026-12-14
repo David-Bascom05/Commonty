@@ -162,7 +162,14 @@ State at the head of storage-retention (2f10e769 or later):
   -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p
   commonty-app --all-targets -- -D warnings`, run inside `nix develop
   .#commonty-app`); `storage-config`; the `storage-retention` ZFS VM (laptop).
-- Still to run at the head, after retention-d merges:
+- retention-d merged at de6dcb88: pin ledger and custodian commitments
+  format 2 (paged, migrated at start), a usage index without inotify (writers
+  call `note_change`; new store writers outside the helpers must too), the
+  accounting SQLite under `COMMONTY_USAGE_CACHE` with new `CacheDirectory`
+  settings in the NixOS units (this changes the storage VMs), and a release
+  step in storage.yml for the scale tests. File ownership is back with
+  whoever does the final runs.
+- Still to run at the head (de6dcb88 or later):
   1. `ghbuild <worktree> storage` (Nix `storage` check). Last pass: ff1c0fff.
      The run launched at ffbbac29 fails on a stale RPC test that c8fbfda7
      fixed; ignore it.
@@ -187,11 +194,6 @@ State at the head of storage-retention (2f10e769 or later):
 - The 2 GiB floor is tight in practice: a 2048 MiB VM reports MemTotal of
   about 1,927 MiB, which gives exactly one network frame and one authority
   worker.
-- File ownership: retention-d (ret-d) owns `usage_index.rs`, the pin ledger
-  (`retention.rs` ledger load/save, `reference_index.rs`, ledger parts of
-  `retention_lifecycle.rs`), `custodian.rs` Commitment storage,
-  `retention_rpc.rs` owner lookup, `recovery_certificate.rs`, `outbox.rs`
-  and `nofollow.rs`. Coordinate before touching them.
 - Pending David: dependencies (`rusqlite` bundled, `socket2`, `proc-macro2`
   and `toml` in the proof source guard, vendored iroh), and the AMD VM
   "inconclusive" CI change. PR #253 (main clippy fix) is open.
