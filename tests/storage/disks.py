@@ -97,7 +97,10 @@ with subtest("each box takes a piece before either takes a second, never two on 
     # every box answers and is where the Worker signed it is (one home),
     # before anything is placed: a box just started can take a few seconds
     laptop.wait_until_succeeds(
-        "commonty-storage status 2>&1 | tee /dev/stderr | grep -c 'box a[12] (NA-US-northeast / .*): up' | grep -qx 2",
+        # synced again with every box answering, so the device's account is
+        # confirmed and a box's later absence cannot leave it unknown
+        "commonty-storage sync >/dev/null 2>&1; commonty-storage status 2>&1 | tee /dev/stderr"
+        " | grep -c 'box a[12] (NA-US-northeast / .*): up' | grep -qx 2",
         timeout=120,
     )
     laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")

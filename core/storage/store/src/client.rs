@@ -253,6 +253,9 @@ pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Optio
 /// Places as an admission saw them: id, home, region, up, authority, latched.
 type Topology = Vec<(u64, u64, u64, bool, [u8; 32], bool)>;
 
+// the device made its account or read it with every box answering
+const CONFIRMED: &str = "account-confirmed";
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -555,6 +558,7 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save_keys()?;
         c.save()?;
+        c.confirm_account()?;
         Ok((c, recovery))
     }
 
@@ -612,10 +616,9 @@ impl Client {
     ) -> Result<(Client, String), Error> {
         let keys = Keys::generate()?;
         let recovery = keys.recovery_key();
-        Ok((
-            Client::init_generated_with(dir, device_name, &keys, device)?,
-            recovery,
-        ))
+        let c = Client::init_generated_with(dir, device_name, &keys, device)?;
+        c.confirm_account()?;
+        Ok((c, recovery))
     }
 
     /// Register an internally generated new owner before creating bootstrap
@@ -626,6 +629,7 @@ impl Client {
         register(&keys)?;
         let recovery=keys.recovery_key();
         let client=Self::init_generated_with(dir,device_name,&keys,device)?;
+        client.confirm_account()?;
         Ok((client,recovery))
     }
 
@@ -1163,6 +1167,7 @@ impl Client {
     pub fn refresh_account(&mut self) -> Result<(), Error> {
         let before = self.account.clone();
         let mut reached = false;
+        let mut all_answered = true;
         for s in self.stores.values() {
             match s.get(ACCOUNT) {
                 Ok(b) => {
@@ -1178,7 +1183,11 @@ impl Client {
                         }
                     }
                 }
-                Err(_) => reached |= s.free().is_ok(),
+                Err(_) => {
+                    let up = s.free().is_ok();
+                    reached |= up;
+                    all_answered &= up;
+                }
             }
         }
         // The Worker's copy counts like a box's: a device reaching only boxes
@@ -1283,6 +1292,10 @@ impl Client {
                 fs::remove_file(self.dir.join("recovery-pending"))?;
             }
         }
+        // every box answered: no latch or newer chain was out of reach
+        if all_answered && !self.account.links.is_empty() && !self.stores.is_empty() {
+            self.confirm_account()?;
+        }
         // a box's latch this device saw goes into the account, for devices
         // that reach no latched box
         if !self.account.protected() && self.protection_state()? == Protection::Established {
@@ -1297,6 +1310,20 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    // This device made the account, or once read it with every box
+    // answering: a box away later cannot be hiding a latch it never saw
+    // (protection_state)
+    pub(crate) fn confirm_account(&self) -> Result<(), Error> {
+        if !self.dir.join(CONFIRMED).exists() {
+            atomic_write(&self.dir, CONFIRMED, b"1", self.faults.as_deref())?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn account_confirmed(&self) -> bool {
+        self.dir.join(CONFIRMED).exists()
     }
 
     // The account says from now on that it reached home-loss protection

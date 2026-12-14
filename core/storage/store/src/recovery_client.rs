@@ -398,9 +398,9 @@ impl Client {
 
     // a recovered or joined device: best effort until its signed account says
     // protected, or a box holds the latch (or a record a witness,
-    // bootstrap_policy); the first seen is kept. Before it holds any signed
-    // chain, a box that cannot be asked leaves it unknown, and unknown writes
-    // wait as protected ones do. The chain kept only ever moves forward
+    // bootstrap_policy); the first seen is kept. Until its chain is confirmed
+    // (Client::confirm_account), a box that cannot be asked leaves it unknown,
+    // and unknown writes wait as protected ones do. The chain kept only ever moves forward
     // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
@@ -419,9 +419,9 @@ impl Client {
                 Err(_) => unknown = true,
             }
         }
-        // with a signed chain the mark decides; only a device that has none
-        // yet cannot tell an unreachable latch from none
-        Ok(if unknown && self.account.links.is_empty() { Protection::Unknown } else { Protection::BestEffort })
+        // the mark decides only on a chain this device made or once read with
+        // every box answering; otherwise a box away may hold a latch
+        Ok(if unknown && !(self.account_confirmed() && !self.account.links.is_empty()) { Protection::Unknown } else { Protection::BestEffort })
     }
 
     // protected, or not known not to be: never best effort by mistake
