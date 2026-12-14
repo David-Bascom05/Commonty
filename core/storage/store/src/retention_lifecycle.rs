@@ -267,11 +267,26 @@ fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])-
 }
 pub fn poll(store:&DirStore)->io::Result<Status> {poll_internal(store,time::collect,true)}
 
+// Whether a pending commit retirement names `name` as its successor
+fn successor_pending(root:&Path,name:&str)->io::Result<bool> {
+    let entries=match crate::nofollow::read_dir(retention::checked(root,TASKS)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(false),Err(e)=>return Err(e)};
+    for entry in entries {
+        let entry=entry?;
+        if !entry.file_type()?.is_file(){continue;}
+        let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
+        if matches!(&task.record,Record::Commit{successor,..} if successor==name){return Ok(true);}
+    }
+    Ok(false)
+}
+
 /// Called only after signed time authorization, under the authority lock.
 fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,current_lower:u64,pins:&retention::PinEvidence)->io::Result<bool> {
     match record {
         Record::Version{name,digest}=>{
             let bytes=validate_digest(digest)?;
+            // A commit still named as the successor of a pending retirement
+            // stays: that retirement verifies its certificate against it
+            if retention::commit_namespace(name).is_some() && successor_pending(root,name)? {return Ok(false);}
             let pinned=pins.pinned(root,name,&bytes)?;
             let live=read_optional(root,name)?.is_some_and(|v|key_bytes(&v)==*digest);
             let deleted=read_optional(root,&intent(name,digest))?.is_some_and(|v|v==name.as_bytes());
