@@ -525,13 +525,16 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap().with_retention_policy(policy()).unwrap();
         let bytes=vec![5;256*1024];store.put("o/a/one",&bytes).unwrap();
-        let m=fs::metadata(dir.path().join("o/a/one")).unwrap();let inode=(m.dev(),m.ino());
+        // held open: its link count is exact, and its inode number cannot be
+        // given to a file written after the reclaim (lifecycle-status was)
+        let payload=fs::File::open(dir.path().join("o/a/one")).unwrap();
+        let m=payload.metadata().unwrap();let inode=(m.dev(),m.ino());
         let charged=|store:&DirStore|store.retained_usage().unwrap().get("o/a").map_or(0,|u|u.payload_bytes);
         assert!(charged(&store)>=bytes.len() as u64);
         store.delete("o/a/one").unwrap();cycle(&store,1000);
         assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);
         let mut found=Vec::new();links_to(dir.path(),inode,&mut found);
-        assert!(found.is_empty(),"expired payload still linked at {found:?}");
+        assert!(found.is_empty()&&payload.metadata().unwrap().nlink()==0,"expired payload still linked at {found:?}");
         assert_eq!(charged(&store),0);
         let system=store.retained_usage().unwrap().get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
         assert!(system<bytes.len() as u64,"expired payload moved into system accounting ({system} bytes)");
