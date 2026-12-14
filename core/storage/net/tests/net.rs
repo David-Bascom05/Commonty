@@ -545,6 +545,60 @@ fn requests_must_be_signed_fresh_once_and_for_this_box() {
     assert!(!w.boxes[0].store.exists("index/5").unwrap());
 }
 
+// A copy damaged on the disk itself, whose retained archive is the same
+// damaged file, is kept by the store as evidence while a commitment pins it.
+// It must not stay a holder: the box takes itself out of the record, and the
+// piece is rebuilt on another box (storage-boxes, the liar turned honest).
+#[test]
+fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
+    let _scenario = scenario_resources();
+    let w = World::new(4);
+    let mut c = w.device("laptop");
+    let movie = data(3_000_000, 7);
+    c.put("movie.mkv", &movie).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let bad = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let names = w.boxes[bad].store.list("pieces/").unwrap();
+    let space = format!("o/{}", commonty_storage_net::wire::hex(&w.keys.owner()));
+    for n in &names {
+        // in place, as a failing disk would: every alias of the inode changes
+        let path = w.boxes[bad].disk.root().join(&space).join(n);
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        f.seek(SeekFrom::Start(200_000)).unwrap();
+        f.write_all(&[0xA5; 64]).unwrap();
+    }
+    let report = w.repair_report(&(0..4).collect::<Vec<_>>(), false);
+    assert!(report.bad_pieces >= names.len(), "{report:?}");
+    // the store kept the damaged bytes: a commitment pins them
+    assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
+    // the newest record of each stripe (an old one may stay pinned beside the damaged copy)
+    let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
+    for b in &w.boxes {
+        for name in b.store.list("stripes/").unwrap_or_default() {
+            let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) else { continue };
+            if newest.get(&name).is_none_or(|o| o.rev < st.rev) {
+                newest.insert(name, st);
+            }
+        }
+    }
+    // a copy the record lists there is a whole one (rebuilt over the damaged)
+    for (name, st) in &newest {
+        for h in st.holders.iter().filter(|h| h.place == place) {
+            let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+            let whole = w.boxes[bad].store.get(&pname).ok()
+                .is_some_and(|f| commonty_storage::piece::verify(&f, &st.fingerprints[h.piece as usize]).is_ok());
+            assert!(whole, "{name} still lists the damaged copy of piece {}", h.piece);
+        }
+    }
+    all_pieces_somewhere(&w);
+    let mut reader = w.device("reader");
+    reader.sync().unwrap();
+    assert_eq!(reader.get("movie.mkv").unwrap(), movie);
+}
+
 #[test]
 fn files_survive_a_box_going_away_and_coming_back() {
     let _scenario = scenario_resources();

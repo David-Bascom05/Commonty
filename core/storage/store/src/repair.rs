@@ -762,8 +762,15 @@ fn run_box_names(
                 report.bad_pieces += 1;
                 let _ = mine.delete(&pname);
                 // Retention may atomically restore a pinned alias from its
-                // verified archive instead of removing it.
-                if good_piece(mine.as_ref(), &st, i).is_none() { continue; }
+                // verified archive instead of removing it. A bad copy it keeps
+                // (its archive damaged too) is evidence, not a holder: it
+                // leaves the record, so another box rebuilds the piece
+                if good_piece(mine.as_ref(), &st, i).is_none() {
+                    let before = st.holders.len();
+                    st.holders.retain(|h| !(h.piece == i as u64 && h.place == my_place));
+                    changed |= st.holders.len() != before;
+                    continue;
+                }
             }
             own_good.insert(i);
             if !st
