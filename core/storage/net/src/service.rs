@@ -771,8 +771,8 @@ pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
 
 pub fn describe(r: &Report) -> String {
     format!(
-        "{} stripe(s): rebuilt {}, removed {}, bad {}, waiting {}, stuck {}, no room {}, lease refused {}",
-        r.stripes, r.rebuilt, r.removed, r.bad_pieces, r.waiting, r.stuck, r.no_room, r.lease_refused
+        "{} stripe(s): rebuilt {}, removed {}, retained {}, bad {}, waiting {}, stuck {}, no room {}, lease refused {}",
+        r.stripes, r.rebuilt, r.removed, r.retained, r.bad_pieces, r.waiting, r.stuck, r.no_room, r.lease_refused
     )
 }
 

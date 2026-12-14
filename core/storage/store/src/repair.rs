@@ -271,11 +271,14 @@ pub struct Report {
     // stripes missing any (status --json on a box)
     pub missing_pieces: usize,
     pub short_stripes: usize,
+    // redundant copies left out of the stripe record whose bytes a recovery
+    // commitment still pins: retained until the pin expires, then reclaimed
+    pub retained: usize,
 }
 
 impl Report {
     pub fn changed(&self) -> bool {
-        self.rebuilt + self.removed + self.bad_pieces + self.records_sent > 0
+        self.rebuilt + self.removed + self.retained + self.bad_pieces + self.records_sent > 0
     }
 
     pub fn add(&mut self, o: &Report) {
@@ -292,6 +295,7 @@ impl Report {
         self.throttled += o.throttled;
         self.missing_pieces += o.missing_pieces;
         self.short_stripes += o.short_stripes;
+        self.retained += o.retained;
     }
 }
 
@@ -901,7 +905,13 @@ fn run_box_names(
                 changed = true;
             }
             if safe_to_drop(fleet, &st, my_place, i as u64) {
-                if mine.delete(&pname).is_err() || mine.exists(&pname).unwrap_or(true) { continue; }
+                let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
+                if mine.delete(&pname).is_err() { continue; }
+                // A recovery commitment still pins the copy: the store keeps its
+                // bytes (retention), but the record leaves it out, so the next
+                // commit no longer pins it and expiry reclaims it
+                let kept = mine.exists(&pname).unwrap_or(true);
+                if kept && !listed { continue; }
                 // the newest generation known stays in the list: claims name it
                 let lease = Lease {
                     owner: owner.owner,
@@ -918,7 +928,7 @@ fn run_box_names(
                         h.gen = h.gen.max(gen);
                     }
                 }
-                report.removed += 1;
+                if kept { report.retained += 1; } else { report.removed += 1; }
                 changed = true;
             }
         }
