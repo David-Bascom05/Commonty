@@ -97,6 +97,8 @@ fn validate_digest(digest:&str)->io::Result<[u8;32]> {
 /// get a new post-commit time challenge, even if identical bytes existed before.
 pub fn observe_publish(root:&Path,name:&str,digest:&str)->io::Result<()> {
     validate_digest(digest)?;
+    // said, as it restarts a retention interval
+    if read_optional(root,&intent(name,digest))?.is_some() {eprintln!("retention: {name} written again: its deletion is withdrawn");}
     remove(root,&intent(name,digest))?;
     remove(root,&version_retired_path(name,digest))?;
     remove(root,&slot(&Record::Version{name:name.into(),digest:digest.into()}))
