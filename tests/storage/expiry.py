@@ -97,13 +97,24 @@ with subtest("92 days of signed time on: the commit's pin expires, and the retai
     # a newer commit supersedes the one that pinned them
     laptop.succeed("commonty-storage sync")
 
+    # the retirements the authority's cleanup still has to finish, and how
+    # many of them have no signed start yet
     def unanchored():
         return a2.succeed(
-            "grep -L '\"start\":{' /data/storage/.retained-v1/retirements/*/state 2>/dev/null | wc -l"
-        ).strip()
+            "python3 - <<'EOF'\n"
+            "import glob, json\n"
+            "r = '/data/storage/.retained-v1'\n"
+            "tasks = [json.load(open(t)) for t in glob.glob(r + '/lifecycle/*')]\n"
+            "print(sum(json.load(open(f\"{r}/retirements/{t['retirement']}/state\"))['start'] is None for t in tasks), len(tasks))\n"
+            "EOF"
+        ).split()
 
     # every retirement has its signed start before time moves
-    until("every retirement on a2 anchored", lambda: unanchored() == "0", timeout=180)
+    try:
+        until("every retirement on a2 anchored", lambda: unanchored()[0] == "0", timeout=180)
+    except Exception:
+        print(unanchored(), a2.execute("journalctl -u commonty-retention --no-pager | tail -30")[1])
+        raise
     a2.succeed("echo $((92 * 86400)) > /run/roughtime-offset")
 
     def gone():
