@@ -15,12 +15,17 @@ untested builds from being released.
   the `app`, `os`, `proofs` and `storage` workflows. Passing them publishes
   nothing.
 - Before signing, the release tools (`commonty release`, `commonty approve`,
-  `app/sign-update.sh`, `app/android/sign-release.sh`) ask GitHub's workflow
-  runs API about the exact commit being released. The newest run of each
-  required workflow on that commit must have finished with success. Pending,
-  failed, cancelled, skipped or missing refuse, and nothing is signed. A pull
-  request's run checked a merge with main, not that commit, so it does not
-  count. `commonty checks <commit>` asks the same question alone.
+  `app/sign-update.sh`, `app/android/sign-release.sh`) ask GitHub about the
+  exact commit being released. It must be on main, and the newest run of each
+  required workflow for the push of that commit to main must have finished
+  with success. Pending, failed, cancelled, skipped or missing refuse, and
+  nothing is signed. Runs on other branches, pull requests and manual
+  dispatches do not count. `commonty checks <commit>` asks the same question
+  alone.
+- The required list is fixed in the signing tool, not read from the commit.
+  main has no branch protection or rulesets today, so a commit merged to main
+  can still change what its own workflows check; protecting main is an open
+  decision.
 - The release stays bound to the commit and its artifacts: `release.json`
   carries the commit and each box's exact closure; an app package's signature
   names its version and commit. Rebuilding or changing an artifact after the
