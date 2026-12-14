@@ -2357,3 +2357,29 @@ test('a feed socket needs a fresh challenge signed for this origin', async () =>
   const url = new URL(`wss://storage.example/feed/socket?device=${owner.pub}&challenge=${challenge}&sig=${hex(sig)}`);
   assert.equal(await feedConnecting(url, env), null, 'a minute old');
 });
+
+// Checkpoints (storage.md, Checkpoints): a chain from the root's checkpoint
+// is taken over the chain before it; another root's checkpoint for this
+// owner, however far on, never is, held chain or users log root alike
+test('a chain from a checkpoint stands only on a root already trusted', async () => {
+  const owner = hex(decodeAccount(unhex(fixture.account.handed)).owner);
+  const handed = decodeAccount(unhex(fixture.account.handed));
+  const cp = decodeAccount(unhex(fixture.account.checkpointed));
+  const foreign = decodeAccount(unhex(fixture.account.foreign));
+  assert.equal(cp.start, handed.links.length);
+  const checked = await accountCheck(cp, owner);
+  assert.equal(checked.root, (await accountCheck(handed, owner)).root);
+  assert.equal(replacesAccount(cp, handed), true);
+  assert.equal(replacesAccount(handed, cp), false, 'never back');
+  // it checks by itself: what it is anchored to decides
+  assert.notEqual(await accountCheck(foreign, owner), null);
+  assert.equal(replacesAccount(foreign, handed), false);
+  assert.equal(replacesAccount(foreign, cp), false);
+  assert.equal(replacesAccount(foreign, handed, checked.root), false);
+  // a checkpoint whose state was changed after signing is refused
+  const bytes = unhex(fixture.account.checkpointed);
+  bytes[bytes.length - 70] ^= 1;
+  let changed = null;
+  try { changed = decodeAccount(bytes); } catch { changed = null; }
+  assert.equal(changed === null || (await accountCheck(changed, owner)) === null, true);
+});

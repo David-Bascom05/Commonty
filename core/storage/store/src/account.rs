@@ -648,6 +648,12 @@ impl Account {
         }
     }
 
+    // what link `i` here signs (for tests and fixtures that make links by hand)
+    #[doc(hidden)]
+    pub fn link_message(&self, i: usize, l: &Link) -> Vec<u8> {
+        self.signed(i, l)
+    }
+
     // whether two chains line up from one start (the checkpoint the later starts from)
     pub fn aligns_with(&self, other: &Account) -> bool {
         aligned(self, other).is_some()
