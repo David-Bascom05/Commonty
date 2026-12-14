@@ -155,29 +155,48 @@ Remaining gaps, stated rather than closed:
 
 ## Handoff (retention-a, 2026-12-14)
 
-Final reconciliation state at the head of storage-retention:
+State at the head of storage-retention (2f10e769 or later):
 
-- Passing: full `core/storage` cargo suite, clippy -D warnings on the
-  storage crates, the CI app clippy (run in `nix develop .#commonty-app`),
-  `storage-config`, and the `storage-retention` ZFS VM (laptop). The Nix
-  `storage` check passed on GitHub at ff1c0fff; it needs a run at the head.
-- Failing, not yet root-caused: `storage-disks` (laptop) fails at
-  "each box takes a piece before either takes a second" with `no room on the
-  boxes for 3 pieces`. `commonty-storage status` (printed by the test) shows
-  a1 up and a2 UNREACHABLE within 0.4 s, so it is not a busy wait. The same
-  test passes on main (18b280a3). Its first subtest was failing before
-  because the authority started before the test's pools; that is fixed.
-  Lead: `Client::status` marks a box down when the Worker has not located
-  it, and the test's storage Worker answers `/storage/where` with 403 "not a
-  key this service knows" for a2 at every `boxes add` (main shows the same
-  403, but main's placement does not require a located box). Check whether
-  the Worker learns a2's key (BOXES env, relay connect order), and whether
-  placement should treat an unlocated box as down.
-- Not yet run at the head: `storage-boxes` (six VMs; use ghbuild, the
-  laptop cannot hold them at 2 GiB each).
-- Memory floor in practice: a 2048 MiB VM reports MemTotal of about
-  1,927 MiB, which gives exactly one network frame and one authority worker.
-  The floor holds but leaves no concurrency; real boxes have 8 GB or more.
+- Passing at the head: full `core/storage` cargo suite; clippy -D warnings on
+  the storage crates; the CI app clippy (`cargo clippy -p commonty-app-core
+  -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p
+  commonty-app --all-targets -- -D warnings`, run inside `nix develop
+  .#commonty-app`); `storage-config`; the `storage-retention` ZFS VM (laptop).
+- Still to run at the head, after retention-d merges:
+  1. `ghbuild <worktree> storage` (Nix `storage` check). Last pass: ff1c0fff.
+     The run launched at ffbbac29 fails on a stale RPC test that c8fbfda7
+     fixed; ignore it.
+  2. `ghbuild <worktree> storage-boxes` (six VMs at 2 GiB; too big for the
+     laptop lane). Never run green on this branch yet: before the memory
+     floor work its boxes had 768 MiB and the authority refused to start.
+  3. `lapbuild <worktree> storage-disks` after the fix below.
+  4. `lapbuild <worktree> storage-retention` once more on the final head.
+- `storage-disks` fails at "each box takes a piece before either takes a
+  second": `no room on the boxes for 3 pieces`. The device (`commonty-storage
+  status`, printed by the test) sees a1 up and a2 down. `Client::status`
+  and placement treat a box the storage Worker has not located as down, and
+  that stays (decision 2026-12-14: never place on an unlocated box). The
+  fix belongs in the test: the test's storage Worker answers every
+  `/storage/where` made while adding a2 with 403 "not a key this service
+  knows" (`workers/storage/worker.js`, `signed()`: the signer is neither in
+  `allSigners()` nor `knows()`). Make the test Worker know what a real
+  fleet's Worker knows for a2 (tests/storage/disks.py builds `BOXES` from
+  each box's TPM SPKI; compare with how storage.py's boxes test registers
+  its boxes), then rerun. Main passes this test only because main's
+  placement does not require a located box.
+- The 2 GiB floor is tight in practice: a 2048 MiB VM reports MemTotal of
+  about 1,927 MiB, which gives exactly one network frame and one authority
+  worker.
+- File ownership: retention-d (ret-d) owns `usage_index.rs`, the pin ledger
+  (`retention.rs` ledger load/save, `reference_index.rs`, ledger parts of
+  `retention_lifecycle.rs`), `custodian.rs` Commitment storage,
+  `retention_rpc.rs` owner lookup, `recovery_certificate.rs`, `outbox.rs`
+  and `nofollow.rs`. Coordinate before touching them.
+- Pending David: dependencies (`rusqlite` bundled, `socket2`, `proc-macro2`
+  and `toml` in the proof source guard, vendored iroh), and the AMD VM
+  "inconclusive" CI change. PR #253 (main clippy fix) is open.
+- Disk: retention-c left about 4 GB at `/home/david-bascom/data/retc-load`
+  that the delete hook blocked it from removing.
 
 ## Explicit assumptions and deferred work
 
