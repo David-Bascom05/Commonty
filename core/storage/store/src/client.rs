@@ -4082,18 +4082,31 @@ impl Client {
                         })
                     };
                     let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
-                    before
+                    // a place already keeping another piece of the stripe comes
+                    // last: two pieces kept on one box is no spread, and the
+                    // recovery commit would place the piece elsewhere again,
+                    // round after round, while this record lets it go there
+                    let others: BTreeSet<u64> = kept
                         .iter()
-                        .rev()
-                        .copied()
-                        .find(|p| whole(p))
-                        .or_else(|| {
-                            listed
-                                .iter()
-                                .rev()
-                                .copied()
-                                .find(|p| !before.contains(p) && whole(p))
-                        })
+                        .chain(st.holders.iter().filter(|h| h.piece != i))
+                        .map(|h| h.place)
+                        .collect();
+                    let pick = |free_only: bool| {
+                        before
+                            .iter()
+                            .rev()
+                            .copied()
+                            .find(|p| (!free_only || !others.contains(p)) && whole(p))
+                            .or_else(|| {
+                                listed
+                                    .iter()
+                                    .rev()
+                                    .copied()
+                                    .find(|p| !before.contains(p) && (!free_only || !others.contains(p)) && whole(p))
+                            })
+                    };
+                    pick(true)
+                        .or_else(|| pick(false))
                         .map(|c| {
                             let mut keep: BTreeSet<u64> =
                                 before.iter().copied().filter(|p| away(p)).collect();
