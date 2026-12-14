@@ -631,13 +631,22 @@ impl Client {
         for id in needed {
             let rec = snapshot.catalog.bundles.get(&id).ok_or(Error::Corrupt("recovery bundle missing"))?;
             let Some(st) = &rec.stripe else { checked.rebuildable = false; checked.home_safe = false; continue };
+            // The owner's own record of where each piece is kept: a copy it
+            // lets go (kept at a higher place, whose copy is whole now, as
+            // repair::give_way_to has the box drop it) is no longer pinned, so
+            // a copy retention keeps for an older commit expires with it
+            let keep=self.last_keep(st).0;
+            let let_go=|h:&Holder|keep.as_ref().and_then(|kp|commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place))
+                .is_some_and(|y|self.stores.get(&y).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,h.piece as u32).is_some()));
             let mut key=blake3::Hasher::new();key.update(&topology);key.update(&st.encode());key.update(&[u8::from(require_authority)]);
+            if let Some(kp)=&keep {key.update(&kp.encode());}
             let key=*key.finalize().as_bytes();
             let cached=if reuse {self.recovery_facts.lock().unwrap().pieces.get(&key).cloned()}else{None};
             let mut holders = Vec::new();
             let mut dependencies=Vec::new();
             if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
             for h in &st.holders {
+                if let_go(h) { continue; }
                 let Some(store) = self.stores.get(&h.place) else { continue };
                 if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
                 let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
@@ -649,7 +658,7 @@ impl Client {
             // Facts certify immutable bytes previously checked in this session;
             // fresh diagnostics bypass this map. Authority admission still pins
             // the exact dependency digest for every new commitment.
-            if reuse && holders.len()==st.holders.len() {
+            if reuse && holders.len()==st.holders.iter().filter(|h|!let_go(h)).count() {
                 let mut facts=self.recovery_facts.lock().unwrap();
                 let size=holders.len().saturating_mul(32).saturating_add(dependencies.iter().map(|(_,name,_)|name.len().saturating_add(96)).sum::<usize>()).saturating_add(128);
                 if facts.pieces.len()>=FACT_LIMIT || facts.piece_bytes.saturating_add(size)>4<<20 {
