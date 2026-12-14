@@ -138,7 +138,7 @@ mod tests {
                 let_in += 1;
             }
         }
-        assert!(l.sources.len() <= MOST_KEPT && l.accounts.len() <= 51);
+        assert!(l.sources.len() <= MOST_KEPT && l.accounts.len() <= 1 + SOURCE_TRIES as usize + 50);
         assert!(!l.sign_in("ann", Some("192.0.2.77"), 2), "the flood reset nothing of ann's");
         assert!(!l.sign_in("y", Some("203.0.113.9"), 2), "nor the limited source's");
         // the names flooded hit their own limits: 50 names, ACCOUNT_TRIES each
