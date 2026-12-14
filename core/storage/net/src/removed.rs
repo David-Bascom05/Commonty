@@ -277,7 +277,7 @@ impl UsersLog {
     // Worker: none is read once it holds proof of a fork. Returns the time
     // of the newest signed head it was read up to (its records' own age,
     // which callers hold to their limits), or None when it cannot be read.
-    fn from_copy(&self, known: &mut (State, [u8; 32], u64)) -> Option<u64> {
+    fn read_copy(&self, known: &mut (State, [u8; 32], u64)) -> Option<u64> {
         let c = self.copy.get()?;
         if c.forked() {
             return None;
@@ -357,7 +357,7 @@ impl UsersLog {
         let now = (self.clock)();
         let copy = |known: &mut (State, [u8; 32], u64), e: String| {
             let n = known.2;
-            match self.from_copy(known) {
+            match self.read_copy(known) {
                 Some(at) => Ok((known.0.clone(), From::Copy { at, moved: known.2 > n })),
                 None => Err(e),
             }
