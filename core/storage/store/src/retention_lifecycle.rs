@@ -46,8 +46,47 @@ fn start(root:&Path,record:Record,policy:&time::Policy)->io::Result<()> {
         // never inherit an older interval from the same predecessor name.
     }
     let retirement=time::begin(root,&encoded(&record)?,policy)?;
+    // the successor index entry first: a crash before the task leaves only
+    // an entry that names no pending task, which lookups ignore
+    if let Record::Commit{predecessor,successor,..}=&record {index_successor(root,successor,predecessor)?;}
     atomic_write(root,&path,&encoded(&Task{record,retirement:retirement.id})?,None)?;
     retention::sync_parents(root,&root.join(TASKS))
+}
+
+// Which pending commit retirements name a commit as their successor: one
+// entry per (successor, predecessor), holding the predecessor's name. A hint
+// only: the journal stays authoritative, and each entry is checked against
+// the task slot it names. Built from the journal once, for journals older
+// than the index (SUCCESSORS_READY marks it complete).
+const SUCCESSORS: &str = ".retained-v1/successors";
+const SUCCESSORS_READY: &str = ".retained-v1/successors-ready";
+fn successor_entry(successor:&str,predecessor:&str)->String {format!("{SUCCESSORS}/{}/{}",key(successor),key(predecessor))}
+fn index_successor(root:&Path,successor:&str,predecessor:&str)->io::Result<()> {
+    let entry=successor_entry(successor,predecessor);
+    if read_optional(root,&entry)?.is_some_and(|b|b==predecessor.as_bytes()) {return Ok(());}
+    atomic_write(root,&entry,predecessor.as_bytes(),None)?;
+    retention::sync_parents(root,root.join(&entry).parent().unwrap())
+}
+fn unindex_successor(root:&Path,record:&Record)->io::Result<()> {
+    if let Record::Commit{predecessor,successor,..}=record {remove(root,&successor_entry(successor,predecessor))?;}
+    Ok(())
+}
+// the index from the whole journal, once; the marker last, so a crash
+// rebuilds again
+fn ensure_successor_index(root:&Path)->io::Result<()> {
+    if read_optional(root,SUCCESSORS_READY)?.is_some() {return Ok(());}
+    match crate::nofollow::read_dir(retention::checked(root,TASKS)?) {
+        Ok(entries)=>for entry in entries {
+            let entry=entry?;
+            if !entry.file_type()?.is_file(){continue;}
+            let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
+            if let Record::Commit{predecessor,successor,..}=&task.record {index_successor(root,successor,predecessor)?;}
+        },
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
+        Err(e)=>return Err(e),
+    }
+    atomic_write(root,SUCCESSORS_READY,b"1",None)?;
+    retention::sync_parents(root,&root.join(".retained-v1"))
 }
 fn intent(name:&str,digest:&str)->String {format!(".retained-v1/delete-intents/{}/{digest}",key(name))}
 fn validate_digest(digest:&str)->io::Result<[u8;32]> {
@@ -255,7 +294,9 @@ fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])-
                 let before=time::verify(&r.policy,&r.nonce,anchor)?;
                 let after=time::verify(&r.policy,&nonce,&evidence)?;
                 let done=reclaim(root,&task.record,&task.retirement,before.upper,after.lower,&pin_evidence)?;
-                if done {remove(root,&slot(&task.record))?;}
+                // the task first: a crash between leaves an index entry
+                // naming no pending task, which lookups ignore
+                if done {remove(root,&slot(&task.record))?;unindex_successor(root,&task.record)?;}
                 Ok(done)
             })
         })();
@@ -267,13 +308,18 @@ fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])-
 }
 pub fn poll(store:&DirStore)->io::Result<Status> {poll_internal(store,time::collect,true)}
 
-// Whether a pending commit retirement names `name` as its successor
+// Whether a pending commit retirement names `name` as its successor: the
+// index's entries for it, each checked against the task slot it names
 fn successor_pending(root:&Path,name:&str)->io::Result<bool> {
-    let entries=match crate::nofollow::read_dir(retention::checked(root,TASKS)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(false),Err(e)=>return Err(e)};
+    ensure_successor_index(root)?;
+    let dir=format!("{SUCCESSORS}/{}",key(name));
+    let entries=match crate::nofollow::read_dir(retention::checked(root,&dir)?){Ok(e)=>e,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(false),Err(e)=>return Err(e)};
     for entry in entries {
         let entry=entry?;
-        if !entry.file_type()?.is_file(){continue;}
-        let task:Task=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
+        let predecessor=read_string(entry.path())?;
+        let identity=Record::Commit{predecessor,successor:String::new(),certificate:String::new(),pins_digest:String::new()};
+        let Some(bytes)=read_optional(root,&slot(&identity))? else {continue};
+        let task:Task=serde_json::from_slice(&bytes).map_err(bad)?;
         if matches!(&task.record,Record::Commit{successor,..} if successor==name){return Ok(true);}
     }
     Ok(false)
@@ -519,6 +565,62 @@ mod tests {
         cycle(&store,1000);assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(object.exists());assert_eq!(store.get("o/a/two").unwrap(),bytes);
         store.delete("o/a/two").unwrap();cycle(&store,20_000_000);assert_eq!(cycle(&store,20_000_002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);assert!(!object.exists());
         store.put("o/a/one",&bytes).unwrap();assert!(object.exists());assert_eq!(store.get("o/a/one").unwrap(),bytes);
+    }
+    // a pending task as the journal holds it, without the time machinery
+    fn pending(root:&Path,record:Record) {
+        if let Record::Commit{predecessor,successor,..}=&record {index_successor(root,successor,predecessor).unwrap();}
+        atomic_write(root,&slot(&record),&encoded(&Task{record,retirement:"0".repeat(64)}).unwrap(),None).unwrap();
+    }
+    fn commit(predecessor:&str,successor:&str)->Record {
+        Record::Commit{predecessor:predecessor.into(),successor:successor.into(),certificate:"c".into(),pins_digest:"d".into()}
+    }
+    // review: a successor lookup read every journal entry
+    #[test]
+    #[cfg(target_os="linux")]
+    fn a_successor_lookup_reads_its_own_entries_however_long_the_journal() {
+        let read=|tasks:usize|{
+            let dir=tempfile::tempdir().unwrap();DirStore::create_local(dir.path()).unwrap();let root=dir.path();
+            for i in 0..tasks {pending(root,Record::Version{name:format!("o/a/v{i}"),digest:"0".repeat(64)});}
+            pending(root,commit("o/a/recovery/commits/one","o/a/recovery/commits/two"));
+            assert!(successor_pending(root,"o/a/recovery/commits/two").unwrap());
+            let before=thread_read_bytes();
+            assert!(successor_pending(root,"o/a/recovery/commits/two").unwrap());
+            assert!(!successor_pending(root,"o/a/recovery/commits/three").unwrap());
+            thread_read_bytes()-before
+        };
+        let (few,many)=(read(3),read(3000));
+        assert!(many<=few+1024,"a lookup read {many} bytes with 3000 tasks, {few} with 3");
+    }
+    // a crash between the index and the journal, either way, answers from the journal
+    #[test]
+    fn a_successor_index_entry_counts_only_with_its_task() {
+        let dir=tempfile::tempdir().unwrap();DirStore::create_local(dir.path()).unwrap();let root=dir.path();
+        let (one,two,three)=("o/a/recovery/commits/one","o/a/recovery/commits/two","o/a/recovery/commits/three");
+        // the entry written, the task not
+        index_successor(root,two,one).unwrap();
+        assert!(!successor_pending(root,two).unwrap());
+        // the task written
+        pending(root,commit(one,two));
+        assert!(successor_pending(root,two).unwrap());
+        // the same predecessor retired again by a later successor: the old entry names a task that moved on
+        pending(root,commit(one,three));
+        assert!(!successor_pending(root,two).unwrap());
+        assert!(successor_pending(root,three).unwrap());
+        // the task done, its entry not yet removed
+        remove(root,&slot(&commit(one,three))).unwrap();
+        assert!(!successor_pending(root,three).unwrap());
+        unindex_successor(root,&commit(one,three)).unwrap();
+        assert!(!successor_pending(root,three).unwrap());
+    }
+    // a journal from before the index: built from it on the first lookup
+    #[test]
+    fn the_successor_index_is_built_from_an_older_journal() {
+        let dir=tempfile::tempdir().unwrap();DirStore::create_local(dir.path()).unwrap();let root=dir.path();
+        let record=commit("o/a/recovery/commits/one","o/a/recovery/commits/two");
+        atomic_write(root,&slot(&record),&encoded(&Task{record,retirement:"0".repeat(64)}).unwrap(),None).unwrap();
+        assert!(read_optional(root,SUCCESSORS_READY).unwrap().is_none());
+        assert!(successor_pending(root,"o/a/recovery/commits/two").unwrap());
+        assert!(read_optional(root,SUCCESSORS_READY).unwrap().is_some());
     }
     // bytes this thread has read through syscalls; per thread, so parallel tests do not disturb it
     #[cfg(target_os="linux")]
