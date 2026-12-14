@@ -299,7 +299,7 @@ impl Users {
     // the Worker's records from `from` on, and the head it signed with them
     fn fetch_worker(&self, from: usize) -> Result<(Vec<Record>, Option<SignedHead>), String> {
         let mut new: Vec<Record> = Vec::new();
-        let mut signed = None;
+        let mut signed: Option<SignedHead>;
         loop {
             // fresh: past the Worker's kept answers (answers.rs), so a device
             // reads its own writes at once
