@@ -46,8 +46,7 @@ def device(d):
 
 # As `init --recover` says: add the boxes, then sync. The sync puts the device
 # in the account and gives that to the Worker, which says where boxes are only
-# to keys it knows. A recovered account is protected: the owner pins each
-# box's home, and only pinned boxes take pieces.
+# to keys it knows. The owner pins each box's home.
 def known_and_pinned(env):
     laptop.succeed(f"{env} commonty-storage sync")
     for name, b in boxes.items():
@@ -157,6 +156,8 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     for f in files:
         laptop.succeed(f"commonty-storage put /tmp/{f} {f}")
     laptop.succeed("commonty-storage sync")
+    # two homes are not enough for home-loss protection: best effort, and said so
+    assert "BEST EFFORT" in laptop.succeed("commonty-storage status")
     held = {n: pieces(n) for n in named}
     total = sum(len(p) for p in held.values())
     assert total >= 6 and total % 3 == 0, held

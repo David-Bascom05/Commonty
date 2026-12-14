@@ -16,7 +16,7 @@ the operating-system boundary. The executable requirement inventory is
 | Requirement | Implementation |
 | --- | --- |
 | Lose any one home | Owner-pinned physical homes; signed durable receipts bind exact encoded groups, catalogs and keys; admission verifies reconstructability after removing each home. Region diversity is preferred. |
-| Bootstrap, then never downgrade | New accounts may operate with persistent best-effort status. Client and authority latches preserve established protection. Imported accounts without a trustworthy policy witness fail closed. Unsafe new writes remain pending. |
+| Bootstrap, then never downgrade | New accounts may operate with persistent best-effort status. Client and authority latches preserve established protection. Reaching protection adds a protection mark to the signed account chain, so a recovered or joined device learns it from the account whichever boxes it reaches, besides any box's latch; a chain that drops the mark never replaces one holding it. An account with no mark and no latch, a recovered one included, is best effort. Unsafe new writes remain pending. |
 | Retain deleted and replaced versions | Immutable signed recovery catalogs reference existing encoded payloads; the authority captures versions before publication, and pin ledgers prevent deletion while any retained commitment needs them. |
 | Ninety days without override | Durable retirement journals, post-commit challenges, independently signed time bounds, and pure elapsed-time/reclamation predicates. No owner, pressure or local-clock bypass exists. |
 | Ordinary writer isolation | Separate retention UID and Unix RPC for storage, mail and Git. Registered store roots are inaccessible to those ordinary service UIDs. |

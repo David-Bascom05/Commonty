@@ -46,6 +46,10 @@ failure and trust assumptions in the retention protocol and implementation statu
   satisfy the rule. The guarantee begins after that work completes, not
   merely when a new home joins.
 - Once established, the protection policy never falls back to best effort.
+  Reaching it is written into the account's signed chain (a protection mark
+  on a link), so a device set up from the recovery key or another device's
+  approval learns it from the account whatever boxes it reaches; until then
+  such a device is best effort, like the account.
   New uploads, cleanup and planned placement changes must preserve it.
   A write that cannot fit safely must remain pending or be refused, with an
   explicit protected-capacity shortage; an account allowance never permits

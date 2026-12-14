@@ -715,6 +715,8 @@ in
   storage-retention = vm "storage" "retention" { timeout = 900; };
   # one box with four data disks beside one with one; a disk pulled out
   storage-disks = vm "storage" "disks" { timeout = 1200; };
+  # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
+  storage-protected = vm "storage" "protected" { timeout = 1200; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
