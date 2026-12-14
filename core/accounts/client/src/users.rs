@@ -250,15 +250,22 @@ impl Users {
     // further under a signed head is taken too; with the Worker out of
     // reach the copy alone is read, and with neither the log held stands.
     pub fn state(&self) -> Result<State, String> {
+        let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        self.state_with(names)
+    }
+
+    // `state`, with the names key a caller holds pinned for its whole check
+    // (access.rs holds the lock meanwhile)
+    pub(crate) fn state_with(&self, names: Option<Key>) -> Result<State, String> {
         if let Some(why) = self.forked() {
             return Err(format!("{FORKED} ({why})"));
         }
         let from = self.lock().records.len();
         let worker = self.fetch_worker(from);
         if let Ok((new, signed)) = &worker {
-            self.take(from, new, signed.as_ref(), false)?;
+            self.take(names, from, new, signed.as_ref(), false)?;
         }
-        let copied = self.take_copy();
+        let copied = self.take_copy(names);
         if let Some(why) = self.forked() {
             return Err(format!("{FORKED} ({why})"));
         }
@@ -330,11 +337,11 @@ impl Users {
 
     // the copy's records past what is held, taken when they check under its
     // signed head; whether anything was taken
-    fn take_copy(&self) -> Result<bool, String> {
+    fn take_copy(&self, names: Option<Key>) -> Result<bool, String> {
         let copies = self.copies.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut took = false;
         for c in copies {
-            match self.take_one(c.as_ref()) {
+            match self.take_one(names, c.as_ref()) {
                 Ok(t) => took |= t,
                 // one copy's fault is that copy's: a fork stops everything
                 Err(e) if self.forked().is_some() => return Err(e),
@@ -348,7 +355,8 @@ impl Users {
     // Worker cannot reach): taken as any copy is, and decided on only while
     // its newest signed head is at most a day old
     pub fn read_copy(&self, c: &dyn LogCopy) -> Result<State, String> {
-        self.take_one(c)?;
+        let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+        self.take_one(names, c)?;
         if let Some(why) = self.forked() {
             return Err(format!("{FORKED} ({why})"));
         }
@@ -358,7 +366,7 @@ impl Users {
         Ok(self.lock().st.clone())
     }
 
-    fn take_one(&self, c: &dyn LogCopy) -> Result<bool, String> {
+    fn take_one(&self, names: Option<Key>, c: &dyn LogCopy) -> Result<bool, String> {
         let from = self.lock().records.len();
         if c.forked() {
             return Err(self.fork("the boxes hold proof the users service signed two histories".into()));
@@ -366,10 +374,10 @@ impl Users {
         let Some((new, signed)) = c.log_after(from as u64) else { return Ok(false) };
         if signed.count <= from as u64 {
             // nothing further; but a head that parts from the log here is a fork
-            self.take(from, &[], Some(&signed), true)?;
+            self.take(names, from, &[], Some(&signed), true)?;
             return Ok(false);
         }
-        self.take(from, &new, Some(&signed), true)?;
+        self.take(names, from, &new, Some(&signed), true)?;
         Ok(self.count() > from as u64)
     }
 
@@ -377,8 +385,7 @@ impl Users {
     // taken: with a names key pinned, only up to a head it signed (`must`:
     // a copy, which counts only so). A signed head the log held parts from
     // is kept as proof of two histories.
-    fn take(&self, from: usize, new: &[Record], signed: Option<&SignedHead>, must: bool) -> Result<(), String> {
-        let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
+    fn take(&self, names: Option<Key>, from: usize, new: &[Record], signed: Option<&SignedHead>, must: bool) -> Result<(), String> {
         let signed = match (names, signed) {
             (Some(n), Some(h)) if h.valid(&self.owner, &n) => Some(h.clone()),
             (Some(_), Some(_)) => return Err("the users log's head is not signed by the users service's names key".into()),
