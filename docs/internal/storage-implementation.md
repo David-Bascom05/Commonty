@@ -29,10 +29,10 @@ plaintext is the only copy. The two options:
 VM tests at 9e8408d3 and after (the laptop is their gate; GitHub's AMD runners are
 advisory):
 
-- `storage-boxes` passed whole on the laptop three times: at eb4ba8ea
-  (1248 s), at 9e8408d3 (927 s), and at a52f5566 (1098 s), the code at the
-  head (later commits change only tests and this file).
-- `storage-expiry` (new) has not passed whole yet (see Open).
+- `storage-boxes` passed whole on the laptop five times: at eb4ba8ea,
+  9e8408d3, a52f5566, 5664ec8c and 3c59c8a8, the code at the head (later
+  commits change only this file).
+- `storage-expiry` (new) passes on the laptop; see Open for what it still shows.
 
 Before this round, at f1a2ad6e: `storage`, `transport`, `accounts`, `cli`,
 `cargo-nix`, `docs-links` and `worker` on GitHub; `storage-disks`,
@@ -96,6 +96,17 @@ Fixed in this round (storage-boxes now runs every subtest):
   read on the laptop and in a part still to read on the runners (where the
   sweep finds it: "kept", which the test called a failure). Both orders are
   now tested on purpose; the object stays in both.
+- The writer of a2's retained copy, found by logging both device-side
+  writers: the protected commit's re-placement wrote piece 0 back to a2
+  after the owner's record had let it go, withdrawing its deletion. A
+  device now never writes a piece where the owner's keep record lets it
+  go: it goes to the kept place, to another candidate (another home first)
+  when that place holds another piece, or is left out when the placement
+  has it there already (`respect_let_go`, unit-tested); moving pieces off a
+  removed box treats such places as taken. A re-placement's keep record
+  keeps its placement and the old copies on boxes that do not answer, and
+  a commit pins the kept copy in place of a let-go one the catalog's list
+  still names.
 - Removing a box: placement stays fail-closed (reviewed). A box counts as
   holding a piece of the stripe unless it answers that it has none, so a
   damaged copy kept as evidence, or a box that does not answer, never takes a
@@ -169,20 +180,15 @@ Fixed in the round before (ret-e, morning):
 Open:
 
 - `git` (the blocker above).
-- `storage-expiry` does not pass yet. It now gets a retained copy that a
-  protected commit pinned while a1 was away, and the retention log says
-  when a write withdraws a deletion ("written again"). Fixed on the way
-  (each found by this test): the pinning commit's timing; a copy pinned
-  again by every later commit; two retirement orderings ("successor commit
-  absent"); keep records keeping two pieces of a stripe on one box while
-  the recovery commit placed the piece elsewhere, round after round; and a
-  recovery re-placement the boxes and the keep record never learned. In
-  the last run (a52f5566) the device's sync wrote a2's retained copy back
-  (its deletion withdrawn) though no record lists a2 for it. The likely
-  writer is the protected commit's re-placement (recovery_client.rs,
-  repair_recovery), which picks the lowest place of each home; whether its
-  check saw a box without retention capability at that moment, and why the
-  records do not list the copy afterwards, is the next thing to find.
+- `storage-expiry` passes on the laptop, three runs of three at 3c59c8a8
+  (two forced with --rebuild); storage-boxes passes there too. The protected
+  commit still finds the stripe short of home-loss spread on most syncs
+  after a1 returns and places it again (logged "short of home-loss
+  spread": the pins name pieces 1 and 2 on one box, b1). Nothing is
+  written where the owner's record lets a piece go any more, so no
+  deletion is withdrawn, but the repeated placement costs a rewrite of
+  three pieces per sync. Why the record keeps piece 1 on b1 beside piece
+  2 is the next thing to find.
 - The app's Windows tests fail ("Access is denied" in device.rs and net.rs
   tests), as they did before this round; they are not required checks.
 - VM tests are not a required check: the self-hosted KVM runner is not
