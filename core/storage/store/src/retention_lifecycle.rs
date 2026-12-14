@@ -332,6 +332,7 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
             let bytes=validate_digest(digest)?;
             // A commit still named as the successor of a pending retirement
             // stays: that retirement verifies its certificate against it
+            // (its own retirement, below, waits the same way)
             if retention::commit_namespace(name).is_some() && successor_pending(root,name)? {return Ok(false);}
             let pinned=pins.pinned(root,name,&bytes)?;
             let live=read_optional(root,name)?.is_some_and(|v|key_bytes(&v)==*digest);
@@ -352,6 +353,9 @@ fn reclaim(root:&Path,record:&Record,retirement_id:&str,retirement_upper:u64,cur
         },
         Record::Commit{predecessor,successor,certificate,pins_digest}=>{
             if !commonty_storage_core::retention::reclaim(false,false,true,true,retirement_upper,current_lower) {return Ok(false);}
+            // retiring it removes its envelope: not while an older retirement
+            // still names it as successor and verifies against it
+            if successor_pending(root,predecessor)? {return Ok(false);}
             let transition=admitted_certificate(root,certificate)?;
             if &transition.successor!=successor {return Err(bad("successor identity changed"));}
             if !transition.predecessors.contains(predecessor) {return Err(bad("successor no longer retires predecessor"));}
