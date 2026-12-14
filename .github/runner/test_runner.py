@@ -60,7 +60,7 @@ class Workflows(unittest.TestCase):
     def test_a_vm_test_is_never_advisory_or_inconclusive(self):
         for name in ["check.yml", "vm.yml"]:
             text = (WORKFLOWS / name).read_text().lower()
-            for word in ["advisory", "inconclusive", "authenticamd"]:
+            for word in ["advisory", "inconclusive", "authenticamd", "rate limit", "throttled", "retry"]:
                 self.assertNotIn(word, text, name)
         self.assertFalse((GITHUB / "run-check.sh").exists())
 
@@ -80,7 +80,7 @@ class Setup(unittest.TestCase):
         self.assertTrue(memory and int(memory.group(1)) <= 8, "MemoryMax missing or above 8G")
         register = (RUNNER / "register").read_text()
         self.assertIn("--ephemeral", register)
-        self.assertIn("runuser -u gh-runner", register)
+        self.assertIn("RUNNER_ALLOW_RUNASROOT=1 ./config.sh", register)
         self.assertIn("/usr/local/lib/commonty-gh-runner/clean", register)
         # no secret on a command line: the key goes to curl on stdin, the
         # registration token to config.sh in its environment
@@ -90,7 +90,16 @@ class Setup(unittest.TestCase):
         self.assertNotRegex(register, r"\bcat\b")
         self.assertIn("ps -u gh-runner -o pid=", register)
         self.assertNotRegex(register, r"\bpkill\b|\bkillall\b")
+        self.assertIn("--disableupdate", register)
+        # the runner's directory is root's: jobs cannot change what runs next
+        self.assertIn("dir=/opt/commonty-gh-runner", register)
+        self.assertIn("\nWorkingDirectory=/opt/commonty-gh-runner\n", unit)
+        self.assertNotRegex(unit, r"ReadWritePaths=.*/opt/commonty-gh-runner( |$)")
+        clean = (RUNNER / "clean").read_text()
+        self.assertIn("runuser -u gh-runner -- rm -rf /var/lib/gh-runner/work", clean)
         setup = (RUNNER / "setup.sh").read_text()
+        self.assertIn('install -d -o root -g root -m 0755 "$dir"', setup)
+        self.assertIn("is not a plain directory", setup)
         self.assertRegex(setup, r"\nsha256=[0-9a-f]{64}\n")
         self.assertIn("sha256sum -c", setup)
         self.assertIn("nix-daemon has no MemoryMax", setup)

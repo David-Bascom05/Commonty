@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Root, before each registration and after each job: nothing of the last job
-# or its registration is left for the next.
+# or its registration is left for the next. The job's files are removed as
+# gh-runner, whose they are; the registration, in root's directory, as root.
 set -euo pipefail
-dir=/var/lib/gh-runner/actions-runner
-rm -rf "$dir/_work" "$dir/.runner" "$dir/.credentials" "$dir/.credentials_rsaparams"
+dir=/opt/commonty-gh-runner
+runuser -u gh-runner -- rm -rf /var/lib/gh-runner/work
+rm -f "$dir/.runner" "$dir/.credentials" "$dir/.credentials_rsaparams"

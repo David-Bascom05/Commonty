@@ -498,7 +498,11 @@
           "path": "core/storage/store/src/usage_index.rs"
         },
         {
-          "id": "removed_ledgers_release_owner_rows_and_compaction_budget_is_checked",
+          "id": "replaced_and_removed_ledgers_update_lookups_and_owner_weights",
+          "path": "core/storage/store/src/reference_index.rs"
+        },
+        {
+          "id": "levels_merge_and_agree_with_a_model",
           "path": "core/storage/store/src/reference_index.rs"
         },
         {
