@@ -94,8 +94,9 @@ with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pi
     laptop.succeed("commonty-storage get movie /tmp/out-movie", "cmp /tmp/movie /tmp/out-movie")
 
 with subtest("92 days of signed time on: the commit's pin expires, and the retained copies are gone"):
-    # a newer commit supersedes the one that pinned them
-    laptop.succeed("commonty-storage sync")
+    # a newer commit supersedes the one that pinned them: a sync with
+    # nothing new commits nothing, so something new goes up
+    laptop.succeed("echo later > /tmp/later", "commonty-storage put /tmp/later later", "commonty-storage sync")
 
     # the retirements the authority's cleanup still has to finish, and how
     # many of them have no signed start yet
@@ -130,7 +131,8 @@ with subtest("92 days of signed time on: the commit's pin expires, and the retai
         print(a2.execute(
             "cat /data/storage/.retained-v1/lifecycle-status; echo; "
             "for t in /data/storage/.retained-v1/lifecycle/*; do cat $t; echo; done; "
-            "ls -la /data/storage/.retained-v1/pins /data/storage/.retained-v1/certificates /data/storage/.retained-v1/retired-commits 2>&1; "
+            "ls -la /data/storage/.retained-v1/pins /data/storage/.retained-v1/retired-commits 2>&1; "
+            "for f in /data/storage/.retained-v1/pins/*; do head -c 2000 $f; echo; done; "
             f"ls /data/storage/o/{owner}/recovery/commits /data/storage/o/{owner}/recovery/certificates 2>&1; "
             "journalctl -u commonty-retention --no-pager | tail -20"
         )[1])
