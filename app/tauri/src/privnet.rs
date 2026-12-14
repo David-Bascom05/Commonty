@@ -18,6 +18,7 @@ use commonty_network::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -309,6 +310,12 @@ impl Privnet {
         Ok(f)
     }
 
+    /// The in-app stack whose network answers `name`, and the address
+    pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)> {
+        let stacks: Vec<Arc<Stack>> = self.joined.lock().unwrap_or_else(|e| e.into_inner()).values().filter_map(|(_, st)| st.clone()).collect();
+        stacks.iter().find_map(|st| st.resolve(name).map(|ip| (st.clone(), ip)))
+    }
+
     pub fn unforward(&self, local: u16) -> Result<(), String> {
         let mut s = self.settings();
         s.forwards.retain(|f| f.local != local);
@@ -376,6 +383,30 @@ impl Privnet {
             .collect();
         json!({ "networks": nets, "forwards": forwards, "system": s.system, "systemOffered": system_offered() })
     }
+}
+
+/// One connection to `to` through `stack`, carried between `from` and
+/// `into` (the other end's halves) until either side closes: nothing
+/// listens for it and nothing is kept after it. Plain reads and writes both
+/// ways, never splice, which can hold what came until more comes
+pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>) {
+    let Some((up, mut down)) = rt.block_on(stack.open(to)) else { return };
+    let upward = std::thread::spawn(move || {
+        let mut b = vec![0u8; 16384];
+        while let Ok(n) = from.read(&mut b) {
+            if n == 0 || up.blocking_send(b[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    while let Some(b) = down.blocking_recv() {
+        if into.write_all(&b).and_then(|_| into.flush()).is_err() {
+            break;
+        }
+    }
+    // the other side told the end; its reads end and it closes, ending ours
+    drop(into);
+    let _ = upward.join();
 }
 
 /// Whether this device can join through the system

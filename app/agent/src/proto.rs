@@ -323,11 +323,16 @@ pub enum Request {
     /// the member's computers: name, state, its address and login
     #[serde(rename = "computers.list")]
     ComputersList,
-    /// how this computer reaches one's SSH: its `.internal` name when the
-    /// device is on the network through the system, else a forward on the
-    /// loopback through the app's own network stack
+    /// how this computer reaches one's SSH: its `.internal` name, and
+    /// whether that is only through the app (`computers.connect`), when the
+    /// device is not on the network through the system
     #[serde(rename = "computers.reach")]
     ComputersReach { name: String },
+    /// this connection, from its answer on, carried to the computer's SSH
+    /// port through the app's own network stack, for ssh's ProxyCommand;
+    /// nothing listens anywhere else, and it ends with the connection
+    #[serde(rename = "computers.connect")]
+    ComputersConnect { name: String },
     /// this device's SSH public key, the one its computers let in
     #[serde(rename = "computers.key")]
     ComputersKey,
@@ -606,7 +611,7 @@ impl Request {
             MailList { .. } | MailRead { .. } | MailSend { .. } => Service::Mail,
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
-            ComputersList | ComputersReach { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+            ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
         }
     }
 
@@ -660,6 +665,7 @@ impl Request {
             PhotosTrash { .. } => "photos.trash",
             ComputersList => "computers.list",
             ComputersReach { .. } => "computers.reach",
+            ComputersConnect { .. } => "computers.connect",
             ComputersKey => "computers.key",
             ComputersSign { .. } => "computers.sign",
         }
@@ -956,7 +962,7 @@ impl Request {
             }
             PhotosTrash { ids } => photo_ids(ids),
             ComputersList | ComputersKey => Ok(()),
-            ComputersReach { name } => {
+            ComputersReach { name } | ComputersConnect { name } => {
                 let ok = !name.is_empty() && name.len() <= 40 && !name.starts_with('-') && !name.ends_with('-') && !name.contains("--")
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
                 if !ok {
@@ -1141,8 +1147,10 @@ mod tests {
         assert_eq!(p(json!({ "do": "computers.list" })).unwrap().service(), Service::Computers);
         assert!(p(json!({ "do": "computers.key" })).is_ok());
         assert!(p(json!({ "do": "computers.reach", "name": "dev-1" })).is_ok());
+        assert!(p(json!({ "do": "computers.connect", "name": "dev-1" })).is_ok());
         for bad in ["Dev", "-dev", "a--b", "dev.alice", "", &"a".repeat(41)] {
             assert!(p(json!({ "do": "computers.reach", "name": bad })).is_err(), "{bad}");
+            assert!(p(json!({ "do": "computers.connect", "name": bad })).is_err(), "{bad}");
         }
         assert!(p(json!({ "do": "computers.sign", "data": "00ff" })).is_ok());
         assert!(p(json!({ "do": "computers.sign", "data": "0g" })).is_err());

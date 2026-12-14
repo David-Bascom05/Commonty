@@ -222,12 +222,18 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
     let _user = ssh_string(&mut b).ok_or_else(bad)?;
     let service = ssh_string(&mut b).ok_or_else(bad)?;
     let method = ssh_string(&mut b).ok_or_else(bad)?;
-    if service != b"ssh-connection" || method != b"publickey" || b.first() != Some(&1) {
+    // OpenSSH 8.9 and later bind a login to the server's host key when the
+    // server offers it: the same, then that key (PROTOCOL, 2.5)
+    let bound = method == b"publickey-hostbound-v00@openssh.com";
+    if service != b"ssh-connection" || !(method == b"publickey" || bound) || b.first() != Some(&1) {
         return Err(bad());
     }
     b = &b[1..];
     let alg = ssh_string(&mut b).ok_or_else(bad)?;
     let blob = ssh_string(&mut b).ok_or_else(bad)?;
+    if bound && ssh_string(&mut b).is_none_or(|host| host.is_empty()) {
+        return Err(bad());
+    }
     let mut want = Vec::new();
     for part in [b"ssh-ed25519".as_slice(), key.as_slice()] {
         want.extend_from_slice(&(part.len() as u32).to_be_bytes());
@@ -240,6 +246,17 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
 }
 
 impl Device {
+    // one of the member's computers by name: its `.internal` address and login
+    fn computer_address(&self, name: &str) -> Result<(String, Value), String> {
+        let list = self.computers(&json!({ "do": "list" }))?;
+        let c = list["computers"].as_array().and_then(|l| l.iter().find(|c| c["name"] == name).cloned())
+            .ok_or_else(|| format!("{name}: no computer of yours by that name"))?;
+        if matches!(c["state"].as_str(), Some("trash" | "purging")) {
+            return Err(format!("{name} is in Trash"));
+        }
+        Ok((c["address"].as_str().unwrap_or_default().to_string(), c["user"].clone()))
+    }
+
     /// Developer settings' Computers (docs/design/agent.md): the list, how
     /// to reach one's SSH, this device's key, and a login signed with it
     pub fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String> {
@@ -255,24 +272,22 @@ impl Device {
                 Ok(Reply::Json(json!({ "key": openssh_public(&raw), "raw": hex::encode(raw) })))
             }
             Request::ComputersReach { name } => {
-                let list = self.computers(&json!({ "do": "list" }))?;
-                let c = list["computers"].as_array().and_then(|l| l.iter().find(|c| c["name"] == name.as_str()).cloned())
-                    .ok_or_else(|| format!("{name}: no computer of yours by that name"))?;
-                if matches!(c["state"].as_str(), Some("trash" | "purging")) {
-                    return Err(format!("{name} is in Trash"));
-                }
-                let address = c["address"].as_str().unwrap_or_default().to_string();
-                let user = c["user"].clone();
-                // on the member's network through the system: by name
+                let (address, user) = self.computer_address(&name)?;
+                // on the member's network through the system: by name;
+                // otherwise ssh's ProxyCommand asks computers.connect
                 let router = self.net.router().map(|r| r.0);
                 let st = self.privnet.status(router.as_ref());
                 let system = st["networks"].as_array().into_iter().flatten()
                     .any(|n| n["kind"] == "member" && n["joined"].get("system").is_some());
-                if system {
-                    return Ok(Reply::Json(json!({ "host": address, "user": user })));
-                }
-                let f = self.privnet.forward(&address, 22)?;
-                Ok(Reply::Json(json!({ "host": address, "user": user, "local": f.local })))
+                Ok(Reply::Json(json!({ "host": address, "user": user, "proxy": !system })))
+            }
+            Request::ComputersConnect { name } => {
+                let (address, _) = self.computer_address(&name)?;
+                let (_, rt, _) = self.net.router().ok_or("not connected to the fleet")?;
+                let (stack, ip) = self.privnet.reach(&address).ok_or_else(|| format!("{name} is not on a network this device is on"))?;
+                Ok(Reply::Pipe(json!({ "host": address }), Box::new(move |from, into| {
+                    crate::privnet::carry(&rt, &stack, (ip, 22).into(), from, into);
+                })))
             }
             Request::ComputersSign { data } => {
                 let bytes = (0..data.len()).step_by(2)
@@ -387,6 +402,16 @@ mod tests {
         let mut more = userauth(&k, b"ssh-connection", b"publickey", b"ssh-ed25519");
         more.push(0);
         assert!(login_ok(&more, &k).is_err(), "nothing after it");
+        // bound to the server's host key, as OpenSSH 8.9 and later ask
+        let host = [b"\0\0\0\x0bssh-ed25519\0\0\0\x20".as_slice(), &[9u8; 32]].concat();
+        let mut bound = userauth(&k, b"ssh-connection", b"publickey-hostbound-v00@openssh.com", b"ssh-ed25519");
+        bound.extend_from_slice(&(host.len() as u32).to_be_bytes());
+        bound.extend_from_slice(&host);
+        assert!(login_ok(&bound, &k).is_ok());
+        let unbound = userauth(&k, b"ssh-connection", b"publickey-hostbound-v00@openssh.com", b"ssh-ed25519");
+        assert!(login_ok(&unbound, &k).is_err(), "a bound login names the host key");
+        bound.push(0);
+        assert!(login_ok(&bound, &k).is_err(), "nothing after the host key");
         assert!(login_ok(b"a git commit to sign", &k).is_err());
         assert!(login_ok(&[], &k).is_err());
     }
