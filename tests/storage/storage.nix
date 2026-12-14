@@ -10,6 +10,9 @@
   disks ? { },
   # boxes moved to a third home, behind its own address (tests/storage/protected.nix)
   thirdHome ? [ ],
+  # retention's signed time from three test authorities on each box, which the
+  # test moves on by the seconds in /run/roughtime-offset (tests/storage/expiry.nix)
+  signedTime ? false,
 }:
 { pkgs, lib, ... }:
 let
@@ -171,6 +174,24 @@ let
       ) (lib.range 0 (n - 1))
     );
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.storage;
+  # the authorities' public keys, of seeds 1, 2 and 3 (tests/storage/roughtime.py)
+  timeKeys = [
+    [ 138 136 227 221 116 9 241 149 253 82 219 45 60 186 93 114 202 103 9 191 29 148 18 27 243 116 136 1 180 15 111 92 ]
+    [ 129 57 119 14 168 125 23 95 86 163 84 102 195 76 126 204 203 141 138 145 180 238 55 162 93 246 15 91 143 201 179 148 ]
+    [ 237 73 40 198 40 209 194 198 234 233 3 56 144 89 149 97 41 89 39 58 92 99 249 54 54 193 70 20 172 135 55 209 ]
+  ];
+  timePolicy = {
+    authorities = lib.imap1 (i: k: {
+      protocol = "Rfc10049";
+      operator = "test-${toString i}";
+      public_key = k;
+      address = "127.0.0.1:${toString (5330 + i)}";
+    }) timeKeys;
+    quorum = 3;
+    max_faulty = 1;
+    max_radius_seconds = 10;
+  };
+  roughtime = pkgs.python3.withPackages (p: [ p.cryptography ]);
   address = ip: vlan: {
     virtualisation.vlans = [ vlan ];
     networking.interfaces."eth1".ipv4.addresses = lib.mkForce [
@@ -189,6 +210,23 @@ let
         ../../os/services/storage
         ../../os/base/disks/release.nix
         (address b.ip b.home)
+        {
+          config = lib.mkIf signedTime {
+          systemd.services = lib.listToAttrs (
+            map (
+              i:
+              lib.nameValuePair "roughtime-${toString i}" {
+                wantedBy = [ "multi-user.target" ];
+                before = [ "commonty-retention.service" ];
+                serviceConfig.ExecStart = "${roughtime}/bin/python3 -I ${./roughtime.py} ${toString i} ${toString (5330 + i)} /run/roughtime-offset";
+              }
+            ) [ 1 2 3 ]
+          );
+          commonty.storage.retentionTimePolicy = timePolicy;
+          # a round every two seconds, not every minute
+          commonty.storage.retentionPollEvery = 2;
+          };
+        }
       ];
       # a failed data disk never holds up a shutdown, as on a box
       commonty.disks.release = map (i: "data${toString i}") (lib.range 0 (extra name - 1));

@@ -1,0 +1,123 @@
+# A copy repair lets go while a recovery commit pins it stays on its box
+# (retained), and goes once that commit is superseded and 90 days of signed
+# time have passed: the test's time authorities on the box answer 92 days on.
+# Nothing else is deleted: the files still read.
+import json
+import re
+import time
+from typing import Any, cast
+
+named = {"a1": a1, "a2": a2, "b1": b1, "b2": b2}
+boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
+relay = str(nix["relay"])
+owner = str(nix["owner"])
+pinned = {1: "NA-US-northeast", 2: "EU-DE", 3: "AS-JP"}
+tpm: dict[str, str] = {}
+
+
+def spec(name):
+    b = boxes[name]
+    direct = f"direct=http://{b['ip']}:7480&" if b["home"] == 1 else ""
+    vouch = tpm[name].replace("+", "-").replace("/", "_").rstrip("=")
+    return f"'net:{b['key']}?{direct}relay={relay}&tpm={vouch}'"
+
+
+def held(name):
+    out = named[name].succeed(f"cd /data/storage/o/{owner} 2>/dev/null && find pieces -type f || true")
+    return set(out.split())
+
+
+def until(what, check, timeout=240):
+    end = time.time() + timeout
+    while time.time() < end:
+        if check():
+            return
+        time.sleep(3)
+    raise Exception(f"timed out: {what}")
+
+
+def repair_said(name):
+    return named[name].succeed("journalctl -u commonty-storage --no-pager | grep 'repair (' || true")
+
+
+start_all()
+for name, m in named.items():
+    m.wait_for_unit("test-tpm-key.service")
+    m.wait_for_unit("test-pool.service")
+    tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
+cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env", "systemctl start storage-worker")
+cloud.wait_for_open_port(8787)
+for m in named.values():
+    m.succeed("systemctl start commonty-storage")
+    m.wait_for_open_port(7480)
+cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+
+with subtest("protected over three homes, the first home's pieces all on a1"):
+    laptop.succeed(f"echo {nix['recovery']} | commonty-storage init --recover -")
+    laptop.succeed(f"commonty-storage worker {nix['workerKey']}")
+    for name, b in boxes.items():
+        laptop.succeed(f"commonty-storage boxes add {spec(name)} --region {b['region']} --home {b['homeName']} --name {name}")
+    laptop.succeed("commonty-storage sync")
+    for name, b in boxes.items():
+        laptop.succeed(f"commonty-storage protect-home {name} {pinned[b['home']]} house{b['home']}")
+    # a2 away while the file goes up: the first home's pieces land on a1
+    a2.succeed("systemctl stop commonty-storage")
+    laptop.succeed("head -c 3000000 /dev/urandom > /tmp/movie")
+    laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")
+    laptop.wait_until_succeeds(
+        "commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'", timeout=180
+    )
+    a2.succeed("systemctl start commonty-storage")
+    a2.wait_for_open_port(7480)
+    moved = held("a1")
+    assert moved and not held("a2"), (moved, held("a2"))
+
+with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them there"):
+    a1.succeed("systemctl stop commonty-storage")
+    until("a2 holds the first home's pieces", lambda: moved <= held("a2"))
+    laptop.succeed("commonty-storage sync")
+
+with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
+    a1.succeed("systemctl start commonty-storage")
+    a1.wait_for_open_port(7480)
+
+    def let_go():
+        laptop.succeed("commonty-storage sync")
+        return re.search(r"(removed|retained) [1-9]", repair_said("a2")) is not None
+
+    until("a2 lets its copies go", let_go)
+    said = repair_said("a2")
+    assert re.search(r"retained [1-9]", said), said
+    # retained: the bytes are still on a2, outside the records
+    assert moved <= held("a2"), (moved, held("a2"))
+    laptop.succeed("commonty-storage get movie /tmp/out-movie", "cmp /tmp/movie /tmp/out-movie")
+
+with subtest("92 days of signed time on: the commit's pin expires, and the retained copies are gone"):
+    # a newer commit supersedes the one that pinned them
+    laptop.succeed("commonty-storage sync")
+
+    def unanchored():
+        return a2.succeed(
+            "grep -L '\"start\":{' /data/storage/.retained-v1/retirements/*/state 2>/dev/null | wc -l"
+        ).strip()
+
+    # every retirement has its signed start before time moves
+    until("every retirement on a2 anchored", lambda: unanchored() == "0", timeout=180)
+    a2.succeed("echo $((92 * 86400)) > /run/roughtime-offset")
+
+    def gone():
+        if not (moved & held("a2")):
+            return True
+        # the authority's retries wait a day of the box's own clock: move it on
+        a2.succeed("date -s @$(( $(date +%s) + 2 * 86400 ))")
+        return False
+
+    try:
+        until("the retained copies are reclaimed", gone, timeout=300)
+    except Exception:
+        print(a2.execute("cat /data/storage/.retained-v1/lifecycle-status; journalctl -u commonty-retention --no-pager | tail -20")[1])
+        raise
+    # what a1 and the other homes hold is untouched, and the file reads
+    assert moved <= held("a1"), (moved, held("a1"))
+    laptop.succeed("commonty-storage get movie /tmp/out-movie2", "cmp /tmp/movie /tmp/out-movie2")

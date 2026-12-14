@@ -82,6 +82,9 @@ pub struct BoxConfig {
     // tests only: silence counts this many times faster
     #[serde(default = "one")]
     pub time_scale: u64,
+    // tests only: seconds between the retention authority's cleanup rounds
+    #[serde(default = "default_retention_poll")]
+    pub retention_poll_every: u64,
     // The users service (fleet.json's usersUrl), the fleet's key there
     // (usersOwner) and the admin keys that sign its first invite
     // (adminKeys): the box reads the names log, checked whole, for members
@@ -165,6 +168,7 @@ fn default_relay_check() -> u64 {
 }
 
 fn default_retention_reserve() -> u64 { 64 * 1024 * 1024 }
+fn default_retention_poll() -> u64 { 60 }
 
 fn default_relay_rate() -> u32 {
     8 << 20

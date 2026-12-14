@@ -87,6 +87,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 } else { None };
                 if let Some(store) = &store {
                     let store = store.clone();
+                    let every = std::time::Duration::from_secs(cfg.retention_poll_every.max(1));
                     std::thread::spawn(move || loop {
                         // Warm/reconcile accounting in bounded background slices;
                         // a cold large disk must not monopolize an RPC worker.
@@ -97,7 +98,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         match store.reconcile_reference_index(){Ok(false)=>{std::thread::sleep(std::time::Duration::from_millis(25));continue;},Err(error)=>eprintln!("reference index reconciliation held: {error}"),Ok(true)=>()}
                         let pending=match commonty_storage::retention_lifecycle::poll(&store){Ok(status)=>status.reconciliation_pending,Err(error)=>{eprintln!("retention cleanup blocked: {error}");error.kind()==std::io::ErrorKind::WouldBlock}};
                         if !pending{if let Err(error)=store.compact_reference_index(){eprintln!("reference index compaction held: {error}");}}
-                        std::thread::sleep(if pending{std::time::Duration::from_millis(25)}else{std::time::Duration::from_secs(60)});
+                        std::thread::sleep(if pending{std::time::Duration::from_millis(25)}else{every});
                     });
                 }
                 disks.push(store.map(|store| Arc::new(Disk::new(store, cfg.retention_reserve_bytes))));
