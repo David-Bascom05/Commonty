@@ -17,6 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Command, ExitCode};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub const TABLE: &str = "commonty-compute";
 
@@ -80,17 +81,45 @@ fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
     }
 }
 
+/// How often a computer left running is tried again at the service's start
+const RESTORE_TRIES: u32 = 30;
+
+/// Each computer its owner left running started again. One that fails is
+/// tried again, waiting twice as long each time up to a minute (about half
+/// an hour in all): at a box's boot the private network's attach socket
+/// comes up with the storage service, after this one, and a single try
+/// left the computer stopped for good (home3, 2026-12-13). A computer
+/// stopped or trashed meanwhile is no longer wanted and is left alone
+fn restore(host: &Mutex<Host>, tries: u32, first: Duration) -> u32 {
+    let mut wait = first;
+    for n in 1..=tries {
+        let wanted = lock(host).wanted();
+        let failed = wanted
+            .into_iter()
+            .filter(|id| match work(host, |h| h.begin(Order::Start { id: id.clone() })) {
+                Ok(_) => false,
+                Err(e) => {
+                    eprintln!("computer {id}: {e} (try {n} of {tries})");
+                    true
+                }
+            })
+            .count();
+        if failed == 0 {
+            return n;
+        }
+        std::thread::sleep(wait);
+        wait = (wait * 2).min(Duration::from_secs(60));
+    }
+    tries
+}
+
 fn serve(path: &str) -> Result<String, String> {
     let c = config(path)?;
     let sock = c.run.join("orders.sock");
     let host = Arc::new(Mutex::new(Host::open(c)?));
-    // what the owners left running runs again
-    let wanted = lock(&host).wanted();
-    for id in wanted {
-        if let Err(e) = work(&host, |h| h.begin(Order::Start { id: id.clone() })) {
-            eprintln!("computer {id}: {e}");
-        }
-    }
+    // what the owners left running runs again, beside the orders
+    let again = host.clone();
+    std::thread::spawn(move || restore(&again, RESTORE_TRIES, Duration::from_secs(5)));
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
     // root's, and the group that hands the controller's orders on (the

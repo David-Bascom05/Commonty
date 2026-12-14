@@ -77,3 +77,14 @@ with subtest("purged from Trash, its disks and user are freed"):
     # its user is free for the next computer
     out = order(dict(do="create", settings=settings(B, "b", "replica.blog.alice"), user="dana", ssh_keys=[key]))
     assert out["uid"] == 62501, out
+
+with subtest("a computer left running starts again once the network's socket comes up"):
+    # a boot: the computer gone, the compute service up before the storage
+    # service's attach socket (home3, 2026-12-13: one try, and it stayed off)
+    box.succeed(f"systemctl stop commonty-computer-{A}.service commonty-storage.service commonty-compute.service")
+    box.succeed("systemctl start commonty-compute.service")
+    box.wait_until_succeeds(f"journalctl -u commonty-compute -o cat | grep -q 'computer {A}: .*private network.*(try 1 of'", timeout=60)
+    box.fail(f"systemctl is-active commonty-computer-{A}.service")
+    box.succeed("systemctl start commonty-storage.service")
+    box.wait_until_succeeds(f"systemctl is-active commonty-computer-{A}.service", timeout=300)
+    box.wait_until_succeeds(inside(62500, A, "true"), timeout=600)
