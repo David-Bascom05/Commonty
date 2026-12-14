@@ -70,6 +70,55 @@ pub enum Pending {
 /// a shorter or other history (docs/design/accounts.md, Names)
 pub(crate) const USERS_LOG_FILE: &str = "users-log.jsonl";
 
+const USERS_PENDING: &str = "users-pending.json";
+
+fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_worker::wire::Signed> {
+    std::fs::read(dir.join(USERS_PENDING)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_pending_steps(dir: &Path, all: &[commonty_accounts_worker::wire::Signed]) -> Result<(), String> {
+    let path = dir.join(USERS_PENDING);
+    if all.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    let tmp = dir.join(format!("{USERS_PENDING}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+// The users log as boxes hold it: the first box that answers, its pages read
+// to the head it holds
+struct BoxesLog(Vec<Arc<RemoteStore>>);
+
+impl commonty_accounts::users::LogCopy for BoxesLog {
+    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)> {
+        for b in &self.0 {
+            let mut out = Vec::new();
+            let mut head = None;
+            let ok = loop {
+                let Ok(body) = b.users_log(from + out.len() as u64) else { break false };
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else { break false };
+                let Ok(page) = serde_json::from_value::<Vec<commonty_accounts_worker::wire::Record>>(v["entries"].clone()) else { break false };
+                let Ok(h) = serde_json::from_value::<commonty_accounts_worker::wire::SignedHead>(v["signed"].clone()) else { break false };
+                let got = page.len();
+                out.extend(page);
+                let done = got == 0 || from + out.len() as u64 >= h.count;
+                head = Some(h);
+                if done || out.len() > 200_000 {
+                    break true;
+                }
+            };
+            if let (true, Some(h)) = (ok, head) {
+                return Some((out, h));
+            }
+        }
+        None
+    }
+}
+
 fn pin(p: &Option<Zeroizing<String>>) -> Option<&str> {
     p.as_ref().map(|p| p.as_str()).filter(|p| !p.is_empty())
 }
@@ -572,6 +621,7 @@ impl Device {
             }
         }
         let _ = self.send_root_step();
+        self.send_users_pending();
         // a removal of a vouched way the root or an unvouched way asked: this
         // device, vouched, contests it (docs/design/accounts.md, Losing things)
         self.contest_asked(&st, &account, &Speak(key));
@@ -651,6 +701,76 @@ impl Device {
         let _ = self.fresh_state();
         self.net.start_transport(&transport, &self.cfg.transport_relays, epoch);
         Ok(())
+    }
+
+    // The boxes' copy of the users log, read beside the Worker (and alone while
+    // it is out of reach): what a device not in any account yet goes by, about
+    // to recover or join (docs/design/accounts.md, Names: copies). Each box's
+    // page is checked by Users as any copy is, up to the head the Worker signed.
+    pub(crate) fn read_boxes_log(&self, signer: Arc<dyn KeySigner>) -> Result<State, String> {
+        let access = Access { signer, owner: None, account: None };
+        let boxes: Vec<Arc<RemoteStore>> = self
+            .known_boxes_records(&access)
+            .iter()
+            .filter_map(|b| parse_spec(&b.path).map(|(key, routes)| Arc::new(RemoteStore::new(key, access.signer.clone(), routes))))
+            .collect();
+        if boxes.is_empty() {
+            return Err("the users service cannot be reached, and no box is known".into());
+        }
+        let st = self.users()?.read_copy(&BoxesLog(boxes))?;
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
+        Ok(st)
+    }
+
+    // The log for signing in: the Worker's, or with it out of reach the
+    // boxes' copy, read as `signer` (a device not in any account yet)
+    fn state_for_sign_in(&self, signer: Arc<dyn KeySigner>) -> Result<State, String> {
+        match self.fresh_state() {
+            Err(e) if e.contains("cannot be reached") => self.read_boxes_log(signer).map_err(|b| format!("{e}; {b}")),
+            r => r,
+        }
+    }
+
+    /// Users Worker steps signed while it was out of reach, sent at every
+    /// unlock and sync until it takes them (or refuses them for good)
+    fn queue_users_step(&self, s: commonty_accounts_worker::wire::Signed) -> Result<(), String> {
+        let mut all = read_pending_steps(&self.dir);
+        all.push(s);
+        write_pending_steps(&self.dir, &all)
+    }
+
+    pub(crate) fn send_users_pending(&self) {
+        let all = read_pending_steps(&self.dir);
+        if all.is_empty() {
+            return;
+        }
+        let Ok(users) = self.users() else { return };
+        let left: Vec<_> = all
+            .into_iter()
+            .filter(|s| match users.send_signed(s) {
+                Ok(()) => false,
+                Err(e) if Users::unreachable(&e) => true,
+                Err(e) => {
+                    eprintln!("a users Worker step kept from while it was out of reach was refused: {e}");
+                    false
+                }
+            })
+            .collect();
+        if let Err(e) = write_pending_steps(&self.dir, &left) {
+            eprintln!("the users Worker steps still to send not kept: {e}");
+        }
+    }
+
+    // the boxes a device signing in starts from, by record
+    fn known_boxes_records(&self, access: &Access) -> Vec<BoxRec> {
+        let mut all = self.cfg.boxes.clone();
+        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
+            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
+                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
+                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
+            }
+        }
+        all
     }
 
     // the boxes a device signing in starts from: those it was built with
@@ -856,7 +976,11 @@ impl Device {
     fn recover(&self, name: &str, key: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
         let root = Keys::from_recovery(key).map_err(|e| e.to_string())?;
         let users = self.users()?;
-        let st = self.fresh_state()?;
+        let device = Arc::new(self.device_key(p)?);
+        // the Worker's log, or the boxes' copy while it is out of reach: the
+        // recovery goes through the boxes then, and the users Worker's step
+        // waits on this device until it is back
+        let st = self.state_for_sign_in(device.clone())?;
         let account = st.member_named(name).ok_or("there is no account by that name")?;
         let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
         // the root in force: a recovery key that was replaced is refused
@@ -864,7 +988,6 @@ impl Device {
             return Err("that recovery key is not this account's, or it was replaced".into());
         }
         let storage = st.signin.accounts[i].storage;
-        let device = Arc::new(self.device_key(p)?);
         let transport = device.transport_secret();
         let dir = self.storage_dir();
         let mut client =
@@ -883,7 +1006,12 @@ impl Device {
         if client.account().member(&device.public()).is_none() {
             return Err("no box was reached: the files come back once one is".into());
         }
-        users.add_way(&account, root.signer(), &Speak(device.as_ref()), DEVICE, None)?;
+        let step = users.add_device_signed(&st, &account, root.signer(), &Speak(device.as_ref()));
+        match users.send_signed(&step) {
+            Ok(()) => {}
+            Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
+            Err(e) => return Err(e),
+        }
         self.signed_in(
             client,
             Bound {

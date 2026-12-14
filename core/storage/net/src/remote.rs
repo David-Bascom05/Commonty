@@ -132,6 +132,12 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 }
 
 impl RemoteStore {
+    /// A page of the users log as the box holds it (server::USERS_LOG),
+    /// from record `from`: the users Worker's page, as JSON
+    pub fn users_log(&self, from: u64) -> io::Result<Vec<u8>> {
+        self.ok(Op::Get, crate::server::USERS_LOG, from, 0, vec![])
+    }
+
     pub fn new(key: Key, signer: Arc<dyn KeySigner>, routes: Vec<Route>) -> RemoteStore {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)

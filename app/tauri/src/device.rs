@@ -397,6 +397,7 @@ impl Device {
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        self.send_users_pending();
         // who owns a check's runner: the controller says, signed, when asked
         // (branch protection's "a machine the author doesn't own")
         self.ask_runner_owners();
@@ -631,6 +632,7 @@ impl Device {
         }
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        self.send_users_pending();
         // a removal of a vouched device asked without one: cancelled
         self.contest_after_sync();
         if crate::org::ORGANISATIONS {

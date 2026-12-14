@@ -72,7 +72,7 @@ pub struct Users {
     // where the checked log is kept on this device (one record a line): a
     // log shorter than it, or another history, is refused after a restart too
     file: Option<PathBuf>,
-    copy: std::sync::OnceLock<std::sync::Arc<dyn LogCopy>>,
+    copies: Mutex<Vec<std::sync::Arc<dyn LogCopy>>>,
     // when the Worker was last read to its end, on this device's clock
     read_at: Mutex<Option<u64>>,
     // the newest (sequence, generation) of each member's mail key seen: an
@@ -130,7 +130,7 @@ impl Users {
             admins,
             known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None }),
             file: None,
-            copy: std::sync::OnceLock::new(),
+            copies: Mutex::new(Vec::new()),
             read_at: Mutex::new(None),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
@@ -168,7 +168,7 @@ impl Users {
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
-        answer(self.t.call(method, path, body)?)
+        answer(self.t.call(method, path, body).map_err(|e| format!("{UNREACHABLE}: {e}"))?)
     }
 
     // the Worker's own word on whose fleet it serves: checked, not trusted
@@ -214,9 +214,12 @@ impl Users {
     // Another copy of the log to read beside the Worker (the boxes', as the
     // feed brings it): taken where it goes further under a head the Worker
     // signed, and read alone while the Worker cannot be reached
-    // (set once)
+    // (each copy once: the same one given again is not added twice)
     pub fn set_copy(&self, c: std::sync::Arc<dyn LogCopy>) {
-        let _ = self.copy.set(c);
+        let mut cs = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        if !cs.iter().any(|x| std::sync::Arc::ptr_eq(x, &c)) {
+            cs.push(c);
+        }
     }
 
     // How many entries of the log were last fetched and checked
@@ -328,7 +331,34 @@ impl Users {
     // the copy's records past what is held, taken when they check under its
     // signed head; whether anything was taken
     fn take_copy(&self) -> Result<bool, String> {
-        let Some(c) = self.copy.get() else { return Ok(false) };
+        let copies = self.copies.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut took = false;
+        for c in copies {
+            match self.take_one(c.as_ref()) {
+                Ok(t) => took |= t,
+                // one copy's fault is that copy's: a fork stops everything
+                Err(e) if self.forked().is_some() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(took)
+    }
+
+    // The log from one copy, once (the boxes' pages, read by a device the
+    // Worker cannot reach): taken as any copy is, and decided on only while
+    // its newest signed head is at most a day old
+    pub fn read_copy(&self, c: &dyn LogCopy) -> Result<State, String> {
+        self.take_one(c)?;
+        if let Some(why) = self.forked() {
+            return Err(format!("{FORKED} ({why})"));
+        }
+        if self.fresh_at().is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP) {
+            return Err("the users service cannot be reached, and no newer log than a day old is at hand".into());
+        }
+        Ok(self.lock().st.clone())
+    }
+
+    fn take_one(&self, c: &dyn LogCopy) -> Result<bool, String> {
         let from = self.lock().records.len();
         if c.forked() {
             return Err(self.fork("the boxes hold proof the users service signed two histories".into()));
@@ -644,6 +674,30 @@ impl Users {
             None => json!({}),
         };
         self.submit(vec![s], extra).map(|_| ())
+    }
+
+    // A device way added, signed now against the log held (the Worker's, or
+    // a copy's while it is out of reach) and not sent: the caller sends it
+    // (`send_signed`) now or, with the Worker out of reach, once it is back.
+    // Only the Worker orders it; nothing else does (accounts.md, Names: copies)
+    pub fn add_device_signed(&self, st: &State, account: &Key, by: &dyn Speaker, way: &dyn Speaker) -> Signed {
+        let w = Way { key: way.public(), kind: signin::DEVICE };
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(st, account),
+            change: Change::Add(w),
+            proven: true,
+            at: 0,
+        });
+        let mut s = self.signed(&act, by);
+        s.proof = Some(self.proof(account, &w, way));
+        s
+    }
+
+    // whether an error is the Worker out of reach (and not its refusal)
+    pub fn unreachable(e: &str) -> bool {
+        e.starts_with(UNREACHABLE)
     }
 
     // the same with a co-signature made elsewhere (a new device's, through the mailbox)

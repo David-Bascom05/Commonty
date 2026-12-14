@@ -124,11 +124,25 @@ Decided with David 2026-12-06; not implemented yet.
     Devices and boxes compare heads over the feed; one that finds two keeps
     the proof, takes no more of the log, and every device of the fleet says
     so until the admins act.
+  - Boxes serve their copy to anyone, as the Worker serves the log: a
+    device not in any account yet (about to recover) reads it there. The box
+    answers `users-log` (a get, from a record) with exactly the Worker's
+    page, up to the newest head the Worker signed that it holds; at most 500
+    records a page, 60 pages a minute to one asking key, 600 in all.
+  - A device decides on a log only while its newest signed head (or its last
+    read of the Worker) is at most a day old; older, it only shows it.
   - With the Worker out of reach, ordered steps wait: password sign-in,
-    replacing the recovery key, admin steps and the names log. Recovery and
-    adding a device go through the boxes at once, at the root the boxes'
-    copy holds; the users Worker's step for the new way is sent when it is
-    back. No other server orders anything.
+    replacing the recovery key, admin steps and the names log. No other
+    server orders anything. Recovery goes through the boxes at once: the
+    device reads the boxes' log, the recovery key adds it to the chain at
+    the root the boxes' copy holds, and the users Worker's step adding the
+    device is signed then, kept on the device (`users-pending.json`) and
+    sent at every unlock and sync until the Worker takes it.
+  - Not yet: adding a device from another with the Worker out of reach. The
+    join request and answer wait in the Worker's mailbox; boxes keep join
+    requests and answers but not the way's co-signature and box list a join
+    through the mailbox carries, so that waits for the boxes to keep those
+    too (a box release).
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using
