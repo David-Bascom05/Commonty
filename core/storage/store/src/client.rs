@@ -2562,6 +2562,7 @@ impl Client {
                 .map(|h| h.piece)
                 .collect();
             let mut added: Vec<Holder> = Vec::new();
+            let keep = self.last_keep(&st).0;
             for i in at_place {
                 // already whole elsewhere: nothing to copy
                 let elsewhere = st.holders.iter().chain(&added).any(|h| {
@@ -2586,7 +2587,7 @@ impl Client {
                 // the disks that hold a piece of the stripe: a holder list is a
                 // hint, and may still name a copy repair has since removed; a
                 // box that does not answer counts as holding its piece
-                let existing: Vec<u64> = st
+                let mut existing: Vec<u64> = st
                     .holders
                     .iter()
                     .chain(&added)
@@ -2599,6 +2600,15 @@ impl Client {
                     })
                     .map(|h| h.place)
                     .collect();
+                // nor a place the owner's keep record lets this piece go from:
+                // its box would drop the copy again
+                if let Some(kp) = &keep {
+                    existing.extend(self.places().iter().map(|p| p.id).filter(|p| {
+                        commonty_storage_core::repair::give_way_to(&kp.kept, i, *p).is_some_and(|y| {
+                            y != place && self.stores.get(&y).is_some_and(|s| repair::good_piece(s.as_ref(), &st, i as u32).is_some())
+                        })
+                    }));
+                }
                 let Some(to) = choose(&places, &existing, 1, file.len() as u64)
                     .and_then(|c| c.first().copied())
                 else {
